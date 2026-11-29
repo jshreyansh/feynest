@@ -39,6 +39,7 @@
 
 :root,
 [data-theme="dark"] {
+  --link: #93b4e6;
   --bg: #1a1918;
   --sidebar: #141312;
   --sidebar-hover: #1c1b1a;
@@ -140,6 +141,7 @@
 }
 
 [data-theme="light"] {
+  --link: #2f5ea6;
   --bg: #eae8e4;
   --sidebar: #e2e0dc;
   --sidebar-hover: #dbd9d5;
@@ -1464,23 +1466,34 @@ a.tc-kbd[data-dragover="true"] {
   animation: tc-live-pip-pulse 1.4s ease-in-out infinite;
 }
 
-/* The docked chat's "reply on its way" dots: between sending and the first
-   words, so a quiet second or three reads as the agent at work. */
-@keyframes tc-typing-dot {
-  0%,
-  80%,
-  100% {
-    opacity: 0.25;
-    transform: translateY(0);
-  }
-  40% {
-    opacity: 1;
-    transform: translateY(-2px);
-  }
+/* The working line at the foot of a chat: a word with a light passing
+   through it, beside the agent's icon with Tacit's tiles orbiting it (AgentOrbit). Under reduced motion both
+   hold still; the words still say it's working. */
+@keyframes tc-working-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
 }
-
-.tc-typing-dot {
-  animation: tc-typing-dot 1.2s ease-in-out infinite;
+.tc-working-word {
+  background: linear-gradient(
+    90deg,
+    var(--text-muted) 0%,
+    var(--text-muted) 38%,
+    var(--text-primary) 50%,
+    var(--text-muted) 62%,
+    var(--text-muted) 100%
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: tc-working-shimmer 2.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tc-working-word {
+    animation: none;
+    background: none;
+    color: var(--text-secondary);
+  }
 }
 
 /* A terminal named in an agent's text, drawn as a chip (linkNodeIds). */
@@ -1506,11 +1519,101 @@ a.tc-kbd[data-dragover="true"] {
   cursor: default;
 }
 
+/* An agent's message in chat: body text bright enough to read for long,
+   lists that show their bullets and numbers, links that look like links
+   with their site beside them, and tables with rules and a header row. */
+.tc-chat-md {
+  color: color-mix(in srgb, var(--text-primary) 84%, var(--text-secondary));
+}
+.tc-chat-md strong,
+.tc-chat-md b,
+.tc-chat-md h1,
+.tc-chat-md h2,
+.tc-chat-md h3,
+.tc-chat-md h4 {
+  color: var(--text-primary);
+}
+.tc-chat-md h1 { font-size: 1.3em; margin: 1.2em 0 0.5em; }
+.tc-chat-md h2 { font-size: 1.15em; margin: 1.15em 0 0.45em; }
+.tc-chat-md h3 { font-size: 1.02em; margin: 1em 0 0.35em; }
+.tc-chat-md h4 { font-size: 1em; margin: 0.9em 0 0.3em; }
+.tc-chat-md > :first-child { margin-top: 0; }
+.tc-chat-md p { margin: 0.55em 0; }
+.tc-chat-md ul,
+.tc-chat-md ol {
+  margin: 0.45em 0;
+  padding-left: 1.35em;
+}
+.tc-chat-md ul { list-style: disc; }
+.tc-chat-md ol { list-style: decimal; }
+.tc-chat-md ul ul { list-style: circle; }
+.tc-chat-md li { margin: 0.22em 0; padding-left: 0.15em; }
+.tc-chat-md li::marker { color: var(--text-muted); }
+.tc-chat-md ol > li::marker { font-variant-numeric: tabular-nums; }
+.tc-chat-md a[href^="http"] {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
+  text-underline-offset: 2px;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.tc-chat-md a[href^="http"]:hover {
+  text-decoration-color: var(--link);
+}
+.tc-chat-md .tc-link-host {
+  display: inline-block;
+  margin-left: 0.45em;
+  padding: 0 0.45em;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.8em;
+  line-height: 1.6;
+  vertical-align: 0.08em;
+  white-space: nowrap;
+}
+.tc-chat-md hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.1em 0;
+}
+.tc-chat-md table {
+  width: fit-content;
+  max-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 0.7em 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.95em;
+  line-height: 1.5;
+}
+.tc-chat-md th,
+.tc-chat-md td {
+  padding: 0.45em 0.75em;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.tc-chat-md th + th,
+.tc-chat-md td + td {
+  border-left: 1px solid var(--border);
+}
+.tc-chat-md tr:last-child > td { border-bottom: 0; }
+.tc-chat-md th {
+  background: var(--surface);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.tc-chat-md th:first-child { border-top-left-radius: 7px; }
+.tc-chat-md th:last-child { border-top-right-radius: 7px; }
+.tc-chat-md td:first-child { color: var(--text-primary); }
+
 /* Respect reduced-motion: collapse all entrance animations and long
    transitions. Everything still works, just without the parallax. */
 @media (prefers-reduced-motion: reduce) {
   .tc-live-pip,
-  .tc-typing-dot,
   .tc-enter-fade,
   .tc-enter-fade-quick,
   .tc-enter-fade-up,

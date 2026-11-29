@@ -113,3 +113,15 @@ test("full html documents get sandbox CSP while preserving local scripts", async
     "full html doc image refs should resolve to pin attachments",
   );
 });
+
+test("chat links keep their words and show their site; bare addresses don't repeat it", async () => {
+  const { renderChatMarkdown } = await getMarkdownUtils();
+  const cited = renderChatMarkdown("- [Codex: sandboxing](https://www.developers.openai.com/codex/sandboxing)");
+  assert.match(cited, /<li><a href="https:\/\/www\.developers\.openai\.com\/codex\/sandboxing" title="https:\/\/www\.developers\.openai\.com\/codex\/sandboxing">Codex: sandboxing<\/a><span class="tc-link-host">developers\.openai\.com<\/span><\/li>/);
+  const bare = renderChatMarkdown("See https://example.com/a");
+  assert.ok(!bare.includes("tc-link-host"), bare);
+  const chip = renderChatMarkdown("[Build](#tacit-node=t1)");
+  assert.ok(!chip.includes("tc-link-host"), chip);
+  const evil = renderChatMarkdown('[x](javascript:alert(1)) <img src=x onerror="alert(1)">');
+  assert.ok(!evil.includes("javascript:") && !evil.includes("onerror"), evil);
+});

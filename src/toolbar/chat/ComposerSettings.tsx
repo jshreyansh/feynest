@@ -30,7 +30,6 @@ function Chip({
   onPick,
   hideLabelClass,
   itemIcon,
-  tint,
   labelNode,
   footer,
 }: {
@@ -44,8 +43,6 @@ function Chip({
   hideLabelClass: string;
   /** Shown at the start of each item in the menu: the model chip's provider mark. */
   itemIcon?: ReactNode;
-  /** A coloured capsule (the mode): its text colour and fill. */
-  tint?: { color: string; fill: string };
   /** What the chip says, when it's more than its label (the model with its effort). */
   labelNode?: ReactNode;
   /** Under the items: the effort switch in the model's menu. */
@@ -68,12 +65,7 @@ function Chip({
     <span ref={ref} className="relative inline-flex min-w-0">
       <button
         type="button"
-        className={
-          tint
-            ? "ml-1 flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-[filter] hover:brightness-125"
-            : "tc-sq-ctl flex h-7 min-w-0 items-center gap-1.5 px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-        }
-        style={tint ? { color: tint.color, background: tint.fill } : undefined}
+        className="tc-sq-ctl flex h-7 min-w-0 items-center gap-1.5 px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${title}: ${label}`}
@@ -191,24 +183,11 @@ function ModeIcon({ mode }: { mode: string | null }) {
 }
 
 /**
- * The mode's colour, by how freely the agent acts: Plan teal, accepting
- * edits the warm accent, Auto amber, full access red. Asking and read-only
- * stay plain.
+ * The mode chip looks like the model and effort chips beside it: plain. Only
+ * a mode that lets the agent do anything without asking marks its icon red.
  */
-export function modeTint(mode: string | null): { color: string; fill: string } {
-  switch (mode) {
-    case "plan":
-      return { color: "var(--cyan)", fill: "color-mix(in srgb, var(--cyan) 14%, transparent)" };
-    case "acceptEdits":
-      return { color: "var(--text-primary)", fill: "color-mix(in srgb, var(--accent) 18%, transparent)" };
-    case "auto":
-      return { color: "var(--amber)", fill: "color-mix(in srgb, var(--amber) 15%, transparent)" };
-    case "full-access":
-    case "bypassPermissions":
-      return { color: "var(--red)", fill: "color-mix(in srgb, var(--red) 15%, transparent)" };
-    default:
-      return { color: "var(--text-secondary)", fill: "color-mix(in srgb, var(--text-primary) 7%, transparent)" };
-  }
+export function modeWarns(mode: string | null): boolean {
+  return mode === "full-access" || mode === "bypassPermissions";
 }
 
 export function ComposerSettings({ terminalId, transcript, agent }: { terminalId: string; transcript: ChatTranscript; agent?: string }) {
@@ -220,14 +199,13 @@ export function ComposerSettings({ terminalId, transcript, agent }: { terminalId
     <span className="flex min-w-0 items-center">
       {view.modes.length > 0 && (
         <Chip
-          icon={<ModeIcon mode={modeId} />}
+          icon={<span style={{ color: modeWarns(modeId) ? "var(--red)" : undefined }}><ModeIcon mode={modeId} /></span>}
           label={view.mode ? (view.mode.short ?? view.mode.label) : t.chat_settings_mode}
           title={t.chat_settings_mode}
           items={view.modes}
           selected={modeId}
           onPick={(id) => void configureChat(terminalId, { mode: id })}
           hideLabelClass="@max-[260px]:hidden"
-          tint={modeTint(modeId)}
         />
       )}
       <span className="min-w-1 flex-1" />

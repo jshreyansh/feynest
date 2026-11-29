@@ -46,6 +46,41 @@ export function renderMarkdown(text: string): string {
   return sanitizeHtml(html);
 }
 
+/** Where a web link in chat points, shown after it so a cited source reads as one. */
+export function linkHost(href: string): string | null {
+  try {
+    const url = new URL(href);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+const chatMarked = new Marked({
+  async: false,
+  breaks: true,
+  renderer: {
+    // A source link keeps its words and gets its site beside it, unless the
+    // words already are the address.
+    link({ href, title, tokens }) {
+      const inner = this.parser.parseInline(tokens);
+      const host = linkHost(href);
+      const shown = inner.replace(/<[^>]*>/g, "").trim();
+      const tip = title || (host ? href : "");
+      const titleAttr = tip ? ` title="${escapeAttr(tip)}"` : "";
+      const a = `<a href="${escapeAttr(href)}"${titleAttr}>${inner}</a>`;
+      if (!host || shown === href || shown === host || href.endsWith(shown)) return a;
+      return `${a}<span class="tc-link-host">${escapeAttr(host)}</span>`;
+    },
+  },
+});
+
+/** Chat messages: markdown with each web link's site shown beside it. */
+export function renderChatMarkdown(text: string): string {
+  return sanitizeHtml(chatMarked.parse(text) as string);
+}
+
 export function renderMarkdownWithAttachments(
   text: string,
   attachmentsUrl: string | undefined,

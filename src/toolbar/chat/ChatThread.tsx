@@ -11,7 +11,8 @@ import {
 import type { ChatTranscript, PendingApproval } from "../../../shared/chat-transcript";
 import type { ApprovalDecision } from "../../../shared/chat-events";
 import { useT } from "../../i18n/useT";
-import { markdownClassName, renderMarkdown } from "../../utils/markdownClass";
+import { markdownClassName, renderChatMarkdown } from "../../utils/markdownClass";
+import { handleChatLinkClick } from "./chatLinks";
 import { toolVerb } from "../../components/transcriptModel";
 import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
@@ -29,6 +30,9 @@ import { findTerminal } from "../../actions/terminalLookup";
 import { linkNodeIds, NODE_CHIP_HREF, type NodeDescription } from "../sessionReaderModel";
 import { todoPlan } from "../../../shared/chat-stream-claude";
 import { CompactedDivider, PlanSteps } from "./LongRunning";
+import { formatElapsed, playfulWord, turnSeed, turnStartedAt, waitsOnYou } from "./workingModel";
+import { activeStep, currentPhase, isPlayful, phaseKey, PLAYFUL_AFTER_MS, PLAYFUL_EVERY_MS, type Phase } from "./workingPhase";
+import { AgentOrbit } from "../../components/AgentOrbit";
 import { SentAttachments } from "./Attachments";
 
 /**
@@ -63,12 +67,13 @@ function describeTerminal(id: string, closedLabel: string): NodeDescription {
  */
 const TextPart: FC<{ text: string }> = ({ text }) => {
   const t = useT();
-  const html = useMemo(() => renderMarkdown(linkNodeIds(text, (id) => describeTerminal(id, t.chat_node_closed))), [text, t]);
+  const html = useMemo(() => renderChatMarkdown(linkNodeIds(text, (id) => describeTerminal(id, t.chat_node_closed))), [text, t]);
   return (
     <div
-      className={`${markdownClassName} tc-node-chips`}
-      style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", lineHeight: 1.6 }}
+      className={`${markdownClassName} tc-chat-md tc-node-chips`}
+      style={{ fontSize: "var(--text-sm)", lineHeight: 1.65 }}
       onClick={(e) => {
+        if (handleChatLinkClick(e)) return;
         const link = (e.target as HTMLElement).closest<HTMLAnchorElement>(`a[href^="${NODE_CHIP_HREF}"]`);
         if (!link) return;
         e.preventDefault();
@@ -610,49 +615,76 @@ const UserMessage: FC = () => (
   </MessageAnchor>
 );
 
-/** Three dots that pulse in turn: the reply is on its way. */
-function TypingDots({ label }: { label: string }) {
+/**
+ * The foot of the chat while its agent works, under whatever it is writing
+ * or doing: its icon with Tacit's tiles orbiting it, a word for what it's up
+ * to, and how long this turn has run.
+ */
+function WorkingLine({ agent, transcript }: { agent: string; transcript: ChatTranscript }) {
+  const waiting = waitsOnYou(transcript);
   return (
-    <span className="inline-flex h-5 items-center gap-1" role="status" aria-label={label}>
-      {[0, 160, 320].map((delay) => (
-        <span
-          key={delay}
-          className="tc-typing-dot inline-block h-[5px] w-[5px] rounded-full"
-          style={{ background: "var(--text-muted)", animationDelay: `${delay}ms` }}
-        />
-      ))}
-    </span>
-  );
-}
-
-function ReplyHeader({ agent, label, live }: { agent: string; label: string; live?: boolean }) {
-  const icon = agentIcon(agent);
-  return (
-    <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
-      {icon && <img src={icon} alt="" className={`h-[14px] w-[14px] object-contain ${live ? "tc-live-pip" : ""}`} draggable={false} />}
-      <span>{label}</span>
+    <div className="tc-enter-fade-up -mt-1 mb-3 flex items-center gap-2 pl-[1px] text-[12.5px] text-[var(--text-muted)]">
+      <AgentOrbit icon={agentIcon(agent) ?? null} still={waiting} />
+      <WorkingStatus transcript={transcript} waiting={waiting} />
     </div>
   );
 }
 
-/** A reply that has begun but has nothing in it yet. */
-function EmptyRunningReply() {
-  const t = useT();
-  const running = useAuiState((s) => s.message.status?.type === "running");
-  return running ? <TypingDots label={t.chat_reply_coming} /> : null;
+/** A phase in the person's words. */
+function phaseWords(t: ReturnType<typeof useT>, p: Phase): string {
+  const w = t.chat_phase;
+  switch (p.kind) {
+    case "reading": return w.reading(p.name);
+    case "editing": return w.editing(p.name);
+    case "web_page": return w.web_page(p.host);
+    case "browsing": return w.browsing(p.host);
+    case "tool": return w.tool(p.tool);
+    case "starting": return w.thinking;
+    default: return w[p.kind];
+  }
 }
 
 /**
- * Between sending and the agent's first event, before there's a reply to
- * draw: its header, live, with the dots, so the wait reads as work.
+ * What the agent is doing right now (Reading Composer.tsx, Running tests,
+ * Browsing google.com…), with a light passing through it, and how long this
+ * turn has run. Before anything comes back, and after long thought, a
+ * playful word instead, a new one every few seconds. The plan step it's on,
+ * when it keeps a plan.
  */
-function PendingReply({ agent, label }: { agent: string; label: string }) {
+function WorkingStatus({ transcript, waiting }: { transcript: ChatTranscript; waiting: boolean }) {
   const t = useT();
+  const startedAt = turnStartedAt(transcript);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const phase = currentPhase(transcript);
+  // How long this phase has lasted: since its key last changed.
+  const key = phaseKey(phase);
+  const since = useRef({ key, at: Date.now() });
+  if (since.current.key !== key) since.current = { key, at: Date.now() };
+  const phaseMs = Math.max(0, now - since.current.at);
+  const playful = isPlayful(phase, phaseMs);
+  const stretch = Math.floor(Math.max(0, phaseMs - (phase.kind === "starting" ? 0 : PLAYFUL_AFTER_MS)) / PLAYFUL_EVERY_MS);
+  const label = playful ? playfulWord(`${turnSeed(transcript)}:${phase.kind}`, stretch, t.chat_working_words) : phaseWords(t, phase);
+  const step = waiting ? null : activeStep(transcript);
   return (
-    <div className="tc-enter-fade-up mb-4 flex flex-col gap-1">
-      <ReplyHeader agent={agent} label={label} live />
-      <TypingDots label={t.chat_reply_coming} />
-    </div>
+    <>
+      <span role="status" className={waiting ? "shrink-0 text-[var(--amber)]" : "tc-working-word shrink-0"}>
+        {label}…
+      </span>
+      {startedAt !== null && (
+        <span className="tc-mono shrink-0 text-[11px] text-[var(--text-muted)]" aria-hidden="true">
+          {formatElapsed(now - startedAt)}
+        </span>
+      )}
+      {step && (
+        <span className="min-w-0 truncate text-[var(--text-muted)]" title={step.text}>
+          · {t.chat_phase.step(step.n, step.of)}: {step.text}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -685,13 +717,16 @@ function BriefingLine({ text }: { text: string }) {
   );
 }
 
-function makeAssistantMessage(agent: string, label: string): FC {
+/**
+ * An agent's reply: no header, like your own messages. While the turn runs,
+ * the working line under it shows whose it is.
+ */
+function makeAssistantMessage(): FC {
   return function AssistantMessage() {
     const note = useAuiState((s) => (s.message.metadata as { custom?: { note?: boolean } } | undefined)?.custom?.note === true);
     if (note) return <NoteMessage />;
     return (
       <MessageAnchor className="mb-4 flex flex-col gap-1">
-        <ReplyHeader agent={agent} label={label} />
         <MessagePrimitive.Parts
           components={{
             Text: TextPart,
@@ -701,9 +736,6 @@ function makeAssistantMessage(agent: string, label: string): FC {
             data: { Fallback: TurnNote as never },
           }}
         />
-        <MessagePrimitive.If hasContent={false}>
-          <EmptyRunningReply />
-        </MessagePrimitive.If>
       </MessageAnchor>
     );
   };
@@ -789,9 +821,10 @@ function PlanCard({
       <AskHead kind="plan" label={t.chat_card_plan} title={t.chat_plan_ready} />
       {plan && (
         <div
-          className={`${markdownClassName} tc-sq-ctl mx-3 max-h-64 overflow-y-auto bg-[color-mix(in_srgb,var(--bg)_55%,transparent)] px-3 py-2`}
+          className={`${markdownClassName} tc-chat-md tc-sq-ctl mx-3 max-h-64 overflow-y-auto bg-[color-mix(in_srgb,var(--bg)_55%,transparent)] px-3 py-2`}
           style={{ fontSize: "var(--text-sm)", boxShadow: "inset 0 0 0 1px var(--border)" }}
-          dangerouslySetInnerHTML={{ __html: renderMarkdown(plan) }}
+          onClick={(e) => handleChatLinkClick(e)}
+          dangerouslySetInnerHTML={{ __html: renderChatMarkdown(plan) }}
         />
       )}
       {keeping ? (
@@ -1037,7 +1070,6 @@ export function ChatThread({
   agent,
   onSend,
   onCancel,
-  replyLabel: replyLabelOverride,
   reveal,
   emptyText,
 }: {
@@ -1047,8 +1079,6 @@ export function ChatThread({
   onCancel: () => Promise<void>;
   /** What an empty chat says; the manager's own words by default. */
   emptyText?: string;
-  /** Who the replies are from; the manager's chat says "· manager". */
-  replyLabel?: string;
   /** A message to scroll to, drawing the earlier ones down to it first; `seq` asks again for the same one. */
   reveal?: { id: string; seq: number } | null;
 }) {
@@ -1100,9 +1130,7 @@ export function ChatThread({
     },
     onCancel,
   });
-  const agentName = findAgentAdapter(agent)?.displayName ?? agent;
-  const replyLabel = replyLabelOverride ?? t.chat_from_manager(agentName.split(" ")[0]);
-  const AssistantMessage = useMemo(() => makeAssistantMessage(agent, replyLabel), [agent, replyLabel]);
+  const AssistantMessage = useMemo(() => makeAssistantMessage(), []);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -1123,7 +1151,7 @@ export function ChatThread({
             <div className="py-8 text-center text-[13px] text-[var(--text-muted)]">{emptyText ?? t.chat_empty}</div>
           </ThreadPrimitive.Empty>
           <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
-          {awaitingReply && <PendingReply agent={agent} label={replyLabel} />}
+          {transcript.running && !transcript.failure && <WorkingLine agent={agent} transcript={transcript} />}
         </ThreadPrimitive.Viewport>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>

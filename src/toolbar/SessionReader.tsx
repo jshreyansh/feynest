@@ -593,7 +593,6 @@ function PastSession({ timeline, onClose, onLive, headerExtra }: { timeline: Rep
             <ChatThread
               transcript={transcript}
               agent={agent ?? "claude"}
-              replyLabel={manager ? t.chat_from_manager(agentName.split(" ")[0]) : agentName}
               reveal={reveal}
               onSend={async () => {}}
               onCancel={async () => {}}

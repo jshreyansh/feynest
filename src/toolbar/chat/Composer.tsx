@@ -269,12 +269,6 @@ export function ComposerBox({
         <span className="flex min-w-0 flex-1 items-center">{settings}</span>
         {meter && <span className="flex shrink-0 items-center">{meter}</span>}
         {trailing}
-        {running && (
-          <span className="mr-1 inline-flex shrink-0 items-center gap-1.5 text-[12px]" style={{ color: "var(--cyan)" }}>
-            <span className="tc-live-pip inline-block h-1.5 w-1.5 rounded-full" style={{ background: "var(--cyan)" }} />
-            <span className="@max-[300px]:hidden">{t.chat_working}</span>
-          </span>
-        )}
         {stopping ? (
           <button
             type="button"
