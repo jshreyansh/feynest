@@ -4,6 +4,20 @@ All notable changes to Tacit will be documented in this file.
 
 ## [Unreleased]
 
+## [0.44.19] - 2026-11-29
+
+### Added
+- **An overview you can search.** The grid's overview has one header: the count, folder and search, then type tabs with counts, state, sort and grid or table. Cards sit in one mixed grid, each showing what matters for its kind (an agent's latest words, a page's picture, a note's text, a file's preview, a task's progress). The table lists Name, Type, Context, Details and State.
+- **Tabs on top or down the side.** The switch sits beside Overview. Top tabs share one width, shrink together to a minimum, then scroll, with + after the last tab and at the edge while they scroll. Side tabs show their names on hover, over the content; pin them to keep them open.
+- **See what the agent is doing.** While a chat's agent works, its icon has Tacit's tiles orbiting it, with what it's doing right now (Reading Composer.tsx, Running tests, Browsing google.com…), the plan step it's on and how long the turn has run.
+
+### Changed
+- Links in chat open as a browser tile, and a cited source shows its site beside the link.
+- The mode chip in the composer is plain like the chips beside it; only a mode that skips every ask marks its icon red.
+
+### Fixed
+- A link clicked in Tacit's own interface could replace the whole app with that page, with no way back. It now opens in your browser.
+
 ## [0.44.18] - 2026-11-27
 
 ### Added
