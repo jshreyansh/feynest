@@ -72,8 +72,22 @@ export interface BrowserProjection {
   rect: { x: number; y: number; w: number; h: number };
 }
 
+export type TabOrientation = "horizontal" | "vertical";
+const NAVIGATION_KEY = "tacit.workdeskView.navigation.v1";
+export function loadNavigation(): { tabOrientation: TabOrientation; tabsPinned: boolean } {
+  try {
+    const value = JSON.parse(localStorage.getItem(NAVIGATION_KEY) ?? "null");
+    return { tabOrientation: value?.tabOrientation === "vertical" ? "vertical" : "horizontal", tabsPinned: value?.tabsPinned === true };
+  } catch {
+    return { tabOrientation: "horizontal", tabsPinned: false };
+  }
+}
+
 interface WorkdeskViewStore {
   mode: WorkdeskMode;
+  tabOrientation: TabOrientation;
+  tabsPinned: boolean;
+  setNavigation: (orientation: TabOrientation, pinned?: boolean) => void;
   projection: BrowserProjection | null;
   setProjection: (projection: BrowserProjection | null) => void;
   /** The tab showing; null for the overview, every node in its section. */
@@ -116,6 +130,11 @@ interface WorkdeskViewStore {
 
 export const useWorkdeskViewStore = create<WorkdeskViewStore>((set, get) => ({
   mode: loadWorkdeskMode(),
+  ...loadNavigation(),
+  setNavigation: (tabOrientation, tabsPinned = get().tabsPinned) => {
+    try { localStorage.setItem(NAVIGATION_KEY, JSON.stringify({ tabOrientation, tabsPinned })); } catch { /* The current layout remains usable without storage. */ }
+    set({ tabOrientation, tabsPinned });
+  },
   openNode: null,
   projection: null,
   setProjection: (projection) => set({ projection }),

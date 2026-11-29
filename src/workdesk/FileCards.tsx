@@ -13,11 +13,6 @@ import { useFileInfo, versionedUrl } from "../files/useFileInfo";
  * the file full size in a tab, where it plays with sound and edits.
  */
 
-const cardCls =
-  "group flex h-[196px] min-w-0 flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface)] text-left transition-[border-color,transform] duration-quick hover:border-[var(--border-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] active:scale-[0.99] motion-reduce:transition-none";
-const headCls =
-  "flex h-[34px] shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_35%,var(--surface))] px-2.5";
-
 export function useFileTiles(): FileTileData[] {
   const tiles = useFileTileStore((s) => s.tiles);
   return Object.values(tiles);
@@ -31,7 +26,7 @@ export function FileCardView({ tile }: { tile: FileTileData }) {
   return (
     <button
       type="button"
-      className={cardCls}
+      className="tc-overview-card tc-overview-file"
       onClick={() => useWorkdeskViewStore.getState().openFile(tile.path)}
       onMouseEnter={() => {
         const v = videoRef.current;
@@ -42,14 +37,15 @@ export function FileCardView({ tile }: { tile: FileTileData }) {
       }}
       onMouseLeave={() => videoRef.current?.pause()}
     >
-      <div className={headCls}>
+      <div className="tc-overview-card-top">
         <FileKindIcon kind={kind} />
-        <span className="min-w-0 truncate text-[12px] text-[var(--text-primary)]">{fileName(tile.path)}</span>
+        <span className="truncate">{fileKindLabel(tile.path, t.overview_kind.files)}</span>
         {info?.ok && (
           <span className="ml-auto shrink-0 pl-1 text-[11px] tabular-nums text-[var(--text-muted)]">{formatFileSize(info.size)}</span>
         )}
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <span className="tc-overview-card-name">{fileName(tile.path)}</span>
+      <div className="tc-overview-file-preview relative min-h-0 flex-1 overflow-hidden">
         {info && !info.ok && (
           <div className="flex h-full items-center justify-center px-3 text-center text-[12px] text-[var(--text-muted)]">{t.file_tile_missing_title}</div>
         )}
@@ -69,6 +65,13 @@ export function FileCardView({ tile }: { tile: FileTileData }) {
       </div>
     </button>
   );
+}
+
+/** A file's kind by its extension (PDF, MP3), else "File". */
+function fileKindLabel(path: string, fallback: string) {
+  const name = fileName(path);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toUpperCase() : fallback;
 }
 
 /** The first lines of a text file, as the card's preview. */

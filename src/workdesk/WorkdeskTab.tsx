@@ -187,6 +187,8 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
 function BrowserTab({ card, t }: { card: BrowserCard; t: Dict }) {
   const [hole, setHole] = useState<HTMLDivElement | null>(null);
   const setProjection = useWorkdeskViewStore((s) => s.setProjection);
+  const orientation = useWorkdeskViewStore(s => s.tabOrientation);
+  const pinned = useWorkdeskViewStore(s => s.tabsPinned);
   useLayoutEffect(() => {
     if (!hole) return;
     const publish = () => {
@@ -202,7 +204,7 @@ function BrowserTab({ card, t }: { card: BrowserCard; t: Dict }) {
       window.removeEventListener("resize", publish);
       setProjection(null);
     };
-  }, [hole, card.id, setProjection]);
+  }, [hole, card.id, setProjection, orientation, pinned]);
   return (
     <>
       <div ref={setHole} className="pointer-events-none min-h-0 flex-1" />

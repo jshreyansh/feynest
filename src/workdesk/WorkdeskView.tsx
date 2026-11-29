@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Search, LayoutGrid, List, FileText } from "lucide-react";
+import { WorkdeskNavigation } from "./WorkdeskNavigation";
+import { navigationWidths, overviewInventory, overviewPlainText, overviewType, overviewTypes, queryOverview, type OverviewType, type OverviewState, type OverviewSort, type OverviewCard } from "./overviewModel";
+import "./workdeskNavigation.css";
+import "./overviewDesign.css";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/useT";
-import { FolderToolView, folderToolTitle } from "../components/FolderToolView";
+import { folderToolTitle } from "../components/FolderToolView";
 import { parseFolderToolId } from "../actions/folderTools";
 import { useProjectStore } from "../stores/projectStore";
 import { CanvasEmptyState } from "../components/CanvasEmptyState";
@@ -23,9 +28,7 @@ import { useWaitingAgents, wantsTo } from "../board/canvasRequests";
 import { useCanvasRequestsByTask } from "../attention/waiting";
 import { removeBrowserCardFromScene } from "../actions/sceneCardActions";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
-import { AddNodeMenu } from "./AddNodeMenu";
-import { GridViewIcon } from "./viewIcons";
-import { CHROME_GAP, CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
+import { CHROME_INSET } from "../stores/canvasStore";
 import { TITLE_STRIP_CSS } from "../toolbar/titleStripHeight";
 import { agentIcon } from "../toolbar/agentIcons";
 import { findAgentAdapter } from "../../shared/agent-adapters";
@@ -36,6 +39,8 @@ import { cleanTailLines } from "./terminalTail";
 import { useBrowserSnapshots } from "./browserSnapshots";
 import { WorkdeskTab } from "./WorkdeskTab";
 import { FileCardView, useFileTiles } from "./FileCards";
+import { useFileInfo } from "../files/useFileInfo";
+import { formatFileSize } from "../../shared/file-tiles";
 import { BrowserTabIcon, BrowserTabSound } from "./BrowserTabIcon";
 import {
   buildWorkdeskSections,
@@ -63,42 +68,11 @@ type Dict = ReturnType<typeof useT>;
 const TAIL_ROWS = 40;
 const TAIL_LINES = 6;
 const TAIL_REFRESH_MS = 1500;
-/** A tab's name fades out under its close button, which sits over its last 24px. */
-const TAB_FADE_ON_HOVER =
-  "group-hover/tab:[mask-image:linear-gradient(to_right,#000_calc(100%_-_26px),transparent_calc(100%_-_8px))] group-focus-within/tab:[mask-image:linear-gradient(to_right,#000_calc(100%_-_26px),transparent_calc(100%_-_8px))]";
-
-function GlobeIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18" />
-    </svg>
-  );
-}
-
 function ShellIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
       <rect x="3" y="5" width="18" height="14" rx="2" />
       <path d="M7 10l3 2-3 2M12 14h4" />
-    </svg>
-  );
-}
-
-function FileIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 1.75h5.25L12.5 5v9.25h-8.5z" />
-      <path d="M9 1.75V5.25h3.5" />
-    </svg>
-  );
-}
-
-function HistoryIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.5H5" />
-      <path d="M8 5v3l2 1.5" />
     </svg>
   );
 }
@@ -122,166 +96,125 @@ function StatusLabel({ card, now, t }: { card: TerminalCard; now: number; t: Dic
   return <span className="text-[var(--text-secondary)]">{t.workdesk_state_idle}</span>;
 }
 
-const cardCls =
-  "group flex h-[196px] min-w-0 flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface)] text-left transition-[border-color,transform] duration-quick hover:border-[var(--border-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] active:scale-[0.99] motion-reduce:transition-none";
-const headCls =
-  "flex h-[34px] shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_35%,var(--surface))] px-2.5";
-
 function lastReply(transcript: ChatTranscript | undefined): string[] {
   if (!transcript) return [];
-  for (let i = transcript.messages.length - 1; i >= 0; i -= 1) {
-    const m = transcript.messages[i];
-    if (m.role !== "assistant") continue;
-    const text = [...m.parts].reverse().find((p) => p.type === "text" && p.text.trim());
-    // Terminal ids read as names, as in the chat.
-    if (text && text.type === "text") {
-      const named = text.text.replace(TERMINAL_ID_PATTERN, (match, id: string) => terminalName(id) ?? match);
+  for (const message of [...transcript.messages].reverse()) {
+    if (message.role !== "assistant") continue;
+    const part = [...message.parts].reverse().find(p => p.type === "text" && p.text.trim());
+    if (part?.type === "text") {
+      const named = part.text.replace(TERMINAL_ID_PATTERN, (match, id: string) => terminalName(id) ?? match);
       return cleanTailLines(named.split("\n"), TAIL_LINES);
     }
   }
   return [];
 }
 
-function TerminalCardView({
-  card,
-  lines,
-  now,
-  t,
-}: {
-  card: TerminalCard;
-  lines: string[];
-  now: number;
-  t: Dict;
-}) {
-  const icon = card.isAgent ? agentIcon(card.type) : null;
-  const typeLabel = card.isAgent ? (findAgentAdapter(card.type)?.displayName ?? card.type) : card.type;
-  return (
-    <button
-      type="button"
-      className={cardCls}
-      style={card.state === "attention" ? { borderColor: "color-mix(in srgb, var(--amber) 55%, transparent)" } : undefined}
-      onClick={() => useWorkdeskViewStore.getState().setOpenNode({ kind: "terminal", id: card.id })}
-    >
-      <div className={headCls}>
-        {icon ? (
-          <img src={icon} alt="" className="h-4 w-4 shrink-0 object-contain" draggable={false} />
-        ) : (
-          <span className="flex shrink-0 text-[var(--text-muted)]"><ShellIcon /></span>
-        )}
-        <span className="shrink-0 text-[12px] font-medium text-[var(--text-primary)]">{typeLabel}</span>
-        {card.isManager && <StatusChip>{t.workdesk_manager_badge}</StatusChip>}
-        <span className="min-w-0 truncate text-[12px] text-[var(--text-secondary)]">{card.title !== card.type ? card.title : card.subtitle}</span>
-        <span className="ml-auto shrink-0 pl-1 text-[11px]"><StatusLabel card={card} now={now} t={t} /></span>
-      </div>
-      <div className="tc-mono min-h-0 flex-1 overflow-hidden px-3 py-2.5 text-[11px] leading-[1.65] text-[var(--text-muted)]">
-        {card.title !== card.type && card.subtitle && (
-          <div className="truncate text-[var(--text-secondary)]">› {card.subtitle}</div>
-        )}
-        {card.chatMode && lines.length === 0 && <div className="truncate italic">{t.workdesk_in_chat}</div>}
-        {lines.length === 0 && !card.chatMode && <div className="truncate italic text-[var(--text-muted)]">{t.workdesk_no_output}</div>}
-        {lines.map((line, i) => (
-          <div key={i} className={`truncate ${i === lines.length - 1 ? "text-[var(--text-secondary)]" : ""}`}>
-            {line}
-          </div>
-        ))}
-      </div>
-    </button>
-  );
+function TaskIcon() { return <List size={14} aria-hidden="true" />; }
+function CardIcon({ card }: { card: OverviewCard }) {
+  const icon = card.kind === "terminal" && card.isAgent ? agentIcon(card.type) : null;
+  return <span className="tc-overview-icon">{icon ? <img src={icon} alt="" draggable={false} />
+    : card.kind === "browser" ? <BrowserTabIcon cardId={card.id} favicon={card.favicon} />
+    : card.kind === "task" ? <TaskIcon /> : card.kind === "note" ? <NoteIcon />
+    : card.kind === "file" ? <FileText size={14} /> : <ShellIcon />}</span>;
 }
-
-function BrowserCardView({ card, picture }: { card: BrowserCard; picture: string | undefined }) {
-  return (
-    <button
-      type="button"
-      className={cardCls}
-      onClick={() => useWorkdeskViewStore.getState().setOpenNode({ kind: "browser", id: card.id })}
-    >
-      <div className={headCls}>
-        <span className="flex shrink-0 text-[var(--text-muted)]"><BrowserTabIcon cardId={card.id} favicon={card.favicon} /></span>
-        <span className="min-w-0 truncate text-[12px] text-[var(--text-primary)]">{card.title}</span>
-        <BrowserTabSound cardId={card.id} />
-        <span className="tc-mono ml-auto max-w-[45%] shrink-0 truncate pl-1 text-[11px] text-[var(--text-muted)]">{card.host}</span>
-      </div>
-      {picture ? (
-        <div className="m-2 min-h-0 flex-1 overflow-hidden rounded-md border border-[var(--border)]">
-          <img src={picture} alt="" className="block w-full object-cover object-top" draggable={false} />
-        </div>
-      ) : (
-        <div className="m-2 flex min-h-0 flex-1 flex-col gap-2 overflow-hidden rounded-md border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] px-3 py-2.5">
-          <div className="line-clamp-2 text-[13px] font-medium text-[var(--text-primary)]">{card.title}</div>
-          <div className="tc-mono truncate text-[11px] text-[var(--text-muted)]">{card.url}</div>
-        </div>
-      )}
-    </button>
-  );
+function openOverviewCard(card: OverviewCard) {
+  const view = useWorkdeskViewStore.getState();
+  if (card.kind === "task") openTask(card.id);
+  else if (card.kind === "file") view.openFile(card.path);
+  else view.setOpenNode({ kind: card.kind, id: card.id });
 }
-
-function TaskIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2.5 4l1.2 1.2L6 3M2.5 8l1.2 1.2L6 7M2.5 12h0.01M8 4h5.5M8 8h5.5M8 12h5.5" />
-    </svg>
-  );
+function cardName(card: OverviewCard) { return card.kind === "terminal" ? card.label : card.kind === "task" ? `T-${card.n} ${card.title}` : card.title; }
+function CardStatus({ card, now, t }: { card: OverviewCard; now: number; t: Dict }) {
+  return card.kind === "terminal" ? <StatusLabel card={card} now={now} t={t} />
+    : card.kind === "task" ? <StatusChip tone={card.column === "needs" ? "ask" : card.column === "working" ? "live" : undefined}>{t.tb.columns[card.column]}</StatusChip>
+    : card.kind === "browser" ? <BrowserTabSound cardId={card.id} /> : null;
 }
-
-/** A task that needs you, or is being worked on; its page is on the board. */
+function TerminalCardView({ card, lines, now, t }: { card: TerminalCard; lines: string[]; now: number; t: Dict }) {
+  const activity = overviewPlainText(lines.join("\n"));
+  const product = card.isAgent ? (findAgentAdapter(card.type)?.displayName ?? card.type) : t.overview_kind.terminals;
+  // An agent still named after its product says what it is instead of its name twice.
+  const typeLabel = product === card.label ? (card.isAgent ? t.overview_kind.agents : t.overview_kind.terminals) : product;
+  return <button type="button" className="tc-overview-card tc-overview-agent" data-attention={card.state === "attention" || undefined} onClick={() => openOverviewCard(card)}>
+    <span className="tc-overview-card-top"><CardIcon card={card} /><span>{typeLabel}</span>{card.isManager && <span className="tc-overview-card-role">{t.workdesk_manager_badge}</span>}</span>
+    <span className="tc-overview-card-name">{card.label}</span>
+    <span className="tc-overview-card-body">{activity || (card.chatMode ? t.workdesk_in_chat : t.workdesk_no_output)}</span>
+    <span className="tc-overview-card-foot"><span className="truncate">{card.subtitle !== card.label ? card.subtitle : ""}</span><CardStatus card={card} now={now} t={t} /></span>
+  </button>;
+}
+function BrowserCardView({ card, picture, profile, t }: { card: BrowserCard; picture: string | undefined; profile: string; t: Dict }) {
+  return <button type="button" className="tc-overview-card tc-overview-browser" onClick={() => openOverviewCard(card)}>
+    <span className="tc-overview-card-top"><CardIcon card={card} /><span className="truncate">{profile}</span><BrowserTabSound cardId={card.id} /></span>
+    <span className="tc-overview-card-name">{card.title}</span>
+    {picture ? <span className="tc-overview-browser-picture"><img src={picture} alt="" draggable={false} /></span>
+      : <span className="tc-overview-browser-host">{card.host || t.workdesk_section_browsers}</span>}
+    <span className="tc-overview-card-foot"><span className="truncate">{card.host ? card.url.replace(/^https?:\/\//, "") : card.url}</span></span>
+  </button>;
+}
 function TaskCardView({ card, t }: { card: TaskCard; t: Dict }) {
-  const needs = card.column === "needs";
-  return (
-    <button type="button" className={cardCls} style={needs ? { borderColor: "color-mix(in srgb, var(--amber) 50%, var(--border))" } : undefined} onClick={() => openTask(card.id)}>
-      <div className={headCls}>
-        <span className="flex shrink-0 text-[var(--text-muted)]"><TaskIcon /></span>
-        <span className="min-w-0 truncate text-[12px] text-[var(--text-primary)]">{`T-${card.n} ${card.title}`}</span>
-        <span className="ml-auto shrink-0">
-          <StatusChip tone={needs ? "ask" : "live"}>{t.tb.columns[card.column]}</StatusChip>
-        </span>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 px-3 py-2.5">
-        {card.progress && (
-          <span className="flex items-center gap-2">
-            <span aria-hidden="true" className="block h-1 flex-1 overflow-hidden rounded-full bg-[var(--surface-hover)]">
-              <span className="block h-1 rounded-full" style={{ width: `${card.percent}%`, background: COLUMN_COLOR[card.column] }} />
-            </span>
-            <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">{card.progress}</span>
-          </span>
-        )}
-        {card.note && <span className="line-clamp-4 text-[12.5px] leading-[1.6] text-[var(--text-primary)]">{card.note}</span>}
-      </div>
-    </button>
-  );
+  return <button type="button" className="tc-overview-card" data-attention={card.column === "needs" || undefined} onClick={() => openTask(card.id)}>
+    <span className="tc-overview-card-top"><TaskIcon /><span>{`T-${card.n}`}</span><span className="ml-auto"><CardStatus card={card} now={0} t={t} /></span></span>
+    <span className="tc-overview-card-name">{card.title}</span>
+    <span className="tc-overview-card-body">{card.note}</span>
+    {card.progress && <span className="tc-overview-card-foot"><span className="tc-overview-progress" aria-hidden="true"><span style={{ width: `${card.percent}%`, background: COLUMN_COLOR[card.column] }} /></span><span>{card.progress}</span></span>}
+  </button>;
 }
-
 function NoteCardView({ card, t }: { card: NoteCard; t: Dict }) {
-  return (
-    <button
-      type="button"
-      className={cardCls}
-      onClick={() => useWorkdeskViewStore.getState().setOpenNode({ kind: "note", id: card.id })}
-    >
-      <div className={headCls}>
-        <span className="flex shrink-0 text-[var(--text-muted)]"><NoteIcon /></span>
-        <span className="min-w-0 truncate text-[12px] text-[var(--text-primary)]">{card.title}</span>
-      </div>
-      <div className="min-h-0 flex-1 overflow-hidden whitespace-pre-wrap px-3 py-2.5 text-[12px] leading-[1.7] text-[var(--text-secondary)]">
-        {card.body}
-      </div>
-    </button>
-  );
+  // A note's first line is its name; the body shows what follows it.
+  const rest = overviewPlainText(card.body.startsWith(card.title) ? card.body.slice(card.title.length) : card.body);
+  return <button type="button" className="tc-overview-card tc-overview-note" onClick={() => openOverviewCard(card)}>
+    <span className="tc-overview-card-top"><NoteIcon /><span>{t.overview_kind.notes}</span></span>
+    <span className="tc-overview-card-name">{card.title}</span>
+    {(rest || card.title !== t.overview_empty_note) && <span className="tc-overview-card-body">{rest || t.overview_empty_note}</span>}
+  </button>;
 }
-
-function SectionHead({ title, summary }: { title: string; summary: string }) {
-  return (
-    <div className="mt-2 flex items-baseline gap-2">
-      <span className="tc-eyebrow">{title}</span>
-      <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">{summary}</span>
-    </div>
-  );
+/** The folder a file sits in, with the home folder shortened. */
+function fileFolder(path: string) {
+  return path.slice(0, path.lastIndexOf("/")).replace(/^\/Users\/[^/]+(?=\/|$)/, "~") || "/";
 }
-
-const gridCols = "grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]";
+/** What a file is and how big, read the same way its card reads it. */
+function FileRowDetails({ path, t }: { path: string; t: Dict }) {
+  const { info } = useFileInfo(path);
+  const ext = path.includes(".") ? path.slice(path.lastIndexOf(".") + 1).toUpperCase() : "";
+  const text = info && !info.ok ? t.file_tile_missing_title : [ext || t.overview_kind.files, info?.ok ? formatFileSize(info.size) : ""].filter(Boolean).join(" · ");
+  return <td className="tc-overview-table-details" title={path}><span>{text}</span></td>;
+}
+/** A native table keeps headers and cells aligned and announces column relationships. */
+function OverviewRow({ card, lines, now, t, typeLabel, profile }: { card: OverviewCard; lines: string[]; now: number; t: Dict; typeLabel: string; profile?: string }) {
+  const name = cardName(card);
+  const context = card.kind === "terminal" ? card.subtitle : card.kind === "browser" ? profile : card.kind === "file" ? fileFolder(card.path) : "";
+  const details = card.kind === "terminal" ? overviewPlainText(lines.join("\n")) : card.kind === "browser" ? card.url : card.kind === "task" ? [card.progress, card.note].filter(Boolean).join(" — ") : card.kind === "note" ? overviewPlainText(card.body.startsWith(card.title) ? card.body.slice(card.title.length) : card.body) : "";
+  return <tr data-attention={(card.kind === "terminal" && card.state === "attention") || (card.kind === "task" && card.column === "needs") || undefined}>
+    <th scope="row"><button type="button" className="tc-overview-open" onClick={() => openOverviewCard(card)} title={name}><CardIcon card={card} /><span className="truncate">{name}</span></button></th>
+    <td className="tc-overview-table-type">{typeLabel}</td>
+    <td className="tc-overview-table-context" title={context}><span>{context || "—"}</span></td>
+    {card.kind === "file" ? <FileRowDetails path={card.path} t={t} />
+      : <td className="tc-overview-table-details" title={details}><span>{details || "—"}</span></td>}
+    <td className="tc-overview-table-status"><CardStatus card={card} now={now} t={t} /></td>
+  </tr>;
+}
 
 export function WorkdeskView() {
   const t = useT();
+  const orientation = useWorkdeskViewStore(s => s.tabOrientation);
+  const pinned = useWorkdeskViewStore(s => s.tabsPinned);
+  const [pane, setPane] = useState<HTMLElement | null>(null);
+  const [paneWidth, setPaneWidth] = useState(800);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const resultsRegion = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  const [type, setType] = useState<OverviewType>("all");
+  const [state, setState] = useState<OverviewState>("all");
+  const [sort, setSort] = useState<OverviewSort>("attention");
+  const [list, setList] = useState(false);
+  useLayoutEffect(() => {
+    if (!pane) return;
+    const measure = () => setPaneWidth(pane.getBoundingClientRect().width);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [pane]);
+  const widths = navigationWidths(paneWidth, pinned);
   const mode = useWorkdeskViewStore((s) => s.mode);
   const openNode = useWorkdeskViewStore((s) => s.openNode);
   const setOpenNode = useWorkdeskViewStore((s) => s.setOpenNode);
@@ -393,6 +326,9 @@ export function WorkdeskView() {
     return () => window.clearInterval(timer);
   }, [mode, terminalIds, openCard]);
 
+  const inventory = useMemo(() => overviewInventory(sections, fileTiles), [sections, fileTiles]);
+  const result = useMemo(() => queryOverview(inventory, query, type, state, sort), [inventory, query, type, state, sort]);
+  const typeLabels: Record<OverviewType, string> = { all: t.nav_all, agents: t.workdesk_section_agents, browsers: t.workdesk_section_browsers, tasks: t.tb.navTasks, notes: t.workdesk_section_notes, files: t.workdesk_section_files, terminals: t.workdesk_section_terminals };
   if (mode !== "grid") return null;
 
   // The strip: every terminal and browser, and a note while it's open.
@@ -437,10 +373,11 @@ export function WorkdeskView() {
   const linesOf = (card: TerminalCard) => (card.chatMode ? lastReply(transcripts[card.id]) : (tails[card.id] ?? []));
   const empty = sections.counts.all === 0 && fileTiles.length === 0;
   const browserWindow = openCard?.kind === "browser";
-  const barGlass = browserWindow ? "pointer-events-auto bg-[var(--chrome-glass)] [backdrop-filter:var(--glass-filter)] [-webkit-backdrop-filter:var(--glass-filter)]" : "";
+
 
   return (
     <section
+      ref={setPane}
       className="tc-float tc-view-in fixed z-[30] flex flex-col overflow-hidden"
       style={{
         left,
@@ -461,190 +398,75 @@ export function WorkdeskView() {
         setOpenNode(null);
       }}
     >
-      <div className={`flex h-12 shrink-0 items-center border-b border-[var(--border)] px-2.5 ${barGlass}`}>
-        {/* Add an agent, terminal, browser, task or note; it opens here.
-            It and the overview stay put while the tabs scroll. */}
-        <AddNodeMenu onAdded={(node) => setOpenNode(node)} />
-        <button
-          type="button"
-          className="tc-rail-btn ml-1 flex h-[30px] shrink-0 items-center gap-1.5 px-2 text-[12px] outline-none"
-          data-on={openCard ? undefined : ""}
-          aria-pressed={!openCard}
-          aria-label={t.workdesk_overview}
-          title={t.workdesk_overview}
-          onClick={() => setOpenNode(null)}
-          style={{ color: openCard ? "var(--text-muted)" : "var(--text-primary)" }}
-        >
-          <GridViewIcon size={14} />
-        </button>
-        <span className="mx-1.5 h-[18px] w-px shrink-0 bg-[var(--border)]" aria-hidden="true" />
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" role="tablist">
-          {tabCards.map((card) => {
-            const active = card === openCard;
-            const icon =
-              card.kind === "terminal" && card.isAgent ? agentIcon(card.type) : card.kind === "session" && card.agent ? agentIcon(card.agent) : null;
-            const label = card.kind === "terminal" ? card.label : card.title;
-            const closeLabel = card.kind === "note" ? t.workdesk_tab_hide(label) : t.workdesk_tab_close(label);
-            return (
-              <div
-                key={`${card.kind}:${card.id}`}
-                role="tab"
-                aria-selected={active}
-                className={`group/tab tc-rail-btn relative flex h-[30px] max-w-[160px] shrink-0 items-center pl-2.5 text-[12px] ${active ? "pr-7" : "pr-2.5"}`}
-                data-on={active ? "" : undefined}
-                style={{ color: active ? "var(--text-primary)" : "var(--text-muted)" }}
-              >
-                {/* The open tab's close button has its own place, so its name is
-                    whole. On another it shows over the end of the name, which
-                    fades under it. */}
-                <button
-                  type="button"
-                  className={`flex min-w-0 items-center gap-1.5 outline-none ${active ? "" : TAB_FADE_ON_HOVER}`}
-                  onClick={() => setOpenNode({ kind: card.kind, id: card.id })}
-                  title={label}
-                >
-                  {icon ? (
-                    <img src={icon} alt="" className="h-3.5 w-3.5 shrink-0 object-contain" draggable={false} />
-                  ) : (
-                    <span className="flex shrink-0">
-                      {card.kind === "browser" ? (
-                        <BrowserTabIcon cardId={card.id} favicon={card.favicon} />
-                      ) : card.kind === "note" ? (
-                        <NoteIcon />
-                      ) : card.kind === "tasks" ? (
-                        <TaskIcon />
-                      ) : card.kind === "file" || card.kind === "tool" ? (
-                        <FileIcon />
-                      ) : card.kind === "session" ? (
-                        <HistoryIcon />
-                      ) : (
-                        <ShellIcon />
-                      )}
-                    </span>
-                  )}
-                  <span className="truncate">{label}</span>
-                  {card.kind === "browser" && <BrowserTabSound cardId={card.id} />}
-                  {card.kind === "terminal" && card.state === "active" && (
-                    <span className="tc-live-pip inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--cyan)" }} aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className={`absolute right-1 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 ${active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100"}`}
-                  onClick={() => closeTab(card)}
-                  aria-label={closeLabel}
-                  title={closeLabel}
-                >
-                  <svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                    <path d="M4 4l8 8M12 4l-8 8" />
-                  </svg>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
+      <WorkdeskNavigation cards={tabCards} active={openCard} close={closeTab} width={widths.expanded} reserved={widths.allocated} />
+      <div className="tc-workdesk-body flex min-h-0 flex-1 flex-col" style={{ marginLeft: orientation === "vertical" ? widths.allocated : 0, paddingTop: orientation === "horizontal" ? 48 : 0 }}>
       {openCard && (
         <div className="flex min-h-0 flex-1 flex-col" role="tabpanel">
           <WorkdeskTab card={openCard} />
         </div>
       )}
 
-      {!openCard && <FolderBar />}
       {!openCard && (
-      <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-24 pt-3">
-        {/* No folder yet: the same setup as the empty canvas. A workdesk
-            with folders but nothing open says how to add something. */}
-        {empty && projects.length === 0 && (
-          <div className="relative min-h-[420px]">
-            <CanvasEmptyState />
+      <div className="tc-overview-scroll">
+        <header className="tc-overview-header">
+          <div className="tc-overview-heading-row">
+            <div className="tc-overview-heading"><h1>{t.nav_overview}</h1><span className="tc-overview-total">{inventory.length}</span></div>
+            <FolderBar inline />
+            <label className="tc-overview-search">
+              <Search size={15} aria-hidden="true" />
+              <input ref={searchInput} type="search" onKeyDown={e => { if (e.key === "ArrowDown") { const first = resultsRegion.current?.querySelector<HTMLButtonElement>("button"); if (first) { e.preventDefault(); first.focus(); } } }} aria-label={t.nav_search} placeholder={t.nav_search} value={query} onChange={e => setQuery(e.target.value)} />
+            </label>
           </div>
-        )}
-        {empty && projects.length > 0 && (
-          <div className="py-16 text-center text-[13px] text-[var(--text-secondary)]">{t.workdesk_empty}</div>
-        )}
-        <div className="flex flex-col gap-2.5">
-          {sections.agents.length > 0 && (
-            <>
-              <SectionHead title={t.workdesk_section_agents} summary={t.workdesk_agents_summary(sections.agents.length, sections.runningAgents)} />
-              <div className={gridCols}>
-                {sections.agents.map((card) => (
-                  <TerminalCardView key={card.id} card={card} lines={linesOf(card)} now={now} t={t} />
-                ))}
+          <div className="tc-overview-toolbar">
+            <div className="tc-overview-facets" role="group" aria-label={t.nav_type_filter}>
+              {overviewTypes.map(key => <button key={key} type="button" aria-pressed={type === key} onClick={() => setType(key)}>{typeLabels[key]}<span>{result.counts[key]}</span></button>)}
+            </div>
+            <div className="tc-overview-options">
+              <label><span>{t.nav_state}</span><select aria-label={t.nav_state} value={state} onChange={e => setState(e.target.value as OverviewState)}>
+                <option value="all">{t.nav_all_states}</option><option value="attention">{t.workdesk_state_needs_you}</option><option value="running">{t.nav_running}</option><option value="done">{t.workdesk_state_done}</option><option value="idle">{t.workdesk_state_idle}</option>
+              </select></label>
+              <label><span>{t.nav_sort}</span><select aria-label={t.nav_sort} value={sort} onChange={e => setSort(e.target.value as OverviewSort)}>
+                <option value="attention">{t.nav_attention}</option><option value="name">{t.nav_name}</option><option value="type">{t.nav_type}</option>
+              </select></label>
+              <div className="tc-overview-view-controls" role="group" aria-label={t.workdesk_view_as}>
+                <button type="button" aria-label={t.nav_grid} title={t.nav_grid} aria-pressed={!list} onClick={() => setList(false)}><LayoutGrid size={15} /></button>
+                <button type="button" aria-label={t.nav_list} title={t.nav_list} aria-pressed={list} onClick={() => setList(true)}><List size={15} /></button>
               </div>
-            </>
-          )}
-          {sections.terminals.length > 0 && (
-            <>
-              <SectionHead title={t.workdesk_section_terminals} summary={String(sections.terminals.length)} />
-              <div className={gridCols}>
-                {sections.terminals.map((card) => (
-                  <TerminalCardView key={card.id} card={card} lines={linesOf(card)} now={now} t={t} />
-                ))}
-              </div>
-            </>
-          )}
-          {sections.browserGroups.length > 0 && (
-            <>
-              <SectionHead
-                title={t.workdesk_section_browsers}
-                summary={t.workdesk_browsers_summary(sections.browserGroups.length, sections.counts.browsers)}
-              />
-              {sections.browserGroups.map((group) => (
-                <div key={group.identityId} className="flex flex-col gap-1.5">
-                  <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
-                    <span
-                      className="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold"
-                      style={{ background: "var(--surface-hover)", color: "var(--text-primary)" }}
-                      aria-hidden="true"
-                    >
-                      {group.name.slice(0, 1).toUpperCase()}
-                    </span>
-                    {group.name}
-                  </div>
-                  <div className={gridCols}>
-                    {group.cards.map((card) => (
-                      <BrowserCardView key={card.id} card={card} picture={snapshots[card.id]} />
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </>
-          )}
-          {sections.tasks.length > 0 && (
-            <>
-              <SectionHead title={t.tb.navTasks} summary={String(sections.tasks.length)} />
-              <div className={gridCols}>
-                {sections.tasks.map((card) => (
-                  <TaskCardView key={card.id} card={card} t={t} />
-                ))}
-              </div>
-            </>
-          )}
-          {sections.notes.length > 0 && (
-            <>
-              <SectionHead title={t.workdesk_section_notes} summary={String(sections.notes.length)} />
-              <div className={gridCols}>
-                {sections.notes.map((card) => (
-                  <NoteCardView key={card.id} card={card} t={t} />
-                ))}
-              </div>
-            </>
-          )}
-          {fileTiles.length > 0 && (
-            <>
-              <SectionHead title={t.workdesk_section_files} summary={String(fileTiles.length)} />
-              <div className={gridCols}>
-                {fileTiles.map((tile) => (
-                  <FileCardView key={tile.id} tile={tile} />
-                ))}
-              </div>
-            </>
-          )}
+            </div>
+          </div>
+        </header>
+        {empty && projects.length === 0 && <div className="relative min-h-[420px]"><CanvasEmptyState /></div>}
+        {empty && projects.length > 0 && <div className="py-16 text-center text-[13px] text-[var(--text-secondary)]">{t.workdesk_empty}</div>}
+        <div role="status" className="sr-only">{t.nav_results(result.visible.length)}</div>
+        {!empty && result.visible.length === 0 && <div className="py-12 text-center text-[13px] text-[var(--text-secondary)]">
+          <p>{t.nav_no_results}</p><button type="button" className="tc-nav-control mx-auto mt-3" onClick={() => { setQuery(""); setType("all"); setState("all"); }}>{t.nav_clear}</button>
+        </div>}
+        <div ref={resultsRegion} className="tc-overview-results" onKeyDown={e => {
+          if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+          const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          if (index < 0) return;
+          e.preventDefault();
+          if (e.key === "ArrowUp" && index === 0) { searchInput.current?.focus(); return; }
+          const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : Math.max(0, Math.min(buttons.length - 1, index + (["ArrowLeft", "ArrowUp"].includes(e.key) ? -1 : 1)));
+          buttons[next]?.focus();
+        }}>
+          {list ? <div className="tc-overview-table-wrap"><table className="tc-overview-table" aria-label={t.nav_overview}>
+            <colgroup><col className="tc-overview-col-name" /><col className="tc-overview-col-type" /><col className="tc-overview-col-context" /><col /><col className="tc-overview-col-status" /></colgroup>
+            <thead><tr><th scope="col">{t.nav_name}</th><th scope="col" className="tc-overview-table-type">{t.nav_type}</th><th scope="col" className="tc-overview-table-context">{t.overview_context}</th><th scope="col" className="tc-overview-table-details">{t.overview_details}</th><th scope="col">{t.nav_state}</th></tr></thead>
+            <tbody>{result.visible.map(card => <OverviewRow key={`${card.kind}:${card.id}`} card={card} lines={card.kind === "terminal" ? linesOf(card) : []} now={now} t={t} typeLabel={t.overview_kind[overviewType(card) as Exclude<OverviewType, "all">]} profile={card.kind === "browser" ? identities[card.identityId]?.name : undefined} />)}</tbody>
+          </table></div> : <div className="tc-overview-grid">
+            {result.visible.map(card => card.kind === "terminal" ? <TerminalCardView key={`${card.kind}:${card.id}`} card={card} lines={linesOf(card)} now={now} t={t} />
+              : card.kind === "browser" ? <BrowserCardView key={`${card.kind}:${card.id}`} card={card} picture={snapshots[card.id]} profile={identities[card.identityId]?.name ?? t.workdesk_section_browsers} t={t} />
+              : card.kind === "task" ? <TaskCardView key={`${card.kind}:${card.id}`} card={card} t={t} />
+              : card.kind === "note" ? <NoteCardView key={`${card.kind}:${card.id}`} card={card} t={t} />
+              : <FileCardView key={`${card.kind}:${card.id}`} tile={fileTiles.find(tile => tile.id === card.id)!} />)}
+          </div>}
+
         </div>
       </div>
       )}
+      </div>
       <ConfirmDialog
         open={closing !== null}
         title={closing ? t.workdesk_close_title(closing.title) : ""}

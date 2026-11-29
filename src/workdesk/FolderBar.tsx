@@ -15,7 +15,7 @@ import { confirmAsync } from "../components/ui/confirmAsync";
  * editor, or removes it from the workdesk (the files stay). The Sessions
  * tree keeps the fuller actions (worktrees, delete from disk).
  */
-export function FolderBar() {
+export function FolderBar({ inline = false }: { inline?: boolean }) {
   const t = useT();
   const projects = useProjectStore((s) => s.projects);
   const editorItems = useEditorItems();
@@ -49,24 +49,21 @@ export function FolderBar() {
   };
 
   return (
-    <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3.5 pt-3" aria-label={t.folder_bar_label}>
-      <span className="tc-eyebrow mr-1 shrink-0">{t.folder_bar_label}</span>
+    <div className={inline ? "tc-overview-folders" : "flex shrink-0 items-center gap-1.5 overflow-x-auto px-3.5 pt-3"} aria-label={t.folder_bar_label}>
+      {!inline && <span className="tc-eyebrow mr-1 shrink-0">{t.folder_bar_label}</span>}
       {projects.map((project) => (
-        <button
+        <div
           key={project.id}
-          type="button"
           title={project.path}
-          onClick={() => show(project.id)}
           onContextMenu={(e) => {
             e.preventDefault();
             setMenu({ x: e.clientX, y: e.clientY, projectId: project.id });
           }}
           className="group inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_60%,transparent)] pl-3 pr-1 text-[12px] text-[var(--text-primary)] hover:border-[var(--border-hover)]"
         >
-          {project.name}
-          <span
-            role="button"
-            tabIndex={0}
+          <button type="button" className="min-w-0 truncate py-1 pr-1" onClick={() => show(project.id)}>{project.name}</button>
+          <button
+            type="button"
             aria-label={t.folder_menu(project.name)}
             title={t.folder_menu(project.name)}
             onClick={(e) => {
@@ -86,8 +83,8 @@ export function FolderBar() {
             <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
               <path d="M4 6l4 4 4-4" />
             </svg>
-          </span>
-        </button>
+          </button>
+        </div>
       ))}
       <button
         type="button"
