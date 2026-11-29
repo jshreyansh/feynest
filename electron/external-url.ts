@@ -48,3 +48,19 @@ export function isEmbeddedAuthBlockedUrl(url: string): boolean {
   }
 }
 
+
+/**
+ * Whether Tacit's own window may go to `target`: only a reload of the app
+ * itself (same origin, or the packaged app's file). Anything else would
+ * replace the app with a web page that has no way back.
+ */
+export function isAppNavigation(current: string, target: string): boolean {
+  try {
+    const from = new URL(current);
+    const to = new URL(target);
+    if (from.protocol === "file:") return to.protocol === "file:" && to.pathname === from.pathname;
+    return to.origin === from.origin;
+  } catch {
+    return false;
+  }
+}

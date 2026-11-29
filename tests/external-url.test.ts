@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isEmbeddedAuthBlockedUrl, isSafeExternalUrl } from "../electron/external-url";
+import { isAppNavigation, isEmbeddedAuthBlockedUrl, isSafeExternalUrl } from "../electron/external-url";
 
 test("isSafeExternalUrl only allows http and https URLs", () => {
   assert.equal(isSafeExternalUrl("https://example.com/path"), true);
@@ -33,4 +33,13 @@ test("Google's sign-in pages leave a node; its silent session checks stay (SHR-1
     "https://mail.google.com/mail/u/0/",
     "not a url",
   ]) assert.equal(isEmbeddedAuthBlockedUrl(url), false, url);
+});
+
+test("Tacit's window only reloads itself; a web page never replaces it", () => {
+  assert.equal(isAppNavigation("http://localhost:5173/", "http://localhost:5173/?x=1"), true);
+  assert.equal(isAppNavigation("http://localhost:5173/", "https://support.claude.com/en/articles/1"), false);
+  assert.equal(isAppNavigation("file:///Applications/Tacit.app/dist/index.html", "file:///Applications/Tacit.app/dist/index.html#a"), true);
+  assert.equal(isAppNavigation("file:///Applications/Tacit.app/dist/index.html", "file:///etc/passwd"), false);
+  assert.equal(isAppNavigation("file:///Applications/Tacit.app/dist/index.html", "https://example.com"), false);
+  assert.equal(isAppNavigation("", "https://example.com"), false);
 });

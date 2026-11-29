@@ -265,7 +265,7 @@ import { NodeEventLog } from "./node-events";
 import { RecordNodes } from "./record-nodes";
 import { RecallService } from "./recall-service";
 import { getMemoryDirForWorkspace } from "./memory-service";
-import { isSafeExternalUrl, isEmbeddedAuthBlockedUrl } from "./external-url";
+import { isAppNavigation, isSafeExternalUrl, isEmbeddedAuthBlockedUrl } from "./external-url";
 import { WorkspaceSavePathRegistry } from "./workspace-save-path";
 import {
   findBestClaudeSession,
@@ -1422,6 +1422,16 @@ const TITLE_STRIP_HEIGHT = 28;
       void shell.openExternal(url);
     }
     return { action: "deny" };
+  });
+  // A plain link clicked anywhere in Tacit's own UI would otherwise load that
+  // page in place of the app, with no address bar and no way back. Links the
+  // UI means to open as a browser tile do that themselves; any other goes to
+  // the default browser.
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    const current = mainWindow?.webContents.getURL() ?? "";
+    if (isAppNavigation(current, url)) return;
+    event.preventDefault();
+    if (isSafeExternalUrl(url)) void shell.openExternal(url);
   });
 
   mainWindow.webContents.on("will-attach-webview", (_event, webPreferences) => {
