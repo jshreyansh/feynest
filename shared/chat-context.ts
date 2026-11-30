@@ -12,6 +12,8 @@ export function advertisedCompact(commands: unknown): boolean {
 
 export interface ContextPolicy { mode: "suggest" | "auto"; threshold: number }
 export const DEFAULT_CONTEXT_POLICY: ContextPolicy = { mode: "auto", threshold: 300_000 };
+/** T-16: the workdesk manager's chat reads its context on every step of long sessions, so it compacts earlier. */
+export const MANAGER_CONTEXT_POLICY: ContextPolicy = { mode: "auto", threshold: 150_000 };
 export function contextPolicy(value: unknown): ContextPolicy | null {
   if (!value || typeof value !== "object") return null;
   const p = value as Partial<ContextPolicy>;

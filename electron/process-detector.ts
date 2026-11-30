@@ -368,6 +368,31 @@ export async function detectCli(shellPid: number): Promise<{
   };
 }
 
+/**
+ * T-16: whether this CLI is running in a terminal: as the PTY's own process
+ * (an agent launched directly) or under it (one started from a shell). Read
+ * from a ps listing; anything unreadable is "no".
+ */
+export function cliRunsUnder(psOutput: string, rootPid: number, cliType: string): boolean {
+  const processes: ProcessEntry[] = [];
+  for (const line of psOutput.split("\n")) {
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/);
+    if (match) processes.push({ pid: parseInt(match[1], 10), ppid: parseInt(match[2], 10), args: match[3] });
+  }
+  const root = processes.find((p) => p.pid === rootPid);
+  if (root && matchCli(root.args) === cliType) return true;
+  return collectDescendantProcesses(processes, [rootPid]).some((p) => p.cliType === cliType);
+}
+
+export async function isCliRunningUnder(rootPid: number, cliType: string): Promise<boolean> {
+  if (process.platform === "win32") return (await getProcessSnapshot(rootPid)).descendantProcesses.some((p) => p.cliType === cliType);
+  const { command, args } = getProcessListCommand();
+  const output = await new Promise<string>((resolve) => {
+    execFile(command, args, { timeout: 10_000 }, (err, stdout) => resolve(err ? "" : stdout));
+  });
+  return cliRunsUnder(output, rootPid, cliType);
+}
+
 export async function getProcessSnapshot(
   shellPid: number,
 ): Promise<ProcessSnapshot> {

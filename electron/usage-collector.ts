@@ -132,9 +132,44 @@ export interface ModelUsage {
   calls: number;
 }
 
+/**
+ * T-16: one agent session's input on the day. `input` is everything its calls
+ * read (uncached, cache reads and cache writes); `cached` is the part read
+ * from cache. `largestContext` is the most one call read.
+ */
+export interface SessionUsage {
+  id: string;
+  provider: "claude" | "codex" | "kimi" | "wuu";
+  projectPath: string;
+  input: number;
+  cached: number;
+  calls: number;
+  largestContext: number;
+  lastAt: string;
+}
+
+export function summarizeSessionUsage(id: string, provider: SessionUsage["provider"], records: readonly UsageRecord[]): SessionUsage | null {
+  if (!records.length) return null;
+  const out: SessionUsage = { id, provider, projectPath: records[0].projectPath || "", input: 0, cached: 0, calls: 0, largestContext: 0, lastAt: records[0].ts };
+  for (const r of records) {
+    const read = r.input + r.cacheRead + r.cacheCreate5m + r.cacheCreate1h;
+    out.input += read;
+    out.cached += r.cacheRead;
+    out.calls++;
+    if (read > out.largestContext) out.largestContext = read;
+    if (r.ts > out.lastAt) out.lastAt = r.ts;
+    if (!out.projectPath && r.projectPath) out.projectPath = r.projectPath;
+  }
+  return out;
+}
+
+const SESSION_USAGE_LIMIT = 30;
+
 export interface UsageSummary {
   date: string;
   sessions: number;
+  /** The day's heaviest sessions by input, most first (T-16). */
+  sessionUsage: SessionUsage[];
   totalInput: number;
   totalOutput: number;
   totalCacheRead: number;
@@ -1124,6 +1159,7 @@ export async function collectUsage(
 
   const allRecords: UsageRecord[] = [];
   const sessionPaths = new Set<string>();
+  const sessionUsage: SessionUsage[] = [];
 
   const claudeFiles = findClaudeJsonlFiles();
   for (let i = 0; i < claudeFiles.length; i++) {
@@ -1140,6 +1176,8 @@ export async function collectUsage(
     if (records.length > 0) {
       allRecords.push(...records);
       sessionPaths.add(f);
+      const session = summarizeSessionUsage(path.basename(f).replace(/\.[^.]+$/, ""), "claude", records);
+      if (session) sessionUsage.push(session);
     }
   }
 
@@ -1158,6 +1196,8 @@ export async function collectUsage(
     if (records.length > 0) {
       allRecords.push(...records);
       sessionPaths.add(f);
+      const session = summarizeSessionUsage(path.basename(f).replace(/\.[^.]+$/, ""), "codex", records);
+      if (session) sessionUsage.push(session);
     }
   }
 
@@ -1176,6 +1216,8 @@ export async function collectUsage(
     if (records.length > 0) {
       allRecords.push(...records);
       sessionPaths.add(f);
+      const session = summarizeSessionUsage(path.basename(f).replace(/\.[^.]+$/, ""), "kimi", records);
+      if (session) sessionUsage.push(session);
     }
   }
 
@@ -1194,6 +1236,8 @@ export async function collectUsage(
     if (records.length > 0) {
       allRecords.push(...records);
       sessionPaths.add(f);
+      const session = summarizeSessionUsage(path.basename(f).replace(/\.[^.]+$/, ""), "wuu", records);
+      if (session) sessionUsage.push(session);
     }
   }
 
@@ -1268,6 +1312,7 @@ export async function collectUsage(
   const summary = {
     date: dateStr,
     sessions: sessionPaths.size,
+    sessionUsage: sessionUsage.sort((a, b) => b.input - a.input).slice(0, SESSION_USAGE_LIMIT),
     totalInput,
     totalOutput,
     totalCacheRead,

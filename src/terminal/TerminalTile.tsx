@@ -62,6 +62,7 @@ import { useHandoffDragStore } from "../stores/handoffDragStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useTurnUndo } from "./useTurnUndo";
 import { BypassBadge } from "./BypassBadge";
+import { TerminalContextChip } from "./TerminalContextChip";
 import { hasBypassArgs } from "./cliConfig";
 import { useViewportFocusStore } from "../stores/viewportFocusStore";
 import { useManagerChatStore } from "../stores/managerChatStore";
@@ -984,6 +985,7 @@ export function TerminalTile({
         </span>
         <HierarchyBadges terminal={terminal} />
         <BypassBadge terminal={terminal} />
+        <TerminalContextChip terminal={terminal} projectId={projectId} worktreeId={worktreeId} />
         <span
           className="shrink-0 whitespace-nowrap text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--border)] rounded px-1 py-0.5 transition-colors duration-quick cursor-pointer"
           style={{ fontFamily: '"Geist Mono", monospace' }}

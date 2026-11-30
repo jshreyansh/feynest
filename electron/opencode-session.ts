@@ -157,6 +157,24 @@ function buildEvent(
   };
 }
 
+/**
+ * T-16: what an assistant step's call read, from OpenCode's own accounting
+ * (input excludes the cache, so reads and writes are added). Only a finished
+ * step has its full count; anything missing is unknown, not zero.
+ */
+function openCodeContextEvent(
+  row: { time_updated?: number | null; time_created?: number | null },
+  message: Record<string, unknown>,
+): NormalizedSessionTelemetryEvent | null {
+  const time = getObject(message.time);
+  if (!getString(message.finish) && typeof time?.completed !== "number") return null;
+  const tokens = getObject(message.tokens), cache = getObject(tokens?.cache);
+  const parts = [tokens?.input, cache?.read, cache?.write];
+  if (!parts.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)) return null;
+  const total = (parts as number[]).reduce((a, n) => a + n, 0);
+  return total > 0 ? buildEvent({ at: toIso(row.time_updated ?? row.time_created), event_type: "context_size", context_tokens: Math.round(total) }) : null;
+}
+
 function eventFromOpenCodeMessage(
   row: OpenCodeMessageRow,
   message: Record<string, unknown>,
@@ -433,7 +451,9 @@ function readOpenCodeEntries(
   for (const row of rows) {
     const entry = safeParseObject(row.data);
     if (!row.id || !entry) continue;
-    for (const item of eventsFromOpenCodeEntry(row, entry)) {
+    const sized = row.type === "assistant" ? openCodeContextEvent(row, entry) : null;
+    const items = sized ? [...eventsFromOpenCodeEntry(row, entry), { key: `context:${row.id}:${row.time_updated ?? row.time_created ?? 0}`, events: [sized] }] : eventsFromOpenCodeEntry(row, entry);
+    for (const item of items) {
       if (seenEventKeys.has(item.key)) continue;
       eventKeys.push(item.key);
       events.push(...item.events);
@@ -736,7 +756,11 @@ export function readOpenCodeSessionTelemetry(
         let nextEvents: NormalizedSessionTelemetryEvent[] = [];
         if (item.kind === "message") {
           const message = safeParseObject(row.data);
-          if (message) nextEvents = eventFromOpenCodeMessage(row, message);
+          if (message) {
+            nextEvents = eventFromOpenCodeMessage(row, message);
+            const sized = getString(message.role) === "assistant" ? openCodeContextEvent(row, message) : null;
+            if (sized) nextEvents.push(sized);
+          }
         } else {
           const message = safeParseObject(item.row.message_data);
           if (part) nextEvents = eventFromOpenCodePart(row, part, message);

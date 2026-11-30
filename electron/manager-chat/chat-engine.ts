@@ -71,6 +71,11 @@ export interface ChatEngineDeps {
     getChat?: (terminalId: string) => string | null;
     setChat?: (terminalId: string, mode: string | null) => void;
   };
+  /**
+   * The policy for a chat nobody set one for (T-16): the workdesk manager's
+   * compacts earlier. A per-chat setting always wins.
+   */
+  defaultContext?: (terminalId: string) => ContextPolicy;
   log?: (line: string) => void;
   now?: () => Date;
   /** The last `bytes` of a job's output file, or null when it can't be read (T-3). */
@@ -239,7 +244,7 @@ export class ChatEngine {
       }
     }
     if (!ownsSession()) return;
-    this.record(request.terminalId, { kind: "context_policy", policy: this.deps.modes?.getContext?.(request.terminalId) ?? session.control.contextPolicy ?? DEFAULT_CONTEXT_POLICY });
+    this.record(request.terminalId, { kind: "context_policy", policy: this.contextPolicyFor(request.terminalId) });
     this.record(request.terminalId, { kind: "context_controls", controls: { compact: false } });
     session.control = { ...session.control, contextStale: true, running: false, approvals: [], questions: [], compaction: null };
     const kept = this.deps.limits?.get(request.agent);
@@ -332,6 +337,18 @@ export class ChatEngine {
         this.compact(terminalId);
       }, 0);
     }
+  }
+
+  private contextPolicyFor(terminalId: string): ContextPolicy {
+    return this.deps.modes?.getContext?.(terminalId) ?? this.deps.defaultContext?.(terminalId) ?? DEFAULT_CONTEXT_POLICY;
+  }
+
+  /** The manager role moved: a chat with no setting of its own takes its new default. */
+  refreshContextPolicy(terminalId: string): void {
+    const session = this.sessions.get(terminalId);
+    if (!session) return;
+    const policy = this.contextPolicyFor(terminalId), current = session.control.contextPolicy;
+    if (current.mode !== policy.mode || current.threshold !== policy.threshold) this.record(terminalId, { kind: "context_policy", policy });
   }
 
   configureContext(terminalId: string, raw: unknown): { ok: boolean; reason?: string } {

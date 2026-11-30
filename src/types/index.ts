@@ -368,9 +368,22 @@ export interface ModelUsage {
   calls: number;
 }
 
+/** T-16: one agent session's input on the day; `cached` is the part of `input` read from cache. */
+export interface SessionUsage {
+  id: string;
+  provider: "claude" | "codex" | "kimi" | "wuu";
+  projectPath: string;
+  input: number;
+  cached: number;
+  calls: number;
+  largestContext: number;
+  lastAt: string;
+}
+
 export interface UsageSummary {
   date: string;
   sessions: number;
+  sessionUsage: SessionUsage[];
   totalInput: number;
   totalOutput: number;
   totalCacheRead: number;
@@ -1323,6 +1336,7 @@ export interface TacitAPI {
   };
   composer: {
     submit: (request: ComposerSubmitRequest) => Promise<ComposerSubmitResult>;
+    compactAgent: (terminalId: string, ptyId: number) => Promise<{ ok: boolean; reason?: "invalid" | "unsupported" | "not_attached" | "not_running" | "busy" | "draft" | "failed"; detail?: string }>;
   };
   usage: {
     query: (dateStr: string) => Promise<UsageSummary>;

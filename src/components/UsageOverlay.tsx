@@ -23,6 +23,7 @@ import {
   CacheRateSection,
   ProjectsContent,
   ModelsContent,
+  SessionsContent,
   deriveActiveUsage,
   fmtCost,
   fmtTokens,
@@ -838,6 +839,13 @@ export function UsageOverlay() {
                         totalCost={activeSummary.totalCost}
                         animate={true}
                       />
+                    </div>
+                  </SectionCard>
+                )}
+                {(summary?.sessionUsage?.length ?? 0) > 0 && (
+                  <SectionCard title={t.usage_session_list}>
+                    <div className="px-4 py-3">
+                      <SessionsContent t={t} sessions={summary!.sessionUsage} animate={true} />
                     </div>
                   </SectionCard>
                 )}

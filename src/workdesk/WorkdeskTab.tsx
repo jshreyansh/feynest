@@ -15,6 +15,7 @@ import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { hasChatMode } from "../actions/managerChatMode";
 import type { BrowserCard, TabCard, TerminalCard } from "./workdeskModel";
 import { PastSessionTab } from "../toolbar/SessionReader";
+import { TerminalContextChip, useLargeContext } from "../terminal/TerminalContextChip";
 import { TasksView } from "../tasks/TasksView";
 import { FileEditorDrawer } from "../components/FileEditorDrawer";
 import { SessionChatBody } from "../toolbar/chat/SessionChat";
@@ -52,6 +53,7 @@ function ViewSwitch({ card, busy, t, extra }: { card: TerminalCard; busy: boolea
         <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-muted)]">{card.subtitle}</span>
       )}
       <BypassBadge terminal={card.launch} />
+      <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} />
       {extra}
       <AgentModeSwitch
         terminalId={card.id}
@@ -73,6 +75,7 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
   const openChat = useChatDockStore((s) => s.setOpen);
   const transcript = useManagerTranscript(card.chatMode ? card.id : null);
   const switchable = hasChatMode(card.type);
+  const largeContext = useLargeContext(card.id, card.chatMode);
   const busy = card.chatMode ? transcript.running : card.state === "active";
   // Undo, as on the tile (T10).
   const turnUndo = useTurnUndo(card.id, card.chatMode);
@@ -133,9 +136,10 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
           }
         />
       ) : (
-        (undoButton || findAgentAdapter(card.type)) && (
+        (undoButton || findAgentAdapter(card.type) || largeContext) && (
           <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-1.5">
             <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-muted)]">{card.subtitle}</span>
+            <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} />
             <StartedWithMemory terminalId={card.id} variant="tile" />
             {undoButton}
           </div>

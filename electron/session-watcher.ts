@@ -10,6 +10,7 @@ import type {
   NormalizedSessionTelemetryEvent,
   TelemetryTurnState,
 } from "../shared/telemetry.ts";
+import { claudeContextTokens, codexContextTokens } from "../shared/context-size.ts";
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 
@@ -417,6 +418,8 @@ export function parseSessionTelemetryLine(
     // (`ai-title`), or the person does with /rename (`custom-title`).
     const title = parsed.type === "ai-title" ? getString(parsed.aiTitle) : parsed.type === "custom-title" ? getString(parsed.customTitle) : undefined;
     if (title?.trim()) return [buildEvent({ at, event_type: "session_title", title: title.trim() })];
+    // Compaction makes the last size reading stale until the next call reports one.
+    if (parsed.type === "system" && parsed.subtype === "compact_boundary") return [buildEvent({ at, event_type: "context_size", context_tokens: null })];
     const events: NormalizedSessionTelemetryEvent[] = [];
     if (parsed.type === "assistant") {
       const message = getObject(parsed.message);
@@ -502,6 +505,9 @@ export function parseSessionTelemetryLine(
           }),
         );
       }
+      // A subagent's call reads its own context, not this session's.
+      const contextTokens = parsed.isSidechain === true ? null : claudeContextTokens(message?.usage);
+      if (contextTokens !== null) events.push(buildEvent({ at, event_type: "context_size", context_tokens: contextTokens }));
       return events;
     }
 
@@ -814,6 +820,7 @@ export function parseSessionTelemetryLine(
           at,
           event_type: "token_count",
           token_total: tokenTotal,
+          ...(codexContextTokens(info) === null ? {} : { context_tokens: codexContextTokens(info) }),
           turn_state: "in_turn",
         }),
       ];
@@ -823,6 +830,7 @@ export function parseSessionTelemetryLine(
         buildEvent({
           at,
           event_type: "context_compacted",
+          context_tokens: null,
         }),
       ];
     }
@@ -1033,7 +1041,7 @@ export function parseSessionTelemetryLine(
   }
 
   if (parsed.type === "compacted") {
-    return [buildEvent({ at, event_type: "compacted" })];
+    return [buildEvent({ at, event_type: "compacted", context_tokens: null })];
   }
 
   return [];

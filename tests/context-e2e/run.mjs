@@ -39,10 +39,19 @@ try {
   await page.getByRole("button", { name: "Run fixture task" }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="context"]').textContent === "400012");
   assert.equal(await page.getByTestId("compaction").textContent(), "none");
+  // T-16: the chat shows the stronger size warning past 400k, and nothing once compaction leaves it unknown/small.
+  const chip = page.locator("[data-context-size]");
+  assert.equal(await chip.getAttribute("data-context-size"), "very_large");
+  assert.equal((await chip.textContent()).trim(), "400k context");
+  await chip.getByRole("button").click();
+  await page.getByRole("dialog", { name: "Large session: 400k tokens of context" }).waitFor();
+  await page.screenshot({ path: path.join(tmp, "size-chip-400k.png") });
+  await page.keyboard.press("Escape");
   await openControls();
   await page.getByRole("button", { name: "Compact", exact: true }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="compaction"]').textContent === "completed");
   await page.waitForFunction(() => document.querySelector('[data-testid="context"]').textContent === "3012");
+  assert.equal(await page.locator("[data-context-size]").count(), 0, "no size chip after compaction");
   // The actual preload/IPC/store restores the setting after renderer reload.
   await page.reload(); await page.getByRole("button", { name: "Context reduction", exact: true }).waitFor(); await openControls(); await policy.waitFor();
   assert.equal(await policy.inputValue(), "suggest");
@@ -63,5 +72,5 @@ try {
   const refused = await page.evaluate(() => window.tacit.chat.configureContext("qa", { mode: "auto", threshold: 1 }));
   assert.equal(refused.ok, false);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, checked: ["real preload + IPC + engine + native-protocol fixture", "manual compaction", "automatic compaction", "renderer reload retains policy", "invalid policy refused", "dark + light/narrow"], artifacts: tmp }));
+  console.log(JSON.stringify({ ok: true, checked: ["real preload + IPC + engine + native-protocol fixture", "manual compaction", "automatic compaction", "renderer reload retains policy", "invalid policy refused", "dark + light/narrow", "size chip at 400k, gone after compaction"], artifacts: tmp }));
 } catch (error) { if (app) { const page = app.windows()[0]; if (page) { console.error((await page.locator("body").innerText().catch(() => "no body")).slice(0,3000)); await page.screenshot({path:path.join(tmp,"failure.png")}).catch(()=>{}); } } throw error; } finally { if (app) { const timer = setTimeout(() => app.process().kill("SIGKILL"), 3000); await app.close().catch(() => {}); clearTimeout(timer); } await server.close(); }

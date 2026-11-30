@@ -102,7 +102,7 @@ import { landedState } from "./task-landed";
 import { registerTaskIpc } from "./task-ipc";
 import { snapshotSaysBusy } from "./wire-mailbox";
 import { sendToWindow } from "./window-events";
-import { detectCli } from "./process-detector";
+import { detectCli, isCliRunningUnder } from "./process-detector";
 import { ensureCliLauncher } from "./cli-launchers";
 import { getAgentShimDir, getTerminalExtraPathEntries } from "./agent-shims";
 import { prepareBridgeLaunch } from "./agent-launch";
@@ -264,6 +264,7 @@ import {
 } from "../shared/capture";
 import { ManagerRoleLog, getManagerRoleLogPath } from "./manager-role-log";
 import { isWorkspaceManagerBriefing } from "../shared/manager-role";
+import { DEFAULT_CONTEXT_POLICY, MANAGER_CONTEXT_POLICY } from "../shared/chat-context";
 import { findAntigravityConversation } from "./antigravity-session";
 import { workerCapsFor } from "../shared/worker-cap";
 import { NodeEventLog } from "./node-events";
@@ -650,6 +651,8 @@ const chatEngine = new ChatEngine({
     telemetryService.recordHookEvent(terminalId, { hook_event_name: "Stop", ...(sessionId ? { session_id: sessionId } : {}) }),
   limits: chatLimitStore(path.join(TACIT_DIR, "chat-limits.json")),
   modes: chatModeStore(path.join(TACIT_DIR, "chat-modes.json")),
+  // T-16: the workdesk manager's chat compacts from 150k; other chats from 300k.
+  defaultContext: (terminalId) => managerRoleLog.getCurrent()?.terminalId === terminalId ? MANAGER_CONTEXT_POLICY : DEFAULT_CONTEXT_POLICY,
   // The agent's own record of the session, so the chat shows what was said
   // in the terminal and before a restart, as the terminal does.
   loadHistory: async (agent, sessionId) => {
@@ -3058,7 +3061,10 @@ function setupIpc() {
         sessionFile?: string | null;
       } | null,
     ) => {
+      const before = managerRoleLog.getCurrent()?.terminalId ?? null;
       managerRoleLog.setRole(input);
+      const after = managerRoleLog.getCurrent()?.terminalId ?? null;
+      if (before !== after) for (const id of [before, after]) if (id) chatEngine.refreshContextPolicy(id);
     },
   );
 
@@ -3881,6 +3887,27 @@ function setupIpc() {
       }
     },
   );
+
+  // T-16: type the agent's own /compact into its terminal tile. Only the
+  // app's window; the PTY must be that terminal's; only Claude and Codex;
+  // only between turns and with nothing unsent typed there. The command is
+  // fixed, never text from the caller.
+  ipcMain.handle("terminal:compact-agent", async (event, terminalId: unknown, ptyId: unknown) => {
+    if (!isMainWindowSender(event)) return { ok: false, reason: "invalid" };
+    if (typeof terminalId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(terminalId) || typeof ptyId !== "number" || !Number.isInteger(ptyId)) return { ok: false, reason: "invalid" };
+    const snapshot = telemetryService.getTerminalSnapshot(terminalId);
+    const pid = ptyManager.getPid(ptyId);
+    if (!snapshot || telemetryService.terminalForPty(ptyId) !== terminalId || !pid) return { ok: false, reason: "not_attached" };
+    const running = await isCliRunningUnder(pid, snapshot.provider);
+    const blocker = telemetryService.terminalCompactBlocker(terminalId, running);
+    if (blocker) return { ok: false, reason: blocker };
+    telemetryService.noteCompactRequested(terminalId);
+    const result = await submitComposerRequest(
+      { terminalId, ptyId, terminalType: snapshot.provider as ComposerSubmitRequest["terminalType"], worktreePath: snapshot.worktree_path, text: "/compact", images: [] },
+      createDefaultComposerSubmitDeps(process.platform as "darwin" | "win32" | "linux", dataUrlToPngBuffer, (id: number, data: string) => ptyManager.write(id, data)),
+    );
+    return result.ok ? { ok: true } : { ok: false, reason: "failed", detail: result.error };
+  });
 
   ipcMain.handle(
     "composer:submit",

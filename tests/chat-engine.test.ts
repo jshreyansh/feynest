@@ -1076,3 +1076,43 @@ test("resuming native history cannot overwrite a saved context policy or reuse o
   assert.equal(engine.compact("t1").ok, false, "the replacement driver must advertise support itself");
   engine.stop("t1");
 });
+
+test("T-16: the workdesk manager's chat compacts automatically from 150k; other chats wait for 300k", async () => {
+  const MANAGER = { mode: "auto" as const, threshold: 150_000 }, OTHER = { mode: "auto" as const, threshold: 300_000 };
+  let manager = "t1";
+  const run = async (expectCompact: boolean) => {
+    const { child, engine, started } = setup("claude", null, undefined, { defaultContext: (id) => (id === manager ? MANAGER : OTHER) });
+    await started;
+    child.print({ type: "system", subtype: "init", session_id: "s", slash_commands: ["compact"] });
+    child.print({ type: "assistant", message: { id: "m", model: "claude", content: [], usage: { input_tokens: 2, cache_read_input_tokens: 160_000, cache_creation_input_tokens: 0, output_tokens: 1 } } });
+    child.print({ type: "result", subtype: "success" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(sentToClaude(child).filter((m) => m.type === "user").length, expectCompact ? 1 : 0);
+    return engine;
+  };
+  const asManager = await run(true);
+  assert.deepEqual(asManager.snapshot("t1").filter((e) => e.kind === "context_policy").at(-1), { kind: "context_policy", policy: MANAGER });
+  asManager.stop("t1");
+  manager = "someone-else";
+  (await run(false)).stop("t1");
+});
+
+test("T-16: a per-chat setting overrides the manager default, and a role move re-applies the default only without one", async () => {
+  let manager: string | null = "t1";
+  let saved: { mode: "auto" | "suggest"; threshold: number } | null = null;
+  const { engine, started } = setup("claude", null, undefined, {
+    defaultContext: (id) => (id === manager ? { mode: "auto", threshold: 150_000 } : { mode: "auto", threshold: 300_000 }),
+    modes: { get: () => null, set: () => {}, getContext: () => saved, setContext: (_id, p) => { saved = p; } },
+  });
+  await started;
+  const policy = () => engine.snapshot("t1").filter((e) => e.kind === "context_policy").at(-1);
+  assert.deepEqual(policy(), { kind: "context_policy", policy: { mode: "auto", threshold: 150_000 } });
+  manager = null;
+  engine.refreshContextPolicy("t1");
+  assert.deepEqual(policy(), { kind: "context_policy", policy: { mode: "auto", threshold: 300_000 } });
+  assert.equal(engine.configureContext("t1", { mode: "auto", threshold: 500_000 }).ok, true);
+  manager = "t1";
+  engine.refreshContextPolicy("t1");
+  assert.deepEqual(policy(), { kind: "context_policy", policy: { mode: "auto", threshold: 500_000 } }, "the chat's own setting wins");
+  engine.stop("t1");
+});

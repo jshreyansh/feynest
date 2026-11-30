@@ -1030,6 +1030,9 @@ contextBridge.exposeInMainWorld("tacit", {
   composer: {
     submit: (request: unknown) =>
       ipcRenderer.invoke("composer:submit", request),
+    /** T-16: the agent's own /compact, typed only while it is idle and nothing unsent is there. */
+    compactAgent: (terminalId: string, ptyId: number) =>
+      ipcRenderer.invoke("terminal:compact-agent", terminalId, ptyId),
   },
   usage: {
     query: (dateStr: string) => ipcRenderer.invoke("usage:query", dateStr),

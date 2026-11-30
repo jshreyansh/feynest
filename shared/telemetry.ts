@@ -62,6 +62,12 @@ export interface NormalizedSessionTelemetryEvent {
   call_id?: string;
   lifecycle?: "start" | "end";
   token_total?: number;
+  /**
+   * How much context the agent's last model call read (T-16): a number from
+   * the provider's own accounting, null when compaction made the last one
+   * stale. Absent means this line says nothing about it.
+   */
+  context_tokens?: number | null;
   turn_state?: TelemetryTurnState;
   meaningful_progress?: boolean;
   raw_ref?: string;
@@ -118,6 +124,9 @@ export interface TerminalTelemetrySnapshot {
   /** The start of what the agent said as its last turn ended. Gone when the next one starts. */
   last_reply?: string;
   first_user_prompt?: string;
+  /** Context the last model call read, from the session file; absent when unknown (never guessed). */
+  context_tokens?: number;
+  context_tokens_at?: string;
   derived_status: TelemetryDerivedStatus;
 }
 

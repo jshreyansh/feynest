@@ -26,6 +26,7 @@ import type {
   CloudUsageSummary,
   ProjectUsage,
   ModelUsage,
+  SessionUsage,
 } from "../types";
 import type { HeatmapEntry } from "../stores/usageStore";
 
@@ -588,6 +589,55 @@ export function ProjectsContent({
   );
 }
 
+/**
+ * T-16: the day's heaviest sessions by input, with how much of it was read
+ * from cache, so before and after compaction changes can be compared.
+ */
+export function SessionsContent({
+  t,
+  sessions,
+  animate,
+}: {
+  t: ReturnType<typeof useT>;
+  sessions: SessionUsage[];
+  animate: boolean;
+}) {
+  if (sessions.length === 0) return null;
+  const max = Math.max(...sessions.map((s) => s.input), 1);
+  return (
+    <div className="flex flex-col gap-1.5" data-usage-sessions="">
+      {sessions.slice(0, 8).map((s, i) => {
+        const project = s.projectPath ? s.projectPath.split(/[\\/]/).filter(Boolean).pop() ?? s.projectPath : t.usage_session_other;
+        return (
+          <HoverDetail
+            key={`${s.provider}:${s.id}`}
+            tooltip={
+              <div className="text-[10px] tc-mono tc-num text-[var(--text-secondary)]">
+                {t.usage_session_detail(s.provider, s.id.slice(0, 8), s.calls, fmtTokens(s.largestContext))}
+              </div>
+            }
+          >
+            <div className="grid w-full items-center gap-3 group" style={{ gridTemplateColumns: RANKED_ROW_COLUMNS }}>
+              <span className="min-w-0 truncate text-[11px] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors duration-quick">
+                {project} <span className="text-[var(--text-muted)]">· {s.provider}</span>
+              </span>
+              <div className="relative h-1.5 shrink-0 overflow-hidden rounded-full bg-[var(--border)]" style={{ width: "112px" }} aria-hidden="true">
+                <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${(s.input / max) * 100}%`, backgroundColor: "var(--usage-primary)", opacity: 0.45, animation: animate ? `usage-bar-fill 0.5s ease-out ${i * 60}ms both` : undefined }} />
+                <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${(Math.max(0, s.input - s.cached) / max) * 100}%`, backgroundColor: "var(--usage-primary)", animation: animate ? `usage-bar-fill 0.5s ease-out ${i * 60}ms both` : undefined }} />
+              </div>
+              <span className="flex flex-col items-end text-right tc-mono tc-num leading-tight">
+                <span className="text-[10px] font-medium text-[var(--text-secondary)]">{fmtTokens(s.input)}</span>
+                <span className="text-[9px] text-[var(--text-muted)]">{t.usage_session_cached(pct(s.cached, s.input))}</span>
+              </span>
+            </div>
+          </HoverDetail>
+        );
+      })}
+      <span className="text-[10px] leading-snug text-[var(--text-muted)]">{t.usage_sessions_hint}</span>
+    </div>
+  );
+}
+
 export function ModelsContent({
   t,
   models,
@@ -922,6 +972,16 @@ export function UsagePanel() {
                       totalCost={activeSummary.totalCost}
                       animate={true}
                     />
+                  </CollapsibleSection>
+                </div>
+              </>
+            )}
+            {(summary?.sessionUsage?.length ?? 0) > 0 && (
+              <>
+                <div className="mx-3 h-px bg-[var(--border)]" />
+                <div className="usage-section-enter" style={{ animationDelay: "140ms" }}>
+                  <CollapsibleSection title={t.usage_session_list}>
+                    <SessionsContent t={t} sessions={summary!.sessionUsage} animate={true} />
                   </CollapsibleSection>
                 </div>
               </>

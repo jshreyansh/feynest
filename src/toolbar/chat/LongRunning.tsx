@@ -10,6 +10,10 @@ import { useManagerChatStore, type QueuedMessage } from "../../stores/managerCha
 import { contextPercent, formatTokens, lastOutcome, limitTone, limitWindowMinutes, resetLabel, shouldSendQueued } from "./longRunningModel";
 import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
+import { ContextSizeChip } from "../../components/ContextSizeChip";
+import { startFreshFrom } from "../../terminal/TerminalContextChip";
+import { findTerminal } from "../../actions/terminalLookup";
+import { currentManagerId } from "../../actions/managerSeat";
 
 /**
  * A chat that runs long (Phase L): messages written while the agent works
@@ -239,12 +243,26 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
             } catch (error) { useNotificationStore.getState().notify("warn", String(error)); }
           }}>
           <option value="suggest">{t.chat_context_suggest_only}</option>
-          {[...new Set([200000, 300000, 500000, transcript.contextPolicy.threshold])].sort((a, b) => a - b).map((n) => <option key={n} value={String(n)}>{t.chat_context_auto} · {n / 1000}k</option>)}
+          {[...new Set([150000, 200000, 300000, 500000, transcript.contextPolicy.threshold])].sort((a, b) => a - b).map((n) => <option key={n} value={String(n)}>{t.chat_context_auto} · {n / 1000}k</option>)}
         </select>
         <span className="text-[11px] leading-snug text-[var(--text-muted)]">{t.chat_context_policy_hint}</span>
         {transcript.compaction?.status === "failed" && <span className="text-[11px] text-[var(--amber)]" role="status">{transcript.compaction.error ?? t.chat_compact_failed}</span>}
       </div>}
     </span>}
+    {terminalId && <ContextSizeChip
+      used={transcript.contextStale ? null : transcript.context?.used}
+      placement="above"
+      compactBlocked={!transcript.contextControls?.compact ? t.context_compact_unsupported : blocked || compacting ? t.chat_compact_wait : null}
+      onCompact={async () => {
+        const result = await window.tacit.chat.compact(terminalId);
+        return result.ok ? null : result.reason ?? t.chat_compact_failed;
+      }}
+      freshHint={currentManagerId() === terminalId ? t.context_start_fresh_manager : t.context_start_fresh_worker}
+      onStartFresh={() => {
+        const found = findTerminal(terminalId);
+        if (found) startFreshFrom(found.terminal, { projectId: found.project.id, worktreeId: found.worktree.id });
+      }}
+    />}
     <AccountContextMeter transcript={transcript} agent={agent} />
     {(transcript.compaction?.status === "failed" || transcript.compaction?.status === "interrupted") && <span className="text-[11px] text-[var(--amber)]" role="status" title={transcript.compaction.error ?? t.chat_compact_failed} aria-label={t.chat_compact_failed}>⚠</span>}
   </span>;

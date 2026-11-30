@@ -30,6 +30,7 @@ import type {
   WorkflowTelemetrySnapshot,
 } from "../shared/telemetry.ts";
 import type { SessionInfo } from "../shared/sessions.ts";
+import { draftAfterInput, terminalCompactBlocker, type TerminalCompactBlocker } from "../shared/context-size.ts";
 import {
   CLAUDE_PRE_TOOL_USE_FALLBACK_MS,
   CODEX_PRE_TOOL_USE_AWAITING_INPUT_MS,
@@ -86,6 +87,10 @@ interface TerminalState {
   watchingSince: number;
   /** The attached session's title as last seen; Claude repeats it every turn. */
   sessionTitle: string | null;
+  /** Something typed in the terminal and not yet sent (T-16): Tacit never types over it. */
+  draftPending: boolean;
+  /** When Tacit last typed /compact here (T-16): busy until the boundary arrives, or for at most COMPACT_PENDING_MS. */
+  compactRequestedAtMs: number | null;
   sessionOffset: number;
   shellPid: number | null;
   snapshot: TerminalTelemetrySnapshot;
@@ -616,6 +621,8 @@ export function maskProcess<T extends object>(process: T): T {
   return out as T;
 }
 
+const COMPACT_PENDING_MS = 5 * 60_000;
+
 export class TelemetryService {
   private readonly eventLimit: number;
   private readonly now: () => number;
@@ -789,10 +796,36 @@ export class TelemetryService {
     const state = this.ensureState(terminalId);
     const timestamp = at ?? isoNow(this.now);
     state.snapshot.last_input_at = timestamp;
+    state.draftPending = draftAfterInput(state.draftPending, data);
     this.appendEvent(state, timestamp, "pty", "pty_input", {
       bytes: data.length,
     });
     this.updateDerivedStatus(state);
+  }
+
+  /** The terminal a PTY belongs to, as registered; null when none is. */
+  terminalForPty(ptyId: number): string | null {
+    return this.ptyToTerminal.get(ptyId) ?? null;
+  }
+
+  /**
+   * T-16: why Tacit may not type the agent's /compact into this terminal
+   * now, or null when it may (idle between turns, nothing unsent typed).
+   */
+  terminalCompactBlocker(terminalId: string, agentRunning: boolean): TerminalCompactBlocker | null {
+    const state = this.terminals.get(terminalId);
+    if (!state) return "not_attached";
+    const blocker = terminalCompactBlocker(state.snapshot, state.draftPending, agentRunning);
+    // Claude's /compact doesn't change the turn state: one already asked for
+    // is running until its boundary is written.
+    if (!blocker && state.compactRequestedAtMs !== null && this.now() - state.compactRequestedAtMs < COMPACT_PENDING_MS) return "busy";
+    return blocker;
+  }
+
+  /** Tacit typed the agent's /compact into this terminal. */
+  noteCompactRequested(terminalId: string): void {
+    const state = this.terminals.get(terminalId);
+    if (state) state.compactRequestedAtMs = this.now();
   }
 
   recordPtyInputByPtyId(ptyId: number, data: string, at?: string): void {
@@ -972,6 +1005,7 @@ export class TelemetryService {
     events: NormalizedSessionTelemetryEvent[],
   ): void {
     const state = this.ensureState(terminalId);
+    let contextChanged = false;
     for (const event of events) {
       // A title says nothing about the turn. Only a new one is news: Claude
       // writes the same title again after every turn, and one replayed from
@@ -981,6 +1015,17 @@ export class TelemetryService {
         state.sessionTitle = event.title;
         if (!state.priming) this.onSessionTitle?.(terminalId, event.title);
         continue;
+      }
+      // T-16: the size the last model call read, or unknown after compaction.
+      if (event.context_tokens !== undefined) {
+        const next = event.context_tokens ?? undefined;
+        if (next === undefined) state.compactRequestedAtMs = null;
+        if (next !== state.snapshot.context_tokens) {
+          state.snapshot.context_tokens = next;
+          state.snapshot.context_tokens_at = next === undefined ? undefined : event.at ?? isoNow(this.now);
+          contextChanged = true;
+        }
+        if (event.event_type === "context_size") continue;
       }
       // One replayed on attach was typed before Tacit was looking, unless
       // it is newer than the terminal: OpenCode only creates a session when
@@ -1174,7 +1219,7 @@ export class TelemetryService {
       }
     }
 
-    this.updateDerivedStatus(state);
+    this.updateDerivedStatus(state, contextChanged ? { force: true } : undefined);
   }
 
   recordProcessSnapshot(
@@ -1848,6 +1893,8 @@ export class TelemetryService {
       ptySince: null,
       watchingSince: this.now(),
       sessionTitle: null,
+      draftPending: false,
+      compactRequestedAtMs: null,
       sessionOffset: 0,
       shellPid: registration?.shellPid ?? null,
       snapshot: buildBaseSnapshot(

@@ -61,6 +61,42 @@ context/compaction notifications must not overwrite parent context. Engine
 control state is bounded and updated incrementally rather than rebuilding the
 full displayed transcript for every send or completed turn.
 
+## Session size warnings (T-16)
+
+Every model call re-reads the whole context, so a large session spends usage
+on every step. `shared/context-size.ts` holds the levels: a quiet chip from
+200,000 tokens, a stronger one from 400,000. The size is only ever the
+provider's own accounting of its last call; when there is none (or it reads
+zero right after compaction) it is unknown and nothing is shown.
+
+- Chats use the engine's existing context reading.
+- Terminal tiles use telemetry, which already tails the session file it links
+  to each terminal (`electron/session-watcher.ts` parses each line): Claude's
+  last main-thread assistant `usage` (input + cache reads + cache writes;
+  sidechains are ignored), Codex's last `token_count.info.last_token_usage.input_tokens`,
+  OpenCode's finished-step `tokens` (input + cache read + write). Compaction
+  markers clear the reading. It lands on `TerminalTelemetrySnapshot.context_tokens`.
+- The chip shows on the canvas tile header, the tab's top line and the chat
+  composer. It offers Compact now and Start fresh (the manager: a new manager
+  of the same agent, which starts from the handover note; a worker: a new
+  agent in its folder with a short follow-up).
+- Compact now in a terminal goes through `window.tacit.composer.compactAgent`
+  → `terminal:compact-agent`, which types the fixed `/compact` through the
+  composer submit path only when: the PTY belongs to that terminal; the
+  agent is Claude or Codex; the agent process is live (the PTY's own process
+  or under it, checked from `ps` at that moment); its turn is complete or
+  aborted with no tool running; nothing typed there is unsent; and no
+  earlier `/compact` is still waiting for its boundary (Claude's `/compact`
+  does not change the turn state; five-minute limit).
+
+The workdesk manager's chat defaults to automatic compaction from 150,000
+(`MANAGER_CONTEXT_POLICY`); other chats keep 300,000. A per-chat setting still
+wins. When the manager role moves, chats without their own setting take the
+new default.
+
+The usage view lists the day's heaviest sessions: all input their calls read,
+the part read from cache, calls and the largest single context.
+
 ## Usage is a different measurement
 
 `shared/chat-usage.ts` normalizes native consumption into stable readings.
