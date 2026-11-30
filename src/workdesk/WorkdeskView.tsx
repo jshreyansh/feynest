@@ -9,6 +9,7 @@ import { folderToolTitle } from "../components/FolderToolView";
 import { parseFolderToolId } from "../actions/folderTools";
 import { useProjectStore } from "../stores/projectStore";
 import { CanvasEmptyState } from "../components/CanvasEmptyState";
+import { JobCount } from "../toolbar/chat/JobBar";
 import { FolderBar } from "./FolderBar";
 import { StatusChip } from "../components/ui/parts";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
@@ -125,7 +126,7 @@ function openOverviewCard(card: OverviewCard) {
 }
 function cardName(card: OverviewCard) { return card.kind === "terminal" ? card.label : card.kind === "task" ? `T-${card.n} ${card.title}` : card.title; }
 function CardStatus({ card, now, t }: { card: OverviewCard; now: number; t: Dict }) {
-  return card.kind === "terminal" ? <StatusLabel card={card} now={now} t={t} />
+  return card.kind === "terminal" ? (card.chatMode ? <span className="inline-flex items-center gap-1.5"><JobCount terminalId={card.id} /><StatusLabel card={card} now={now} t={t} /></span> : <StatusLabel card={card} now={now} t={t} />)
     : card.kind === "task" ? <StatusChip tone={card.column === "needs" ? "ask" : card.column === "working" ? "live" : undefined}>{t.tb.columns[card.column]}</StatusChip>
     : card.kind === "browser" ? <BrowserTabSound cardId={card.id} /> : null;
 }
@@ -137,7 +138,7 @@ function TerminalCardView({ card, lines, now, t }: { card: TerminalCard; lines: 
   return <button type="button" className="tc-overview-card tc-overview-agent" data-attention={card.state === "attention" || undefined} onClick={() => openOverviewCard(card)}>
     <span className="tc-overview-card-top"><CardIcon card={card} /><span>{typeLabel}</span>{card.isManager && <span className="tc-overview-card-role">{t.workdesk_manager_badge}</span>}</span>
     <span className="tc-overview-card-name">{card.label}</span>
-    <span className="tc-overview-card-body">{activity || (card.chatMode ? t.workdesk_in_chat : t.workdesk_no_output)}</span>
+    <span className="tc-overview-card-body">{activity || (card.chatMode ? t.workdesk_in_chat : card.jobSource ? t.jobBar.outputGone : t.workdesk_no_output)}</span>
     <span className="tc-overview-card-foot"><span className="truncate">{card.subtitle !== card.label ? card.subtitle : ""}</span><CardStatus card={card} now={now} t={t} /></span>
   </button>;
 }
@@ -310,21 +311,38 @@ export function WorkdeskView() {
   const browserIds = useMemo(() => sections.browserGroups.flatMap((g) => g.cards.map((c) => c.id)), [sections]);
   const snapshots = useBrowserSnapshots(browserIds, mode === "grid" && !openCard, 3000);
 
+  // A background job's tile has no terminal of its own: its card shows the job's latest output.
+  const jobTiles = useMemo(
+    () => [...sections.agents, ...sections.terminals].flatMap((c) => (c.jobSource ? [{ id: c.id, ...c.jobSource }] : [])),
+    [sections],
+  );
   useEffect(() => {
     if (mode !== "grid" || openCard) return;
+    let live = true;
     const read = () => {
       const next: Record<string, string[]> = {};
       for (const id of terminalIds) {
         const rows = readTerminalTail(id, TAIL_ROWS);
         if (rows) next[id] = cleanTailLines(rows, TAIL_LINES);
       }
-      setTails(next);
-      setNow(Date.now());
+      void Promise.all(
+        jobTiles.map(async (tile) => {
+          const out = await window.tacit.chat.jobOutput(tile.terminalId, tile.jobId).catch(() => null);
+          if (out) next[tile.id] = cleanTailLines(out.split("\n").slice(-40), TAIL_LINES);
+        }),
+      ).then(() => {
+        if (!live) return;
+        setTails(next);
+        setNow(Date.now());
+      });
     };
     read();
     const timer = window.setInterval(read, TAIL_REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [mode, terminalIds, openCard]);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [mode, terminalIds, jobTiles, openCard]);
 
   const inventory = useMemo(() => overviewInventory(sections, fileTiles), [sections, fileTiles]);
   const result = useMemo(() => queryOverview(inventory, query, type, state, sort), [inventory, query, type, state, sort]);
@@ -358,12 +376,14 @@ export function WorkdeskView() {
     }
     setClosing(card);
   };
-  const confirmClose = () => {
+  const confirmClose = async () => {
     const card = closing;
     setClosing(null);
     if (!card) return;
     const next = nextAfter(card);
-    if (card.kind === "terminal") closeTerminalInScene(card.projectId, card.worktreeId, card.id);
+    if (card.kind === "terminal") {
+      if (!(await closeTerminalInScene(card.projectId, card.worktreeId, card.id))) return;
+    }
     else if (card.kind === "browser") removeBrowserCardFromScene(card.id);
     setOpenNode(next);
   };

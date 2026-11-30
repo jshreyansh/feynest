@@ -8,6 +8,8 @@ import { BrowserTabIcon, BrowserTabSound } from "./BrowserTabIcon";
 import { GridViewIcon } from "./viewIcons";
 import { TAB_GAP, TAB_MIN_WIDTH, TAB_RAIL_WIDTH, TAB_WIDTH } from "./overviewModel";
 import { useNavigationPreview } from "./useNavigationPreview";
+import { JobCount } from "../toolbar/chat/JobBar";
+import { useChatDockStore } from "../stores/chatDockStore";
 import type { TabCard } from "./workdeskModel";
 
 export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
@@ -18,6 +20,8 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
   const pinned = useWorkdeskViewStore(s => s.tabsPinned);
   const setNavigation = useWorkdeskViewStore(s => s.setNavigation);
   const select = useWorkdeskViewStore(s => s.setOpenNode);
+  // The manager's chat is in the docked panel: open there, you're looking at it.
+  const chatShown = useChatDockStore(s => s.open);
   const vertical = orientation === "vertical";
   const nav = useRef<HTMLElement>(null);
   const strip = useRef<HTMLDivElement>(null);
@@ -85,7 +89,9 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
             <button type="button" role="tab" tabIndex={selected || (!active && index === 0) ? 0 : -1} aria-selected={selected} aria-label={label} title={description} className="tc-nav-tab-select" onClick={() => select({ kind: card.kind, id: card.id })}>
               <span className="tc-nav-icon">{icon ? <img src={icon} alt="" draggable={false} /> : card.kind === "browser" ? <BrowserTabIcon cardId={card.id} favicon={card.favicon} /> : card.kind === "note" ? <StickyNote size={14} /> : card.kind === "tasks" ? <ListTodo size={14} /> : card.kind === "session" ? <History size={14} /> : card.kind === "file" || card.kind === "tool" ? <File size={14} /> : <Terminal size={14} />}</span>
               <span className="tc-nav-name">{label}</span>
-              {card.kind === "browser" && <BrowserTabSound cardId={card.id} />}
+              {card.kind === "browser" && <BrowserTabSound cardId={card.id} className="tc-nav-sound" />}
+              {/* A chat's own background jobs, while you're not looking at it (T-3). */}
+              {card.kind === "terminal" && card.chatMode && !selected && !(card.isManager && chatShown) && <JobCount terminalId={card.id} />}
               {card.kind === "terminal" && (card.state === "active" || card.state === "attention") && <span className="tc-nav-state" style={{ background: card.state === "attention" ? "var(--amber)" : "var(--cyan)" }} />}
             </button>
             <button type="button" className="tc-nav-close" tabIndex={selected ? 0 : -1} aria-label={card.kind === "note" ? t.workdesk_tab_hide(label) : t.workdesk_tab_close(label)} onClick={() => close(card)}>×</button>

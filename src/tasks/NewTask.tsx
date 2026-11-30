@@ -11,6 +11,9 @@ import { createTask, handOver, openTask, placeTask } from "./taskActions";
 import { useAgents } from "./useAgents";
 import { useTaskStore } from "./taskStore";
 import { readName } from "./taskWords";
+import { takesFiles } from "./TaskFiles";
+import { useAttachments } from "../toolbar/chat/Composer";
+import { AttachmentTray, PaperclipIcon } from "../toolbar/chat/Attachments";
 
 /** Quick capture: only the name is needed. The rest helps whoever does it. */
 export function NewTask({ from }: { from: Partial<NewTaskInput> }) {
@@ -34,9 +37,12 @@ export function NewTask({ from }: { from: Partial<NewTaskInput> }) {
   const [more, setMore] = useState({ doneWhen: !!from.doneWhen?.length, leaveAlone: !!from.leaveAlone });
   const desc = useRef<HTMLTextAreaElement>(null);
   useAutoGrow(desc, body);
+  // Files for whoever does it, chat-style: the paperclip, a drop, or a pasted picture.
+  const attachments = useAttachments(null);
+  const [dragging, setDragging] = useState(false);
 
   const add = async (wait: "next" | "later", hand: boolean) => {
-    if (saving) return;
+    if (saving || attachments.busy) return;
     if (!read.title) {
       useNotificationStore.getState().notify("warn", t.tb.needsName);
       name.current?.focus();
@@ -54,7 +60,7 @@ export function NewTask({ from }: { from: Partial<NewTaskInput> }) {
       wait,
       ...(priority !== "none" ? { priority } : {}),
       madeFrom: from.madeFrom ?? { kind: "you", label: "" },
-    });
+    }, attachments.items.map((a) => a.id));
     setSaving(false);
     if (!made) return;
     const { placeAt } = useTaskStore.getState();
@@ -70,6 +76,32 @@ export function NewTask({ from }: { from: Partial<NewTaskInput> }) {
     <form
       aria-label={t.tb.add}
       className="tc-tk-new"
+      data-dragging={dragging || undefined}
+      onDragOver={(e) => {
+        if (!takesFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!takesFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDragging(false);
+        const fromPanel = e.dataTransfer.getData("application/x-tacit-file");
+        if (fromPanel) attachments.addPaths(fromPanel.split("\n").filter(Boolean));
+        else attachments.addFiles(Array.from(e.dataTransfer.files));
+      }}
+      onPaste={(e) => {
+        const files = Array.from(e.clipboardData.files);
+        if (files.length === 0) return;
+        e.preventDefault();
+        attachments.addFiles(files);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         void add("next", false);
@@ -82,8 +114,12 @@ export function NewTask({ from }: { from: Partial<NewTaskInput> }) {
     >
       <input ref={name} autoFocus className="tc-tk-title" aria-label={t.tb.namePlaceholder} value={text} maxLength={400} placeholder={t.tb.namePlaceholder} onChange={(e) => setText(e.target.value)} />
       <div className="tc-tk-box">
-        <textarea ref={desc} rows={3} aria-label={t.tb.description} value={body} placeholder={t.tb.prompts[kind]} onChange={(e) => setBody(e.target.value)} />
+        <textarea ref={desc} rows={3} aria-label={t.tb.description} value={body} placeholder={dragging ? t.tb.filesDrop : t.tb.prompts[kind]} onChange={(e) => setBody(e.target.value)} />
+        <AttachmentTray items={attachments.items} onRemove={attachments.remove} />
         <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" className="tc-sq-ctl -ml-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50" disabled={attachments.busy} aria-label={t.chat_attach} title={t.chat_attach_hint} onClick={attachments.pick}>
+            <PaperclipIcon size={14} />
+          </button>
           <Dropdown label={t.tb.kind} value={kind} options={WORK_KINDS.map((k) => ({ value: k, label: t.tb.kinds[k] }))} onChange={setKind} />
           <Dropdown label={t.tb.priority} value={priority} options={PRIORITIES.map((p) => ({ value: p, label: p === "none" ? t.tb.noPriority : t.tb.priorities[p] }))} onChange={setPicked} />
           <Dropdown label={t.tb.folder} value={folder ?? ""} options={[{ value: "", label: t.tb.noFolder }, ...projects.map((p) => ({ value: p.path, label: p.name, detail: p.path }))]} onChange={setFolder} />

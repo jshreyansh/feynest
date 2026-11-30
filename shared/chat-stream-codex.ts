@@ -1,4 +1,6 @@
+import { codexUsage } from "./chat-usage";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep } from "./chat-events";
+import type { ChatJobPatch, ChatJobState } from "./chat-jobs";
 import { withMentions } from "./chat-attachments";
 import { elicitationOf, elicitationQuestions, elicitationResult, type Elicitation } from "./chat-elicitation";
 
@@ -14,12 +16,70 @@ import { elicitationOf, elicitationQuestions, elicitationResult, type Elicitatio
  * the client before risky actions with server requests
  * (`item/commandExecution/requestApproval` and friends), answered by id.
  * `turn/interrupt` stops a turn. Fixture: tests/fixtures/codex-stream/.
+ *
+ * Background terminals (T-3, seen on codex-cli 0.172.0): a shell command
+ * Codex starts and doesn't wait for keeps its `commandExecution` item in
+ * progress after the agent goes on, and after the turn ends. Its
+ * `item/completed` comes whenever the process ends: by itself, by
+ * `thread/backgroundTerminals/terminate` or `clean`. Its output keeps
+ * coming as `item/commandExecution/outputDelta`. The agent polling it or
+ * writing to it is `item/commandExecution/terminalInteraction`. Nothing says
+ * the list changed. `thread/backgroundTerminals/list` gives every live
+ * process `{ itemId, processId, command, cwd, osPid, cpuPercent, rssKb }`,
+ * the command the agent is waiting on too, so a process is a job only once
+ * the agent has gone on without it. Fixture: tests/fixtures/chat-jobs/codex-*.jsonl.
  */
 
 type Json = Record<string, unknown>;
 
 function isObject(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** An approval Codex waits on, held by our request id until the person (or Full access) answers it. */
+export interface HeldApproval {
+  rpcId: string | number;
+  method: string;
+  elicitation?: Elicitation;
+  permissions?: Json;
+  toolApproval?: boolean;
+  toolCallId?: string;
+  /** The rule Codex proposes for "always": commands starting with these words don't ask again. */
+  amendment?: string[];
+}
+
+/**
+ * Asks that Full access answers by itself: Codex's sandbox asking to run a
+ * command, change files or get more access. An MCP tool's prompt (Tacit's
+ * own tools ask on purpose) and questions for the person never are.
+ */
+const SANDBOX_ASKS: ReadonlySet<string> = new Set([
+  "item/commandExecution/requestApproval",
+  "item/fileChange/requestApproval",
+  "item/permissions/requestApproval",
+  "execCommandApproval",
+  "applyPatchApproval",
+]);
+
+export function fullAccessAllows(held: HeldApproval): boolean {
+  return SANDBOX_ASKS.has(held.method) && !held.toolApproval && !held.elicitation;
+}
+
+/** What an ask is about, in a few words, for the line that says it was allowed. */
+export function approvalWhat(toolName: string, input: unknown): string {
+  const i = isObject(input) ? input : {};
+  const text = typeof i.command === "string" && i.command.trim() ? i.command : typeof i.summary === "string" && i.summary.trim() ? i.summary : toolName;
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
+}
+
+/** The rule Codex proposes with a command approval, when it offers one and lets it be chosen. */
+function proposedRule(params: Json): string[] | undefined {
+  const rule = params.proposedExecpolicyAmendment;
+  if (!Array.isArray(rule) || rule.length === 0 || rule.length > 32 || !rule.every((w) => typeof w === "string" && w.length <= 4096)) return undefined;
+  const offered = params.availableDecisions;
+  if (Array.isArray(offered) && !offered.some((d) => isObject(d) && "acceptWithExecpolicyAmendment" in d)) return undefined;
+  return rule as string[];
 }
 
 export interface CodexStreamState {
@@ -29,15 +89,138 @@ export interface CodexStreamState {
    * Requests waiting on the person, by our request id: the JSON-RPC id and
    * method to answer, and what the answer needs (an MCP form; the access asked for).
    */
-  approvals: Map<string, { rpcId: string | number; method: string; elicitation?: Elicitation; permissions?: Json; toolApproval?: boolean; toolCallId?: string }>;
+  approvals: Map<string, HeldApproval>;
   /** A plan written in plan mode, offered for approval once its turn ends. */
   proposedPlan: { itemId: string; text: string } | null;
   /** Questions asked with request_user_input_async, by our request id: the message they came in, and what each asked. */
   asyncQuestions: Map<string, { itemId: string; questions: ChatQuestion[] }>;
+  /** Shell commands still running, by item id: whether the agent went on without waiting for it. */
+  commands: Map<string, { leftRunning: boolean }>;
+  /** Background terminals shown as jobs: Codex's process id (the job's id) to its command item. */
+  jobs: Map<string, string>;
+  /** The jobs the chat holds as running. */
+  runningJobs: Set<string>;
+  /** Command items that ended, so a list that raced their end doesn't bring one back. */
+  endedCommands: Set<string>;
+  /** The latest output of running commands and of jobs, by item id. */
+  output: Map<string, string>;
+  /** Processes Tacit asked Codex to terminate. */
+  stopRequested: Set<string>;
+  /** What runs in the background may have changed: the driver asks Codex for its list. */
+  wantJobs: boolean;
 }
 
 export function createCodexStreamState(): CodexStreamState {
-  return { threadId: null, turnId: null, approvals: new Map(), proposedPlan: null, asyncQuestions: new Map() };
+  return {
+    threadId: null,
+    turnId: null,
+    approvals: new Map(),
+    proposedPlan: null,
+    asyncQuestions: new Map(),
+    commands: new Map(),
+    jobs: new Map(),
+    runningJobs: new Set(),
+    endedCommands: new Set(),
+    output: new Map(),
+    stopRequested: new Set(),
+    wantJobs: false,
+  };
+}
+
+/** How much of a command's output is kept: its latest, as the chat shows it. */
+export const CODEX_JOB_OUTPUT_CHARS = 64 * 1024;
+/** Ended jobs whose output is kept; older ones go. */
+const KEPT_ENDED_JOBS = 20;
+const KEPT_ENDED_COMMANDS = 200;
+
+function keepTail(text: string): string {
+  return text.length > CODEX_JOB_OUTPUT_CHARS ? text.slice(-CODEX_JOB_OUTPUT_CHARS) : text;
+}
+
+/** Every running command the agent went on without: it may be a background terminal now. */
+function leaveRunning(state: CodexStreamState, exceptItemId?: string): void {
+  for (const [id, command] of state.commands) {
+    if (id === exceptItemId || command.leftRunning) continue;
+    command.leftRunning = true;
+    state.wantJobs = true;
+  }
+}
+
+/** A command item ended: its job's end when it was one. */
+function commandEnded(state: CodexStreamState, item: Json, at?: string): ChatEvent[] {
+  const itemId = item.id as string;
+  state.commands.delete(itemId);
+  state.endedCommands.add(itemId);
+  if (state.endedCommands.size > KEPT_ENDED_COMMANDS) state.endedCommands.delete(state.endedCommands.values().next().value as string);
+  state.wantJobs = true;
+  const processId = typeof item.processId === "string" ? item.processId : null;
+  if (!processId || state.jobs.get(processId) !== itemId) {
+    state.output.delete(itemId);
+    return [];
+  }
+  if (typeof item.aggregatedOutput === "string") state.output.set(itemId, keepTail(item.aggregatedOutput));
+  state.runningJobs.delete(processId);
+  forgetOldJobs(state);
+  const asked = state.stopRequested.delete(processId);
+  const exitCode = typeof item.exitCode === "number" ? item.exitCode : null;
+  // Killed (terminate and clean end it with -1, or 1 for some shells): stopped, not failed.
+  const stopped = asked || exitCode === -1;
+  const jobState: ChatJobState = stopped ? "stopped" : item.status === "completed" && (exitCode === 0 || exitCode === null) ? "done" : "failed";
+  const job: ChatJobPatch = { id: processId, state: jobState, exitCode, ...(stopped && !asked ? { cutOff: true } : {}) };
+  return [{ kind: "job", job, ...(at ? { at } : {}) }];
+}
+
+/** The command is one of the agent's background jobs, by the process Codex runs it in. */
+function isBackgroundJob(state: CodexStreamState, item: Json): boolean {
+  return typeof item.processId === "string" && state.jobs.get(item.processId) === item.id;
+}
+
+/** Keeps the output of the newest ended jobs only. */
+function forgetOldJobs(state: CodexStreamState): void {
+  const ended = [...state.jobs].filter(([processId]) => !state.runningJobs.has(processId));
+  for (const [processId, itemId] of ended.slice(0, Math.max(0, ended.length - KEPT_ENDED_JOBS))) {
+    state.jobs.delete(processId);
+    state.output.delete(itemId);
+  }
+}
+
+/**
+ * A `thread/backgroundTerminals/list` result (every page's `data` together)
+ * as job events: a job for each process the agent went on without, first
+ * seen, and the list of what still runs when a job the chat holds as
+ * running isn't in it. A process whose start wasn't seen (a thread rejoined)
+ * is a job once no turn runs. `at` is now, ISO.
+ */
+export function codexJobsListed(state: CodexStreamState, result: unknown, at?: string): ChatEvent[] {
+  const data = isObject(result) && Array.isArray(result.data) ? result.data.filter(isObject) : [];
+  const events: ChatEvent[] = [];
+  const listed = new Set<string>();
+  for (const entry of data) {
+    const itemId = typeof entry.itemId === "string" ? entry.itemId : null;
+    const processId = typeof entry.processId === "string" || typeof entry.processId === "number" ? String(entry.processId) : null;
+    if (!itemId || !processId || state.endedCommands.has(itemId)) continue;
+    const command = state.commands.get(itemId);
+    const isJob = state.jobs.get(processId) === itemId || command?.leftRunning === true || (!command && !state.turnId);
+    if (!isJob) continue;
+    listed.add(processId);
+    if (state.jobs.get(processId) === itemId) continue;
+    state.jobs.set(processId, itemId);
+    state.runningJobs.add(processId);
+    const name = typeof entry.command === "string" && entry.command.trim() ? entry.command.trim() : processId;
+    events.push({ kind: "job", job: { id: processId, kind: "shell", name, state: "running", canStop: true, toolCallId: itemId }, ...(at ? { at } : {}) });
+  }
+  const gone = [...state.runningJobs].filter((processId) => !listed.has(processId));
+  if (gone.length > 0) {
+    for (const processId of gone) state.runningJobs.delete(processId);
+    events.push({ kind: "jobs_running", ids: [...listed], ...(at ? { at } : {}) });
+  }
+  return events;
+}
+
+/** A background terminal's latest output, as Codex sent it, or null when Tacit holds none. */
+export function codexJobOutput(state: CodexStreamState, jobId: string): string | null {
+  const itemId = state.jobs.get(jobId);
+  return itemId ? (state.output.get(itemId) ?? null) : null;
 }
 
 /** A plan Codex proposed, waiting on Implement or Keep planning: answered by the driver, not Codex. */
@@ -136,10 +319,14 @@ function reasoningText(item: Json): string {
 }
 
 const APPROVAL_METHODS: Record<string, (params: Json) => { toolName: string; input: unknown }> = {
-  "item/commandExecution/requestApproval": (p) => ({ toolName: "Shell", input: { command: p.command, cwd: p.cwd, reason: p.reason } }),
-  "item/fileChange/requestApproval": (p) => ({ toolName: "Edit", input: { reason: p.reason, grantRoot: p.grantRoot } }),
-  execCommandApproval: (p) => ({ toolName: "Shell", input: { command: p.command, cwd: p.cwd, reason: p.reason } }),
-  applyPatchApproval: (p) => ({ toolName: "Edit", input: { reason: p.reason, fileChanges: p.fileChanges } }),
+  // "Always" is for this session in Codex, unless it proposes a rule (`rule`), which it keeps.
+  "item/commandExecution/requestApproval": (p) => {
+    const rule = proposedRule(p);
+    return { toolName: "Shell", input: { command: p.command, cwd: p.cwd, reason: p.reason, alwaysScope: rule ? "rule" : "session", ...(rule ? { rule } : {}) } };
+  },
+  "item/fileChange/requestApproval": (p) => ({ toolName: "Edit", input: { reason: p.reason, grantRoot: p.grantRoot, alwaysScope: "session" } }),
+  execCommandApproval: (p) => ({ toolName: "Shell", input: { command: p.command, cwd: p.cwd, reason: p.reason, alwaysScope: "session" } }),
+  applyPatchApproval: (p) => ({ toolName: "Edit", input: { reason: p.reason, fileChanges: p.fileChanges, alwaysScope: "session" } }),
 };
 
 const PLAN_STATUS: Record<string, PlanStep["status"]> = { pending: "pending", inProgress: "active", in_progress: "active", completed: "done" };
@@ -152,11 +339,15 @@ function isUsageLimit(error: unknown): boolean {
   return typeof error.message === "string" && /usage limit/i.test(error.message);
 }
 
-/** One message from the server as events. A request it can't answer gives none (the driver refuses it). */
-export function parseCodexMessage(state: CodexStreamState, message: unknown): ChatEvent[] {
+/**
+ * One message from the server as events. A request it can't answer gives
+ * none (the driver refuses it). `at`: when it came, ISO, for job events.
+ */
+export function parseCodexMessage(state: CodexStreamState, message: unknown, at?: string): ChatEvent[] {
   if (!isObject(message)) return [];
   const method = typeof message.method === "string" ? message.method : null;
   const params = isObject(message.params) ? message.params : {};
+  if (state.threadId && typeof params.threadId === "string" && params.threadId !== state.threadId && ["thread/tokenUsage/updated", "thread/compacted"].includes(String(message.method))) return [];
 
   // A question for the person (request_user_input).
   if (method === "item/tool/requestUserInput" && "id" in message && (typeof message.id === "string" || typeof message.id === "number")) {
@@ -226,7 +417,8 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown): Ch
     const view = APPROVAL_METHODS[method];
     if (!view) return [];
     const requestId = `codex-${message.id}`;
-    state.approvals.set(requestId, { rpcId: message.id, method });
+    const rule = method === "item/commandExecution/requestApproval" ? proposedRule(params) : undefined;
+    state.approvals.set(requestId, { rpcId: message.id, method, ...(rule ? { amendment: rule } : {}) });
     const { toolName, input } = view(params);
     return [{ kind: "approval_request", requestId, toolName, input, ...(typeof params.itemId === "string" ? { toolCallId: params.itemId } : {}) }];
   }
@@ -242,9 +434,9 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown): Ch
     case "thread/tokenUsage/updated": {
       const usage = isObject(params.tokenUsage) ? params.tokenUsage : null;
       const last = isObject(usage?.last) ? usage.last : null;
-      if (typeof last?.totalTokens !== "number") return [];
       const window = typeof usage?.modelContextWindow === "number" && usage.modelContextWindow > 0 ? usage.modelContextWindow : undefined;
-      return [{ kind: "context", used: last.totalTokens, ...(window ? { window } : {}) }];
+      const reading = codexUsage(state.threadId ?? "thread", usage?.total);
+      return [...(typeof last?.totalTokens === "number" && Number.isFinite(last.totalTokens) && last.totalTokens >= 0 ? [{ kind: "context" as const, used: last.totalTokens, ...(window ? { window } : {}) }] : []), ...(reading ? [{ kind: "usage" as const, usage: reading }] : [])];
     }
     case "account/rateLimits/updated": {
       const event = codexRateLimit(params.rateLimits);
@@ -267,7 +459,13 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown): Ch
     case "item/started": {
       const item = isObject(params.item) ? params.item : null;
       if (!item || typeof item.id !== "string") return [];
+      // Something new from the agent while a command runs: it didn't wait for that one.
+      if (item.type !== "userMessage") leaveRunning(state, item.id);
+      if (item.type === "commandExecution" && item.status !== "completed" && item.status !== "failed" && item.status !== "declined") {
+        state.commands.set(item.id, { leftRunning: false });
+      }
       if (item.type === "agentMessage" || item.type === "plan") return [{ kind: "block_start", key: item.id, block: "text" }];
+      if (item.type === "contextCompaction") return [{ kind: "compaction", compaction: { status: "running" } }];
       if (item.type === "reasoning") return [{ kind: "block_start", key: item.id, block: "thinking" }];
       const tool = toolView(item);
       if (!tool) return [];
@@ -278,6 +476,23 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown): Ch
       return typeof params.itemId === "string" && typeof params.delta === "string" && params.delta
         ? [{ kind: "text_delta", key: params.itemId, text: params.delta }]
         : [];
+    // A command's output, kept in case it turns out to run in the background.
+    case "item/commandExecution/outputDelta": {
+      const itemId = typeof params.itemId === "string" ? params.itemId : null;
+      if (!itemId || typeof params.delta !== "string") return [];
+      const held = state.output.get(itemId);
+      if (held !== undefined || state.commands.has(itemId)) state.output.set(itemId, keepTail((held ?? "") + params.delta));
+      return [];
+    }
+    // The agent polled or wrote to a running command: it runs in the background.
+    case "item/commandExecution/terminalInteraction": {
+      const command = typeof params.itemId === "string" ? state.commands.get(params.itemId) : undefined;
+      if (command && !command.leftRunning) {
+        command.leftRunning = true;
+        state.wantJobs = true;
+      }
+      return [];
+    }
     case "item/agentMessage/delta":
       return typeof params.itemId === "string" && typeof params.delta === "string" && params.delta
         ? [{ kind: "text_delta", key: params.itemId, text: params.delta }]
@@ -315,11 +530,18 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown): Ch
       const tool = toolView(item);
       if (!tool) return [];
       const { output, isError } = toolOutcome(item);
+      // A background job that ends after its turn (by itself or by Stop):
+      // its call is already in the thread, so only its result goes there.
+      // Opening it again would start a turn that never ends.
+      if (item.type === "commandExecution" && state.turnId === null && isBackgroundJob(state, item)) {
+        return [{ kind: "tool_result", toolCallId: item.id, isError, output }, ...commandEnded(state, item, at)];
+      }
       return [
         // Opened here too, in case its start was missed (rejoining a running thread).
         { kind: "block_start", key: item.id, block: "tool", toolCallId: item.id, toolName: tool.name },
         { kind: "block_done", key: item.id, input: tool.input },
         { kind: "tool_result", toolCallId: item.id, isError, output },
+        ...(item.type === "commandExecution" ? commandEnded(state, item, at) : []),
       ];
     }
     case "serverRequest/resolved": {
@@ -329,6 +551,8 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown): Ch
     case "turn/completed": {
       const turn = isObject(params.turn) ? params.turn : null;
       state.turnId = null;
+      // Whatever still runs, the turn ended without it.
+      leaveRunning(state);
       const status = turn?.status;
       const error = isObject(turn?.error) && typeof turn.error.message === "string" ? turn.error.message : undefined;
       const durationMs = typeof turn?.durationMs === "number" ? turn.durationMs : undefined;
@@ -362,7 +586,7 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown): Ch
  * the access asked for, granted as asked or not at all; `held.toolApproval`:
  * an MCP tool run, asked as an elicitation (always: for this session).
  */
-export function codexApprovalResult(method: string, decision: ApprovalDecision, held: { permissions?: Json; toolApproval?: boolean } = {}): Json {
+export function codexApprovalResult(method: string, decision: ApprovalDecision, held: { permissions?: Json; toolApproval?: boolean; amendment?: string[] } = {}): Json {
   if (held.toolApproval) {
     if (decision === "deny") return { action: "decline", content: null, _meta: null };
     return { action: "accept", content: null, _meta: decision === "allow_always" ? { persist: "session" } : null };
@@ -377,6 +601,10 @@ export function codexApprovalResult(method: string, decision: ApprovalDecision, 
   }
   if (method === "execCommandApproval" || method === "applyPatchApproval") {
     return { decision: decision === "deny" ? { denied: { rejection: "Declined in Tacit." } } : decision === "allow_always" ? "approved_for_session" : "approved" };
+  }
+  // "Always" with a rule Codex proposed keeps the rule, so commands that start the same way don't ask again.
+  if (decision === "allow_always" && held.amendment && method === "item/commandExecution/requestApproval") {
+    return { decision: { acceptWithExecpolicyAmendment: { execpolicy_amendment: held.amendment } } };
   }
   return { decision: decision === "deny" ? "decline" : decision === "allow_always" ? "acceptForSession" : "accept" };
 }

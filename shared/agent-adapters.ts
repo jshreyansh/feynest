@@ -680,6 +680,8 @@ export function planBridgeLaunch(
  * instructions (tacit-bridge/src/mcp-server.ts).
  */
 export const MEMORY_BRIEF_ENV = "TACIT_MEMORY_BRIEF_FILE";
+/** The brief already reached the agent through native launch instructions. */
+export const MEMORY_DELIVERED_ENV = "TACIT_MEMORY_DELIVERED";
 
 /** A Codex config's settings outside any [table], where developer_instructions would be set. */
 function codexTopLevel(config: string): string {
@@ -712,14 +714,15 @@ export function withMemoryBrief(adapter: AgentAdapter, plan: AgentLaunchPlan, co
   const safeId = context.terminalId.replace(/[^A-Za-z0-9._-]/g, "_");
   const file = context.tempFile(`tacit-memory-${safeId}.md`);
   const files = [...plan.files, { path: file, contents: `${text}\n` }];
+  plan = { ...plan, env: { ...plan.env, [MEMORY_DELIVERED_ENV]: "1" } };
   const viaBridge = (): AgentLaunchPlan => {
-    const env = { ...plan.env, [MEMORY_BRIEF_ENV]: file };
+    const env = { ...plan.env, [MEMORY_DELIVERED_ENV]: "0", [MEMORY_BRIEF_ENV]: file };
     const adaptLaunch = plan.adaptLaunch;
     return {
       ...plan,
       env,
       files,
-      ...(adaptLaunch ? { adaptLaunch: (args: string[]) => { const l = adaptLaunch(args); return { ...l, env: { ...l.env, [MEMORY_BRIEF_ENV]: file } }; } } : {}),
+      ...(adaptLaunch ? { adaptLaunch: (args: string[]) => { const l = adaptLaunch(args); return { ...l, env: { ...l.env, [MEMORY_DELIVERED_ENV]: "0", [MEMORY_BRIEF_ENV]: file } }; } } : {}),
     };
   };
 
@@ -728,11 +731,13 @@ export function withMemoryBrief(adapter: AgentAdapter, plan: AgentLaunchPlan, co
       return { ...plan, args: [...plan.args, "--append-system-prompt-file", file], files };
     case "codex": {
       const config = context.homeDir ? context.readFile?.(`${context.homeDir}/.codex/config.toml`) ?? null : null;
-      if (config && /^[ \t]*developer_instructions[ \t]*=/m.test(codexTopLevel(config))) return viaBridge();
-      return { ...plan, args: [...plan.args, "-c", `developer_instructions=${tomlString(text)}`] };
+      const ownInstructions = config && /^[ \t]*developer_instructions[ \t]*=/m.test(codexTopLevel(config));
+      const base = ownInstructions ? viaBridge() : { ...plan, args: [...plan.args, "-c", `developer_instructions=${tomlString(text)}`] };
+      const metadata = { [MEMORY_DELIVERED_ENV]: ownInstructions ? "0" : "1", ...(ownInstructions ? { [MEMORY_BRIEF_ENV]: file } : {}) };
+      return { ...base, args: [...base.args, ...Object.entries(metadata).flatMap(([key, value]) => ["-c", `mcp_servers.${TACIT_MCP_SERVER_NAME}.env.${key}=${tomlString(value)}`])] };
     }
     case "opencode": {
-      const env = { ...plan.env, OPENCODE_CONFIG_CONTENT: withOpenCodeInstructions(plan.env.OPENCODE_CONFIG_CONTENT ?? context.inheritedEnv?.OPENCODE_CONFIG_CONTENT, file) };
+      const env = { ...plan.env, [MEMORY_DELIVERED_ENV]: "1", OPENCODE_CONFIG_CONTENT: withOpenCodeInstructions(plan.env.OPENCODE_CONFIG_CONTENT ?? context.inheritedEnv?.OPENCODE_CONFIG_CONTENT, file) };
       const adaptLaunch = plan.adaptLaunch;
       return {
         ...plan,
@@ -742,7 +747,7 @@ export function withMemoryBrief(adapter: AgentAdapter, plan: AgentLaunchPlan, co
           ? {
               adaptLaunch: (args: string[]) => {
                 const l = adaptLaunch(args);
-                return { ...l, env: { ...l.env, OPENCODE_CONFIG_CONTENT: withOpenCodeInstructions(l.env.OPENCODE_CONFIG_CONTENT ?? context.inheritedEnv?.OPENCODE_CONFIG_CONTENT, file) } };
+                return { ...l, env: { ...l.env, [MEMORY_DELIVERED_ENV]: "1", OPENCODE_CONFIG_CONTENT: withOpenCodeInstructions(l.env.OPENCODE_CONFIG_CONTENT ?? context.inheritedEnv?.OPENCODE_CONFIG_CONTENT, file) } };
               },
             }
           : {}),

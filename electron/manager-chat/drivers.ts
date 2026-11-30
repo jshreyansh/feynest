@@ -1,3 +1,5 @@
+import { acpUsage } from "../../shared/chat-usage";
+import { advertisedCompact } from "../../shared/chat-context";
 import { randomUUID } from "node:crypto";
 import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from "node:child_process";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
@@ -14,6 +16,9 @@ import {
   parseAcpPermission,
   parseAcpUpdate,
 } from "../../shared/chat-stream-acp";
+import type { ChatJobPatch } from "../../shared/chat-jobs";
+import { AcpTerminalError, AcpTerminals, commandLabel, type TerminalSpawn } from "./acp-terminals";
+import { readOpenCodeShellEnds } from "./opencode-shells";
 import { elicitationResult, type Elicitation } from "../../shared/chat-elicitation";
 import {
   claudeAnswerInput,
@@ -25,11 +30,14 @@ import {
   claudeInterruptLine,
   claudeDenyMessage,
   claudeKeepPlanningMessage,
+  claudeSent,
   claudeUserLine,
   createClaudeStreamState,
   parseClaudeLine,
 } from "../../shared/chat-stream-claude";
 import {
+  approvalWhat,
+  fullAccessAllows,
   CODEX_MODES,
   CODEX_ASYNC_QUESTION_PREFIX,
   CODEX_PLAN_PREFIX,
@@ -37,6 +45,8 @@ import {
   codexAsyncReply,
   codexCapabilities,
   codexElicitationResult,
+  codexJobOutput,
+  codexJobsListed,
   codexQuestionResult,
   codexRateLimit,
   codexUserInput,
@@ -72,6 +82,7 @@ export interface DriverOptions {
 }
 
 export interface ChatDriver {
+  compact?(): void;
   /** The person's message, with any files sent with it. */
   send(text: string, attachments?: readonly ChatAttachment[]): void;
   interrupt(): void;
@@ -82,6 +93,13 @@ export interface ChatDriver {
   /** Changes the model, effort or mode from the next thing the agent does. */
   configure(settings: Partial<ChatSettings>): void;
   stop(): void;
+  /**
+   * Stops one background job by the agent's id for it (T-3). Absent when the
+   * agent gives no way to; the job's end arrives as a chat event, as any end does.
+   */
+  stopJob?(jobId: string): void;
+  /** A job's latest output when the driver holds it itself (a command Tacit runs for an ACP agent). */
+  jobOutput?(jobId: string): string | null;
 }
 
 const INIT_REQUEST = "tacit-initialize";
@@ -161,6 +179,8 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
    * before it reads the rule back.
    */
   const alwaysAllowed = new Set<string>();
+  /** stop_task requests sent, by request id: the job each would stop. */
+  const pendingStops = new Map<string, string>();
   let interrupting = false;
   let exited = false;
   /** Stopped by Tacit (moved to the terminal, closed): not a failure. */
@@ -182,9 +202,22 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
           request?: { subtype?: string; tool_name?: string; input?: unknown; permission_suggestions?: unknown };
         };
         // What Claude offers (its models and modes), asked for at start.
-        const reply = raw as { type?: string; response?: { request_id?: string; subtype?: string; response?: unknown } };
+        const reply = raw as { type?: string; response?: { request_id?: string; subtype?: string; response?: unknown; error?: unknown } };
+        // A stop Claude refused (an unknown or ended task, a context that can't stop it): the job isn't stopping any more.
+        const stopId = reply.type === "control_response" ? reply.response?.request_id : undefined;
+        const stopOf = stopId ? pendingStops.get(stopId) : undefined;
+        if (stopId && stopOf) {
+          pendingStops.delete(stopId);
+          if (reply.response?.subtype === "error") {
+            options.log?.(`claude stop_task ${stopOf} refused: ${String(reply.response.error ?? "").slice(0, 300)}`);
+            options.emit({ kind: "job", job: { id: stopOf, stopping: false }, at: new Date().toISOString() });
+          }
+          return;
+        }
         if (reply.type === "control_response" && reply.response?.request_id === INIT_REQUEST) {
           if (reply.response.subtype === "success") {
+            const commands = (reply.response.response as { commands?: unknown; slash_commands?: unknown } | undefined);
+            if (commands && (Array.isArray(commands.commands) || Array.isArray(commands.slash_commands))) options.emit({ kind: "context_controls", controls: { compact: advertisedCompact(commands.commands ?? commands.slash_commands) } });
             const caps = claudeCapabilities(reply.response.response);
             options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes });
             settings = { ...caps.settings, ...withoutNulls(settings) };
@@ -211,6 +244,11 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
         if (event.kind === "turn_ended" && interrupting) {
           interrupting = false;
           options.emit({ ...event, outcome: "interrupted" });
+          continue;
+        }
+        // Claude's task messages carry no time: a job starts and ends when they arrive.
+        if ((event.kind === "job" || event.kind === "jobs_running") && !event.at) {
+          options.emit({ ...event, at: new Date().toISOString() });
           continue;
         }
         options.emit(event);
@@ -240,8 +278,13 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
   write(claudeControlLine(INIT_REQUEST, { subtype: "initialize" }));
 
   return {
+    compact: () => { claudeSent(state); write(claudeUserLine("/compact")); },
     // Claude reads each `@path` as an attachment: an image as an image.
-    send: (text, attachments = []) => write(claudeUserLine(withMentions(text, attachments.map((a) => a.path)))),
+    send: (text, attachments = []) => {
+      // The turn it starts is the person's: no note that a background job woke Claude.
+      claudeSent(state);
+      write(claudeUserLine(withMentions(text, attachments.map((a) => a.path))));
+    },
     answerQuestion: (requestId, answers) => {
       const pending = pendingInputs.get(requestId);
       pendingInputs.delete(requestId);
@@ -285,6 +328,15 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
       }
       options.emit({ kind: "approval_settled", requestId });
     },
+    // Claude's stop_task control request (seen working live on 2.1.332 for a
+    // background shell, a Monitor and a background subagent): the task's
+    // task_updated (killed) and task_notification (stopped) follow, then its
+    // list, and an empty success answers the request.
+    stopJob: (jobId) => {
+      const requestId = `tacit-stop-${++controlSeq}`;
+      pendingStops.set(requestId, jobId);
+      write(claudeControlLine(requestId, { subtype: "stop_task", task_id: jobId }));
+    },
     stop: () => {
       if (exited) return;
       stopping = true;
@@ -303,7 +355,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   let stopping = false;
   let ready = false;
   const queued: Array<{ text: string; attachments: readonly ChatAttachment[] }> = [];
-  const pending = new Map<number, (result: { result?: unknown; error?: { message?: string } }) => void>();
+  const pending = new Map<number, (result: { result?: unknown; error?: { code?: number; message?: string } }) => void>();
   const err = stderrTail();
 
   const child = options.spawn(options.command, ["app-server", ...options.bridgeArgs], {
@@ -314,7 +366,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   const writeMessage = (message: Record<string, unknown>) => {
     if (!exited && child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   };
-  const request = (method: string, params: unknown): Promise<{ result?: unknown; error?: { message?: string } }> =>
+  const request = (method: string, params: unknown): Promise<{ result?: unknown; error?: { code?: number; message?: string } }> =>
     new Promise((resolve) => {
       const id = ++nextId;
       pending.set(id, resolve);
@@ -326,6 +378,27 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   let settings: ChatSettings = { model: null, effort: null, mode: null };
   /** What the person picked; the thread keeps the rest as it was. */
   let chosen: Partial<ChatSettings> = {};
+  /** The mode Codex is actually working in: what its thread started with, or the last turn/start set. A pick applies from the next turn. */
+  let applied: string | null = null;
+  const emitSettings = () => options.emit({ kind: "settings", settings: { ...settings, appliedMode: applied } });
+  /** What each ask on screen is about, for the line that says Full access allowed it. */
+  const asking = new Map<string, string>();
+  const FULL_ACCESS = "full-access";
+  /**
+   * Full access means no asking: an ask from a turn still on the old mode,
+   * or a card already showing, is allowed here (T-11). MCP tool prompts and
+   * questions aren't sandbox asks and still go to the person.
+   */
+  const allowForFullAccess = (requestId: string, what: string): boolean => {
+    const held = state.approvals.get(requestId);
+    if (settings.mode !== FULL_ACCESS || !held || !fullAccessAllows(held)) return false;
+    state.approvals.delete(requestId);
+    asking.delete(requestId);
+    writeMessage({ id: held.rpcId, result: codexApprovalResult(held.method, "allow_once", held) });
+    options.log?.(`codex: allowed ${held.method} under Full access`);
+    options.emit({ kind: "auto_allowed", id: `allowed-${requestId}`, what });
+    return true;
+  };
   /** The mode before Plan, to go back to when a plan is carried out. */
   let beforePlan: string | null = null;
   /** The thread was last set to plan collaboration, so leaving it has to be said. */
@@ -357,7 +430,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
     if (chosen.mode === "plan") {
       chosen = { ...chosen, mode: beforePlan ?? "auto" };
       settings = { ...settings, mode: chosen.mode ?? null };
-      options.emit({ kind: "settings", settings });
+      emitSettings();
     }
     const text = "Implement the plan.";
     options.emit({ kind: "user_message", id: randomUUID(), text, at: new Date().toISOString() });
@@ -372,8 +445,66 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
       const steered = await request("turn/steer", { threadId: state.threadId, input, expectedTurnId: state.turnId });
       if (!steered.error) return;
     }
-    const started = await request("turn/start", { threadId: state.threadId, input, ...turnOverrides() });
+    const overrides = turnOverrides();
+    const started = await request("turn/start", { threadId: state.threadId, input, ...overrides });
     if (started.error) fail(started.error.message ?? "Codex didn't start the turn.");
+    else if ("approvalPolicy" in overrides && chosen.mode && chosen.mode !== applied) {
+      applied = chosen.mode;
+      emitSettings();
+    }
+  };
+
+  // Its background terminals (T-3). Nothing says the list changed, so it's
+  // asked for when something may have: a command ended, the agent went on
+  // without one, a turn ended; and every few seconds only while a job runs.
+  let jobsTimer: ReturnType<typeof setTimeout> | null = null;
+  let jobsDue = 0;
+  let listing = false;
+  let listAgain = false;
+  const askForJobs = (delayMs: number) => {
+    if (exited || stopping || !state.threadId) return;
+    const due = Date.now() + delayMs;
+    // An earlier ask stands: a stream of command ends doesn't keep putting it off.
+    if (jobsTimer && jobsDue <= due) return;
+    if (jobsTimer) clearTimeout(jobsTimer);
+    jobsDue = due;
+    jobsTimer = setTimeout(() => {
+      jobsTimer = null;
+      void listJobs();
+    }, delayMs);
+  };
+  const listJobs = async () => {
+    if (listing) {
+      listAgain = true;
+      return;
+    }
+    listing = true;
+    try {
+      const data: unknown[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 10; page++) {
+        const listed = await request("thread/backgroundTerminals/list", { threadId: state.threadId, ...(cursor ? { cursor } : {}) });
+        if (listed.error) {
+          options.log?.(`codex background terminals: ${listed.error.message ?? "list failed"}`);
+          return;
+        }
+        const result = listed.result as { data?: unknown[]; nextCursor?: string | null } | undefined;
+        data.push(...(Array.isArray(result?.data) ? result.data : []));
+        cursor = typeof result?.nextCursor === "string" ? result.nextCursor : null;
+        if (!cursor) break;
+      }
+      for (const event of codexJobsListed(state, { data }, new Date().toISOString())) options.emit(event);
+    } finally {
+      listing = false;
+      if (listAgain) {
+        listAgain = false;
+        askForJobs(JOBS_SOON_MS);
+      } else if (state.runningJobs.size > 0) askForJobs(JOBS_POLL_MS);
+    }
+  };
+  const stopJobsTimer = () => {
+    if (jobsTimer) clearTimeout(jobsTimer);
+    jobsTimer = null;
   };
 
   child.stdout.on(
@@ -389,28 +520,42 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
       if (typeof message.id === "number" && !("method" in message)) {
         const resolve = pending.get(message.id);
         pending.delete(message.id);
-        resolve?.(message as { result?: unknown; error?: { message?: string } });
+        resolve?.(message as { result?: unknown; error?: { code?: number; message?: string } });
         return;
       }
-      const events = parseCodexMessage(state, message);
+      const events = parseCodexMessage(state, message, new Date().toISOString());
+      if (state.wantJobs) {
+        state.wantJobs = false;
+        askForJobs(JOBS_SOON_MS);
+      }
       // A request from Codex we can't show must still be answered, or its
       // turn waits forever.
       if ("method" in message && "id" in message && events.length === 0) {
         writeMessage({ id: message.id, error: { code: -32601, message: "Tacit doesn't handle this request." } });
         return;
       }
-      for (const event of events) options.emit(event);
+      for (const event of events) {
+        if (event.kind === "approval_request") {
+          const what = approvalWhat(event.toolName, event.input);
+          if (allowForFullAccess(event.requestId, what)) continue;
+          asking.set(event.requestId, what);
+        }
+        if (event.kind === "approval_settled") asking.delete(event.requestId);
+        options.emit(event);
+      }
     }),
   );
   child.stderr.on("data", (chunk) => err.push(chunk));
   child.on("error", (error) => {
     if (exited) return;
     exited = true;
+    stopJobsTimer();
     options.emit({ kind: "exited", code: null, error: error.message });
   });
   child.on("exit", (code) => {
     if (exited) return;
     exited = true;
+    stopJobsTimer();
     for (const resolve of pending.values()) resolve({ error: { message: "Codex exited." } });
     pending.clear();
     options.log?.(`codex chat exited code=${code} ${err.text()}`);
@@ -439,19 +584,32 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
     const listed = await request("model/list", {});
     const caps = codexCapabilities(listed.result, opened.result);
     options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes });
+    // What the thread is on now; a mode picked before it opened applies from its first turn.
+    applied = caps.settings.mode;
     settings = { ...caps.settings, ...withoutNulls(settings) };
-    options.emit({ kind: "settings", settings });
+    emitSettings();
     // How much of the usage limit is used, known before the first turn
     // (the rolling updates only come with turns).
     void request("account/rateLimits/read", { excludeResetCreditDetails: true }).then((read) => {
       const limit = codexRateLimit((read.result as { rateLimits?: unknown } | undefined)?.rateLimits);
       if (limit) options.emit(limit);
     });
+    options.emit({ kind: "context_controls", controls: { compact: true } });
     ready = true;
     for (const message of queued.splice(0)) await startTurn(message.text, message.attachments);
   })();
 
   return {
+    compact: () => {
+      if (!state.threadId) return;
+      void request("thread/compact/start", { threadId: state.threadId }).then((r) => {
+        if (r.error) {
+          if (r.error.code === -32601) options.emit({ kind: "context_controls", controls: { compact: false } });
+          options.emit({ kind: "compaction", compaction: { status: "failed", error: r.error.message ?? "Codex could not compact the conversation." } });
+          options.emit({ kind: "turn_ended", outcome: "error", error: r.error.message });
+        }
+      });
+    },
     send: (text, attachments = []) => {
       if (!ready) {
         queued.push({ text, attachments });
@@ -510,17 +668,41 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
       if (change.mode === "plan" && chosen.mode !== "plan") beforePlan = chosen.mode ?? settings.mode ?? null;
       chosen = { ...chosen, ...change };
       settings = { ...settings, ...change };
-      options.emit({ kind: "settings", settings });
+      emitSettings();
+      // Picking Full access answers what's already asking, so the cards match the mode.
+      if (change.mode === FULL_ACCESS) {
+        for (const [requestId, what] of [...asking]) if (allowForFullAccess(requestId, what)) options.emit({ kind: "approval_settled", requestId });
+      }
       if (implementTimer && change.mode && change.mode !== "plan") implementPlan();
     },
     stop: () => {
       if (exited) return;
       stopping = true;
+      stopJobsTimer();
       child.stdin.end();
       child.kill("SIGTERM");
     },
+    stopJob: (jobId) => {
+      if (!state.threadId || !state.runningJobs.has(jobId)) return;
+      state.stopRequested.add(jobId);
+      void request("thread/backgroundTerminals/terminate", { threadId: state.threadId, processId: jobId }).then((done) => {
+        // Its end comes as the command's item/completed; if Codex didn't end it, it's no longer stopping.
+        if ((done.result as { terminated?: boolean } | undefined)?.terminated !== true) {
+          state.stopRequested.delete(jobId);
+          options.log?.(`codex terminate ${jobId}: ${done.error?.message ?? "not terminated"}`);
+          options.emit({ kind: "job", job: { id: jobId, stopping: false } });
+        }
+        askForJobs(JOBS_SOON_MS);
+      });
+    },
+    jobOutput: (jobId) => codexJobOutput(state, jobId),
   };
 }
+
+/** How soon Codex's background terminals are listed after something may have changed them. */
+const JOBS_SOON_MS = 300;
+/** How often they're listed while any runs (each end also comes by itself, as the command's end). */
+const JOBS_POLL_MS = 10_000;
 
 /** Only the settings someone chose (null is "the agent's default"). */
 function withoutNulls(settings: ChatSettings): Partial<ChatSettings> {
@@ -537,7 +719,21 @@ function withoutNulls(settings: ChatSettings): Partial<ChatSettings> {
  * OPENCODE_CONFIG_CONTENT), so the session is opened with no MCP servers
  * of its own.
  */
-export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
+/** Seams for tests: how terminals spawn, and where OpenCode's shell ends are read. */
+export interface OpenCodeDriverDeps {
+  terminalSpawn?: TerminalSpawn;
+  shellEnds?: (shellIds: readonly string[], sinceMs: number) => ChatJobPatch[];
+  shellCheckMs?: number;
+}
+
+/** How often OpenCode's record is read for its shells' ends, only while one runs. */
+const SHELL_CHECK_MS = 3000;
+/** Read back this far before the oldest running shell started, for clocks that differ. */
+const SHELL_END_SLACK_MS = 60_000;
+/** The output a job shows: the end of what the command printed. */
+const JOB_TAIL_BYTES = 64 * 1024;
+
+export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriverDeps = {}): ChatDriver {
   const state = createAcpStreamState();
   let nextId = 0;
   let exited = false;
@@ -558,7 +754,7 @@ export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
   /** An approved plan, carried out once the mode to work in is set (or shortly after). */
   let implementTimer: ReturnType<typeof setTimeout> | null = null;
   const queued: Array<{ text: string; attachments: readonly ChatAttachment[] }> = [];
-  const pending = new Map<number, (result: { result?: unknown; error?: { message?: string } }) => void>();
+  const pending = new Map<number, (result: { result?: unknown; error?: { code?: number; message?: string } }) => void>();
   const err = stderrTail();
 
   const child = options.spawn(options.command, ["acp", ...options.bridgeArgs], { cwd: options.cwd, env: options.env });
@@ -566,15 +762,104 @@ export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
   const writeMessage = (message: Record<string, unknown>) => {
     if (!exited && child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   };
-  const request = (method: string, params: unknown): Promise<{ result?: unknown; error?: { message?: string } }> =>
+  const request = (method: string, params: unknown): Promise<{ result?: unknown; error?: { code?: number; message?: string } }> =>
     new Promise((resolve) => {
       const id = ++nextId;
       pending.set(id, resolve);
       writeMessage({ id, method, params });
     });
+  const jobEvent = (job: ChatJobPatch) => options.emit({ kind: "job", job, at: new Date().toISOString() });
+
+  /**
+   * The commands OpenCode asks Tacit to run (ACP terminal/*), offered at
+   * initialize: each is a job Tacit owns, so it can always be stopped.
+   */
+  const terminals = new AcpTerminals({
+    root: options.cwd,
+    sessionId: () => state.sessionId,
+    env: options.env,
+    ...(deps.terminalSpawn ? { spawn: deps.terminalSpawn } : {}),
+    onStart: (id, command, args) => {
+      state.terminals.set(id, null);
+      jobEvent({ id, kind: "shell", name: commandLabel(command, args), state: "running", canStop: true, live: true });
+    },
+    onExit: (id, status, endedBy) =>
+      jobEvent({
+        id,
+        state: endedBy ? "stopped" : status.exitCode === 0 ? "done" : "failed",
+        exitCode: status.exitCode,
+        // Ended because the agent went, not by itself or by a Stop.
+        ...(endedBy === "tacit" && (stopping || exited) ? { cutOff: true } : {}),
+      }),
+  });
+  const answerTerminal = async (rpcId: number | string, method: string, params: unknown) => {
+    try {
+      const result =
+        method === "terminal/create" ? await terminals.create(params)
+        : method === "terminal/output" ? terminals.output(params)
+        : method === "terminal/wait_for_exit" ? await terminals.waitForExit(params)
+        : method === "terminal/kill" ? terminals.kill(params)
+        : method === "terminal/release" ? terminals.release(params)
+        : null;
+      if (result) writeMessage({ id: rpcId, result });
+      else writeMessage({ id: rpcId, error: { code: -32601, message: "Tacit doesn't handle this request." } });
+    } catch (error) {
+      const known = error instanceof AcpTerminalError;
+      if (!known) options.log?.(`opencode ${method} failed: ${error instanceof Error ? error.message : String(error)}`);
+      writeMessage({ id: rpcId, error: { code: known ? error.code : -32603, message: error instanceof Error ? error.message : String(error) } });
+    }
+  };
+
+  /**
+   * OpenCode's own background shells (its shell tool's `background: true`)
+   * by id, with when each was seen to start. OpenCode tells the client
+   * only that one started, so their ends are read from its record, every
+   * few seconds while any runs and never otherwise.
+   */
+  const shells = new Map<string, number>();
+  const shellEnds = deps.shellEnds ?? readOpenCodeShellEnds;
+  let shellTimer: ReturnType<typeof setInterval> | null = null;
+  let shellReadFailed = false;
+  const stopShellChecks = () => {
+    if (shellTimer) clearInterval(shellTimer);
+    shellTimer = null;
+  };
+  const checkShells = () => {
+    if (shells.size > 0) {
+      try {
+        for (const end of shellEnds([...shells.keys()], Math.min(...shells.values()) - SHELL_END_SLACK_MS)) {
+          if (shells.delete(end.id)) jobEvent(end);
+        }
+        shellReadFailed = false;
+      } catch (error) {
+        if (!shellReadFailed) options.log?.(`opencode shell ends unreadable: ${error instanceof Error ? error.message : String(error)}`);
+        shellReadFailed = true;
+      }
+    }
+    if (shells.size === 0) stopShellChecks();
+  };
+  const watchShell = (id: string) => {
+    shells.set(id, Date.now());
+    if (!shellTimer) {
+      shellTimer = setInterval(checkShells, deps.shellCheckMs ?? SHELL_CHECK_MS);
+      shellTimer.unref?.();
+    }
+  };
+
   const emitAll = (events: ChatEvent[]) => {
-    if (replay) replay.push(...events);
-    else for (const event of events) options.emit(event);
+    // A loaded session's background shells ended with the OpenCode that ran them.
+    if (replay) {
+      replay.push(...events.filter((e) => e.kind !== "job"));
+      return;
+    }
+    for (const event of events) {
+      if (event.kind !== "job") {
+        options.emit(event);
+        continue;
+      }
+      if (event.job.kind === "shell" && event.job.state === "running" && !state.terminals.has(event.job.id)) watchShell(event.job.id);
+      options.emit({ ...event, at: event.at ?? new Date().toISOString() });
+    }
   };
   const fail = (message: string) => options.emit({ kind: "turn_ended", outcome: "error", error: message });
 
@@ -620,8 +905,10 @@ export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
   const prompt = async (text: string, attachments: readonly ChatAttachment[]) => {
     running = true;
     state.lastReply = "";
-    const planning = settings.mode === "plan";
+    const planning = settings.mode === "plan" && text !== "/compact";
     const done = await request("session/prompt", { sessionId: state.sessionId, prompt: acpPrompt(text, attachments) });
+    const usage = acpUsage(`${state.sessionId}:${randomUUID()}`, (done.result as { usage?: unknown } | undefined)?.usage);
+    if (usage) options.emit({ kind: "usage", usage });
     const stop = done.error ? { outcome: "error" as const, error: done.error.message ?? "OpenCode couldn't run the turn." } : acpStopOutcome((done.result as { stopReason?: unknown } | undefined)?.stopReason);
     emitAll(acpTurnEnded(state, stop.outcome, stop.error));
     // A turn in Plan that ends with a reply is a plan: offered to start on,
@@ -646,7 +933,7 @@ export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
       if (typeof message.id === "number" && !("method" in message)) {
         const resolve = pending.get(message.id);
         pending.delete(message.id);
-        resolve?.(message as { result?: unknown; error?: { message?: string } });
+        resolve?.(message as { result?: unknown; error?: { code?: number; message?: string } });
         return;
       }
       const params = (message.params ?? {}) as Record<string, unknown>;
@@ -658,7 +945,11 @@ export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
         emitAll(parseAcpPermission(state, message.id, params));
         return;
       }
-      // Anything else OpenCode asks (file or terminal access we didn't offer) is refused, not left hanging.
+      if (typeof message.method === "string" && message.method.startsWith("terminal/") && (typeof message.id === "number" || typeof message.id === "string")) {
+        void answerTerminal(message.id, message.method, params);
+        return;
+      }
+      // Anything else OpenCode asks (file access we didn't offer) is refused, not left hanging.
       if ("method" in message && "id" in message) writeMessage({ id: message.id, error: { code: -32601, message: "Tacit doesn't handle this request." } });
     }),
   );
@@ -666,11 +957,15 @@ export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
   child.on("error", (error) => {
     if (exited) return;
     exited = true;
+    terminals.releaseAll();
+    stopShellChecks();
     options.emit({ kind: "exited", code: null, error: error.message });
   });
   child.on("exit", (code) => {
     if (exited) return;
     exited = true;
+    terminals.releaseAll();
+    stopShellChecks();
     for (const resolve of pending.values()) resolve({ error: { message: "OpenCode exited." } });
     pending.clear();
     options.log?.(`opencode chat exited code=${code} ${err.text()}`);
@@ -679,9 +974,9 @@ export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
   });
 
   void (async () => {
-    const init = await request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
+    const init = await request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: true } });
     if (init.error) return fail(init.error.message ?? "OpenCode didn't start.");
-    let opened: { result?: unknown; error?: { message?: string } };
+    let opened: { result?: unknown; error?: { code?: number; message?: string } };
     if (options.sessionId) {
       replay = [];
       opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers: [] });
@@ -715,6 +1010,7 @@ export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
   };
 
   return {
+    compact: () => send("/compact", []),
     send: (text, attachments = []) => send(text, attachments),
     interrupt: () => {
       if (!state.sessionId) return;
@@ -762,8 +1058,16 @@ export function startOpenCodeDriver(options: DriverOptions): ChatDriver {
     stop: () => {
       if (exited) return;
       stopping = true;
+      // What Tacit ran for it ends with it.
+      terminals.releaseAll();
+      stopShellChecks();
       child.stdin.end();
       child.kill("SIGTERM");
     },
+    // A command Tacit runs for it; OpenCode's own shells can't be stopped from outside it.
+    stopJob: (jobId) => {
+      terminals.stop(jobId);
+    },
+    jobOutput: (jobId) => terminals.tail(jobId, JOB_TAIL_BYTES),
   };
 }

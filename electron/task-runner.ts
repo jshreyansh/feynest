@@ -15,6 +15,7 @@ import { parseNewTask, type NewTask } from "../shared/task-ops.js";
 import type { Observed } from "../shared/task.js";
 import type { TaskChange, TaskStore } from "./task-store";
 import type { TaskWords } from "../shared/browser-permission";
+import { fitsTaskFolder } from "../shared/workdesk-folders";
 
 export interface TaskTerminal {
   id: string;
@@ -48,7 +49,7 @@ export interface RunnerDeps {
   store: TaskStore;
   terminal: (id: string) => Promise<TaskTerminal | null>;
   /** Types it in when the agent's turn is over. `tag` comes back through `mailDelivered` or `mailFailed` if it has to wait. */
-  send: (to: TaskTerminal, text: string, tag: string) => Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }>;
+  send: (to: TaskTerminal, text: string, tag: string, /** Pictures to go with it as pictures, where its CLI takes them (whole paths). */ images?: readonly string[]) => Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }>;
   /** Messages with this tag that are still waiting are thrown away. */
   unsend: (terminal: string, tag: string) => void;
   /** What waits for its turn to end goes in now. */
@@ -107,7 +108,18 @@ export interface HandOver {
   as?: { name: string; worktree: string };
   allowed?: string;
   note?: string;
+  /**
+   * To an agent outside the task's folder anyway. Without it that's refused:
+   * its try would say it worked in one folder while the work is in another.
+   * What you hand over yourself, having picked the agent, is never refused.
+   */
+  elsewhere?: boolean;
   by: T.Actor;
+}
+
+/** What's said when a task with a folder goes to an agent in another one. */
+export function wrongFolderText(task: Pick<Task, "n" | "folder">, name: string, dir: string | null): string {
+  return `T-${task.n}'s folder is ${task.folder}, but ${name} is in ${dir ?? "no folder"}, so its try would record the wrong folder and its report would read changes from the wrong place. Open a worker there with spawn_terminal (folder: "${task.folder}") and hand it to that one. If the user wants it done where ${name} is, pass elsewhere: true.`;
 }
 
 export class TaskRunner {
@@ -218,6 +230,9 @@ export class TaskRunner {
     if (!to.running && req.how !== "launch") throw new T.TaskError("That agent isn't running", 409);
     const task = this.deps.store.get(req.workdesk, req.id);
     if (!task) throw new T.TaskError("That task isn't there", 404);
+    // A try records the folder its agent is in; a task's work belongs in the task's.
+    const outside = !fitsTaskFolder(task.folder, to.worktree);
+    if (outside && !req.elsewhere && req.by !== "user") throw Object.assign(new T.TaskError(wrongFolderText(task, to.name, to.worktree), 409), { code: "wrong_folder" });
     const part = req.part ?? null;
     const same = T.currentTries(task).find((t) => t.part === part && t.terminal === to.id);
     // Given back to whoever has it, with words: its own work doesn't make it busy.
@@ -232,9 +247,11 @@ export class TaskRunner {
     const shared = await this.sharesFolder(to);
     // Whoever had this part is stopped, so they don't go on with it.
     const had = T.currentTries(task).find((t) => t.part === part && T.isLive(t.state) && t.terminal !== to.id);
-    const saved = this.change(task, req.by, (t, ctx) =>
-      T.handOver(t, ctx, { part, terminal: to.id, name: to.name, queued, ...(to.worktree ? { worktree: to.worktree } : {}), ...(shared ? { shared } : {}), ...(req.note?.trim() ? { note: req.note.trim().slice(0, 2000) } : {}), ...(req.allowed !== undefined ? { allowed: req.allowed } : {}) }),
-    );
+    const saved = this.change(task, req.by, (t, ctx) => {
+      const next = T.handOver(t, ctx, { part, terminal: to.id, name: to.name, queued, ...(to.worktree ? { worktree: to.worktree } : {}), ...(shared ? { shared } : {}), ...(req.note?.trim() ? { note: req.note.trim().slice(0, 2000) } : {}), ...(req.allowed !== undefined ? { allowed: req.allowed } : {}) });
+      // Said on the task, so nobody reads the work as done in the task's folder.
+      return outside ? { ...next, history: [...next.history, { at: ctx.at, by: "tacit" as const, text: `${to.name} works in ${to.worktree ?? "no folder"}, not the task's folder ${t.folder}` }] } : next;
+    });
     const tryId = saved.tries.at(-1)!.id;
     if (had) void this.halt(had.terminal);
     const brief = this.deps.store.withWholePaths(saved, T.briefText(saved, tryId));
@@ -251,7 +268,7 @@ export class TaskRunner {
   private async deliver(task: Task, tryId: string, to: TaskTerminal): Promise<void> {
     this.signal(task, tryId, { saw: "sent" });
     const now = this.deps.store.get(task.workdesk, task.id) ?? task;
-    const sent = await this.deps.send(to, this.deps.store.withWholePaths(now, T.briefText(now, tryId)), `brief|${task.workdesk}|${task.id}|${tryId}`);
+    const sent = await this.deps.send(to, this.deps.store.withWholePaths(now, T.briefText(now, tryId)), `brief|${task.workdesk}|${task.id}|${tryId}`, imagesOf(now.files));
     if (sent.status === "delivered") {
       this.isAbout(to.id, task);
       this.delivered(task, tryId);
@@ -344,11 +361,11 @@ export class TaskRunner {
 
   /* ---------- talking ---------- */
 
-  private async tell(terminal: string, text: string, task: Pick<Task, "workdesk" | "id">, about = "note|-"): Promise<{ ok: boolean; waiting: boolean; detail?: string }> {
+  private async tell(terminal: string, text: string, task: Pick<Task, "workdesk" | "id">, about = "note|-", images: readonly string[] = []): Promise<{ ok: boolean; waiting: boolean; detail?: string }> {
     const to = await this.deps.terminal(terminal);
     if (!to?.running) return { ok: false, waiting: false, detail: to ? `${to.name} isn't running` : "Its terminal has closed" };
     const [kind, what] = about.split("|");
-    const sent = await this.deps.send(to, text, `${kind}|${task.workdesk}|${task.id}|${what}`);
+    const sent = await this.deps.send(to, text, `${kind}|${task.workdesk}|${task.id}|${what}`, images);
     if (sent.status === "delivered") this.isAbout(terminal, task);
     return { ok: sent.status !== "failed", waiting: sent.status === "queued", ...(sent.detail ? { detail: sent.detail } : {}) };
   }
@@ -395,13 +412,16 @@ export class TaskRunner {
     else this.change(task, "tacit", (x, ctx) => T.answered(x, ctx, r.id, sent.ok ? undefined : (sent.detail ?? "It couldn't be typed in")));
   }
 
-  async say(workdesk: string, id: string, text: string, by: T.Actor, byName: string, tryId?: string): Promise<Task> {
-    const saved = this.deps.store.change(workdesk, id, by, (t, ctx) => T.post(t, ctx, byName, text, tryId));
+  async say(workdesk: string, id: string, text: string, by: T.Actor, byName: string, tryId?: string, fileIds: readonly string[] = []): Promise<Task> {
+    const saved = this.deps.store.change(workdesk, id, by, (t, ctx) => T.post(t, ctx, byName, text, tryId, fileIds));
     const t = tryId ? T.tryOf(saved, tryId) : null;
     const m = saved.messages.at(-1);
     if (!t || !m) return saved;
+    // Files with it go as their paths, and pictures as pictures where the agent takes them.
+    const files = saved.files.filter((f) => m.files?.includes(f.id));
+    const words = [text.trim() ? `The user says: ${text.trim()}` : "The user sent files.", files.length ? `Attached (also on the task):\n${T.filesText(files)}` : ""].filter(Boolean).join("\n\n");
     // It starts again with what you say, so a stop you've answered isn't one any more.
-    const sent = await this.tell(t.terminal, `Task T-${saved.n}. The user says: ${text.trim()}`, saved, `say|${m.id}`);
+    const sent = await this.tell(t.terminal, `Task T-${saved.n}. ${words}`, saved, `say|${m.id}`, imagesOf(files));
     if (!sent.waiting) return this.deps.store.change(workdesk, id, "tacit", (x) => T.posted(x, m.id, sent.ok));
     return saved;
   }
@@ -426,7 +446,12 @@ export class TaskRunner {
 
   /** You changed the brief: whoever's on it hears what changed, once you've stopped typing. */
   private told({ before, task, by }: TaskChange): void {
-    if (by !== "user" || !before || task.closed) return;
+    if (by !== "user" || !before) return;
+    this.tellBrief(before, task, "The user changed");
+  }
+  /** Agents on a task hear its brief changed, together, a little after the last edit. */
+  private tellBrief(before: Task, task: Task, who: string, except?: string): void {
+    if (task.closed) return;
     const key = `${task.workdesk}/${task.id}`;
     const changed = briefChanges(before, task);
     const had = this.telling.get(key);
@@ -443,8 +468,8 @@ export class TaskRunner {
       if (!lines.length) return;
       for (const t of T.activeTries(now)) {
         // One still waiting gets the brief as it is when it goes; one handed over since the change has it.
-        if (t.state === "queued" || from.tries.every((x) => x.id !== t.id)) continue;
-        void this.tell(t.terminal, `The user changed task T-${now.n} (“${one(now.title)}”):\n${lines.map((l) => `- ${l}`).join("\n")}`, now);
+        if (t.state === "queued" || from.tries.every((x) => x.id !== t.id) || t.terminal === except) continue;
+        void this.tell(t.terminal, `${who} task T-${now.n} (“${one(now.title)}”):\n${lines.map((l) => `- ${l}`).join("\n")}`, now);
       }
     }, TELL_MS);
     timer.unref?.();
@@ -691,7 +716,8 @@ export class TaskRunner {
     if (!me.agent) throw new T.TaskError("Only an agent can take a task", 403);
     const saved = this.take(task, me, partOf(task, part));
     const t = this.tryIn(saved, me.id);
-    return { task: summary(saved, me.id), brief: t ? this.deps.store.withWholePaths(saved, T.briefText(saved, t.id)) : "" };
+    const where = fitsTaskFolder(saved.folder, t?.worktree ?? me.worktree) ? {} : { folder: `This task's folder is ${saved.folder}, but you're in ${t?.worktree ?? me.worktree ?? "no folder"}: changes are read from where you are, so the report won't see work done in the task's folder.` };
+    return { task: summary(saved, me.id), brief: t ? this.deps.store.withWholePaths(saved, T.briefText(saved, t.id)) : "", ...where };
   }
 
   async agentReport(terminal: string, ref: string, raw: unknown): Promise<unknown> {
@@ -804,6 +830,20 @@ export class TaskRunner {
     const saved = this.change(task, `terminal:${me.id}`, (x, ctx) => T.suggest(x, ctx, me.name, s));
     return { task: summary(saved, me.id), note: "The user sees this as a suggestion. Nothing changes until they accept it." };
   }
+  /**
+   * The manager applying a suggested brief the user approved in chat. Only the
+   * manager, and only with the user's words; anyone else suggests.
+   */
+  async agentApplySuggestion(terminal: string, ref: string, raw: unknown): Promise<unknown> {
+    const { me, task } = await this.mine(terminal, ref);
+    if (!me.manager) throw new T.TaskError("Only the workdesk manager applies a suggested brief, on the user's word. Use suggest_task_text: the user accepts it or not.", 403);
+    const body = (raw ?? {}) as Record<string, unknown>;
+    const said = typeof body.user_said === "string" ? body.user_said : "";
+    const saved = this.change(task, `terminal:${me.id}`, (x, ctx) => T.applySuggestionOnWord(x, ctx, me.name, said));
+    this.tellBrief(task, saved, "On the user's word, the manager changed", me.id);
+    return { task: summary(saved, me.id), note: "Applied. Agents on the task hear what changed; the task keeps the user's words." };
+  }
+
   /** The manager giving a task, or a part of one, to a worker. */
   async agentHandOver(terminal: string, ref: string, raw: unknown): Promise<unknown> {
     const { me, task } = await this.mine(terminal, ref);
@@ -814,6 +854,7 @@ export class TaskRunner {
     const done = await this.handOver({
       workdesk: me.workdesk, id: task.id, part: partOf(task, body.part), terminal: body.terminal, how: "queue", by: `terminal:${me.id}`,
       ...(typeof body.note === "string" ? { note: body.note } : {}),
+      ...(body.elsewhere === true ? { elsewhere: true } : {}),
       // What you allowed goes on; a manager can't allow more.
       allowed: task.allowed,
     });
@@ -888,6 +929,9 @@ function finishInput(raw: unknown): T.FinishInput {
     ...(b.wants_check === true ? { wantsCheck: true } : {}),
   };
 }
+
+/** A task's pictures, by whole path, to go as pictures where the agent's CLI takes them. */
+const imagesOf = (files: readonly T.TaskFile[]): string[] => files.filter((f) => f.kind === "image").map((f) => f.path);
 
 function summary(t: Task, terminal: string) {
   return {

@@ -82,3 +82,12 @@ test("no brief leaves the launch exactly as it was", () => {
     assert.equal(without.env[MEMORY_BRIEF_ENV], undefined, agent);
   }
 });
+
+test("Codex explicitly forwards the single-delivery marker and fallback file to its filtered MCP environment", () => {
+  const native = plan("codex");
+  assert.ok(native.args.includes('mcp_servers.tacit.env.TACIT_MEMORY_DELIVERED="1"'));
+  const fallback = plan("codex", { readFile: () => 'developer_instructions = "mine"' });
+  assert.ok(fallback.args.includes('mcp_servers.tacit.env.TACIT_MEMORY_DELIVERED="0"'));
+  assert.ok(fallback.args.includes('mcp_servers.tacit.env.TACIT_MEMORY_BRIEF_FILE="/tmp/tacit-memory-t-1.md"'));
+  assert.equal(fallback.args.some((a) => a.startsWith("developer_instructions=")), false);
+});

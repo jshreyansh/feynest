@@ -21,6 +21,9 @@ import { ago, partTry, runLines, sortRequests, timeAndUse, waitsForYou } from ".
 import { useAgents } from "./useAgents";
 import { useNow } from "./useNow";
 import { useTaskText } from "./useTaskText";
+import { FilesSection, MessageFiles, takesFiles } from "./TaskFiles";
+import { useAttachments } from "../toolbar/chat/Composer";
+import { AttachmentTray, PaperclipIcon } from "../toolbar/chat/Attachments";
 import "./tasks.css";
 
 /** One task: the brief an agent works from, then what came of it, then a line to say something. */
@@ -73,6 +76,7 @@ export function TaskPage({ task, onBack }: { task: Task; onBack?: () => void }) 
           {task.report && <ReportSection task={task} />}
           <DescriptionField task={task} />
           <Fields key={task.id} task={task} />
+          {(!task.closed || task.files.length > 0) && <FilesSection task={task} />}
           <Decisions task={task} />
           <Activity task={task} />
         </div>
@@ -714,7 +718,8 @@ function Activity({ task }: { task: Task }) {
                 {t.tb.waited(ago(m.at, now))}
                 {t.tb.said[m.state] && <span className={m.state === "failed" ? "text-[var(--red)]" : ""}>{t.tb.said[m.state]}</span>}
               </span>
-              <p className={m.by === "user" ? "tc-tk-bubble" : "whitespace-pre-wrap text-[13.5px] leading-relaxed [overflow-wrap:anywhere]"}>{m.text}</p>
+              <MessageFiles task={task} ids={m.files} mine={m.by === "user"} />
+              {m.text && <p className={m.by === "user" ? "tc-tk-bubble" : "whitespace-pre-wrap text-[13.5px] leading-relaxed [overflow-wrap:anywhere]"}>{m.text}</p>}
             </div>
           ) : (
             line && (
@@ -742,16 +747,54 @@ function TaskComposer({ task }: { task: Task }) {
   const on = activeTries(task).filter((x) => isLive(x.state));
   const [to, setTo] = useState<string | null>(null);
   const target = on.find((x) => x.id === to) ?? on[0] ?? null;
-  const ready = text.trim() !== "";
+  // Files go with the message, chat-style: the paperclip, a drop, or a pasted picture.
+  const attachments = useAttachments(null);
+  const [dragging, setDragging] = useState(false);
+  const [sending, setSending] = useState(false);
+  const ready = (text.trim() !== "" || attachments.items.length > 0) && !attachments.busy && !sending;
   const send = () => {
     const words = text.trim();
-    if (!words) return;
+    const ids = attachments.items.map((a) => a.id);
+    if (!ready) return;
     setText("");
-    void sayOnTask(task, words, target?.id).then((ok) => ok || setText(words));
+    setSending(true);
+    void sayOnTask(task, words, target?.id, ids)
+      .then((ok) => (ok ? attachments.clear() : setText(words)))
+      .finally(() => setSending(false));
   };
   return (
     <div className="shrink-0 px-4 pb-3 pt-1">
-      <div className="tc-tk-composer">
+      <div
+        className="tc-tk-composer"
+        data-dragging={dragging || undefined}
+        onDragOver={(e) => {
+          if (!takesFiles(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "copy";
+          setDragging(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        }}
+        onDrop={(e) => {
+          if (!takesFiles(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setDragging(false);
+          const fromPanel = e.dataTransfer.getData("application/x-tacit-file");
+          if (fromPanel) attachments.addPaths(fromPanel.split("\n").filter(Boolean));
+          else attachments.addFiles(Array.from(e.dataTransfer.files));
+        }}
+      >
+        {attachments.items.length > 0 && (
+          <div className="tc-tk-sending">
+            <AttachmentTray items={attachments.items} onRemove={attachments.remove} />
+          </div>
+        )}
+        <button type="button" className="tc-sq-ctl -ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50" disabled={attachments.busy} aria-label={t.chat_attach} title={t.chat_attach_hint} onClick={attachments.pick}>
+          <PaperclipIcon size={15} />
+        </button>
         {on.length > 1 && <Dropdown label={t.tb.conversation} value={target?.id ?? ""} options={on.map((x) => ({ value: x.id, label: x.name }))} onChange={setTo} />}
         <textarea
           ref={ref}
@@ -759,8 +802,14 @@ function TaskComposer({ task }: { task: Task }) {
           maxLength={8000}
           value={text}
           aria-label={target ? t.tb.sayTo(target.name) : t.tb.sayNote}
-          placeholder={target ? t.tb.sayTo(target.name) : t.tb.sayNote}
+          placeholder={dragging ? t.chat_attach_drop : target ? t.tb.sayTo(target.name) : t.tb.sayNote}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files);
+            if (files.length === 0) return;
+            e.preventDefault();
+            attachments.addFiles(files);
+          }}
           onKeyDown={(e) => {
             e.stopPropagation();
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

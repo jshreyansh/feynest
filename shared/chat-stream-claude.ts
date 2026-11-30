@@ -1,5 +1,8 @@
+import { claudeUsage } from "./chat-usage";
+import { advertisedCompact } from "./chat-context";
 import type { ChatAnswers, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep } from "./chat-events";
 import { elicitationOf, elicitationQuestions, type Elicitation } from "./chat-elicitation";
+import type { ChatJobKind, ChatJobPatch, ChatJobState } from "./chat-jobs";
 
 /**
  * Claude Code's stream-json output, one line at a time, as chat events.
@@ -13,6 +16,13 @@ import { elicitationOf, elicitationQuestions, type Elicitation } from "./chat-el
  * something (`can_use_tool` for approvals). Events from a subagent carry
  * `parent_tool_use_id` and are counted on the subagent's tool call rather
  * than mixed into the reply. Fixtures: tests/fixtures/claude-stream/.
+ *
+ * What Claude runs in the background (T-3), seen live on claude 2.1.332:
+ * `task_started`, `task_updated`, `task_progress` and `task_notification`
+ * system messages for each task, and `background_tasks_changed` with the
+ * whole list of live background tasks whenever it changes (it can come
+ * before the task's task_started). They become `job` and `jobs_running`
+ * events. Fixtures: tests/fixtures/chat-jobs/claude-*.jsonl.
  */
 
 export interface ClaudeStreamState {
@@ -24,11 +34,88 @@ export interface ClaudeStreamState {
   toolKeys: Map<string, string>;
   /** Tokens in the context at the last reply, to pair with the window the turn's result names. */
   lastContext: number | null;
+  /** Claude's tasks (its background shells, monitors, subagents) by task_id, to fold its task_* messages into jobs. */
+  tasks: Map<string, ClaudeTask>;
+  /** Ids of Monitor tool calls: Claude reports a monitor's task as local_bash, and only the call tells them apart. */
+  monitorCalls: Set<string>;
+  /** A turn is on: its first reply line came and its result hasn't. */
+  inTurn: boolean;
+  /** Messages the person sent since a turn last began (claudeSent): a turn with none is one Claude took on its own. */
+  sentSinceTurn: number;
+  /** The driver says what the person sends (claudeSent): only then can a turn's start tell it was theirs. */
+  tracksSends: boolean;
+  /** The note shown for this turn when no message from the person started it, filled in as the turn ends. */
+  turnNote: string | null;
+  /** Monitors running as this turn began: an event of the one, when only one, is what woke it. */
+  monitorsAtTurnStart: string[];
 }
 
 export function createClaudeStreamState(): ClaudeStreamState {
-  return { messageId: null, streamed: new Set(), toolKeys: new Map(), lastContext: null };
+  return {
+    messageId: null,
+    streamed: new Set(),
+    toolKeys: new Map(),
+    lastContext: null,
+    tasks: new Map(),
+    monitorCalls: new Set(),
+    inTurn: false,
+    sentSinceTurn: 0,
+    tracksSends: false,
+    turnNote: null,
+    monitorsAtTurnStart: [],
+  };
 }
+
+/** The driver sent the person's message: the next turn is theirs, not one a background job woke. */
+export function claudeSent(state: ClaudeStreamState): void {
+  state.tracksSends = true;
+  state.sentSinceTurn += 1;
+}
+
+/** What the parser knows of one of Claude's tasks. */
+interface ClaudeTask {
+  kind: ChatJobKind;
+  name: string;
+  taskType: string;
+  canStop: boolean;
+  toolCallId?: string;
+  awaited?: boolean;
+  /** In the background: Claude registered it there or moved it there. A foreground task is the tool call itself. */
+  background: boolean;
+  /** Housekeeping Claude says isn't activity (ambient, skip_transcript). */
+  hidden: boolean;
+  /** Its job event has gone out. */
+  shown: boolean;
+  /** Claude's id for this run of it, which names it when its end wakes Claude. */
+  runId?: string;
+  /** Claude said it ended. */
+  ended?: boolean;
+  /** What it ended with, for the note when its end wakes Claude. */
+  endText?: string;
+  /** A Monitor's events that woke Claude, counted on its job. */
+  events?: number;
+}
+
+const TASK_KIND: Record<string, ChatJobKind> = {
+  local_bash: "shell",
+  monitor: "monitor",
+  monitor_ws: "monitor",
+  monitor_mcp: "monitor",
+  local_agent: "agent",
+  remote_agent: "agent",
+  in_process_teammate: "agent",
+  local_workflow: "workflow",
+};
+
+/**
+ * Task types that stop_task was seen to end, live on claude 2.1.332: a
+ * background shell, a Monitor (reported as local_bash) and a background
+ * subagent. Others may stop too; until seen, they offer no stop.
+ */
+const STOPPABLE = new Set(["local_bash", "local_agent"]);
+
+/** Claude's task status, from task_updated's patch or task_notification. Pending, running and paused all still run. */
+const TASK_END: Record<string, ChatJobState> = { completed: "done", failed: "failed", killed: "stopped", stopped: "stopped" };
 
 const PLAN_STATUS: Record<string, PlanStep["status"]> = { pending: "pending", in_progress: "active", completed: "done" };
 
@@ -44,8 +131,9 @@ export function todoPlan(input: unknown): PlanStep[] | null {
 /** Tokens a reply's request held: its input, cached or not, and its output. */
 function contextTokens(usage: unknown): number | null {
   if (!isObject(usage)) return null;
-  const n = (key: string) => (typeof usage[key] === "number" ? (usage[key] as number) : 0);
-  const total = n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens") + n("output_tokens");
+  const count = (u: Json) => ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].reduce((sum, key) => sum + (typeof u[key] === "number" && Number.isFinite(u[key]) && (u[key] as number) >= 0 ? u[key] as number : 0), 0);
+  const iterations = Array.isArray(usage.iterations) ? usage.iterations.filter(isObject) : [];
+  const total = iterations.length ? Math.max(...iterations.map(count)) : count(usage);
   return total > 0 ? total : null;
 }
 
@@ -79,12 +167,21 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEve
     return [];
   }
   const parent = typeof msg.parent_tool_use_id === "string" ? msg.parent_tool_use_id : null;
+  // A reply's first line opens a turn. A background subagent's lines carry its parent and open none.
+  const woke = !parent && !state.inTurn && (msg.type === "stream_event" || msg.type === "assistant") ? turnBegins(state, msg) : [];
+  const events = messageEvents(state, msg, parent);
+  return woke.length ? [...woke, ...events] : events;
+}
 
+function messageEvents(state: ClaudeStreamState, msg: Json, parent: string | null): ChatEvent[] {
   switch (msg.type) {
     case "system": {
+      if (parent && ["init", "status", "compact_boundary"].includes(String(msg.subtype))) return [];
       if (msg.subtype === "init" && typeof msg.session_id === "string") {
-        return [{ kind: "session", sessionId: msg.session_id, ...(typeof msg.model === "string" ? { model: msg.model } : {}) }];
+        return [{ kind: "session", sessionId: msg.session_id, ...(typeof msg.model === "string" ? { model: msg.model } : {}) }, ...(Array.isArray(msg.slash_commands) ? [{ kind: "context_controls" as const, controls: { compact: advertisedCompact(msg.slash_commands) } }] : [])];
       }
+      if (msg.subtype === "status" && msg.status === "compacting") return [{ kind: "compaction", compaction: { status: "running" } }];
+      if (msg.subtype === "status" && msg.compact_result === "failed") return [{ kind: "compaction", compaction: { status: "failed", error: typeof msg.compact_error === "string" ? msg.compact_error : "Claude could not compact the conversation." } }];
       if (msg.subtype === "compact_boundary") {
         const meta = isObject(msg.compact_metadata) ? msg.compact_metadata : {};
         state.lastContext = null;
@@ -96,7 +193,7 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEve
           },
         ];
       }
-      return [];
+      return taskEvents(state, msg);
     }
 
     case "rate_limit_event": {
@@ -138,6 +235,7 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEve
         if (block.type === "tool_use" || block.type === "server_tool_use") {
           const id = typeof block.id === "string" ? block.id : key;
           state.toolKeys.set(id, key);
+          if (block.name === "Monitor") state.monitorCalls.add(id);
           return [{ kind: "block_start", key, block: "tool", toolCallId: id, toolName: typeof block.name === "string" ? block.name : "tool" }];
         }
         return [];
@@ -157,6 +255,10 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEve
     case "assistant": {
       const message = isObject(msg.message) ? msg.message : null;
       const content = Array.isArray(message?.content) ? message.content : [];
+      // A subagent's Monitor too: its task is listed with the chat's.
+      for (const block of content) {
+        if (isObject(block) && block.type === "tool_use" && block.name === "Monitor" && typeof block.id === "string") state.monitorCalls.add(block.id);
+      }
       if (parent) {
         // A subagent's step: count its tool calls on the subagent's card.
         return content
@@ -168,11 +270,13 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEve
       // is opened and closed here instead.
       const events: ChatEvent[] = [];
       const messageId = typeof message?.id === "string" ? message.id : null;
+      const usage = claudeUsage(message?.id, message?.usage);
       const used = contextTokens(message?.usage);
       if (used !== null && used !== state.lastContext) {
         state.lastContext = used;
         events.push({ kind: "context", used });
       }
+      if (usage && !(typeof message?.model === "string" && message.model.startsWith("<"))) events.push({ kind: "usage", usage });
       for (const block of content) {
         if (!isObject(block)) continue;
         if (block.type === "tool_use" && block.name === "TodoWrite") {
@@ -205,16 +309,19 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEve
       if (parent) return [];
       return content
         .filter((block): block is Json => isObject(block) && block.type === "tool_result" && typeof block.tool_use_id === "string")
-        .map((block) => ({
-          kind: "tool_result" as const,
-          toolCallId: block.tool_use_id as string,
-          isError: block.is_error === true,
-          output: toolResultText(block.content),
-        }));
+        .flatMap((block): ChatEvent[] => {
+          const output = toolResultText(block.content);
+          return [
+            { kind: "tool_result", toolCallId: block.tool_use_id as string, isError: block.is_error === true, output },
+            ...(block.is_error === true ? [] : shellOutputEvent(state, block.tool_use_id as string, output)),
+          ];
+        });
     }
 
     case "result": {
       state.messageId = null;
+      state.inTurn = false;
+      const origin = turnOrigin(state, msg);
       const ok = msg.subtype === "success" && msg.is_error !== true;
       // The model's context window, which only the result names.
       const models = isObject(msg.modelUsage) ? Object.values(msg.modelUsage).filter(isObject) : [];
@@ -224,6 +331,7 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEve
       const text = typeof msg.result === "string" ? msg.result : "";
       const limited: ChatEvent[] = !ok && /usage limit|hit your limit|rate limit/i.test(text) ? [{ kind: "rate_limit", status: "limited" }] : [];
       return [
+        ...origin,
         ...context,
         ...limited,
         {
@@ -268,6 +376,212 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEve
 function hasStreamed(state: ClaudeStreamState, messageId: string): boolean {
   for (const key of state.streamed) if (key.startsWith(`${messageId}:`)) return true;
   return false;
+}
+
+function str(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+/**
+ * Claude's task_* and background_tasks_changed messages as job events. A
+ * task shows once it runs in the background and isn't housekeeping; a
+ * foreground one (a subagent the tool call waits on) is the tool call's
+ * own card, until Claude moves it to the background.
+ */
+function taskEvents(state: ClaudeStreamState, msg: Json): ChatEvent[] {
+  switch (msg.subtype) {
+    case "task_started": {
+      const id = str(msg.task_id);
+      if (!id) return [];
+      const task = learnTask(state, id, msg);
+      if (msg.is_backgrounded === false) task.background = false;
+      return showTask(task, id, {});
+    }
+
+    case "task_updated": {
+      const id = str(msg.task_id);
+      const task = id ? state.tasks.get(id) : undefined;
+      const patch = isObject(msg.patch) ? msg.patch : null;
+      if (!id || !task || !patch) return [];
+      if (patch.is_backgrounded === true) task.background = true;
+      const description = str(patch.description);
+      if (description) task.name = description;
+      const ended = TASK_END[String(patch.status)];
+      if (ended) endTask(task, task.name);
+      return showTask(task, id, {
+        ...(ended ? { state: ended } : {}),
+        ...(typeof patch.end_time === "number" ? { endedAt: new Date(patch.end_time).toISOString() } : {}),
+        ...(str(patch.error) ? { summary: patch.error as string } : {}),
+      });
+    }
+
+    case "task_progress": {
+      const id = str(msg.task_id);
+      const task = id ? state.tasks.get(id) : undefined;
+      if (!id || !task) return [];
+      const detail = toolUses(msg.usage);
+      return detail ? showTask(task, id, { detail }) : [];
+    }
+
+    case "task_notification": {
+      const id = str(msg.task_id);
+      const task = id ? state.tasks.get(id) : undefined;
+      if (!id || !task) return [];
+      const summary = str(msg.summary);
+      // A shell's summary says how it ended: 'Background command "…" failed with exit code 3'.
+      const exit = task.taskType === "local_bash" && summary ? /exit code (-?\d+)/.exec(summary) : null;
+      const detail = toolUses(msg.usage);
+      if (TASK_END[String(msg.status)]) endTask(task, summary ?? task.name);
+      return showTask(task, id, {
+        ...(TASK_END[String(msg.status)] ? { state: TASK_END[String(msg.status)] } : {}),
+        ...(str(msg.output_file) ? { outputFile: msg.output_file as string } : {}),
+        ...(str(msg.tool_use_id) ? { toolCallId: msg.tool_use_id as string } : {}),
+        // Its description again says nothing new; a subagent's report or a shell's end does.
+        ...(summary && summary !== task.name ? { summary } : {}),
+        ...(exit ? { exitCode: Number(exit[1]) } : {}),
+        ...(detail ? { detail } : {}),
+      });
+    }
+
+    case "background_tasks_changed": {
+      // The whole list of live background tasks: any not seen yet shows first, so the fold knows it.
+      const entries = Array.isArray(msg.tasks) ? msg.tasks.filter(isObject) : [];
+      const events: ChatEvent[] = [];
+      const ids: string[] = [];
+      for (const entry of entries) {
+        const id = str(entry.task_id);
+        if (!id) continue;
+        ids.push(id);
+        const task = state.tasks.get(id) ?? learnTask(state, id, entry);
+        task.background = true;
+        if (!task.shown) events.push(...showTask(task, id, {}));
+      }
+      // One the list no longer holds has ended, reported or not.
+      for (const [id, task] of state.tasks) if (!task.ended && task.background && !ids.includes(id)) task.ended = true;
+      events.push({ kind: "jobs_running", ids });
+      return events;
+    }
+
+    default:
+      return [];
+  }
+}
+
+/** Claude's own Bash result names the output while its background shell still runs. */
+function shellOutputEvent(state: ClaudeStreamState, toolCallId: string, output: string): ChatEvent[] {
+  const match = /^Command running in background with ID: ([A-Za-z0-9_-]+)\. Output is being written to: (\/[^\r\n]+?\/tasks\/\1\.output)(?=\.?\s|\.?$)/.exec(output);
+  if (!match) return [];
+  const [, id, outputFile] = match;
+  const task = state.tasks.get(id);
+  if (!task || task.taskType !== "local_bash" || (task.toolCallId && task.toolCallId !== toolCallId)) return [];
+  if (outputFile.includes("\0") || outputFile.split("/").some((part) => part === "." || part === "..")) return [];
+  task.toolCallId = toolCallId;
+  return showTask(task, id, { outputFile });
+}
+
+/** Records what a task_started or a list entry says of a task, keeping what's known when it says less. */
+function learnTask(state: ClaudeStreamState, id: string, msg: Json): ClaudeTask {
+  const known = state.tasks.get(id);
+  const taskType = str(msg.task_type) ?? known?.taskType ?? "";
+  const toolCallId = str(msg.tool_use_id) ?? known?.toolCallId;
+  const kind = taskType === "local_bash" && toolCallId && state.monitorCalls.has(toolCallId) ? "monitor" : (TASK_KIND[taskType] ?? "other");
+  const task: ClaudeTask = {
+    kind,
+    name: str(msg.description) ?? known?.name ?? id,
+    taskType,
+    // Work that goes on outside this process (off_host) isn't Claude's to stop here.
+    canStop: STOPPABLE.has(taskType) && msg.off_host !== true,
+    ...(toolCallId ? { toolCallId } : {}),
+    ...(msg.awaited === true || known?.awaited ? { awaited: true } : {}),
+    background: known?.background ?? true,
+    hidden: msg.ambient === true || msg.skip_transcript === true || (known?.hidden ?? false),
+    shown: known?.shown ?? false,
+    ...(str(msg.run_id) || known?.runId ? { runId: str(msg.run_id) ?? known?.runId } : {}),
+    ...(known?.ended ? { ended: true } : {}),
+    ...(known?.endText ? { endText: known.endText } : {}),
+    ...(known?.events ? { events: known.events } : {}),
+  };
+  state.tasks.set(id, task);
+  return task;
+}
+
+/** A task ended: what it ended with is the note if its end wakes Claude. A subagent's report is its reply, so its name. */
+function endTask(task: ClaudeTask, text: string): void {
+  task.ended = true;
+  task.endText = task.kind === "agent" || task.kind === "workflow" ? task.name : text;
+}
+
+/**
+ * A turn begins. With no message from the person since the last one
+ * began, something in the background woke Claude: a note shows before the
+ * reply at once, and the turn's result says what (turnOrigin).
+ */
+function turnBegins(state: ClaudeStreamState, msg: Json): ChatEvent[] {
+  state.inTurn = true;
+  state.monitorsAtTurnStart = [...state.tasks].filter(([, t]) => t.kind === "monitor" && t.shown && !t.hidden && !t.ended).map(([id]) => id);
+  const sent = state.sentSinceTurn > 0;
+  state.sentSinceTurn = 0;
+  state.turnNote = null;
+  // Without the person's sends to go by, the turn's result alone says (turnOrigin).
+  if (sent || !state.tracksSends) return [];
+  const event = isObject(msg.event) && isObject(msg.event.message) ? msg.event.message : null;
+  const message = isObject(msg.message) ? msg.message : event;
+  state.turnNote = `bg-${str(msg.uuid) ?? str(message?.id) ?? Date.now()}`;
+  return [{ kind: "background_report", id: state.turnNote }];
+}
+
+/**
+ * What started the turn, as its result says (seen live on 2.1.332):
+ * `origin: {kind: "task-notification", runId}` when a task's end woke
+ * Claude (runId is that run's), the same without runId for a Monitor's
+ * event, and no origin when the person's message did. The note gets what
+ * reported; a Monitor's event is counted on it when only one ran. Any
+ * other start (the person, another session, a continuation) isn't a
+ * background job's report: the note shown as the turn began goes.
+ */
+function turnOrigin(state: ClaudeStreamState, msg: Json): ChatEvent[] {
+  const note = state.turnNote;
+  state.turnNote = null;
+  const origin = isObject(msg.origin) ? msg.origin : null;
+  if (origin?.kind !== "task-notification") return note ? [{ kind: "background_report", id: note, drop: true }] : [];
+  // The turn's start didn't show it (a message the person sent was taken in by the turn before): before its reply now.
+  const ref = note ? { id: note } : { id: `bg-${str(msg.uuid) ?? Date.now()}`, afterReply: true };
+  const runId = str(origin.runId);
+  if (runId) {
+    const task = [...state.tasks.values()].find((t) => t.runId === runId && !t.hidden);
+    const text = task ? (task.endText ?? task.name) : undefined;
+    return [{ kind: "background_report", ...ref, ...(text ? { text } : {}) }];
+  }
+  const monitors = state.monitorsAtTurnStart;
+  const monitor = monitors.length === 1 ? state.tasks.get(monitors[0]) : undefined;
+  if (!monitor) return note ? [] : [{ kind: "background_report", ...ref }];
+  monitor.events = (monitor.events ?? 0) + 1;
+  return [
+    { kind: "background_report", ...ref, text: monitor.name },
+    ...showTask(monitor, monitors[0], { detail: `${monitor.events} event${monitor.events === 1 ? "" : "s"}` }),
+  ];
+}
+
+/** The job event for a task with what changed, once it is a background job; none while it isn't. */
+function showTask(task: ClaudeTask, id: string, change: Partial<ChatJobPatch>): ChatEvent[] {
+  if (!task.background || task.hidden) return [];
+  task.shown = true;
+  const job: ChatJobPatch = {
+    id,
+    kind: task.kind,
+    name: task.name,
+    canStop: task.canStop,
+    ...(task.toolCallId ? { toolCallId: task.toolCallId } : {}),
+    ...(task.awaited ? { awaited: true } : {}),
+    ...change,
+  };
+  return [{ kind: "job", job }];
+}
+
+/** A subagent's tool calls so far, from a task's usage. */
+function toolUses(usage: unknown): string | undefined {
+  const n = isObject(usage) && typeof usage.tool_uses === "number" ? usage.tool_uses : 0;
+  return n > 0 ? `${n} tool call${n === 1 ? "" : "s"}` : undefined;
 }
 
 /** The stdin line that sends the person's message. */

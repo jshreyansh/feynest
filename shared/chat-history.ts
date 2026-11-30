@@ -130,6 +130,29 @@ export function splitCarriedTools(text: string): CarriedPart[] {
   return parts;
 }
 
+/** Longest a background report's line gets: an event can be a whole burst of output. */
+const REPORT_MAX = 300;
+
+/**
+ * What Claude's background jobs told it, from a message Claude Code wrote
+ * as the person's but that the person didn't send: one or more
+ * `<task-notification>` blocks (a Monitor's event, a job that ended). Each
+ * is its summary, and a Monitor's event after it: `Monitor event: "tick
+ * lines" · tick 19`. Only the summary and event are read, so the
+ * instructions Claude Code adds after them never show. Null when the
+ * message isn't one.
+ */
+export function taskNotificationReports(text: string): string[] | null {
+  if (!text.trimStart().startsWith("<task-notification>")) return null;
+  const reports: string[] = [];
+  for (const m of text.matchAll(/<task-notification>([\s\S]*?)(?:<\/task-notification>|$)/g)) {
+    const tag = (name: string) => new RegExp(`<${name}>([\\s\\S]*?)<\\/${name}>`).exec(m[1])?.[1].replace(/\s+/g, " ").trim() ?? "";
+    const line = [tag("summary"), tag("event")].filter(Boolean).join(" · ");
+    reports.push(line.length > REPORT_MAX ? `${line.slice(0, REPORT_MAX - 1)}…` : line);
+  }
+  return reports;
+}
+
 export function timelineToChatEvents(timeline: readonly TimelineEvent[], idPrefix = "h"): ChatEvent[] {
   const out: ChatEvent[] = [];
   // One entry per call in the record; an `exec` that called several tools holds them all.
@@ -155,6 +178,15 @@ export function timelineToChatEvents(timeline: readonly TimelineEvent[], idPrefi
           break;
         }
         endTurn();
+        {
+          // A background job reported and Claude took a turn on its own: a note, not the person's message.
+          const reports = taskNotificationReports(ev.textPreview);
+          if (reports) {
+            for (const text of reports) out.push({ kind: "background_report", ...(text ? { text } : {}) });
+            inTurn = true;
+            break;
+          }
+        }
         {
           // Answers to Codex's async questions go on their card; the
           // message shows the answers.

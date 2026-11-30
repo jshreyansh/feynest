@@ -1,5 +1,7 @@
+import { advertisedCompact } from "./chat-context";
 import { attachmentKind, baseName } from "./chat-attachments";
 import type { ApprovalDecision, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatSettings, PlanStep } from "./chat-events";
+import type { ChatJobPatch, ChatJobState } from "./chat-jobs";
 
 /**
  * OpenCode over the Agent Client Protocol (`opencode acp`): JSON-RPC on
@@ -12,6 +14,15 @@ import type { ApprovalDecision, ChatAttachment, ChatEvent, ChatModeOption, ChatM
  * why the turn stopped. What can be chosen (model, effort, Build or Plan)
  * comes as the session's config options; `session/request_permission` asks
  * before a tool runs, when OpenCode's settings say to ask.
+ *
+ * Background jobs (T-3) come two ways. OpenCode 2.1.4 runs its commands
+ * itself, even when Tacit offers to (it never calls terminal/*): its shell
+ * tool's `background: true` answers "Command moved to the background
+ * (shell ID: sh_…)" and names the file its output streams to, and its end
+ * reaches only the model, never the client (acpShellEnded reads it from
+ * OpenCode's own record). An agent that does ask Tacit to run commands
+ * names the terminal in its tool call's content (`{type: "terminal"}`),
+ * which ties the call to the job the driver made for it.
  *
  * Pure, as the Claude and Codex parsers are: the driver feeds it messages.
  */
@@ -36,6 +47,8 @@ export interface AcpStreamState {
   permissions: Map<string, { rpcId: number | string; options: AcpPermissionOption[] }>;
   /** The turn's last written reply, whole: in Plan, the plan. */
   lastReply: string;
+  /** Terminals Tacit runs for the agent, and the tool call each is tied to once one names it. */
+  terminals: Map<string, string | null>;
 }
 
 export interface AcpPermissionOption {
@@ -44,7 +57,7 @@ export interface AcpPermissionOption {
 }
 
 export function createAcpStreamState(): AcpStreamState {
-  return { sessionId: null, open: null, tools: new Map(), user: null, inTurn: false, permissions: new Map(), lastReply: "" };
+  return { sessionId: null, open: null, tools: new Map(), user: null, inTurn: false, permissions: new Map(), lastReply: "", terminals: new Map() };
 }
 
 /** Our request id for a permission ask, kept apart from Claude's and Codex's. */
@@ -168,6 +181,14 @@ function startBlock(state: AcpStreamState, key: string, kind: "text" | "thinking
 
 /** One `session/update` as chat events. */
 export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[] {
+  const meta = isObject(update._meta) ? update._meta : {};
+  if (isObject(meta["opencode/child-session"]) && ["usage_update", "session_info_update", "compaction_update", "available_commands_update"].includes(String(update.sessionUpdate))) return [];
+  const marker = isObject(meta["opencode/compaction"]) ? meta["opencode/compaction"] as Json : null;
+  if (marker) {
+    if (marker.status === "completed") return [{ kind: "compacted" }];
+    if (marker.status === "started") return [{ kind: "compaction", compaction: { status: "running" } }];
+    if (marker.status === "failed") return [{ kind: "compaction", compaction: { status: "failed", error: isObject(marker.error) && typeof marker.error.message === "string" ? marker.error.message : "OpenCode could not compact the conversation." } }];
+  }
   switch (update.sessionUpdate) {
     case "user_message_chunk": {
       // Only when a loaded session replays: the live message is the engine's own.
@@ -220,9 +241,16 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
         const about = calls.length > 1 ? calls.join(", ") : !name.startsWith("mcp__") && typeof update.title === "string" && !tool.input.command && !tool.input.code ? update.title : null;
         out.push({ kind: "block_done", key: tool.key, input: { ...tool.input, ...(about ? { description: about } : {}) } });
       }
+      out.push(...terminalLinks(state, id, update));
       if (!tool.resulted && (status === "completed" || status === "failed")) {
         tool.resulted = true;
-        out.push({ kind: "tool_result", toolCallId: id, isError: status === "failed", output: toolOutput(update) });
+        const output = toolOutput(update);
+        out.push({ kind: "tool_result", toolCallId: id, isError: status === "failed", output });
+        const shell = status === "completed" ? acpBackgroundShell(output) : null;
+        if (shell) {
+          const command = typeof tool.input.command === "string" && tool.input.command ? tool.input.command : typeof update.title === "string" ? update.title : shell.id;
+          out.push({ kind: "job", job: { id: shell.id, kind: "shell", name: command, state: "running", canStop: false, toolCallId: id, ...(shell.outputFile ? { outputFile: shell.outputFile } : {}) } });
+        }
       }
       return out;
     }
@@ -234,11 +262,79 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
       }));
       return [{ kind: "plan", steps }];
     }
+    case "available_commands_update":
+      return [{ kind: "context_controls", controls: { compact: advertisedCompact(update.availableCommands) } }];
+    case "compaction_update": {
+      const status = update.status;
+      if (status === "completed") return [{ kind: "compacted" }];
+      if (status === "started" || status === "running") return [{ kind: "compaction", compaction: { status: "running" } }];
+      if (status === "failed") return [{ kind: "compaction", compaction: { status: "failed", error: "OpenCode could not compact the conversation." } }];
+      return [];
+    }
     case "usage_update":
       return typeof update.used === "number" ? [{ kind: "context", used: update.used, ...(typeof update.size === "number" ? { window: update.size } : {}) }] : [];
     default:
       return [];
   }
+}
+
+/** Ties a tool call to the terminals Tacit runs that its content names, each once. */
+function terminalLinks(state: AcpStreamState, toolCallId: string, update: Json): ChatEvent[] {
+  const out: ChatEvent[] = [];
+  for (const item of Array.isArray(update.content) ? update.content : []) {
+    if (!isObject(item) || item.type !== "terminal" || typeof item.terminalId !== "string") continue;
+    if (!state.terminals.has(item.terminalId) || state.terminals.get(item.terminalId) === toolCallId) continue;
+    state.terminals.set(item.terminalId, toolCallId);
+    out.push({ kind: "job", job: { id: item.terminalId, toolCallId } });
+  }
+  return out;
+}
+
+/** OpenCode's shell ids, as its tool names them. */
+const SHELL_ID = /^sh_[A-Za-z0-9]{1,100}$/;
+
+/**
+ * OpenCode's answer when its shell tool leaves a command running: the
+ * shell's id, and the file its output streams to when that is OpenCode's
+ * own shell folder (`…/opencode/shell/<project>/<id>.out`), nothing else.
+ */
+export function acpBackgroundShell(output: string): { id: string; outputFile?: string } | null {
+  const started = /Command moved to the background \(shell ID: (sh_[A-Za-z0-9]+)\)/.exec(output);
+  if (!started || !SHELL_ID.test(started[1])) return null;
+  const id = started[1];
+  const file = /Output is streaming to: (\S[^\n]*)/.exec(output)?.[1]?.trim();
+  const ours = file && file.startsWith("/") && !file.includes("/../") && file.endsWith(`/opencode/shell/${file.split("/").at(-2)}/${id}.out`);
+  return { id, ...(ours ? { outputFile: file } : {}) };
+}
+
+/**
+ * How one of OpenCode's background shells ended, from the message OpenCode
+ * gives its model when it does (a `synthetic` session message whose
+ * metadata says `source: "shell"`). Null for anything else or a shell
+ * still running.
+ */
+export function acpShellEnded(data: unknown): ChatJobPatch | null {
+  let message: unknown = data;
+  if (typeof data === "string") {
+    try {
+      message = JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+  if (!isObject(message) || !isObject(message.metadata)) return null;
+  const meta = message.metadata;
+  if (meta.source !== "shell" || typeof meta.shellID !== "string" || !SHELL_ID.test(meta.shellID)) return null;
+  const exitCode = typeof meta.exit === "number" ? meta.exit : null;
+  let state: ChatJobState;
+  if (meta.state === "completed") state = exitCode === null || exitCode === 0 ? "done" : "failed";
+  else if (meta.state === "error") state = "failed";
+  else if (meta.state === "cancelled") state = "stopped";
+  else return null;
+  const text = typeof message.text === "string" ? message.text : "";
+  const body = text.replace(/^<shell\b[^>]*>\n?/, "").replace(/\n?<\/shell>\s*$/, "");
+  const last = body.split("\n").map((l) => l.trim()).filter(Boolean).at(-1);
+  return { id: meta.shellID, state, exitCode, ...(last ? { summary: last.slice(0, 200) } : {}) };
 }
 
 /** A permission ask as an approval card: the tool, what it would do, and its call. */

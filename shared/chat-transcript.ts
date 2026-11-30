@@ -1,3 +1,6 @@
+import type { ChatUsage } from "./chat-usage";
+import { DEFAULT_CONTEXT_POLICY, type ContextPolicy, type ContextControls, type Compaction } from "./chat-context";
+import { cutOffAll, patchJob, settleRunning, type ChatJob } from "./chat-jobs";
 import type { ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep } from "./chat-events";
 
 /**
@@ -41,8 +44,12 @@ export interface ChatUserMessage {
 export interface ChatNoteMessage {
   role: "note";
   id: string;
-  /** `briefing`: the role briefing Tacit sent the agent, shown as a line. */
-  kind: "compacted" | "briefing";
+  /**
+   * `briefing`: the role briefing Tacit sent the agent, shown as a line.
+   * `background`: a background job reported and the agent took a turn on
+   * its own; `text` is what it reported, when known.
+   */
+  kind: "compacted" | "briefing" | "background" | "allowed";
   preTokens?: number;
   text?: string;
 }
@@ -67,6 +74,11 @@ export interface PendingApproval {
 }
 
 export interface ChatTranscript {
+  usage: Record<string, ChatUsage>;
+  contextPolicy: ContextPolicy;
+  contextControls: ContextControls | null;
+  contextStale: boolean;
+  compaction: Compaction | null;
   sessionId: string | null;
   model: string | null;
   messages: ChatMessage[];
@@ -86,6 +98,8 @@ export interface ChatTranscript {
   /** The models and modes this agent offers, once it has said. */
   capabilities: { models: ChatModelOption[]; modes: ChatModeOption[] } | null;
   settings: ChatSettings;
+  /** What the agent runs in the background (T-3), oldest first. */
+  jobs: ChatJob[];
 }
 
 export interface PendingQuestion {
@@ -96,6 +110,7 @@ export interface PendingQuestion {
 }
 
 export const EMPTY_TRANSCRIPT: ChatTranscript = {
+  usage: {}, contextPolicy: DEFAULT_CONTEXT_POLICY, contextControls: null, compaction: null, contextStale: false,
   sessionId: null,
   model: null,
   messages: [],
@@ -108,6 +123,7 @@ export const EMPTY_TRANSCRIPT: ChatTranscript = {
   questions: [],
   capabilities: null,
   settings: { model: null, effort: null, mode: null },
+  jobs: [],
 };
 
 let assistantSeq = 0;
@@ -163,8 +179,12 @@ function parseInput(json: string): unknown {
 
 export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript {
   switch (event.kind) {
+    case "context_policy": return { ...t, contextPolicy: event.policy };
+    case "usage": return { ...t, usage: { ...t.usage, [event.usage.id]: event.usage } };
+    case "context_controls": return { ...t, contextControls: event.controls };
+    case "compaction": return { ...t, compaction: event.compaction, contextStale: true, running: event.compaction.status === "running" ? true : t.running };
     case "session":
-      return { ...t, sessionId: event.sessionId, model: event.model ?? t.model, failure: null };
+      return { ...t, ...(t.sessionId && t.sessionId !== event.sessionId ? { context: null, usage: {}, compaction: null, contextControls: null, contextStale: false } : {}), sessionId: event.sessionId, model: event.model ?? t.model, failure: null };
 
     case "user_message": {
       // A message sent mid-turn closes nothing: it steers the running turn.
@@ -194,16 +214,48 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
     }
 
     case "context":
-      return { ...t, context: { used: event.used, window: event.window ?? t.context?.window ?? null } };
+      return { ...t, contextStale: false, context: { used: event.used, window: event.window ?? t.context?.window ?? null } };
 
     case "compacted":
       return {
         ...t,
+        contextStale: true,
+        compaction: { status: "completed" },
         messages: [
           ...t.messages,
           { role: "note", id: `n${++assistantSeq}`, kind: "compacted", ...(event.preTokens !== undefined ? { preTokens: event.preTokens } : {}) },
         ],
       };
+
+    case "auto_allowed": {
+      if (t.messages.some((m) => m.role === "note" && m.id === event.id)) return t;
+      const note: ChatNoteMessage = { role: "note", id: event.id, kind: "allowed", text: event.what };
+      // Before the reply still being written, so that reply stays one message.
+      const current = currentAssistant(t);
+      const messages = t.messages.slice();
+      messages.splice(current ? current.index : messages.length, 0, note);
+      return { ...t, messages };
+    }
+
+    case "background_report": {
+      const messages = t.messages.slice();
+      const at = event.id ? messages.findIndex((m) => m.role === "note" && m.id === event.id) : -1;
+      if (event.drop) {
+        if (at < 0) return t;
+        messages.splice(at, 1);
+        return { ...t, messages };
+      }
+      if (at >= 0) {
+        if (!event.text) return t;
+        messages[at] = { ...(messages[at] as ChatNoteMessage), text: event.text };
+        return { ...t, messages };
+      }
+      const note: ChatNoteMessage = { role: "note", id: event.id ?? `n${++assistantSeq}`, kind: "background", ...(event.text ? { text: event.text } : {}) };
+      // Told once the turn's reply is there: the note goes before it.
+      const before = event.afterReply && messages[messages.length - 1]?.role === "assistant" ? messages.length - 1 : messages.length;
+      messages.splice(before, 0, note);
+      return { ...t, messages };
+    }
 
     case "plan":
       return { ...t, plan: event.steps };
@@ -222,7 +274,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       return { ...t, capabilities: { models: event.models, modes: event.modes } };
 
     case "settings":
-      return { ...t, settings: event.settings };
+      return { ...t, settings: event.settings, ...(t.settings.model && t.settings.model !== event.settings.model ? { contextStale: true } : {}) };
 
     case "rate_limit": {
       // A reading of the same window without a figure keeps the last figure.
@@ -327,14 +379,23 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         questions: h.questions,
         plan: h.plan,
         context: h.context ?? t.context,
+        contextStale: h.context ? h.contextStale : t.contextStale,
+        usage: { ...h.usage, ...t.usage },
+        contextControls: h.contextControls ?? t.contextControls,
         failure: null,
       };
     }
 
+    case "job":
+      return { ...t, jobs: patchJob(t.jobs, event.job, event.at) };
+
+    case "jobs_running":
+      return { ...t, jobs: settleRunning(t.jobs, event.ids, event.at) };
+
     case "exited": {
       const failed = event.error || (event.code !== null && event.code !== 0);
       const ended = t.running ? reduceChat(t, { kind: "turn_ended", outcome: failed ? "error" : "interrupted", ...(event.error ? { error: event.error } : {}) }) : t;
-      return { ...ended, running: false, approvals: [], questions: [], failure: failed ? (event.error ?? `The agent exited with code ${event.code}`) : null };
+      return { ...ended, contextStale: true, jobs: cutOffAll(ended.jobs), running: false, approvals: [], questions: [], failure: failed ? (event.error ?? `The agent exited with code ${event.code}`) : null };
     }
   }
 }

@@ -1,3 +1,4 @@
+import { JobOutputTile } from "../toolbar/chat/JobOutputTile";
 import { CanvasAskStrip } from "../board/CanvasAskCard";
 import { useLayoutEffect, useState } from "react";
 import { StartedWithMemory } from "../components/StartedWithMemory";
@@ -96,14 +97,14 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
   // A switch asked for mid-turn happens when the turn ends.
   usePendingSwitch(card.id, card.chatMode, busy);
   // The manager's terminal, shown in the manager panel for now.
-  const holder = useTerminalViewHolder(card.chatMode ? null : card.id);
+  const holder = useTerminalViewHolder(card.chatMode || card.jobSource ? null : card.id);
   const [reborrow, setReborrow] = useState(0);
 
   // A runtime built after the tab opened (a terminal just added), or rebuilt
   // under it, is borrowed again, as the tile re-attaches (TerminalTile).
   const runtimeEpoch = useTerminalRuntimeStore((s) => s.terminals[card.id]?.epoch ?? 0);
   useLayoutEffect(() => {
-    if (!container || card.chatMode) return;
+    if (!container || card.chatMode || card.jobSource) return;
     const preferred = usePreferencesStore.getState().terminalFontSize;
     const giveBack = borrowTerminalView(card.id, container, Math.min(preferred, TAB_FONT_SIZE), "tab");
     setBorrowed(giveBack !== null);
@@ -115,7 +116,7 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
       observer.disconnect();
       giveBack();
     };
-  }, [container, card.id, card.chatMode, runtimeEpoch, reborrow]);
+  }, [container, card.id, card.chatMode, card.jobSource, runtimeEpoch, reborrow]);
 
   return (
     <>
@@ -142,7 +143,9 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
       )}
       {turnUndo.dialog}
       {!card.chatMode && <CanvasAskStrip terminalId={card.id} />}
-      {card.chatMode ? (
+      {card.jobSource ? (
+        <JobOutputTile source={card.jobSource} />
+      ) : card.chatMode ? (
         card.isManager ? (
           // The manager's chat is the docked one.
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-center">

@@ -819,3 +819,15 @@ test("readWorkspaceSnapshot marks a saved terminal's initial prompt as already s
   const sceneTerminal = restored.scene.projects[0].worktrees[0].terminals[0];
   assert.equal(sceneTerminal.initialPromptSent, true);
 });
+
+test("read-only job tiles preserve their source across snapshot restore, including malformed sources", async () => {
+  const { readWorkspaceSnapshot } = await loadSnapshotState("job-tiles");
+  for (const source of [{ terminalId: "chat-1", jobId: "job-1" }, { terminalId: 99 }]) {
+    const restored = readWorkspaceSnapshot({ version: 1, projects: [{ id: "p", name: "P", path: "/tmp/p", worktrees: [{ id: "w", name: "main", path: "/tmp/p", terminals: [{ id: "t", type: "shell", title: "output", jobSource: source }] }] }] });
+    if (!restored || !("scene" in restored)) throw new Error("not restored");
+    const terminal = restored.scene.projects[0].worktrees[0].terminals[0];
+    assert.ok(terminal.jobSource, "the tile remains read-only");
+    if (typeof source.terminalId === "string") assert.deepEqual(terminal.jobSource, source);
+    else assert.deepEqual(terminal.jobSource, { terminalId: "unavailable", jobId: "unavailable" });
+  }
+});

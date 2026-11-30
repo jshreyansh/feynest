@@ -11,7 +11,7 @@ function make(parts: string[] = [], doneWhen: string[] = []): T.Task {
   const at = ctx().at;
   let t: T.Task = {
     id: "fix-1", n: 1, workdesk: "w", title: "Fix the PDF error", body: "Why", kind: "bug", priority: "none", folder: "/p", doneWhen: [], leaveAlone: "", startFrom: [], allowed: "", check: "reason",
-    parts: [], wait: "next", closed: null, seen: true, tries: [], requests: [], decisions: [], report: null, messages: [], history: [], suggestion: null, landed: null, madeFrom: null, ledTo: [], created: at, updated: at, rev: 1, revs: {},
+    parts: [], wait: "next", closed: null, seen: true, tries: [], requests: [], decisions: [], report: null, messages: [], files: [], history: [], suggestion: null, landed: null, madeFrom: null, ledTo: [], created: at, updated: at, rev: 1, revs: {},
   };
   for (const p of parts) t = T.changePart(t, ctx(), { op: "add", text: p });
   for (const l of doneWhen) t = T.changeLine(t, ctx(), { op: "add", text: l });

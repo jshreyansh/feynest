@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { memoryTool, spawnedTerminalId, toolRunSummary, toThreadMessages, workerSpawn } from "../src/toolbar/chat/threadMessages";
+import { memoryTool, noteKind, spawnedTerminalId, toolRunSummary, toThreadMessages, workerSpawn } from "../src/toolbar/chat/threadMessages";
 import { replayChat } from "../shared/chat-transcript";
 
 test("a conversation maps to assistant-ui messages with roles, parts and status", () => {
@@ -122,4 +122,12 @@ test("a saved note reads its result: what was saved, where, and whether it waits
   assert.equal(running?.kind === "remember" && running.action, null);
   assert.deepEqual(memoryTool("mcp__tacit__forget", { name: "old", scope: "folder" }), { kind: "forget", name: "old", scope: "folder" });
   assert.equal(memoryTool("mcp__tacit__update_task", {}), null);
+});
+
+test("note kinds read the same as given and as assistant-ui hands them on", () => {
+  assert.equal(noteKind({ type: "data-briefing" }), "briefing");
+  assert.equal(noteKind({ type: "data", name: "background" }), "background");
+  assert.equal(noteKind({ type: "data", name: "compacted" }), "compacted");
+  assert.equal(noteKind({ type: "text" }), null);
+  assert.equal(noteKind(undefined), null);
 });

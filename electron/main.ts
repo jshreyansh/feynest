@@ -95,6 +95,7 @@ import { terminalCredentials } from "./terminal-credentials";
 import { drawingRequestEntry } from "../shared/canvas-ops";
 import { CanvasRequests } from "./canvas-requests";
 import { TaskStore } from "./task-store";
+import { TaskFiles } from "./task-files";
 import { TaskRunner, type TaskTerminal } from "./task-runner";
 import { TaskEvidence } from "./task-evidence";
 import { landedState } from "./task-landed";
@@ -133,7 +134,10 @@ import {
 } from "./project-instructions";
 import { buildLaunchSpec, getLoginShellEnv } from "./pty-launch.js";
 import { spawn as spawnChild } from "node:child_process";
+import { registerContextIpc } from "./manager-chat/context-ipc";
 import { ChatEngine, chatSettingsChange, type ChatAgent } from "./manager-chat/chat-engine";
+import { chatJobStore } from "./manager-chat/job-store";
+import { JOB_ID } from "../shared/chat-jobs";
 import { findSessionFile, isSessionFile } from "./manager-chat/session-file";
 import { downloadableFont } from "../shared/font-registry";
 import { timelineToChatEvents } from "../shared/chat-history";
@@ -141,7 +145,7 @@ import { chatLimitStore } from "./manager-chat/chat-limits";
 import { chatModeStore } from "./manager-chat/chat-modes";
 import { ChatAttachments, type AttachmentInfo } from "./manager-chat/chat-attachments";
 import { FileTiles } from "./file-tiles";
-import { attachmentKind } from "../shared/chat-attachments";
+import { attachmentKind, baseName } from "../shared/chat-attachments";
 import type { ApprovalDecision } from "../shared/chat-events";
 import {
   createDefaultComposerSubmitDeps,
@@ -568,6 +572,12 @@ const workspaceSavePaths = new WorkspaceSavePathRegistry((filePath) =>
 );
 let throttlingCoordinator: RenderThrottlingCoordinator | null = null;
 let hookSocketPath: string | null = null;
+/**
+ * Read-only output tiles (T-3): chat+job → its tile. The persisted scene
+ * carries jobSource, so a restored tile never opens a shell.
+ */
+const jobTileOf = new Map<string, string>();
+let jobTileSeq = 0;
 // The open run (T4.1): its id goes on every entry as task_id.
 /**
  * Managers in chat mode (T6.2): the agent runs in its structured protocol
@@ -576,6 +586,25 @@ let hookSocketPath: string | null = null;
  */
 const chatEngine = new ChatEngine({
   spawn: (command, args, options) => spawnChild(command, [...args], { ...options, stdio: "pipe" }),
+  jobState: chatJobStore(path.join(TACIT_DIR, "chat-jobs.json"), (line) => console.warn(line)),
+  // A background job's output file, as its agent named it (T-3): only its end, only a plain file.
+  readTail: async (path, bytes) => {
+    try {
+      const handle = await fs.promises.open(path, "r");
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile()) return null;
+        const length = Math.min(bytes, stat.size);
+        const buffer = Buffer.alloc(length);
+        await handle.read(buffer, 0, length, stat.size - length);
+        return buffer.toString("utf8");
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      return null;
+    }
+  },
   prepare: async ({ terminalId, agent, cwd }) => {
     const plan = prepareBridgeLaunch({
       terminalType: agent,
@@ -613,7 +642,7 @@ const chatEngine = new ChatEngine({
     if (event.kind === "approval_request") taskRunner.chatAsks(terminalId, event.requestId, `Wants to use ${event.toolName}`);
     else if (event.kind === "question_request") taskRunner.chatAsks(terminalId, event.requestId, event.questions[0]?.question ?? "Has a question");
     else if (event.kind === "approval_settled" || event.kind === "question_settled") taskRunner.chatSettled(terminalId, event.requestId);
-    else if (event.kind === "exited" || event.kind === "turn_ended") taskRunner.chatSettled(terminalId, null);
+    else if (event.kind === "exited" || (event.kind === "turn_ended" && !event.housekeeping)) taskRunner.chatSettled(terminalId, null);
     if (event.kind === "exited") taskRunner.chatExited(terminalId);
   },
   // Stream-json fires no Stop hook; the turn's end is the stream's own.
@@ -667,8 +696,9 @@ async function attachmentPreview(filePath: string): Promise<string | undefined> 
 }
 
 /** Files sent with chat messages; pasted images are saved beside Tacit's state. */
+const CHAT_ATTACHMENTS_DIR = path.join(TACIT_DIR, "chat-attachments");
 const chatAttachments = new ChatAttachments({
-  dir: path.join(TACIT_DIR, "chat-attachments"),
+  dir: CHAT_ATTACHMENTS_DIR,
   preview: attachmentPreview,
   log: (line) => dbg(line),
 });
@@ -868,6 +898,8 @@ const hookReceiver = new HookReceiver((event) => {
 });
 /** Tasks (electron/task-store.ts), and what connects them to agents (electron/task-runner.ts). */
 const taskStore = new TaskStore(path.join(TACIT_DIR, "tasks"));
+/** Files attached to tasks: held like a chat message's, then kept with the task. */
+const taskFiles = new TaskFiles({ store: taskStore, pastedDir: CHAT_ATTACHMENTS_DIR, preview: attachmentPreview });
 const taskEvidence = new TaskEvidence({
   mark: (terminal, dir, name) => turnCheckpoints.mark(terminal, dir, name),
   changedFrom: (terminal, dir, commit) => turnCheckpoints.changedFrom(terminal, dir, commit),
@@ -888,9 +920,11 @@ const taskRunner: TaskRunner = new TaskRunner({
     const running = found.ptyId != null || chatEngine.isRunning(id);
     return { ...found, running, agent: !!findAgentAdapter(found.type) };
   },
-  send: async (to, text, tag) => {
+  send: async (to, text, tag, images = []) => {
     if (chatEngine.isRunning(to.id)) {
-      const ok = chatEngine.send(to.id, text);
+      // A chat takes pictures as pictures; a terminal gets their paths in the words.
+      const pictures = images.filter((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile()).map((p) => ({ name: baseName(p), path: p, kind: "image" as const }));
+      const ok = chatEngine.send(to.id, text, pictures);
       return ok ? { status: "delivered" } : { status: "failed", detail: `${to.name} isn't running` };
     }
     return apiServer.deliverForTask(to, text, tag);
@@ -2905,6 +2939,7 @@ function setupIpc() {
     chatEngine.answerQuestion(terminalId, requestId, clean);
   });
   // The model, effort or mode picked in the chat: short names only.
+  registerContextIpc(ipcMain, chatEngine, isMainWindowSender);
   ipcMain.handle("chat:configure", (event, terminalId: unknown, settings: unknown) => {
     if (!isMainWindowSender(event) || !chatId(terminalId)) return;
     const change = chatSettingsChange(settings);
@@ -2920,6 +2955,43 @@ function setupIpc() {
   // The manager's terminal was closed: its chat agent goes with it.
   ipcMain.handle("chat:forget", (event, terminalId: unknown) => {
     if (isMainWindowSender(event) && chatId(terminalId)) chatEngine.forget(terminalId);
+  });
+  // One background job of the chat's agent (T-3): only a job id the chat holds, for that chat.
+  ipcMain.handle("chat:stop-job", (event, terminalId: unknown, jobId: unknown) => {
+    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof jobId !== "string") return false;
+    return chatEngine.stopJob(terminalId, jobId);
+  });
+  ipcMain.handle("chat:job-output", (event, terminalId: unknown, jobId: unknown) => {
+    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof jobId !== "string") return null;
+    return chatEngine.jobOutput(terminalId, jobId);
+  });
+  // A job's output followed in a terminal tile on the canvas (T-3). The
+  // renderer names only the chat and the job; the file comes from the job
+  // the engine holds and the command is built here, so no path or command
+  // ever comes from the window.
+  ipcMain.handle("chat:open-job-tile", async (event, terminalId: unknown, jobId: unknown) => {
+    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof jobId !== "string" || !JOB_ID.test(jobId)) return { ok: false };
+    const job = chatEngine.jobs(terminalId).find((j) => j.id === jobId);
+    if (!job || !mainWindow || mainWindow.isDestroyed()) return { ok: false };
+    const key = `${terminalId}\n${jobId}`;
+    const title = job.name.slice(0, 120);
+    const open = async (id: string, onlyExisting: boolean) =>
+      (await mainWindow!.webContents.executeJavaScript(
+        `window.__tcApi.openJobTile(${JSON.stringify({ chatTerminalId: terminalId, jobId, id, title, onlyExisting })})`,
+      )) as { ok?: boolean; id?: string } | null;
+    // Its tile is still open: go there.
+    const had = jobTileOf.get(key);
+    if (had) {
+      if ((await open(had, true))?.ok) return { ok: true, id: had };
+      jobTileOf.delete(key);
+    }
+    const id = `${Date.now()}-${7000 + (jobTileSeq++ % 1000)}`;
+    // The persisted tile names only its source job; it never launches a process.
+    const opened = await open(id, false);
+    if (!opened?.ok) return { ok: false };
+    const tileId = opened.id ?? id;
+    jobTileOf.set(key, tileId);
+    return { ok: true, id: tileId };
   });
   ipcMain.handle("chat:snapshot", (event, terminalId: unknown) => {
     if (!isMainWindowSender(event) || !chatId(terminalId)) return { running: false, sessionId: null, events: [] };
@@ -4212,7 +4284,22 @@ function setupIpc() {
     return safeStorage.decryptString(Buffer.from(base64, "base64"));
   });
 
-  registerTaskIpc({ handle: (channel, fn) => ipcMain.handle(channel, fn), allowed: isMainWindowSender, store: taskStore, runner: taskRunner });
+  registerTaskIpc({
+    handle: (channel, fn) => ipcMain.handle(channel, fn),
+    allowed: isMainWindowSender,
+    store: taskStore,
+    runner: taskRunner,
+    files: taskFiles,
+    held: (ids) => chatAttachments.resolve(ids),
+    quickLook: async (filePath, name) => {
+      if (!mainWindow) return;
+      if (process.platform === "darwin") mainWindow.previewFile(filePath, name);
+      else {
+        const failed = await shell.openPath(filePath);
+        if (failed) throw new Error(failed);
+      }
+    },
+  });
 
   // Notifies a terminal that a browser tile has just been wired to it (see
   // src/canvas/ConnectionLayer.tsx's drag-to-connect +
@@ -4490,6 +4577,15 @@ app.whenReady().then(async () => {
         const held = chatAttachments.get(decodeURIComponent(url.pathname.slice(1)));
         if (!held) return new Response("not found", { status: 404 });
         return await net.fetch(pathToFileURL(held.path).toString(), { headers: request.headers });
+      }
+      // A task's file, by the ids of its workdesk, task and file:
+      // tc-attachment://task/<workdesk>/<task>/<file>[/preview].
+      if (url.host === "task") {
+        const [workdesk, taskId, fileId, which] = url.pathname.slice(1).split("/").map(decodeURIComponent);
+        if (!workdesk || !taskId || !fileId || (which !== undefined && which !== "preview")) return new Response("not found", { status: 404 });
+        const found = taskFiles.pathOf(workdesk, taskId, fileId, which === "preview" ? "preview" : "file");
+        if (!found) return new Response("not found", { status: 404 });
+        return await net.fetch(pathToFileURL(found.served).toString(), { headers: request.headers });
       }
       const requestedPath = decodeURIComponent(url.pathname);
       const resolved = path.resolve(requestedPath);
@@ -4791,7 +4887,7 @@ app.on("will-quit", (event) => {
   isQuitting = true;
   chromeLoginWatch?.close();
   // Chat-mode managers are child processes; they end with the app.
-  chatEngine.stopAll();
+  chatEngine.stopAll("restart");
   renderDiagnostics.recordMainEvent("app_will_quit", {
     platform: process.platform,
   });

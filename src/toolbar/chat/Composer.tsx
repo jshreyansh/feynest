@@ -48,9 +48,8 @@ export function useAttachments(terminalId: string | null): Attachments {
   return {
     items,
     busy,
-    pick: () => {
-      if (terminalId) run(pickChatAttachments(terminalId));
-    },
+    // Without a chat (a task's box), the dialog opens where it last was.
+    pick: () => run(pickChatAttachments(terminalId ?? "")),
     addFiles: (files) => {
       if (files.length) run(attachChatFiles(files));
     },
@@ -62,6 +61,9 @@ export function useAttachments(terminalId: string | null): Attachments {
     clear: () => setItems([]),
   };
 }
+
+/** ↓ in an empty box, sent to what sits behind it (the job bar); handled when it's cancelled. */
+export const COMPOSER_DOWN_EVENT = "tacit:composer-down";
 
 export function ComposerBox({
   value,
@@ -170,7 +172,7 @@ export function ComposerBox({
   };
   const pickCommand = (command: SlashCommand) => insertAtTrigger(`${command.command} `);
   return (
-    <div className="flex min-w-0 flex-col">
+    <div className="flex min-w-0 flex-col" data-composer="">
     {behind && <div className="flex flex-col">{behind}</div>}
     <div
       data-composer-box=""
@@ -254,6 +256,13 @@ export function ComposerBox({
             if (suggesting && e.key === "Escape") {
               e.preventDefault();
               setTrigger(null);
+              return;
+            }
+            // ↓ with nothing typed: what sits behind the box (the job bar) may take it.
+            if (e.key === "ArrowDown" && !value && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+              const ask = new Event(COMPOSER_DOWN_EVENT, { cancelable: true });
+              e.currentTarget.closest("[data-composer]")?.dispatchEvent(ask);
+              if (ask.defaultPrevented) e.preventDefault();
               return;
             }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

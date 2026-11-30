@@ -208,6 +208,11 @@ export function ComposerSettings({ terminalId, transcript, agent }: { terminalId
           hideLabelClass="@max-[260px]:hidden"
         />
       )}
+      {view.stillIn && (
+        <span className="ml-1 shrink-0 whitespace-nowrap text-[11px] text-[var(--text-muted)] @max-[320px]:hidden" title={t.chat_mode_next_turn_title(view.stillIn.label)}>
+          {t.chat_mode_next_turn}
+        </span>
+      )}
       <span className="min-w-1 flex-1" />
       {view.models.length > 0 && (
         <Chip

@@ -313,6 +313,8 @@ export interface BriefInput {
   digest?: string | null;
   /** Characters; the brief stops adding notes past it and lists the rest by title. */
   budget?: number;
+  /** Workers receive fact/reference bodies on demand; rules and decisions stay in the launch brief. */
+  lean?: boolean;
 }
 
 /** What an agent was told at launch, for showing it ("Started with memory"). */
@@ -456,11 +458,12 @@ export function buildBrief(input: BriefInput): Brief {
     const header = `\n## ${section.title}\n`;
     let sectionUsed = header.length;
     for (const note of section.notes) {
-      const rendered = renderNote(note);
+      const lazy = input.lean && input.role === "worker" && !note.native && (note.kind === "fact" || note.kind === "reference");
+      const rendered = lazy ? `- ${note.description} (read with \`recall\` "${note.name}" when relevant)` : renderNote(note);
       if (used + sectionUsed + rendered.length + 1 <= budget) {
         lines.push(rendered);
         sectionUsed += rendered.length + 1;
-        included.push(`${note.scope}/${note.name}`);
+        (lazy ? listed : included).push(`${note.scope}/${note.name}`);
         continue;
       }
       const title = `- ${note.description} (\`recall\` "${note.name}")`;

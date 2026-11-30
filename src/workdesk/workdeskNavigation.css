@@ -33,6 +33,12 @@
 .is-vertical:not(.is-expanded) .tc-nav-name, .is-vertical:not(.is-expanded) .tc-nav-close { display: none; }
 .is-vertical:not(.is-expanded) .tc-nav-tab-select { padding: 0; justify-content: center; }
 .is-vertical:not(.is-expanded) .tc-nav-state { position: absolute; top: 3px; right: 1px; }
+/* A page playing sound: on the narrow rail the speaker sits on the icon's corner, as on Chrome's pinned tabs, so the icon stays centred. */
+.is-vertical:not(.is-expanded) .tc-nav-sound { position: absolute; left: calc(50% + 2px); top: calc(50% + 1px); padding: 1px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+.is-vertical:not(.is-expanded) .tc-nav-sound svg { width: 9px; height: 9px; }
+/* A chat's running background jobs (T-3): beside its name, or on the icon's corner when the rail is narrow. */
+.is-vertical:not(.is-expanded) .tc-nav-tab .tc-job-count { position: absolute; bottom: 1px; right: -2px; height: 13px; padding: 0 3px; font-size: 9px; }
+.is-vertical:not(.is-expanded) .tc-nav-tab .tc-job-count svg { display: none; }
 .tc-workdesk-navigation { transition: width 140ms ease; }
 .tc-workdesk-body { transition: margin-left 140ms ease, padding-top 140ms ease; }
 @media (prefers-reduced-motion: reduce) {

@@ -7,6 +7,8 @@ import { PassThrough, Writable } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { ChatEngine, appendEvent, chatSettingsChange, keptMode, type ChatEngineDeps } from "../electron/manager-chat/chat-engine";
 import type { ChatEvent } from "../shared/chat-events";
+import type { ChatJob } from "../shared/chat-jobs";
+import { replayChat } from "../shared/chat-transcript";
 
 /** What Tacit wrote to Claude after asking what it offers (the initialize request it sends at start). */
 function sentToClaude(child: { written: string[] }): Array<Record<string, any>> {
@@ -270,9 +272,16 @@ test("a resumed chat opens on the session's history from the agent's record", as
   });
   await started;
   assert.deepEqual(asked, [["claude", "sess-9"]]);
-  assert.deepEqual(engine.snapshot("t1"), history);
+  // Restored conversation is unchanged; the new driver contributes fresh
+  // context policy/capabilities after it, rather than trusting recorded ones.
+  const snapshot = engine.snapshot("t1");
+  assert.deepEqual(snapshot.slice(0, history.length), history);
+  assert.deepEqual(snapshot.slice(history.length), [
+    { kind: "context_policy", policy: { mode: "auto", threshold: 300_000 } },
+    { kind: "context_controls", controls: { compact: false } },
+  ]);
   engine.send("t1", "and now in the chat");
-  assert.equal(engine.snapshot("t1").length, history.length + 1);
+  assert.equal(engine.snapshot("t1").length, snapshot.length + 1);
 });
 
 test("history replaces what the chat held, and an unreadable record keeps it and says why", async () => {
@@ -285,7 +294,7 @@ test("history replaces what the chat held, and an unreadable record keeps it and
   engine.send("t1", "typed in the chat");
   engine.stop("t1");
   await engine.start({ terminalId: "t1", agent: "claude", cwd: "/repo", sessionId: "sess-9" });
-  assert.deepEqual(engine.snapshot("t1").map((e) => (e.kind === "user_message" ? e.text : e.kind)), ["from the record"]);
+  assert.deepEqual(engine.snapshot("t1").map((e) => (e.kind === "user_message" ? e.text : e.kind)), ["from the record", "context_policy", "context_controls"]);
 
   engine.send("t1", "kept");
   engine.stop("t1");
@@ -382,7 +391,7 @@ test("Codex: what it offers comes from model/list and the thread; a change appli
   assert.ok(caps && caps.kind === "capabilities" && caps.models[0].id === "gpt-5.3");
   assert.deepEqual(
     [...events].reverse().find((e) => e.kind === "settings"),
-    { kind: "settings", settings: { model: "gpt-5.3", effort: "medium", mode: "auto" } },
+    { kind: "settings", settings: { model: "gpt-5.3", effort: "medium", mode: "auto", appliedMode: "auto" } },
   );
   engine.configure("t1", { effort: "high", mode: "full-access" });
   engine.send("t1", "go");
@@ -761,4 +770,309 @@ test("OpenCode: a turn in Plan that ends with a reply offers the plan; Yes leave
   await settle();
   // A turn in Build offers nothing.
   assert.equal(events.filter((e) => e.kind === "approval_request").length, 2);
+});
+
+
+const runningShell = (id = "b1") => ({ type: "system", subtype: "task_started", task_id: id, task_type: "local_bash", description: "Sleep in background", is_backgrounded: true });
+
+test("old driver exits and job events cannot overwrite a replacement generation", async () => {
+  const children: FakeChild[] = [];
+  const { engine, started, events } = setup("claude", null, undefined, {
+    spawn: () => {
+      const child = new FakeChild();
+      child.kill = () => { child.killed = true; return true; };
+      children.push(child);
+      return child as unknown as ChildProcessWithoutNullStreams;
+    },
+  });
+  await started;
+  children[0].print(runningShell("old"));
+  engine.stop("t1");
+  await engine.start({ terminalId: "t1", agent: "claude", cwd: "/repo", sessionId: null });
+  children[1].print(runningShell("new"));
+  const before = events.length;
+  children[0].print(runningShell("late"));
+  children[0].print({ type: "system", subtype: "init", session_id: "wrong-session" });
+  children[0].emit("exit", 0);
+  assert.equal(events.length, before, "the old generation emits nothing into this session");
+  assert.equal(engine.isRunning("t1"), true);
+  assert.equal(engine.jobs("t1").find((job) => job.id === "new")?.state, "running");
+  assert.ok(!engine.jobs("t1").some((job) => job.id === "late"));
+  assert.notEqual(engine.sessionIdOf("t1"), "wrong-session");
+  assert.equal(engine.send("t1", "continue"), true);
+  engine.stop("t1");
+});
+
+test("forget during preparation cancels that launch and cannot resurrect the chat", async () => {
+  let finishPrepare!: (launch: { command: string; bridgeArgs: string[]; env: Record<string, string> }) => void;
+  const { engine, started, spawned } = setup("claude", null, undefined, {
+    prepare: () => new Promise((resolve) => { finishPrepare = resolve; }),
+  });
+  engine.forget("t1");
+  finishPrepare({ command: "claude", bridgeArgs: [], env: {} });
+  await started;
+  assert.equal(spawned.length, 0);
+  assert.equal(engine.isRunning("t1"), false);
+  assert.deepEqual(engine.snapshot("t1"), []);
+});
+
+test("authoritative jobs survive conversation history replacement on relaunch", async () => {
+  const { child, engine, started } = setup("claude", "s1", async () => []);
+  await started;
+  child.print(runningShell());
+  child.print({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", output_file: "/tmp/tasks/b1.output" });
+  const before = engine.jobs("t1");
+  engine.stop("t1");
+  await engine.start({ terminalId: "t1", agent: "claude", cwd: "/repo", sessionId: "s1" });
+  assert.deepEqual(replayChat(engine.snapshot("t1")).jobs, before);
+  assert.deepEqual(engine.jobs("t1"), before);
+  engine.stop("t1");
+});
+
+test("OpenCode replay history keeps the store job snapshot in hydration", async () => {
+  const saved: ChatJob = { id: "restored", kind: "shell", name: "Old command", state: "stopped", canStop: false, cutOff: true, endedAt: "2026-11-30T10:00:00Z" };
+  const { child, engine, started } = setup("opencode", "ses_old", undefined, {
+    jobState: { get: () => [saved], set: () => {}, delete: () => {} },
+  });
+  openCodeServer(child, { replay: [{ sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text: "History" } }] });
+  await started;
+  await settle();
+  assert.deepEqual(replayChat(engine.snapshot("t1")).jobs, [saved]);
+  engine.stop("t1");
+});
+
+test("restored jobs hydrate and expose file output before any driver launches", async () => {
+  const saved: ChatJob = { id: "b1", kind: "shell", name: "Disconnected", state: "stopped", canStop: true, cutOff: true, outputFile: "/tmp/tasks/b1.output", summary: "Final state unknown" };
+  let reads = 0;
+  const engine = new ChatEngine({
+    spawn: () => { throw new Error("must not launch"); },
+    prepare: async () => { throw new Error("must not prepare"); },
+    onEvent: () => {},
+    jobState: { get: () => [saved], set: () => {}, delete: () => {} },
+    readTail: async (file) => { assert.equal(file, saved.outputFile); reads++; return "latest output"; },
+  });
+  const jobs = replayChat(engine.snapshot("t1")).jobs;
+  assert.equal(jobs[0].state, saved.state);
+  assert.equal(jobs[0].summary, saved.summary);
+  assert.equal(jobs[0].canStop, false);
+  assert.equal(engine.stopJob("t1", "b1"), false);
+  assert.equal(await engine.jobOutput("t1", "b1"), "latest output");
+  assert.equal(reads, 1);
+  assert.equal(engine.isRunning("t1"), false);
+  assert.equal(saved.canStop, true, "restoration does not mutate the store's objects");
+});
+
+test("folded job changes persist, restart disconnects running jobs, and forget deletes saved state", async () => {
+  const writes: ChatJob[][] = [];
+  const deleted: string[] = [];
+  const { child, engine, started } = setup("claude", null, undefined, {
+    jobState: {
+      get: () => [],
+      set: (id, jobs) => { assert.equal(id, "t1"); writes.push(jobs.map((job) => ({ ...job }))); },
+      delete: (id) => deleted.push(id),
+    },
+  });
+  await started;
+  child.print(runningShell());
+  assert.equal(writes.at(-1)?.[0].state, "running");
+  assert.equal(engine.stopJob("t1", "b1"), true);
+  assert.equal(writes.at(-1)?.[0].stopping, true);
+  child.print({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+  assert.equal(writes.at(-1)?.[0].state, "stopped");
+  child.print(runningShell("b2"));
+  engine.stopAll("restart");
+  const final = writes.at(-1)!;
+  assert.equal(final.find((job) => job.id === "b2")?.connectionLost, "restart");
+  assert.equal(final.find((job) => job.id === "b2")?.canStop, false);
+  assert.equal(final.find((job) => job.id === "b2")?.stopping, undefined);
+  assert.equal(final.find((job) => job.id === "b1")?.connectionLost, undefined, "confirmed ends retain their reason");
+  assert.deepEqual(replayChat(engine.snapshot("t1")).jobs, final);
+  engine.forget("t1");
+  assert.deepEqual(deleted, ["t1"]);
+});
+
+test("a chat set to Full access starts in it again after a restart; picking a mode is kept for that chat and logged", async () => {
+  const chats: Record<string, string | null> = { t1: "full-access" };
+  const modes = {
+    get: () => "auto",
+    set: () => {},
+    getChat: (id: string) => chats[id] ?? null,
+    setChat: (id: string, mode: string | null) => void (chats[id] = mode),
+  };
+  const { child, engine, started, logged } = setup("codex", null, undefined, { modes });
+  const requests = codexServer(child);
+  await started;
+  for (let i = 0; i < 8; i++) await tick();
+  engine.send("t1", "go");
+  for (let i = 0; i < 4; i++) await tick();
+  const turn = requests.find((r) => r.method === "turn/start");
+  assert.equal(turn?.params?.approvalPolicy, "never");
+  engine.configure("t1", { mode: "auto" });
+  assert.equal(chats.t1, "auto");
+  assert.ok(logged.some((l) => l.includes("t1 (codex) mode -> auto")));
+  engine.forget("t1");
+  assert.equal(chats.t1, null);
+});
+
+test("native compaction is capability-gated, serial, and never sends an ordinary prompt to Codex", async () => {
+  const { child, engine, started, events } = setup("codex", "native-1");
+  const requests = codexServer(child);
+  await started;
+  for (let i = 0; i < 8; i++) await tick();
+  assert.equal(engine.compact("missing").ok, false);
+  assert.equal(engine.compact("t1").ok, true);
+  assert.equal(engine.compact("t1").ok, false);
+  assert.equal(engine.send("t1", "wait"), false);
+  assert.equal(requests.filter((r) => r.method === "thread/compact/start").length, 1);
+  assert.equal(requests.filter((r) => r.method === "turn/start").length, 0);
+  child.print({ method: "item/completed", params: { item: { id: "c1", type: "contextCompaction" } } });
+  child.print({ method: "turn/completed", params: { turn: { status: "completed" } } });
+  await tick();
+  assert.equal(events.filter((e) => e.kind === "compacted").length, 1);
+  assert.equal(engine.send("t1", "continue"), true);
+  engine.stop("t1");
+});
+
+test("Claude compaction waits for advertised support, active turns and background jobs", async () => {
+  const { child, engine, started, events } = setup("claude");
+  await started;
+  assert.equal(engine.compact("t1").ok, false);
+  child.print({ type: "system", subtype: "init", session_id: "s", slash_commands: ["compact"] });
+  engine.send("t1", "work");
+  assert.equal(engine.compact("t1").ok, false);
+  child.print({ type: "result", subtype: "success" });
+  child.print({ type: "system", subtype: "task_started", task_id: "shell-1", task_type: "local_bash", description: "running" });
+  assert.equal(engine.compact("t1").ok, false);
+  child.print({ type: "system", subtype: "task_notification", task_id: "shell-1", status: "completed" });
+  assert.equal(engine.compact("t1").ok, true);
+  const native = sentToClaude(child).filter((m) => m.type === "user").at(-1);
+  assert.equal(JSON.stringify(native.message.content), JSON.stringify([{ type: "text", text: "/compact" }]));
+  // A success result without a boundary is a no-op, not evidence of compaction.
+  child.print({ type: "result", subtype: "success", result: "Not enough messages to compact." });
+  assert.ok(events.some((e) => e.kind === "compaction" && e.compaction.status === "failed"));
+  engine.stop("t1");
+});
+
+test("OpenCode advertises native compact and its metadata confirms the boundary", async () => {
+  const { child, engine, started, events } = setup("opencode");
+  const { requests } = openCodeServer(child, { holdPrompt: true });
+  await started;
+  for (let i = 0; i < 8; i++) await tick();
+  assert.equal(engine.compact("t1").ok, false);
+  child.print({ method: "session/update", params: { update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact" }] } } });
+  assert.equal(engine.compact("t1").ok, true);
+  const prompt = requests.filter((r) => r.method === "session/prompt").at(-1)!;
+  assert.ok(JSON.stringify(prompt.params?.prompt).includes("/compact"));
+  child.print({ method: "session/update", params: { update: { sessionUpdate: "session_info_update", _meta: { "opencode/compaction": { status: "completed" } } } } });
+  child.print({ id: prompt.id, result: { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 20 } } });
+  await tick();
+  assert.ok(events.some((e) => e.kind === "compacted"));
+  assert.ok(events.some((e) => e.kind === "usage" && e.usage.scope === "main" && e.usage.completeness === "partial"));
+  engine.stop("t1");
+});
+
+test("a native compaction refusal settles and is visible without retrying", async () => {
+  const { child, engine, started, events } = setup("codex");
+  codexServer(child);
+  await started;
+  for (let i = 0; i < 8; i++) await tick();
+  const before = child.onWrite;
+  child.onWrite = (line) => {
+    const msg = JSON.parse(line);
+    if (msg.method === "thread/compact/start") child.print({ id: msg.id, error: { code: -32601, message: "Unknown method" } });
+    else before(line);
+  };
+  assert.equal(engine.compact("t1").ok, true);
+  await tick();
+  assert.ok(events.some((e) => e.kind === "compaction" && e.compaction.status === "failed" && e.compaction.error === "Unknown method"));
+  assert.equal(child.written.filter((l) => JSON.parse(l).method === "thread/compact/start").length, 1);
+  assert.equal(engine.send("t1", "normal chat still works"), true);
+  engine.stop("t1");
+});
+
+test("automatic context reduction waits between successful turns and stops after failure", async () => {
+  const { child, engine, started, events } = setup("claude");
+  await started;
+  child.print({ type: "system", subtype: "init", session_id: "s", slash_commands: ["compact"] });
+  const high = () => child.print({ type: "assistant", message: { id: String(Date.now()), model: "claude", content: [], usage: { input_tokens: 2, cache_read_input_tokens: 320_000, cache_creation_input_tokens: 0, output_tokens: 1 } } });
+  high();
+  assert.equal(sentToClaude(child).filter((m) => m.type === "user").length, 0);
+  child.print({ type: "result", subtype: "success" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sentToClaude(child).filter((m) => m.type === "user").length, 1);
+  child.print({ type: "system", subtype: "status", status: null, compact_result: "failed", compact_error: "quota" });
+  child.print({ type: "result", subtype: "error_during_execution", is_error: true });
+  high();
+  child.print({ type: "result", subtype: "success" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sentToClaude(child).filter((m) => m.type === "user").length, 1, "no automatic retry");
+  assert.ok(events.some((e) => e.kind === "compaction" && e.compaction.error === "quota"));
+  engine.stop("t1");
+});
+
+test("suggest-only context policy never starts model work; invalid and unsaved changes are refused", async () => {
+  const { child, engine, started } = setup("claude", null, undefined, { modes: { get: () => null, set: () => {}, setContext: () => { throw new Error("disk full"); } } });
+  await started;
+  assert.deepEqual(engine.configureContext("t1", { mode: "auto", threshold: 1 }), { ok: false, reason: "Invalid chat context settings." });
+  assert.deepEqual(engine.configureContext("t1", { mode: "suggest", threshold: 300_000 }), { ok: false, reason: "disk full" });
+  engine.stop("t1");
+  const other = setup("claude"); await other.started;
+  assert.equal(other.engine.configureContext("t1", { mode: "suggest", threshold: 300_000 }).ok, true);
+  other.child.print({ type: "system", subtype: "init", session_id: "s", slash_commands: ["compact"] });
+  other.child.print({ type: "assistant", message: { id: "m", content: [], usage: { input_tokens: 400_000, output_tokens: 1 } } });
+  other.child.print({ type: "result", subtype: "success" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sentToClaude(other.child).filter((m) => m.type === "user").length, 0);
+  other.engine.stop("t1");
+});
+
+test("automatic compaction has a cooldown and requires new context growth", async () => {
+  let now = new Date("2026-11-30T12:00:00Z");
+  const { child, engine, started } = setup("claude", null, undefined, { now: () => now });
+  await started;
+  child.print({ type: "system", subtype: "init", session_id: "s", slash_commands: ["compact"] });
+  assert.equal(engine.compact("t1").ok, true);
+  child.print({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual" } });
+  let id = 0;
+  const reply = (input: number) => {
+    child.print({ type: "assistant", message: { id: `r${++id}`, content: [], usage: { input_tokens: input, output_tokens: 1 } } });
+    child.print({ type: "result", subtype: "success" });
+  };
+  const count = () => sentToClaude(child).filter((m) => m.type === "user").length;
+  reply(400_000);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(count(), 1, "an irreducible large summary does not compact again immediately");
+  now = new Date(now.getTime() + 6 * 60_000);
+  reply(430_000);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(count(), 1, "small growth does not justify another compaction");
+  reply(460_000);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(count(), 2);
+  engine.stop("t1");
+});
+
+test("compaction housekeeping never reports a task Stop or completion to telemetry", async () => {
+  const { child, engine, started, turnsEnded, events } = setup("claude");
+  await started;
+  child.print({ type: "system", subtype: "init", session_id: "s", slash_commands: ["compact"] });
+  assert.equal(engine.compact("t1").ok, true);
+  child.print({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual" } });
+  child.print({ type: "result", subtype: "success" });
+  assert.deepEqual(turnsEnded, []);
+  assert.ok(events.some((e) => e.kind === "turn_ended" && e.housekeeping));
+  engine.send("t1", "actual task");
+  child.print({ type: "result", subtype: "success" });
+  assert.deepEqual(turnsEnded, ["s"]);
+  engine.stop("t1");
+});
+
+test("resuming native history cannot overwrite a saved context policy or reuse old driver capabilities", async () => {
+  const h: ChatEvent[] = [{ kind: "context", used: 674_000, window: 1_000_000 }, { kind: "context_controls", controls: { compact: true } }];
+  const { engine, started } = setup("claude", "existing", async () => h, { modes: { get: () => null, set: () => {}, getContext: () => ({ mode: "suggest", threshold: 200_000 }) } });
+  await started;
+  const policy = engine.snapshot("t1").filter((e) => e.kind === "context_policy").at(-1);
+  assert.deepEqual(policy, { kind: "context_policy", policy: { mode: "suggest", threshold: 200_000 } });
+  assert.equal(engine.compact("t1").ok, false, "the replacement driver must advertise support itself");
+  engine.stop("t1");
 });

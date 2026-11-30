@@ -305,6 +305,8 @@ contextBridge.exposeInMainWorld("tacit", {
   },
   /** The workdesk manager in chat mode (T6.2). */
   chat: {
+    configureContext: (terminalId: string, policy: import("../shared/chat-context").ContextPolicy) => ipcRenderer.invoke("chat:context-policy", terminalId, policy) as Promise<{ ok: boolean; reason?: string }>,
+    compact: (terminalId: string) => ipcRenderer.invoke("chat:compact", terminalId) as Promise<{ ok: boolean; reason?: string }>,
     start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode"; cwd: string; sessionId: string | null }) =>
       ipcRenderer.invoke("chat:start", request) as Promise<{ ok: boolean; error?: string }>,
     send: (terminalId: string, text: string, attachmentIds?: string[]) =>
@@ -336,6 +338,13 @@ contextBridge.exposeInMainWorld("tacit", {
     configure: (terminalId: string, settings: { model?: string | null; effort?: string | null; mode?: string | null }) =>
       ipcRenderer.invoke("chat:configure", terminalId, settings) as Promise<void>,
     stop: (terminalId: string) => ipcRenderer.invoke("chat:stop", terminalId) as Promise<void>,
+    /** Stops one of the chat agent's background jobs (T-3); false when it can't be stopped. */
+    stopJob: (terminalId: string, jobId: string) => ipcRenderer.invoke("chat:stop-job", terminalId, jobId) as Promise<boolean>,
+    /** The latest output of one of the chat agent's background jobs, or null. */
+    jobOutput: (terminalId: string, jobId: string) => ipcRenderer.invoke("chat:job-output", terminalId, jobId) as Promise<string | null>,
+    /** Opens (or finds) a terminal tile on the canvas that follows one job's output; its id, or not ok. */
+    openJobTile: (terminalId: string, jobId: string) =>
+      ipcRenderer.invoke("chat:open-job-tile", terminalId, jobId) as Promise<{ ok: boolean; id?: string; reason?: string }>,
     forget: (terminalId: string) => ipcRenderer.invoke("chat:forget", terminalId) as Promise<void>,
     snapshot: (terminalId: string) =>
       ipcRenderer.invoke("chat:snapshot", terminalId) as Promise<{ running: boolean; sessionId: string | null; events: ChatEvent[] }>,
@@ -1600,14 +1609,17 @@ contextBridge.exposeInMainWorld("tacit", {
   },
   tasks: {
     list: () => ipcRenderer.invoke("tasks:list"),
-    create: (workdesk: string, input: unknown) => ipcRenderer.invoke("tasks:create", workdesk, input),
+    create: (workdesk: string, input: unknown, attachmentIds?: string[]) => ipcRenderer.invoke("tasks:create", workdesk, input, attachmentIds ?? []),
     change: (workdesk: string, id: string, op: unknown, key?: string) => ipcRenderer.invoke("tasks:change", workdesk, id, op, key),
     remove: (workdesk: string, id: string) => ipcRenderer.invoke("tasks:remove", workdesk, id),
     handOver: (request: unknown) => ipcRenderer.invoke("tasks:hand-over", request),
     sendNow: (workdesk: string, id: string, tryId: string) => ipcRenderer.invoke("tasks:send-now", workdesk, id, tryId),
     stop: (workdesk: string, id: string, tryId: string) => ipcRenderer.invoke("tasks:stop", workdesk, id, tryId),
     answer: (workdesk: string, id: string, request: string, text: string) => ipcRenderer.invoke("tasks:answer", workdesk, id, request, text),
-    say: (workdesk: string, id: string, text: string, tryId?: string) => ipcRenderer.invoke("tasks:say", workdesk, id, text, tryId),
+    say: (workdesk: string, id: string, text: string, tryId?: string, attachmentIds?: string[]) => ipcRenderer.invoke("tasks:say", workdesk, id, text, tryId, attachmentIds ?? []),
+    addFiles: (workdesk: string, id: string, attachmentIds: string[]) => ipcRenderer.invoke("tasks:add-files", workdesk, id, attachmentIds),
+    removeFile: (workdesk: string, id: string, fileId: string) => ipcRenderer.invoke("tasks:remove-file", workdesk, id, fileId),
+    quickLookFile: (workdesk: string, id: string, fileId: string) => ipcRenderer.invoke("tasks:quick-look-file", workdesk, id, fileId),
     log: (workdesk: string, id: string, text: string, terminal: string, name: string) => ipcRenderer.invoke("tasks:log", workdesk, id, text, terminal, name),
     attach: (workdesk: string, id: string, fileName: string, data: ArrayBuffer) => ipcRenderer.invoke("tasks:attach", workdesk, id, fileName, data),
     attachments: (workdesk: string, id: string) => ipcRenderer.invoke("tasks:attachments", workdesk, id),
