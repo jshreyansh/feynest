@@ -92,7 +92,9 @@ async function searchWithRipgrep(
     "-F", // the text as typed, not a pattern
   ];
   for (const d of EXCLUDE_DIRS) args.push("--glob", `!${d}/`);
-  args.push("--", query);
+  // The folder is named: with none, rg reads stdin when it isn't a terminal,
+  // and execFile's is a pipe that never closes, so it waited out the timeout.
+  args.push("--", query, ".");
 
   const { stdout } = await execFileAsync("rg", args, {
     cwd,
