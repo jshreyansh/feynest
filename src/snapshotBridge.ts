@@ -20,6 +20,7 @@ import type { BrowserProfileCategorySummary } from "../shared/browser-profile-im
 import type { ChatInputOverride } from "../shared/chat-delivery";
 import { isValidBrowserIdentityId } from "../shared/browser-profile-import";
 import { managedBrowserBinding } from "../shared/browser-controller";
+import { cleanSiteRule, isBrowserApproval, isBrowserLevel, isRuleHost, type BrowserLevel, type SiteRule } from "../shared/browser-permission";
 import {
   DEFAULT_CANVAS_NAME,
   DEFAULT_IDENTITY_ID,
@@ -742,7 +743,21 @@ function coerceWorkspaceCanvas(value: unknown): WorkspaceCanvas | null {
     : value.agentDefaultIdentityId === null
       ? { agentDefaultIdentityId: null }
       : {};
-  return { id, name, createdAt, scene, workspaceManagerTerminalId, ...agentDefaultIdentityId };
+  // Levels for agents in browser tiles: anything not a level is dropped, never read as a freer one.
+  const browserAgentLevel = isBrowserLevel(value.browserAgentLevel) ? { browserAgentLevel: value.browserAgentLevel } : {};
+  const levels = isRecord(value.browserAgentLevels)
+    ? Object.fromEntries(Object.entries(value.browserAgentLevels).filter((e): e is [string, BrowserLevel] => isBrowserLevel(e[1])))
+    : {};
+  const browserAgentLevels = Object.keys(levels).length ? { browserAgentLevels: levels } : {};
+  // Standing site approvals: only well-formed ones, and never for paying or passwords.
+  const sites = Array.isArray(value.browserSiteApprovals) ? value.browserSiteApprovals.filter((a) => isBrowserApproval(a) && a.scope === "site").slice(0, 200) : [];
+  const browserSiteApprovals = sites.length ? { browserSiteApprovals: sites } : {};
+  // Site rules: only real hosts and rules; a broken one is dropped, never read as a freer one.
+  const rules = isRecord(value.browserSiteRules)
+    ? Object.fromEntries(Object.entries(value.browserSiteRules).flatMap(([host, r]): Array<[string, SiteRule]> => { const rule = isRuleHost(host) ? cleanSiteRule(r) : null; return rule ? [[host, rule]] : []; }))
+    : {};
+  const browserSiteRules = Object.keys(rules).length ? { browserSiteRules: rules } : {};
+  return { id, name, createdAt, scene, workspaceManagerTerminalId, ...agentDefaultIdentityId, ...browserAgentLevel, ...browserAgentLevels, ...browserSiteApprovals, ...browserSiteRules };
 }
 
 function coerceBrowserIdentity(value: unknown): BrowserIdentity | null {

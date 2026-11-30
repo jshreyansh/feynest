@@ -118,6 +118,15 @@ async function main() {
   agents.push(A, B);
   const page = (expr) => evaluate(cdpPort, "/forms.html", expr);
   const grid = (expr) => evaluate(cdpPort, "/grid.html", expr);
+  // An agent's ask on the tile (shared/browser-permission.ts), answered with the bar's own buttons.
+  const askSel = `[data-browser-card=${JSON.stringify(tile)}] [data-browser-ask]`;
+  const answerAsk = async (which) => {
+    const shown = await until("the ask on the tile", () => ui(`document.querySelector(${JSON.stringify(askSel)})?.textContent || null`), 15_000);
+    await ui(`(document.querySelector(${JSON.stringify(`${askSel} [data-ask-${which}]`)}).click(), true)`);
+    return shown;
+  };
+  const noAsk = () => ui(`!document.querySelector(${JSON.stringify(askSel)})`);
+  const setLevel = (scope, level, id) => ui(`(window.__tcApi.setBrowserAgentLevel(${JSON.stringify(scope)}, ${JSON.stringify(level)}${id ? `, ${JSON.stringify(id)}` : ""}), true)`);
   const fresh = async () => {
     await A.call("browser_navigate", { browser: tile, url: forms });
     await until("the page", async () => (await page("document.readyState")) === "complete", 15_000);
@@ -135,13 +144,17 @@ async function main() {
   check("a button under a cookie banner isn't clicked", stepReason(res) === "covered", res.text);
   await A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: r(/Accept cookies/) }, { do: "click", ref: r(/Under the banner/) }] });
   check("after the banner is accepted it is", (await page("document.getElementById('cov').textContent")) === "covered button worked");
-  res = await A.call("browser_act", { browser: tile, steps: [
+  const creating = A.call("browser_act", { browser: tile, steps: [
     { do: "fill", ref: r(/textbox "Full name"/), text: "Ada Lovelace" },
     { do: "fill", ref: r(/textbox "Email"/), text: "ada@example.com" },
     { do: "select", ref: r(/combobox "Country"/), values: ["India"] },
     { do: "check", ref: r(/checkbox "I agree"/), checked: true },
     { do: "click", ref: r(/button "Create account"/) },
   ] });
+  // Creating an account is always asked about: allowed here, on the tile.
+  const askedCreate = await answerAsk("allow").catch((e) => String(e));
+  res = await creating;
+  check("Create account asks the person first", /Create account/.test(askedCreate), askedCreate);
   check("a form is filled, chosen, ticked and sent", (await page("document.getElementById('result').textContent")) === "Thanks, Ada Lovelace from in (agreed)", res.text);
   res = await A.call("browser_act", { browser: tile, steps: [{ do: "fill", ref: r(/textbox "Password"/), text: "hunter2" }] });
   check("a password field is refused", stepReason(res) === "password" && (await page("document.querySelector('[name=secret]').value")) === "", res.text);
@@ -265,7 +278,122 @@ async function main() {
     check("and act in", (await evaluate(cdpPort, "/popup.html", "document.querySelector('button').textContent")) === "helper clicked");
   }
 
-  // 5. A tile far off the canvas.
+  // 5. Asking the person before steps that can't be undone.
+  section("Asking before risky steps");
+  await A.call("browser_navigate", { browser: tile, url: `${site.pageOrigin}/risky.html` });
+  const rp = (expr) => evaluate(cdpPort, "/risky.html", expr);
+  await until("the risky page", async () => (await rp("document.readyState")) === "complete", 15_000);
+  const count = (id) => rp(`document.getElementById(${JSON.stringify(id)}).textContent`);
+  snap = (await A.call("browser_snapshot", { browser: tile })).text;
+  const k = (re) => refOf(snap, re);
+  let pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/textbox "Message body"/) }, { do: "type", text: "Hello" }, { do: "click", ref: k(/button "Send/) }] });
+  let asked = await answerAsk("deny").catch((e) => String(e));
+  res = await pending;
+  check("clicking Send asks on the tile, naming it", /Send/.test(asked), asked);
+  check("Don't allow: nothing is sent, and the agent is told", stepReason(res) === "not_allowed" && (await count("sent")) === "0", res.text);
+  check("the steps before it ran", (await rp("document.querySelector('[contenteditable]').textContent")) === "Hello");
+  check("the ask is gone from the tile", await noAsk());
+  pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Send/) }] });
+  await answerAsk("allow").catch(() => null);
+  res = await pending;
+  check("Allow once: it's sent", actResult(res)?.ok === true && (await count("sent")) === "1", res.text);
+  // What will happen, and answers that last longer than once.
+  pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Send/) }] });
+  const preview = await until("the ask's preview", () => ui(`(() => { const a = document.querySelector(${JSON.stringify(askSel)}); if (!a) return null; return { fields: a.querySelector("[data-ask-fields]")?.textContent || "", shot: !!a.querySelector("[data-ask-shot] img"), task: !!a.querySelector("[data-ask-task]"), site: !!a.querySelector("[data-ask-site]") }; })()`), 15_000).catch(() => null);
+  check("the ask shows what will be sent (the message and its subject, not the page's other forms) and a picture of where it lands", /Message body\s*Hello/.test(preview?.fields ?? "") && /Subject\s*Quarterly numbers/.test(preview?.fields ?? "") && !/Search mail|Username/.test(preview?.fields ?? "") && preview?.shot === true, JSON.stringify(preview));
+  check("it offers For this task and Always on this site", preview?.task === true && preview?.site === true, JSON.stringify(preview));
+  await answerAsk("task").catch(() => null);
+  res = await pending;
+  check("For this task: it's sent", actResult(res)?.ok === true && (await count("sent")) === "2", res.text);
+  res = await A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Send/) }] });
+  check("the same agent's next Send goes ahead without asking", actResult(res)?.ok === true && (await count("sent")) === "3" && (await noAsk()), res.text);
+  const listed = await ui(`(() => { document.querySelector(${JSON.stringify(`[data-browser-card=${JSON.stringify(tile)}] .tc-br-level`)})?.click(); return true; })()`).then(() => until("the list of approvals", () => ui(`document.querySelector("[data-browser-approvals] [data-approval]")?.textContent || null`), 5000)).catch((e) => String(e));
+  check("the tile's agent switch lists it", /Sending/.test(listed), listed);
+  await ui(`(document.querySelector("[data-browser-approvals] [data-approval-remove]").click(), true)`).catch(() => null);
+  const emptied = await until("the approval gone", () => ui(`!document.querySelector("[data-browser-approvals] [data-approval]")`), 5000).catch(() => false);
+  await ui(`(document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), true)`);
+  pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Send/) }] });
+  asked = await answerAsk("deny").catch((e) => String(e));
+  res = await pending;
+  check("Remove takes it back: the next Send asks again", emptied && /Send/.test(asked) && stepReason(res) === "not_allowed" && (await count("sent")) === "3", `${asked} ${res.text}`);
+  pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/textbox "Message body"/) }, { do: "press", keys: ["Meta+Enter"] }] });
+  asked = await answerAsk("deny").catch((e) => String(e));
+  res = await pending;
+  check("Cmd+Enter in the message box asks too", /Enter/.test(asked) && stepReason(res) === "not_allowed" && (await count("sent")) === "3", `${asked} ${res.text}`);
+  res = await A.call("browser_act", { browser: tile, steps: [{ do: "fill", ref: k(/textbox "Search mail"/), text: "invoices" }, { do: "press", keys: ["Enter"] }] });
+  check("Enter in a search box doesn't ask", actResult(res)?.ok === true && (await count("searched")) === "invoices", res.text);
+  pending = A.call("browser_act", { browser: tile, steps: [{ do: "fill", ref: k(/textbox "Username"/), text: "ada" }, { do: "press", keys: ["Enter"] }] });
+  asked = await answerAsk("deny").catch((e) => String(e));
+  res = await pending;
+  check("Enter in a form sent to the server asks", stepReason(res) === "not_allowed" && (await count("signed")) === "", `${asked} ${res.text}`);
+  res = await A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Bold"/) }, { do: "click", ref: k(/button "Save draft"/) }] });
+  check("ordinary clicks don't ask", actResult(res)?.ok === true && (await count("saved")) === "1" && (await noAsk()), res.text);
+  pending = A.call("browser_eval", { browser: tile, script: "1 + 1" });
+  asked = await answerAsk("deny").catch((e) => String(e));
+  res = await pending;
+  check("a page script asks at the default level", /script/i.test(asked) && res.isError, `${asked} ${res.text}`);
+
+  await setLevel("tile", "full", tile);
+  res = await A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Delete"/) }] });
+  check("Full access on the tile: Delete goes ahead without asking", actResult(res)?.ok === true && (await count("deleted")) === "1", res.text);
+  pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Buy now"/) }] });
+  const payOffers = await until("the ask on the tile", () => ui(`(() => { const a = document.querySelector(${JSON.stringify(askSel)}); return a ? { task: !!a.querySelector("[data-ask-task]"), site: !!a.querySelector("[data-ask-site]") } : null; })()`), 15_000).catch(() => null);
+  asked = await answerAsk("deny").catch((e) => String(e));
+  res = await pending;
+  check("paying asks even at Full access", /Buy now/.test(asked) && (await count("bought")) === "0", `${asked} ${res.text}`);
+  check("and can only be allowed once", payOffers && !payOffers.task && !payOffers.site, JSON.stringify(payOffers));
+  await setLevel("agent", "look", idA);
+  pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Save draft"/) }] });
+  asked = await answerAsk("deny").catch((e) => String(e));
+  res = await pending;
+  check("an agent kept to Look only asks for any click, though the tile is Full access", res.isError && /didn't allow/.test(res.text) && (await count("saved")) === "1", `${asked} ${res.text}`);
+  pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Save draft"/) }] });
+  await until("the ask on the tile", () => ui(`!!document.querySelector(${JSON.stringify(askSel)})`), 15_000).catch(() => null);
+  await ui(`window.tacit.browser.stopDriver(${JSON.stringify(tile)})`);
+  res = await pending;
+  check("Stop answers an ask: no", res.isError && (await count("saved")) === "1" && (await noAsk()), res.text);
+  await ui(`window.tacit.browser.resumeDriver(${JSON.stringify(tile)})`);
+  await setLevel("agent", null, idA);
+  await setLevel("tile", null, tile);
+
+  // A site's rule takes the workdesk's place there (T-8 part 3).
+  const siteHost = new URL(site.pageOrigin).hostname;
+  const siteRule = (level) => ui(`window.__tcApi.setBrowserSiteRule(${JSON.stringify(siteHost)}, ${JSON.stringify(level)}, [])`);
+  await siteRule("full");
+  res = await A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Delete"/) }] });
+  check("Full access for the site: Delete goes ahead at the workdesk's Ask for big steps", actResult(res)?.ok === true && (await count("deleted")) === "2" && (await noAsk()), res.text);
+  await siteRule("look");
+  await setLevel("tile", "full", tile);
+  pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Save draft"/) }] });
+  asked = await answerAsk("deny").catch((e) => String(e));
+  res = await pending;
+  check("Look only for the site holds though the tile is Full access", res.isError && /didn't allow/.test(res.text) && (await count("saved")) === "1", `${asked} ${res.text}`);
+  await siteRule(null);
+  await setLevel("tile", null, tile);
+
+  // The tile's record of what agents did on it, with pictures before and after (T-8 part 4).
+  section("The tile's record of agents' actions");
+  const record = await ui(`window.tacit.browser.actions(${JSON.stringify(tile)})`);
+  const brief = (e) => e && `${e.kind}/${e.action}/${e.state}/${e.reason ?? ""}/${e.answer ?? ""}: ${e.what.join("; ")} [${e.pictures.before ? "B" : ""}${e.pictures.after ? "A" : ""}]`;
+  // The first batch Don't allow stopped (typing, then Send); later single Sends are refused too.
+  const denied = record.find((e) => e.kind === "change" && e.action === "act" && e.reason === "not_allowed" && e.what.some((l) => /Send/.test(l)) && e.what.some((l) => /type "Hello"/.test(l)));
+  check("a change Don't allow stopped is in the record, its steps named", !!denied && denied.state === "failed" && denied.what.some((l) => /type "Hello"/.test(l)), record.slice(0, 12).map(brief).join(" | "));
+  const sent = record.find((e) => e.kind === "change" && e.state === "done" && e.what.length === 1 && /click .*Send/.test(e.what[0]));
+  check("an allowed Send is in it with pictures before and after", !!sent?.pictures.before && !!sent?.pictures.after, brief(sent));
+  const shot = sent ? await ui(`window.tacit.browser.actionPicture(${JSON.stringify(tile)}, ${JSON.stringify(sent.id)}, "after").then((p) => p && p.url.slice(0, 40))`) : null;
+  check("its pictures are small JPEGs", /^data:image\/jpeg;base64,/.test(shot ?? ""), shot);
+  check("the person's answers are in it", record.some((e) => e.kind === "ask" && e.answer === "deny") && record.some((e) => e.kind === "ask" && e.answer && e.answer !== "deny"), record.filter((e) => e.kind === "ask").map(brief).join(" | "));
+  check("reads aren't in it", !record.some((e) => ["read", "snapshot", "find", "screenshot", "wait"].includes(e.action)));
+  // Opened from the tile's ⋯ menu, as the person would.
+  const menuSel = `[data-browser-card=${JSON.stringify(tile)}] button[aria-label="More"]`;
+  await ui(`(document.querySelector(${JSON.stringify(menuSel)})?.click(), true)`);
+  await until("the tile's menu", () => ui(`[...document.querySelectorAll('[role=menuitem]')].some((x) => x.textContent.includes("What agents did"))`), 5_000).catch(() => null);
+  await ui(`([...document.querySelectorAll('[role=menuitem]')].find((x) => x.textContent.includes("What agents did"))?.click(), true)`);
+  const shown = await until("the record on the tile", () => ui(`(() => { const r = document.querySelector('[data-browser-record=${JSON.stringify(tile)}]'); return r && r.querySelectorAll('img[src^="data:image/jpeg"]').length >= 2 ? { entries: r.querySelectorAll('[data-action-entry]').length, pictures: r.querySelectorAll('img[src^="data:image/jpeg"]').length } : null; })()`), 10_000).catch(() => null);
+  check("the record opens on the tile, with its pictures", !!shown && shown.pictures >= 2, JSON.stringify(shown));
+  await ui(`(document.querySelector('[data-browser-record] button[aria-label="Close"]')?.click(), true)`);
+
+  // 6. A tile far off the canvas.
   section("A tile off screen");
   snap = await fresh();
   await api("PUT", `/browser/${tile}`, { x: 40000, y: 40000 });

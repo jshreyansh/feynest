@@ -1248,14 +1248,29 @@ contextBridge.exposeInMainWorld("tacit", {
     drive: (cardId: string, action: string, params: Record<string, unknown> = {}) =>
       ipcRenderer.invoke("browser:drive", cardId, action, params) as Promise<unknown>,
     /** Who is driving a tile now, as main changes it (electron/browser-service.ts DriverState). */
-    onDriver: (callback: (state: { cardId: string; driver: string | null; held: "user" | "stopped" | null }) => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, state: { cardId: string; driver: string | null; held: "user" | "stopped" | null }) => callback(state);
+    onDriver: (callback: (state: { cardId: string; driver: string | null; held: "user" | "stopped" | null; asks: import("../shared/browser-permission").BrowserAsk[] }) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, state: { cardId: string; driver: string | null; held: "user" | "stopped" | null; asks: import("../shared/browser-permission").BrowserAsk[] }) => callback(state);
       ipcRenderer.on("browser:driver", listener);
       return () => ipcRenderer.removeListener("browser:driver", listener);
     },
     /** Stop on a driven tile: agents kept off it a while; Resume lets them back. */
     stopDriver: (cardId: string) => ipcRenderer.invoke("browser:stop-driver", cardId) as Promise<void>,
     resumeDriver: (cardId: string) => ipcRenderer.invoke("browser:resume-driver", cardId) as Promise<void>,
+    /** The person's answer to an agent asking before a risky step: true if the ask was still open. */
+    answerAsk: (askId: string, answer: import("../shared/browser-permission").BrowserAnswer) => ipcRenderer.invoke("browser:answer-ask", askId, answer) as Promise<boolean>,
+    /** A tile's record of what agents did on it, newest first (shared/browser-action-log.ts). */
+    actions: (cardId: string) =>
+      ipcRenderer.invoke("browser:actions", cardId) as Promise<import("../shared/browser-action-log").BrowserActionEntry[]>,
+    /** One entry's picture of the page before or after, as a data URL; null when it isn't kept. */
+    actionPicture: (cardId: string, entryId: string, which: "before" | "after") =>
+      ipcRenderer.invoke("browser:action-picture", cardId, entryId, which) as Promise<{ url: string; width: number; height: number } | null>,
+    clearActions: (cardId: string) => ipcRenderer.invoke("browser:clear-actions", cardId) as Promise<void>,
+    /** An entry of a tile's record, as it's added or changes. */
+    onAction: (callback: (entry: import("../shared/browser-action-log").BrowserActionEntry) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, entry: import("../shared/browser-action-log").BrowserActionEntry) => callback(entry);
+      ipcRenderer.on("browser:action", listener);
+      return () => ipcRenderer.removeListener("browser:action", listener);
+    },
     notifyWired: (
       target: {
         terminalId: string;

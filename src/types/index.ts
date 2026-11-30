@@ -1427,9 +1427,17 @@ export interface TacitAPI {
   browser: {
     /** A browser action the person starts from the window (Send on a wire), done in main. */
     drive: (cardId: string, action: string, params?: Record<string, unknown>) => Promise<unknown>;
-    onDriver: (callback: (state: { cardId: string; driver: string | null; held: "user" | "stopped" | null }) => void) => () => void;
+    onDriver: (callback: (state: { cardId: string; driver: string | null; held: "user" | "stopped" | null; asks: import("../../shared/browser-permission").BrowserAsk[] }) => void) => () => void;
     stopDriver: (cardId: string) => Promise<void>;
     resumeDriver: (cardId: string) => Promise<void>;
+    /** The person's answer to an agent asking before a risky step (shared/browser-permission.ts); true if it was still open. */
+    answerAsk: (askId: string, answer: import("../../shared/browser-permission").BrowserAnswer) => Promise<boolean>;
+    /** A tile's record of what agents did on it, newest first (shared/browser-action-log.ts). */
+    actions: (cardId: string) => Promise<import("../../shared/browser-action-log").BrowserActionEntry[]>;
+    /** One entry's picture of the page before or after, as a data URL; null when it isn't kept. */
+    actionPicture: (cardId: string, entryId: string, which: "before" | "after") => Promise<{ url: string; width: number; height: number } | null>;
+    clearActions: (cardId: string) => Promise<void>;
+    onAction: (callback: (entry: import("../../shared/browser-action-log").BrowserActionEntry) => void) => () => void;
     notifyWired: (
       target: {
         terminalId: string;

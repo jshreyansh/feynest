@@ -13,6 +13,7 @@
  *   into view, must be shown, still, and not covered.
  */
 import { PAGE_SCRIPT } from "../shared/browser-page-script";
+import type { ClickInfo, FocusInfo } from "../shared/browser-permission";
 import { chordEvents, typeEvents, type KeyEventParams } from "../shared/browser-keys";
 import { capLines, diffLines, findLines, parseRef, snapshotLines, type FrameSnapshot, type SnapshotEntry } from "../shared/browser-snapshot";
 
@@ -612,7 +613,8 @@ export class PageDriver {
     return { x: v.clientWidth / 2, y: v.clientHeight / 2 };
   }
 
-  async screenshot(opts: { maxWidth?: number; quality?: number } = {}): Promise<Screenshot> {
+  /** `remember: false` (a tile's record of actions): not kept for clicks aimed by it, so the agent's own pictures stay. */
+  async screenshot(opts: { maxWidth?: number; quality?: number; remember?: boolean } = {}): Promise<Screenshot> {
     await this.init();
     this.guardDialog();
     const jpegOf = this.jpegOf;
@@ -630,9 +632,11 @@ export class PageDriver {
     // Drawn at the screen's density: brought to the page's own pixels times the scale asked.
     const img = jpegOf(raw.data, Math.max(1, Math.round(v.clientWidth * scale)), quality);
     const used = img.width / v.clientWidth;
-    const id = `s${++this.shotSeq}`;
-    this.shots.set(id, { scale: used, pageX: v.pageX, pageY: v.pageY, w: v.clientWidth, h: v.clientHeight });
-    if (this.shots.size > 20) this.shots.delete(this.shots.keys().next().value as string);
+    const id = opts.remember === false ? "" : `s${++this.shotSeq}`;
+    if (id) {
+      this.shots.set(id, { scale: used, pageX: v.pageX, pageY: v.pageY, w: v.clientWidth, h: v.clientHeight });
+      if (this.shots.size > 20) this.shots.delete(this.shots.keys().next().value as string);
+    }
     return { id, data: img.data, mimeType: "image/jpeg", width: img.width, height: img.height, scale: used };
   }
 
@@ -665,6 +669,50 @@ export class PageDriver {
   async describe(qref: string): Promise<string> {
     const { frameId, ref } = await this.frameOfRef(qref);
     return (await this.evalIn(frameId, `__tacit.describe(${JSON.stringify(ref)})`)) ?? qref;
+  }
+
+  /** What a click on a ref would do, for asking first (shared/browser-permission.ts). */
+  async clickInfoOf(qref: string): Promise<ClickInfo | null> {
+    await this.init();
+    const { frameId, ref } = await this.frameOfRef(qref);
+    return (await this.evalIn(frameId, `__tacit.clickInfo(${JSON.stringify(ref)})`)) ?? null;
+  }
+
+  /**
+   * What a click at a page point (CSS pixels) lands on: in the innermost frame the point
+   * reaches, so a button inside another site's frame is seen as itself.
+   */
+  async clickInfoAt(x: number, y: number): Promise<ClickInfo | null> {
+    await this.init();
+    const frames = await this.frameMap();
+    const inner = [...frames.keys()].filter((id) => id !== this.rootFrameId);
+    const depth = new Map<string, number>();
+    for (const id of inner) depth.set(id, (await this.frameChain(id)).length);
+    inner.sort((a, b) => (depth.get(b) ?? 0) - (depth.get(a) ?? 0));
+    for (const id of inner) {
+      try {
+        const off = await this.frameOffset(id);
+        const lx = x - off.x, ly = y - off.y;
+        if (lx < 0 || ly < 0) continue;
+        if (!(await this.frameHit(id, lx, ly)).ok) continue;
+        const info = await this.evalIn(id, `__tacit.clickAt(${lx}, ${ly})`);
+        if (info) return info;
+      } catch {
+        // A frame that went away while looking: the next one, or the page.
+      }
+    }
+    return this.rootFrameId ? ((await this.evalIn(this.rootFrameId, `__tacit.clickAt(${x}, ${y})`)) ?? null) : null;
+  }
+
+  /** What has the keyboard, in whichever frame has it, for a key press that could send. */
+  async focusInfo(): Promise<FocusInfo | null> {
+    await this.init();
+    await this.settleFocus();
+    for (const frameId of (await this.frameMap()).keys()) {
+      const info = await this.evalIn(frameId, "__tacit.focusInfo()").catch(() => null);
+      if (info) return info;
+    }
+    return null;
   }
 
   /** Clears a field's text, focused, so what's typed next replaces it. */

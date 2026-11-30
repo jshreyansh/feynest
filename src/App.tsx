@@ -70,6 +70,8 @@ import { installRereadNotes } from "./canvas/rereadNotes";
 import { RulePrompts } from "./components/RulePrompts";
 import { findTerminal, getLivePtyId } from "./actions/terminalLookup";
 import { browserActionContext } from "./browser/driveBrowserCard";
+import { browserAgentLevels, setBrowserAgentLevel, setSiteRule } from "./browser/browserLevels";
+import { keepBrowserApproval } from "./browser/browserApprovals";
 import { browserBindingsForTerminal, sleepBrowserTile, startBrowserDriving, wakeBrowserTile } from "./browser/browserDriving";
 import {
   checkAgentActionOnCard,
@@ -1332,6 +1334,13 @@ export function App() {
       // What main asks about a tile before it does an agent's browser action
       // (electron/browser-service.ts); the action itself runs in main.
       browserActionContext,
+      browserAgentLevels,
+      // How freely agents act in browser tiles, by scope (src/browser/browserLevels.ts).
+      setBrowserAgentLevel,
+      // How agents act on one site here, whatever the workdesk's level (null: as the workdesk).
+      setBrowserSiteRule: setSiteRule,
+      // A standing approval the person gave an agent's ask; main makes it (src/browser/browserApprovals.ts).
+      keepBrowserApproval,
       // Every browser a terminal may use, newest wire first (src/browser/browserDriving.ts).
       getBrowserBindingsForTerminal: browserBindingsForTerminal,
       // Keeps a driven tile drawn while it's off screen or behind the grid, then lets it go.

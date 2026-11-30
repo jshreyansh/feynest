@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { getBrowserWebview } from "../canvas/browserWebviewRegistry";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import { wireEndsOf } from "../canvas/wireEnds";
+import type { BrowserAnswer, BrowserAsk } from "../../shared/browser-permission";
 
 /**
  * The window's half of agents driving browser tiles
@@ -9,17 +10,61 @@ import { wireEndsOf } from "../canvas/wireEnds";
  * which browsers a terminal may use; and keeping a driven tile drawn when it's
  * off screen or behind the grid, since a hidden page drops input.
  */
-interface DrivingState {
-  byCard: Record<string, { driver: string | null; held: "user" | "stopped" | null }>;
+export interface TileDriving {
+  driver: string | null;
+  held: "user" | "stopped" | null;
+  /** Steps agents are waiting for the person to allow here, oldest first. */
+  asks: BrowserAsk[];
 }
-export const useBrowserDrivingStore = create<DrivingState>(() => ({ byCard: {} }));
+interface DrivingState {
+  byCard: Record<string, TileDriving>;
+  /** Asks being answered now: their buttons wait. */
+  answering: Record<string, true>;
+}
+export const useBrowserDrivingStore = create<DrivingState>(() => ({ byCard: {}, answering: {} }));
+
+const NO_ASKS: BrowserAsk[] = [];
+
+/** What agents ask on one tile now. */
+export function useTileAsks(cardId: string): BrowserAsk[] {
+  return useBrowserDrivingStore((s) => s.byCard[cardId]?.asks ?? NO_ASKS);
+}
+
+/** Everything agents ask on every tile, oldest first: kept the same list while nothing changes. */
+let allCache: { byCard: DrivingState["byCard"]; list: BrowserAsk[] } | null = null;
+export function allBrowserAsks(byCard: DrivingState["byCard"]): BrowserAsk[] {
+  if (allCache?.byCard === byCard) return allCache.list;
+  const list = Object.values(byCard).flatMap((x) => x.asks ?? NO_ASKS).sort((a, b) => a.at - b.at);
+  allCache = { byCard, list: list.length ? list : NO_ASKS };
+  return allCache.list;
+}
+export function useAllBrowserAsks(): BrowserAsk[] {
+  return useBrowserDrivingStore((s) => allBrowserAsks(s.byCard));
+}
+
+/**
+ * The person's answer to an ask, on the tile or in Needs you. Main tells every
+ * window the new list once it's taken, so the ask goes from both places.
+ */
+export async function answerBrowserAsk(askId: string, answer: BrowserAnswer): Promise<boolean> {
+  if (useBrowserDrivingStore.getState().answering[askId]) return false;
+  useBrowserDrivingStore.setState((s) => ({ answering: { ...s.answering, [askId]: true } }));
+  try {
+    return await window.tacit.browser.answerAsk(askId, answer);
+  } finally {
+    useBrowserDrivingStore.setState((s) => {
+      const { [askId]: _done, ...rest } = s.answering;
+      return { answering: rest };
+    });
+  }
+}
 
 let started = false;
 export function startBrowserDriving(): () => void {
   if (started || !window.tacit?.browser?.onDriver) return () => {};
   started = true;
-  const off = window.tacit.browser.onDriver(({ cardId, driver, held }) => {
-    useBrowserDrivingStore.setState((s) => ({ byCard: { ...s.byCard, [cardId]: { driver, held } } }));
+  const off = window.tacit.browser.onDriver(({ cardId, driver, held, asks }) => {
+    useBrowserDrivingStore.setState((s) => ({ byCard: { ...s.byCard, [cardId]: { driver, held, asks: asks?.length ? asks : NO_ASKS } } }));
   });
   return () => {
     started = false;

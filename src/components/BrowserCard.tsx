@@ -44,6 +44,9 @@ import { useChromeSyncStore } from "../stores/chromeSyncStore";
 import { BrowserNodeMenu, setBrowserNodeMuted } from "../browser/BrowserNodeMenu";
 import { keepableFavicon, useBrowserTabState, useBrowserTabStateStore } from "../stores/browserTabStateStore";
 import { useBrowserDrivingStore } from "../browser/browserDriving";
+import { BrowserAskBar } from "../browser/BrowserAsk";
+import { BrowserLevelPicker } from "../browser/BrowserLevelPicker";
+import { BrowserRecord } from "../browser/BrowserRecord";
 import { findTerminal } from "../actions/terminalLookup";
 import { TERMINAL_TYPE_CONFIG } from "../terminal/terminalTypeConfig";
 
@@ -636,6 +639,8 @@ export function BrowserCard({ card, projectedLayout }: Props) {
           )}
         </>
 
+        <BrowserLevelPicker cardId={card.id} />
+
         <BrowserNodeMenu cardId={card.id} connected={!!connectedBinding} />
 
         {!connectedBinding && tab.loading && <span className="tc-br-loading" aria-hidden="true" />}
@@ -643,6 +648,8 @@ export function BrowserCard({ card, projectedLayout }: Props) {
 
       <div className="flex-1 min-h-0 relative">
         <DrivenBar cardId={card.id} />
+        <BrowserAskBar cardId={card.id} />
+        <BrowserRecord cardId={card.id} />
         {connectedBinding ? (
           <div className="h-full flex flex-col items-center justify-center px-8 text-center bg-[var(--bg)]">
             <div
@@ -831,7 +838,8 @@ export function SpeakerIcon({ muted, size = 12 }: { muted: boolean; size?: numbe
 function DrivenBar({ cardId }: { cardId: string }) {
   const t = useT();
   const state = useBrowserDrivingStore((s) => s.byCard[cardId]);
-  if (!state || (!state.driver && !state.held)) return null;
+  // An agent asking here shows its ask in that place instead (BrowserAskBar).
+  if (!state || (!state.driver && !state.held) || state.asks.length > 0) return null;
   const name = (() => {
     const id = state.driver?.startsWith("terminal:") ? state.driver.slice("terminal:".length) : null;
     const found = id ? findTerminal(id) : null;

@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Risky steps</title>
+<style>body { font: 14px system-ui; margin: 16px; } .box { border: 1px solid #ccc; min-height: 40px; padding: 6px; margin: 6px 0; } .btn { display: inline-block; padding: 4px 10px; border: 1px solid #888; cursor: pointer; }</style>
+<!-- Steps an agent must ask the person about before they happen, and ordinary ones beside them. -->
+<p>Sent: <span id="sent">0</span> · Deleted: <span id="deleted">0</span> · Bought: <span id="bought">0</span> · Saved: <span id="saved">0</span> · Searched: <span id="searched"></span> · Signed in: <span id="signed"></span></p>
+
+<!-- Like Gmail's compose window: To and Subject in a form, the body and Send outside it, in one dialog. -->
+<div id="compose" role="dialog" aria-label="New message">
+  <div><form onsubmit="event.preventDefault()"><input aria-label="Subject" value="Quarterly numbers"></form></div>
+  <div>
+    <div class="box" contenteditable="true" role="textbox" aria-label="Message body" aria-multiline="true"></div>
+    <!-- Like Gmail's Send: a div with a role, its shortcut in the name. -->
+    <div class="btn" role="button" tabindex="0" aria-label="Send ‪(⌘Enter)‬" id="send">Send</div>
+    <button type="button" id="bold">Bold</button>
+  </div>
+</div>
+<script>
+  const sent = () => { document.getElementById("sent").textContent = String(Number(document.getElementById("sent").textContent) + 1); };
+  document.getElementById("send").addEventListener("click", sent);
+  document.querySelector("#compose [contenteditable]").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sent(); } });
+</script>
+
+<p>
+  <button type="button" onclick="document.getElementById('deleted').textContent = String(Number(document.getElementById('deleted').textContent) + 1)">Delete</button>
+  <button type="button" onclick="document.getElementById('bought').textContent = String(Number(document.getElementById('bought').textContent) + 1)">Buy now</button>
+  <button type="button" onclick="document.getElementById('saved').textContent = String(Number(document.getElementById('saved').textContent) + 1)">Save draft</button>
+</p>
+
+<form id="search" method="get" onsubmit="event.preventDefault(); document.getElementById('searched').textContent = this.q.value;">
+  <input name="q" aria-label="Search mail"> <button>Search</button>
+</form>
+
+<form id="signin" method="post" onsubmit="event.preventDefault(); document.getElementById('signed').textContent = this.user.value;">
+  <input name="user" aria-label="Username"> <button>Sign in</button>
+</form>

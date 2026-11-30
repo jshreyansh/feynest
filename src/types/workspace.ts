@@ -1,3 +1,4 @@
+import type { BrowserApproval, BrowserLevel, SiteRule } from "../../shared/browser-permission";
 import type { SceneDocument } from "./scene";
 import type { BrowserIdentityProvenance } from "../../shared/browser-profile-import";
 import type { ChatInputOverride } from "../../shared/chat-delivery";
@@ -21,6 +22,25 @@ export interface WorkspaceCanvas {
    * dismissed, so it is not re-asked on every action.
    */
   agentDefaultIdentityId?: string | null;
+  /**
+   * How freely agents act in browser tiles here, unless an agent or a tile has
+   * its own (shared/browser-permission.ts). Absent: Ask for big steps.
+   */
+  browserAgentLevel?: BrowserLevel;
+  /** One agent's level on every tile here, by terminal id: overrides the workdesk's. */
+  browserAgentLevels?: Record<string, BrowserLevel>;
+  /**
+   * Steps the person allowed "always on this site", for any agent here
+   * (scope "site"; src/browser/browserApprovals.ts). Main reads them before
+   * asking; the person takes them back from the tile's level switch.
+   */
+  browserSiteApprovals?: BrowserApproval[];
+  /**
+   * How agents act on a site here, by host ("docs.google.com"), whatever the
+   * workdesk's level (shared/browser-permission.ts siteRuleFor). Banks and
+   * payment sites start Look only without one.
+   */
+  browserSiteRules?: Record<string, SiteRule>;
 }
 
 /** A named, persistent browser session (cookie jar) a browser card can be

@@ -90,6 +90,7 @@ import {
 } from "../shared/browser-profile-import";
 import { registerCanvasIpc } from "./canvas-ipc";
 import { STOP_HOLD_MS, type GuestPage } from "./browser-service";
+import { isBrowserAnswer } from "../shared/browser-permission";
 import { terminalCredentials } from "./terminal-credentials";
 import { drawingRequestEntry } from "../shared/canvas-ops";
 import { CanvasRequests } from "./canvas-requests";
@@ -3457,6 +3458,31 @@ function setupIpc() {
   ipcMain.handle("browser:resume-driver", (event, cardId: unknown) => {
     if (!isMainWindowSender(event) || typeof cardId !== "string") return;
     apiServer.browser.release(cardId);
+  });
+  // The person's answer to an agent asking before a risky step (shared/browser-permission.ts).
+  ipcMain.handle("browser:answer-ask", (event, askId: unknown, answer: unknown) => {
+    if (!isMainWindowSender(event) || typeof askId !== "string" || !/^ask-[a-z0-9-]{1,40}$/.test(askId)) return false;
+    // Which answers the ask offers (paying: only once) is checked in the service.
+    if (!isBrowserAnswer(answer)) return false;
+    return apiServer.browser.answer(askId, answer);
+  });
+
+  // Each tile's record of what agents did on it (electron/browser-action-log.ts): read
+  // a tile's entries, one entry's picture, or forget the tile's record.
+  const CARD_ID = /^[A-Za-z0-9._-]{1,128}$/;
+  ipcMain.handle("browser:actions", (event, cardId: unknown) => {
+    if (!isMainWindowSender(event) || typeof cardId !== "string" || !CARD_ID.test(cardId)) return [];
+    return apiServer.browser.actions.log.list(cardId);
+  });
+  ipcMain.handle("browser:action-picture", (event, cardId: unknown, entryId: unknown, which: unknown) => {
+    if (!isMainWindowSender(event) || typeof cardId !== "string" || !CARD_ID.test(cardId)) return null;
+    if (typeof entryId !== "string" || !/^act-[a-z0-9-]{1,40}$/.test(entryId) || (which !== "before" && which !== "after")) return null;
+    const pic = apiServer.browser.actions.log.pictureOf(cardId, entryId, which);
+    return pic ? { url: `data:image/jpeg;base64,${pic.data}`, width: pic.width, height: pic.height } : null;
+  });
+  ipcMain.handle("browser:clear-actions", (event, cardId: unknown) => {
+    if (!isMainWindowSender(event) || typeof cardId !== "string" || !CARD_ID.test(cardId)) return;
+    apiServer.browser.actions.log.clear(cardId);
   });
 
   // The person's own browser actions from the window (Send on a wire): run in

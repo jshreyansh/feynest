@@ -2,6 +2,7 @@ import type { CanvasRequest } from "../../shared/canvas-ops";
 import { requestVerb } from "../../shared/canvas-ops";
 import type { WaitingItem } from "../attention/waitingCount";
 import { openCanvasRequest } from "../board/canvasRequests";
+import { askHost, askerName, showBrowserTile } from "../browser/BrowserAsk";
 import { useT } from "../i18n/useT";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useHubStore } from "../stores/hubStore";
@@ -56,6 +57,7 @@ export function HubWaiting({ workdesk, items }: { workdesk: string; items: reado
   const line = (item: WaitingItem) => {
     if (item.kind === "task") return { text: taskLine(item, t), meta: `T-${item.task.n} · ${ago(new Date(item.since).toISOString(), now)}`, open: () => openTask(item.task.id) };
     if (item.kind === "request") return { text: requestLine(item.request, t), meta: ago(new Date(item.since).toISOString(), now), open: () => openCanvasRequest(item.request.id) };
+    if (item.kind === "browser") return { text: t["hub.wait.browser"](askerName(item.ask.actor, t), item.ask.what), meta: `${askHost(item.ask.url)} · ${ago(new Date(item.since).toISOString(), now)}`, open: () => showBrowserTile(item.ask.cardId) };
     return { text: t["hub.wait.agent"](agentName(item.terminalId)), meta: null, open: () => goToTerminal(item.terminalId) };
   };
   const shown = items.slice(0, SHOWN);
@@ -63,7 +65,7 @@ export function HubWaiting({ workdesk, items }: { workdesk: string; items: reado
     <ul className="mb-1 mt-0.5">
       {shown.map((item) => {
         const l = line(item);
-        const key = item.kind === "task" ? item.task.id : item.kind === "request" ? item.request.id : item.terminalId;
+        const key = item.kind === "task" ? item.task.id : item.kind === "request" ? item.request.id : item.kind === "browser" ? item.ask.id : item.terminalId;
         return (
           <li key={key}>
             <button

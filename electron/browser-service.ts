@@ -26,6 +26,33 @@ import {
 } from "../shared/browser-controller";
 import { DriverError, PageDriver, type DriverPage, type ReportedInput } from "./browser-driver";
 import { pageEvents, type DownloadEvent, type PageEvent, type PageEvents } from "./browser-page-events";
+import { BrowserActionRecorder, within } from "./browser-action-log";
+import { actionLine, type BrowserActionEntry } from "../shared/browser-action-log";
+import {
+  ASK_WAIT_MS,
+  MAX_FIELD_CHARS,
+  MAX_PREVIEW_FIELDS,
+  answersFor,
+  approvalFrom,
+  asks,
+  clickRisk,
+  effectiveLevel,
+  keyRisk,
+  siteRuleFor,
+  standingApproval,
+  taskConflict,
+  type AskField,
+  type AskPreview,
+  type BrowserActRules,
+  type BrowserAnswer,
+  type BrowserApproval,
+  type BrowserAsk,
+  type BrowserLevel,
+  type ClickInfo,
+  type FocusInfo,
+  type Risk,
+  type TaskWords,
+} from "../shared/browser-permission";
 
 /** What main needs of a tile's page; an Electron guest webContents in the app. */
 export interface GuestPage {
@@ -60,8 +87,26 @@ export type Driver = Pick<
   PageDriver,
   | "snapshot" | "find" | "screenshot" | "readText" | "waitFor" | "handleDialog" | "pointOf" | "pointFromShot" | "mouse" | "hover" | "drag" | "wheel"
   | "press" | "typeKeys" | "insertText" | "viewportCenter" | "drawable" | "refIsPassword" | "refIsEditable" | "describe" | "clearField" | "selectOptions" | "isChecked" | "setFiles"
-  | "focusIsPassword" | "isOwnInput" | "checkpoint" | "dialog"
+  | "focusIsPassword" | "isOwnInput" | "checkpoint" | "dialog" | "clickInfoOf" | "clickInfoAt" | "focusInfo"
 >;
+
+/**
+ * Asks the person before a step that can't be undone, at the agent's level on this tile
+ * (shared/browser-permission.ts). Each resolves when the step may go ahead and throws a
+ * DriverError (not_allowed, awaiting_approval) when it may not.
+ */
+export interface StepGuard {
+  readonly level: BrowserLevel;
+  /**
+   * A click on this; `fallback` names it when the page couldn't. `point`: where it lands
+   * (viewport CSS pixels), for the picture shown with the ask.
+   */
+  click(info: ClickInfo | null, fallback: string, point?: () => Promise<{ x: number; y: number }>): Promise<void>;
+  /** A key chord, with what has the keyboard. */
+  key(chord: string, focus: FocusInfo | null): Promise<void>;
+  /** Any other change: navigating, a page script, or a whole batch at Look only / Ask for every step. `fields`: what goes with it. */
+  change(what: string, risk: Risk | null, steps?: string[], fields?: AskField[]): Promise<void>;
+}
 
 /** Where an action goes: the tile's page, or a connected tab. */
 export interface BrowserTarget {
@@ -70,6 +115,8 @@ export interface BrowserTarget {
   page: GuestPage | null;
   /** Its driver, made when first needed. */
   driver?: () => Driver;
+  /** Asks the person first when a step needs it; absent for the person's own actions. */
+  guard?: StepGuard;
 }
 
 export interface BrowserBackendAdapter {
@@ -166,29 +213,41 @@ export function managedAdapter(deps: ManagedDeps): BrowserBackendAdapter {
         return target.driver();
       };
       const p = request.params;
+      const guard = target.guard;
       switch (request.action) {
         case "navigate":
+          await guard?.change(`Go to ${p.url as string}`, null);
           await page.loadURL(p.url as string);
           return { url: page.getURL(), title: page.getTitle() };
         case "read":
           return driver().readText({ maxChars: num(p.maxChars), page: num(p.page) });
         case "back":
+          await guard?.change("Go back a page", null);
           page.navigationHistory.goBack();
           return { ok: true };
         case "forward":
+          await guard?.change("Go forward a page", null);
           page.navigationHistory.goForward();
           return { ok: true };
         case "reload":
+          await guard?.change("Reload the page", null);
           page.reload();
           return { ok: true };
         case "click": {
           if (typeof p.ref === "string") {
             const d = driver();
+            if (guard) await guard.click(await d.clickInfoOf(p.ref).catch(() => null), p.ref, () => d.pointOf(p.ref as string));
             const at = await d.pointOf(p.ref, { enabled: true });
             await d.mouse(at.x, at.y);
             return { ok: true, clicked: await d.describe(p.ref).catch(() => p.ref) };
           }
           const selector = p.selector as string;
+          if (guard) {
+            const info = (await page.executeJavaScript(
+              `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const a = e.closest("button,a[href],input,[role=button],[role=link],[role=menuitem]") || e; const f = a.form || a.closest("form"); const ty = (a.getAttribute("type") || "").toLowerCase(); const submits = !!f && (a.tagName === "BUTTON" && (ty === "" || ty === "submit") || a.tagName === "INPUT" && (ty === "submit" || ty === "image")); return { name: (a.getAttribute("aria-label") || a.innerText || a.value || a.getAttribute("title") || "").trim().slice(0, 80), role: a.getAttribute("role") || (a.tagName === "A" ? "link" : a.tagName === "BUTTON" ? "button" : ""), tag: a.tagName.toLowerCase(), type: ty || undefined, submits, method: f ? (f.getAttribute("method") || "get").toLowerCase() : undefined, passwords: f ? f.querySelectorAll("input[type=password]").length : 0 }; })()`,
+            ).catch(() => null)) as ClickInfo | null;
+            await guard.click(info, selector);
+          }
           const clicked = await page.executeJavaScript(
             `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`,
           );
@@ -196,6 +255,8 @@ export function managedAdapter(deps: ManagedDeps): BrowserBackendAdapter {
           return { ok: true };
         }
         case "eval":
+          // A script can do anything a click can, so it asks wherever risky clicks ask.
+          await guard?.change("Run a script on the page", { kind: "script", label: "Run a script on the page" }, undefined, [{ label: "Script", value: String(p.script).slice(0, MAX_FIELD_CHARS), kind: "code" }]);
           return { result: await page.executeJavaScript(p.script as string) };
         case "snapshot": {
           const s = await driver().snapshot({ maxChars: num(p.maxChars), since: p.since === true });
@@ -211,11 +272,28 @@ export function managedAdapter(deps: ManagedDeps): BrowserBackendAdapter {
           return { ok: true, saw: await driver().waitFor({ text: str(p.text), gone: str(p.gone), ref: str(p.ref), refGone: str(p.refGone), url: str(p.url) }, num(p.timeoutMs) ?? 10_000) };
         case "dialog":
           return { ok: true, result: await driver().handleDialog(p.accept === true, str(p.promptText)) };
-        case "act":
-          return runSteps(driver(), p.steps as ActStep[], deps, page.id);
+        case "act": {
+          const steps = p.steps as ActStep[];
+          const d = driver();
+          // At Look only and Ask for every step, the person approves the batch as a plan.
+          if (guard && (guard.level === "look" || guard.level === "every") && !steps.every((s) => isReadOnlyStep(s))) {
+            const lines = await Promise.all(steps.slice(0, MAX_STEPS).map((s) => stepLine(d, s)));
+            await guard.change(lines.length === 1 ? lines[0] : `${lines.length} steps`, null, lines);
+          }
+          return runSteps(d, steps, deps, page.id, guard);
+        }
       }
     },
   };
+}
+
+/** A page's address now; empty when it's gone. */
+function urlOf(page: GuestPage): string {
+  try {
+    return page.isDestroyed() ? "" : page.getURL();
+  } catch {
+    return "";
+  }
 }
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -260,11 +338,35 @@ interface RunContext {
   events?: PageEvents;
   pageId?: number;
   since: number;
+  guard?: StepGuard;
 }
 
+/** One step as the person reads it in an ask: "click button "Send"", "type "Hello…"". */
+async function stepLine(d: Driver, s: ActStep): Promise<string> {
+  const name = async (ref: string) => d.describe(ref).catch(() => ref);
+  const short = (t: string) => JSON.stringify(t.length > 60 ? t.slice(0, 59) + "…" : t);
+  switch (s.do) {
+    case "click": return "ref" in s ? `click ${await name(s.ref)}` : `click at ${Math.round(s.x)},${Math.round(s.y)}`;
+    case "hover": return "ref" in s ? `point at ${await name(s.ref)}` : "point at a spot";
+    case "fill": return `fill ${await name(s.ref)} with ${short(s.text)}`;
+    case "type": return `type ${short(s.text)}${s.ref ? ` into ${await name(s.ref)}` : ""}`;
+    case "press": return `press ${s.keys.join(", ")}`;
+    case "paste": return `paste ${short(s.text)}${s.ref ? ` into ${await name(s.ref)}` : ""}`;
+    case "select": return `choose ${s.values.join(", ")} in ${await name(s.ref)}`;
+    case "check": return `${s.checked ? "tick" : "untick"} ${await name(s.ref)}`;
+    case "scroll": return "scroll";
+    case "drag": return "drag";
+    case "upload": return `give ${s.paths.length} file${s.paths.length === 1 ? "" : "s"} to ${await name(s.ref)}`;
+    case "wait": return "wait";
+  }
+}
+
+/** Keys that could send or submit: only these need to know what has the keyboard. */
+const ENTERISH = /(^|\+)(enter|return)$/i;
+
 /** Steps in order, stopping at the first that fails; then what changed on the page. */
-export async function runSteps(d: Driver, steps: ActStep[], deps: ManagedDeps, pageId?: number) {
-  const ctx: RunContext = { events: deps.events, pageId, since: deps.events?.now() ?? Date.now() };
+export async function runSteps(d: Driver, steps: ActStep[], deps: ManagedDeps, pageId?: number, guard?: StepGuard) {
+  const ctx: RunContext = { events: deps.events, pageId, since: deps.events?.now() ?? Date.now(), guard };
   const done: Array<{ step: number; do: string; ok: boolean; note?: string; error?: string; reason?: string }> = [];
   for (const [i, s] of steps.slice(0, MAX_STEPS).entries()) {
     try {
@@ -323,6 +425,12 @@ async function waitForDownload(ctx: RunContext): Promise<string> {
 async function runStep(d: Driver, s: ActStep, deps: ManagedDeps, ctx: RunContext): Promise<string | void> {
   switch (s.do) {
     case "click": {
+      if (ctx.guard) {
+        const info = "ref" in s
+          ? await d.clickInfoOf(s.ref).catch(() => null)
+          : await Promise.resolve().then(() => d.pointFromShot(s.screenshot, s.x, s.y)).then((p) => d.clickInfoAt(p.x, p.y)).catch(() => null);
+        await ctx.guard.click(info, "ref" in s ? s.ref : `the spot at ${Math.round(s.x)},${Math.round(s.y)}`, () => pointFor(d, s));
+      }
       const at = await pointFor(d, s, true);
       await d.mouse(at.x, at.y, { button: s.button, count: s.count });
       return "ref" in s ? `clicked ${await d.describe(s.ref).catch(() => s.ref)}` : `clicked at ${Math.round(at.x)},${Math.round(at.y)}`;
@@ -349,8 +457,13 @@ async function runStep(d: Driver, s: ActStep, deps: ManagedDeps, ctx: RunContext
         await d.mouse(at.x, at.y);
       }
       // A Tab or Enter moves the keyboard (maybe into a password field): checked again after each.
-      for (const part of s.text.split(/([\t\n])/)) {
-        if (!part) continue;
+      const parts = s.text.split(/([\t\n])/).filter(Boolean);
+      for (const [i, part] of parts.entries()) {
+        if (part === "\n" && ctx.guard) {
+          // A new line inside a message is writing; Enter in a one-line field, or at the end, may send.
+          const focus = await d.focusInfo().catch(() => null);
+          if (focus?.singleLine || i === parts.length - 1) await ctx.guard.key("Enter", focus);
+        }
         if (part === "\t" || part === "\n") { await d.typeKeys(part); continue; }
         await notIntoPassword(d);
         await d.typeKeys(part);
@@ -361,6 +474,7 @@ async function runStep(d: Driver, s: ActStep, deps: ManagedDeps, ctx: RunContext
       for (const k of s.keys) {
         // A key that types a character is typing.
         if (typesCharacter(k)) await notIntoPassword(d);
+        if (ctx.guard && ENTERISH.test(k.trim())) await ctx.guard.key(k, await d.focusInfo().catch(() => null));
         await d.press(k);
       }
       return;
@@ -452,6 +566,8 @@ export interface DriverState {
   driver: string | null;
   /** Agents are kept off: the person is using it, or pressed Stop. */
   held: "user" | "stopped" | null;
+  /** Steps waiting for the person to allow them, oldest first. */
+  asks: BrowserAsk[];
 }
 
 export interface BrowserServiceDeps extends Partial<ManagedDeps> {
@@ -462,9 +578,24 @@ export interface BrowserServiceDeps extends Partial<ManagedDeps> {
   hostWebContents(): unknown;
   connected(bindingId: string, action: BrowserActionName, params: Record<string, unknown>): Promise<unknown>;
   /** Into the record (shared/capture.ts browser_action). */
-  record(entry: { node: string; action: string; backend: BrowserBackendKind; by: string; ok: boolean; url?: string; error?: string }): void;
+  record(entry: { node: string; action: string; backend: BrowserBackendKind; by: string; ok: boolean; url?: string; error?: string; approval?: string }): void;
   /** Tells the window who is driving a tile now. */
   notify?(cardId: string, state: DriverState): void;
+  /** Tells the window an entry of a tile's record of agents' actions was added or changed (shared/browser-action-log.ts). */
+  actionsChanged?(entry: BrowserActionEntry): void;
+  /**
+   * The levels that apply to `actor` on this tile: the workdesk's, the agent's and the
+   * tile's (shared/browser-permission.ts effectiveLevel decides), and the standing
+   * approvals there: the workdesk's for sites, this agent's for its task. Absent: Ask for
+   * big steps, nothing standing.
+   */
+  levels?(cardId: string, actor: string): Promise<BrowserActRules>;
+  /** Keeps an approval the person gave ("for this task", "always on this site") in the window, where they can take it back. */
+  keepApproval?(approval: BrowserApproval): void;
+  /** The person's words for the task `actor` is working on now, if any: a risky step they go against asks. */
+  taskOf?(actor: string): TaskWords | null | Promise<TaskWords | null>;
+  /** How long an agent's call waits for the person's answer (shorter in tests). */
+  askWaitMs?: number;
   /**
    * Keeps Tacit's window drawing at full rate a while longer: its background throttling is
    * one switch, kept by the render throttling coordinator (electron/render-throttling-coordinator.ts).
@@ -512,6 +643,31 @@ export const LEASE_MS = 30_000;
 /** How long agents stay off after the person clicks or types on the page, or presses Stop. */
 export const USER_HOLD_MS = 15_000;
 export const STOP_HOLD_MS = 120_000;
+/** How long an answer given after the agent stopped waiting stays for its next try. */
+const ANSWER_KEPT_MS = 10 * 60_000;
+
+/** A step waiting for the person. */
+interface PendingAsk {
+  ask: BrowserAsk;
+  /** Same agent, tile and step: a second try waits on the same ask. */
+  key: string;
+  waiters: Array<{ allow: (answer: BrowserAnswer) => void; deny: (e: Error) => void }>;
+}
+
+/** How long making the picture for an ask may take before it's asked without one. */
+const PREVIEW_MS = 2500;
+/** The picture shown with an ask: small, it goes to the window with every change on the tile. */
+const PREVIEW_WIDTH = 560;
+const PREVIEW_QUALITY = 55;
+
+/** At most MAX_PREVIEW_FIELDS, each a line the window can show. */
+function fieldsOf(fields: unknown): AskField[] {
+  if (!Array.isArray(fields)) return [];
+  return fields
+    .filter((f): f is AskField => !!f && typeof f === "object" && typeof (f as AskField).label === "string" && typeof (f as AskField).value === "string" && (f as AskField).value.length > 0)
+    .slice(0, MAX_PREVIEW_FIELDS)
+    .map((f) => ({ label: f.label.slice(0, 80), value: f.value.slice(0, MAX_FIELD_CHARS), ...(f.kind === "to" || f.kind === "code" ? { kind: f.kind } : {}) }));
+}
 /** How long a woken tile stays drawn after the last action. */
 const AWAKE_MS = 10_000;
 
@@ -538,8 +694,16 @@ export class BrowserService {
   private readonly watched = new Set<number>();
   /** Driven actions running on each tile now: it sleeps only once none is. */
   private readonly drawing = new Map<string, number>();
+  /** Steps waiting for the person, by ask id. */
+  private readonly pending = new Map<string, PendingAsk>();
+  /** Answers given after the agent stopped waiting, kept for its next try of the same step. */
+  private readonly answered = new Map<string, { answer: BrowserAnswer; until: number }>();
+  private askCounter = 0;
+  /** Each tile's record of what agents did on it, with pictures (electron/browser-action-log.ts). */
+  readonly actions: BrowserActionRecorder;
 
   constructor(private readonly deps: BrowserServiceDeps) {
+    this.actions = new BrowserActionRecorder({ changed: (e) => deps.actionsChanged?.(e), ...(deps.now ? { now: deps.now } : {}) });
     this.controller.register(managedAdapter({
       fileAllowed: deps.fileAllowed ?? (() => false),
       clipboardFor: deps.clipboardFor ?? (() => () => {}),
@@ -606,7 +770,8 @@ export class BrowserService {
     const now = this.now();
     const lease = this.leases.get(cardId);
     const hold = this.holds.get(cardId);
-    return { driver: lease && lease.until > now ? lease.actor : null, held: hold && hold.until > now ? hold.why : null };
+    const asks = [...this.pending.values()].filter((p) => p.ask.cardId === cardId).map((p) => p.ask);
+    return { driver: lease && lease.until > now ? lease.actor : null, held: hold && hold.until > now ? hold.why : null, asks };
   }
 
   private tell(cardId: string): void {
@@ -626,6 +791,8 @@ export class BrowserService {
 
   /** Agents off this tile for a while: the person is using it, or pressed Stop. */
   hold(cardId: string, why: "user" | "stopped", ms: number): void {
+    // Stop also answers what agents were asking here: no.
+    if (why === "stopped") for (const p of [...this.pending.values()]) if (p.ask.cardId === cardId) this.answer(p.ask.id, "deny");
     this.holds.set(cardId, { until: this.now() + ms, why });
     this.leases.delete(cardId);
     this.tell(cardId);
@@ -724,6 +891,161 @@ export class BrowserService {
   }
 
   /**
+   * Asks the person whether `actor` may do a step on a tile, and waits a while for the
+   * answer: on the tile and in Needs you, and only this agent waits. An answer given after
+   * it stopped waiting is kept for its next try of the same step.
+   */
+  private async askPerson(cardId: string, actor: string, level: BrowserLevel, risk: Risk | null, what: string, url: string, steps?: string[], preview?: () => Promise<AskPreview | undefined>, mismatch?: string | null): Promise<BrowserAnswer> {
+    const key = `${actor}|${cardId}|${risk?.kind ?? "change"}|${what}`;
+    const kept = this.answered.get(key);
+    if (kept && kept.until > this.now()) {
+      this.answered.delete(key);
+      this.deps.record({ node: `browser:${cardId}`, action: "ask", backend: "managed", by: actor, ok: kept.answer !== "deny", error: kept.answer === "deny" ? `not allowed: ${what}` : undefined });
+      if (kept.answer === "deny") throw new DriverError(`The person didn't allow this: ${what}. Don't try it again unless they ask you to.`, "not_allowed");
+      return kept.answer;
+    }
+    let p = [...this.pending.values()].find((x) => x.key === key);
+    if (!p) {
+      // What will happen, made only when it's really asked: the picture takes a moment.
+      const shown = preview ? await within(preview(), PREVIEW_MS) : undefined;
+      // Another try of the same step may have asked meanwhile.
+      p = [...this.pending.values()].find((x) => x.key === key);
+      if (!p) {
+        const kind = risk?.kind ?? null;
+        const ask: BrowserAsk = {
+          id: `ask-${Date.now().toString(36)}-${++this.askCounter}`, cardId, actor, level, kind, what,
+          ...(steps && steps.length > 1 ? { steps: steps.slice(0, 20) } : {}),
+          url, at: this.now(), answers: answersFor({ kind, url, ...(mismatch ? { mismatch } : {}) }),
+          ...(shown && (shown.fields?.length || shown.shot) ? { preview: shown } : {}),
+          ...(mismatch ? { mismatch } : {}),
+        };
+        p = { ask, key, waiters: [] };
+        this.pending.set(ask.id, p);
+        this.tell(cardId);
+      }
+    }
+    const mine = p;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<BrowserAnswer>((allow, deny) => {
+        const waiter = { allow, deny };
+        mine.waiters.push(waiter);
+        timer = setTimeout(() => {
+          mine.waiters = mine.waiters.filter((w) => w !== waiter);
+          deny(new DriverError(
+            `Waiting for the person to allow this: ${what}. It's shown on the browser tile and in Needs you. The steps before it ran; this one and any after it didn't. Do something else, or call browser_act again with this step and the rest in a minute: once they've answered it goes ahead (or is refused) at once.`,
+            "awaiting_approval",
+          ));
+        }, this.deps.askWaitMs ?? ASK_WAIT_MS);
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * The person's answer to an ask (on the tile, or in Needs you). False if it's gone, or
+   * the answer isn't one it offered (paying is only ever allowed once). "task" and "site"
+   * also go to the window to keep, as standing approvals the person can take back.
+   */
+  answer(askId: string, answer: BrowserAnswer): boolean {
+    const p = this.pending.get(askId);
+    if (!p || !p.ask.answers.includes(answer)) return false;
+    this.pending.delete(askId);
+    const { ask } = p;
+    const standing = approvalFrom(ask, answer, this.now(), `appr-${Date.now().toString(36)}-${++this.askCounter}`);
+    if (standing) this.deps.keepApproval?.(standing);
+    this.deps.record({ node: `browser:${ask.cardId}`, action: "ask", backend: "managed", by: ask.actor, ok: answer !== "deny", ...(answer === "deny" ? { error: `not allowed: ${ask.what}` } : {}) });
+    this.actions.asked(ask, answer);
+    if (p.waiters.length) {
+      for (const w of p.waiters) {
+        if (answer === "deny") w.deny(new DriverError(`The person didn't allow this: ${ask.what}. Don't try it again unless they ask you to.`, "not_allowed"));
+        else w.allow(answer);
+      }
+    } else {
+      this.answered.set(p.key, { answer, until: this.now() + ANSWER_KEPT_MS });
+    }
+    this.tell(ask.cardId);
+    return true;
+  }
+
+  /** Everything agents are asking now, on every tile. */
+  pendingAsks(): BrowserAsk[] {
+    return [...this.pending.values()].map((p) => p.ask);
+  }
+
+  /** The guard for one action of `actor` on a tile, at its level there. */
+  private async guardFor(cardId: string, actor: string, page: GuestPage | null, driver?: () => Driver): Promise<StepGuard> {
+    let settings: BrowserActRules = {};
+    try {
+      settings = (await this.deps.levels?.(cardId, actor)) ?? {};
+    } catch {
+      // The window didn't answer: the default level, never a freer one, and nothing standing.
+    }
+    let task: TaskWords | null = null;
+    try {
+      task = (await this.deps.taskOf?.(actor)) ?? null;
+    } catch {
+      // No task known: nothing to check a step against, and the level still applies.
+    }
+    // The level at a page: its site's rule (or a bank's Look only) takes the workdesk's place.
+    const at = (here: string) => {
+      const site = siteRuleFor(settings.siteRules, here);
+      return { level: effectiveLevel({ ...settings, site: site?.rule.level ?? null }), allows: site?.rule.allow };
+    };
+    // Standing approvals, and those given during this action: the rest of its steps use them.
+    const approvals: BrowserApproval[] = Array.isArray(settings.approvals) ? [...settings.approvals] : [];
+    const url = () => { try { return page?.getURL() ?? ""; } catch { return ""; } };
+    // What will happen: what goes with the step, and (for a click or a key, whose tile is
+    // drawn) the page with where it lands.
+    const preview = (fields: AskField[] | undefined, picture: boolean, point?: () => Promise<{ x: number; y: number }>) => async (): Promise<AskPreview | undefined> => {
+      const out: AskPreview = {};
+      const f = fieldsOf(fields);
+      if (f.length) out.fields = f;
+      if (driver && picture) {
+        const d = driver();
+        const at = point ? await within(point(), PREVIEW_MS) : undefined;
+        const shot = await within(d.screenshot({ maxWidth: PREVIEW_WIDTH, quality: PREVIEW_QUALITY, remember: false }), PREVIEW_MS);
+        if (shot) out.shot = { data: shot.data, width: shot.width, height: shot.height, ...(at ? { mark: { x: Math.round(at.x * shot.scale), y: Math.round(at.y * shot.scale) } } : {}) };
+      }
+      return out;
+    };
+    // At Look only and Ask for every step, the batch (or the one change) is the unit asked about.
+    let approved = false;
+    const decide = async (risk: Risk | null, what: string, steps?: string[], show?: () => Promise<AskPreview | undefined>) => {
+      const here = url();
+      const { level, allows } = at(here);
+      // A risky step the agent's task goes against asks at every level, and nothing standing answers it.
+      const mismatch = risk ? taskConflict(risk.kind, task) : null;
+      if (!mismatch && approved && (level === "look" || level === "every")) return;
+      if (!mismatch && !asks(level, risk, allows)) return;
+      // A yes the person gave before, for this agent's task or for this site: not asked again.
+      // Only for a risky step: at Look only and Ask for every step, each change is asked about.
+      const standing = risk && !mismatch && (level === "big" || level === "full") ? standingApproval(approvals, actor, here, risk.kind, this.now()) : null;
+      if (standing) {
+        this.deps.record({ node: `browser:${cardId}`, action: "ask", backend: "managed", by: actor, ok: true, url: here, approval: `${standing.scope}:${standing.id}` });
+        return;
+      }
+      const answer = await this.askPerson(cardId, actor, level, risk, what, here, steps, show, mismatch);
+      const given = approvalFrom({ actor, kind: risk?.kind ?? null, url: here, what }, answer, this.now(), "this-action");
+      if (given) approvals.push(given);
+      approved = true;
+    };
+    return {
+      level: at(url()).level,
+      click: (info, fallback, point) => {
+        const risk = info ? clickRisk(info) : null;
+        return decide(risk, risk ? `Click "${risk.label}"` : `Click ${info?.name ? `"${info.name}"` : fallback}`, undefined, preview(info?.fields, true, point));
+      },
+      key: (chord, focus) => {
+        const risk = keyRisk(chord, focus);
+        return decide(risk, risk ? `Press ${risk.label}` : `Press ${chord}`, undefined, preview(focus?.fields, true));
+      },
+      change: (what, risk, steps, fields) => decide(risk, what, steps, preview(fields, false)),
+    };
+  }
+
+  /**
    * Does `action` on tile `cardId` for `actor` (a terminal ref, or "user" for
    * the person's own Send on a wire). The caller has already checked the actor
    * may: for a terminal, that it proved who it is and is wired to this tile.
@@ -756,6 +1078,8 @@ export class BrowserService {
       page,
       ...(page && pageId !== null ? { driver: () => this.driverFor(page, pageId, cardId) } : {}),
     };
+    // The person's own Send on a wire never asks; agents' changes do, at their level here.
+    if (writes && actor !== "user" && binding.kind === "managed") target.guard = await this.guardFor(cardId, actor, page, target.driver);
     const run = async () => {
       if (writes && actor !== "user") {
         // Its turn may come after the person pressed Stop, or took the profile's permission
@@ -770,6 +1094,8 @@ export class BrowserService {
       }
       const needsDrawing = binding.kind === "managed" && page && pageId !== null && (writes || action === "screenshot") && (action === "act" || action === "screenshot" || (action === "click" && typeof params.ref === "string"));
       const driver = page && pageId !== null ? this.driverFor(page, pageId, cardId) : null;
+      // Into the tile's record: an agent's change, with the page before and after (electron/browser-action-log.ts).
+      const entry = writes && actor !== "user" && page ? this.actions.start(cardId, actor, action, [actionLine(action, params)], urlOf(page)) : null;
       try {
         if (needsDrawing) {
           try {
@@ -777,7 +1103,18 @@ export class BrowserService {
           } catch (e) {
             const message = e instanceof Error ? e.message : String(e);
             this.deps.record({ node, action, backend: binding.kind, by: actor, ok: false, error: message });
-            throw new BrowserActionError(message, 409, e instanceof DriverError ? e.code : "hidden");
+            const code = e instanceof DriverError ? e.code : "hidden";
+            if (entry) this.actions.end(entry, cardId, { ok: false, error: message, reason: code }, null, { drawn: false, settle: false });
+            throw new BrowserActionError(message, 409, code);
+          }
+        }
+        if (entry) {
+          // With a dialog open the page can't be pictured: none, and no wait for one.
+          await this.actions.before(entry, cardId, driver?.dialog ? null : driver, !!needsDrawing);
+          // A batch named step by step while its refs still mean what they did.
+          if (action === "act" && driver && Array.isArray(params.steps)) {
+            const steps = (params.steps as ActStep[]).slice(0, MAX_STEPS);
+            this.actions.describe(entry, (await within(Promise.all(steps.map((s) => stepLine(driver, s))), 1000)) ?? []);
           }
         }
         // Stop, the person's hands, or another agent's lease stop it between any two input events.
@@ -785,10 +1122,23 @@ export class BrowserService {
         // leaves it be.
         const check = driver && writes && actor !== "user" ? () => this.mayChange(cardId, actor) : null;
         if (check) driver!.checkpoint = check;
+        let done: BrowserActionResult | null = null;
         try {
-          return await this.controller.execute(target, action, params);
+          done = await this.controller.execute(target, action, params);
+          return done;
         } finally {
           if (check && driver!.checkpoint === check) driver!.checkpoint = null;
+          if (entry) {
+            // A batch that stopped at a step is answered, not thrown: that step's error is the record's.
+            const stopped = done?.ok && action === "act" ? (done.data as { ok?: boolean; steps?: Array<{ ok: boolean; error?: string; reason?: string }> }) : null;
+            const step = stopped && stopped.ok === false ? stopped.steps?.find((x) => !x.ok) : null;
+            const failed = done && !done.ok ? (done.error as { message: string; reason?: string }) : step ? { message: step.error ?? "A step failed.", reason: step.reason } : null;
+            this.actions.end(entry, cardId, {
+              ok: !!done?.ok && !failed,
+              ...(failed ? { error: failed.message, ...(failed.reason ? { reason: failed.reason } : {}) } : !done ? { error: "It stopped before it finished." } : {}),
+              urlAfter: urlOf(page!),
+            }, driver, { drawn: false, settle: action !== "act" && action !== "navigate" });
+          }
         }
       } finally {
         if (needsDrawing) this.restAfter(cardId, page!);
@@ -798,7 +1148,7 @@ export class BrowserService {
     this.deps.record({ node, action, backend: result.backend, by: actor, ok: result.ok, ...(url ? { url } : {}), ...(!result.ok ? { error: result.error.message } : {}) });
     if (!result.ok) {
       const reason = (result.error as { reason?: string }).reason;
-      const status = result.error.code === "invalid_request" || result.error.code === "capability_missing" ? 400 : reason === "dialog_open" || reason === "hidden" ? 409 : reason === "stale" || reason === "covered" || reason === "timeout" ? 422 : 500;
+      const status = result.error.code === "invalid_request" || result.error.code === "capability_missing" ? 400 : reason === "not_allowed" ? 403 : reason === "awaiting_approval" || reason === "dialog_open" || reason === "hidden" ? 409 : reason === "stale" || reason === "covered" || reason === "timeout" ? 422 : 500;
       throw new BrowserActionError(`${result.error.code}: ${result.error.message}`, status, reason ?? result.error.code);
     }
     return result.data;

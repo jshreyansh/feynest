@@ -9,6 +9,7 @@ import { useChromeSyncStore } from "../stores/chromeSyncStore";
 import { useIdentityStore } from "../stores/identityStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { openBrowserRecord } from "./BrowserRecord";
 import { openBrowserNodeFind, resetBrowserNodeZoom, stepBrowserNodeZoom } from "./browserNodeCommands";
 import { DEFAULT_BROWSER_ZOOM, clampBrowserZoom, formatBrowserZoom } from "./pageZoom";
 
@@ -142,6 +143,7 @@ export function BrowserNodeMenu({ cardId, connected }: { cardId: string; connect
                 />
               )}
               <Item label={t.browser_menu_devtools} onClick={run(() => webview()?.openDevTools())} />
+              <Item label={t.browser_menu_actions} onClick={run(() => openBrowserRecord(cardId))} />
             </>
           )}
           <Divider />

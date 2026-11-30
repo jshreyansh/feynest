@@ -18,6 +18,7 @@ import {
 import { buildSceneDocument } from "../canvas/sceneProjection";
 import type { SceneDocument } from "../types/scene";
 import type { WorkspaceCanvas } from "../types/workspace";
+import type { BrowserApproval, BrowserLevel, SiteRule } from "../../shared/browser-permission";
 import { DEFAULT_CANVAS_NAME } from "../types/workspace";
 import { useWorkspaceStore } from "./workspaceStore";
 import { nextCanvasName } from "../canvas/canvasNames";
@@ -83,6 +84,14 @@ interface CanvasRegistryActions {
    * the state this never writes — is the only one that shows the prompt.
    */
   setAgentDefaultIdentity: (id: string, identityId: string | null) => void;
+  /** How freely agents act in browser tiles on canvas `id`; null goes back to Ask for big steps. */
+  setBrowserAgentLevel: (id: string, level: BrowserLevel | null) => void;
+  /** One agent's level on every tile of canvas `id`; null goes back to the workdesk's. */
+  setBrowserAgentLevelFor: (id: string, terminalId: string, level: BrowserLevel | null) => void;
+  /** The steps allowed "always on this site" on canvas `id` (src/browser/browserApprovals.ts). */
+  setBrowserSiteApprovals: (id: string, approvals: BrowserApproval[]) => void;
+  /** How agents act on one site on canvas `id`; null takes the rule away. */
+  setBrowserSiteRule: (id: string, host: string, rule: SiteRule | null) => void;
 }
 
 export type CanvasRegistryStore = CanvasRegistryState & CanvasRegistryActions;
@@ -241,6 +250,65 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
         canvases: canvases.map((c) =>
           c.id === id ? { ...c, agentDefaultIdentityId: identityId } : c,
         ),
+      });
+      markDirty();
+    },
+
+    setBrowserAgentLevel: (id, level) => {
+      const { canvases } = get();
+      const canvas = canvases.find((c) => c.id === id);
+      if (!canvas || (canvas.browserAgentLevel ?? null) === level) return;
+      set({
+        canvases: canvases.map((c) => {
+          if (c.id !== id) return c;
+          const { browserAgentLevel: _was, ...rest } = c;
+          return level ? { ...rest, browserAgentLevel: level } : rest;
+        }),
+      });
+      markDirty();
+    },
+
+    setBrowserAgentLevelFor: (id, terminalId, level) => {
+      const { canvases } = get();
+      const canvas = canvases.find((c) => c.id === id);
+      if (!canvas || (canvas.browserAgentLevels?.[terminalId] ?? null) === level) return;
+      set({
+        canvases: canvases.map((c) => {
+          if (c.id !== id) return c;
+          const { [terminalId]: _was, ...others } = c.browserAgentLevels ?? {};
+          const levels = level ? { ...others, [terminalId]: level } : others;
+          const { browserAgentLevels: _old, ...rest } = c;
+          return Object.keys(levels).length ? { ...rest, browserAgentLevels: levels } : rest;
+        }),
+      });
+      markDirty();
+    },
+
+    setBrowserSiteApprovals: (id, approvals) => {
+      const { canvases } = get();
+      if (!canvases.some((c) => c.id === id)) return;
+      set({
+        canvases: canvases.map((c) => {
+          if (c.id !== id) return c;
+          const { browserSiteApprovals: _old, ...rest } = c;
+          return approvals.length ? { ...rest, browserSiteApprovals: approvals } : rest;
+        }),
+      });
+      markDirty();
+    },
+
+    setBrowserSiteRule: (id, host, rule) => {
+      const { canvases } = get();
+      const canvas = canvases.find((c) => c.id === id);
+      if (!canvas || (!rule && !canvas.browserSiteRules?.[host])) return;
+      set({
+        canvases: canvases.map((c) => {
+          if (c.id !== id) return c;
+          const { [host]: _was, ...others } = c.browserSiteRules ?? {};
+          const rules = rule ? { ...others, [host]: rule } : others;
+          const { browserSiteRules: _old, ...rest } = c;
+          return Object.keys(rules).length ? { ...rest, browserSiteRules: rules } : rest;
+        }),
       });
       markDirty();
     },

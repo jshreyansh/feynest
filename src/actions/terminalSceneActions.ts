@@ -17,6 +17,8 @@ import { createConnectionInScene } from "./sceneConnectionActions";
 import { recordDecision } from "../capture";
 import type { CaptureActor } from "../../shared/capture";
 import { removeConnectionsInvolving } from "../stores/connectionStore";
+import { forgetAgentBrowserLevel } from "../browser/browserLevels";
+import { forgetAgentApprovals } from "../browser/browserApprovals";
 
 interface CreateTerminalInSceneOptions {
   projectId: string;
@@ -247,6 +249,8 @@ export function closeTerminalInScene(
   useProjectStore.getState().removeTerminal(projectId, worktreeId, terminalId);
   tileGone(terminalId);
   removeConnectionsInvolving("terminal", terminalId);
+  forgetAgentBrowserLevel(terminalId);
+  forgetAgentApprovals(terminalId);
   // A closed agent is a decision — often the abandoned half of a delegation
   // whose spawn entry is already in the record. `closedBy` keeps a manager's
   // close_node apart from yours.

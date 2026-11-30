@@ -8,10 +8,12 @@ import {
   type BrowserTarget,
   type BrowserTileContext,
   type Driver,
+  type DriverState,
   type GuestPage,
 } from "../electron/browser-service";
 import { managedBrowserBinding, normalizeBrowserNodeBinding } from "../shared/browser-controller";
 import { PageEvents } from "../electron/browser-page-events";
+import type { BrowserActRules, BrowserApproval, BrowserAsk, ClickInfo, TaskWords } from "../shared/browser-permission";
 
 const managed: BrowserTarget = { binding: managedBrowserBinding("identity-default"), page: null };
 
@@ -123,12 +125,15 @@ function fakeDriver(over: Partial<Driver> = {}): Driver & { inputs: string[] } {
     selectOptions: async () => ["A"],
     isChecked: async () => false,
     setFiles: async () => {},
+    clickInfoOf: async () => null,
+    clickInfoAt: async () => null,
+    focusInfo: async () => null,
     ...over,
   } as Driver & { inputs: string[] };
   return drv;
 }
 
-function service(opts: { ctx?: Partial<BrowserTileContext>; pages?: Record<number, GuestPage>; host?: unknown; driver?: Driver; now?: () => number; events?: PageEvents } = {}) {
+function service(opts: { ctx?: Partial<BrowserTileContext>; pages?: Record<number, GuestPage>; host?: unknown; driver?: Driver; now?: () => number; events?: PageEvents; levels?: BrowserActRules | (() => BrowserActRules); askWaitMs?: number; notify?: (cardId: string, state: DriverState) => void; keepApproval?: (a: BrowserApproval) => void; taskOf?: (actor: string) => TaskWords | null } = {}) {
   const records: Array<Record<string, unknown>> = [];
   const connected: unknown[] = [];
   const s = new BrowserService({
@@ -139,6 +144,11 @@ function service(opts: { ctx?: Partial<BrowserTileContext>; pages?: Record<numbe
     record: (e) => void records.push(e),
     makeDriver: () => opts.driver ?? fakeDriver(),
     ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.levels ? { levels: async () => (typeof opts.levels === "function" ? opts.levels() : opts.levels!) } : {}),
+    ...(opts.keepApproval ? { keepApproval: opts.keepApproval } : {}),
+    ...(opts.taskOf ? { taskOf: opts.taskOf } : {}),
+    ...(opts.askWaitMs ? { askWaitMs: opts.askWaitMs } : {}),
+    ...(opts.notify ? { notify: opts.notify } : {}),
     events: opts.events ?? new PageEvents(),
   });
   return { s, records, connected };
@@ -537,4 +547,311 @@ test("a download that starts after the act returned is told in the next result, 
   assert.equal(look.downloads?.[0].file, "late.txt");
   const again = (await s.drive("browser-1", "snapshot", {}, "terminal:t1")) as { downloads?: unknown };
   assert.equal(again.downloads, undefined, "told once");
+});
+
+
+// Asking before risky steps (shared/browser-permission.ts).
+
+const SEND: ClickInfo = { name: "Send \u202a(\u2318Enter)\u202c", role: "button", tag: "div" };
+const BUY: ClickInfo = { name: "Buy now", role: "button", tag: "button" };
+const PLAIN: ClickInfo = { name: "Bold", role: "button", tag: "button" };
+
+/** A service whose page has buttons by ref, and the asks it shows. */
+function asking(levels: BrowserActRules | (() => BrowserActRules), buttons: Record<string, ClickInfo>, askWaitMs = 2000, keepApproval?: (a: BrowserApproval) => void, taskOf?: (actor: string) => TaskWords | null) {
+  const p = page();
+  const shown: BrowserAsk[][] = [];
+  const driver = fakeDriver({ clickInfoOf: async (ref: string) => buttons[ref] ?? null });
+  const { s, records } = service({ pages: { 7: p }, driver, levels, askWaitMs, notify: (_c, state) => shown.push(state.asks), keepApproval, taskOf });
+  const asked = async () => {
+    for (let i = 0; i < 100; i++) {
+      const open = s.pendingAsks();
+      if (open.length) return open[0];
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error("nothing was asked");
+  };
+  return { s, p, driver, shown, records, asked };
+}
+
+test("at Ask for big steps, a click on Send waits for the person; Allow once lets it through", async () => {
+  const { s, driver, asked, shown } = asking({}, { e1: SEND, e2: PLAIN });
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e2" }, { do: "click", ref: "e1" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.equal(ask.kind, "send");
+  assert.match(ask.what, /^Click "Send"$/);
+  assert.equal(ask.actor, "terminal:t1");
+  assert.equal(driver.inputs.length, 1, "the plain click before it ran; Send waits");
+  assert.ok(shown.some((a) => a.length === 1), "the tile was told");
+  assert.equal(s.answer(ask.id, "once"), true);
+  const out = (await run) as { ok: boolean };
+  assert.equal(out.ok, true);
+  assert.equal(driver.inputs.length, 2);
+  assert.deepEqual(s.pendingAsks(), []);
+});
+
+test("Don't allow stops the step and every one after it; nothing is clicked", async () => {
+  const { s, driver, asked, records } = asking({}, { e1: SEND });
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }, { do: "press", keys: ["Tab"] }] }, "terminal:t1");
+  s.answer((await asked()).id, "deny");
+  const out = (await run) as { ok: boolean; steps: Array<{ ok: boolean; reason?: string; error?: string }> };
+  assert.equal(out.ok, false);
+  assert.equal(out.steps.length, 1);
+  assert.equal(out.steps[0].reason, "not_allowed");
+  assert.match(out.steps[0].error ?? "", /didn't allow/);
+  assert.deepEqual(driver.inputs, []);
+  assert.ok(records.some((r) => r.action === "ask" && r.ok === false));
+});
+
+test("unanswered, the agent is told it's waiting; an answer given later goes with its next try", async () => {
+  const { s, driver } = asking({}, { e1: SEND }, 30);
+  const first = (await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1")) as { ok: boolean; steps: Array<{ reason?: string; error?: string }> };
+  assert.equal(first.ok, false);
+  assert.equal(first.steps[0].reason, "awaiting_approval");
+  assert.match(first.steps[0].error ?? "", /Waiting for the person/);
+  const [ask] = s.pendingAsks();
+  assert.ok(ask, "the ask stays on the tile");
+  s.answer(ask.id, "once");
+  const again = (await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1")) as { ok: boolean };
+  assert.equal(again.ok, true);
+  assert.equal(driver.inputs.length, 1);
+  // Once means once: the next Send asks again.
+  const third = (await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1")) as { steps: Array<{ reason?: string }> };
+  assert.equal(third.steps[0].reason, "awaiting_approval");
+});
+
+test("Full access doesn't ask for Send, but paying always asks", async () => {
+  const { s, driver, asked } = asking({ workdesk: "full" }, { e1: SEND, e2: BUY });
+  assert.equal(((await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1")) as { ok: boolean }).ok, true);
+  assert.deepEqual(s.pendingAsks(), []);
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e2" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.equal(ask.kind, "pay");
+  s.answer(ask.id, "deny");
+  await run;
+  assert.equal(driver.inputs.length, 1);
+});
+
+test("Ask for every step asks once for the whole batch, listing its steps; navigating asks too", async () => {
+  const { s, driver, asked } = asking({ workdesk: "every" }, { e1: PLAIN });
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }, { do: "type", text: "hi" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.equal(ask.kind, null);
+  assert.deepEqual(ask.steps, ["click e1", 'type "hi"']);
+  s.answer(ask.id, "once");
+  assert.equal(((await run) as { ok: boolean }).ok, true);
+  assert.equal(driver.inputs.length, 2);
+  const nav = s.drive("browser-1", "navigate", { url: "https://tacit.test/" }, "terminal:t1");
+  const navAsk = await asked();
+  assert.match(navAsk.what, /^Go to https:\/\/tacit\.test\//);
+  s.answer(navAsk.id, "deny");
+  await assert.rejects(nav, (e: { status: number; code: string }) => e.status === 403 && e.code === "not_allowed");
+});
+
+test("the more guarded of the agent's and the tile's level wins", async () => {
+  const { s, asked } = asking({ workdesk: "full", tile: "full", agent: "look" }, { e1: PLAIN });
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.equal(ask.level, "look");
+  s.answer(ask.id, "deny");
+  // A batch asked about as a whole is refused as a whole.
+  await assert.rejects(run, (e: { status: number; code: string }) => e.status === 403 && e.code === "not_allowed");
+});
+
+test("Stop answers what agents were asking on that tile: no", async () => {
+  const { s, driver, asked } = asking({}, { e1: SEND });
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1");
+  await asked();
+  s.hold("browser-1", "stopped", 1000);
+  const out = (await run) as { steps: Array<{ reason?: string }> };
+  assert.equal(out.steps[0].reason, "not_allowed");
+  assert.deepEqual(s.pendingAsks(), []);
+  assert.deepEqual(driver.inputs, []);
+});
+
+test("a key that would send asks: Cmd+Enter in a message box", async () => {
+  const { s, driver, asked } = asking({}, {});
+  (driver as { focusInfo: Driver["focusInfo"] }).focusInfo = async () => ({ tag: "div", editable: true, singleLine: false, inForm: false, action: "Send" });
+  const run = s.drive("browser-1", "act", { steps: [{ do: "press", keys: ["Meta+Enter"] }] }, "terminal:t1");
+  const ask = await asked();
+  assert.equal(ask.kind, "send");
+  assert.match(ask.what, /^Press Meta\+Enter/);
+  s.answer(ask.id, "deny");
+  await run;
+  assert.deepEqual(driver.inputs, []);
+});
+
+test("the person's own Send on a wire never asks", async () => {
+  const { s, driver } = asking({ workdesk: "look" }, { e1: SEND });
+  assert.equal(((await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "user")) as { ok: boolean }).ok, true);
+  assert.equal(driver.inputs.length, 1);
+  assert.deepEqual(s.pendingAsks(), []);
+});
+
+
+// Preview, and approvals for this task / always on this site (shared/browser-permission.ts).
+
+test("the ask shows what will happen: the fields the step sends and the page with where it lands", async () => {
+  const send: ClickInfo = { ...SEND, fields: [{ label: "", value: "ada@example.com", kind: "to" }, { label: "Subject", value: "Hello" }, { label: "Message Body", value: "Hi Ada" }] };
+  const { s, driver, asked } = asking({}, { e1: send });
+  (driver as { screenshot: Driver["screenshot"] }).screenshot = async () => ({ id: "s1", data: "JPEG", mimeType: "image/jpeg", width: 560, height: 350, scale: 0.5 });
+  (driver as { pointOf: Driver["pointOf"] }).pointOf = async () => ({ x: 300, y: 100 });
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.deepEqual(ask.preview?.fields, send.fields);
+  assert.deepEqual(ask.preview?.shot, { data: "JPEG", width: 560, height: 350, mark: { x: 150, y: 50 } });
+  s.answer(ask.id, "deny");
+  await run;
+});
+
+test("a page script's ask shows the script", async () => {
+  const { s, asked } = asking({}, {});
+  const run = s.drive("browser-1", "eval", { script: "document.forms[0].submit()" }, "terminal:t1");
+  const ask = await asked();
+  assert.deepEqual(ask.preview?.fields, [{ label: "Script", value: "document.forms[0].submit()", kind: "code" }]);
+  s.answer(ask.id, "deny");
+  await assert.rejects(run);
+});
+
+test("Allow for this task: the same agent's next Send on this site goes ahead without asking, and that's recorded", async () => {
+  const kept: BrowserApproval[] = [];
+  const { s, driver, asked, records } = asking(() => ({ approvals: kept }), { e1: SEND }, 2000, (a) => kept.push(a));
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.deepEqual(ask.answers, ["once", "task", "site", "deny"]);
+  assert.equal(s.answer(ask.id, "task"), true);
+  assert.equal(((await run) as { ok: boolean }).ok, true);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].scope, "task");
+  assert.equal(kept[0].actor, "terminal:t1");
+  assert.equal(kept[0].host, "example.com");
+  assert.equal(kept[0].kind, "send");
+  assert.ok((kept[0].until ?? 0) > Date.now() + 60 * 60_000, "lasts up to two hours");
+  assert.equal(((await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1")) as { ok: boolean }).ok, true);
+  assert.deepEqual(s.pendingAsks(), []);
+  assert.equal(driver.inputs.length, 2);
+  assert.ok(records.some((r) => r.action === "ask" && r.ok === true && r.approval === `task:${kept[0].id}`), "the approval it used is in the record");
+  // Another agent still asks (once the first one's hold on the tile is let go).
+  s.release("browser-1");
+  const other = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t2");
+  const second = await asked();
+  assert.equal(second.actor, "terminal:t2");
+  s.answer(second.id, "deny");
+  await other;
+});
+
+test("a task approval given mid-batch covers the rest of that batch", async () => {
+  const kept: BrowserApproval[] = [];
+  const { s, driver, asked } = asking({}, { e1: SEND }, 2000, (a) => kept.push(a));
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }, { do: "click", ref: "e1" }] }, "terminal:t1");
+  s.answer((await asked()).id, "task");
+  assert.equal(((await run) as { ok: boolean }).ok, true);
+  assert.equal(driver.inputs.length, 2);
+});
+
+test("Always on this site: any agent on this workdesk, this site and kind; another site or kind still asks", async () => {
+  const site: BrowserApproval = { id: "appr-1", scope: "site", actor: "terminal:t1", host: "example.com", kind: "send", what: 'Click "Send"', at: 1 };
+  const DEL: ClickInfo = { name: "Delete", role: "button", tag: "button" };
+  const { s, p, driver, asked } = asking({ approvals: [site] }, { e1: SEND, e2: DEL });
+  assert.equal(((await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t9")) as { ok: boolean }).ok, true);
+  assert.equal(driver.inputs.length, 1);
+  const del = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e2" }] }, "terminal:t9");
+  s.answer((await asked()).id, "deny");
+  await del;
+  await p.loadURL("https://mail.example.org/");
+  const elsewhere = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t9");
+  const ask = await asked();
+  assert.equal(ask.kind, "send");
+  s.answer(ask.id, "deny");
+  await elsewhere;
+});
+
+test("answering Always on this site hands the window a site approval to keep", async () => {
+  const kept: BrowserApproval[] = [];
+  const { s, asked } = asking({}, { e1: SEND }, 2000, (a) => kept.push(a));
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1");
+  s.answer((await asked()).id, "site");
+  await run;
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].scope, "site");
+  assert.equal(kept[0].until, undefined);
+});
+
+test("paying is only ever allowed once: no standing answer is offered or taken, and a saved one isn't used", async () => {
+  const forged: BrowserApproval = { id: "appr-x", scope: "site", actor: "terminal:t1", host: "example.com", kind: "pay", what: "Buy", at: 1 };
+  const kept: BrowserApproval[] = [];
+  const { s, driver, asked } = asking({ workdesk: "full", approvals: [forged] }, { e2: BUY }, 2000, (a) => kept.push(a));
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e2" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.deepEqual(ask.answers, ["once", "deny"]);
+  assert.equal(s.answer(ask.id, "site"), false, "not an answer this ask offers");
+  assert.equal(s.answer(ask.id, "task"), false);
+  assert.equal(s.pendingAsks().length, 1, "still asking");
+  s.answer(ask.id, "deny");
+  await run;
+  assert.deepEqual(kept, []);
+  assert.deepEqual(driver.inputs, []);
+});
+
+test("at Look only and Ask for every step, standing approvals don't skip the ask, and only once is offered", async () => {
+  const site: BrowserApproval = { id: "appr-1", scope: "site", actor: "terminal:t1", host: "example.com", kind: "send", what: 'Click "Send"', at: 1 };
+  const { s, driver, asked } = asking({ workdesk: "every", approvals: [site] }, { e1: SEND });
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.equal(ask.kind, null);
+  assert.deepEqual(ask.answers, ["once", "deny"]);
+  s.answer(ask.id, "deny");
+  await assert.rejects(run);
+  assert.deepEqual(driver.inputs, []);
+});
+
+
+// Site rules and the check that a step matches the agent's task (shared/browser-permission.ts).
+
+const SHARE: ClickInfo = { name: "Share", role: "button", tag: "button" };
+
+test("a site's rule takes the workdesk's place: Full access on the site lets Send through", async () => {
+  const { s, driver } = asking({ workdesk: "big", siteRules: { "example.com": { level: "full" } } }, { e1: SEND });
+  assert.equal(((await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1")) as { ok: boolean }).ok, true);
+  assert.deepEqual(s.pendingAsks(), []);
+  assert.equal(driver.inputs.length, 1);
+});
+
+test("a bank starts Look only, though the workdesk and the tile are Full access", async () => {
+  const { s, p, driver, asked } = asking({ workdesk: "full", tile: "full" }, { e1: PLAIN });
+  await p.loadURL("https://online.mybank.com/accounts");
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.equal(ask.level, "look");
+  s.answer(ask.id, "deny");
+  await assert.rejects(run);
+  assert.deepEqual(driver.inputs, []);
+});
+
+test("a site may stop sharing asking under Full access; paying there still asks", async () => {
+  const { s, driver, asked } = asking({ workdesk: "full", siteRules: { "example.com": { level: "full", allow: ["share"] } } }, { e1: SHARE, e2: BUY });
+  assert.equal(((await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1")) as { ok: boolean }).ok, true);
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e2" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.equal(ask.kind, "pay");
+  s.answer(ask.id, "deny");
+  await run;
+  assert.equal(driver.inputs.length, 1);
+});
+
+test("a step the agent's task goes against asks even at Full access, says why, and no standing yes answers it", async () => {
+  const site: BrowserApproval = { id: "appr-1", scope: "site", actor: "terminal:t1", host: "example.com", kind: "send", what: 'Click "Send"', at: 1 };
+  const task: TaskWords = { title: "Hand test on the Gmail draft", body: "Use Don't allow only.", leaveAlone: "Never send a real email or submit the GoToGuy form." };
+  const { s, driver, asked } = asking({ workdesk: "full", approvals: [site] }, { e1: SEND, e2: PLAIN }, 2000, undefined, (actor) => (actor === "terminal:t1" ? task : null));
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e2" }, { do: "click", ref: "e1" }] }, "terminal:t1");
+  const ask = await asked();
+  assert.equal(ask.kind, "send");
+  assert.equal(ask.mismatch, "Never send a real email or submit the GoToGuy form.");
+  assert.deepEqual(ask.answers, ["once", "deny"]);
+  assert.equal(driver.inputs.length, 1, "the plain click went ahead");
+  s.answer(ask.id, "deny");
+  await run;
+  assert.equal(driver.inputs.length, 1);
+  // Another agent, on no task, has the site's yes.
+  s.release("browser-1");
+  assert.equal(((await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t2")) as { ok: boolean }).ok, true);
 });

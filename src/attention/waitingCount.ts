@@ -8,8 +8,12 @@
  * - a drawing request kept by no task. Its agent stopped when you left its
  *   workdesk, but the request stays until you answer it;
  * - an agent on no task waiting at its terminal or chat. Only the open
- *   workdesk runs agents, so only it has these.
+ *   workdesk runs agents, so only it has these;
+ * - an agent asking before a step in a browser tile, one card for each ask,
+ *   on a task or not: it's answered on the card or on the tile. The open
+ *   workdesk's too.
  */
+import type { BrowserAsk } from "../../shared/browser-permission";
 import type { CanvasRequest } from "../../shared/canvas-ops";
 import { columnOf, currentTries, isLive, type Column } from "../../shared/task";
 import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
@@ -77,16 +81,19 @@ export interface WaitingInput {
   requests: readonly CanvasRequest[];
   /** Agents waiting on the open workdesk. */
   agentsWaiting: number;
+  /** Agents asking before a step in the open workdesk's browser tiles. */
+  browserAsks?: readonly BrowserAsk[];
 }
 
 /** One thing waiting on you: a line in the Hub, and one in its workdesk's number. */
 export type WaitingItem =
   | { kind: "task"; workdesk: string; task: Task; requests: CanvasRequest[]; since: number }
   | { kind: "request"; workdesk: string; request: CanvasRequest; since: number }
-  | { kind: "agent"; workdesk: string; terminalId: string; since: number };
+  | { kind: "agent"; workdesk: string; terminalId: string; since: number }
+  | { kind: "browser"; workdesk: string; ask: BrowserAsk; since: number };
 
 /** Everything waiting on you, by workdesk, oldest first: one for each card in Needs you. */
-export function waitingItems({ workdesks, active, tasks, requests, agents }: Omit<WaitingInput, "agentsWaiting"> & { agents: readonly string[] }): Map<string, WaitingItem[]> {
+export function waitingItems({ workdesks, active, tasks, requests, agents, browserAsks = [] }: Omit<WaitingInput, "agentsWaiting"> & { agents: readonly string[] }): Map<string, WaitingItem[]> {
   const known = new Set(workdesks);
   const out = new Map<string, WaitingItem[]>();
   const add = (item: WaitingItem) => {
@@ -105,6 +112,8 @@ export function waitingItems({ workdesks, active, tasks, requests, agents }: Omi
   // One on a task waits on its card.
   const onTasks = terminalsOnTasks(tasks);
   for (const terminalId of agents) if (!onTasks.has(terminalId)) add({ kind: "agent", workdesk: active, terminalId, since: Number.MAX_SAFE_INTEGER });
+  // Its agent is busy in a tool call, not at its prompt, so it isn't counted above as well.
+  for (const ask of browserAsks) add({ kind: "browser", workdesk: active, ask, since: ask.at });
   for (const list of out.values()) list.sort((a, b) => a.since - b.since);
   return out;
 }

@@ -222,6 +222,8 @@ export type CaptureEvent =
       ok: boolean;
       url?: string;
       error?: string;
+      /** An ask that a standing approval answered: "task:<id>" or "site:<id>" (shared/browser-permission.ts). */
+      approval?: string;
       /**
        * Which browser profile this happened as, and therefore which activity
        * stream holds the detail (electron/browser-observation-store.ts). This

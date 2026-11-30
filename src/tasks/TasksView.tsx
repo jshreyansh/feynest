@@ -12,6 +12,8 @@ import { BoardAskCard } from "../board/CanvasAskCard";
 import { useCanvasRequestStore } from "../board/canvasRequests";
 import { useCanvasRequestsByTask, useWaitingItems } from "../attention/waiting";
 import { AgentWaitCard } from "./AgentWaitCard";
+import { BrowserAskWaitCard, askerName } from "../browser/BrowserAsk";
+import type { BrowserAsk } from "../../shared/browser-permission";
 import { shownColumn } from "../attention/waitingCount";
 import { changeTask, handOver, newTask, openTask } from "./taskActions";
 import { NewTask } from "./NewTask";
@@ -110,7 +112,10 @@ function Board() {
   const waitingHere = useWaitingItems().get(workdesk);
   const agentsWaiting = useMemo(() => (waitingHere ?? []).flatMap((x) => (x.kind === "agent" ? [x.terminalId] : [])), [waitingHere]);
   const agents = folder !== null || query.trim() || (reason && reason !== "allow") ? NO_AGENTS : agentsWaiting;
-  const reasons = REASONS.map((k) => ({ kind: k, n: shown.filter((x) => shownColumn(x, byTask.has(x.id)) === "needs" && has(x, k)).length + (k === "approve" && folder === null ? asks.length : 0) + (k === "allow" && folder === null ? agentsWaiting.length : 0) })).filter((r) => r.n > 0);
+  // Agents asking before a step in a browser tile: a permission, a card each.
+  const browserWaiting = useMemo(() => (waitingHere ?? []).flatMap((x) => (x.kind === "browser" ? [x.ask] : [])), [waitingHere]);
+  const browserAsks = folder !== null || (reason && reason !== "allow") ? NO_BROWSER_ASKS : query.trim() ? browserWaiting.filter((a) => browserAskMatches(a, query, t)) : browserWaiting;
+  const reasons = REASONS.map((k) => ({ kind: k, n: shown.filter((x) => shownColumn(x, byTask.has(x.id)) === "needs" && has(x, k)).length + (k === "approve" && folder === null ? asks.length : 0) + (k === "allow" && folder === null ? agentsWaiting.length + browserWaiting.length : 0) })).filter((r) => r.n > 0);
   // Brought here to see one request: nothing you'd narrowed the board to hides it.
   const showing = useCanvasRequestStore((s) => s.shown);
   useEffect(() => {
@@ -161,16 +166,16 @@ function Board() {
           {t.tb.add}
         </button>
       </div>
-      {loaded && tasks.length === 0 && asks.length === 0 && agents.length === 0 ? (
+      {loaded && tasks.length === 0 && asks.length === 0 && agents.length === 0 && browserWaiting.length === 0 ? (
         <p className="tc-tk-empty-board">{t.tb.emptyBoard}</p>
-      ) : loaded && shown.length === 0 && requests.length === 0 && agents.length === 0 ? (
+      ) : loaded && shown.length === 0 && requests.length === 0 && agents.length === 0 && browserAsks.length === 0 ? (
         <p className="tc-tk-empty-board">{t.tb.noneMatch}</p>
       ) : list ? (
-        <List columns={columns} by={by} requests={requests} agents={agents} reason={reason} reasons={reasons} setReason={setReason} onDrag={setDragging} />
+        <List columns={columns} by={by} requests={requests} agents={agents} browserAsks={browserAsks} reason={reason} reasons={reasons} setReason={setReason} onDrag={setDragging} />
       ) : (
-        <Columns template={columns.map((c) => width(c, !by.get(c)?.length && !(c === "needs" && requests.length))).join(" ")}>
+        <Columns template={columns.map((c) => width(c, !by.get(c)?.length && !(c === "needs" && (requests.length || agents.length || browserAsks.length)))).join(" ")}>
           {columns.map((c) => (
-            <ColumnView key={c} column={c} tasks={by.get(c) ?? []} requests={c === "needs" ? requests : NONE} agents={c === "needs" ? agents : NO_AGENTS} dragging={dragging} reason={reason} reasons={reasons} setReason={setReason} onDrag={setDragging} />
+            <ColumnView key={c} column={c} tasks={by.get(c) ?? []} requests={c === "needs" ? requests : NONE} agents={c === "needs" ? agents : NO_AGENTS} browserAsks={c === "needs" ? browserAsks : NO_BROWSER_ASKS} dragging={dragging} reason={reason} reasons={reasons} setReason={setReason} onDrag={setDragging} />
           ))}
         </Columns>
       )}
@@ -222,6 +227,13 @@ function Columns({ template, children }: { template: string; children: ReactNode
 
 const NONE: CanvasRequest[] = [];
 const NO_AGENTS: readonly string[] = [];
+const NO_BROWSER_ASKS: readonly BrowserAsk[] = [];
+
+/** A browser ask found by its agent's name, what it would do, or the site. */
+const browserAskMatches = (a: BrowserAsk, query: string, t: Parameters<typeof askerName>[1]): boolean => {
+  const q = query.trim().toLowerCase();
+  return !q || [askerName(a.actor, t), a.what, a.url].some((w) => w.toLowerCase().includes(q));
+};
 
 /** A drawing request found by its agent's name or the drawings' names. */
 const askMatches = (r: CanvasRequest, query: string): boolean => {
@@ -233,6 +245,8 @@ interface ColumnProps {
   requests: CanvasRequest[];
   /** Agents on no task waiting on you: Needs you only. */
   agents: readonly string[];
+  /** Agents asking before a step in a browser tile: Needs you only. */
+  browserAsks: readonly BrowserAsk[];
   reason: RequestKind | null;
   reasons: Array<{ kind: RequestKind; n: number }>;
   setReason: (reason: RequestKind | null) => void;
@@ -242,7 +256,7 @@ interface ColumnProps {
 /** Nothing is dragged into Needs you, and Working starts at an agent. */
 const ACCEPTS: ReadonlySet<Column> = new Set(["later", "next", "done", "dropped"]);
 
-function ColumnView({ column, tasks, requests, agents, dragging, reason, reasons, setReason, onDrag }: ColumnProps & { column: Column; tasks: Task[]; dragging: string | null }) {
+function ColumnView({ column, tasks, requests, agents, browserAsks, dragging, reason, reasons, setReason, onDrag }: ColumnProps & { column: Column; tasks: Task[]; dragging: string | null }) {
   const t = useT();
   const [over, setOver] = useState(false);
   const all = useTaskStore((s) => s.tasks);
@@ -282,7 +296,7 @@ function ColumnView({ column, tasks, requests, agents, dragging, reason, reasons
       <header className="tc-tk-column-head">
         <Dot column={column} />
         <h3>{t.tb.columns[column]}</h3>
-        <span className="tc-tk-count">{tasks.length + requests.length + agents.length}</span>
+        <span className="tc-tk-count">{tasks.length + requests.length + agents.length + browserAsks.length}</span>
         <span className="flex-1" />
         {(column === "later" || column === "next") && (
           <button type="button" className="tc-tk-add" aria-label={t.tb.addTo(t.tb.columns[column])} title={t.tb.addTo(t.tb.columns[column])} onClick={() => newTask({ wait: column })}>
@@ -295,6 +309,9 @@ function ColumnView({ column, tasks, requests, agents, dragging, reason, reasons
       {column === "needs" && reasons.length > 1 && <Reasons reason={reason} reasons={reasons} setReason={setReason} />}
       <div className="tc-tk-column-body">
         {held && over && !accepts && columnOf(held) !== column && <p className="tc-tk-hint">{column === "needs" ? t.tb.cantDropHere.needs : t.tb.cantDropHere.working}</p>}
+        {browserAsks.map((a) => (
+          <BrowserAskWaitCard key={a.id} ask={a} />
+        ))}
         {agents.map((id) => (
           <AgentWaitCard key={id} terminalId={id} />
         ))}
@@ -304,7 +321,7 @@ function ColumnView({ column, tasks, requests, agents, dragging, reason, reasons
         {tasks.slice(0, column === "done" || column === "dropped" ? DONE_SHOWN : undefined).map((x) => (
           <TaskCard key={x.id} task={x} reason={column === "needs" ? reason : null} onDrag={onDrag} />
         ))}
-        {tasks.length === 0 && requests.length === 0 && agents.length === 0 && <p className="tc-tk-empty">{t.tb.empty[column]}</p>}
+        {tasks.length === 0 && requests.length === 0 && agents.length === 0 && browserAsks.length === 0 && <p className="tc-tk-empty">{t.tb.empty[column]}</p>}
       </div>
     </section>
   );
@@ -326,7 +343,7 @@ function Reasons({ reason, reasons, setReason }: Pick<ColumnProps, "reason" | "r
   );
 }
 
-function List({ columns, by, requests, agents, reason, reasons, setReason, onDrag }: ColumnProps & { columns: readonly Column[]; by: Map<Column, Task[]> }) {
+function List({ columns, by, requests, agents, browserAsks, reason, reasons, setReason, onDrag }: ColumnProps & { columns: readonly Column[]; by: Map<Column, Task[]> }) {
   const t = useT();
   // What needs you first, when there isn't room to see it all.
   const order = [...columns].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
@@ -336,17 +353,21 @@ function List({ columns, by, requests, agents, reason, reasons, setReason, onDra
         const tasks = by.get(c) ?? [];
         const asks = c === "needs" ? requests : NONE;
         const waiting = c === "needs" ? agents : NO_AGENTS;
-        if (tasks.length === 0 && asks.length === 0 && waiting.length === 0) return null;
+        const browsing = c === "needs" ? browserAsks : NO_BROWSER_ASKS;
+        if (tasks.length === 0 && asks.length === 0 && waiting.length === 0 && browsing.length === 0) return null;
         return (
           <section key={c} className="mb-4" aria-label={t.tb.columns[c]}>
             <header className="tc-tk-column-head">
               <Dot column={c} />
               <h3>{t.tb.columns[c]}</h3>
-              <span className="tc-tk-count">{tasks.length + asks.length + waiting.length}</span>
+              <span className="tc-tk-count">{tasks.length + asks.length + waiting.length + browsing.length}</span>
             </header>
             {c === "needs" && reasons.length > 1 && <Reasons reason={reason} reasons={reasons} setReason={setReason} />}
             {c === "needs" ? (
               <div className="flex flex-col gap-2">
+                {browsing.map((a) => (
+                  <BrowserAskWaitCard key={a.id} ask={a} />
+                ))}
                 {waiting.map((id) => (
                   <AgentWaitCard key={id} terminalId={id} />
                 ))}

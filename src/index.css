@@ -2506,6 +2506,46 @@ button.tc-br-in:hover { background: color-mix(in srgb, var(--text-primary) 9%, t
 .tc-br-driven-btn:hover { background: color-mix(in srgb, var(--text-primary) 14%, transparent); }
 @keyframes tc-br-driven-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .tc-br-driven-dot { animation: none; } }
+/* An agent asking before a step: over the top of the page, only that agent waits (src/browser/BrowserAsk.tsx). */
+.tc-br-ask { position: absolute; z-index: 4; top: 8px; left: 50%; transform: translateX(-50%); width: min(440px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto; border-radius: 12px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 45%, var(--border)), 0 10px 30px rgb(0 0 0 / 0.28); }
+.tc-br-ask-steps { margin: 0; padding-left: 1.2em; list-style: decimal; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); overflow-wrap: anywhere; }
+.tc-br-ask-steps li::marker { color: var(--text-metadata); }
+/* What an ask's step would send, and the page with where it lands (src/browser/BrowserAsk.tsx Preview). */
+.tc-br-ask-mismatch { padding: 6px 8px; border-radius: 8px; font-size: 12.5px; line-height: 1.4; color: var(--text-primary); background: color-mix(in srgb, var(--amber) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent); overflow-wrap: anywhere; }
+.tc-br-ask-fields { display: grid; gap: 2px; margin: 0 0 6px; font-size: 12.5px; line-height: 1.4; }
+.tc-br-ask-fields > div { display: grid; grid-template-columns: minmax(48px, max-content) 1fr; gap: 8px; }
+.tc-br-ask-fields dt { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-metadata); }
+.tc-br-ask-fields dd { margin: 0; color: var(--text-primary); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; }
+.tc-br-ask-fields dd.tc-mono { font-size: 11.5px; }
+.tc-br-ask-shot { position: relative; overflow: hidden; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
+.tc-br-ask-shot img { display: block; max-width: none; user-select: none; }
+.tc-br-ask-ring { position: absolute; width: 32px; height: 32px; border-radius: 50%; border: 2.5px solid var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 30%, transparent); pointer-events: none; }
+/* A tile's record of what agents did (src/browser/BrowserRecord.tsx). */
+.tc-br-record { position: absolute; z-index: 5; inset: 8px 8px auto auto; display: flex; flex-direction: column; width: min(400px, calc(100% - 16px)); max-height: calc(100% - 16px); border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 1px var(--border), 0 10px 30px rgb(0 0 0 / 0.28); font-size: 12.5px; color: var(--text-secondary); }
+.tc-br-record-head { display: flex; flex: none; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; border-bottom: 1px solid var(--border); }
+.tc-br-record-list { margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; list-style: none; }
+.tc-br-record-entry { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.tc-br-record-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--green); }
+.tc-br-record-dot[data-state="running"] { background: var(--cyan, #22b8cf); }
+.tc-br-record-dot[data-state="failed"] { background: var(--amber); }
+.tc-br-record-what { margin: 0; padding: 0; list-style: none; color: var(--text-primary); line-height: 1.45; overflow-wrap: anywhere; }
+.tc-br-record-error { font-size: 11.5px; line-height: 1.4; color: var(--amber); overflow-wrap: anywhere; }
+.tc-br-record-shots { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 2px; }
+.tc-br-record-shot { margin: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tc-br-record-shot button { display: block; width: 100%; padding: 0; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px var(--border); }
+.tc-br-record-shot img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; background: #fff; }
+.tc-br-record-noshot { display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 10; border-radius: 6px; background: color-mix(in srgb, var(--text-primary) 5%, transparent); font-size: 11px; color: var(--text-muted); }
+.tc-br-record-shot figcaption { font-size: 10.5px; color: var(--text-metadata); }
+.tc-br-record-big { display: block; min-height: 0; padding: 8px; overflow: auto; }
+.tc-br-record-big img { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); background: #fff; }
+/* The level switch on the tile bar: a shield and the level's name. */
+.tc-br-btn.tc-br-level { width: auto; min-width: 30px; max-width: 150px; flex: 0 1 auto; overflow: hidden; gap: 5px; padding: 0 9px 0 8px; font-size: 12px; }
+.tc-br-level-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-br-btn.tc-br-level[data-level="full"] { color: var(--amber); }
+.tc-br-level-radio { width: 12px; height: 12px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-metadata); }
+.tc-br-level-radio[data-on] { box-shadow: inset 0 0 0 1.5px var(--accent), inset 0 0 0 4px var(--surface), inset 0 0 0 7px var(--accent); }
+.tc-br-level-check { width: 12px; height: 12px; flex: none; border-radius: 3px; box-shadow: inset 0 0 0 1.5px var(--text-metadata); }
+.tc-br-level-check[data-on] { background: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent), inset 0 0 0 3px var(--surface), inset 0 0 0 6px var(--accent); }
 /* Kept drawn while driven though off screen or behind the grid: inside the window, nearly invisible, behind everything (src/browser/browserDriving.ts). */
 [data-browser-card][data-awake="1"] { translate: var(--tc-awake-x, 0) var(--tc-awake-y, 0) !important; opacity: 0.01 !important; z-index: -1 !important; visibility: visible !important; }
 .tc-br-loading { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden; }

@@ -1,3 +1,4 @@
+import type { BrowserActRules } from "../shared/browser-permission";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -244,6 +245,13 @@ export class ApiServer {
       ...(this.deps.pageHasKeyboard ? { pageHasKeyboard: this.deps.pageHasKeyboard } : {}),
       ...(this.deps.jpegOf ? { jpegOf: this.deps.jpegOf } : {}),
       notify: (cardId, state) => sendToWindow(this.deps.getWindow(), "browser:driver", { cardId, ...state }),
+      actionsChanged: (entry) => sendToWindow(this.deps.getWindow(), "browser:action", entry),
+      levels: async (cardId, actor) =>
+        (await this.execRenderer(`window.__tcApi.browserAgentLevels(${JSON.stringify(cardId)}, ${JSON.stringify(actor)})`)) as BrowserActRules,
+      // The person's words for the task the agent is on: a risky step they go against asks.
+      taskOf: (actor) => (actor.startsWith("terminal:") ? this.deps.tasks.wordsOf(actor.slice("terminal:".length)) : null),
+      // The window keeps it (src/browser/browserApprovals.ts) and lists it, to be taken back.
+      keepApproval: (approval) => { void this.execRenderer(`window.__tcApi.keepBrowserApproval(${JSON.stringify(approval)})`).catch(() => {}); },
       wake: async (cardId) => { await this.execRenderer(`window.__tcApi.wakeBrowserTile(${JSON.stringify(cardId)})`); },
       sleep: async (cardId) => { await this.execRenderer(`window.__tcApi.sleepBrowserTile(${JSON.stringify(cardId)})`).catch(() => {}); },
     });

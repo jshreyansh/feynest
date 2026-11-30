@@ -164,6 +164,114 @@ separately and merged, is the "Agents in browsers" page shared on 2026-11-26.
   (Excel Online's grid) stop drawing and drop input, and nothing per page can
   keep them going. Minimized still stops drawing.
 
+### Asking before risky steps (T-8, from 2026-11-29)
+
+How freely agents act in a tile is the person's choice
+(`shared/browser-permission.ts`), checked in main on every change an agent
+asks for (`electron/browser-service.ts` `guardFor`). The person's own Send on a
+wire never asks.
+
+- **Levels**: Look only, Ask for every step, Ask for big steps (the default)
+  and Full access. Set for the workdesk, for one agent, and for one tile; when
+  the agent's and the tile's are both set, the more guarded wins. Main asks
+  the window for them on each action (`__tcApi.browserAgentLevels`); if the
+  window doesn't answer, the default applies, never a freer level.
+- **What asks**: at Look only and Ask for every step, every change (a batch
+  of `browser_act` steps is asked about once, as a list). At Ask for big
+  steps, a click or key that would send, submit, post, delete, publish or pay,
+  and any page script (`browser_eval`), since a script can do anything a click
+  can. At Full access, only the always-ask set: paying, password or security
+  changes, deleting forever, creating accounts, sharing. Paying and passwords
+  ask at every level, always (decided 2026-11-29).
+- **Seeing what a step would do**: before a click, the page script tells what
+  it lands on (the button, link or menu item around it, its name, whether it
+  submits a form and that form's method and password fields); a screenshot-aimed
+  click is looked up in the innermost frame the point reaches. Before Enter
+  (or Cmd/Ctrl+Enter, or a newline typed into a one-line field or at the end of
+  typed text), what has the keyboard: a one-line field in a form, and that
+  form's button, or a message box's Send-like button nearby. Enter in a search
+  (a form sent with GET) doesn't ask; in a form sent to the server it does.
+  Names are matched in English and a few other languages; a shortcut hint like
+  "(⌘Enter)" is ignored.
+- **The ask**: the steps before it run; the agent's call waits up to 45 s (under
+  Codex's 60 s tool limit) while the tile and Needs you show it with Allow once
+  and Don't allow. Only that agent waits. Don't allow fails that step and skips
+  the rest; Stop on the tile answers every ask there with no. Unanswered, the
+  agent is told it's waiting; the ask stays, and the answer given later goes
+  with the agent's next try of the same step (kept 10 minutes). Each answer is
+  in the record (`browser_action`, action `ask`).
+- **What will happen** (part 2): an ask shows what goes with the step and a
+  picture. The page script gathers the fields around the button or the
+  keyboard (its form, or the nearest wrapper with at most a dozen fields: a
+  message window): each label and value, a message's recipients (chips that
+  carry an address), ticked choices. Password fields and card numbers show as
+  "•••", never their value. A page script's ask shows the script. For a click
+  or a key, main takes a small screenshot (560 px wide) and marks where the
+  click lands; making the preview may take 2.5 s, after which it asks without
+  it. Made only when it really asks, not when a standing approval answers.
+- **Answers that last** (part 2): Allow once, For this task (this agent, this
+  site's host and this kind of step, until its terminal closes or 2 hours),
+  Always on this site (any agent on the workdesk, this host and kind, until the
+  person removes it), Don't allow. Main says on each ask which it offers
+  (`answersFor`) and refuses any other: paying and password or security
+  changes, asks for every change at Look only and Ask for every step, and pages
+  that aren't web pages are once only. Main makes the approval on the answer and
+  hands it to the window to keep (`__tcApi.keepBrowserApproval`,
+  `src/browser/browserApprovals.ts`): site ones saved with the workdesk
+  (`browserSiteApprovals`), task ones in memory only (gone when the terminal
+  closes or Tacit restarts). The window gives them back with the levels before
+  each action; main checks them before asking (`standingApproval`), only at Ask
+  for big steps and Full access, and records which one it used (`approval:
+  "task:<id>"` or `"site:<id>"`). An approval given during a batch covers the
+  rest of that batch. The tile's level switch lists them all, this tile's site
+  first, each with Remove.
+- **Site rules** (part 3): the person sets a level for a site on the tile's
+  level switch ("On docs.google.com"), saved with the workdesk
+  (`browserSiteRules`, by host; a rule for a domain covers its subdomains, the
+  longest wins). It takes the workdesk's level's place on that site and is a
+  limit like the agent's and the tile's: the most guarded of the three applies,
+  so a bank kept to Look only stays so on a Full access tile. Banks and payment
+  sites (any host part with "bank", and well-known payment, brokerage and wallet
+  services: `isMoneySite`) start Look only until the person sets a level for
+  them. Under Full access a site's rule may stop deleting for good, new accounts
+  and sharing asking there (decided 2026-11-29); paying and password or security
+  changes always ask. The window sends every rule with the levels; main picks
+  the one for each step's page (`siteRuleFor`), so a batch that goes from one
+  site to another is judged at each.
+- **A step that doesn't match the task** (part 3): main reads the person's words
+  for the task the agent is on now (`TaskRunner.wordsOf`: title, body, the words
+  it was sent back with, its part, Done when lines, what to leave alone) and
+  checks each risky step against them (`taskConflict`, rules first; a model check
+  may come later). A sentence that says not to do this kind of thing ("Never send
+  a real email", "Nothing real gets sent or submitted", "不要发送"), anything about
+  it in what to leave alone, or a task to draft that never says to send: the step
+  asks at every level, the ask quotes the words it goes against, only once is
+  offered, and no standing approval answers it. This is the defence when words on
+  a page talk an agent into a step its task didn't ask for. It errs toward asking.
+
+### Each tile's record of what agents did (T-8 part 4)
+
+Every change an agent makes on a tile (a batch of `browser_act` steps, a click,
+going to a page, back, forward, reload, a page script, a dialog) and every
+answer the person gives to an ask goes into that tile's record
+(`shared/browser-action-log.ts`, pictures by `electron/browser-action-log.ts`,
+called from `drive()`). An entry has who, when, each step as the person reads
+it, the address before and after, and how it ended (done, or failed with the
+reason: not allowed, a password field, an error). Reads aren't in it, nor the
+person's own Send on a wire. The tile's ⋯ menu opens it ("What agents did").
+
+- **Pictures**: the page before and after, from the driver's screenshot
+  (JPEG, 480 wide, never a clip), kept out of the ids agents aim clicks with.
+  Only while the page is drawn: a hidden tile isn't woken for one. Each is
+  given 1.5 s at most, and the picture after is taken once the agent already
+  has its answer; the tile's next change waits for it, so the two don't mix.
+  A picture never fails or holds up an action beyond that.
+- **Kept small, in memory**: the last 50 entries of each tile, pictures on the
+  newest 20, 40 tiles, about 24 MB of pictures in all (oldest dropped first).
+  Gone when Tacit quits; Clear forgets a tile's record. The window reads it
+  through `window.tacit.browser.actions` / `actionPicture` / `clearActions` /
+  `onAction`.
+
 ## What Stage 0 showed
 
 - Real input from main works: `webContents.debugger` (already attached for the
@@ -220,7 +328,7 @@ it didn't happen again.
    tiles, leases, the person wins, kept awake, passwords refused, page content
    marked as data, scripts asked about. Not yet: connected Chrome tabs at par
    with tiles (they still have read, navigate and click only), approval
-   before sensitive steps (purchases, sending), redacting secrets in what the
+   before sensitive steps is being built (T-8, above), redacting secrets in what the
    page shows.
 5. Prove it against Playwright MCP and Chrome DevTools MCP on a fixed task set.
 

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { useSelectionStore } from "./selectionStore";
 import { useWorkspaceStore } from "./workspaceStore";
 import { managedBrowserBinding, type BrowserNodeBinding } from "../../shared/browser-controller";
+import type { BrowserLevel } from "../../shared/browser-permission";
 import type { ConnectedBrowserConnection, ConnectedTabBinding } from "../../shared/browser-connection";
 
 export interface BrowserCardData {
@@ -29,6 +30,12 @@ export interface BrowserCardData {
    * a browser the person opened; only these count toward the worker cap.
    */
   spawnedBy?: string;
+  /**
+   * How freely agents act on this tile (shared/browser-permission.ts). A limit
+   * like an agent's own: when both are set the more guarded wins. Absent: the
+   * agent's, else the workdesk's.
+   */
+  agentLevel?: BrowserLevel;
 }
 
 interface BrowserCardStore {

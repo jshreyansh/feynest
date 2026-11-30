@@ -10,6 +10,9 @@ import type { Column } from "../../shared/task";
 import type { Task } from "../types";
 import { agentsWaitingIds, keptWithTask, requestsByTask, shownColumn, waitingItems, type WaitingItem } from "./waitingCount";
 import { useManagerChatStore } from "../stores/managerChatStore";
+import { useAllBrowserAsks } from "../browser/browserDriving";
+import { useBrowserCardStore } from "../stores/browserCardStore";
+import type { BrowserAsk } from "../../shared/browser-permission";
 
 /** Agents on the open workdesk waiting at their terminal or chat, by terminal id. */
 export function useAgentsWaitingIds(): string[] {
@@ -32,6 +35,20 @@ function useStableList(ids: string[]): string[] {
   return ref.current;
 }
 
+/** Agents asking before a step in a browser tile that's still on the open workdesk, oldest first. */
+export function useBrowserAsksHere(): BrowserAsk[] {
+  const all = useAllBrowserAsks();
+  const cards = useBrowserCardStore((s) => s.cards);
+  const here = useMemo(() => all.filter((a) => !!cards[a.cardId]), [all, cards]);
+  return useStableAsks(here);
+}
+
+function useStableAsks(asks: BrowserAsk[]): BrowserAsk[] {
+  const ref = useRef(asks);
+  if (ref.current.length !== asks.length || ref.current.some((a, i) => a !== asks[i])) ref.current = asks;
+  return ref.current;
+}
+
 /** Everything waiting on you, by workdesk: the Hub's lines. */
 export function useWaitingItems(): Map<string, WaitingItem[]> {
   const tasks = useTaskStore((s) => s.tasks);
@@ -39,7 +56,8 @@ export function useWaitingItems(): Map<string, WaitingItem[]> {
   const canvases = useCanvasRegistryStore((s) => s.canvases);
   const active = useCanvasRegistryStore((s) => s.activeCanvasId);
   const agents = useAgentsWaitingIds();
-  return useMemo(() => waitingItems({ workdesks: canvases.map((c) => c.id), active, tasks: Object.values(tasks), requests, agents }), [tasks, requests, canvases, active, agents]);
+  const browserAsks = useBrowserAsksHere();
+  return useMemo(() => waitingItems({ workdesks: canvases.map((c) => c.id), active, tasks: Object.values(tasks), requests, agents, browserAsks }), [tasks, requests, canvases, active, agents, browserAsks]);
 }
 
 /** Every workdesk's number, the open one included: how many lines it has in the Hub. */

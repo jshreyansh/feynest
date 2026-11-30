@@ -14,6 +14,7 @@ import { findAgentAdapter } from "../shared/agent-adapters.js";
 import { parseNewTask, type NewTask } from "../shared/task-ops.js";
 import type { Observed } from "../shared/task.js";
 import type { TaskChange, TaskStore } from "./task-store";
+import type { TaskWords } from "../shared/browser-permission";
 
 export interface TaskTerminal {
   id: string;
@@ -157,6 +158,18 @@ export class TaskRunner {
   private at(terminal: string): { task: Task; try: Try } | null {
     const newest = (xs: Array<{ task: Task; try: Try }>) => xs.sort((a, b) => b.try.at.localeCompare(a.try.at))[0] ?? null;
     return newest(this.triesAt(terminal, (t) => T.isLive(t.state) || t.state === "sending")) ?? newest(this.triesAt(terminal, (t) => T.canResume(t.state)));
+  }
+  /**
+   * The person's words for the task a terminal is working on now, and the part it's on:
+   * what main checks a risky browser step against (shared/browser-permission.ts taskConflict).
+   */
+  wordsOf(terminal: string): TaskWords | null {
+    const on = this.at(terminal);
+    if (!on || !T.isLive(on.try.state)) return null;
+    const { task, try: t } = on;
+    const part = t.part ? task.parts.find((p) => p.id === t.part)?.text : undefined;
+    // The words it was sent back with are part of what it was asked.
+    return { title: task.title, body: t.note ? `${task.body}\n${t.note}` : task.body, doneWhen: task.doneWhen.map((l) => l.text), leaveAlone: task.leaveAlone, ...(part ? { part } : {}) };
   }
   /** The task a terminal is working on now, if any: what a drawing request it makes belongs to. */
   workingOn(terminal: string): { id: string; try: string } | null {

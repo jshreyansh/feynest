@@ -274,7 +274,107 @@ export const PAGE_SCRIPT = String.raw`
   const startAt = (n) => { if (Number.isInteger(n) && n > next) next = n; return next; };
   // The element with the keyboard, through open shadow roots.
   function focused() { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return e; }
-  globalThis.__tacit = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)) };
+  // What a click on it would do, and what has the keyboard: main asks the person
+  // before a step that can't be undone (shared/browser-permission.ts).
+  const ACTIVE = "button,a[href],input[type=submit],input[type=button],input[type=image],input[type=reset],[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=tab],[role=switch]";
+  function formOf(e) { return e.form || (e.closest && e.closest("form")) || null; }
+  function formFacts(f) { return f ? { method: (f.getAttribute("method") || "get").toLowerCase(), passwords: f.querySelectorAll("input[type=password]").length } : {}; }
+  function submits(e) { const t = e.tagName, ty = (e.getAttribute("type") || "").toLowerCase(); return !!formOf(e) && (t === "BUTTON" && (ty === "" || ty === "submit") || t === "INPUT" && (ty === "submit" || ty === "image")); }
+  // What a step would send, shown with the ask: the fields around it as they are now.
+  // Its form; else the wrapper around it that holds fields, out to the first that's a
+  // whole (a dialog, a region, a section: a message window), at most a dozen fields,
+  // and never into a wrapper holding a form it isn't in (the page's search).
+  const FIELD = "input,textarea,select,[contenteditable=''],[contenteditable=true],[contenteditable=plaintext-only],[role=textbox],[role=combobox],[role=radio],[role=checkbox],[role=switch]";
+  const WHOLE = "form,dialog,section,article,fieldset,[role=dialog],[role=alertdialog],[role=region],[role=form],[role=main]";
+  const SECRET = /password|passwd|one-time-code|cc-number|cc-csc|cc-exp/i;
+  function scopeOf(a) {
+    const f = formOf(a);
+    if (f) return f;
+    // Its window (a compose dialog): forms inside it are the same message's (Gmail keeps To and
+    // Subject in a form, the body and Send outside it); only forms beyond it are another thing's.
+    const home = a.closest("dialog,[role=dialog],[role=alertdialog]");
+    let best = null;
+    for (let p = a.parentElement, i = 0; p && i < 15; p = p.parentElement, i++) {
+      let n = 0;
+      for (const x of p.querySelectorAll(FIELD)) if (visible(x) && ++n > 12) break;
+      if (n > 12) break;
+      if (n > 0) best = p;
+      if (p === document.body || (best && p.matches(WHOLE))) break;
+      const up = p.parentElement;
+      if (best && up && !(home && home.contains(up)) && Array.from(up.querySelectorAll("form")).some((x) => !x.contains(a))) break;
+    }
+    return best;
+  }
+  function fieldsNear(a) {
+    const scope = a && scopeOf(a);
+    if (!scope) return [];
+    const out = [], taken = [], to = [];
+    // A message's recipients, as chips (Gmail's carry the address).
+    for (const c of scope.querySelectorAll("[email],[data-hovercard-id]")) {
+      const v = (c.getAttribute("email") || c.getAttribute("data-hovercard-id") || "").trim();
+      if (v.includes("@") && !to.includes(v) && visible(c)) to.push(v);
+    }
+    if (to.length) out.push({ label: "", value: clean(to.join(", "), 400), kind: "to" });
+    for (const e of scope.querySelectorAll(FIELD)) {
+      if (out.length >= 12) break;
+      if (!visible(e) || taken.some((x) => x.contains(e))) continue;
+      const t = e.tagName, ty = (e.getAttribute("type") || "").toLowerCase(), r = role(e) || "";
+      if (t === "INPUT" && /^(hidden|submit|button|image|reset|file)$/.test(ty)) continue;
+      let label = name(e, r), v;
+      if (isPassword(e) || SECRET.test(e.getAttribute("autocomplete") || "") || SECRET.test(e.getAttribute("name") || "")) v = e.value ? "•••" : "";
+      else if (r === "checkbox" || r === "radio" || r === "switch") {
+        if (!(t === "INPUT" ? e.checked : e.getAttribute("aria-checked") === "true")) continue;
+        const g = e.closest("[role=radiogroup],[role=group],[role=listitem],fieldset");
+        const gl = g ? (labelText(g) || (g.querySelector("legend,[role=heading]") ? textOf(g.querySelector("legend,[role=heading]")) : "")) : "";
+        v = label || "✓";
+        label = gl || label;
+      } else if (t === "SELECT") v = value(e, r);
+      else if (t === "INPUT" || t === "TEXTAREA") v = e.value;
+      else if (e.isContentEditable || r === "textbox") v = e.innerText;
+      else v = e.getAttribute("aria-valuetext") || "";
+      v = clean(v, 400);
+      if (!v) continue;
+      taken.push(e);
+      out.push({ label: clean(label, 80), value: v });
+    }
+    return out;
+  }
+  function clickInfo(e) {
+    if (!e) return null;
+    const a = (e.closest && e.closest(ACTIVE)) || e;
+    const r = role(a) || "";
+    const n = name(a, r) || clean(a.getAttribute("aria-label") || a.getAttribute("title") || textOf(a), 80);
+    const s = submits(a);
+    const ty = (a.getAttribute("type") || "").toLowerCase();
+    const fields = fieldsNear(a);
+    return Object.assign({ name: n, role: r, tag: a.tagName.toLowerCase(), submits: s }, ty ? { type: ty } : {}, s ? formFacts(formOf(a)) : {}, fields.length ? { fields } : {});
+  }
+  function clickAt(x, y) {
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
+    let top = document.elementFromPoint(x, y);
+    while (top && top.shadowRoot) { const inner = top.shadowRoot.elementFromPoint(x, y); if (!inner || inner === top) break; top = inner; }
+    return top && top.tagName !== "IFRAME" ? clickInfo(top) : null;
+  }
+  const SENDISH = /(^|[^\p{L}])(send|post|reply|comment|submit|tweet|enviar|envoyer|senden|absenden|发送|提交|发布)([^\p{L}]|$)/iu;
+  function focusInfo() {
+    if (!document.hasFocus()) return null;
+    const e = focused();
+    if (!e || e === document.body || e === document.documentElement) return null;
+    const editable = isEditable(e);
+    const f = formOf(e);
+    let action = "";
+    if (f) { const b = f.querySelector("button[type=submit],button:not([type]),input[type=submit],input[type=image]"); if (b) action = name(b, role(b) || "button"); }
+    if (!action && editable) {
+      // A message box's Send button: the nearest shown one, up to six wrappers out.
+      for (let p = e.parentElement, i = 0; i < 6 && p && !action; i++, p = p.parentElement) {
+        for (const b of p.querySelectorAll("button,[role=button],input[type=submit]")) { const n = name(b, role(b) || "button"); if (n && SENDISH.test(n) && visible(b)) { action = n; break; } }
+      }
+    }
+    const ty = (e.getAttribute("type") || "").toLowerCase();
+    const fields = editable ? fieldsNear(e) : [];
+    return Object.assign({ tag: e.tagName.toLowerCase(), editable, singleLine: e.tagName === "INPUT" && editable, inForm: !!f }, ty ? { type: ty } : {}, formFacts(f), action ? { action: clean(action, 80) } : {}, fields.length ? { fields } : {});
+  }
+  globalThis.__tacit = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)), clickInfo: (ref) => clickInfo(el(ref)), clickAt, focusInfo };
   return true;
 })()
 `;

@@ -231,7 +231,7 @@ export function createTacitBridgeServer(): McpServer {
         "Steps: click {ref | x,y,screenshot}, hover, fill {ref, text} (replaces a field's text: forms, search boxes), type {text, ref?} (key by key, as typed: spreadsheets and other canvas editors, where you click the cell first), press {keys: [\"Enter\"]}, paste {text, ref?} (through the clipboard: the fast way to put a table into a spreadsheet, tab-separated), select {ref, values}, check {ref, checked}, scroll {ref? | dy}, drag {from, to}, upload {ref, paths} (files in this workdesk's folders), wait {ms | text | gone | download: true}.",
         "Files the steps download are listed in the result (name, where saved, done or not); after a click that downloads a big file, add {\"do\":\"wait\",\"download\":true}. Windows a click opens are listed too.",
         "A target is scrolled into view and must be shown, still and not covered; if something covers it the step says what. In Excel or Sheets: go to a cell by clicking it (or the name box, then click the cell), type, and move with Tab/Enter; Enter after Tabs doesn't return to the row's start, so click each row's first cell.",
-        "Before anything that can't be undone or leaves this machine (sending, buying, publishing, deleting), ask the user first. Never type passwords: the user does.",
+        "Tacit asks the person itself before a step that can't be undone (Send, Submit, Post, Delete, Publish, paying, password changes, sharing, Enter or Cmd+Enter that would send), at the level they set for this browser: the call waits up to 45 s for their answer. If they don't allow it, that step and the rest don't run: don't try it again unless they ask. If they haven't answered yet, the step says so: do something else, then send the same step again; once they've answered it goes ahead or is refused at once. They may allow a kind of step for your task or always on a site; then it goes ahead without asking. Sites can have their own level (banks and payment sites start Look only), and a step your task's words rule out (\"don't send\", a draft) always asks. At the strictest levels every change, or every batch, is asked about. Never type passwords: the person does.",
       ].join(" "),
       inputSchema: { browser: browserParam, steps: z.array(stepSchema).min(1).max(20) },
     },
@@ -302,7 +302,7 @@ export function createTacitBridgeServer(): McpServer {
     "browser_click",
     {
       title: "Click in a browser",
-      description: "Clicks a ref from browser_snapshot with a real click. (A CSS selector also works, as a script click, for pages that need it.) For several steps, browser_act is one call.",
+      description: "Clicks a ref from browser_snapshot with a real click. (A CSS selector also works, as a script click, for pages that need it.) For several steps, browser_act is one call. A click that can't be undone (Send, Submit, Delete, paying…) waits up to 45 s for the person to allow it, as browser_act says.",
       inputSchema: {
         browser: browserParam,
         ref: z.string().optional(),
@@ -316,7 +316,7 @@ export function createTacitBridgeServer(): McpServer {
     "browser_eval",
     {
       title: "Run script in a browser",
-      description: "Runs JavaScript in the page and returns the result. A last resort, when the other browser tools can't do it: pages often ignore what scripts do (Excel's grid does), and scripts can't reach frames from other sites.",
+      description: "Runs JavaScript in the page and returns the result. A last resort, when the other browser tools can't do it: pages often ignore what scripts do (Excel's grid does), and scripts can't reach frames from other sites. Unless the person gave this browser Full access, Tacit asks them first, since a script can do anything a click can.",
       inputSchema: { browser: browserParam, script: z.string().describe("JavaScript to evaluate in the page") },
     },
     async ({ browser, script }) => driveBrowser("eval", { script }, browser),
