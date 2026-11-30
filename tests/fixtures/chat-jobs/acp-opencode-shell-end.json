@@ -1,0 +1,1 @@
+{"metadata":{"source":"shell","shellID":"sh_228c5eb89001fuUmRsSXbbja8K","jobID":"sh_228c5eb89001fuUmRsSXbbja8K","state":"completed","truncated":false,"exit":0},"time":{"created":1795980394283},"text":"<shell id=\"sh_228c5eb89001fuUmRsSXbbja8K\" state=\"completed\" command=\"sleep 5; echo done-x\">\ndone-x\n\n</shell>","description":"sleep 5; echo done-x"}

@@ -57,6 +57,10 @@ export class TaskStore extends EventEmitter<TaskStoreEvents> {
   private attachments(workdesk: string, id: string): string {
     return this.file(workdesk, id).replace(/\.json$/, ".attachments");
   }
+  /** The task's own folder of files Tacit keeps for it (pasted pictures, copies). */
+  filesDir(workdesk: string, id: string): string {
+    return this.attachments(workdesk, id);
+  }
   /** Where its pictures are served from, for the window. */
   attachmentsUrl(workdesk: string, id: string): string {
     return `tc-attachment://local${pathToFileURL(this.attachments(workdesk, id)).pathname}`;

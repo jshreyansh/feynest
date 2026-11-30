@@ -242,6 +242,8 @@ export interface TerminalData {
    * terminal, but starts no process: one owner of the session at a time.
    */
   chatMode?: boolean;
+  /** Read-only view of a chat job. Never starts a shell, including after reload. */
+  jobSource?: { terminalId: string; jobId: string };
   /**
    * The size its process was last told, kept so the next launch starts at
    * it when the tile can't be measured yet (a restart, a tile off screen).
@@ -793,6 +795,8 @@ export interface TacitAPI {
    */
   /** The workdesk manager in chat mode (T6.2). */
   chat: {
+    configureContext: (terminalId: string, policy: import("../../shared/chat-context").ContextPolicy) => Promise<{ ok: boolean; reason?: string }>;
+    compact: (terminalId: string) => Promise<{ ok: boolean; reason?: string }>;
     start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode"; cwd: string; sessionId: string | null }) => Promise<{ ok: boolean; error?: string }>;
     /** Sends a message with the files attached to it, by id; rejects when a file is gone. */
     send: (terminalId: string, text: string, attachmentIds?: string[]) => Promise<boolean>;
@@ -814,6 +818,12 @@ export interface TacitAPI {
     /** Picks the model, effort or mode for the chat from its next step. */
     configure: (terminalId: string, settings: { model?: string | null; effort?: string | null; mode?: string | null }) => Promise<void>;
     stop: (terminalId: string) => Promise<void>;
+    /** Stops one of the chat agent's background jobs (T-3); false when it can't be stopped. */
+    stopJob: (terminalId: string, jobId: string) => Promise<boolean>;
+    /** The latest output of one of the chat agent's background jobs, or null. */
+    jobOutput: (terminalId: string, jobId: string) => Promise<string | null>;
+    /** Opens (or finds) a terminal tile on the canvas that follows one job's output; its id, or not ok. */
+    openJobTile: (terminalId: string, jobId: string) => Promise<{ ok: boolean; id?: string; reason?: string }>;
     /** The manager's terminal was closed: stops its chat agent and drops the chat. */
     forget: (terminalId: string) => Promise<void>;
     snapshot: (terminalId: string) => Promise<{ running: boolean; sessionId: string | null; events: ChatEvent[] }>;
@@ -1537,14 +1547,20 @@ export interface TacitAPI {
   /** Tasks (docs/architecture/task-board.md). Refusals come back as results, in words to show. */
   tasks: {
     list: () => Promise<TaskResult<Task[]>>;
-    create: (workdesk: string, input: import("../../shared/task-ops").NewTask) => Promise<TaskResult<Task>>;
+    /** `attachmentIds`: files attached in its box (the chat's attachment ids), added once it's made. */
+    create: (workdesk: string, input: import("../../shared/task-ops").NewTask, attachmentIds?: string[]) => Promise<TaskResult<Task>>;
     change: (workdesk: string, id: string, op: import("../../shared/task-ops").TaskOp, key?: string) => Promise<TaskResult<Task>>;
     remove: (workdesk: string, id: string) => Promise<TaskResult<void>>;
     handOver: (request: HandOverRequest) => Promise<TaskResult<{ task: Task; try: string; brief: string; queued: boolean }>>;
     sendNow: (workdesk: string, id: string, tryId: string) => Promise<TaskResult<Task>>;
     stop: (workdesk: string, id: string, tryId: string) => Promise<TaskResult<Task>>;
     answer: (workdesk: string, id: string, request: string, text: string) => Promise<TaskResult<Task>>;
-    say: (workdesk: string, id: string, text: string, tryId?: string) => Promise<TaskResult<Task>>;
+    say: (workdesk: string, id: string, text: string, tryId?: string, attachmentIds?: string[]) => Promise<TaskResult<Task>>;
+    /** Files attached in the window (the chat's attachment ids), added to the task. */
+    addFiles: (workdesk: string, id: string, attachmentIds: string[]) => Promise<TaskResult<Task>>;
+    /** Takes a file off the task; a copy Tacit kept is deleted, a picked file stays where it is. */
+    removeFile: (workdesk: string, id: string, fileId: string) => Promise<TaskResult<Task>>;
+    quickLookFile: (workdesk: string, id: string, fileId: string) => Promise<TaskResult<void>>;
     log: (workdesk: string, id: string, text: string, terminal: string, name: string) => Promise<TaskResult<Task>>;
     attach: (workdesk: string, id: string, fileName: string, data: ArrayBuffer) => Promise<TaskResult<{ relativePath: string; absolutePath: string }>>;
     attachments: (workdesk: string, id: string) => Promise<TaskResult<string>>;

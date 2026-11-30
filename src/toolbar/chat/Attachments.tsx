@@ -19,6 +19,12 @@ import { previewKind, UNHELD_PREFIX, type PreviewKind } from "./attachmentPrevie
 
 type Shown = Pick<ChatAttachment, "id" | "name" | "kind" | "preview">;
 
+/** Where a file is opened from, when it isn't a chat attachment held by id (a task's file). */
+export interface AttachmentSource {
+  url: string;
+  quickLook: () => Promise<unknown>;
+}
+
 export function PaperclipIcon({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -86,7 +92,7 @@ function ViewerBody({ kind, url, name }: { kind: PreviewKind; url: string; name:
 }
 
 /** The file larger, over everything; Escape, the close button or a click outside closes it. */
-function AttachmentViewer({ id, name, kind, onClose }: { id: string; name: string; kind: PreviewKind; onClose: () => void }) {
+function AttachmentViewer({ source, name, kind, onClose }: { source: AttachmentSource; name: string; kind: PreviewKind; onClose: () => void }) {
   const t = useT();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -114,7 +120,7 @@ function AttachmentViewer({ id, name, kind, onClose }: { id: string; name: strin
         <button
           type="button"
           className="flex h-7 items-center gap-1.5 tc-sq-ctl border border-white/20 px-2.5 text-[12px] hover:bg-white/10"
-          onClick={() => void quickLookAttachment(id).catch(notifyError)}
+          onClick={() => void source.quickLook().catch(notifyError)}
         >
           {t.chat_attachment_quick_look}
         </button>
@@ -136,7 +142,7 @@ function AttachmentViewer({ id, name, kind, onClose }: { id: string; name: strin
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <ViewerBody kind={kind} url={attachmentUrl(id)} name={name} />
+        <ViewerBody kind={kind} url={source.url} name={name} />
       </div>
     </div>,
     document.body,
@@ -145,18 +151,19 @@ function AttachmentViewer({ id, name, kind, onClose }: { id: string; name: strin
 
 const notifyError = (error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
 
-export function AttachmentTile({ attachment, onRemove }: { attachment: Shown; onRemove?: () => void }) {
+export function AttachmentTile({ attachment, onRemove, source: given }: { attachment: Shown; onRemove?: () => void; source?: AttachmentSource }) {
   const t = useT();
   const [viewing, setViewing] = useState(false);
   const kind = previewKind(attachment.name);
   const id = attachment.id && !attachment.id.startsWith(UNHELD_PREFIX) ? attachment.id : null;
-  const open = id
+  const source: AttachmentSource | null = given ?? (id ? { url: attachmentUrl(id), quickLook: () => quickLookAttachment(id) } : null);
+  const open = source
     ? () => {
-        if (kind === "quicklook") void quickLookAttachment(id).catch(notifyError);
+        if (kind === "quicklook") void source.quickLook().catch(notifyError);
         else setViewing(true);
       }
     : undefined;
-  const label = id ? t.chat_attachment_view(attachment.name) : attachment.name;
+  const label = source ? t.chat_attachment_view(attachment.name) : attachment.name;
   return (
     <div className="group/att relative shrink-0" title={attachment.name}>
       {attachment.kind === "image" && attachment.preview ? (
@@ -199,7 +206,7 @@ export function AttachmentTile({ attachment, onRemove }: { attachment: Shown; on
           </svg>
         </button>
       )}
-      {viewing && id && <AttachmentViewer id={id} name={attachment.name} kind={kind} onClose={() => setViewing(false)} />}
+      {viewing && source && <AttachmentViewer source={source} name={attachment.name} kind={kind} onClose={() => setViewing(false)} />}
     </div>
   );
 }

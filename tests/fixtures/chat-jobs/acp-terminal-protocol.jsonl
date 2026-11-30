@@ -1,0 +1,7 @@
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_new1","update":{"sessionUpdate":"tool_call","toolCallId":"call_build","title":"npm run build","kind":"execute","status":"pending","rawInput":{"command":"printf 'built\\n'; exit 2"}}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":"t1","method":"terminal/create","params":{"sessionId":"ses_new1","command":"/bin/sh","args":["-c","printf 'built\\n'; exit 2"],"env":[{"name":"CI","value":"1"}],"cwd":"$CWD","outputByteLimit":1048576}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_new1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_build","status":"in_progress","content":[{"type":"terminal","terminalId":"$TERMINAL"}]}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":"t2","method":"terminal/wait_for_exit","params":{"sessionId":"ses_new1","terminalId":"$TERMINAL"}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":"t3","method":"terminal/output","params":{"sessionId":"ses_new1","terminalId":"$TERMINAL"}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_new1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_build","status":"failed","content":[{"type":"terminal","terminalId":"$TERMINAL"}]}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":"t4","method":"terminal/release","params":{"sessionId":"ses_new1","terminalId":"$TERMINAL"}}}

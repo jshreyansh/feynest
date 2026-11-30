@@ -27,7 +27,7 @@ function world(t: { after: (fn: () => void) => void; mock: { timers: { enable: (
   const w = {
     chats, reach, awaits: false, missing: null as string | null, wired: false, refuse: null as string | null, hold: null as Promise<void> | null,
     store, terminals, sent, interrupted, unsent, busy, mail, snaps, now: Date.now(), result: "delivered" as "delivered" | "queued" | "failed",
-    seen: { files: [], known: true, shared: false } as Observed, tokens: 100 as number | null, landed: null as "committed" | null,
+    seen: { files: [], known: true, shared: false } as Observed, tokens: 100 as number | null, landed: null as "committed" | null, observedIn: [] as Array<string | null>,
     tick: (ms: number) => t.mock.timers.tick(ms),
     get: (id: string): Task => store.get("w", id)!,
     make: (over: object = {}) => store.create("w", parseNewTask({ title: "Fix it", ...over }), "user"),
@@ -61,7 +61,7 @@ function world(t: { after: (fn: () => void) => void; mock: { timers: { enable: (
     interrupt: (to) => (interrupted.push(to.id), true),
     snapshot: (id) => snaps.get(id) ?? null,
     tokens: () => w.tokens,
-    observe: async () => w.seen,
+    observe: async (_t, dir) => (w.observedIn.push(dir), w.seen),
     landed: async () => w.landed,
     inChat: (id) => chats.has(id),
     awaits: () => w.awaits,
@@ -651,4 +651,91 @@ test("the task a terminal is working on is what a drawing request it makes stays
   assert.equal(x.runner.workingOn("b"), null, "another terminal isn't on it");
   await x.runner.close("w", task.id, "done", "user");
   assert.equal(x.runner.workingOn("a"), null, "once it's closed, nothing");
+});
+
+test("a task with a folder goes to a worker in that folder; the try records where it really is, and the report reads there", async (t) => {
+  const x = world(t as unknown as Ctx);
+  x.terminals.set("q", { ...x.terminals.get("a")!, id: "q", name: "Q", worktree: "/q" });
+  x.terminals.set("deep", { ...x.terminals.get("a")!, id: "deep", name: "Deep", worktree: "/q/" });
+  const task = x.make({ folder: "/q" });
+  // The manager's worker in another folder is refused, saying why and what to do.
+  await assert.rejects(x.runner.agentHandOver("m", task.id, { terminal: "a" }), (err: Error & { code?: string; status?: number }) => {
+    assert.equal(err.code, "wrong_folder");
+    assert.match(err.message, /T-1's folder is \/q, but A is in \/p[\s\S]*spawn_terminal \(folder: "\/q"\)[\s\S]*elsewhere: true/);
+    return true;
+  });
+  assert.equal(x.get(task.id).tries.length, 0, "nothing recorded");
+  // One that sits there gets it, and its try says so.
+  await x.runner.agentHandOver("m", task.id, { terminal: "q" });
+  assert.equal(x.get(task.id).tries[0].worktree, "/q");
+  x.snap("q", { turn_state: "in_turn" });
+  await x.runner.agentFinish("q", task.id, { summary: "Did it" });
+  assert.deepEqual(x.observedIn, ["/q"], "changed files are read where it worked");
+  // A trailing slash is the same folder.
+  const again = x.make({ folder: "/q" });
+  await x.runner.agentHandOver("m", again.id, { terminal: "deep" });
+  assert.equal(x.get(again.id).tries[0].worktree, "/q/");
+});
+
+test("handed elsewhere on purpose: allowed, recorded as where the worker is, and said on the task", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make({ folder: "/q" });
+  await x.runner.agentHandOver("m", task.id, { terminal: "a", elsewhere: true });
+  const got = x.get(task.id);
+  assert.equal(got.tries[0].worktree, "/p", "the folder it really runs in, not the task's");
+  assert.ok(got.history.some((h) => /A works in \/p, not the task's folder \/q/.test(h.text)));
+  // The person picking the agent themselves isn't refused either.
+  const mine = x.make({ folder: "/q" });
+  await x.give(mine.id, "b");
+  assert.equal(x.get(mine.id).tries[0].worktree, "/p");
+  assert.ok(x.get(mine.id).history.some((h) => /B works in \/p/.test(h.text)));
+  // A task in a folder inside the worker's is in the right place; one with no folder fits anywhere.
+  const inside = x.make({ folder: "/p/packages/app" });
+  await x.runner.agentHandOver("m", inside.id, { terminal: "a" });
+  const loose = x.make();
+  await x.runner.agentHandOver("m", loose.id, { terminal: "b" });
+  assert.equal(x.get(loose.id).history.some((h) => /not the task's folder/.test(h.text)), false);
+});
+
+test("taking a task from another folder says where changes will be read from", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make({ folder: "/q" });
+  const took = (await x.runner.agentTake("a", task.id, undefined)) as { folder?: string };
+  assert.match(took.folder ?? "", /This task's folder is \/q, but you're in \/p/);
+  assert.equal(x.get(task.id).tries[0].worktree, "/p");
+  const fits = x.make({ folder: "/p" });
+  x.terminals.set("c", { ...x.terminals.get("a")!, id: "c", name: "C" });
+  assert.equal(((await x.runner.agentTake("c", fits.id, undefined)) as { folder?: string }).folder, undefined);
+});
+
+test("the manager applies a suggested brief the user approved in chat, keeping their words; agents on it hear", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make({ body: "Old words" });
+  await x.give(task.id, "a");
+  x.snap("a", { turn_state: "in_turn" });
+  await assert.rejects(x.runner.agentApplySuggestion("m", task.id, { user_said: "go ahead" }), /no suggested brief waiting/);
+  await x.runner.agentSuggest("a", task.id, { title: "Fix the PDF export", body: "Better words", done_when: ["It opens in Preview"], leave_alone: "The print path" });
+  await assert.rejects(x.runner.agentApplySuggestion("a", task.id, { user_said: "go ahead" }), (err: Error & { status?: number }) => err.status === 403 && /suggest_task_text/.test(err.message));
+  await assert.rejects(x.runner.agentApplySuggestion("m", task.id, { user_said: "   " }), /Quote the user's words/);
+  await assert.rejects(x.runner.agentApplySuggestion("m", task.id, {}), /Quote the user's words/);
+  assert.equal(x.get(task.id).body, "Old words", "nothing applied without the words");
+  const sentBefore = x.sent.length;
+  await x.runner.agentApplySuggestion("m", task.id, { user_said: "yes,  do it" });
+  const got = x.get(task.id);
+  assert.deepEqual([got.title, got.body, got.leaveAlone, got.doneWhen.map((l) => l.text), got.suggestion], ["Fix the PDF export", "Better words", "The print path", ["It opens in Preview"], null]);
+  const d = got.decisions.at(-1)!;
+  assert.equal(d.answer, "“yes, do it”");
+  assert.match(d.text, /Apply the brief A suggested\? \(approved in chat; M applied it\)/);
+  assert.ok(d.at);
+  const line = got.history.at(-1)!;
+  assert.equal(line.by, "terminal:m");
+  assert.match(line.text, /applied the suggested brief: the user said in chat “yes, do it”/);
+  // The worker hears what changed, as with the user's own edits; the manager isn't told its own change.
+  x.tick(6_000);
+  await settle();
+  const told = x.sent.slice(sentBefore);
+  assert.equal(told.length, 1);
+  assert.equal(told[0].to, "a");
+  assert.match(told[0].text, /On the user's word, the manager changed task T-1[\s\S]*Description now: Better words[\s\S]*It opens in Preview/);
+  await assert.rejects(x.runner.agentApplySuggestion("m", task.id, { user_said: "go ahead" }), /no suggested brief waiting/, "only once");
 });

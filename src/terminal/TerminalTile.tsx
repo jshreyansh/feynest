@@ -1,4 +1,5 @@
-﻿import { CanvasAskStrip } from "../board/CanvasAskCard";
+﻿import { JobOutputTile } from "../toolbar/chat/JobOutputTile";
+import { CanvasAskStrip } from "../board/CanvasAskCard";
 import { useCanvasRequests } from "../board/canvasRequests";
 import { openFolderPlace } from "../actions/folderTools";
 import { StartedWithMemory } from "../components/StartedWithMemory";
@@ -236,7 +237,7 @@ export function TerminalTile({
   const agentBusy = useAgentBusy(terminal.id, !!terminal.chatMode);
   const pendingSwitch = usePendingSwitch(terminal.id, !!terminal.chatMode, agentBusy);
   // The manager's terminal, shown in the manager panel for now.
-  const viewHolder = useTerminalViewHolder(terminal.chatMode ? null : terminal.id);
+  const viewHolder = useTerminalViewHolder(terminal.chatMode || terminal.jobSource ? null : terminal.id);
   const undoState = turnUndo.undoState;
   const editorItems = useEditorItems();
   // Whether agents started for you here may skip approvals (T15.1).
@@ -1117,7 +1118,7 @@ export function TerminalTile({
           <ActivitySparkline terminalId={terminal.id} />
         )}
         <div className="flex items-center gap-0.5">
-          {!terminal.chatMode && !terminal.minimized && <StartedWithMemory terminalId={terminal.id} variant="tile" />}
+          {!terminal.chatMode && !terminal.jobSource && !terminal.minimized && <StartedWithMemory terminalId={terminal.id} variant="tile" />}
           {switchable && !terminal.minimized && (
             <AgentModeSwitch terminalId={terminal.id} type={terminal.type} chatMode={!!terminal.chatMode} busy={agentBusy} size="tile" />
           )}
@@ -1251,7 +1252,9 @@ export function TerminalTile({
         <PendingSwitchLine terminalId={terminal.id} className="shrink-0 border-b border-[var(--border)] px-2.5 py-1 nopan" />
       )}
 
-      {terminal.chatMode ? (
+      {terminal.jobSource ? (
+        !terminal.minimized && <JobOutputTile source={terminal.jobSource} />
+      ) : terminal.chatMode ? (
         // Chat mode starts no process: the manager's tile points to the
         // docked chat; a continued session's tile is the chat itself.
         !terminal.minimized && (

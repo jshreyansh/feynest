@@ -48,6 +48,7 @@ import { notManagerText } from "../shared/manager-role";
 import { TrackedHandoffs, restartReminder, trackedNotice, type TrackedHandoff } from "./tracked-handoff";
 import { WireStateFile, WIRE_STATE_VERSION, type WireState } from "./wire-state";
 import { trustHydraFolder } from "./agent-folder-trust";
+import { folderKey, notAFolderHere, pickFolder } from "../shared/workdesk-folders";
 import { loadRole } from "../hydra/src/roles/loader";
 import { HydraStatusFeed, readHydraStatus, workerNeedsYou } from "./hydra-wire-status";
 import { readFinalAssistantReply } from "./reply-transcript";
@@ -899,7 +900,7 @@ export class ApiServer {
   }
 
   private async terminalCreate(body: any) {
-    const worktree = body?.worktree;
+    const worktree = body?.worktree ?? body?.folder;
     const type = body?.type ?? "shell";
     const prompt = body?.prompt as string | undefined;
     const autoApprove = body?.autoApprove as boolean | undefined;
@@ -908,7 +909,7 @@ export class ApiServer {
     const assignmentId = body?.assignmentId as string | undefined;
     const repoPath = body?.repoPath as string | undefined;
     if (!worktree)
-      throw Object.assign(new Error("worktree path is required"), {
+      throw Object.assign(new Error("Say which of this workdesk's folders it opens in (--folder)"), {
         status: 400,
       });
     // An agent running `tacit terminal create` is held to what its tools are:
@@ -919,35 +920,25 @@ export class ApiServer {
     if (byAgent) await this.requireWorkspaceManager(requester.id);
     const admit = <R>(open: () => Promise<R>): Promise<R> => (byAgent ? this.workerAdmission.admit("terminals", requester.id, open) : open());
 
-    const projects = await this.execRenderer(`window.__tcApi.getProjects()`);
-    let projectId: string | null = null;
-    let worktreeId: string | null = null;
-
-    for (const p of projects) {
-      for (const w of p.worktrees) {
-        if (w.path === worktree) {
-          projectId = p.id;
-          worktreeId = w.id;
-          break;
-        }
-      }
-      if (projectId) break;
-    }
-
-    if (!projectId || !worktreeId) {
-      throw Object.assign(new Error("Worktree not found on canvas"), {
+    const projects = (await this.execRenderer(`window.__tcApi.getProjects()`)) as Array<{ id: string; worktrees: Array<{ id: string; path: string }> }>;
+    // One of this workdesk's folders, or a folder inside one: never anywhere else.
+    const folders = projects.flatMap((p) => p.worktrees.map((w) => ({ projectId: p.id, worktreeId: w.id, path: w.path })));
+    const picked = typeof worktree === "string" ? pickFolder(folders, worktree) : null;
+    if (!picked) {
+      throw Object.assign(new Error(notAFolderHere(String(worktree), folders)), {
         status: 404,
       });
     }
+    const { projectId, worktreeId, path: dir } = picked;
 
     // A Hydra worker starts in a folder its agent hasn't seen, and would sit
     // at the agent's "trust this folder?" question (electron/agent-folder-trust.ts).
     const folderTrust =
       workflowId && assignmentId && repoPath && (type === "claude" || type === "codex")
-        ? trustHydraFolder({ agent: type, repo: repoPath, folder: worktree })
+        ? trustHydraFolder({ agent: type, repo: repoPath, folder: dir })
         : null;
     if (folderTrust?.status === "failed") {
-      console.warn(`[folder-trust] couldn't trust ${worktree} for ${type}: ${folderTrust.detail}`);
+      console.warn(`[folder-trust] couldn't trust ${dir} for ${type}: ${folderTrust.detail}`);
     }
 
     const parent = parentTerminalId ?? (byAgent ? requester.id : null);
@@ -959,7 +950,7 @@ export class ApiServer {
     if (prompt) this.deps.noteLaunchPrompt(terminal.id, prompt);
     this.deps.telemetryService.registerTerminal({
       terminalId: terminal.id,
-      worktreePath: worktree,
+      worktreePath: dir,
       provider: type === "claude" || type === "codex" ? type : "unknown",
       workflowId,
       assignmentId,
@@ -969,6 +960,7 @@ export class ApiServer {
       id: terminal.id,
       type: terminal.type,
       title: terminal.title,
+      folder: dir,
       ...(folderTrust ? { folder_trust: folderTrust } : {}),
     };
   }
@@ -1208,6 +1200,8 @@ export class ApiServer {
             return await tasks.agentSuggest(terminalId, ref, body);
           case "hand-over":
             return await tasks.agentHandOver(terminalId, ref, body);
+          case "apply-suggestion":
+            return await tasks.agentApplySuggestion(terminalId, ref, body);
         }
       }
     } catch (err) {
@@ -1849,6 +1843,7 @@ export class ApiServer {
     const brief = buildBrief({
       harness,
       role: manager ? "manager" : "worker",
+      lean: !manager,
       you: store.list("you", place),
       workdesk: store.list("workdesk", place),
       folder: store.list("folder", place),
@@ -2075,7 +2070,10 @@ export class ApiServer {
     const workdeskNotes = desk
       .filter((n) => n.kind !== "event" && n.kind !== "handover" && n.status === "active")
       .map(compactNote);
-    return { ...liveSummary, handover, workdeskNotes, recentActivity, recentJournal, digest: this.deps.recallService.digest() };
+    // Where a worker can be opened (spawn_terminal's folder).
+    const projects = (await this.execRenderer(`window.__tcApi.getProjects()`)) as Array<{ worktrees: Array<{ path: string }> }>;
+    const folders = [...new Set(projects.flatMap((p) => p.worktrees.map((w) => w.path)))];
+    return { ...liveSummary, folders, handover, workdeskNotes, recentActivity, recentJournal, digest: this.deps.recallService.digest() };
   }
 
   /**
@@ -2653,13 +2651,24 @@ export class ApiServer {
         { status: 400, code: "prompt_not_supported" },
       );
     }
-    return this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: body?.connectTo });
+    // Where it opens: one of this workdesk's folders, never just any path.
+    // Checked to be a plain absolute path here; the renderer, which knows the
+    // workdesk's folders, refuses one that isn't among them.
+    let folder: string | undefined;
+    if (body?.folder !== undefined && body?.folder !== null && body?.folder !== "") {
+      const key = folderKey(body.folder);
+      if (!key) throw Object.assign(new Error("folder must be an absolute path to one of this workdesk's folders"), { status: 400, code: "bad_folder" });
+      folder = key;
+    }
+    const result = await this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: body?.connectTo, folder });
+    if (result?.ok === false && result.code === "not_a_workdesk_folder") throw Object.assign(new Error(result.reason ?? "That isn't a folder this workdesk has"), { status: 400, code: result.code });
+    return result;
   }
 
-  private async spawnWorker(terminalId: string, { type, prompt, position, connectTo }: { type?: string; prompt?: string; position?: unknown; connectTo?: unknown }): Promise<{ ok?: boolean; id?: unknown; reason?: string }> {
+  private async spawnWorker(terminalId: string, { type, prompt, position, connectTo, folder }: { type?: string; prompt?: string; position?: unknown; connectTo?: unknown; folder?: string }): Promise<{ ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string }> {
     const result = (await this.workerAdmission.admit("terminals", terminalId, () =>
-      this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo })})`),
-    )) as { ok?: boolean; id?: unknown; reason?: string };
+      this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo, ...(folder ? { folder } : {}) })})`),
+    )) as { ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string };
     // The opening prompt is the manager speaking, as with send_prompt_to_node.
     // Recorded here, attributed to it; the worker's prompt hook (Claude,
     // Codex) then drops its echo instead of filing it as the user's.

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { apiRequest, getTerminalId } from "./client.ts";
-import { listAgentAdapters, MEMORY_BRIEF_ENV } from "../../shared/agent-adapters.ts";
+import { listAgentAdapters, MEMORY_BRIEF_ENV, MEMORY_DELIVERED_ENV } from "../../shared/agent-adapters.ts";
 import { CANVAS_COLORS, CANVAS_SIZES, ITEM_TYPES } from "../../shared/canvas-ops.ts";
 import { MEMORY_HOW_TO, TACIT_PLACE } from "../../shared/memory.ts";
 
@@ -13,6 +13,7 @@ import { MEMORY_HOW_TO, TACIT_PLACE } from "../../shared/memory.ts";
  * memory, since the brief is already in their instructions.
  */
 function serverInstructions(): string {
+  if (process.env[MEMORY_DELIVERED_ENV] === "1") return "Tacit tools act on this workdesk. Your launch instructions contain the memory guidance.";
   const file = process.env[MEMORY_BRIEF_ENV];
   if (file) {
     try {
@@ -616,7 +617,7 @@ export function createTacitBridgeServer(): McpServer {
     "get_task",
     {
       title: "Read one task",
-      description: "Reads one task in full: its description, Done when, what to leave alone, what the user decided, its parts, tries, messages and report.",
+      description: "Reads one task in full: its description, Done when, what to leave alone, what the user decided, its parts, tries, messages, report, and the files attached to it (`files`: name, whole path, image or file; open them from the path).",
       inputSchema: { id: taskId },
     },
     async ({ id }) => taskCall("GET", id, undefined),
@@ -770,12 +771,32 @@ export function createTacitBridgeServer(): McpServer {
   );
 
   server.registerTool(
+    "apply_suggestion",
+    {
+      title: "Apply a suggested brief the user approved in chat (workdesk manager only)",
+      description:
+        "Applies a task's pending suggested brief (name, description, Done when, Leave alone), as the user's Accept would, when the user approved it in chat (\"go ahead\", \"yes do it\"). Quote their exact words in user_said: the task keeps them, with who applied it and when, and agents on the task hear the brief changed. Do this before handing over work, so workers get the approved brief, not the old one. Only for words the user really said about this suggestion; without them, leave it for the user to accept. Refused when there's no suggestion waiting. Only the workdesk manager can; others use suggest_task_text.",
+      inputSchema: {
+        id: taskId,
+        user_said: z.string().min(1).describe("The user's exact words approving the suggestion, quoted from the chat"),
+      },
+    },
+    async ({ id, ...body }) => taskCall("POST", id, "apply-suggestion", body),
+  );
+
+  server.registerTool(
     "hand_over_task",
     {
       title: "Hand a task to a worker (workdesk manager only)",
       description:
-        "Gives a task, or one part of it, to an agent's terminal: it receives the brief, and the board shows who has it. If that agent is busy it waits its turn. Use this rather than send_prompt_to_node for work that's on the board. Only the workdesk manager can.",
-      inputSchema: { id: taskId, terminal: z.string().describe("The terminal's id, from list_nodes or spawn_terminal"), part: z.string().optional(), note: z.string().optional().describe("Anything this worker needs besides the brief") },
+        "Gives a task, or one part of it, to an agent's terminal: it receives the brief, and the board shows who has it. If that agent is busy it waits its turn. Use this rather than send_prompt_to_node for work that's on the board. When the task has a folder, give it to a worker that sits in that folder (spawn_terminal with `folder` opens one there): one in another folder is refused, since its try would record the wrong folder and its report would read changes from the wrong place. Only the workdesk manager can.",
+      inputSchema: {
+        id: taskId,
+        terminal: z.string().describe("The terminal's id, from list_nodes or spawn_terminal"),
+        part: z.string().optional(),
+        note: z.string().optional().describe("Anything this worker needs besides the brief"),
+        elsewhere: z.boolean().optional().describe("true to hand it to a worker outside the task's folder anyway; its try records the folder the worker is really in. Only when the user asked for that"),
+      },
     },
     async ({ id, ...body }) => taskCall("POST", id, "hand-over", body),
   );
@@ -1113,18 +1134,22 @@ export function createTacitBridgeServer(): McpServer {
     {
       title: "Spawn a new terminal (workdesk manager only)",
       description:
-        "Creates a new terminal on the canvas, running the given agent type. If a prompt is given, it's auto-submitted as the agent's first message (agent types only: a shell or lazygit takes no opening prompt; spawn it, then use send_prompt_to_node). Auto-placed near this terminal and linked to it in the family-tree view unless an explicit position is given. There is a limit on how many terminals agents can have open at once, counting any an earlier manager or another agent left (set by this machine's memory); at the limit the call is refused, and closing a finished worker with close_node frees a slot. Only the workdesk manager can call this; anyone else: request_agent.",
+        "Creates a new terminal on the canvas, running the given agent type. If a prompt is given, it's auto-submitted as the agent's first message (agent types only: a shell or lazygit takes no opening prompt; spawn it, then use send_prompt_to_node). It opens in your own folder unless you give `folder`: one of this workdesk's folders or worktrees (get_workspace_summary lists them), never just any path. For a task that has a folder, spawn its worker there, so its work and the changes its report reads are in the right place; don't tell a worker to cd elsewhere instead. Auto-placed near this terminal and linked to it in the family-tree view unless an explicit position is given. There is a limit on how many terminals agents can have open at once, counting any an earlier manager or another agent left (set by this machine's memory); at the limit the call is refused, and closing a finished worker with close_node frees a slot. Only the workdesk manager can call this; anyone else: request_agent.",
       inputSchema: {
         type: z
           .enum(SPAWNABLE_TERMINAL_TYPES)
           .optional()
           .describe("Defaults to 'shell'"),
         prompt: z.string().optional().describe("Auto-submitted as the first message"),
+        folder: z
+          .string()
+          .optional()
+          .describe("Absolute path of one of this workdesk's folders or worktrees to open in (a task's folder, say). Omit for your own folder. Any other path is refused."),
         position: positionSchema,
         connectTo: connectToSchema,
       },
     },
-    async ({ type, prompt, position, connectTo }) => {
+    async ({ type, prompt, folder, position, connectTo }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Tacit terminal.");
@@ -1132,7 +1157,7 @@ export function createTacitBridgeServer(): McpServer {
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/spawn-terminal`,
-        { type, prompt, position, connectTo },
+        { type, prompt, folder, position, connectTo },
       );
       return textResult(JSON.stringify(result, null, 2));
     },

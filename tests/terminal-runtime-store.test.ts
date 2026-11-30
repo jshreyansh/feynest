@@ -2036,3 +2036,11 @@ test("dragging a tile refits it every frame but tells the process twice: as the 
     t.cleanup();
   }
 });
+
+test("a persisted job output tile never starts a shell runtime", async () => {
+  installRuntimeGlobals();
+  const { ensureTerminalRuntime, getTerminalRuntime } = await import("../src/terminal/terminalRuntimeStore.ts");
+  const terminal = { ...createTerminal(), id: "output-only", jobSource: { terminalId: "chat-1", jobId: "job-1" } };
+  assert.equal(ensureTerminalRuntime({ projectId: "p", worktreeId: "w", worktreePath: "/tmp", terminal } as any), null);
+  assert.equal(getTerminalRuntime("output-only"), null);
+});

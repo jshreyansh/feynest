@@ -77,7 +77,7 @@ test("an approval request is shown, then settled, and answered in Codex's words"
     method: "item/commandExecution/requestApproval",
     params: { itemId: "e9", command: "git push", cwd: "/repo", reason: null, threadId: "t", turnId: "u", startedAtMs: 0 },
   });
-  assert.deepEqual(ask, { kind: "approval_request", requestId: "codex-7", toolName: "Shell", input: { command: "git push", cwd: "/repo", reason: null }, toolCallId: "e9" });
+  assert.deepEqual(ask, { kind: "approval_request", requestId: "codex-7", toolName: "Shell", input: { command: "git push", cwd: "/repo", reason: null, alwaysScope: "session" }, toolCallId: "e9" });
   assert.deepEqual(state.approvals.get("codex-7"), { rpcId: 7, method: "item/commandExecution/requestApproval" });
   let t = reduceChat(EMPTY_TRANSCRIPT, ask);
   t = replayChat(parseCodexMessage(state, { method: "serverRequest/resolved", params: { requestId: 7, threadId: "t" } }), t);

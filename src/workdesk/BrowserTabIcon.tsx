@@ -42,7 +42,7 @@ export function BrowserTabIcon({ cardId, favicon, size = 14 }: { cardId: string;
 }
 
 /** A speaker on a tab that plays sound; clicking it mutes the page, or unmutes it. */
-export function BrowserTabSound({ cardId }: { cardId: string }) {
+export function BrowserTabSound({ cardId, className = "" }: { cardId: string; className?: string }) {
   const t = useT();
   const { audible, muted } = useBrowserTabState(cardId);
   if (!audible && !muted) return null;
@@ -51,7 +51,7 @@ export function BrowserTabSound({ cardId }: { cardId: string }) {
     <span
       role="button"
       tabIndex={0}
-      className="inline-flex shrink-0 rounded-[4px] p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+      className={`inline-flex shrink-0 rounded-[4px] p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] ${className}`}
       title={label}
       aria-label={label}
       onClick={(e) => {

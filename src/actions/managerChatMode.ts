@@ -1,3 +1,4 @@
+import { hasRunningChatJobs, settleChatJobsBeforeLeaving } from "./chatJobLifecycle";
 import type { ApprovalDecision, ChatAttachResult, ChatAttachmentInfo } from "../../shared/chat-events";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import { useNotificationStore } from "../stores/notificationStore";
@@ -116,6 +117,7 @@ export async function moveManagerToChat(terminalId: string): Promise<void> {
 export async function moveManagerToTerminal(terminalId: string): Promise<void> {
   const found = findTerminal(terminalId);
   if (!found) return;
+  if (hasRunningChatJobs(terminalId) && !(await settleChatJobsBeforeLeaving(terminalId, "switch"))) return;
   await window.tacit.chat.stop(terminalId);
   const snapshot = await window.tacit.chat.snapshot(terminalId);
   if (snapshot.sessionId) recordChatSession(terminalId, snapshot.sessionId);

@@ -33,6 +33,7 @@ export interface TerminalCard {
   since?: string;
   isManager: boolean;
   chatMode: boolean;
+  jobSource?: TerminalData["jobSource"];
   projectId: string;
   worktreeId: string;
   /** What its launch is built from, to show when it runs without approvals. */
@@ -188,6 +189,7 @@ export function buildWorkdeskSections(input: WorkdeskInputs): WorkdeskSections {
           ...(derived.state === "active" && derived.turnStartedAt ? { since: derived.turnStartedAt } : {}),
           isManager: terminal.id === input.managerTerminalId,
           chatMode: !!terminal.chatMode,
+          ...(terminal.jobSource ? { jobSource: terminal.jobSource } : {}),
           projectId: project.id,
           worktreeId: worktree.id,
           launch: { type: terminal.type, sessionId: terminal.sessionId, autoApprove: terminal.autoApprove },

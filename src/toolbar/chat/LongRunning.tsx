@@ -1,3 +1,5 @@
+import { totalChatUsage } from "../../../shared/chat-usage";
+import { suggestCompaction } from "../../../shared/chat-context";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/useT";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
@@ -203,16 +205,63 @@ function Ring({ percent, color }: { percent: number; color: string }) {
  * the context is. Before the agent has reported its usage, the ring shows
  * the context.
  */
-export function UsageMeter({ transcript, agent }: { transcript: ChatTranscript; agent: string | null }) {
+export function UsageMeter({ transcript, agent, terminalId }: { transcript: ChatTranscript; agent: string | null; terminalId?: string }) {
+  const t = useT();
+  const [requesting, setRequesting] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const compacting = transcript.compaction?.status === "running";
+  const suggested = !transcript.contextStale && suggestCompaction(transcript.context);
+  const blocked = transcript.running || transcript.approvals.length > 0 || transcript.questions.length > 0 || transcript.jobs.some((j) => j.state === "running");
+  const compact = async () => {
+    if (!terminalId) return;
+    setRequesting(true);
+    try {
+      const result = await window.tacit.chat.compact(terminalId);
+      if (!result.ok) useNotificationStore.getState().notify("warn", result.reason ?? t.chat_compact_failed);
+    } catch (error) { useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)); }
+    finally { setRequesting(false); }
+  };
+  return <span className="flex items-center gap-1">
+    {terminalId && transcript.contextControls?.compact && <span className="relative flex" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setControlsOpen(false); }} onKeyDown={(e) => { if (e.key === "Escape") setControlsOpen(false); }}>
+      <button type="button" className="tc-rail-btn flex h-7 w-6 items-center justify-center" aria-label={t.chat_context_policy} aria-expanded={controlsOpen} title={suggested ? t.chat_compact_suggest : t.chat_context_policy} onClick={() => setControlsOpen((v) => !v)}>
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke={suggested ? "var(--amber)" : "currentColor"} strokeWidth="1.4" aria-hidden="true"><path d="M1 5h4V1m10 10h-4v4M5 5 1 1m10 10 4 4M11 1v4h4M5 15v-4H1" /></svg>
+      </button>
+      {controlsOpen && <div className="tc-float absolute bottom-full right-0 z-40 mb-2 flex w-[230px] flex-col gap-2 p-3 text-left">
+        <span className="tc-eyebrow">{t.chat_context_policy}</span>
+        <button type="button" className="tc-rail-btn h-7 px-1.5 text-[12px] text-[var(--text-primary)]" disabled={requesting || blocked || compacting}
+          title={compacting ? t.chat_compacting : blocked ? t.chat_compact_wait : t.chat_compact_hint} aria-label={t.chat_compact} onClick={() => void compact()}>{compacting ? t.chat_compacting : t.chat_compact}</button>
+        <select aria-label={t.chat_context_policy} title={t.chat_context_policy_hint} className="h-7 w-full bg-[var(--bg)] text-[12px] text-[var(--text-secondary)]" value={transcript.contextPolicy.mode === "suggest" ? "suggest" : String(transcript.contextPolicy.threshold)}
+          onChange={async (e) => {
+            const value = e.currentTarget.value;
+            try {
+              const result = await window.tacit.chat.configureContext(terminalId, { mode: value === "suggest" ? "suggest" : "auto", threshold: value === "suggest" ? transcript.contextPolicy.threshold : Number(value) });
+              if (!result.ok) useNotificationStore.getState().notify("warn", result.reason ?? t.chat_compact_failed);
+            } catch (error) { useNotificationStore.getState().notify("warn", String(error)); }
+          }}>
+          <option value="suggest">{t.chat_context_suggest_only}</option>
+          {[...new Set([200000, 300000, 500000, transcript.contextPolicy.threshold])].sort((a, b) => a - b).map((n) => <option key={n} value={String(n)}>{t.chat_context_auto} · {n / 1000}k</option>)}
+        </select>
+        <span className="text-[11px] leading-snug text-[var(--text-muted)]">{t.chat_context_policy_hint}</span>
+        {transcript.compaction?.status === "failed" && <span className="text-[11px] text-[var(--amber)]" role="status">{transcript.compaction.error ?? t.chat_compact_failed}</span>}
+      </div>}
+    </span>}
+    <AccountContextMeter transcript={transcript} agent={agent} />
+    {(transcript.compaction?.status === "failed" || transcript.compaction?.status === "interrupted") && <span className="text-[11px] text-[var(--amber)]" role="status" title={transcript.compaction.error ?? t.chat_compact_failed} aria-label={t.chat_compact_failed}>⚠</span>}
+  </span>;
+
+}
+
+function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript; agent: string | null }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const context = transcript.context;
+  const context = transcript.contextStale ? null : transcript.context;
+  const consumption = totalChatUsage(transcript.usage);
   const percent = contextPercent(context);
   const limit = transcript.limit;
   const used = limit?.usedPercent;
   // Before the agent's first reply nothing is known yet: an empty ring
   // that says so, rather than no meter at all.
-  if ((percent === null || !context) && used === undefined) {
+  if ((percent === null || !context) && used === undefined && !consumption) {
     return (
       <span className="flex h-7 shrink-0 items-center gap-1 px-1 text-[11px] text-[var(--text-muted)]" title={t.chat_context_pending} aria-label={t.chat_context_pending}>
         <Ring percent={0} color="var(--text-muted)" />
@@ -226,9 +275,9 @@ export function UsageMeter({ transcript, agent }: { transcript: ChatTranscript; 
   const windowMinutes = limitWindowMinutes(limit?.window);
   const icon = agentIcon(agent) ?? null;
   const agentName = agent ? (findAgentAdapter(agent)?.displayName ?? agent) : null;
-  const summary = percent !== null && context ? t.chat_context_detail(percent, formatTokens(context.used), formatTokens(context.window ?? 0)) : null;
+  const summary = context ? (percent !== null ? t.chat_context_detail(percent, formatTokens(context.used), formatTokens(context.window ?? 0)) : `${formatTokens(context.used)} ${t.chat_context}`) : null;
   const limitTitle = windowMinutes ? t.chat_limit_window_title(t.chat_limit_window(windowMinutes)) : t.chat_usage_limit;
-  const label = [used !== undefined ? `${limitTitle}: ${used}%` : null, summary].filter(Boolean).join(" · ");
+  const label = [used !== undefined ? `${limitTitle}: ${used}%` : null, summary, consumption ? t.chat_tokens_reported : null].filter(Boolean).join(" · ");
   return (
     <span className="relative flex shrink-0" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <button
@@ -242,7 +291,7 @@ export function UsageMeter({ transcript, agent }: { transcript: ChatTranscript; 
       >
         <Ring percent={used ?? percent ?? 0} color={used !== undefined ? usedTone : tone} />
         {/* The number says it's a meter, not a spinner. */}
-        <span className="ml-1 text-[11px] tabular-nums text-[var(--text-secondary)]">{Math.round(used ?? percent ?? 0)}%</span>
+        <span className="ml-1 text-[11px] tabular-nums text-[var(--text-secondary)]">{used !== undefined || percent !== null ? `${Math.round(used ?? percent ?? 0)}%` : "–"}</span>
       </button>
       {open && (
         <div
@@ -264,11 +313,17 @@ export function UsageMeter({ transcript, agent }: { transcript: ChatTranscript; 
               {resets && <span className="text-[12px] text-[var(--text-muted)]">{t.chat_limit_resets(resets)}</span>}
             </div>
           )}
-          {summary && percent !== null && (
+          {consumption && <div className="flex flex-col gap-0.5 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-secondary)]">
+            <span className="tc-eyebrow">{t.chat_tokens_reported}</span>
+            <span>{t.usage_input}: {formatTokens(consumption.input)} · {t.usage_output}: {formatTokens(consumption.output)}</span>
+            <span>{t.chat_tokens_cached}: {consumption.cacheKnown ? formatTokens(consumption.cacheRead) : "–"}</span>
+            <span className="leading-snug text-[var(--text-muted)]">{t.chat_tokens_scope}</span>
+          </div>}
+          {summary && (
             <div className={`flex flex-col gap-1 ${used !== undefined ? "border-t border-[var(--border)] pt-2" : ""}`}>
               <span className="tc-eyebrow">{t.chat_context}</span>
               <span aria-hidden="true" className="block h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]">
-                <span className="block h-1.5 rounded-full" style={{ width: `${percent}%`, background: tone }} />
+                <span className="block h-1.5 rounded-full" style={{ width: `${percent ?? 0}%`, background: tone }} />
               </span>
               <span className="text-[12px] text-[var(--text-secondary)]">{summary}</span>
               <span className="text-[11px] leading-snug text-[var(--text-muted)]">{t.chat_context_hint}</span>

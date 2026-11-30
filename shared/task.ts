@@ -179,7 +179,33 @@ export interface Message {
   state: "said" | "waiting" | "delivered" | "failed";
   /** The try it was for. */
   try?: string;
+  /** The task's files that came with it, by id. */
+  files?: string[];
 }
+
+/**
+ * A file attached to the task: picked or dropped (where it is, by its whole
+ * path), or pasted (copied into the task's own folder beside it, so it lasts
+ * as long as the task does). An agent on the task gets the path.
+ */
+export interface TaskFile {
+  id: string;
+  name: string;
+  /** Whole path. */
+  path: string;
+  kind: "image" | "file";
+  size: number;
+  /** A copy Tacit keeps with the task: removing it deletes the copy. A picked file is never deleted. */
+  kept?: boolean;
+  /** A small picture of it saved beside the task (whole path), when there is one. */
+  preview?: string;
+  at: string;
+  by: Actor;
+  /** The message it came with. */
+  message?: string;
+}
+/** How many files a task holds. */
+export const MAX_TASK_FILES = 100;
 
 export interface Landed {
   state: "none" | "uncommitted" | "committed" | "pushed";
@@ -221,6 +247,7 @@ export interface Task {
   decisions: Decision[];
   report: Report | null;
   messages: Message[];
+  files: TaskFile[];
   history: Array<{ at: string; by: Actor; text: string }>;
   suggestion: Suggestion | null;
   landed: Landed | null;
@@ -645,12 +672,35 @@ export function dismissStuck(task: Task, ctx: Ctx, requestId: string): Task {
 }
 
 /** Something said on the task: to the agent on a try, or just kept with it. */
-export function post(task: Task, ctx: Ctx, byName: string, text: string, tryId?: string): Task {
+export function post(task: Task, ctx: Ctx, byName: string, text: string, tryId?: string, fileIds: readonly string[] = []): Task {
   const words = text.trim().slice(0, 8000);
-  if (!words) throw new TaskError("A message needs words");
+  const files = fileIds.filter((id) => task.files.some((f) => f.id === id));
+  if (!words && files.length === 0) throw new TaskError("A message needs words");
   if (task.messages.length >= 2000) throw new TaskError("That conversation is full", 409);
   if (tryId) live(task, tryId);
-  return { ...task, messages: [...task.messages, { id: ctx.newId(), at: ctx.at, by: ctx.by, byName, text: words, state: tryId ? "waiting" : "said", ...(tryId ? { try: tryId } : {}) }], updated: ctx.at };
+  const id = ctx.newId();
+  const message: Message = { id, at: ctx.at, by: ctx.by, byName, text: words, state: tryId ? "waiting" : "said", ...(tryId ? { try: tryId } : {}), ...(files.length ? { files } : {}) };
+  return { ...task, messages: [...task.messages, message], files: task.files.map((f) => (files.includes(f.id) ? { ...f, message: id } : f)), updated: ctx.at };
+}
+
+/* ---------- files ---------- */
+
+/** Files added to it. One already there (the same path) isn't added twice. */
+export function addFiles(task: Task, ctx: Ctx, files: ReadonlyArray<Omit<TaskFile, "at" | "by">>): Task {
+  const fresh = files.filter((f, i) => !task.files.some((x) => x.path === f.path) && files.findIndex((x) => x.path === f.path) === i);
+  if (fresh.length === 0) return task;
+  if (task.files.length + fresh.length > MAX_TASK_FILES) throw new TaskError(`A task holds ${MAX_TASK_FILES} files at most`, 409);
+  const added = fresh.map((f) => ({ ...f, at: ctx.at, by: ctx.by }));
+  return say({ ...task, files: [...task.files, ...added] }, ctx, added.length === 1 ? `attached ${added[0].name}` : `attached ${added.length} files`);
+}
+export function removeFile(task: Task, ctx: Ctx, id: string): Task {
+  const f = task.files.find((x) => x.id === id);
+  if (!f) throw new TaskError("That file isn't there any more", 409);
+  return say({ ...task, files: task.files.filter((x) => x !== f), messages: task.messages.map((m) => (m.files?.includes(id) ? { ...m, files: m.files.filter((x) => x !== id) } : m)) }, ctx, `removed ${f.name}`);
+}
+/** Files as an agent reads them: a line each, name and whole path. */
+export function filesText(files: ReadonlyArray<Pick<TaskFile, "name" | "path" | "kind">>): string {
+  return files.map((f) => `- ${f.kind === "image" ? "Image" : "File"} ${f.name}: ${f.path}`).join("\n");
 }
 export function posted(task: Task, id: string, ok: boolean): Task {
   const m = task.messages.find((x) => x.id === id);
@@ -744,6 +794,22 @@ export function settleSuggestion(task: Task, ctx: Ctx, take: boolean): Task {
   return say(next, ctx, "accepted the suggestion");
 }
 
+/**
+ * The manager applying a suggested brief the user approved in chat ("go
+ * ahead"), on their quoted words: the brief changes as Accept changes it, and
+ * the user's words, who applied it and when are kept as a decision.
+ */
+export function applySuggestionOnWord(task: Task, ctx: Ctx, byName: string, userSaid: string): Task {
+  open(task);
+  if (!task.suggestion) throw new TaskError("There's no suggested brief waiting to be applied", 409);
+  const words = userSaid.replace(/\s+/g, " ").trim().slice(0, 1000);
+  if (!words) throw new TaskError("Quote the user's words approving it, in user_said");
+  const from = task.suggestion.byName;
+  const next = settleSuggestion(task, ctx, true);
+  const decided: Decision = { id: ctx.newId(), at: ctx.at, text: `Apply the brief ${from} suggested? (approved in chat; ${byName} applied it)`, answer: `“${words}”` };
+  return say({ ...next, decisions: [...next.decisions, decided] }, ctx, `applied the suggested brief: the user said in chat “${words}”`);
+}
+
 /* ---------- the brief, as an agent reads it ---------- */
 
 export function briefText(task: Task, tryId: string): string {
@@ -761,13 +827,14 @@ export function briefText(task: Task, tryId: string): string {
     task.doneWhen.length ? `Done when:\n${list(task.doneWhen.map((l) => `${l.text} [${l.id}]`))}` : "Nothing says when it's done. Say what you'll check before you start.",
     task.leaveAlone.trim() ? `Leave alone: ${task.leaveAlone.trim()}` : "",
     task.allowed.trim() ? `You may, without asking: ${task.allowed.trim()}. Anything else that can't be undone (deleting, sending, publishing, pushing): ask first with ask_approval.` : "Before anything that can't be undone (deleting, sending, publishing, pushing): ask first with ask_approval.",
+    task.files.length ? `Files attached to the task (open them from these paths):\n${filesText(task.files)}` : "",
     task.startFrom.length ? `Start from:\n${list(task.startFrom.map((r) => `${r.kind}: ${r.label}${r.target && r.target !== r.label ? ` (${r.target})` : ""}`))}` : "",
-    task.parts.length > 1 ? `Parts:\n${list(task.parts.map((p) => `${p.text}: ${p.state}${p.id === t.part ? " (yours)" : ""} [${p.id}]`))}` : "",
+    task.parts.length > 1 ? `Parts:\n${list(task.parts.map((p) => `${p.id === t.part || !part ? p.text : p.text.slice(0, 100)}: ${p.state}${p.id === t.part ? " (yours)" : ""} [${p.id}]`))}` : "",
     task.decisions.length ? `Decided:\n${list(task.decisions.map((d) => `${d.text} ${d.answer}`))}` : "",
     earlier.length ? `Tried before:\n${list(earlier.map((x) => `${x.name}: ${x.why}`))}` : "",
     t.note ? `Sent back with: ${t.note}` : "",
     said.length ? `The user also said, since it was last handed over:\n${list(said.map((m) => m.text))}` : "",
-    `When you finish, call finish_task (or \`tacit task finish ${task.id}\`): what you did, and ${task.doneWhen.length ? "for each line of Done when how you checked it" : "in `checked` how you checked it"}, or that you couldn't. Ending your turn isn't finishing. If you need a decision, call ask_user and carry on with what you can.`,
+    `This brief includes the task requirements and decisions; use get_task only for missing detail or later changes. When you finish, call finish_task (or \`tacit task finish ${task.id}\`): what you did, and ${task.doneWhen.length ? "for each line of Done when how you checked it" : "in `checked` how you checked it"}, or that you couldn't. Ending your turn isn't finishing. If you need a decision, call ask_user and carry on with what you can.`,
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -38,6 +38,7 @@ import {
   sceneDocumentToLegacyState,
 } from "./canvas/sceneProjection";
 import { clusterByTag } from "./clustering";
+import { JOB_ID } from "../shared/chat-jobs";
 import { validPtySize, type PtySize } from "../shared/pty-size";
 
 /** A saved terminal's Hydra ids, if they are whole. */
@@ -363,6 +364,14 @@ function heightFromSpan(span: LegacySpan, baseH: number): number {
   return rows * baseH + Math.max(0, rows - 1) * 8;
 }
 
+/** A damaged output-tile source stays read-only instead of becoming a shell. */
+function readJobSource(raw: unknown) {
+  if (raw === undefined) return undefined;
+  if (isRecord(raw) && typeof raw.terminalId === "string" && JOB_ID.test(raw.terminalId) && typeof raw.jobId === "string" && JOB_ID.test(raw.jobId))
+    return { terminalId: raw.terminalId, jobId: raw.jobId };
+  return { terminalId: "unavailable", jobId: "unavailable" };
+}
+
 const FREE_CANVAS_DEFAULT_TILE = { w: 640, h: 480 };
 
 function migrateProjects(projects: Record<string, unknown>[]): ProjectData[] {
@@ -447,6 +456,7 @@ function migrateProjects(projects: Record<string, unknown>[]): ProjectData[] {
                         : undefined,
                     // A manager that runs in the docked chat (T6) stays there.
                     chatMode: terminal.chatMode === true ? true : undefined,
+                    jobSource: readJobSource(terminal.jobSource),
                     customTitle:
                       typeof terminal.customTitle === "string"
                         ? terminal.customTitle
@@ -597,6 +607,7 @@ function normalizeStashedTerminals(raw: unknown): StashedTerminal[] {
           autoApprove:
             typeof t.autoApprove === "boolean" ? t.autoApprove : undefined,
           chatMode: t.chatMode === true ? true : undefined,
+          jobSource: readJobSource(t.jobSource),
           customTitle:
             typeof t.customTitle === "string" ? t.customTitle : undefined,
           focused: false,

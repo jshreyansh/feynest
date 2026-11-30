@@ -18,7 +18,7 @@ import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { panToTerminal } from "../../utils/panToTerminal";
 import { DrawCard } from "./DrawCard";
-import { canvasTool, createdTaskId, memoryTool, spawnedTerminalId, taskTool, toolRunSummary, isAwaitingReply, toThreadMessages, workerSpawn, type MemoryToolView, type TaskToolView } from "./threadMessages";
+import { canvasTool, createdTaskId, memoryTool, noteKind, spawnedTerminalId, taskTool, toolRunSummary, isAwaitingReply, toThreadMessages, workerSpawn, type MemoryToolView, type TaskToolView } from "./threadMessages";
 import { currentFolderPath, openFolderTool, workdeskMemoryTool } from "../../actions/folderTools";
 import { useCanvasRegistryStore } from "../../stores/canvasRegistryStore";
 import { askedView, isAskedTool, type AskedView } from "./askedModel";
@@ -688,14 +688,49 @@ function WorkingStatus({ transcript, waiting }: { transcript: ChatTranscript; wa
   );
 }
 
-/** A line between messages, not a reply: earlier turns summarized. */
+/** A line between messages, not a reply: earlier turns summarized, the briefing, a background job's report. */
 function NoteMessage() {
   const t = useT();
-  const part = useAuiState((s) => s.message.parts[0] as { type?: string; data?: { preTokens?: number; text?: string } } | undefined);
+  const part = useAuiState((s) => s.message.parts[0] as { type?: string; name?: string; data?: { preTokens?: number; text?: string } } | undefined);
+  const kind = noteKind(part);
   return (
     <MessageAnchor className="flex flex-col">
-      {part?.type === "data-briefing" ? <BriefingLine text={part.data?.text ?? ""} /> : <CompactedDivider preTokens={part?.data?.preTokens} t={t} />}
+      {kind === "briefing" ? (
+        <BriefingLine text={part?.data?.text ?? ""} />
+      ) : kind === "background" ? (
+        <BackgroundReportLine text={part?.data?.text} />
+      ) : kind === "allowed" ? (
+        <AllowedLine text={part?.data?.text} />
+      ) : (
+        <CompactedDivider preTokens={part?.data?.preTokens} t={t} />
+      )}
     </MessageAnchor>
+  );
+}
+
+/** An ask Tacit answered because Full access is on: what it allowed, on one quiet line. */
+function AllowedLine({ text }: { text?: string }) {
+  const t = useT();
+  const line = text ? `${t.chat_auto_allowed} · ${text}` : t.chat_auto_allowed;
+  return (
+    <div className="mb-2 flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]" title={line}>
+      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="var(--green)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+        <path d="M3.5 8.5l3 3 6-7" />
+      </svg>
+      <span className="min-w-0 truncate">{line}</span>
+    </div>
+  );
+}
+
+/** Before a turn the agent took on its own: what a background job reported, on one quiet line. */
+function BackgroundReportLine({ text }: { text?: string }) {
+  const t = useT();
+  const line = text ? `${t.chat_background_report} · ${text}` : t.chat_background_report;
+  return (
+    <div className="mb-2 flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]" title={line}>
+      <span className="h-1 w-1 shrink-0 rounded-full bg-[var(--text-muted)]" aria-hidden="true" />
+      <span className="min-w-0 truncate">{line}</span>
+    </div>
   );
 }
 
@@ -920,6 +955,18 @@ function ApprovalCard({
   const what =
     typeof input.command === "string" ? input.command : typeof input.summary === "string" ? input.summary : subjectOf(input) || JSON.stringify(approval.input).slice(0, 200);
   const title = approval.toolName === "Permissions" ? t.chat_approval_permissions : t.chat_approval_title(toolVerb(approval.toolName));
+  // Why the agent asks (Codex: network, outside its folder) and where it runs.
+  const reason = typeof input.reason === "string" && input.reason.trim() && input.summary === undefined ? input.reason.trim() : "";
+  const folder = typeof input.cwd === "string" && input.cwd ? input.cwd.replace(/^file:\/\//, "") : "";
+  const why = [reason, folder ? t.chat_approval_in_folder(folder) : ""].filter(Boolean).join(" · ");
+  // What "always" does here: Codex keeps a rule it proposed, or allows for the session only.
+  const rule = Array.isArray(input.rule) && input.rule.every((w) => typeof w === "string") ? (input.rule as string[]).join(" ") : "";
+  const always =
+    input.alwaysScope === "rule" && rule
+      ? { label: t.chat_approval_allow_rule, hint: t.chat_approval_allow_rule_hint(rule) }
+      : input.alwaysScope === "session"
+        ? { label: t.chat_approval_allow_session, hint: t.chat_approval_allow_session_hint }
+        : { label: t.chat_approval_allow_always, hint: t.chat_approval_allow_always_hint };
   const deny = (said: string) => {
     onAnswer(approval.requestId, "deny", said || undefined);
     if (said) onFollowUp?.(said);
@@ -928,6 +975,7 @@ function ApprovalCard({
     <CardFrame floating={floating} glass={glass} inline={inline} label={title}>
       <AskHead kind="approval" label={t.chat_card_approval} title={title} meta={more > 0 ? t.chat_approval_more(more) : undefined} />
       <AskWords>{what}</AskWords>
+      {why && <p className="mx-3 mt-1 text-[12px] leading-snug text-[var(--text-secondary)] [overflow-wrap:anywhere]">{why}</p>}
       {denying ? (
         <AskReply placeholder={t.chat_approval_deny_placeholder} action={t.chat_approval_deny} onSend={deny} onBack={() => setDenying(false)} />
       ) : (
@@ -954,8 +1002,8 @@ function ApprovalCard({
                   }}
                 >
                   <span className="flex min-w-0 flex-col items-start gap-0.5">
-                    <span className="text-[13px] text-[var(--text-primary)]">{t.chat_approval_allow_always}</span>
-                    <span className="tc-menu-option-detail">{t.chat_approval_allow_always_hint}</span>
+                    <span className="text-[13px] text-[var(--text-primary)]">{always.label}</span>
+                    <span className="tc-menu-option-detail [overflow-wrap:anywhere]">{always.hint}</span>
                   </span>
                 </button>
                 {onSwitchToAuto && (

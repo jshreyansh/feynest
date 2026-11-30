@@ -8,6 +8,8 @@ export interface ConfirmOptions {
   confirmTone?: ConfirmTone;
   /** Focus Cancel first, when cancelling is the safe answer. */
   focusCancel?: boolean;
+  cancelLabel?: string;
+  disableConfirm?: boolean;
 }
 
 /**
@@ -34,6 +36,8 @@ export function confirmAsync(options: ConfirmOptions): Promise<boolean> {
         confirmLabel={options.confirmLabel}
         confirmTone={options.confirmTone}
         focusCancel={options.focusCancel}
+        cancelLabel={options.cancelLabel}
+        disableConfirm={options.disableConfirm}
         onCancel={() => finish(false)}
         onConfirm={() => finish(true)}
       />,

@@ -29,6 +29,7 @@ import { TaskBar } from "../tasks/TaskBar";
 import { openTask } from "../tasks/taskActions";
 import { useTaskOfTerminal } from "../tasks/taskStore";
 import { LimitCard, PlanCard, QueuedMessages, UsageMeter, useQueue, useQueueSender } from "./chat/LongRunning";
+import { JobBar } from "./chat/JobBar";
 import { ComposerBox, useAttachments } from "./chat/Composer";
 import { useAutoGrow } from "../hooks/useAutoGrow";
 import { PaperclipIcon } from "./chat/Attachments";
@@ -1302,13 +1303,14 @@ export function WorkspaceManagerPill() {
             placeholder={running || queuedCount > 0 ? (chatMode ? t.chat_placeholder_queued : t.project_chat_placeholder_running) : t.project_chat_placeholder}
             attachments={attachments}
             settings={chatMode ? <ComposerSettings terminalId={managerTerminal.id} transcript={transcript} agent={managerTerminal.type} /> : undefined}
-            meter={chatMode ? <UsageMeter transcript={transcript} agent={managerTerminal.type} /> : undefined}
+            meter={chatMode ? <UsageMeter transcript={transcript} agent={managerTerminal.type} terminalId={managerTerminal.id} /> : undefined}
             canSend={(!!draft.trim() || attachments.items.length > 0) && !attachments.busy && !sending}
             running={running && chatMode && pendingMove !== "terminal"}
             onStop={() => void interruptManagerChat(managerTerminal.id)}
             behind={
               chatMode ? (
                 <>
+                  <JobBar terminalId={managerTerminal.id} agent={managerTerminal.type} />
                   <QueuedMessages
                     terminalId={managerTerminal.id}
                     onSendNow={(text, files) =>

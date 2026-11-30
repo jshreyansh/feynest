@@ -26,7 +26,10 @@ export type ThreadPart =
   | { readonly type: "data-turn-note"; readonly data: { readonly kind: "interrupted" | "error"; readonly error?: string } }
   /** A line between messages: earlier turns summarized to make room. */
   | { readonly type: "data-compacted"; readonly data: { readonly preTokens?: number } }
-  | { readonly type: "data-briefing"; readonly data: { readonly text: string } };
+  | { readonly type: "data-briefing"; readonly data: { readonly text: string } }
+  /** A line before a turn the agent took on its own: a background job reported. */
+  | { readonly type: "data-background"; readonly data: { readonly text?: string } }
+  | { readonly type: "data-allowed"; readonly data: { readonly text?: string } };
 
 export interface ThreadAttachment {
   readonly id: string;
@@ -79,6 +82,17 @@ function toPart(part: ChatPart): ThreadPart | null {
   }
 }
 
+/**
+ * Which note a note message is: "briefing", "background" or "compacted".
+ * toThreadMessages gives its part as `data-<kind>`, and assistant-ui hands
+ * it to the view as `{ type: "data", name: <kind> }`.
+ */
+export function noteKind(part: { type?: string; name?: string } | undefined): string | null {
+  if (!part?.type) return null;
+  if (part.type === "data") return part.name ?? null;
+  return part.type.startsWith("data-") ? part.type.slice("data-".length) : null;
+}
+
 export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessage[] {
   return messages.map((m) => {
     if (m.role === "user") {
@@ -109,7 +123,11 @@ export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessag
         content:
           m.kind === "briefing"
             ? [{ type: "data-briefing", data: { text: m.text ?? "" } }]
-            : [{ type: "data-compacted", data: m.preTokens !== undefined ? { preTokens: m.preTokens } : {} }],
+            : m.kind === "background"
+              ? [{ type: "data-background", data: m.text ? { text: m.text } : {} }]
+              : m.kind === "allowed"
+                ? [{ type: "data-allowed", data: m.text ? { text: m.text } : {} }]
+              : [{ type: "data-compacted", data: m.preTokens !== undefined ? { preTokens: m.preTokens } : {} }],
         status: { type: "complete", reason: "stop" },
         metadata: { custom: { note: true } },
       };

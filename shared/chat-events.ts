@@ -6,9 +6,17 @@
  * is built from them alone, so the view never knows which agent it shows.
  */
 
+import type { ChatUsage } from "./chat-usage";
+import type { ContextControls, Compaction, ContextPolicy } from "./chat-context";
+import type { ChatJobPatch } from "./chat-jobs";
+
 export type ChatBlockKind = "text" | "thinking" | "tool";
 
 export type ChatEvent =
+  | { kind: "context_policy"; policy: ContextPolicy }
+  | { kind: "usage"; usage: ChatUsage }
+  | { kind: "context_controls"; controls: ContextControls }
+  | { kind: "compaction"; compaction: Compaction }
   /** The agent's session id: what "Open in terminal" resumes. */
   | { kind: "session"; sessionId: string; model?: string }
   /** What the person sent, as the engine sent it. */
@@ -27,11 +35,23 @@ export type ChatEvent =
   /** The agent asks before using a tool; the turn waits for an answer. */
   | { kind: "approval_request"; requestId: string; toolName: string; input: unknown; toolCallId?: string }
   | { kind: "approval_settled"; requestId: string }
-  | { kind: "turn_ended"; outcome: "success" | "error" | "interrupted"; error?: string; durationMs?: number }
+  /** An ask Tacit answered itself because the person chose Full access; `what` is what it allowed. */
+  | { kind: "auto_allowed"; id: string; what: string }
+  | { kind: "turn_ended"; outcome: "success" | "error" | "interrupted"; error?: string; durationMs?: number; housekeeping?: boolean }
   /** How full the agent's context window is, in tokens; `window` when the agent says. */
   | { kind: "context"; used: number; window?: number }
   /** Earlier turns were summarized to make room; `preTokens` is how full it was before. */
   | { kind: "compacted"; trigger?: "auto" | "manual"; preTokens?: number }
+  /**
+   * A turn the person didn't start: something the agent runs in the
+   * background reported (a Monitor's event, a job that ended) and woke it
+   * (T-3). `text` is what it reported, when known. With an `id`, a later
+   * report of that id fills in the same note (Claude says what woke it
+   * only as the turn ends); `afterReply`: the turn's reply is already
+   * there, and the note goes before it; `drop`: it wasn't a background
+   * job after all, and the note goes.
+   */
+  | { kind: "background_report"; id?: string; text?: string; afterReply?: boolean; drop?: boolean }
   /** The agent's plan for this turn, replaced whole each time it changes. */
   | { kind: "plan"; steps: PlanStep[] }
   /**
@@ -61,6 +81,13 @@ export type ChatEvent =
    * from Claude's or Codex's session file does.
    */
   | { kind: "history"; events: ChatEvent[] }
+  /**
+   * Something the agent runs in the background started or changed (T-3,
+   * shared/chat-jobs.ts): a shell, a monitor, a subagent. `at` is when, ISO.
+   */
+  | { kind: "job"; job: ChatJobPatch; at?: string }
+  /** Everything the agent still runs in the background, by id: any other running job has ended. */
+  | { kind: "jobs_running"; ids: string[]; at?: string }
   /** The agent process ended. A non-zero code or an error means it failed. */
   | { kind: "exited"; code: number | null; error?: string };
 
@@ -138,4 +165,6 @@ export interface ChatSettings {
   model: string | null;
   effort: string | null;
   mode: string | null;
+  /** The mode the agent is working in now, when that isn't `mode` yet: Codex takes a new mode from its next turn. */
+  appliedMode?: string | null;
 }

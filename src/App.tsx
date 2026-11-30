@@ -43,7 +43,7 @@ import {
   createTerminalInScene,
   updateTerminalCustomTitleInScene,
 } from "./actions/terminalSceneActions";
-import { useProjectStore, generateId } from "./stores/projectStore";
+import { useProjectStore, generateId, createTerminal } from "./stores/projectStore";
 import { useBrowserTabStateStore } from "./stores/browserTabStateStore";
 import { useFileTileStore } from "./stores/fileTileStore";
 import { useBrowserCardStore } from "./stores/browserCardStore";
@@ -69,6 +69,7 @@ import { installWireMailbox, wiresWindowReady } from "./stores/wireMailboxStore"
 import { installRereadNotes } from "./canvas/rereadNotes";
 import { RulePrompts } from "./components/RulePrompts";
 import { findTerminal, getLivePtyId } from "./actions/terminalLookup";
+import { goToTerminal } from "./tasks/taskActions";
 import { browserActionContext } from "./browser/driveBrowserCard";
 import { browserBindingsForTerminal, sleepBrowserTile, startBrowserDriving, wakeBrowserTile } from "./browser/browserDriving";
 import {
@@ -133,6 +134,7 @@ import { logSlowRendererPath } from "./utils/devPerf";
 import { selectAllTerminalRuntime } from "./terminal/terminalRuntimeStore";
 import { performContextualSelectAll } from "./utils/contextualSelectAll";
 import { terminalStartedBy } from "../shared/worker-cap";
+import { notAFolderHere, pickFolder } from "../shared/workdesk-folders";
 import { startChromeAutoSync } from "./stores/chromeSyncStore";
 import { setWindowFullScreen } from "./toolbar/titleStripHeight";
 import { confirmAsync } from "./components/ui/confirmAsync";
@@ -679,13 +681,12 @@ export function App() {
         return JSON.parse(JSON.stringify(terminal));
       },
 
-      removeTerminal: (
+      removeTerminal: async (
         projectId: string,
         worktreeId: string,
         terminalId: string,
       ) => {
-        closeTerminalInScene(projectId, worktreeId, terminalId);
-        return true;
+        return await closeTerminalInScene(projectId, worktreeId, terminalId);
       },
 
       syncWorktrees: (projectPath: string, worktrees: any[]) => {
@@ -1017,7 +1018,7 @@ export function App() {
       // Backs close_node. The manager is recorded as the one who closed it,
       // with its reason; the same path as the close button otherwise, so the
       // PTY, the tile and the node's wires all go.
-      closeNode: (opts: {
+      closeNode: async (opts: {
         requesterTerminalId: string;
         kind: "terminal" | "browser";
         id: string;
@@ -1027,8 +1028,8 @@ export function App() {
         if (opts.kind === "terminal") {
           const found = findTerminal(opts.id);
           if (!found) return { ok: false, reason: "not_found" };
-          closeTerminalInScene(found.project.id, found.worktree.id, opts.id, by, opts.reason);
-          return { ok: true };
+          const closed = await closeTerminalInScene(found.project.id, found.worktree.id, opts.id, by, opts.reason);
+          return closed ? { ok: true } : { ok: false, reason: "jobs_kept_running" };
         }
         if (!useBrowserCardStore.getState().cards[opts.id]) {
           return { ok: false, reason: "not_found" };
@@ -1187,12 +1188,21 @@ export function App() {
         prompt?: string;
         position?: { x: number; y: number };
         connectTo?: ConnectionEndpoint;
+        /** One of this workdesk's folders (main checked it's a plain absolute path); absent, the requester's. */
+        folder?: string;
       }) => {
         const found = findTerminal(opts.requesterTerminalId);
         if (!found) return { ok: false, reason: "requester terminal not found" };
+        let where = { projectId: found.project.id, worktreeId: found.worktree.id, path: found.worktree.path };
+        if (opts.folder) {
+          const folders = useProjectStore.getState().projects.flatMap((p) => p.worktrees.map((w) => ({ projectId: p.id, worktreeId: w.id, path: w.path })));
+          const picked = pickFolder(folders, opts.folder);
+          if (!picked) return { ok: false, code: "not_a_workdesk_folder", reason: notAFolderHere(opts.folder, folders) };
+          where = picked;
+        }
         const terminal = createTerminalInScene({
-          projectId: found.project.id,
-          worktreeId: found.worktree.id,
+          projectId: where.projectId,
+          worktreeId: where.worktreeId,
           type: (opts.type as TerminalType | undefined) ?? "shell",
           initialPrompt: opts.prompt,
           origin: "agent",
@@ -1208,7 +1218,32 @@ export function App() {
             { by: `terminal:${opts.requesterTerminalId}` },
           );
         }
-        return { ok: true, id: terminal.id, x: terminal.x, y: terminal.y };
+        return { ok: true, id: terminal.id, x: terminal.x, y: terminal.y, folder: where.path };
+      },
+
+      // A tile that follows one of a chat's background jobs (T-3, main's
+      // chat:open-job-tile). Main picks the id and decides what it runs;
+      // here it's only placed beside the chat and wired to it. The person
+      // asked for it, so it's theirs, not a worker.
+      openJobTile: (opts: { chatTerminalId: string; id: string; title: string; jobId: string; onlyExisting?: boolean }) => {
+        const existingOutput = useProjectStore.getState().projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals)).find((t) => t.jobSource?.terminalId === opts.chatTerminalId && t.jobSource.jobId === opts.jobId);
+        const existingId = existingOutput?.id ?? (findTerminal(opts.id) ? opts.id : null);
+        if (existingId) {
+          goToTerminal(existingId);
+          return { ok: true, id: existingId };
+        }
+        if (opts.onlyExisting) return { ok: false };
+        const chat = findTerminal(opts.chatTerminalId);
+        if (!chat) return { ok: false, reason: "chat terminal not found" };
+        const made = { ...createTerminal("shell", opts.title, undefined, undefined, "user", opts.chatTerminalId), id: opts.id, jobSource: { terminalId: opts.chatTerminalId, jobId: opts.jobId } };
+        const terminal = createTerminalInScene({
+          projectId: chat.project.id,
+          worktreeId: chat.worktree.id,
+          terminal: made,
+          parentTerminalId: opts.chatTerminalId,
+        });
+        goToTerminal(terminal.id);
+        return { ok: true, id: terminal.id };
       },
 
       // Backs the list_browser_profiles MCP tool. Withheld profiles are

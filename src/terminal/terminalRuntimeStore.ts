@@ -2333,7 +2333,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
 export function ensureTerminalRuntime(meta: TerminalRuntimeMeta) {
   // A manager running in the chat has no terminal process; one left over
   // from before the switch is stopped, so only one owns the session.
-  if (meta.terminal.chatMode) {
+  if (meta.terminal.chatMode || meta.terminal.jobSource) {
     if (runtimeRegistry.has(meta.terminal.id)) {
       destroyTerminalRuntime(meta.terminal.id, { caller: "ensureTerminalRuntime", reason: "terminal_moved_to_chat" });
     }

@@ -19,6 +19,7 @@ import { QuestionForm } from "./QuestionForm";
 import { ComposerSettings } from "./ComposerSettings";
 import { LimitCard, PlanCard, QueuedMessages, UsageMeter, useQueue, useQueueSender } from "./LongRunning";
 import { ComposerBox, useAttachments } from "./Composer";
+import { JobBar } from "./JobBar";
 import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 
 const notifyFailure = (error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
@@ -159,9 +160,10 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
         compact={compact}
         agent={agent}
         settings={<ComposerSettings terminalId={terminalId} transcript={transcript} agent={agent} />}
-        meter={<UsageMeter transcript={transcript} agent={agent} />}
+        meter={<UsageMeter transcript={transcript} agent={agent} terminalId={terminalId} />}
         behind={
           <>
+            <JobBar terminalId={terminalId} agent={agent} />
             <QueuedMessages terminalId={terminalId} onSendNow={(text, attachments) => void sendNow(text, attachments).catch(notifyFailure)} />
             <CanvasAsks terminalId={terminalId} />
             <ApprovalCards

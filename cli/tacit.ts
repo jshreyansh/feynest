@@ -687,7 +687,8 @@ async function main() {
       }
     } else if (group === "terminal") {
       if (command === "create") {
-        const wtIdx = rest.indexOf("--worktree");
+        // --folder and --worktree are the same: one of the workdesk's folders.
+        const wtIdx = rest.indexOf("--folder") >= 0 ? rest.indexOf("--folder") : rest.indexOf("--worktree");
         const typeIdx = rest.indexOf("--type");
         const promptIdx = rest.indexOf("--prompt");
         const parentIdx = rest.indexOf("--parent-terminal");
@@ -705,7 +706,7 @@ async function main() {
         const repoPath = repoIdx >= 0 ? rest[repoIdx + 1] : undefined;
         const resumeSessionId = resumeIdx >= 0 ? rest[resumeIdx + 1] : undefined;
         if (!worktree) {
-          console.error("--worktree is required");
+          console.error("--folder is required: one of this workdesk's folders (tacit project list shows them)");
           process.exit(1);
         }
         const result = await request("POST", "/terminal/create", {
@@ -1012,7 +1013,7 @@ async function main() {
         "  worktree remove --repo <p> --path <p>      Remove a worktree",
       );
       console.log(
-        "  terminal create --worktree <p> --type <t>   Create terminal",
+        "  terminal create --folder <p> --type <t>     Create terminal in one of the workdesk's folders (--worktree works too)",
       );
       console.log(
         "  terminal list [--worktree <p>]              List terminals",

@@ -12,6 +12,8 @@ export interface SettingsView {
   effort: string | null;
   modes: ChatModeOption[];
   mode: ChatModeOption | null;
+  /** The mode the agent is still working in, when the one picked applies only from its next turn. */
+  stillIn: ChatModeOption | null;
 }
 
 export function settingsView(t: Pick<ChatTranscript, "capabilities" | "settings">): SettingsView | null {
@@ -21,7 +23,9 @@ export function settingsView(t: Pick<ChatTranscript, "capabilities" | "settings"
   const efforts = model?.efforts ?? [];
   const effort = t.settings.effort && efforts.includes(t.settings.effort) ? t.settings.effort : (model?.defaultEffort ?? null);
   const mode = modes.find((m) => m.id === t.settings.mode) ?? null;
-  return { models, model, efforts, effort, modes, mode };
+  const applied = t.settings.appliedMode;
+  const stillIn = applied && mode && applied !== mode.id ? (modes.find((m) => m.id === applied) ?? null) : null;
+  return { models, model, efforts, effort, modes, mode, stillIn };
 }
 
 /** Whether an approval card can offer Auto: the agent has an Auto mode and the chat isn't in it. */

@@ -1,5 +1,8 @@
+import { DEFAULT_CONTEXT_POLICY, contextPolicy, type ContextPolicy } from "../../shared/chat-context";
+import { EMPTY_TRANSCRIPT, reduceChat, type ChatTranscript } from "../../shared/chat-transcript";
 import { randomUUID } from "node:crypto";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
+import { JOB_ID, readableAgentLog, cutOffAll, patchJob, settleRunning, type ChatJob } from "../../shared/chat-jobs";
 import { startClaudeDriver, startCodexDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
 
 /**
@@ -62,10 +65,26 @@ export interface ChatEngineDeps {
   modes?: {
     get: (agent: ChatAgent) => string | null;
     set: (agent: ChatAgent, mode: string) => void;
+    /** The mode picked for one chat, kept across restarts (T-11): Full access too, which a new chat never starts in. */
+    getContext?: (terminalId: string) => ContextPolicy | null;
+    setContext?: (terminalId: string, policy: ContextPolicy) => void;
+    getChat?: (terminalId: string) => string | null;
+    setChat?: (terminalId: string, mode: string | null) => void;
   };
   log?: (line: string) => void;
   now?: () => Date;
+  /** The last `bytes` of a job's output file, or null when it can't be read (T-3). */
+  readTail?: (path: string, bytes: number) => Promise<string | null>;
+  /** Main-owned job snapshots; restored lifecycle states are decided by the store. */
+  jobState?: {
+    get(terminalId: string): ChatJob[];
+    set(terminalId: string, jobs: readonly ChatJob[]): void;
+    delete(terminalId: string): void;
+  };
 }
+
+/** How much of a job's output the chat shows: its latest lines. */
+export const JOB_OUTPUT_BYTES = 64 * 1024;
 
 /**
  * Modes a new chat may start in because an earlier one picked them. Plan
@@ -74,6 +93,11 @@ export interface ChatEngineDeps {
  * time rather than carried from one chat to the next.
  */
 const NOT_KEPT_MODES = new Set(["plan", "full-access"]);
+
+/** The mode a chat keeps for itself: any it was set to except Plan, which is for one piece of work. */
+export function chatMode(mode: string | null | undefined): string | null {
+  return mode && mode !== "plan" ? mode : null;
+}
 
 export function keptMode(mode: string | null | undefined): string | null {
   return mode && !NOT_KEPT_MODES.has(mode) ? mode : null;
@@ -108,20 +132,35 @@ interface ChatSession {
   agent: ChatAgent;
   driver: ChatDriver | null;
   events: ChatEvent[];
+  /** Bounded control state: never replay the full transcript on every send or turn end. */
+  control: ChatTranscript;
   sessionId: string | null;
   cwd: string;
   /** What the person picked (model, effort, mode), set again when the agent restarts. */
   chosen?: Partial<ChatSettings>;
+  /** What it runs in the background, folded from its job events: what stop and output may name. */
+  jobs: ChatJob[];
+  /** Only this launch may emit into the session. Null once stopped or exited. */
+  generation: symbol | null;
+  requestedCompaction?: boolean;
+  autoCompactFailed?: boolean;
+  lastCompactionAt?: number;
+  postCompactionContext?: number;
+  awaitingPostCompactionContext?: boolean;
 }
 
 /** What a replayed history doesn't replace: the agent's own state, not the conversation. */
-const KEPT_ACROSS_HISTORY: ReadonlySet<ChatEvent["kind"]> = new Set(["session", "capabilities", "settings", "rate_limit", "context"]);
+const KEPT_ACROSS_HISTORY: ReadonlySet<ChatEvent["kind"]> = new Set(["session", "capabilities", "settings", "rate_limit", "context", "usage", "context_controls", "context_policy"]);
 
 /** Events kept per chat; the oldest go first. Deltas are merged, so this is a long conversation. */
 const MAX_EVENTS = 20_000;
 
 /** Adds an event, merging it into the last one when both are deltas of the same block. */
 export function appendEvent(events: ChatEvent[], event: ChatEvent): void {
+  if (event.kind === "usage") {
+    const at = events.findIndex((e) => e.kind === "usage" && e.usage.id === event.usage.id);
+    if (at >= 0) { events[at] = event; return; }
+  }
   const last = events[events.length - 1];
   if (last && last.kind === event.kind && "key" in last && "key" in event && last.key === event.key) {
     if (event.kind === "text_delta" && last.kind === "text_delta") {
@@ -141,6 +180,12 @@ export function appendEvent(events: ChatEvent[], event: ChatEvent): void {
   if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS);
 }
 
+function reduceControl(view: ChatTranscript, event: ChatEvent): ChatTranscript {
+  if (!["session", "context", "context_controls", "context_policy", "compaction", "compacted", "settings", "user_message", "block_start", "turn_ended", "exited", "approval_request", "approval_settled", "question_request", "question_settled", "rate_limit"].includes(event.kind)) return view;
+  const next = reduceChat(view, event);
+  return { ...next, messages: [], usage: {}, jobs: [] };
+}
+
 export class ChatEngine {
   private readonly sessions = new Map<string, ChatSession>();
   private readonly starting = new Map<string, Promise<void>>();
@@ -153,7 +198,12 @@ export class ChatEngine {
 
   /** The chat's events so far, for a window catching up. */
   snapshot(terminalId: string): ChatEvent[] {
-    return [...(this.sessions.get(terminalId)?.events ?? [])];
+    const session = this.sessions.get(terminalId);
+    // History replacement and event trimming must not replace the folded jobs.
+    return [
+      ...(session?.events ?? []).filter((e) => e.kind !== "job" && e.kind !== "jobs_running"),
+      ...this.jobs(terminalId).map((job): ChatEvent => ({ kind: "job", job })),
+    ];
   }
 
   /** Starts the manager's agent in chat mode; a second call while it runs does nothing. */
@@ -161,35 +211,47 @@ export class ChatEngine {
     if (this.isRunning(request.terminalId)) return Promise.resolve();
     const inFlight = this.starting.get(request.terminalId);
     if (inFlight) return inFlight;
-    const run = this.launch(request).finally(() => this.starting.delete(request.terminalId));
+    const run = this.launch(request).finally(() => {
+      if (this.starting.get(request.terminalId) === run) this.starting.delete(request.terminalId);
+    });
     this.starting.set(request.terminalId, run);
     return run;
   }
 
   private async launch(request: ChatStartRequest): Promise<void> {
     const existing = this.sessions.get(request.terminalId);
-    const session: ChatSession = existing ?? { agent: request.agent, driver: null, events: [], sessionId: request.sessionId, cwd: request.cwd };
+    const session: ChatSession = existing ?? { agent: request.agent, driver: null, events: [], control: EMPTY_TRANSCRIPT, sessionId: request.sessionId, cwd: request.cwd, jobs: this.restoredJobs(request.terminalId), generation: null };
     session.agent = request.agent;
     session.cwd = request.cwd;
     session.sessionId = request.sessionId ?? session.sessionId;
     this.sessions.set(request.terminalId, session);
+    const generation = Symbol(request.terminalId);
+    session.generation = generation;
+    session.autoCompactFailed = false;
+    const ownsSession = () => this.sessions.get(request.terminalId) === session && session.generation === generation;
     if (session.sessionId && this.deps.loadHistory && !REPLAYS_HISTORY.has(request.agent)) {
       try {
         const history = await this.deps.loadHistory(request.agent, session.sessionId);
-        if (history) session.events = [...history];
+        if (!ownsSession()) return;
+        if (history) { session.events = [...history]; session.control = history.reduce(reduceControl, EMPTY_TRANSCRIPT); }
       } catch (error) {
         this.deps.log?.(`[chat] history for ${request.terminalId} unreadable: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    if (!ownsSession()) return;
+    this.record(request.terminalId, { kind: "context_policy", policy: this.deps.modes?.getContext?.(request.terminalId) ?? session.control.contextPolicy ?? DEFAULT_CONTEXT_POLICY });
+    this.record(request.terminalId, { kind: "context_controls", controls: { compact: false } });
+    session.control = { ...session.control, contextStale: true, running: false, approvals: [], questions: [], compaction: null };
     const kept = this.deps.limits?.get(request.agent);
     if (kept && limitStillHolds(kept, this.deps.now?.() ?? new Date())) this.record(request.terminalId, kept);
     let launch: ChatLaunch;
     try {
       launch = await this.deps.prepare(request);
     } catch (error) {
-      this.record(request.terminalId, { kind: "exited", code: null, error: error instanceof Error ? error.message : String(error) });
+      if (ownsSession()) this.record(request.terminalId, { kind: "exited", code: null, error: error instanceof Error ? error.message : String(error) });
       return;
     }
+    if (!ownsSession()) return;
     const start = request.agent === "codex" ? startCodexDriver : request.agent === "opencode" ? startOpenCodeDriver : startClaudeDriver;
     const driver = start({
       command: launch.command,
@@ -198,36 +260,109 @@ export class ChatEngine {
       env: launch.env,
       sessionId: session.sessionId,
       spawn: this.deps.spawn,
-      emit: (event) => this.record(request.terminalId, event),
+      emit: (event) => {
+        if (ownsSession()) this.record(request.terminalId, event);
+      },
       log: this.deps.log,
     });
+    // A synchronous spawn failure may already have ended this generation.
+    if (!ownsSession()) return;
     session.driver = driver;
-    const startMode = keptMode(this.deps.modes?.get(request.agent));
+    const startMode = chatMode(this.deps.modes?.getChat?.(request.terminalId)) ?? keptMode(this.deps.modes?.get(request.agent));
     const chosen = { ...(startMode ? { mode: startMode } : {}), ...session.chosen };
     if (Object.keys(chosen).length > 0) driver.configure(chosen);
   }
 
-  private record(terminalId: string, event: ChatEvent): void {
+  private record(terminalId: string, event: ChatEvent, disconnectReason: "agent" | "restart" = "agent"): void {
     const session = this.sessions.get(terminalId);
     if (!session) return;
+    const previousJobs = session.jobs;
+    if (event.kind === "turn_ended" && session.requestedCompaction) {
+      event = { ...event, housekeeping: true };
+      session.requestedCompaction = false;
+    }
+    if (event.kind === "compaction" && (event.compaction.status === "failed" || event.compaction.status === "interrupted")) session.autoCompactFailed = true;
+    if (event.kind === "compacted") {
+      session.autoCompactFailed = false;
+      session.lastCompactionAt = (this.deps.now?.() ?? new Date()).getTime();
+      session.awaitingPostCompactionContext = true;
+    }
+    if (event.kind === "context" && session.awaitingPostCompactionContext) {
+      session.postCompactionContext = event.used;
+      session.awaitingPostCompactionContext = false;
+    }
+    if (event.kind === "turn_ended" || event.kind === "exited") {
+      const view = session.control;
+      if (view.compaction?.status === "running") this.record(terminalId, { kind: "compaction", compaction: { status: event.kind === "exited" || event.outcome === "interrupted" ? "interrupted" : "failed", error: "The agent ended without confirming compaction." } });
+    }
     if (event.kind === "session") session.sessionId = event.sessionId;
-    if (event.kind === "exited") session.driver = null;
+    if (event.kind === "exited") {
+      session.driver = null;
+      session.requestedCompaction = false;
+      session.generation = null;
+      session.jobs = cutOffAll(session.jobs, (this.deps.now?.() ?? new Date()).toISOString(), disconnectReason);
+    }
+    if (event.kind === "job") session.jobs = patchJob(session.jobs, event.job, event.at);
+    if (event.kind === "jobs_running") session.jobs = settleRunning(session.jobs, event.ids, event.at);
+    if (session.jobs !== previousJobs) this.deps.jobState?.set(terminalId, session.jobs.map((job) => ({ ...job })));
     if (event.kind === "rate_limit") this.deps.limits?.set(session.agent, event);
     if (event.kind === "history") {
       // Replaces the conversation held; what the agent said about itself stays.
-      session.events = [...event.events, ...session.events.filter((e) => KEPT_ACROSS_HISTORY.has(e.kind))];
+      const incoming = new Set(event.events.map((e) => e.kind));
+      session.events = [...event.events, ...session.events.filter((e) => KEPT_ACROSS_HISTORY.has(e.kind) && !(incoming.has(e.kind) && (e.kind === "context" || e.kind === "context_controls")))];
+      session.control = session.events.reduce(reduceControl, EMPTY_TRANSCRIPT);
       this.deps.onEvent(terminalId, event);
       return;
     }
+    session.control = reduceControl(session.control, event);
     appendEvent(session.events, event);
     this.deps.onEvent(terminalId, event);
-    if (event.kind === "turn_ended") this.deps.onTurnEnded?.(terminalId, session.sessionId);
+    if (event.kind === "turn_ended" && !event.housekeeping) this.deps.onTurnEnded?.(terminalId, session.sessionId);
+    if (event.kind === "turn_ended" && event.outcome === "success") {
+      // Let native queues and the renderer's queued messages settle first. Recheck
+      // generation and activity when executing, never interrupt a newly started turn.
+      const generation = session.generation;
+      setTimeout(() => {
+        if (!generation || this.sessions.get(terminalId) !== session || session.generation !== generation || session.autoCompactFailed) return;
+        const view = session.control;
+        if (view.contextPolicy.mode !== "auto" || view.contextStale || !view.context || !Number.isFinite(view.context.used) || view.context.used < view.contextPolicy.threshold || view.limit?.status === "limited") return;
+        const now = (this.deps.now?.() ?? new Date()).getTime();
+        if (session.lastCompactionAt !== undefined && now - session.lastCompactionAt < 5 * 60_000) return;
+        if (session.postCompactionContext !== undefined && view.context.used - session.postCompactionContext < 50_000) return;
+        this.compact(terminalId);
+      }, 0);
+    }
+  }
+
+  configureContext(terminalId: string, raw: unknown): { ok: boolean; reason?: string } {
+    const policy = contextPolicy(raw);
+    if (!policy || !this.sessions.has(terminalId)) return { ok: false, reason: "Invalid chat context settings." };
+    try { this.deps.modes?.setContext?.(terminalId, policy); }
+    catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+    this.record(terminalId, { kind: "context_policy", policy });
+    return { ok: true };
+  }
+
+  /** A native compaction is an operation on this session, never arbitrary command text. */
+  compact(terminalId: string): { ok: boolean; reason?: string } {
+    const session = this.sessions.get(terminalId);
+    if (!session?.driver?.compact) return { ok: false, reason: "This chat is not ready for compaction." };
+    const view = session.control;
+    if (!view.contextControls?.compact) return { ok: false, reason: "This agent has not advertised native compaction." };
+    if (view.running || view.approvals.length || view.questions.length || session.jobs.some((j) => j.state === "running")) return { ok: false, reason: "Wait for this chat's turn, questions and background jobs to finish." };
+    session.requestedCompaction = true;
+    this.record(terminalId, { kind: "compaction", compaction: { status: "running" } });
+    session.driver.compact();
+    return { ok: true };
   }
 
   /** Sends the person's message and its files. False when no agent is running for this manager. */
   send(terminalId: string, text: string, attachments: readonly ChatAttachment[] = []): boolean {
     const session = this.sessions.get(terminalId);
     if (!session?.driver) return false;
+    if (text.trim() === "/compact" && attachments.length === 0) return this.compact(terminalId).ok;
+    const view = session.control;
+    if (view.compaction?.status === "running") return false;
     this.record(terminalId, {
       kind: "user_message",
       id: randomUUID(),
@@ -237,6 +372,45 @@ export class ChatEngine {
     });
     session.driver.send(text, attachments);
     return true;
+  }
+
+  /** What the chat's agent runs in the background now and ran before, oldest first. */
+  jobs(terminalId: string): ChatJob[] {
+    return (this.sessions.get(terminalId)?.jobs ?? this.restoredJobs(terminalId)).map((job) => ({ ...job }));
+  }
+
+  private restoredJobs(terminalId: string): ChatJob[] {
+    // Old native ids are never stoppable merely because a new driver starts.
+    return (this.deps.jobState?.get(terminalId) ?? []).map((job) => ({ ...job, canStop: false }));
+  }
+
+  /**
+   * Stops one of the chat's running jobs. False when the chat has no such
+   * running job or its agent gives no way to stop it; the job shows as
+   * stopping until the agent says it ended.
+   */
+  stopJob(terminalId: string, jobId: string): boolean {
+    if (!JOB_ID.test(jobId)) return false;
+    const session = this.sessions.get(terminalId);
+    const job = session?.jobs.find((j) => j.id === jobId);
+    if (!session?.driver?.stopJob || !job || job.state !== "running" || !job.canStop) return false;
+    this.record(terminalId, { kind: "job", job: { id: jobId, stopping: true } });
+    session.driver.stopJob(jobId);
+    return true;
+  }
+
+  /** A job's latest output: what the driver holds, or the end of the file the agent named for it. */
+  async jobOutput(terminalId: string, jobId: string): Promise<string | null> {
+    if (!JOB_ID.test(jobId)) return null;
+    const session = this.sessions.get(terminalId);
+    const job = this.jobs(terminalId).find((j) => j.id === jobId);
+    if (!job) return null;
+    const held = session?.driver?.jobOutput?.(jobId);
+    if (held != null) return held;
+    if (!job.outputFile || !this.deps.readTail) return null;
+    const text = await this.deps.readTail(job.outputFile, JOB_OUTPUT_BYTES);
+    // A subagent's output file is its own log, one JSON record a line: shown as what it did.
+    return text !== null && (job.kind === "agent" || job.kind === "workflow") ? (readableAgentLog(text) ?? text) : text;
   }
 
   /** The folder the chat's agent works in. */
@@ -263,24 +437,37 @@ export class ChatEngine {
     session.chosen = { ...session.chosen, ...settings };
     const kept = keptMode(settings.mode);
     if (kept) this.deps.modes?.set(session.agent, kept);
+    if (settings.mode) {
+      this.deps.log?.(`[chat] ${terminalId} (${session.agent}) mode -> ${settings.mode}`);
+      this.deps.modes?.setChat?.(terminalId, chatMode(settings.mode));
+    }
     session.driver?.configure(settings);
   }
 
   /** Stops the agent; the conversation so far is kept for the chat to show. */
-  stop(terminalId: string): void {
+  stop(terminalId: string, reason: "agent" | "restart" = "agent"): void {
     const session = this.sessions.get(terminalId);
-    session?.driver?.stop();
-    if (session) session.driver = null;
+    if (!session) return;
+    const driver = session.driver;
+    const active = session.generation !== null;
+    // Invalidate before stop(): killing may emit synchronously or much later.
+    session.generation = null;
+    session.driver = null;
+    this.starting.delete(terminalId);
+    if (active) this.record(terminalId, { kind: "exited", code: null }, reason);
+    driver?.stop();
   }
 
   /** Forgets a manager entirely (its terminal was closed). */
   forget(terminalId: string): void {
+    this.deps.modes?.setChat?.(terminalId, null);
     this.stop(terminalId);
     this.sessions.delete(terminalId);
+    this.deps.jobState?.delete(terminalId);
   }
 
-  stopAll(): void {
-    for (const id of [...this.sessions.keys()]) this.stop(id);
+  stopAll(reason: "agent" | "restart" = "agent"): void {
+    for (const id of [...this.sessions.keys()]) this.stop(id, reason);
   }
 
   agentOf(terminalId: string): ChatAgent | null {

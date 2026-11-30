@@ -1,3 +1,4 @@
+import { hasRunningChatJobs, settleChatJobsBeforeLeaving } from "./chatJobLifecycle";
 import type { HydraIdentity, TerminalData, TerminalOrigin, TerminalType } from "../types";
 import {
   createTerminal as createProjectTerminal,
@@ -233,13 +234,14 @@ export function focusTerminalInScene(
   useProjectStore.getState().setFocusedTerminal(terminalId, options);
 }
 
-export function closeTerminalInScene(
+export async function closeTerminalInScene(
   projectId: string,
   worktreeId: string,
   terminalId: string,
   closedBy: CaptureActor = "user",
   reason?: string,
-): void {
+): Promise<boolean> {
+  if (hasRunningChatJobs(terminalId) && !(await settleChatJobsBeforeLeaving(terminalId, "close"))) return false;
   destroyTerminalRuntime(terminalId, {
     caller: "closeTerminalInScene",
     reason: "close_terminal",
@@ -256,6 +258,7 @@ export function closeTerminalInScene(
     by: closedBy,
     ...(reason ? { reason } : {}),
   });
+  return true;
 }
 
 export function updateTerminalCustomTitleInScene(

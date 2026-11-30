@@ -74,3 +74,18 @@ test("the picked mode is saved per agent and read back after a restart", () => {
   assert.equal(chatModeStore(file).get("opencode"), null);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("context policy is kept for its chat independently of permission mode", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-context-policy-"));
+  try {
+    const file = path.join(dir, "modes.json");
+    const store = chatModeStore(file);
+    store.setChat("a", "full-access");
+    store.setContext("a", { mode: "suggest", threshold: 200_000 });
+    const restored = chatModeStore(file);
+    assert.deepEqual(restored.getContext("a"), { mode: "suggest", threshold: 200_000 });
+    assert.equal(restored.getChat("a"), "full-access");
+    assert.equal(restored.getContext("b"), null);
+    assert.throws(() => restored.setContext("a", { mode: "auto", threshold: NaN }));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

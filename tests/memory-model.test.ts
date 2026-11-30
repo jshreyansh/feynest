@@ -216,3 +216,21 @@ test("search matches every word, titles first, and skips pending notes", () => {
   const hits = searchNotes(notes, "release");
   assert.deepEqual(hits.map((h) => h.note.name), ["release-steps", "misc"]);
 });
+
+test("lean workers defer fact bodies while preserving rules, decisions, native memory and recall references", () => {
+  const input = briefInput({ lean: true, folder: [
+    note({ name: "reference", kind: "reference", description: "Historical research", body: "HISTORY ".repeat(70) }),
+    note({ name: "rule", kind: "decision", description: "Release rule", body: "Never publish without approval." }),
+    note({ name: "testing", kind: "howto", description: "Testing rule", body: "Run the meaningful checks." }),
+  ] });
+  const lean = buildBrief(input);
+  const old = buildBrief({ ...input, lean: false });
+  assert.match(lean.text, /Never publish without approval/);
+  assert.match(lean.text, /Run the meaningful checks/);
+  assert.match(lean.text, /recall.*reference/);
+  assert.doesNotMatch(lean.text, /HISTORY/);
+  assert.ok(lean.listed.includes("folder/reference"));
+  assert.ok(lean.text.length < old.text.length);
+  const manager = buildBrief({ ...input, role: "manager" });
+  assert.match(manager.text, /HISTORY/);
+});

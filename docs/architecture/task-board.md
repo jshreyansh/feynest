@@ -221,7 +221,11 @@ arrows, undo and selecting are the board's. Wires end at them as at tiles
 
 - Tools: `list_tasks`, `get_task`, `create_task`, `take_part`, `report_part`,
   `finish_task`, `ask_user`, `ask_approval`, `withdraw_question`,
-  `suggest_task_text`, and for the workdesk manager `hand_over_task`.
+  `suggest_task_text`, and for the workdesk manager `hand_over_task` and
+  `apply_suggestion`. The last applies a pending suggested brief as Accept
+  would, but only with `user_said`, the user's own words approving it in chat;
+  the task keeps them as a decision (who applied it, when) and in its history,
+  and agents on the task are told what changed. Anyone else only suggests.
   `update_task` is gone: it could say done with nothing behind it.
 - Always the agent's own workdesk, and only its own try. An agent can't set what
   it's allowed, or loosen a check; changing a brief is a suggestion.
@@ -231,6 +235,18 @@ arrows, undo and selecting are the board's. Wires end at them as at tiles
   (`TaskRunner.doReach`). Agents only, never a shell; within the worker limit;
   the wire stays. A guardrail, not a sandbox: an agent's own shell can do what
   its CLI allows.
+- **Where a worker works** (`shared/workdesk-folders.ts`). `spawn_terminal`
+  takes `folder` and `tacit terminal create` takes `--folder`: one of the
+  workdesk's folders or worktrees, or a folder inside one (it opens in the
+  deepest that holds it), never any other path; main checks it's a plain
+  absolute path, the renderer that it's the workdesk's. A try records the
+  folder its terminal is in (`Try.worktree`), and finishing reads changed files
+  there. `hand_over_task` from the manager to a worker outside the task's
+  folder is refused with what to do instead (spawn one there), unless it
+  passes `elsewhere: true`; what you hand over yourself isn't refused. Either
+  way the task says the worker isn't in its folder. `take_part` from another
+  folder answers with where changes will be read from. Telling a worker to `cd`
+  elsewhere isn't seen: its changes there aren't read.
 - `tacit task` does the same from a terminal. In a plain shell it reads and adds.
 - Claude uses them without asking (`TACIT_TASK_TOOLS`, allowed per launch), all
   but `hand_over_task`, and reads the workdesk (`TACIT_READ_TOOLS`). Codex already ran Tacit's tools without asking.
