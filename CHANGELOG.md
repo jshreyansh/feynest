@@ -4,6 +4,24 @@ All notable changes to Tacit will be documented in this file.
 
 ## [Unreleased]
 
+## [0.44.20] - 2026-11-30
+
+### Added
+- **Choose how freely agents act in browser tiles.** Pick Look only, Ask for every step, Ask for big steps (the default) or Full access for the workdesk, an agent or a tile. Before a risky step (Send, Submit, Post, Delete, Publish, Pay, or Enter in a form) the agent waits and asks you on the tile, showing what will be sent and where. Allow once, for this task or always on that site. Paying and password changes always ask. Bank and payment sites start at Look only. Each tile keeps a record of what agents did, with before and after pictures.
+- **Background jobs in chats.** What a chat's agent runs in the background (shells, monitors, sub-agents), and the workers and tasks it started, show as a bar on the message box for Claude, Codex and OpenCode. Open it to see each job's latest output, stop it, or open it as a tile. A chat's tab shows how many are running.
+- **Files on tasks.** Attach files and images to a task when you make it or in its message box (paperclip, drop or paste), with previews. The agent on the task gets them.
+- **Smaller agent context.** Chats can compact their context, by hand or automatically once it's large. Workers start with a shorter briefing and look up notes when they need them. Token use is shown apart from how full the context is.
+
+### Changed
+- **Codex approvals follow your mode.** Picking Full access also allows what Codex was already asking, and the chat keeps the mode you picked after a restart. "Always" keeps Codex's suggested rule. Cards say why Codex is asking and where. The mode chip says when a change applies from Codex's next turn.
+- Workers can be opened in a task's folder, and a task records where its work really happened.
+- The speaker on a narrow tab rail sits on the tab's icon.
+
+### Fixed
+- File-content search waited out a timeout before answering when ripgrep was installed.
+- Chat lines such as the role briefing all read "Earlier turns summarized".
+- A Codex job stopped after its turn could leave the chat showing "working" forever.
+
 ## [0.44.19] - 2026-11-29
 
 ### Added
