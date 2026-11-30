@@ -4,6 +4,15 @@ All notable changes to Tacit will be documented in this file.
 
 ## [Unreleased]
 
+## [0.44.21] - 2026-11-30
+
+### Added
+- **A warning when an agent's context gets large.** Every agent (terminal tiles, tabs and chats) shows its context size from 200K, more strongly from 400K, because each step re-reads all of it. "Compact now" shrinks it (in a terminal only while the agent is idle and nothing is typed), and "Start fresh" hands the work to a new agent.
+- **Sessions by input.** The Usage panel lists today's sessions by how much input they used, with cached share, calls and largest context.
+
+### Changed
+- Manager chats compact their context from 150K instead of 300K.
+
 ## [0.44.20] - 2026-11-30
 
 ### Added
