@@ -4,6 +4,21 @@ All notable changes to Tacit will be documented in this file.
 
 ## [Unreleased]
 
+## [0.44.24] - 2026-12-02
+
+### Added
+- Manager backgrounds in Settings → Appearance: choose an image and adjust dimming, blur and the strength and height of its bottom fade independently from the canvas.
+
+### Changed
+- The left rail distinguishes panel switches from page tabs: Navigator and Manager icons fill while open; Tasks, Memory and Activity share a sliding highlight and close when clicked again.
+- Canvas and Grid are both visible in the rail’s bottom switch. Hub sits above Settings; Focus moves beside Zoom and Fit, with Exit focus kept visible while the canvas tools are hidden.
+- Manager chat uses a calmer frame, a roomier header and a soft scroll fade in place of the header divider. Background adjustments apply across the whole window.
+
+### Fixed
+- Scrolling in either full-screen Manager margin now moves the conversation while messages keep a readable width.
+- Task sheets, command lists, plans and queued messages above the composer share one bounded scroll area, so nested lists do not trap scrolling or push the message box away.
+- Tasks and tool pages keep their headings in Grid view, and rail controls show their resting colours clearly.
+
 ## [0.44.23] - 2026-12-01
 
 ### Changed
