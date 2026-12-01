@@ -1,6 +1,6 @@
 {
   "name": "tacit",
-  "version": "0.44.21",
+  "version": "0.44.22",
   "packageManager": "pnpm@10.33.0",
   "description": "A workdesk for AI-pilled builders: your agents, apps, browsers and devices on one canvas.",
   "main": "dist-electron/main.js",

@@ -4,6 +4,18 @@ All notable changes to Tacit will be documented in this file.
 
 ## [Unreleased]
 
+## [0.44.22] - 2026-12-01
+
+### Added
+- **Earlier native compaction for terminal agents.** New and restarted Claude and Codex terminals receive a 250K context target. Settings offers 200K, 250K, 300K, 400K or Agent default; explicit agent settings take priority. If Tacit cannot inspect a settings file, it warns and leaves the agent's own settings in control.
+
+### Changed
+- Terminal output no longer keeps hidden or minimized windows drawing at full speed. Jobs and output continue, and terminals refresh when you return. Browser actions keep drawing for their entire duration and a short settling period.
+- Process monitoring shares simultaneous queries and reuses the result for up to one second. Session history reuses unchanged summaries while still checking for changes and aging activity status.
+
+### Fixed
+- Late or reloaded session-list subscribers receive the current list, and managed-session changes update independently of history-file writes.
+
 ## [0.44.21] - 2026-11-30
 
 ### Added
