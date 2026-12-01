@@ -1,3 +1,4 @@
+import { agentNameOf } from "../tasks/agentNames";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { focusInitialDialogTarget, trapDialogTabKey } from "../components/ui/ConfirmDialog";
@@ -639,7 +640,7 @@ function LiveSession({ terminalId, onClose }: { terminalId: string; onClose: () 
       <div className={`flex shrink-0 items-center border-b border-[var(--border)] py-3 pr-3 ${compact ? "gap-2 pl-3" : "gap-3 pl-4"}`}>
         {!compact && <AgentTile agent={terminal.type} />}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-[14px] font-semibold text-[var(--text-primary)]">{terminal.customTitle?.trim() || terminal.title}</span>
+          <span className="truncate text-[14px] font-semibold text-[var(--text-primary)]">{agentNameOf(terminal)}</span>
           <span className="flex items-center gap-1.5 text-[12px] text-[var(--green)]">
             <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--green)]" />
             {t.reader_live(agentName)}

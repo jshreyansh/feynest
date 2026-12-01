@@ -1,3 +1,4 @@
+import { agentNameOf } from "../../tasks/agentNames";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../../i18n/useT";
@@ -24,7 +25,7 @@ export function useWorkdeskRefs(): WorkdeskRef[] {
               .filter((term) => !term.stashed)
               .map((term) => ({
                 id: term.id,
-                title: term.customTitle?.trim() || term.title,
+                title: agentNameOf(term),
                 type: term.type,
                 folder: p.name,
                 agent: !!findAgentAdapter(term.type),

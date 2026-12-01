@@ -91,10 +91,19 @@ test("an agent that needs you comes first, then the working ones; the running tu
   assert.equal(s.runningAgents, 1);
 });
 
-test("an agent's tab says its name, else its first prompt, else what it is", () => {
+test("an agent's tab says the name you gave it, else the one it keeps; its first prompt is under it", () => {
   const snap = (over: Partial<TerminalTelemetrySnapshot>) => over as TerminalTelemetrySnapshot;
   const s = buildWorkdeskSections(
     inputs({
+      projects: inputs().projects.map((p) => ({
+        ...p,
+        worktrees: p.worktrees.map((w) => ({
+          ...w,
+          terminals: w.terminals.map((t) =>
+            t.id === "codex-1" ? { ...t, agentName: "List the tasks in the workdesk", agentNameFrom: "prompt" as const } : t.id === "mgr" ? { ...t, agentName: "Claude 2", agentNameFrom: "number" as const } : t,
+          ),
+        })),
+      })),
       telemetry: new Map([
         ["claude-1", snap({ first_user_prompt: "ignored: it has a name" })],
         ["codex-1", snap({ first_user_prompt: "list the\n tasks in the workdesk" })],
@@ -102,11 +111,13 @@ test("an agent's tab says its name, else its first prompt, else what it is", () 
       ]),
     }),
   );
-  const label = (id: string) => [...s.agents, ...s.terminals].find((c) => c.id === id)?.label;
-  assert.equal(label("claude-1"), "lint-job");
-  assert.equal(label("codex-1"), "list the tasks in the workdesk");
-  assert.equal(label("mgr"), "Claude Code 2", "a manager's first prompt is Tacit's briefing");
-  assert.equal(label("shell-1"), "shell", "not sent anything");
+  const card = (id: string) => [...s.agents, ...s.terminals].find((c) => c.id === id);
+  assert.equal(card("claude-1")?.label, "lint-job");
+  assert.equal(card("codex-1")?.label, "List the tasks in the workdesk");
+  assert.equal(card("codex-1")?.subtitle, "list the tasks in the workdesk");
+  assert.equal(card("mgr")?.label, "Claude 2", "the manager keeps its name too");
+  assert.equal(card("shell-1")?.label, "shell", "not sent anything");
+  // An agent not named yet (it's named as it's added) shows what it is, never a prompt that would change.
   const briefed = buildWorkdeskSections(inputs({ telemetry: new Map([["codex-1", snap({ first_user_prompt: "Tacit task T-9 (count-4b1), try 1. Count slowly" })]]) }));
   assert.equal(briefed.agents.find((c) => c.id === "codex-1")?.label, "Codex", "a task's brief isn't its name");
 });

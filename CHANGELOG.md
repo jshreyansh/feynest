@@ -4,6 +4,20 @@ All notable changes to Tacit will be documented in this file.
 
 ## [Unreleased]
 
+## [0.44.23] - 2026-12-01
+
+### Changed
+- Tasks, Memory and Activity now open from the far-left rail. Creating a note there opens it immediately; it uses the same sticky note as the canvas tools.
+- Chat tasks use a compact tray with expandable details, and agents keep stable names across the workdesk.
+
+### Fixed
+- Closing and reopening the Mac window reconnects to running agents without starting duplicate processes or falsely interrupting their tasks. Renderer failures are recorded and recovered in place; Window → Reload is available.
+- An approval for the current chat appears once, while requests from its workers remain accessible.
+- Grid Add and browser-profile menus stay beside their trigger in horizontal and vertical tabs, remain within the window, and keep keyboard navigation working as their contents change.
+- Show on canvas brings a worker into view when used from grid mode.
+- Session discovery avoids attaching sessions already owned by another live agent and continues checking when the window is hidden.
+- Corrected Electron type errors, including a missing development-mode flag in the OAuth callback server.
+
 ## [0.44.22] - 2026-12-01
 
 ### Added

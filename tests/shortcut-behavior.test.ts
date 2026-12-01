@@ -23,7 +23,9 @@ import {
   performContextualSelectAll,
   selectAllInTarget,
 } from "../src/utils/contextualSelectAll.ts";
-import { panToTerminal } from "../src/utils/panToTerminal.ts";
+import { panToTerminal, showTerminalOnCanvas } from "../src/utils/panToTerminal.ts";
+import { useWorkdeskViewStore } from "../src/stores/workdeskViewStore.ts";
+import { useSelectionStore } from "../src/stores/selectionStore.ts";
 import { getTerminalFocusOrder } from "../src/stores/projectFocus.ts";
 import {
   createTerminalSelectionAutoCopyState,
@@ -616,10 +618,12 @@ test("terminal navigation preserves scale only while zoomed out", () => {
   ]);
 });
 
-test("terminal focus clamps fit scale for small resized tiles", () => {
+test("Show on canvas reveals a terminal from grid or canvas and clamps fit scale", () => {
   const previousWindow = (globalThis as { window?: unknown }).window;
   const previousProjectState = useProjectStore.getState();
   const previousCanvasState = useCanvasStore.getState();
+  const previousViewState = useWorkdeskViewStore.getState();
+  const previousSelectionState = useSelectionStore.getState();
 
   (globalThis as { window?: unknown }).window = {
     innerWidth: 1600,
@@ -669,7 +673,22 @@ test("terminal focus clamps fit scale for small resized tiles", () => {
   try {
     panToTerminal("terminal-1", { immediate: true });
     assert.equal(useCanvasStore.getState().viewport.scale, 2);
+    for (const mode of ["grid", "canvas"] as const) {
+      useWorkdeskViewStore.setState({ mode, openNode: { kind: "terminal", id: "other-worker" } });
+      useCanvasStore.setState({ viewport: { x: 0, y: 0, scale: 1 } });
+      showTerminalOnCanvas("terminal-1", { immediate: true });
+      assert.equal(useWorkdeskViewStore.getState().mode, "canvas");
+      assert.equal(useCanvasStore.getState().viewport.scale, 2);
+      assert.notEqual(useCanvasStore.getState().viewport.x, 0);
+      assert.ok(useSelectionStore.getState().selectedItems.some((item) => item.type === "terminal" && item.terminalId === "terminal-1"));
+      if (mode === "grid") assert.equal(useWorkdeskViewStore.getState().openNode, null);
+    }
+    useWorkdeskViewStore.setState({ mode: "grid" });
+    showTerminalOnCanvas("closed-worker", { immediate: true });
+    assert.equal(useWorkdeskViewStore.getState().mode, "grid", "a closed worker does not change the view");
   } finally {
+    useWorkdeskViewStore.setState(previousViewState);
+    useSelectionStore.setState(previousSelectionState);
     useProjectStore.setState(previousProjectState);
     useCanvasStore.setState(previousCanvasState);
     if (previousWindow === undefined) {

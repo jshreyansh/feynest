@@ -35,6 +35,7 @@ import {
   type TerminalRendererMode,
 } from "../stores/preferencesStore";
 import { useProjectStore } from "../stores/projectStore";
+import { sessionHeldByOtherTerminal } from "../actions/terminalLookup";
 import { useTerminalFindStore } from "../stores/terminalFindStore";
 import { getTerminalDisplayTitle } from "../stores/terminalState";
 import {
@@ -52,6 +53,7 @@ import { requestAgentApproval } from "../stores/agentApprovalStore";
 import { buildFontFamily } from "./fontRegistry";
 import { createPtyResizer, type PtyResizer } from "./ptyResizer";
 import { DEFAULT_PTY_SIZE, validPtySize, type PtySize } from "../../shared/pty-size";
+import type { TerminalAttachment } from "../../shared/terminal-attach";
 import { useLocaleStore } from "../stores/localeStore";
 import { isRegisteredAppShortcutEvent } from "../stores/shortcutStore";
 import { en } from "../i18n/en";
@@ -59,9 +61,7 @@ import { zh } from "../i18n/zh";
 import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
 import {
   CLI_DETECTION_MAX_ATTEMPTS,
-  CLI_DETECTION_POLL_INTERVAL_MS,
   HOOK_SESSION_FALLBACK_MS,
-  SESSION_POLL_INTERVAL_MS,
   SESSION_POLL_MAX_ATTEMPTS,
   SHELL_WAITING_AFTER_SILENCE_MS,
   TELEMETRY_POLL_FAST_MS,
@@ -141,7 +141,7 @@ interface ManagedTerminalRuntime {
   >["cliCommands"][TerminalType];
   currentStatus: TerminalStatus;
   detectAttempts: number;
-  detectTimer: ReturnType<typeof setTimeout> | null;
+  detectCancel: (() => void) | null;
   disposed: boolean;
   fitAddon: FitAddon | null;
   globalDisposers: Array<() => void>;
@@ -461,7 +461,7 @@ function dispatchWorktreeActivity(worktreePath: string) {
   );
 }
 
-async function pollSessionId(
+export async function pollSessionId(
   ptyId: number,
   cliType: string,
   worktreePath: string,
@@ -485,16 +485,6 @@ async function pollSessionId(
       : cliType === "wuu"
         ? SESSION_POLL_MAX_ATTEMPTS.wuu
         : SESSION_POLL_MAX_ATTEMPTS.default;
-  const interval =
-    cliType === "antigravity"
-      ? SESSION_POLL_INTERVAL_MS.antigravity
-      : cliType === "codex"
-      ? SESSION_POLL_INTERVAL_MS.codex
-      : cliType === "opencode"
-        ? SESSION_POLL_INTERVAL_MS.opencode
-      : cliType === "wuu"
-        ? SESSION_POLL_INTERVAL_MS.wuu
-        : SESSION_POLL_INTERVAL_MS.default;
 
   let cachedPid: number | null = detectedCliPid ?? null;
   if (!cachedPid && cliType === "claude") {
@@ -512,7 +502,7 @@ async function pollSessionId(
     // file after launch.  Polling immediately on the first attempt would
     // find the PREVIOUS session in the same cwd and lock onto it because
     // onFound returns after the first match.
-    await new Promise((resolve) => setTimeout(resolve, interval));
+    await window.tacit.session.waitForDiscoveryPoll(cliType);
     if (shouldCancel()) {
       return;
     }
@@ -545,6 +535,7 @@ async function pollSessionId(
         worktreePath,
         startedAt,
         pid,
+        terminalId,
       );
       sessionId = candidate?.sessionId ?? null;
       confidence = candidate?.confidence;
@@ -582,7 +573,7 @@ async function pollSessionId(
       return;
     }
 
-    if (sessionId) {
+    if (sessionId && !sessionHeldByOtherTerminal(cliType, sessionId, terminalId)) {
       onFound({ sessionId, confidence });
       return;
     }
@@ -597,7 +588,7 @@ async function pollSessionId(
       if (shouldCancel()) return;
       const candidate = await window.tacit.session.findOpenCode(worktreePath, startedAt, terminalId);
       if (shouldCancel()) return;
-      if (candidate?.sessionId) {
+      if (candidate?.sessionId && !sessionHeldByOtherTerminal(cliType, candidate.sessionId, terminalId)) {
         onFound({ sessionId: candidate.sessionId, confidence: candidate.confidence });
         return;
       }
@@ -1445,10 +1436,8 @@ function clearRuntimeTimers(runtime: ManagedTerminalRuntime) {
     clearTimeout(runtime.activityTimer);
     runtime.activityTimer = null;
   }
-  if (runtime.detectTimer) {
-    clearTimeout(runtime.detectTimer);
-    runtime.detectTimer = null;
-  }
+  runtime.detectCancel?.();
+  runtime.detectCancel = null;
   if (runtime.waitingTimer) {
     clearTimeout(runtime.waitingTimer);
     runtime.waitingTimer = null;
@@ -1664,18 +1653,23 @@ function triggerDetection(runtime: ManagedTerminalRuntime) {
 
   if (runtime.detectAttempts >= CLI_DETECTION_MAX_ATTEMPTS) return;
 
-  // Don't reset an already-scheduled timer — allows detection during active output
-  if (runtime.detectTimer) return;
+  // Keep the existing wait during active output; only main owns the clock.
+  if (runtime.detectCancel) return;
 
-  runtime.detectTimer = setTimeout(() => {
-    runtime.detectTimer = null;
+  let cancelled = false;
+  runtime.detectCancel = () => { cancelled = true; };
+  void window.tacit.terminal.waitForCliDetection().then(() => {
+    if (cancelled) return;
+    runtime.detectCancel = null;
 
     if (runtime.ptyId === null || runtime.disposed) {
       return;
     }
 
     runtime.detectAttempts++;
-    void window.tacit.terminal.detectCli(runtime.ptyId).then((result) => {
+    const ptyId = runtime.ptyId;
+    return window.tacit.terminal.detectCli(ptyId).then((result) => {
+      if (cancelled || runtime.disposed || runtime.ptyId !== ptyId || runtime.meta.terminal.type !== "shell") return;
       const nextType = (result?.cliType ?? null) as TerminalType | null;
       if (!nextType || nextType === runtime.meta.terminal.type) {
         // Still undetected — reschedule
@@ -1723,7 +1717,11 @@ function triggerDetection(runtime: ManagedTerminalRuntime) {
       }
       scheduleSessionCapture(runtime, runtime.ptyId!, nextType, result?.pid);
     });
-  }, CLI_DETECTION_POLL_INTERVAL_MS);
+  }).catch((error) => {
+    if (cancelled || runtime.disposed) return;
+    runtime.detectCancel = null;
+    console.error("[terminalRuntime] CLI detection failed:", error);
+  });
 }
 
 function handleRuntimeOutput(runtime: ManagedTerminalRuntime, data: string) {
@@ -1782,7 +1780,7 @@ function buildTerminalRuntime(
       undefined,
     currentStatus: resolvedMeta.terminal.status,
     detectAttempts: 0,
-    detectTimer: null,
+    detectCancel: null,
     disposed: false,
     fitAddon: null,
     globalDisposers: [],
@@ -2049,6 +2047,69 @@ async function spawnPty(
       `\r\n\x1b[31m[Error] Failed to create terminal: ${message}\x1b[0m\r\n`,
     );
   }
+}
+
+/**
+ * Finds the process this tile already has (T-22): closing the window, a
+ * reload or a crashed page leave agents running in main, and the new page
+ * shows them again instead of starting a second process for the same tile.
+ * Its recent output replaces the saved scrollback, and main has the program
+ * redraw its screen. False when there's nothing to reattach to; the caller
+ * then starts (or resumes) one as before.
+ */
+async function reattachPty(runtime: ManagedTerminalRuntime): Promise<boolean> {
+  const terminalId = runtime.meta.terminal.id;
+  // A host without reattaching (tests, the headless server) always starts one.
+  if (typeof window.tacit.terminal.attach !== "function") return false;
+  let found: TerminalAttachment | null;
+  try {
+    found = await window.tacit.terminal.attach(terminalId);
+  } catch (error) {
+    console.warn(`[terminalRuntime] reattach failed for ${terminalId}:`, error);
+    return false;
+  }
+  if (!found) return false;
+  if (runtime.disposed) {
+    // A tile remounted meanwhile has its own runtime, which reattaches to
+    // the same process; only a tile that's really gone takes it with it.
+    if (!runtimeRegistry.has(terminalId)) {
+      await window.tacit.terminal.destroy(found.ptyId);
+    }
+    return true;
+  }
+
+  if (found.replay) {
+    pushPreview(runtime, found.replay);
+    const xterm = runtime.xterm;
+    if (xterm) {
+      xterm.reset();
+      runtime.previewReplayedToRenderer = false;
+      replayPreviewIntoRenderer(runtime);
+    }
+  }
+  setPtyId(runtime, found.ptyId);
+  startPtyResizer(runtime, found.ptyId, found.size ?? null);
+  // It's the process that was running, not a resume: if it exits, that's an
+  // exit, not a session that couldn't be resumed.
+  runtime.wasResumeAttempt = false;
+  setStatus(runtime, "running");
+
+  const type = runtime.meta.terminal.type;
+  if (!runtime.meta.terminal.sessionId && found.sessionId) {
+    setSessionId(runtime, found.sessionId);
+  }
+  const sessionId = runtime.meta.terminal.sessionId;
+  if (sessionId && isSessionTelemetryProvider(type)) {
+    watchSession(runtime, type, sessionId);
+  }
+  recordRuntimeDiagnostic(runtime, "terminal_pty_reattached", {
+    pty_id: found.ptyId,
+    pid: found.pid,
+    replay_chars: found.replay.length,
+  });
+  wireInteractiveBindings(runtime);
+  syncAttachedTerminalGeometry(runtime);
+  return true;
 }
 
 function holdForMissingFolder(runtime: ManagedTerminalRuntime) {
@@ -2324,13 +2385,31 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
     }
   };
 
-  if (needsPermissionSync) {
-    void syncPermissionMode(runtime, runtime.meta.terminal.sessionId!).then(
-      () => scheduleSpawn(doSpawn),
-    );
-  } else {
-    scheduleSpawn(doSpawn);
-  }
+  const startProcess = () => {
+    if (runtime.disposed) return;
+    if (needsPermissionSync) {
+      void syncPermissionMode(runtime, runtime.meta.terminal.sessionId!).then(
+        () => scheduleSpawn(doSpawn),
+      );
+    } else {
+      scheduleSpawn(doSpawn);
+    }
+  };
+
+  // A process still running for this tile is shown again, never started twice.
+  const reattaching = reattachPty(runtime).then((attached) => {
+    if (!attached) {
+      startProcess();
+      return;
+    }
+    if (needsPermissionSync && !runtime.disposed) {
+      void syncPermissionMode(runtime, runtime.meta.terminal.sessionId!);
+    }
+  });
+  runtime.ptyPromise = reattaching;
+  void reattaching.finally(() => {
+    if (runtime.ptyPromise === reattaching) runtime.ptyPromise = null;
+  });
 }
 
 export function ensureTerminalRuntime(meta: TerminalRuntimeMeta) {

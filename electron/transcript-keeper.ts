@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { finished } from "node:stream/promises";
 import { transcriptPath } from "../shared/capture";
 import { maskSecrets } from "../shared/secret-mask";
 import { exportOpenCodeSession } from "./opencode-session";
@@ -89,6 +90,9 @@ async function copyMasked(from: string, to: string): Promise<void> {
   // Listened to at once: a failed open or write is reported here, not
   // thrown as an uncaught exception (electron/stream-safety.ts).
   const failure = watchFailure(out);
+  // destroy() may run before the asynchronous open completes. Wait for
+  // close before removing its temporary file, or the late open recreates it.
+  const closed = finished(out).catch(() => {});
   try {
     const lines = readline.createInterface({ input: fs.createReadStream(from, { encoding: "utf-8" }), crlfDelay: Infinity });
     for await (const line of lines) await writeChunk(out, `${maskSecrets(line)}\n`, failure);
@@ -96,6 +100,7 @@ async function copyMasked(from: string, to: string): Promise<void> {
     fs.renameSync(temp, to);
   } catch (error) {
     out.destroy();
+    await closed;
     fs.rmSync(temp, { force: true });
     throw error;
   }

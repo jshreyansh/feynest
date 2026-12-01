@@ -1,6 +1,6 @@
+import { agentNameOf } from "./agentNames";
 import { findTerminal } from "../actions/terminalLookup";
 import { useT } from "../i18n/useT";
-import { TERMINAL_TYPE_CONFIG } from "../terminal/terminalTypeConfig";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
 import { AgentAsk } from "./TaskAsks";
 
@@ -13,7 +13,7 @@ export function AgentWaitCard({ terminalId }: { terminalId: string }) {
   const t = useT();
   const tool = useTerminalRuntimeStore((s) => s.terminals[terminalId]?.telemetry?.foreground_tool ?? null);
   const found = findTerminal(terminalId);
-  const name = found ? found.terminal.customTitle?.trim() || TERMINAL_TYPE_CONFIG[found.terminal.type]?.label || found.terminal.title : terminalId;
+  const name = found ? agentNameOf(found.terminal) : terminalId;
   const text = tool === "AskUserQuestion" ? t.needs_agent_question : tool ? t.needs_agent_tool(tool) : t.needs_agent_waiting;
   return (
     <div className="tc-tk-card tc-tk-asks">

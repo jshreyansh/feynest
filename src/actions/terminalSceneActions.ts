@@ -20,6 +20,7 @@ import type { CaptureActor } from "../../shared/capture";
 import { removeConnectionsInvolving } from "../stores/connectionStore";
 import { forgetAgentBrowserLevel } from "../browser/browserLevels";
 import { forgetAgentApprovals } from "../browser/browserApprovals";
+import { withAgentName } from "../tasks/stableAgentNames";
 
 interface CreateTerminalInSceneOptions {
   projectId: string;
@@ -34,6 +35,8 @@ interface CreateTerminalInSceneOptions {
   /** Set when Hydra dispatched this terminal as a worker. */
   hydra?: HydraIdentity;
   position?: { x: number; y: number };
+  /** The agent's name, as the manager gave it (spawn_terminal `name`); see tasks/agentNames.ts. */
+  role?: string;
 }
 
 interface WorktreeGroupMovePreview {
@@ -59,9 +62,12 @@ export function addTerminalToScene(
   projectId: string,
   worktreeId: string,
   terminal: TerminalData,
+  role?: string,
 ): TerminalData {
-  useProjectStore.getState().addTerminal(projectId, worktreeId, terminal);
-  return terminal;
+  // An agent gets its one name here, as it goes on the workdesk.
+  const named = withAgentName(terminal, role);
+  useProjectStore.getState().addTerminal(projectId, worktreeId, named);
+  return named;
 }
 
 export function buildWorktreeGroupMove(
@@ -125,6 +131,7 @@ export function createTerminalInScene({
   parentTerminalId,
   hydra,
   position,
+  role,
 }: CreateTerminalInSceneOptions): TerminalData {
   const made =
     terminal ??
@@ -185,7 +192,7 @@ export function createTerminalInScene({
     }
   }
 
-  const created = addTerminalToScene(projectId, worktreeId, placedTerminal);
+  const created = addTerminalToScene(projectId, worktreeId, placedTerminal, role);
   // In the board section it opened in, if any.
   tileDropped(created.id, { x: placement.x, y: placement.y, w: placedTerminal.width, h: placedTerminal.height });
 

@@ -6,7 +6,7 @@ import { useTerminalRuntimeStore } from "../../terminal/terminalRuntimeStore";
 import { useTaskStore } from "../../tasks/taskStore";
 import { deriveTerminalState } from "../../components/sessionPanelModel";
 import type { ProjectData } from "../../types";
-import { buildJobBar, tasksOf, workersOf, type BarView } from "./jobBarModel";
+import { buildJobBar, tasksOf, workersOf, type BarView, type WorkerInput } from "./jobBarModel";
 
 /**
  * What the job bar of one chat shows: the agent's jobs from its transcript,
@@ -35,29 +35,45 @@ export const useJobBarUi = create<JobBarUi>((set) => ({
 
 const NONE: readonly string[] = [];
 
-export function useJobBar(terminalId: string, now: number): BarView {
-  const transcript = useManagerTranscript(terminalId);
+/** What each terminal is up to, as the job bar and the task tray read it. */
+export function useTerminalStates(): (terminalId: string) => WorkerInput["state"] {
   const projects = useProjectStore((s) => s.projects);
   const runtime = useTerminalRuntimeStore((s) => s.terminals);
-  const tasks = useTaskStore((s) => s.tasks);
   const transcripts = useManagerChatStore((s) => s.transcripts);
+  return useMemo(
+    () => (id: string) => {
+      const terminal = findTerminal(projects, id);
+      if (terminal?.chatMode) {
+        const chat = transcripts[id];
+        if (chat?.approvals.length || chat?.questions.length || chat?.failure) return "attention";
+        return chat?.running ? "active" : "idle";
+      }
+      return terminal ? deriveTerminalState(terminal, runtime[id]?.telemetry, undefined).state : "idle";
+    },
+    [projects, runtime, transcripts],
+  );
+}
+
+export interface JobBarOptions {
+  /** Leave the chat's board tasks out: the task tray shows them as rows. */
+  withoutTasks?: boolean;
+  /** Workers the task tray already shows on a task. */
+  skipWorkers?: ReadonlySet<string>;
+}
+
+const NO_SKIP: ReadonlySet<string> = new Set();
+
+export function useJobBar(terminalId: string, now: number, options: JobBarOptions = {}): BarView {
+  const transcript = useManagerTranscript(terminalId);
+  const projects = useProjectStore((s) => s.projects);
+  const tasks = useTaskStore((s) => s.tasks);
+  const stateOf = useTerminalStates();
   const dismissed = useJobBarUi((s) => s.dismissed[terminalId] ?? NONE);
   const showAll = useJobBarUi((s) => !!s.showAll[terminalId]);
-  const workers = useMemo(
-    () =>
-      workersOf(projects, terminalId, (id) => {
-        const terminal = findTerminal(projects, id);
-        if (terminal?.chatMode) {
-          const chat = transcripts[id];
-          if (chat?.approvals.length || chat?.questions.length || chat?.failure) return "attention";
-          return chat?.running ? "active" : "idle";
-        }
-        const state = terminal ? deriveTerminalState(terminal, runtime[id]?.telemetry, undefined).state : "idle";
-        return state;
-      }),
-    [projects, runtime, transcripts, terminalId],
-  );
-  const onTasks = useMemo(() => tasksOf(tasks, terminalId), [tasks, terminalId]);
+  const skip = options.skipWorkers ?? NO_SKIP;
+  const withoutTasks = !!options.withoutTasks;
+  const workers = useMemo(() => workersOf(projects, terminalId, stateOf).filter((w) => !skip.has(w.id)), [projects, terminalId, stateOf, skip]);
+  const onTasks = useMemo(() => (withoutTasks ? [] : tasksOf(tasks, terminalId)), [tasks, terminalId, withoutTasks]);
   const dismissedSet = useMemo(() => new Set(dismissed), [dismissed]);
   return useMemo(
     () => buildJobBar({ jobs: transcript.jobs ?? [], workers, tasks: onTasks, dismissed: dismissedSet, showAll, now }),

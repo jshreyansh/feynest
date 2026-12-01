@@ -201,6 +201,15 @@ export class ChatEngine {
     return this.sessions.get(terminalId)?.driver != null;
   }
 
+  /** Chat processes have no PTY; discovery still must respect their sessions. */
+  sessionsHeldByOthers(agent: ChatAgent, exceptTerminal: string | null): Set<string> {
+    const held = new Set<string>();
+    for (const [id, session] of this.sessions) {
+      if (id !== exceptTerminal && session.agent === agent && session.driver && session.sessionId) held.add(session.sessionId);
+    }
+    return held;
+  }
+
   /** The chat's events so far, for a window catching up. */
   snapshot(terminalId: string): ChatEvent[] {
     const session = this.sessions.get(terminalId);

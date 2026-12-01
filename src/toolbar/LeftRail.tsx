@@ -1,3 +1,12 @@
+import { ListTodo, Brain, Activity } from "lucide-react";
+import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import { useCanvasPageStore } from "../stores/canvasPageStore";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { useWaitingHere } from "../attention/waiting";
+import { useMemoryPendingCount } from "../components/MemoryView";
+import { useRecordingTask } from "../components/ActivityView";
+import { folderToolId, openFolderTool, workdeskMemoryTool, workdeskActivityTool } from "../actions/folderTools";
+import { openAllTasks } from "../actions/openSession";
 import { SidebarGlyph } from "./ChatList";
 import { CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
@@ -125,6 +134,19 @@ function DockRailButton({ entry }: { entry: DockEntry }) {
 
 export function LeftRail() {
   const t = useT();
+  const workdeskId = useCanvasRegistryStore(s => s.activeCanvasId);
+  const page = useCanvasPageStore(s => s.page);
+  const toolId = useCanvasPageStore(s => s.toolId);
+  const mode = useWorkdeskViewStore(s => s.mode);
+  const node = useWorkdeskViewStore(s => s.openNode);
+  const tasksWaiting = useWaitingHere();
+  const memoryWaiting = useMemoryPendingCount(workdeskId);
+  const recording = useRecordingTask();
+  const destinations = [
+    { key: "tasks", label: t.tb.navTasks, Icon: ListTodo, active: mode === "grid" ? node?.kind === "tasks" : page === "tasks", dot: tasksWaiting > 0, open: openAllTasks },
+    { key: "memory", label: t.mem_title, Icon: Brain, active: !!workdeskId && (mode === "grid" ? node?.kind === "tool" && node.id === folderToolId(workdeskMemoryTool(workdeskId)) : page === "tool" && toolId === folderToolId(workdeskMemoryTool(workdeskId))), dot: memoryWaiting > 0, open: () => workdeskId && openFolderTool(workdeskMemoryTool(workdeskId)) },
+    { key: "activity", label: t.nav_activity, Icon: Activity, active: !!workdeskId && (mode === "grid" ? node?.kind === "tool" && node.id === folderToolId(workdeskActivityTool(workdeskId)) : page === "tool" && toolId === folderToolId(workdeskActivityTool(workdeskId))), dot: !!recording, open: () => workdeskId && openFolderTool(workdeskActivityTool(workdeskId)) },
+  ];
   const chatOpen = useChatDockStore((s) => s.open);
   const chatFace = useChatDockStore((s) => s.face);
   const setChatOpen = useChatDockStore((s) => s.setOpen);
@@ -229,6 +251,15 @@ export function LeftRail() {
 
       </div>
 
+      {/* Workdesk views share the rail; the navigator stays about folders and chats. */}
+      <div className="flex shrink-0 flex-col items-center gap-0.5 pt-2">
+        {destinations.map(({ key, label, Icon, active, dot, open }) => (
+          <button key={key} type="button" className={buttonCls} data-on={active ? "" : undefined} title={label} aria-label={label} aria-pressed={active} onClick={open}>
+            <Icon size={18} strokeWidth={1.7} />
+            {dot && <span aria-hidden="true" className="absolute right-[9px] top-[9px] h-1.5 w-1.5 rounded-full" style={{ background: key === "activity" ? "var(--red)" : "var(--amber)" }} />}
+          </button>
+        ))}
+      </div>
       {/* The dock: what you add to the canvas, the only part that scrolls when
           the window is short. All Nodes leads; what you pin from it follows. */}
       <div className="tc-rail-scroll flex min-h-0 flex-1 flex-col items-center gap-0.5 overflow-y-auto py-2">

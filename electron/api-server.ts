@@ -84,6 +84,8 @@ import type { WorkerCaps } from "../shared/worker-cap";
 
 interface ApiServerDeps {
   getWindow: () => BrowserWindow | null;
+  /** Main-owned metadata and live PTY ownership when the window is closed. */
+  savedTaskTerminal?: (id: string) => Omit<TaskTerminal, "running" | "agent"> | null;
   /** A webContents by id (Electron's webContents.fromId): a browser tile's page. */
   pageById: (id: number) => GuestPage | null;
   /** Puts text on the clipboard for an agent's paste; returns how to put back what was there. */
@@ -1106,7 +1108,7 @@ export class ApiServer {
 
   private async getDiff(worktreePath: string, summary: boolean) {
     try {
-      return await getApiDiff(worktreePath, summary);
+      return summary ? await getApiDiff(worktreePath, true) : await getApiDiff(worktreePath, false);
     } catch (err: any) {
       throw Object.assign(new Error(`Failed to get diff: ${err.message}`), {
         status: 400,
@@ -1120,6 +1122,10 @@ export class ApiServer {
 
   /** A terminal on any workdesk, as tasks see it: whose it is, where it works, what can be typed into. */
   async taskTerminal(id: string): Promise<Omit<TaskTerminal, "running" | "agent"> | null> {
+    const win = this.deps.getWindow();
+    if (!win || win.isDestroyed() || win.webContents.isCrashed()) {
+      return this.deps.savedTaskTerminal?.(id) ?? null;
+    }
     return (await this.execRenderer(`window.__tcApi.taskTerminal(${JSON.stringify(id)})`)) as Omit<TaskTerminal, "running" | "agent"> | null;
   }
 
@@ -1155,7 +1161,8 @@ export class ApiServer {
       const type = what.open;
       const back = what.answer && canReadFinalReply(type);
       const prompt = back ? questionText(wires.sender, what.message) : wireMessageText(what.message, wires.sender, type);
-      const id = await this.openWorker(requester, { type, prompt });
+      // Named by what it was asked, not by the wire's wrapping around it.
+      const id = await this.openWorker(requester, { type, prompt, nameFrom: what.message });
       const at = await this.findNode(id);
       if (back) {
         const ask = { id: randomUUID(), askerId: requester, askerTitle: wires.sender.title, targetId: id, targetTitle: what.name, question: what.message, cwd: at?.worktreePath ?? "", at: Date.now() };
@@ -1177,7 +1184,7 @@ export class ApiServer {
   }
 
   /** Opens a terminal as one agent's worker, within the limit, with the first words it's given. */
-  private async openWorker(requester: string, opts: { type: string; prompt?: string; position?: unknown; connectTo?: unknown }): Promise<string> {
+  private async openWorker(requester: string, opts: { type: string; prompt?: string; position?: unknown; connectTo?: unknown; nameFrom?: string }): Promise<string> {
     const result = await this.spawnWorker(requester, opts);
     if (!result?.ok || typeof result.id !== "string") throw new Error(result?.reason ?? "It couldn't be opened");
     return result.id;
@@ -2670,14 +2677,16 @@ export class ApiServer {
       if (!key) throw Object.assign(new Error("folder must be an absolute path to one of this workdesk's folders"), { status: 400, code: "bad_folder" });
       folder = key;
     }
-    const result = await this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: body?.connectTo, folder });
+    // Its name, as the manager gives it: one line, kept on the agent wherever it's shown.
+    const name = typeof body?.name === "string" && body.name.trim() ? body.name.replace(/\s+/g, " ").trim().slice(0, 80) : undefined;
+    const result = await this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: body?.connectTo, folder, ...(name ? { name } : {}) });
     if (result?.ok === false && result.code === "not_a_workdesk_folder") throw Object.assign(new Error(result.reason ?? "That isn't a folder this workdesk has"), { status: 400, code: result.code });
     return result;
   }
 
-  private async spawnWorker(terminalId: string, { type, prompt, position, connectTo, folder }: { type?: string; prompt?: string; position?: unknown; connectTo?: unknown; folder?: string }): Promise<{ ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string }> {
+  private async spawnWorker(terminalId: string, { type, prompt, position, connectTo, folder, name, nameFrom }: { type?: string; prompt?: string; position?: unknown; connectTo?: unknown; folder?: string; name?: string; nameFrom?: string }): Promise<{ ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string }> {
     const result = (await this.workerAdmission.admit("terminals", terminalId, () =>
-      this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo, ...(folder ? { folder } : {}) })})`),
+      this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo, ...(folder ? { folder } : {}), ...(name ? { name } : {}), ...(nameFrom ? { nameFrom } : {}) })})`),
     )) as { ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string };
     // The opening prompt is the manager speaking, as with send_prompt_to_node.
     // Recorded here, attributed to it; the worker's prompt hook (Claude,

@@ -1,3 +1,4 @@
+import { agentNameOf } from "../../tasks/agentNames";
 import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type PropsWithChildren } from "react";
 import type { MemoryNote } from "../../../shared/memory";
 import {
@@ -16,7 +17,7 @@ import { handleChatLinkClick } from "./chatLinks";
 import { toolVerb } from "../../components/transcriptModel";
 import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
-import { panToTerminal } from "../../utils/panToTerminal";
+import { showTerminalOnCanvas } from "../../utils/panToTerminal";
 import { DrawCard } from "./DrawCard";
 import { canvasTool, createdTaskId, memoryTool, noteKind, spawnedTerminalId, taskTool, toolRunSummary, isAwaitingReply, toThreadMessages, workerSpawn, type MemoryToolView, type TaskToolView } from "./threadMessages";
 import { currentFolderPath, openFolderTool, workdeskMemoryTool } from "../../actions/folderTools";
@@ -58,7 +59,7 @@ function Chevron({ open }: { open: boolean }) {
 function describeTerminal(id: string, closedLabel: string): NodeDescription {
   const found = findTerminal(id);
   if (!found) return { label: closedLabel, open: false };
-  return { label: found.terminal.customTitle?.trim() || found.terminal.title, open: true };
+  return { label: agentNameOf(found.terminal), open: true };
 }
 
 /**
@@ -78,7 +79,7 @@ const TextPart: FC<{ text: string }> = ({ text }) => {
         if (!link) return;
         e.preventDefault();
         const id = link.getAttribute("href")!.slice(NODE_CHIP_HREF.length);
-        if (findTerminal(id)) panToTerminal(id);
+        showTerminalOnCanvas(id);
       }}
       dangerouslySetInnerHTML={{ __html: html }}
     />
@@ -161,7 +162,7 @@ function WorkerCard({ props, spawn, t }: { props: ToolCardProps; spawn: { agent:
         <button
           type="button"
           className="tc-rail-btn shrink-0 border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          onClick={() => panToTerminal(id)}
+          onClick={() => showTerminalOnCanvas(id)}
         >
           {t.chat_show_on_canvas}
         </button>

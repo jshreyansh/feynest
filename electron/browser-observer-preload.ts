@@ -96,7 +96,7 @@ function interactiveAncestor(start: Element | null): Element | null {
 /** Resolve a `<label for=id>` the way the accessibility tree would. */
 function labelTextFor(id: string): string | null {
   try {
-    const escaped = (window.CSS?.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&"));
+    const escaped = (typeof window.CSS?.escape === "function" ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&"));
     return document.querySelector(`label[for="${escaped}"]`)?.textContent ?? null;
   } catch {
     return null;

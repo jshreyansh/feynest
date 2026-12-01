@@ -176,6 +176,7 @@ function createEmptyCloudSummary(dateStr: string): CloudUsageSummary {
   return {
     date: dateStr,
     sessions: 0,
+    sessionUsage: [], // Cloud aggregates do not include per-session details.
     totalInput: 0,
     totalOutput: 0,
     totalCacheRead: 0,
@@ -539,6 +540,7 @@ export async function queryCloudUsage(
     return {
       date: dateStr,
       sessions: Number(payload.sessions) || 0,
+      sessionUsage: [], // Cloud aggregates do not include per-session details.
       totalInput: Number(payload.totalInput) || 0,
       totalOutput: Number(payload.totalOutput) || 0,
       totalCacheRead: 0,

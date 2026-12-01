@@ -36,9 +36,10 @@ function Row({ onClick, children, more }: { onClick: () => void; children: React
   );
 }
 
-export function AddNodeMenu({ onAdded }: { onAdded: (node: OpenNode) => void }) {
+export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdded: (node: OpenNode) => void; vertical?: boolean; onOpenChange?: (open: boolean) => void }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [open, updateOpen] = useState(false);
+  const setOpen = (next: boolean) => { updateOpen(next); onOpenChange?.(next); };
   const [step, setStep] = useState<Step>("root");
   const ref = useRef<HTMLDivElement>(null);
   const identities = useIdentityStore((s) => s.identities);
@@ -68,7 +69,7 @@ export function AddNodeMenu({ onAdded }: { onAdded: (node: OpenNode) => void }) 
         title={t.workdesk_add}
         onClick={() => {
           setStep("root");
-          setOpen((v) => !v);
+          setOpen(!open);
         }}
       >
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -81,7 +82,13 @@ export function AddNodeMenu({ onAdded }: { onAdded: (node: OpenNode) => void }) 
           role="menu"
           label={t.workdesk_add}
           width={336}
-          onClose={() => setOpen(false)}
+          beside={vertical}
+          sideAnchor={vertical ? ref.current.closest("nav") : undefined}
+          align={vertical ? "left" : "right"}
+          onClose={(refocus) => {
+            setOpen(false);
+            if (refocus) ref.current?.querySelector("button")?.focus();
+          }}
           onEscape={() => {
             if (step !== "root") setStep("root");
             return step !== "root";

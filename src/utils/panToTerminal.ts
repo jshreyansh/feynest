@@ -17,12 +17,22 @@ import {
   recomputeTileDimensions,
 } from "../stores/tileDimensionsStore";
 import { recordRenderDiagnostic } from "../terminal/renderDiagnostics";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 
 interface PanToTerminalOptions {
   immediate?: boolean;
   preserveScale?: boolean;
   duration?: number;
   easing?: (t: number) => number;
+}
+
+/** Explicit Show on canvas actions must uncover the canvas before moving it. */
+export function showTerminalOnCanvas(terminalId: string, opts?: PanToTerminalOptions): void {
+  if (!findTerminal(terminalId)) return;
+  if (useWorkdeskViewStore.getState().mode !== "canvas") {
+    useWorkdeskViewStore.getState().setMode("canvas");
+  }
+  panToTerminal(terminalId, opts);
 }
 
 export interface FlyToBoundsOptions {

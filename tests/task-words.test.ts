@@ -69,11 +69,8 @@ test("the chat reads task tools as what they did", async () => {
   assert.equal(createdTaskId('{"task":{"id":"ship-12ab"}}'), "ship-12ab");
 });
 
-test("two agents of a kind are told apart; a name you gave is kept", async () => {
+test("two agents of a kind are told apart by the names they keep; a name you gave wins", async () => {
   const { agentNames } = await import("../src/tasks/agentNames.ts");
-  const a = (id: string, type: string, customTitle?: string) => ({ id, type, title: type, ...(customTitle ? { customTitle } : {}) });
-  const names = (xs: ReturnType<typeof a>[]) => [...agentNames(xs).values()];
-  assert.deepEqual(names([a("1", "claude"), a("2", "claude"), a("3", "codex")]), ["Claude Code", "Claude Code 2", "Codex"]);
-  assert.deepEqual(names([a("1", "claude", "Board"), a("2", "claude")]), ["Board", "Claude Code"]);
-  assert.deepEqual(names([a("1", "claude"), a("2", "claude"), a("3", "claude", "Claude Code 2")]), ["Claude Code", "Claude Code 3", "Claude Code 2"]);
+  const a = (id: string, agentName: string, customTitle?: string) => ({ id, type: "claude", title: "claude", agentName, ...(customTitle ? { customTitle } : {}) });
+  assert.deepEqual([...agentNames([a("1", "Claude 1"), a("2", "Claude 2"), a("3", "Claude 3", "Board")]).values()], ["Claude 1", "Claude 2", "Board"]);
 });

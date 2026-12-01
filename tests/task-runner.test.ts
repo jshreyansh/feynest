@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { TaskStore } from "../electron/task-store.ts";
+import { taskTerminalFromSnapshot } from "../electron/task-terminal-snapshot.ts";
 import { QUIET_MS, TaskRunner, briefChanges, type SnapshotView, type TaskTerminal } from "../electron/task-runner.ts";
 import { applyTaskOp, parseNewTask, parseTaskOp } from "../shared/task-ops.ts";
 import { columnOf, type Observed, type Task } from "../shared/task.ts";
@@ -738,4 +739,83 @@ test("the manager applies a suggested brief the user approved in chat, keeping t
   assert.equal(told[0].to, "a");
   assert.match(told[0].text, /On the user's word, the manager changed task T-1[\s\S]*Description now: Better words[\s\S]*It opens in Preview/);
   await assert.rejects(x.runner.agentApplySuggestion("m", task.id, { user_said: "go ahead" }), /no suggested brief waiting/, "only once");
+});
+
+test("T-20 replayed: interrupted by a restart, a worker's own report brings it back; its part done ends its try; closing after is done, not stuck", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make();
+  await x.runner.agentReport("m", task.id, { add_parts: ["Review", "Release"] });
+  const [review, release] = x.get(task.id).parts;
+  await x.runner.agentHandOver("m", task.id, { terminal: "a", part: review.id });
+  await x.runner.agentHandOver("m", task.id, { terminal: "b", part: release.id });
+  x.snap("a", { turn_state: "in_turn" });
+  x.runner.agentsRestarted();
+  const tryOf = () => x.get(task.id).tries.find((y) => y.terminal === "a")!;
+  assert.equal(tryOf().state, "interrupted");
+  // No turn is seen starting (a second process held its terminal), but the agent reports on its part.
+  await x.runner.agentReport("a", task.id, { part: review.id, state: "doing" });
+  assert.deepEqual([tryOf().state, x.get(task.id).requests.filter((r) => r.try === tryOf().id).length], ["working", 0]);
+  await x.runner.agentReport("a", task.id, { part: "review", state: "done" });
+  assert.deepEqual([tryOf().state, x.get(task.id).parts[0].state, x.get(task.id).requests.filter((r) => r.try === tryOf().id).length], ["reported", "done", 0]);
+  // Its terminal closes later.
+  x.terminals.delete("a");
+  x.snap("a", { derived_status: "exited" });
+  await settle();
+  assert.deepEqual([tryOf().state, x.get(task.id).requests.map((r) => r.byName)], ["reported", ["B"]], "only B, interrupted by the restart, waits on you");
+  assert.ok(!x.get(task.id).history.some((h) => /Its terminal closed/.test(h.text)));
+  // It isn't refused for having finished: what it says still goes on the task.
+  await x.runner.agentReport("b", task.id, { say: "on it" });
+});
+
+test("after a restart a busy agent shows working again: a turn already under way is seen by the sweep, unless it's about something else", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make();
+  await x.give(task.id);
+  x.snap("a", { turn_state: "tool_running" });
+  x.runner.agentsStopping();
+  x.runner.agentsRestarted();
+  assert.equal(state(x.get(task.id)), "interrupted");
+  // The turn it's in doesn't change, so no snapshot comes.
+  x.snaps.set("a", { turn_state: "tool_running" });
+  await x.runner.sweep();
+  assert.deepEqual([state(x.get(task.id)), x.get(task.id).requests.length], ["working", 0]);
+
+  const other = x.make();
+  await x.give(other.id, "b");
+  x.snap("b", { turn_state: "in_turn" });
+  x.runner.agentsRestarted();
+  x.runner.spokenTo("b");
+  x.snap("b", { turn_state: "in_turn" });
+  await x.runner.sweep();
+  assert.equal(state(x.get(other.id)), "interrupted", "another agent's question isn't its task");
+  x.snap("b", { turn_state: "turn_complete" });
+  x.snap("b", { turn_state: "in_turn" });
+  assert.equal(state(x.get(other.id)), "working", "you typed go on");
+});
+
+test("an agent's own task call picks up an interrupted try: asking, or taking the same part again", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make({ parts: ["Front"] });
+  const front = x.get(task.id).parts[0];
+  await x.give(task.id, "a", { part: front.id });
+  x.runner.agentsRestarted();
+  await x.runner.agentAsk("a", task.id, { question: "Which?" }, "decide");
+  assert.deepEqual([state(x.get(task.id)), x.get(task.id).requests.map((r) => r.kind)], ["working", ["decide"]]);
+  const two = x.make({ parts: ["Back"] });
+  await x.give(two.id, "b", { part: x.get(two.id).parts[0].id });
+  x.runner.agentsRestarted();
+  await x.runner.agentTake("b", two.id, "Back");
+  assert.deepEqual([x.get(two.id).tries.length, state(x.get(two.id))], [1, "working"], "the same try, not a second one");
+});
+test("closed-window task lookup uses saved names and folders but main's live PTY ownership", () => {
+  const snapshot = { workspace: { activeCanvasId: "desk", canvases: [{ id: "desk", workspaceManagerTerminalId: "mgr", scene: { projects: [{ worktrees: [{ path: "/repo", terminals: [
+    { id: "mgr", type: "codex", title: "codex", agentName: "Manager", ptyId: 999 },
+    { id: "worker", type: "claude", title: "claude", agentName: "Reviewer", customTitle: "My reviewer", ptyId: 888 },
+  ] }] }] } }] } };
+  assert.deepEqual(taskTerminalFromSnapshot(snapshot, "worker", 7), { id: "worker", type: "claude", name: "My reviewer", workdesk: "desk", worktree: "/repo", ptyId: 7, manager: false, here: true });
+  const manager = taskTerminalFromSnapshot(snapshot, "mgr", null)!;
+  assert.equal(manager.manager, true);
+  assert.equal(manager.ptyId, null, "persisted PTY ids never become live ownership");
+  assert.equal(taskTerminalFromSnapshot(snapshot, "gone", 7), null);
+  assert.equal(taskTerminalFromSnapshot(null, "worker", 7), null);
 });

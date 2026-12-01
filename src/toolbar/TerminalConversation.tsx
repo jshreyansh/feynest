@@ -1,3 +1,4 @@
+import { agentNameOf } from "../tasks/agentNames";
 import { useRef, useState } from "react";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import { findTerminal, getLivePtyId } from "../actions/terminalLookup";
@@ -44,7 +45,7 @@ export function TerminalConversation({ terminalId }: { terminalId: string }) {
   const { terminal, project, worktree } = found;
   const agent = findAgentAdapter(terminal.type)?.displayName ?? terminal.type;
   const where = worktree.name ? `${project.name} · ${worktree.name}` : project.name;
-  const title = terminal.customTitle || terminal.title || agent;
+  const title = agentNameOf(terminal) || agent;
 
   const send = async () => {
     const text = draft.trim();

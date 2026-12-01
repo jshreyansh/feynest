@@ -14,8 +14,18 @@ import {
   readClaudeSessionPermissionMode,
   readCodexSessionBypassState,
   readLatestCodexSessionId,
+  waitForSessionDiscoveryPoll,
 } from "../electron/session-discovery.ts";
 import { toClaudeProjectKey } from "../electron/session-watcher.ts";
+
+test("discovery waits accept only known providers and use the main process clock", async () => {
+  for (const value of [null, {}, "shell", "default", "__proto__", 1]) {
+    assert.throws(() => waitForSessionDiscoveryPoll(value), /Unsupported/);
+  }
+  const started = performance.now();
+  await waitForSessionDiscoveryPoll("codex");
+  assert.ok(performance.now() - started >= 450, "Codex gets its write delay before discovery");
+});
 
 function withTempHome(fn: (homeDir: string) => void): void {
   const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-session-discovery-"));
@@ -257,6 +267,21 @@ test("findBestClaudeSession falls back to cwd and start time when pid sidecar is
       });
     },
   );
+});
+
+test("Claude discovery skips held sessions for exact PID and folder fallback", () => {
+  withClaudeHome((_home, dir) => {
+    for (const [pid, sessionId, startedAt] of [[123, "manager-session", 1000], [456, "own-session", 2000]] as const) {
+      fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId, startedAt, cwd: "/tmp/project" }));
+    }
+  }, (home) => {
+    const held = new Set(["manager-session"]);
+    assert.equal(findBestClaudeSession("/tmp/project", new Date(1000).toISOString(), 999, home, held)?.sessionId, "own-session");
+    assert.equal(findBestClaudeSession("/tmp/project", undefined, 123, home, held)?.sessionId, "own-session");
+    held.add("own-session");
+    assert.equal(findBestClaudeSession("/tmp/project", undefined, 999, home, held), null, "trust prompt has no unclaimed session to attach");
+    assert.equal(findBestClaudeSession("/tmp/project", undefined, 456, home, new Set(["manager-session"]))?.confidence, "strong");
+  });
 });
 
 test("readLatestCodexSessionId reads the newest session index entry", () => {

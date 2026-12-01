@@ -263,6 +263,41 @@ test("parts: each has its own agent; the task finishes with the last", () => {
   assert.deepEqual(whole.report!.reasons, ["2 parts aren't done"]);
 });
 
+test("a worker saying its own part is done has finished its try; anyone else's word doesn't end it", () => {
+  let t = make(["One", "Two"]);
+  t = working(t, "a", t.parts[0].id);
+  const a = last(t);
+  t = see(t, { saw: "permission" });
+  t = T.setPart(t, agent("a"), t.parts[0].id, "done");
+  assert.deepEqual([T.tryOf(t, a)!.state, t.parts[0].state, t.requests.length, T.columnOf(t)], ["reported", "done", 0, "next"]);
+  // Its terminal closing, or a restart, after that is news of a try that's over.
+  assert.equal(see(t, { saw: "closed" }, a), t);
+  assert.equal(see(t, { saw: "restarted" }, a), t);
+  t = working(t, "b", t.parts[1].id);
+  const b = last(t);
+  assert.equal(T.tryOf(T.setPart(t, agent("a"), t.parts[1].id, "done"), b)!.state, "working", "not a's to end");
+  assert.equal(T.tryOf(T.setPart(t, ctx(), t.parts[1].id, "done"), b)!.state, "working", "you marking it done doesn't stop the agent");
+});
+
+test("a try whose part is done ends as finished, not stuck: closed, restarted, or its turn ended (T-20)", () => {
+  const base = make(["One", "Two"]);
+  const on = working(base, "a", base.parts[0].id);
+  const a = last(on);
+  // Marked done (by the manager or you) while the worker was still on it, as T-20's part was.
+  const done = T.setPart(on, ctx(), on.parts[0].id, "done");
+  for (const saw of [{ saw: "closed" }, { saw: "restarted" }, { saw: "turn-ended" }, { saw: "failed" }, { saw: "still-quiet", minutes: 10 }] as T.Signal[]) {
+    const t = see(done, saw, a);
+    assert.deepEqual([T.tryOf(t, a)!.state, t.requests.length, t.parts[0].state], ["reported", 0, "done"], saw.saw);
+  }
+  // Interrupted before it was marked done, then its terminal closed: done, not stuck.
+  let t = see(on, { saw: "restarted" }, a);
+  assert.deepEqual([T.tryOf(t, a)!.state, t.requests.map((r) => r.kind)], ["interrupted", ["stuck"]]);
+  t = see(T.setPart(t, ctx(), t.parts[0].id, "done"), { saw: "closed" }, a);
+  assert.deepEqual([T.tryOf(t, a)!.state, t.requests.length], ["reported", 0]);
+  // A part not done still goes to you.
+  assert.equal(see(on, { saw: "closed" }, a).requests[0].kind, "stuck");
+});
+
 test("send back is a new try with your words, and a change after a report marks its proof out of date", () => {
   let t = report(working(make([], ["It works"])), { taste: true });
   t = T.changeLine(t, ctx(), { op: "add", text: "And undo" });
@@ -350,6 +385,7 @@ test("two hundred thousand random steps: never Working with something waiting, n
         () => T.changePart(t, ctx(), { op: "add", text: "New" }),
         () => (part ? T.changePart(t, ctx(), { op: "remove", id: part }) : t),
         () => (part ? T.setPart(t, ctx(), part, pick(["todo", "done"])) : t),
+        () => (part ? T.setPart(t, agent(pick(["a", "b", "c"])), part, "done") : t),
         () => T.editText(t, ctx(), "body", `b${i}`),
       ];
       try {

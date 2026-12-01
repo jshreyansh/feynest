@@ -249,6 +249,31 @@ test("readWorkspaceSnapshot rejects unrelated JSON instead of treating it as an 
   );
 });
 
+test("stable agent names and every reserved name survive snapshot serialization and restore", async () => {
+  const { readWorkspaceSnapshot } = await loadSnapshotState("stable-agent-names");
+  const names = Array.from({ length: 2105 }, (_, i) => `Claude ${i + 1}`);
+  const snapshot = {
+    version: 3, activeCanvasId: "names", identities: [],
+    canvases: [{ id: "names", name: "Names", createdAt: 1, agentNamesUsed: names, scene: {
+      version: 2, camera: { x: 0, y: 0, zoom: 1 }, annotations: [], browserCards: {},
+      projects: [{ id: "p", name: "Project", path: "/tmp", worktrees: [{ id: "w", name: "main", path: "/tmp", terminals: [
+        { id: "a", type: "claude", title: "claude", agentName: "Reviewer", agentNameFrom: "role", customTitle: "My reviewer" },
+        { id: "b", type: "codex", title: "codex", agentName: "Fix window reconnect", agentNameFrom: "prompt" },
+        { id: "c", type: "claude", title: "claude", agentName: "Claude 2105", agentNameFrom: "number" },
+      ] }] }],
+    } }],
+  };
+  const first = readWorkspaceSnapshot(JSON.parse(JSON.stringify(snapshot)));
+  assert.ok(first);
+  const second = readWorkspaceSnapshot(JSON.parse(JSON.stringify(first.workspace)));
+  assert.ok(second);
+  const canvas = second.workspace.canvases[0];
+  assert.deepEqual(canvas.agentNamesUsed, names, "even names beyond the former 2000-name cap remain reserved");
+  assert.deepEqual(canvas.scene.projects[0].worktrees[0].terminals.map((t) => [t.agentName, t.agentNameFrom, t.customTitle]), [
+    ["Reviewer", "role", "My reviewer"], ["Fix window reconnect", "prompt", undefined], ["Claude 2105", "number", undefined],
+  ]);
+});
+
 test("readWorkspaceSnapshot preserves imported identity provenance and category statuses", async () => {
   const { readWorkspaceSnapshot } = await loadSnapshotState("identity-provenance");
   const categories = Object.fromEntries([

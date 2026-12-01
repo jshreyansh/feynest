@@ -1,4 +1,5 @@
-﻿import { JobOutputTile } from "../toolbar/chat/JobOutputTile";
+﻿import { agentNameOf } from "../tasks/agentNames";
+import { JobOutputTile } from "../toolbar/chat/JobOutputTile";
 import { CanvasAskStrip } from "../board/CanvasAskCard";
 import { useCanvasRequests } from "../board/canvasRequests";
 import { openFolderPlace } from "../actions/folderTools";
@@ -120,7 +121,7 @@ function HierarchyBadges({ terminal }: { terminal: TerminalData }) {
       {parentInfo && (
         <button
           className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[10px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--border)] transition-colors duration-quick shrink-0"
-          title={`Parent: ${parentInfo.terminal.title} (${parentInfo.terminal.type})`}
+          title={`Started by ${agentNameOf(parentInfo.terminal)}`}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
@@ -137,13 +138,13 @@ function HierarchyBadges({ terminal }: { terminal: TerminalData }) {
               strokeLinejoin="round"
             />
           </svg>
-          {parentInfo.terminal.type}
+          <span className="max-w-[120px] truncate">{agentNameOf(parentInfo.terminal)}</span>
         </button>
       )}
       {children.length > 0 && (
         <button
           className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[10px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--border)] transition-colors duration-quick shrink-0"
-          title={`${children.length} agent${children.length > 1 ? "s" : ""}`}
+          title={children.map((c) => agentNameOf(c.terminal)).join(", ")}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();

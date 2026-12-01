@@ -5,6 +5,7 @@ import type {
   PersistedStashedTerminal,
   ProjectData,
   StashedTerminal,
+  TerminalData,
   TerminalOrigin,
   TerminalStatus,
   TerminalType,
@@ -462,6 +463,7 @@ function migrateProjects(projects: Record<string, unknown>[]): ProjectData[] {
                       typeof terminal.customTitle === "string"
                         ? terminal.customTitle
                         : undefined,
+                    ...readAgentName(terminal),
                     focused: terminal.focused === true,
                     id: terminal.id,
                     initialPrompt:
@@ -611,6 +613,7 @@ function normalizeStashedTerminals(raw: unknown): StashedTerminal[] {
           jobSource: readJobSource(t.jobSource),
           customTitle:
             typeof t.customTitle === "string" ? t.customTitle : undefined,
+          ...readAgentName(t),
           focused: false,
           id: t.id,
           initialPrompt:
@@ -734,6 +737,14 @@ function looksLikeMultiCanvasSnapshot(record: Record<string, unknown>) {
   );
 }
 
+/** A terminal's kept agent name, when it's well formed; otherwise it's named again (agentNames.ts). */
+function readAgentName(t: Record<string, unknown>): Pick<TerminalData, "agentName" | "agentNameFrom"> {
+  const name = typeof t.agentName === "string" ? t.agentName.trim() : "";
+  const from = t.agentNameFrom;
+  if (!name || (from !== "role" && from !== "prompt" && from !== "number")) return {};
+  return { agentName: name, agentNameFrom: from };
+}
+
 function coerceWorkspaceCanvas(value: unknown): WorkspaceCanvas | null {
   if (!isRecord(value)) return null;
   const id = typeof value.id === "string" ? value.id : null;
@@ -768,7 +779,10 @@ function coerceWorkspaceCanvas(value: unknown): WorkspaceCanvas | null {
     ? Object.fromEntries(Object.entries(value.browserSiteRules).flatMap(([host, r]): Array<[string, SiteRule]> => { const rule = isRuleHost(host) ? cleanSiteRule(r) : null; return rule ? [[host, rule]] : []; }))
     : {};
   const browserSiteRules = Object.keys(rules).length ? { browserSiteRules: rules } : {};
-  return { id, name, createdAt, scene, workspaceManagerTerminalId, ...agentDefaultIdentityId, ...browserAgentLevel, ...browserAgentLevels, ...browserSiteApprovals, ...browserSiteRules };
+  // Agent names given here, so none is given twice (src/tasks/agentNames.ts).
+  const names = Array.isArray(value.agentNamesUsed) ? value.agentNamesUsed.filter((n): n is string => typeof n === "string" && n.trim().length > 0) : [];
+  const agentNamesUsed = names.length ? { agentNamesUsed: names } : {};
+  return { id, name, createdAt, scene, workspaceManagerTerminalId, ...agentNamesUsed, ...agentDefaultIdentityId, ...browserAgentLevel, ...browserAgentLevels, ...browserSiteApprovals, ...browserSiteRules };
 }
 
 function coerceBrowserIdentity(value: unknown): BrowserIdentity | null {

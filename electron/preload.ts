@@ -25,6 +25,7 @@ import type {
 import type { BrowserActionName } from "../shared/browser-controller";
 import type { WatchDirFailure, WatchDirResult } from "../shared/file-watch";
 import type { FileTileInfo } from "../shared/file-tiles";
+import type { TerminalAttachment } from "../shared/terminal-attach";
 
 type SessionTelemetryProvider = Exclude<TelemetryProvider, "unknown">;
 
@@ -45,6 +46,8 @@ contextBridge.exposeInMainWorld("tacit", {
       repoPath?: string;
       autoCompactAt?: number | null;
     }) => ipcRenderer.invoke("terminal:create", options),
+    attach: (terminalId: string) =>
+      ipcRenderer.invoke("terminal:attach", terminalId) as Promise<TerminalAttachment | null>,
     destroy: (ptyId: number) => ipcRenderer.invoke("terminal:destroy", ptyId),
     getPid: (ptyId: number) =>
       ipcRenderer.invoke("terminal:get-pid", ptyId) as Promise<number | null>,
@@ -92,10 +95,12 @@ contextBridge.exposeInMainWorld("tacit", {
       return () =>
         ipcRenderer.removeListener("terminal:tools-unavailable", listener);
     },
+    waitForCliDetection: () => ipcRenderer.invoke("terminal:wait-cli-detection") as Promise<void>,
     detectCli: (ptyId: number) =>
       ipcRenderer.invoke("terminal:detect-cli", ptyId),
   },
   session: {
+    waitForDiscoveryPoll: (provider: string) => ipcRenderer.invoke("session:wait-discovery-poll", provider) as Promise<void>,
     getCodexLatest: () =>
       ipcRenderer.invoke("session:get-codex-latest") as Promise<string | null>,
     findCodex: (cwd: string, startedAt?: string, createdSince?: string) =>
@@ -104,12 +109,13 @@ contextBridge.exposeInMainWorld("tacit", {
         filePath: string;
         confidence: "medium" | "weak";
       } | null>,
-    findClaude: (cwd: string, startedAt?: string, pid?: number | null) =>
+    findClaude: (cwd: string, startedAt?: string, pid?: number | null, terminalId?: string) =>
       ipcRenderer.invoke(
         "session:find-claude",
         cwd,
         startedAt,
         pid,
+        terminalId,
       ) as Promise<{
         sessionId: string;
         filePath: string;

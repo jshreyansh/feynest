@@ -83,7 +83,8 @@ import { appendToNote, installReplyDelivery } from "./browser/chatReplyDelivery"
 import { endpointRole, isOnCanvas, nodeTitle, wireEndsOf } from "./canvas/wireEnds";
 import { ABILITY_WORDS } from "../shared/node-contracts";
 import { startTasks } from "./tasks/taskStore";
-import { agentNames, agentsIn } from "./tasks/agentNames";
+import { agentNameOf, agentNames, agentsIn, cleanRoleName, nameFromPrompt } from "./tasks/agentNames";
+import { keepAgentNamesSettled } from "./tasks/stableAgentNames";
 import { noteEnd, noteEnds, placedTasks } from "./canvas/noteEnds";
 import { noteNotOpened, refusedUnopened } from "./actions/stateGuard";
 import { agentChanges, agentDeletes, agentDraws, applyCanvasRequest } from "./board/agentOps";
@@ -391,6 +392,8 @@ export function App() {
   }, []);
   // Tasks change in the main process: an agent's work, the CLI, what's seen of a terminal.
   useEffect(() => (window.tacit?.tasks ? startTasks() : undefined), []);
+  // Each agent keeps one name; ones from before that are named once (T-22).
+  useEffect(() => keepAgentNamesSettled(), []);
   useStatePersistence();
   useAutoSave();
   useWorkspaceOpen();
@@ -641,6 +644,7 @@ export function App() {
                     id: liveTerminal.id,
                     title: liveTerminal.title,
                     customTitle: liveTerminal.customTitle,
+                    agentName: liveTerminal.agentName,
                     starred: liveTerminal.starred,
                     type: liveTerminal.type,
                     status: liveTerminal.status,
@@ -713,6 +717,7 @@ export function App() {
                   id: liveTerminal.id,
                   title: liveTerminal.title,
                   customTitle: liveTerminal.customTitle,
+                  agentName: liveTerminal.agentName,
                   starred: liveTerminal.starred,
                   type: liveTerminal.type,
                   status: liveTerminal.status,
@@ -918,7 +923,7 @@ export function App() {
                 h: live.height,
                 type: live.type,
                 status: live.status,
-                title: live.customTitle || live.title || null,
+                title: agentNameOf(live) || null,
                 startedBy: terminalStartedBy(live),
               });
             }
@@ -983,7 +988,7 @@ export function App() {
               id: live.id,
               type: live.type,
               status: live.status,
-              title: live.customTitle || live.title || null,
+              title: agentNameOf(live) || null,
               startedBy: terminalStartedBy(live),
               x: live.x,
               y: live.y,
@@ -1170,7 +1175,7 @@ export function App() {
       listNotes: () => notes().map(({ id, title, text }) => ({ id, title, text })),
       addNote: (text: string, by: string | null) => {
         const found = by ? findTerminal(by) : null;
-        const id = addNote(text, visibleCanvasCenter(), found ? { kind: "agent", agent: found.terminal.type, name: found.terminal.customTitle?.trim() || found.terminal.title, terminalId: found.terminal.id } : { kind: "you" });
+        const id = addNote(text, visibleCanvasCenter(), found ? { kind: "agent", agent: found.terminal.type, name: agentNameOf(found.terminal), terminalId: found.terminal.id } : { kind: "you" });
         return noteById(id);
       },
 
@@ -1197,6 +1202,10 @@ export function App() {
         connectTo?: ConnectionEndpoint;
         /** One of this workdesk's folders (main checked it's a plain absolute path); absent, the requester's. */
         folder?: string;
+        /** Its name, as the manager gave it: kept everywhere it's shown (tasks/agentNames.ts). */
+        name?: string;
+        /** Words to name it by when it has no name and its prompt isn't them (a request_agent message). */
+        nameFrom?: string;
       }) => {
         const found = findTerminal(opts.requesterTerminalId);
         if (!found) return { ok: false, reason: "requester terminal not found" };
@@ -1215,6 +1224,7 @@ export function App() {
           origin: "agent",
           parentTerminalId: opts.requesterTerminalId,
           position: opts.position,
+          role: cleanRoleName(opts.name) ?? nameFromPrompt(opts.nameFrom) ?? undefined,
         });
         // No recordDecision here: createTerminalInScene already recorded the
         // spawn, so doing it again would double-count every delegation.
@@ -1225,7 +1235,7 @@ export function App() {
             { by: `terminal:${opts.requesterTerminalId}` },
           );
         }
-        return { ok: true, id: terminal.id, x: terminal.x, y: terminal.y, folder: where.path };
+        return { ok: true, id: terminal.id, ...(terminal.agentName ? { name: terminal.agentName } : {}), x: terminal.x, y: terminal.y, folder: where.path };
       },
 
       // A tile that follows one of a chat's background jobs (T-3, main's

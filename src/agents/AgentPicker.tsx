@@ -1,3 +1,4 @@
+import { pickerSide, pickerPlacement, type PickerSide } from "./pickerPlacement";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n/useT";
@@ -14,30 +15,37 @@ import "./agent-picker.css";
 const EDGE = 8;
 
 /** A small panel by what opened it: below if it fits, else above; never off the window, never cut short while there's room. */
-export function PickerPopover({ anchor, label, width = 320, align = "left", role = "dialog", onClose, onEscape, children }: { anchor: HTMLElement; label: string; width?: number; /** Which of its edges lines up with what opened it. */ align?: "left" | "right"; role?: "dialog" | "menu"; onClose: (refocus: boolean) => void; onEscape?: () => boolean; children: ReactNode }) {
+export function PickerPopover({ anchor, label, width = 320, align = "left", role = "dialog", beside = false, sideAnchor, onClose, onEscape, children }: { anchor: HTMLElement; label: string; width?: number; /** Which of its edges lines up with what opened it. */ align?: "left" | "right"; role?: "dialog" | "menu"; beside?: boolean; sideAnchor?: HTMLElement | null; onClose: (refocus: boolean) => void; onEscape?: () => boolean; children: ReactNode }) {
+  const side = useRef<PickerSide | null>(null);
+  const topOffset = useRef(0);
   const ref = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   useLayoutEffect(() => {
     const put = () => {
-      const a = anchor.getBoundingClientRect();
+      const rect = anchor.getBoundingClientRect();
+      const boundary = sideAnchor?.getBoundingClientRect();
+      const a = { left: boundary?.left ?? rect.left, right: boundary?.right ?? rect.right, top: rect.top, bottom: rect.bottom };
       const height = (inner.current?.offsetHeight ?? 0) + 14;
-      const below = window.innerHeight - a.bottom - 6 - EDGE;
-      const above = a.top - 6 - EDGE;
-      const under = height <= below || below >= above;
-      const maxHeight = Math.max(160, under ? below : above);
-      const shown = Math.min(height, maxHeight);
-      setPlace({ left: Math.max(EDGE, Math.min(align === "right" ? a.right - width : a.left, window.innerWidth - width - EDGE)), top: Math.max(EDGE, under ? a.bottom + 6 : a.top - 6 - shown), maxHeight });
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      if (side.current === null && beside) topOffset.current = Math.min(0, viewport.height - EDGE - height - a.top);
+      side.current ??= pickerSide(a, Math.min(width, window.innerWidth - EDGE * 2), height, viewport, beside);
+      setPlace(pickerPlacement(a, width, height, viewport, side.current, align, topOffset.current));
     };
     put();
     const observer = new ResizeObserver(put);
     if (inner.current) observer.observe(inner.current);
-    window.addEventListener("resize", put);
+    observer.observe(anchor);
+    if (sideAnchor) observer.observe(sideAnchor);
+    const resize = () => { side.current = null; topOffset.current = 0; put(); };
+    window.addEventListener("resize", resize);
+    window.addEventListener("scroll", put, true);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", put);
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("scroll", put, true);
     };
-  }, [anchor, width, align]);
+  }, [anchor, width, align, beside, sideAnchor]);
   useEffect(() => {
     const away = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -57,7 +65,7 @@ export function PickerPopover({ anchor, label, width = 320, align = "left", role
   useEffect(() => {
     if (!placed || ref.current?.contains(document.activeElement)) return;
     (ref.current?.querySelector<HTMLElement>("[data-pick][data-first]") ?? ref.current?.querySelector<HTMLElement>("[data-pick]:not([aria-disabled='true'])"))?.focus();
-  }, [placed]);
+  }, [placed, children]);
   return createPortal(
     <div
       ref={ref}

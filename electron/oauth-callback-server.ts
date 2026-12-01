@@ -1,4 +1,5 @@
 import http from "http";
+const isDev = !!process.env.VITE_DEV_SERVER_URL;
 
 export type CallbackResult =
   | { type: "success"; code: string }

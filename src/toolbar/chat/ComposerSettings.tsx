@@ -63,9 +63,11 @@ function Chip({
   }, [open]);
   return (
     <span ref={ref} className="relative inline-flex min-w-0">
+      {/* No arrow: the chip itself is the control. It reads as one by its
+          hover and open fill, the pointer, and the menu it opens above. */}
       <button
         type="button"
-        className="tc-sq-ctl flex h-7 min-w-0 items-center gap-1.5 px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        className="tc-sq-ctl flex h-7 min-w-0 cursor-pointer items-center gap-1.5 px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] aria-expanded:bg-[var(--surface-hover)] aria-expanded:text-[var(--text-primary)]"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${title}: ${label}`}
@@ -79,9 +81,6 @@ function Chip({
       >
         <span className="flex shrink-0 items-center">{icon}</span>
         <span className={`min-w-0 truncate ${hideLabelClass}`}>{labelNode ?? label}</span>
-        <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className={`shrink-0 opacity-60 ${hideLabelClass}`}>
-          <path d="M4 6l4 4 4-4" />
-        </svg>
       </button>
       {open && (
         <div

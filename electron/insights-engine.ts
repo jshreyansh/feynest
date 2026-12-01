@@ -17,6 +17,7 @@ import {
   InsightsProgress,
   InsightsResult,
   InsightsSectionKey,
+  InsightsSectionValueMap,
   isSelfInsightSession,
   parseStructuredSection,
   SessionFacet,
@@ -1644,9 +1645,10 @@ async function runInsightRounds(
   };
 
   const sampledMessages = sampleRecentUserMessages(sessions);
+  const analyzed: Partial<InsightsSectionValueMap> = {};
 
   const tasks = await Promise.all(
-    rounds.map(async (key) => {
+    rounds.map(async <K extends Exclude<InsightsSectionKey, "atAGlance">>(key: K) => {
       const dataCtx = buildAnalysisDataContext(key, stats, facets);
       try {
         const response = await invokeCli(
@@ -1655,6 +1657,7 @@ async function runInsightRounds(
           buildAnalysisPrompt(key, dataCtx, sampledMessages),
         );
         const parsed = parseStructuredSection(key, response);
+        if (parsed.ok) analyzed[key] = parsed.value;
         completed += 1;
         onProgress({
           stage: "analyzing",
@@ -1682,10 +1685,9 @@ async function runInsightRounds(
     }),
   );
 
+  Object.assign(results, analyzed);
   for (const task of tasks) {
-    if (task.parsed.ok) {
-      (results as Record<string, unknown>)[task.key] = task.parsed.value;
-    } else {
+    if (!task.parsed.ok) {
       sectionErrors[task.key] = task.parsed.error;
     }
   }

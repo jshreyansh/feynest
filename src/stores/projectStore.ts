@@ -133,6 +133,10 @@ interface ProjectStore {
     terminalId: string,
     customTitle: string,
   ) => void;
+  /** Gives agents their kept names (src/tasks/stableAgentNames.ts); names already given aren't passed here again. */
+  setAgentNames: (
+    changes: ReadonlyArray<{ id: string; agentName: string; agentNameFrom: "role" | "prompt" | "number" }>,
+  ) => void;
   toggleTerminalStarred: (
     projectId: string,
     worktreeId: string,
@@ -918,6 +922,28 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         terminalId,
         (t) => withUpdatedTerminalCustomTitle(t, customTitle),
       ),
+    }));
+    markDirty();
+  },
+
+  setAgentNames: (changes) => {
+    if (changes.length === 0) return;
+    const byId = new Map(changes.map((c) => [c.id, c]));
+    set((state) => ({
+      projects: state.projects.map((p) => ({
+        ...p,
+        worktrees: p.worktrees.map((w) =>
+          w.terminals.some((t) => byId.has(t.id))
+            ? {
+                ...w,
+                terminals: w.terminals.map((t) => {
+                  const c = byId.get(t.id);
+                  return c ? { ...t, agentName: c.agentName, agentNameFrom: c.agentNameFrom } : t;
+                }),
+              }
+            : w,
+        ),
+      })),
     }));
     markDirty();
   },

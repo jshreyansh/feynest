@@ -8,6 +8,8 @@ The Electron process owns the local interactive application: windows, canvas sta
 
 Desktop entry points live primarily under `electron/`, `src/`, and `cli/`. Validate this surface with `pnpm typecheck`, `pnpm test:security`, `pnpm test`, and `pnpm build`.
 
+`pnpm typecheck:electron` additionally checks the complete Electron/main/preload source and Vite configuration. The root `pnpm typecheck` follows renderer imports and does not cover every main-process file; the production Vite build bundles those files without typechecking all of them. Both typecheck commands must pass for desktop changes.
+
 ## Headless runtime
 
 The headless process owns remote/server operation without Electron windows: authenticated HTTP control, project and worktree state, PTY workers, workflows, telemetry, artifacts, webhooks, and shutdown. It has its own container and persistence lifecycle. Deployment authentication comes from `TACIT_API_TOKEN`, not the desktop per-launch token.

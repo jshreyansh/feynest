@@ -84,6 +84,8 @@ interface CanvasRegistryActions {
    * the state this never writes — is the only one that shows the prompt.
    */
   setAgentDefaultIdentity: (id: string, identityId: string | null) => void;
+  /** Adds agent names given on canvas `id` to the ones never to give again. */
+  noteAgentNames: (id: string, names: readonly string[]) => void;
   /** How freely agents act in browser tiles on canvas `id`; null goes back to Ask for big steps. */
   setBrowserAgentLevel: (id: string, level: BrowserLevel | null) => void;
   /** One agent's level on every tile of canvas `id`; null goes back to the workdesk's. */
@@ -249,6 +251,22 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
       set({
         canvases: canvases.map((c) =>
           c.id === id ? { ...c, agentDefaultIdentityId: identityId } : c,
+        ),
+      });
+      markDirty();
+    },
+
+    noteAgentNames: (id, names) => {
+      const { canvases } = get();
+      const canvas = canvases.find((c) => c.id === id);
+      if (!canvas) return;
+      const used = canvas.agentNamesUsed ?? [];
+      const known = new Set(used.map((n) => n.toLowerCase()));
+      const added = names.filter((n) => n && !known.has(n.toLowerCase()) && (known.add(n.toLowerCase()), true));
+      if (added.length === 0) return;
+      set({
+        canvases: canvases.map((c) =>
+          c.id === id ? { ...c, agentNamesUsed: [...used, ...added] } : c,
         ),
       });
       markDirty();

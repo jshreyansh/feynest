@@ -2,6 +2,7 @@ import * as pty from "node-pty";
 import fs from "fs";
 import { buildLaunchSpec, type PtyLaunchOptions } from "./pty-launch.ts";
 import { DEFAULT_PTY_SIZE, validPtySize } from "../shared/pty-size";
+import { PtyReplay } from "./pty-replay.ts";
 
 export type PtyCreateOptions = PtyLaunchOptions & {
   /**
@@ -55,11 +56,26 @@ async function settles(promise: Promise<void>, ms: number): Promise<boolean> {
   }
 }
 
+/** How long a redraw keeps the terminal one row shorter; see {@link PtyManager.redraw}. */
+const REDRAW_NUDGE_MS = 150;
+
 export class PtyManager {
   private instances = new Map<number, pty.IPty>();
   private outputBuffers = new Map<number, string[]>();
   private readonly MAX_OUTPUT_LINES = 1000;
   private nextId = 1;
+  /**
+   * The tile each terminal belongs to. A terminal outlives its window, and
+   * a new window finds it again by this id rather than starting another
+   * (T-22, `terminal:attach` in main.ts).
+   */
+  private owners = new Map<number, string>();
+  private replays = new Map<number, PtyReplay>();
+  /** The window load that last started or reattached each terminal. */
+  private claims = new Map<number, number>();
+  /** The size the window asked for, which a redraw returns to. */
+  private sizes = new Map<number, { cols: number; rows: number }>();
+  private creates = new Map<string, Promise<number>>();
   private readonly deps: PtyManagerDeps;
 
   constructor(deps: Partial<PtyManagerDeps> = {}) {
@@ -70,7 +86,24 @@ export class PtyManager {
     };
   }
 
-  async create(options: PtyCreateOptions): Promise<number> {
+  create(options: PtyCreateOptions): Promise<number> {
+    const owner = options.terminalId;
+    if (!owner) return this.createProcess(options);
+    // IPC requests can overlap while launch setup or an old process's exit
+    // is awaited. Keep replacement atomic for each tile, across all callers.
+    const replace = async () => {
+      const previous = this.findByTerminal(owner);
+      if (previous !== undefined) await this.destroy(previous);
+      return this.createProcess(options);
+    };
+    const pending = (this.creates.get(owner) ?? Promise.resolve()).then(replace, replace);
+    this.creates.set(owner, pending);
+    const clear = () => { if (this.creates.get(owner) === pending) this.creates.delete(owner); };
+    void pending.then(clear, clear);
+    return pending;
+  }
+
+  private async createProcess(options: PtyCreateOptions): Promise<number> {
     if (!fs.existsSync(options.cwd)) {
       throw new Error(`Directory does not exist: ${options.cwd}`);
     }
@@ -116,7 +149,78 @@ export class PtyManager {
 
     const id = this.nextId++;
     this.instances.set(id, ptyProcess);
+    this.sizes.set(id, size);
+    this.replays.set(id, new PtyReplay());
+    if (options.terminalId) this.owners.set(id, options.terminalId);
     return id;
+  }
+
+  /** The running terminal that belongs to this tile, if there is one. */
+  findByTerminal(terminalId: string): number | undefined {
+    for (const [id, owner] of this.owners) {
+      if (owner === terminalId && this.instances.has(id)) return id;
+    }
+    return undefined;
+  }
+
+  /** Marks a terminal as shown by the window load `generation`. */
+  claim(id: number, generation: number): void {
+    if (this.instances.has(id)) this.claims.set(id, generation);
+  }
+
+  /**
+   * Terminals no window load since `generation` has started or reattached:
+   * their tiles are gone, so nobody sees them.
+   */
+  unclaimedSince(generation: number): number[] {
+    return [...this.instances.keys()].filter((id) => (this.claims.get(id) ?? -1) < generation);
+  }
+
+  /** Every terminal still running. */
+  runningIds(): number[] {
+    return [...this.instances.keys()];
+  }
+
+  /** The tile a terminal belongs to. */
+  ownerOf(id: number): string | undefined {
+    return this.owners.get(id);
+  }
+
+  /** What a new window writes into its xterm before going live. */
+  getReplay(id: number): string {
+    return this.replays.get(id)?.text() ?? "";
+  }
+
+  getSize(id: number): { cols: number; rows: number } | undefined {
+    return this.instances.has(id) ? this.sizes.get(id) : undefined;
+  }
+
+  /**
+   * Makes the program draw its whole screen again, for a window that has
+   * just reattached and only has its recent output. A signal alone isn't
+   * enough: Node-based agents (Claude Code) only redraw when the size has
+   * actually changed. So the terminal is one row shorter for a moment, then
+   * back at the size the window asked for.
+   */
+  redraw(id: number): void {
+    const inst = this.instances.get(id);
+    const size = this.sizes.get(id);
+    if (!inst || !size || size.rows < 3) return;
+    try {
+      inst.resize(size.cols, size.rows - 1);
+    } catch {
+      return;
+    }
+    const timer = setTimeout(() => {
+      const now = this.sizes.get(id);
+      if (!now || this.instances.get(id) !== inst) return;
+      try {
+        inst.resize(now.cols, now.rows);
+      } catch {
+        // Exited meanwhile; its exit is reported as usual.
+      }
+    }, REDRAW_NUDGE_MS);
+    timer.unref?.();
   }
 
   getPid(id: number): number | undefined {
@@ -160,7 +264,10 @@ export class PtyManager {
   resize(id: number, cols: number, rows: number) {
     if (!validPtySize(cols, rows)) return;
     try {
-      this.instances.get(id)?.resize(cols, rows);
+      const inst = this.instances.get(id);
+      if (!inst) return;
+      inst.resize(cols, rows);
+      this.sizes.set(id, { cols, rows });
     } catch {
       // Kill the process group before removing from map to prevent orphans.
       const inst = this.instances.get(id);
@@ -171,8 +278,7 @@ export class PtyManager {
           // Process group may already be gone.
         }
       }
-      this.instances.delete(id);
-      this.outputBuffers.delete(id);
+      this.forget(id);
     }
   }
 
@@ -195,13 +301,13 @@ export class PtyManager {
 
   onExit(id: number, callback: (exitCode: number) => void) {
     this.instances.get(id)?.onExit(({ exitCode }) => {
-      this.instances.delete(id);
-      this.outputBuffers.delete(id);
+      this.forget(id);
       callback(exitCode);
     });
   }
 
   captureOutput(id: number, data: string) {
+    this.replays.get(id)?.push(data);
     let buffer = this.outputBuffers.get(id);
     if (!buffer) {
       buffer = [];
@@ -224,13 +330,12 @@ export class PtyManager {
   async destroy(id: number): Promise<void> {
     const instance = this.instances.get(id);
     if (!instance) {
-      this.outputBuffers.delete(id);
+      this.forget(id);
       return;
     }
 
     const pid = instance.pid;
-    this.instances.delete(id);
-    this.outputBuffers.delete(id);
+    this.forget(id);
 
     // Done means node-pty has reported the exit, not just that the process is
     // gone. node-pty reaps the child on its own thread and hands the exit to
@@ -269,6 +374,15 @@ export class PtyManager {
     if (!(await settles(reported, EXIT_REPORT_GRACE_MS))) {
       console.warn(`[PtyManager] pty ${id} (pid ${pid}) never reported its exit`);
     }
+  }
+
+  private forget(id: number): void {
+    this.instances.delete(id);
+    this.outputBuffers.delete(id);
+    this.owners.delete(id);
+    this.replays.delete(id);
+    this.claims.delete(id);
+    this.sizes.delete(id);
   }
 
   async destroyAll(): Promise<void> {

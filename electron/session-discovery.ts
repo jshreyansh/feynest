@@ -1,4 +1,6 @@
 import fs from "fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { CLI_DETECTION_POLL_INTERVAL_MS, SESSION_POLL_INTERVAL_MS } from "../shared/lifecycleThresholds";
 import { createRequire } from "node:module";
 import os from "os";
 import path from "path";
@@ -9,6 +11,21 @@ export interface FoundSession {
   sessionId: string;
   filePath: string;
   confidence: "strong" | "medium" | "weak";
+}
+
+/** Main-process clock: hidden renderer timer chains can be delayed by a minute. */
+export function waitForSessionDiscoveryPoll(provider: unknown): Promise<void> {
+  if (typeof provider !== "string" || !["claude", "codex", "kimi", "wuu", "antigravity", "opencode"].includes(provider)) {
+    throw new Error("Unsupported session discovery provider");
+  }
+  const interval = provider in SESSION_POLL_INTERVAL_MS
+    ? SESSION_POLL_INTERVAL_MS[provider as keyof typeof SESSION_POLL_INTERVAL_MS]
+    : SESSION_POLL_INTERVAL_MS.default;
+  return delay(interval);
+}
+
+export function waitForCliDetection(): Promise<void> {
+  return delay(CLI_DETECTION_POLL_INTERVAL_MS);
 }
 
 interface CodexSessionIndexEntry {
@@ -691,6 +708,7 @@ export function findBestClaudeSession(
   startedAt?: string,
   pid?: number | null,
   homeDir = os.homedir(),
+  excludedSessions: ReadonlySet<string> = new Set(),
 ): FoundSession | null {
   const sessionsDir = path.join(homeDir, ".claude", "sessions");
   const startedMs = startedAt ? new Date(startedAt).getTime() : NaN;
@@ -698,7 +716,7 @@ export function findBestClaudeSession(
   if (typeof pid === "number") {
     const exactPath = path.join(sessionsDir, `${pid}.json`);
     const exact = readClaudeSessionSidecar(exactPath);
-    if (exact?.sessionId) {
+    if (exact?.sessionId && !excludedSessions.has(exact.sessionId)) {
       return {
         sessionId: exact.sessionId,
         filePath: exact.filePath,
@@ -719,7 +737,7 @@ export function findBestClaudeSession(
   const candidates = files
     .map((filePath) => readClaudeSessionSidecar(filePath))
     .filter((entry): entry is ClaudeSessionSidecar => entry !== null)
-    .filter((entry) => entry.cwd === cwd && typeof entry.sessionId === "string")
+    .filter((entry) => entry.cwd === cwd && typeof entry.sessionId === "string" && !excludedSessions.has(entry.sessionId))
     .map((entry) => {
       const stat = fs.statSync(entry.filePath);
       const anchorMs = Number.isFinite(entry.startedAtMs ?? NaN)

@@ -17,6 +17,14 @@ export function findTerminal(terminalId: string) {
   return null;
 }
 
+/** Discovery must not adopt a session a different tile already owns. */
+export function sessionHeldByOtherTerminal(provider: string, sessionId: string, terminalId?: string): boolean {
+  const runtime = useTerminalRuntimeStateStore.getState().terminals;
+  return useProjectStore.getState().projects.some((project) => project.worktrees.some((worktree) =>
+    worktree.terminals.some((terminal) => terminal.id !== terminalId && terminal.type === provider &&
+      (runtime[terminal.id] && "sessionId" in runtime[terminal.id] ? runtime[terminal.id].sessionId : terminal.sessionId) === sessionId)));
+}
+
 /**
  * The live ptyId is NOT reliably readable off `useProjectStore` — that's a
  * one-shot copy taken from whatever `terminal.ptyId` happened to be when

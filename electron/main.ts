@@ -247,8 +247,16 @@ import {
 import { parseNulSeparatedGitPaths } from "./git-paths";
 import { HIDDEN_DIRS, describeFsError, listDirectory, listWorktreeFiles } from "./file-listing";
 import { createMenu } from "./menu";
+import { taskTerminalFromSnapshot } from "./task-terminal-snapshot";
 import { isSelectAllShortcutInput } from "./select-all-shortcut";
 import { isReloadShortcutInput } from "./reload-shortcut";
+import {
+  createReloadLimiter,
+  HANG_RELOAD_AFTER_MS,
+  RELOAD_AFTER_GONE_MS,
+  ORPHAN_SWEEP_AFTER_MS,
+  shouldReloadAfterGone,
+} from "./window-recovery";
 import { TelemetryService } from "./telemetry-service";
 import { createRenderDiagnosticsLogger } from "./render-diagnostics";
 import { RenderThrottlingCoordinator } from "./render-throttling-coordinator";
@@ -285,6 +293,7 @@ import {
   readCodexSessionBypassState,
   readLatestCodexSessionId,
 } from "./session-discovery";
+import { waitForSessionDiscoveryPoll, waitForCliDetection } from "./session-discovery";
 import { AgentService, type AgentConfig } from "./agent-service";
 import { OpenCodeActivity } from "./opencode-activity";
 import { WebReadTracker } from "./web-read-tracker";
@@ -410,6 +419,20 @@ function emitSessionHistoryChanged(payload: SessionHistoryChangedEvent) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+/**
+ * Terminals outlive the window (T-22): closing it, reopening it from the
+ * Dock, a reload and a crashed page all keep the agents running, and the
+ * new page reattaches to them (`terminal:attach`). Each page load is one
+ * generation; a terminal no page of the current generation has started or
+ * reattached belongs to a tile that's gone, and is stopped after a while.
+ */
+let rendererGeneration = 0;
+/** Agents are started (and restarted) only by the app starting, never by a window. */
+let agentsStartedOnce = false;
+/** The API server listens once for the app's life, not once per window load. */
+let apiServerStarted: Promise<number> | null = null;
+let orphanSweepTimer: ReturnType<typeof setTimeout> | null = null;
+const rendererReloads = createReloadLimiter({ max: 3, windowMs: 60_000 });
 const ptyManager = new PtyManager();
 const outputBatcher = new OutputBatcher((ptyId, data) => {
   sendToWindow(mainWindow, "terminal:output", ptyId, data);
@@ -1007,6 +1030,7 @@ const apiServer = new ApiServer({
   memoryStore,
   wireStatePath: path.join(TACIT_DIR, "wire-state.json"),
   getWindow: () => mainWindow,
+  savedTaskTerminal: (id) => taskTerminalFromSnapshot(statePersistence.load(), id, ptyManager.findByTerminal(id) ?? null),
   pageById: (id) => (webContents.fromId(id) as unknown as GuestPage | undefined) ?? null,
   markWindowActive: () => throttlingCoordinator?.markActivity("browser-agent"),
   holdWindowActive: () => throttlingCoordinator?.holdBrowserActivity() ?? (() => {}),
@@ -1529,6 +1553,10 @@ const TITLE_STRIP_HEIGHT = 28;
     mainWindow = null;
     rendererReady = false;
     attention.windowGone();
+    // Nobody can reattach without a window; the next one sweeps for itself.
+    if (orphanSweepTimer) clearTimeout(orphanSweepTimer);
+    orphanSweepTimer = null;
+    dbg(`window:closed windowId=${windowId} terminalsKeptRunning=${ptyManager.runningIds().length}`);
   });
   mainWindow.on("focus", () => {
     handoffs?.windowFocusChanged(true, clipboardText());
@@ -1595,7 +1623,7 @@ const TITLE_STRIP_HEIGHT = 28;
   mainWindow.on("enter-full-screen", reportFullScreen);
   mainWindow.on("leave-full-screen", reportFullScreen);
 
-  createMenu(mainWindow);
+  createMenu(mainWindow, { reloadWindow: () => reloadWindow("menu") });
   agentService.setWindow(mainWindow);
 
   // Browser actions may briefly need the window drawing while covered.
@@ -1617,50 +1645,174 @@ const TITLE_STRIP_HEIGHT = 28;
     throttlingCoordinator.start();
   }
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-  } else {
-    mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
-  }
-
   let rendererReady = false;
   // Reloading: its count is gone until it has loaded what it counts again.
   mainWindow.webContents.on("did-start-loading", () => attention.windowGone());
+  // A new page is a new generation before any of its scripts run, so its
+  // reattaches count for it (see rendererGeneration).
+  mainWindow.webContents.on("did-start-navigation", (details) => {
+    if (!details.isMainFrame || details.isSameDocument) return;
+    rendererGeneration += 1;
+    if (orphanSweepTimer) clearTimeout(orphanSweepTimer);
+    orphanSweepTimer = null;
+  });
   mainWindow.webContents.on("did-finish-load", async () => {
     renderDiagnostics.recordMainEvent("renderer_did_finish_load", {
       renderer_ready_before_load: rendererReady,
       window_id: windowId,
+      generation: rendererGeneration,
+      running_terminals: ptyManager.runningIds().length,
     });
-    if (rendererReady) {
-      console.warn("[PtyManager] renderer reloaded – destroying orphaned PTYs");
-      apiServer.onAgentsStopping();
-      taskRunner.agentsStopping();
-      await ptyManager.destroyAll();
-    }
+    // A reload or a reopened window keeps every terminal running; the page
+    // reattaches to them (T-22). Before, a reload stopped them all and the
+    // agents were started again, which showed every task as interrupted.
     rendererReady = true;
     // A new renderer has no copy of a previously published, unchanged list.
     sessionListPublisher.reset();
     publishSessionList();
-    // Every agent starts again with this window: what wires were waiting on
-    // is held until each has had a turn (electron/wire-mailbox.ts).
-    apiServer.onAgentsRestarted();
-    taskRunner.agentsRestarted();
+    if (!agentsStartedOnce) {
+      agentsStartedOnce = true;
+      // The app has just started, so every agent starts again: what wires
+      // were waiting on is held until each has had a turn
+      // (electron/wire-mailbox.ts).
+      apiServer.onAgentsRestarted();
+      taskRunner.agentsRestarted();
+    }
     taskRunner.start();
+    scheduleOrphanSweep(rendererGeneration);
     try {
-      const port = await apiServer.start();
-      desktopApiPort = port;
-      writePortFile(port, apiServer.getAuthToken());
-      if (isDev) console.log(`[Tacit API] http://127.0.0.1:${port}`);
+      apiServerStarted ??= apiServer.start().then((port) => {
+        desktopApiPort = port;
+        writePortFile(port, apiServer.getAuthToken());
+        if (isDev) console.log(`[Tacit API] http://127.0.0.1:${port}`);
+        return port;
+      });
+      await apiServerStarted;
     } catch (err) {
+      // Tried again by the next load.
+      apiServerStarted = null;
       console.error("[Tacit API] Failed to start:", err);
     }
   });
+  installRendererRecovery(mainWindow);
   mainWindow.on("close", () => {
     renderDiagnostics.recordMainEvent("browser_window_close_requested", {
       renderer_ready: rendererReady,
       window_id: windowId,
     });
   });
+  // Register navigation/recovery before starting the first load. loadURL
+  // emits its initial navigation immediately, including on a reopened window.
+  if (process.env.VITE_DEV_SERVER_URL) {
+    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
+  }
+}
+
+/**
+ * Reloads the window's page in place, keeping every agent running; the new
+ * page reattaches to them. Window → Reload, and a crashed or hung page.
+ */
+function reloadWindow(why: "menu" | "crashed" | "hung"): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) {
+    if (why === "menu") createWindow();
+    return;
+  }
+  renderDiagnostics.recordMainEvent("renderer_reload", { why, window_id: win.id });
+  dbg(`window:reload why=${why} terminalsKeptRunning=${ptyManager.runningIds().length}`);
+  win.webContents.reload();
+}
+
+/**
+ * A crashed, killed or hung page leaves a blank window. It is recorded in
+ * render-diagnostics and loaded again in place, a few times at most
+ * (electron/window-recovery.ts); the agents are never stopped for it.
+ */
+function installRendererRecovery(win: BrowserWindow): void {
+  const windowId = win.id;
+  let hangTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearHang = () => {
+    if (hangTimer) clearTimeout(hangTimer);
+    hangTimer = null;
+  };
+  // Set when main ends a hung page itself; that reload was already counted.
+  let endedForHang = false;
+  win.webContents.on("render-process-gone", (_event, details) => {
+    clearHang();
+    const reload = (endedForHang || shouldReloadAfterGone(details.reason)) && !win.isDestroyed();
+    const allowed = reload && (endedForHang || rendererReloads.take());
+    endedForHang = false;
+    renderDiagnostics.recordMainEvent("renderer_process_gone", {
+      window_id: windowId,
+      reason: details.reason,
+      exit_code: details.exitCode,
+      reload: allowed,
+      ...(reload && !allowed ? { reload_suppressed: "too_many_recent_reloads" } : {}),
+    });
+    dbg(`window:renderer-gone reason=${details.reason} exitCode=${details.exitCode} reload=${allowed}`);
+    // Not from inside this event: reloading while Electron is still tearing
+    // the dead renderer down crashed the whole app (main process) in a live
+    // check. Once the event has returned, the reload is an ordinary one.
+    if (allowed) setTimeout(() => {
+      if (mainWindow === win && !win.isDestroyed()) reloadWindow("crashed");
+    }, RELOAD_AFTER_GONE_MS);
+  });
+  win.on("unresponsive", () => {
+    renderDiagnostics.recordMainEvent("browser_window_unresponsive", { window_id: windowId });
+    dbg(`window:unresponsive windowId=${windowId}`);
+    clearHang();
+    hangTimer = setTimeout(() => {
+      hangTimer = null;
+      if (win.isDestroyed()) return;
+      const allowed = rendererReloads.take();
+      renderDiagnostics.recordMainEvent("renderer_hang_timeout", {
+        window_id: windowId,
+        after_ms: HANG_RELOAD_AFTER_MS,
+        reload: allowed,
+      });
+      if (!allowed) return;
+      // A hung page can't run its own unload; it's ended and loaded again.
+      // render-process-gone then reports "killed" and does the reload.
+      endedForHang = true;
+      win.webContents.forcefullyCrashRenderer();
+    }, HANG_RELOAD_AFTER_MS);
+  });
+  win.on("responsive", () => {
+    if (!hangTimer) return;
+    clearHang();
+    renderDiagnostics.recordMainEvent("browser_window_responsive", { window_id: windowId });
+  });
+  win.on("closed", clearHang);
+}
+
+/**
+ * Terminals whose tiles no page of this generation reattached to are
+ * stopped, so none runs unseen. Not when the page reattached nothing at all
+ * while terminals were running: a page that failed to load its workdesk
+ * shouldn't take every agent with it.
+ */
+function scheduleOrphanSweep(generation: number): void {
+  if (orphanSweepTimer) clearTimeout(orphanSweepTimer);
+  orphanSweepTimer = setTimeout(() => {
+    orphanSweepTimer = null;
+    if (generation !== rendererGeneration || !mainWindow) return;
+    const running = ptyManager.runningIds();
+    const orphans = ptyManager.unclaimedSince(generation);
+    if (orphans.length === 0) return;
+    if (orphans.length === running.length) {
+      dbg(`terminal:orphan-sweep skipped: the page reattached none of ${running.length} running terminals`);
+      renderDiagnostics.recordMainEvent("terminal_orphan_sweep_skipped", { running: running.length, generation });
+      return;
+    }
+    for (const id of orphans) {
+      dbg(`terminal:orphan-stopped ptyId=${id} pid=${ptyManager.getPid(id) ?? "null"} terminalId=${ptyManager.ownerOf(id) ?? "(none)"}`);
+      void ptyManager.destroy(id);
+    }
+    renderDiagnostics.recordMainEvent("terminal_orphans_stopped", { count: orphans.length, generation });
+  }, ORPHAN_SWEEP_AFTER_MS);
+  orphanSweepTimer.unref?.();
 }
 
 const DEBUG_LOG = path.join(TACIT_DIR, "session-debug.log");
@@ -1774,6 +1926,14 @@ function setupIpc() {
       }
       delete options.autoCompactAt;
 
+      // One process per terminal: if this tile's last one is still running
+      // (it couldn't be reattached), it's stopped before the new one starts.
+      const previous = options.terminalId ? ptyManager.findByTerminal(options.terminalId) : undefined;
+      if (previous !== undefined) {
+        dbg(`terminal:create replacing ptyId=${previous} pid=${ptyManager.getPid(previous) ?? "null"} terminalId=${options.terminalId}`);
+        // PtyManager serializes replacement, including concurrent creates.
+      }
+
       const ptyId = await ptyManager.create({
         ...options,
         extraPathEntries: getTerminalExtraPathEntries(
@@ -1788,6 +1948,7 @@ function setupIpc() {
         },
       });
       const pid = ptyManager.getPid(ptyId);
+      ptyManager.claim(ptyId, rendererGeneration);
       dbg(`terminal:create => ptyId=${ptyId} pid=${pid ?? "null"}`);
       const terminalId = options.terminalId ?? `pty-${ptyId}`;
       recordNodes.created(terminalId, options.terminalType, options.origin);
@@ -1833,6 +1994,31 @@ function setupIpc() {
     },
   );
 
+  // A tile in a new page (reopened window, reload, crash) finds the process
+  // it already has instead of starting another (T-22). Only by its own tile
+  // id, only from the app's window; nothing is started here.
+  ipcMain.handle("terminal:attach", (event, terminalId: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+      throw new Error("Terminal attach requires the app window");
+    }
+    if (typeof terminalId !== "string" || terminalId.length === 0 || terminalId.length > 200) {
+      throw new Error("Invalid terminal id");
+    }
+    const ptyId = ptyManager.findByTerminal(terminalId);
+    if (ptyId === undefined) return null;
+    // Anything already read into the replay but not yet sent would reach
+    // the page twice: send it now, while no tile is listening for it.
+    outputBatcher.flush();
+    const replay = ptyManager.getReplay(ptyId);
+    const pid = ptyManager.getPid(ptyId) ?? null;
+    ptyManager.claim(ptyId, rendererGeneration);
+    const sessionId = telemetryService.getTerminalSnapshot(terminalId)?.session_id ?? null;
+    dbg(`terminal:attach terminalId=${terminalId} => ptyId=${ptyId} pid=${pid ?? "null"} replayChars=${replay.length}`);
+    // After the reply, so the page is listening when the program redraws.
+    setTimeout(() => ptyManager.redraw(ptyId), 50);
+    return { ptyId, pid, replay, size: ptyManager.getSize(ptyId) ?? null, sessionId };
+  });
+
   ipcMain.on("terminal:input", (_event, ptyId: number, data: string) => {
     ptyManager.write(ptyId, data);
     telemetryService.recordPtyInputByPtyId(ptyId, data);
@@ -1865,6 +2051,11 @@ function setupIpc() {
     return detectCli(shellPid);
   });
 
+  ipcMain.handle("terminal:wait-cli-detection", async (event) => {
+    if (!isMainWindowSender(event)) throw new Error("CLI detection is only available to the app window");
+    await waitForCliDetection();
+  });
+
   ipcMain.handle("session:get-codex-latest", () => {
     try {
       return readLatestCodexSessionId();
@@ -1875,6 +2066,11 @@ function setupIpc() {
       );
       return null;
     }
+  });
+
+  ipcMain.handle("session:wait-discovery-poll", async (event, provider: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("Session discovery is only available to the app window");
+    await waitForSessionDiscoveryPoll(provider);
   });
 
   ipcMain.handle(
@@ -1924,8 +2120,16 @@ function setupIpc() {
 
   ipcMain.handle(
     "session:find-claude",
-    (_event, cwd: string, startedAt?: string, pid?: number | null) => {
-      return findBestClaudeSession(cwd, startedAt, pid);
+    (event, cwd: unknown, startedAt?: unknown, pid?: unknown, terminalId?: unknown) => {
+      if (!isMainWindowSender(event) || typeof cwd !== "string" || !path.isAbsolute(cwd)) return null;
+      if (startedAt !== undefined && (typeof startedAt !== "string" || !Number.isFinite(Date.parse(startedAt)))) return null;
+      if (pid !== undefined && pid !== null && (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0)) return null;
+      if (terminalId !== undefined && (typeof terminalId !== "string" || !terminalId)) return null;
+      const held = new Set([
+        ...telemetryService.sessionsHeldByOthers("claude", terminalId ?? null),
+        ...chatEngine.sessionsHeldByOthers("claude", terminalId ?? null),
+      ]);
+      return findBestClaudeSession(cwd, startedAt, pid, undefined, held);
     },
   );
 
@@ -4105,6 +4309,7 @@ function setupIpc() {
         sessionType: "claude" | "codex";
         cwd: string;
         summaryCli: "claude" | "codex";
+        locale: "en" | "zh";
       },
     ) => {
       const { generateSummary } = await import("./summary-service.js");
@@ -4924,6 +5129,26 @@ app.whenReady().then(async () => {
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+
+  // A lost GPU process is started again by Chromium, but the page's WebGL
+  // surfaces (terminals) are gone with it: recorded, then the window
+  // repaints and the terminals rebuild their renderers.
+  app.on("child-process-gone", (_event, details) => {
+    renderDiagnostics.recordMainEvent("child_process_gone", {
+      type: details.type,
+      reason: details.reason,
+      exit_code: details.exitCode,
+      ...(details.serviceName ? { service_name: details.serviceName } : {}),
+      ...(details.name ? { name: details.name } : {}),
+    });
+    if (details.type !== "GPU") return;
+    dbg(`window:gpu-process-gone reason=${details.reason} exitCode=${details.exitCode}`);
+    setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      mainWindow.webContents.invalidate();
+      sendToWindow(mainWindow, "tc:lifecycle:visible", { reason: "gpu_process_gone", timestamp: Date.now() });
+    }, 1000);
   });
 });
 

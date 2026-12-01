@@ -25,11 +25,9 @@ import { useNotificationStore } from "../stores/notificationStore";
 import { flyToBounds } from "../utils/panToTerminal";
 import { PILL_GLASS, useComposerBottomOffset } from "./pillChrome";
 import { useLiveTree } from "./LiveSessions";
-import { TaskBar } from "../tasks/TaskBar";
-import { openTask } from "../tasks/taskActions";
 import { useTaskOfTerminal } from "../tasks/taskStore";
 import { LimitCard, PlanCard, QueuedMessages, UsageMeter, useQueue, useQueueSender } from "./chat/LongRunning";
-import { JobBar } from "./chat/JobBar";
+import { TaskTray } from "./chat/TaskTray";
 import { ComposerBox, useAttachments } from "./chat/Composer";
 import { useAutoGrow } from "../hooks/useAutoGrow";
 import { PaperclipIcon } from "./chat/Attachments";
@@ -976,6 +974,9 @@ export function WorkspaceManagerPill() {
       style={
         {
           ...frameStyle,
+          // A short floating chat still reserves room for its input and
+          // status line; viewport height alone can exceed the panel.
+          "--task-tray-height": placement === "float" ? `${Math.min(320, floatRect.h * 0.25)}px` : undefined,
           // Reading a predecessor shows their colour on the lit top edge.
           "--seat-hue": speakingHue,
         } as React.CSSProperties
@@ -1239,11 +1240,8 @@ export function WorkspaceManagerPill() {
           messages wait behind the message box. */}
       {view === "chat" && !viewing && chatMode && managerTerminal && (
         <div className="shrink-0 pt-1">
-          {activeTask ? (
-            <TaskBar task={activeTask} onOpen={() => openTask(activeTask.id)} />
-          ) : (
-            <PlanCard transcript={transcript} />
-          )}
+          {/* Its task is in the tray behind the message box; the plan shows when there's none. */}
+          {!activeTask && <PlanCard transcript={transcript} />}
           <LimitCard
             terminalId={managerTerminal.id}
             transcript={transcript}
@@ -1310,7 +1308,7 @@ export function WorkspaceManagerPill() {
             behind={
               chatMode ? (
                 <>
-                  <JobBar terminalId={managerTerminal.id} agent={managerTerminal.type} />
+                  <TaskTray terminalId={managerTerminal.id} agent={managerTerminal.type} holder={t.project_chat_title} />
                   <QueuedMessages
                     terminalId={managerTerminal.id}
                     onSendNow={(text, files) =>

@@ -68,7 +68,7 @@ export interface CookieImportCounts {
 
 export interface IdentityImportSession {
   cookies: Pick<Cookies, "set" | "remove"> & { flushStore?: () => Promise<void> };
-  flushStorageData: () => Promise<void>;
+  flushStorageData: () => void | Promise<void>;
   clearStorageData: () => Promise<void>;
 }
 

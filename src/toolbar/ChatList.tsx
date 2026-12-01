@@ -4,9 +4,7 @@ import { FolderAddMenu } from "./FolderAddMenu";
 import { FilesContent } from "../components/RightPanel/FilesContent";
 import { openFileInView } from "../actions/openSession";
 import { useWorktreeDiff } from "../hooks/useWorktreeDiff";
-import { folderToolId, openFolderTool, workdeskActivityTool, workdeskMemoryTool, type FolderToolKind } from "../actions/folderTools";
-import { useRecordingTask } from "../components/ActivityView";
-import { useMemoryPendingCount } from "../components/MemoryView";
+import { folderToolId, openFolderTool, type FolderToolKind } from "../actions/folderTools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import { shouldRefreshHistorySection } from "../components/historySectionModel";
@@ -15,7 +13,6 @@ import { useT } from "../i18n/useT";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useProjectStore } from "../stores/projectStore";
-import { useWaitingHere } from "../attention/waiting";
 import { agentIcon } from "./agentIcons";
 import { chatTitle, stamp, type ChatHistoryEntry } from "./chatHistoryModel";
 import { groupContentMatches, searchFiles, type ContentFileGroup, type FileSearchFolder, type FileSearchHit } from "./fileSearchModel";
@@ -33,7 +30,7 @@ import type { ProjectData } from "../types";
 import { diffTotals, type DiffTotals } from "./chat/chatPlaceModel";
 import { useLiveTree } from "./LiveSessions";
 import { useSessionStore } from "../stores/sessionStore";
-import { openAllTasks, openListedLiveChat, openListedPastSession } from "../actions/openSession";
+import { openListedLiveChat, openListedPastSession } from "../actions/openSession";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { showGridOnFocusedNode, showOpenNodeOnCanvas } from "../workdesk/workdeskModeSwitch";
 import { treeTerminals } from "./liveSessionsModel";
@@ -135,11 +132,6 @@ export function ChatList() {
   // Lit while the manager's chat is open on its own face, not just remembered.
   const managerLit = useChatDockStore((s) => s.open) && (face === "chat" || face === "roster");
   // Cards waiting in Needs you, by the rule every number uses (attention/waitingCount.ts).
-  const tasksWaiting = useWaitingHere();
-  const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId);
-  const memoryWaiting = useMemoryPendingCount(workdeskId);
-  const memoryToolId = useCanvasPageStore((s) => (s.page === "tool" ? s.toolId : null));
-  const recordingTask = useRecordingTask();
   const { tree } = useLiveTree();
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -324,28 +316,6 @@ export function ChatList() {
               </span>
               {managerState === "attention" ? <Dot kind="need" /> : managerState === "active" ? <Dot kind="run" /> : null}
             </button>
-            <NavRow
-              icon={<TaskGlyph />}
-              label={t.tb.navTasks}
-              selected={page === "tasks"}
-              onClick={openAllTasks}
-              trailing={tasksWaiting > 0 ? <NeedsBadge text={t.nav_needs_you(tasksWaiting)} /> : undefined}
-            />
-            <NavRow
-              icon={<MemoryGlyph />}
-              label={t.mem_title}
-              selected={!!workdeskId && memoryToolId === folderToolId(workdeskMemoryTool(workdeskId))}
-              onClick={() => workdeskId && openFolderTool(workdeskMemoryTool(workdeskId))}
-              trailing={memoryWaiting > 0 ? <NeedsBadge text={t.nav_needs_you(memoryWaiting)} /> : undefined}
-            />
-            <NavRow
-              icon={<ActivityGlyph />}
-              label={t.nav_activity}
-              selected={!!workdeskId && memoryToolId === folderToolId(workdeskActivityTool(workdeskId))}
-              onClick={() => workdeskId && openFolderTool(workdeskActivityTool(workdeskId))}
-              title={recordingTask ? t.nav_activity_recording : undefined}
-              trailing={recordingTask ? <span className="tc-live-pip h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--red)" }} aria-label={t.nav_activity_recording} /> : undefined}
-            />
             <ViewSwitch />
 
         <div className="flex items-center pb-1 pl-2 pr-1 pt-4">
@@ -762,15 +732,6 @@ function useSearchFileFolders(active: boolean, paths: ReadonlyArray<{ path: stri
   }, [active, paths, byWorktree]);
 }
 
-function TaskGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />
-      <path d="M5.5 8.2l1.7 1.7 3.3-3.6" />
-    </svg>
-  );
-}
-
 /** A folder; one git tracks wears </> inside it. */
 function FolderGlyph({ git, label }: { git: boolean; label?: string }) {
   return (
@@ -790,14 +751,6 @@ function NeedsBadge({ text }: { text: string }) {
 }
 
 /** One row, one destination: an icon, a label and at most one value on the right. */
-function ActivityGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2 8.5h2.5l1.8-4 3.2 8 1.8-4H14" />
-    </svg>
-  );
-}
-
 function MemoryGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

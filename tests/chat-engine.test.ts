@@ -71,6 +71,16 @@ function setup(
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+test("discovery respects live chat session owners even without a PTY", async () => {
+  const { engine, started } = setup("claude", "manager-session");
+  await started;
+  assert.deepEqual([...engine.sessionsHeldByOthers("claude", "new-terminal")], ["manager-session"]);
+  assert.deepEqual([...engine.sessionsHeldByOthers("claude", "t1")], []);
+  assert.deepEqual([...engine.sessionsHeldByOthers("codex", null)], []);
+  engine.stop("t1");
+  assert.deepEqual([...engine.sessionsHeldByOthers("claude", null)], [], "a stopped chat no longer holds its session");
+});
+
 test("Claude starts in stream-json with approvals routed to Tacit, the bridge, and the session to resume", async () => {
   const { spawned, started } = setup("claude", "sess-1");
   await started;

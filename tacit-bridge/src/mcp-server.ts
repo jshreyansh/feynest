@@ -1141,6 +1141,10 @@ export function createTacitBridgeServer(): McpServer {
           .optional()
           .describe("Defaults to 'shell'"),
         prompt: z.string().optional().describe("Auto-submitted as the first message"),
+        name: z
+          .string()
+          .optional()
+          .describe("Its name: a short role, like \"Reviewer\" or \"Docs writer\". Kept on its tile, in the sidebar, the task tray and the board; the agent's provider shows by its icon, so leave it out. Omitted, it's named by its prompt or numbered. A name already used on this workdesk gets a number"),
         folder: z
           .string()
           .optional()
@@ -1149,7 +1153,7 @@ export function createTacitBridgeServer(): McpServer {
         connectTo: connectToSchema,
       },
     },
-    async ({ type, prompt, folder, position, connectTo }) => {
+    async ({ type, prompt, name, folder, position, connectTo }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Tacit terminal.");
@@ -1157,7 +1161,7 @@ export function createTacitBridgeServer(): McpServer {
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/spawn-terminal`,
-        { type, prompt, folder, position, connectTo },
+        { type, prompt, name, folder, position, connectTo },
       );
       return textResult(JSON.stringify(result, null, 2));
     },

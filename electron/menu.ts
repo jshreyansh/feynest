@@ -1,6 +1,11 @@
 import { app, Menu, BrowserWindow, dialog } from "electron";
 
-export function createMenu(mainWindow: BrowserWindow) {
+export interface MenuActions {
+  /** Loads the window's page again; agents keep running (main.ts reloadWindow). */
+  reloadWindow: () => void;
+}
+
+export function createMenu(mainWindow: BrowserWindow, actions: MenuActions) {
   const isMac = process.platform === "darwin";
   const isDev = !!process.env.VITE_DEV_SERVER_URL;
 
@@ -74,6 +79,24 @@ export function createMenu(mainWindow: BrowserWindow) {
         { role: "zoomOut" as const },
         { type: "separator" as const },
         { role: "togglefullscreen" as const },
+      ],
+    },
+    {
+      label: "Window",
+      role: "window" as const,
+      submenu: [
+        { role: "minimize" as const },
+        { role: "zoom" as const },
+        { type: "separator" as const },
+        {
+          // For a window that went blank or stopped drawing. Agents keep
+          // running and the page reattaches to them.
+          label: "Reload",
+          click: () => actions.reloadWindow(),
+        },
+        ...(isMac
+          ? [{ type: "separator" as const }, { role: "front" as const }]
+          : []),
       ],
     },
   ];

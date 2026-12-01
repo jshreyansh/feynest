@@ -38,9 +38,10 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
     if (strip.current) observer.observe(strip.current);
     return () => observer.disconnect();
   }, [vertical, cards.length]);
+  const [adding, setAdding] = useState(false);
   const preview = useNavigationPreview(nav);
   const docked = pinned && reserved > TAB_RAIL_WIDTH;
-  const expanded = vertical && (docked || preview.visible);
+  const expanded = vertical && (docked || preview.visible || adding);
   useEffect(() => {
     const selected = strip.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     selected?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -99,7 +100,7 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
         })}
       </div>
       <div className="tc-nav-add">
-        <AddNodeMenu onAdded={node => select(node)} />
+        <AddNodeMenu vertical={vertical} onOpenChange={setAdding} onAdded={node => select(node)} />
       </div>
       </div>
     </nav>

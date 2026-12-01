@@ -3,7 +3,7 @@ import { useProjectStore } from "../stores/projectStore";
 import { getVisibleCanvasWorldRect } from "../canvas/viewportBounds";
 import { createTerminalInScene } from "./terminalSceneActions";
 import { addBrowserCardToScene } from "./sceneCardActions";
-import { placeSticky } from "../board/boardActions";
+import { addNote as createNote, openNote } from "../board/notes";
 import { newTask } from "../tasks/taskActions";
 import type { TerminalType } from "../types";
 import { openNewAgentAsSet } from "./managerChatMode";
@@ -73,5 +73,7 @@ export function addTask(): null {
 
 /** Adds a note to the canvas, ready to type in; its id. */
 export function addNote(): string {
-  return placeSticky(visibleCanvasCenter());
+  const id = createNote("", visibleCanvasCenter());
+  openNote(id);
+  return id;
 }

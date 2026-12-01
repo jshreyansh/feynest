@@ -136,6 +136,8 @@ export class TaskRunner {
   /** The task a terminal's next turn is about, when a message here starts it. */
   private readonly about = new Map<string, { task: string; at: number }>();
   private readonly tokensAt = new Map<string, number>();
+  /** Terminals whose turn now is about something other than what they were on: it doesn't pick that up again. */
+  private readonly elsewhere = new Set<string>();
   private readonly pumping = new Set<string>();
   /** Agents are being stopped or started: what they do now isn't theirs. */
   private paused = false;
@@ -483,6 +485,7 @@ export class TaskRunner {
     const was = this.last.get(terminal);
     if (snap.derived_status === "exited" && !this.deps.inChat(terminal)) {
       this.last.delete(terminal);
+      this.elsewhere.delete(terminal);
       this.unsettle(terminal);
       void this.exited(terminal);
       return;
@@ -508,6 +511,7 @@ export class TaskRunner {
       if (x && T.isLive(x.try.state)) this.signal(x.task, x.try.id, { saw: "permission", text: snap.foreground_tool === "AskUserQuestion" ? "Asked you a question in its terminal" : snap.foreground_tool ? `Wants your permission to use ${one(snap.foreground_tool, 60)}` : undefined });
     } else if (ENDED.has(turn)) {
       this.unsettle(terminal);
+      this.elsewhere.delete(terminal);
       const timer = setTimeout(() => {
         this.settling.delete(terminal);
         this.turnOver(terminal);
@@ -572,7 +576,8 @@ export class TaskRunner {
     // you've left it for later.
     if (!T.isLive(x.try.state) && x.try.state !== "sending") {
       const told = about && this.deps.now() - about.at < ABOUT_MS;
-      if (told ? about.task !== `${x.task.workdesk}/${x.task.id}` : !x.task.requests.some((r) => r.kind === "stuck" && r.try === x.try.id)) return;
+      if (told && about.task !== `${x.task.workdesk}/${x.task.id}`) return void this.elsewhere.add(terminal);
+      if (!told && !x.task.requests.some((r) => r.kind === "stuck" && r.try === x.try.id)) return;
     }
     // A terminal that began with the brief as its prompt: its first turn is the delivery.
     if (x.try.state === "sending") this.delivered(x.task, x.try.id);
@@ -604,6 +609,16 @@ export class TaskRunner {
     if (this.paused) return;
     const now = this.deps.now();
     for (const task of this.open()) {
+      // Interrupted by a restart, its agent is busy, but no turn was seen starting: snapshots come
+      // only when something changes, and one long turn changes nothing. Its turn says it's back.
+      for (const t of T.currentTries(task)) {
+        if (t.state !== "interrupted" || this.elsewhere.has(t.terminal) || !BUSY.has(this.deps.snapshot(t.terminal)?.turn_state ?? "")) continue;
+        const x = this.at(t.terminal);
+        // Only what its terminal is on, and not once you've left it for later.
+        if (x?.try.id === t.id && task.requests.some((r) => r.kind === "stuck" && r.try === t.id)) this.signal(task, t.id, { saw: "working" });
+      }
+    }
+    for (const task of this.open()) {
       for (const t of T.activeTries(task)) {
         if (t.state === "queued") {
           void this.pump(t.terminal);
@@ -633,6 +648,7 @@ export class TaskRunner {
   /** Every agent was started again: nothing is shown as working until its agent is back. */
   agentsRestarted(): void {
     this.last.clear();
+    this.elsewhere.clear();
     for (const task of this.open()) {
       for (const t of T.activeTries(task)) {
         this.held.set(t.terminal, { started: false });
@@ -655,6 +671,18 @@ export class TaskRunner {
     // A task on another workdesk isn't theirs to know of.
     if (!task) throw new T.TaskError("There's no such task on this workdesk", 404);
     return { me, task };
+  }
+  /**
+   * An agent using its task tools is at work: a try of its that was over but
+   * can carry on (interrupted by a restart, say) is working again. Its own
+   * call is surer than a turn seen starting, which can be missed (T-20: after
+   * the 04:35:12 restart a second process held its terminal, no busy turn
+   * came through, and the try stayed Interrupted while the agent reported on it).
+   */
+  private back(task: Task, me: TaskTerminal): Task {
+    const t = this.tryIn(task, me.id);
+    if (!t || T.isActive(t.state) || !T.canResume(t.state)) return task;
+    return this.signal(task, t.id, { saw: "working" });
   }
   /** The try an agent speaks for. Someone whose try has ended, or who never had it, doesn't. */
   private speaking(task: Task, me: TaskTerminal): Try {
@@ -698,6 +726,8 @@ export class TaskRunner {
     if (had) throw new T.TaskError(`${had.name} has it. The user or the manager can give it to you.`, 409);
     const mine = this.tryIn(task, me.id);
     if (mine && mine.part === part && T.isLive(mine.state)) return task;
+    // Taking up again what it was on: the same try carries on.
+    if (mine && mine.part === part && !T.isActive(mine.state) && T.canResume(mine.state)) return this.back(task, me);
     const waiting = T.currentTries(task).find((t) => t.part === part && t.terminal === me.id && (t.state === "queued" || t.state === "sending"));
     if (waiting) {
       this.deps.unsend(me.id, `brief|${task.workdesk}|${task.id}|${waiting.id}`);
@@ -725,7 +755,9 @@ export class TaskRunner {
     const body = (raw ?? {}) as Record<string, unknown>;
     const by = `terminal:${me.id}`;
     const t = this.tryIn(task, me.id);
-    let now = task;
+    // Saying its own part is done ends its try (shared/task.ts setPart); anything else it reports, it's at work.
+    const finishing = !!t?.part && body.state === "done" && (body.part === t.part || (typeof body.part === "string" && task.parts.find((p) => p.id === t.part)?.text.toLowerCase() === body.part.trim().toLowerCase()));
+    let now = finishing ? task : this.back(task, me);
     const mayPlan = () => {
       if (!t && !me.manager && task.history[0]?.by !== by) throw new T.TaskError("You aren't on this task. Call take_part first.", 409);
     };
@@ -738,7 +770,10 @@ export class TaskRunner {
       const part = partOf(now, body.part)!;
       const held = T.currentTries(now).find((x) => x.part === part && T.isActive(x.state) && x.terminal !== me.id);
       if (held) throw new T.TaskError(`${held.name} has that part`, 409);
+      const before = now;
       now = this.change(now, by, (x, ctx) => T.setPart(x, ctx, part, body.state as T.PartState));
+      const was = t && T.tryOf(before, t.id);
+      if (t && was && T.tryOf(now, t.id)?.state === "reported" && was.state !== "reported") this.over(now, t.id);
     }
     if (typeof body.say === "string" && body.say.trim()) now = this.change(now, by, (x, ctx) => T.post(x, ctx, me.name, body.say as string));
     if (body.still_going === true) {
@@ -764,7 +799,8 @@ export class TaskRunner {
   }
 
   async agentAsk(terminal: string, ref: string, raw: unknown, kind: "decide" | "approve"): Promise<unknown> {
-    const { me, task } = await this.mine(terminal, ref);
+    const { me, task: found } = await this.mine(terminal, ref);
+    const task = this.back(found, me);
     const t = this.speaking(task, me);
     const body = (raw ?? {}) as Record<string, unknown>;
     const options = (Array.isArray(body.options) ? body.options : Array.isArray(body.choices) ? body.choices : []).flatMap((o): T.Option[] => {
@@ -784,7 +820,8 @@ export class TaskRunner {
    * until you say Go ahead.
    */
   async agentRequest(terminal: string, ref: string, raw: unknown): Promise<unknown> {
-    const { me, task } = await this.mine(terminal, ref);
+    const { me, task: found } = await this.mine(terminal, ref);
+    const task = this.back(found, me);
     const t = this.speaking(task, me);
     if (me.manager) throw new T.TaskError("You're the workdesk manager: use spawn_terminal, or send_prompt_to_node.", 409);
     if (!me.here) throw new T.TaskError("Your workdesk isn't the one open in Tacit, so nothing can be opened on it now.", 409);

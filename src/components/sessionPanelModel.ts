@@ -140,7 +140,7 @@ function worktreeLocation(projectName: string, worktreeName: string): string {
 }
 
 function resolveTerminalTitle(
-  terminal: Pick<TerminalData, "customTitle" | "title" | "initialPrompt">,
+  terminal: Pick<TerminalData, "customTitle" | "title" | "initialPrompt" | "agentName">,
   worktreeName: string,
   projectName: string,
   provider?: string,
@@ -148,6 +148,10 @@ function resolveTerminalTitle(
 ): string {
   if (terminal.customTitle) {
     return collapseWhitespace(terminal.customTitle, 40);
+  }
+  // An agent's one name, as on its tile (tasks/agentNames.ts).
+  if (terminal.agentName) {
+    return collapseWhitespace(terminal.agentName, 40);
   }
 
   if (terminal.title && !GENERIC_TERMINAL_TITLES.test(terminal.title)) {

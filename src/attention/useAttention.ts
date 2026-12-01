@@ -1,3 +1,4 @@
+import { agentNameOf } from "../tasks/agentNames";
 import { drawingInView } from "../board/agentOps";
 import { changeWords, openCanvasRequest, startCanvasRequests, useCanvasRequestStore, wantsTo } from "../board/canvasRequests";
 import { keepToast } from "./attentionToasts";
@@ -13,7 +14,6 @@ import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { openTask } from "../tasks/taskActions";
 import { useTaskStore } from "../tasks/taskStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
-import { TERMINAL_TYPE_CONFIG } from "../terminal/terminalTypeConfig";
 import { panToTerminal } from "../utils/panToTerminal";
 import { attentionText, folderName } from "./attentionText";
 import { waitingTotal } from "./waitingCount";
@@ -27,7 +27,7 @@ function placeOf(terminalId: string) {
   if (!found) return { name: null, workdesk };
   const { terminal, worktree, project } = found;
   return {
-    name: terminal.customTitle?.trim() || TERMINAL_TYPE_CONFIG[terminal.type]?.label || terminal.title,
+    name: agentNameOf(terminal),
     folder: folderName(worktree, project),
     workdesk,
   };

@@ -1,3 +1,4 @@
+import { agentNameOf } from "./agentNames";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n/useT";
 import { Dropdown } from "../components/ui/parts";
@@ -830,7 +831,7 @@ function TaskComposer({ task }: { task: Task }) {
 
 function nameOf(by: string): string {
   const found = by.startsWith("terminal:") ? findTerminal(by.slice("terminal:".length)) : null;
-  return found ? found.terminal.customTitle?.trim() || found.terminal.title : "Agent";
+  return found ? agentNameOf(found.terminal) : "Agent";
 }
 
 /* ---------- its details ---------- */

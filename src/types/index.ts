@@ -13,6 +13,7 @@ import type {
   RenderDiagnosticsLogInfo,
 } from "../../shared/render-diagnostics";
 import type { SessionHistoryChangedEvent } from "../../shared/sessions";
+import type { TerminalAttachment } from "../../shared/terminal-attach";
 import type {
   ProjectInstructionsStatus,
   SetUpProjectInstructionsResult,
@@ -204,6 +205,14 @@ export interface TerminalData {
   id: string;
   title: string;
   customTitle?: string;
+  /**
+   * An agent's name, given once when it starts and kept everywhere it's
+   * shown, never reused on its workdesk (src/tasks/agentNames.ts). A name
+   * the user gives (customTitle) is shown instead.
+   */
+  agentName?: string;
+  /** Where agentName came from: a number is replaced, once, by its first prompt. */
+  agentNameFrom?: "role" | "prompt" | "number";
   starred?: boolean;
   type: TerminalType;
   minimized: boolean;
@@ -609,6 +618,11 @@ export interface TacitAPI {
       /** Agents compact themselves at this many tokens; null leaves the agent's own default. */
       autoCompactAt?: number | null;
     }) => Promise<number>;
+    /**
+     * The process this tile already has, still running after the window
+     * closed, reloaded or crashed; null when there's none to reattach to.
+     */
+    attach: (terminalId: string) => Promise<TerminalAttachment | null>;
     destroy: (ptyId: number) => Promise<void>;
     getPid: (ptyId: number) => Promise<number | null>;
     input: (ptyId: number, data: string) => void;
@@ -629,6 +643,8 @@ export interface TacitAPI {
         reason: string;
       }) => void,
     ) => () => void;
+    /** Fixed main-process cadence for detecting a CLI started inside a shell. */
+    waitForCliDetection: () => Promise<void>;
     detectCli: (ptyId: number) => Promise<{
       cliType: TerminalType;
       pid?: number;
@@ -637,6 +653,8 @@ export interface TacitAPI {
     } | null>;
   };
   session: {
+    /** Main-owned fixed poll cadence, unaffected by hidden-window timer throttling. */
+    waitForDiscoveryPoll: (provider: string) => Promise<void>;
     getCodexLatest: () => Promise<string | null>;
     findCodex: (
       cwd: string,
@@ -651,6 +669,7 @@ export interface TacitAPI {
       cwd: string,
       startedAt?: string,
       pid?: number | null,
+      terminalId?: string,
     ) => Promise<{
       sessionId: string;
       filePath: string;

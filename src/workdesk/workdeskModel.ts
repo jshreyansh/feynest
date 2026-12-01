@@ -4,7 +4,7 @@ import { columnOf, sortTasks, type Column, type Task } from "../../shared/task";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import type { ProjectData, TerminalData } from "../types/index.ts";
 import { agentNames, agentsIn } from "../tasks/agentNames";
-import { deriveTerminalState, isCanvasTerminal, isPlainTitle, isTaskBrief, type CanvasTerminalState } from "../components/sessionPanelModel";
+import { deriveTerminalState, isCanvasTerminal, isTaskBrief, type CanvasTerminalState } from "../components/sessionPanelModel";
 
 /**
  * The workdesk view's grid (T7): every node on the canvas on screen, as
@@ -181,9 +181,10 @@ export function buildWorkdeskSections(input: WorkdeskInputs): WorkdeskSections {
           isAgent,
           title: terminal.customTitle?.trim() || terminal.title,
           subtitle: prompt ? oneLine(prompt, 80) : worktree.name || project.name,
+          // An agent by its one name, the same on its tile, the tray and the board (tasks/agentNames.ts).
           label:
             terminal.customTitle?.trim() ||
-            (prompt && terminal.id !== input.managerTerminalId ? oneLine(prompt, 80) : isAgent && isPlainTitle(terminal.title, terminal.type) ? (names.get(terminal.id) ?? terminal.title) : terminal.title),
+            (isAgent ? (names.get(terminal.id) ?? terminal.title) : prompt && terminal.id !== input.managerTerminalId ? oneLine(prompt, 80) : terminal.title),
           state: asked ? "attention" : derived.state,
           ...(asked ? { attentionReason: "awaiting_input" as const } : derived.attentionReason ? { attentionReason: derived.attentionReason } : {}),
           ...(derived.state === "active" && derived.turnStartedAt ? { since: derived.turnStartedAt } : {}),

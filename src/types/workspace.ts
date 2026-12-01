@@ -23,6 +23,11 @@ export interface WorkspaceCanvas {
    */
   agentDefaultIdentityId?: string | null;
   /**
+   * Every agent name given on this workdesk, closed agents' too, so none is
+   * given twice ("Claude 3" never comes back). src/tasks/agentNames.ts.
+   */
+  agentNamesUsed?: string[];
+  /**
    * How freely agents act in browser tiles here, unless an agent or a tile has
    * its own (shared/browser-permission.ts). Absent: Ask for big steps.
    */

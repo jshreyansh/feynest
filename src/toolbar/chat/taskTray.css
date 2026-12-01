@@ -1,0 +1,244 @@
+/* The task tray above a chat's message box (T-22). One card behind the box
+   (.tc-behind): a row per task, open to its parts and the agent on each,
+   and the jobs line (the job bar, folded in) at its foot. Colours come from
+   the theme's tokens, so light and dark both follow. */
+
+.tc-tray {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  --tray-working: var(--green);
+  --tray-needs: var(--amber);
+  --tray-done: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  --tray-needs-bg: color-mix(in srgb, var(--amber) 9%, transparent);
+  --tray-chip: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  /* Reports and expanded requests can be much taller than the chat. Keep
+     the composer reachable, and scroll the tray rather than the panel. */
+  max-height: min(35vh, var(--task-tray-height, 320px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.tc-tray > * { flex-shrink: 0; }
+
+.tc-tray-task + .tc-tray-task { border-top: 1px solid var(--border); }
+.tc-tray-task[data-tone="needs"] { background: var(--tray-needs-bg); }
+
+/* A task, one line. */
+.tc-tray-row {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 12px 0 14px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.tc-tray-task[data-tone="needs"] > .tc-tray-row { background: color-mix(in srgb, var(--amber) 9%, var(--surface)); }
+.tc-tray-row:hover .tc-tray-chev { color: var(--text-primary); }
+.tc-tray-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; border-radius: 16px; }
+
+.tc-tray-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tray-working);
+}
+.tc-tray-dot[data-tone="needs"] { background: var(--tray-needs); }
+.tc-tray-dot[data-tone="queued"], .tc-tray-dot[data-state="todo"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-muted); }
+.tc-tray-dot[data-state="done"] { background: var(--tray-done); }
+.tc-tray-dot[data-state="done"][data-tone="needs"], .tc-tray-dot[data-state="todo"][data-tone="needs"] { background: var(--tray-needs); box-shadow: none; }
+
+.tc-tray-id { flex-shrink: 0; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.tc-tray-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.tc-tray-meta {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 50%;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tc-tray-meta[data-tone="needs"] { display: block; color: var(--tray-needs); font-weight: 500; }
+.tc-tray-sep { color: var(--text-muted); opacity: 0.6; }
+.tc-tray-check { color: var(--text-primary); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text-primary) 35%, transparent); text-underline-offset: 2px; }
+
+.tc-tray-segs { display: inline-flex; gap: 2px; flex-shrink: 0; }
+.tc-tray-segs > span { width: 12px; height: 3px; border-radius: 2px; background: var(--border-hover); }
+.tc-tray-segs > span[data-state="doing"] { background: color-mix(in srgb, var(--tray-working) 45%, var(--border-hover)); }
+.tc-tray-segs > span[data-state="done"] { background: var(--tray-working); }
+
+.tc-tray-chev { flex-shrink: 0; color: var(--text-muted); }
+
+/* Open: its parts, the agent on each, what it needs from you. */
+.tc-tray-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 12px 8px 29px;
+}
+.tc-tray-part {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  min-height: 30px;
+  font-size: 12.5px;
+}
+.tc-tray-ptext { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
+.tc-tray-part[data-state="done"] .tc-tray-ptext { color: var(--text-muted); }
+.tc-tray-agents { display: inline-flex; gap: 4px; min-width: 0; }
+.tc-tray-unassigned { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+
+.tc-tray-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px 0 5px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--tray-chip);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  corner-shape: squircle;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tc-tray-agent:hover:not(:disabled) { border-color: var(--border-hover); }
+.tc-tray-agent:disabled { cursor: default; opacity: 0.7; }
+.tc-tray-agent:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.tc-tray-logo { display: inline-grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; }
+.tc-tray-logo img { width: 14px; height: 14px; object-fit: contain; }
+/* The orbit is drawn for a 13px icon in a 24px box; here it sits in 16px and spills a little, by design. */
+.tc-tray-logo svg { margin: -4px !important; }
+.tc-tray-agent[data-tone="done"] .tc-tray-logo, .tc-tray-agent[data-tone="stopped"] .tc-tray-logo, .tc-tray-agent[data-tone="queued"] .tc-tray-logo { opacity: 0.75; }
+.tc-tray-agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tc-tray-agent-st { flex-shrink: 0; color: var(--text-muted); }
+.tc-tray-agent-st::before { content: "·"; margin-right: 6px; opacity: 0.6; }
+.tc-tray-agent[data-tone="working"] .tc-tray-agent-st { color: var(--tray-working); }
+.tc-tray-agent[data-tone="waiting"] .tc-tray-agent-st, .tc-tray-agent[data-tone="stopped"] .tc-tray-agent-st { color: var(--tray-needs); }
+
+/* What it needs from you: one line, the likely answer, More. */
+.tc-tray-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  corner-shape: squircle;
+  background: var(--tray-needs-bg);
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
+}
+.tc-tray-ask[data-kind="check"] { background: color-mix(in srgb, var(--green) 7%, transparent); border-color: color-mix(in srgb, var(--green) 30%, transparent); }
+.tc-tray-ask[data-more] { padding: 4px; gap: 4px; background: transparent; }
+.tc-tray-ask-what { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; }
+.tc-tray-ask-what b { flex-shrink: 0; color: var(--tray-needs); font-weight: 600; }
+.tc-tray-ask[data-kind="check"] .tc-tray-ask-what b { color: var(--tray-working); }
+.tc-tray-ask-text { flex: 1; min-width: 0; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-tray-ask-when { flex-shrink: 0; font-size: 11.5px; color: var(--text-muted); }
+.tc-tray-ask-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.tc-tray-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--border-hover);
+  border-radius: 8px;
+  corner-shape: squircle;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tc-tray-btn:hover { border-color: var(--text-muted); }
+.tc-tray-btn[data-tone="primary"] { color: var(--bg); background: var(--text-primary); border-color: var(--text-primary); }
+.tc-tray-btn[data-tone="primary"]:hover { opacity: 0.88; }
+.tc-tray-btn[data-tone="ghost"] { color: var(--text-muted); background: transparent; border-color: transparent; }
+.tc-tray-btn[data-tone="ghost"]:hover { color: var(--text-primary); }
+.tc-tray-ask-less {
+  align-self: flex-end;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.tc-tray-ask-less:hover { color: var(--text-primary); }
+
+.tc-tray-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.tc-tray-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font: inherit;
+  color: var(--text-metadata);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.tc-tray-link:hover { color: var(--text-primary); }
+
+.tc-tray-more {
+  align-self: stretch;
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+.tc-tray-more:hover { color: var(--text-primary); }
+
+/* The jobs line, inside the tray: a line under the tasks rather than a card of its own. */
+.tc-tray .tc-tray-jobs { border-top: 1px solid var(--border); }
+
+/* Narrow chats: the counts keep their numbers; names give way before titles. */
+@container (max-width: 380px) {
+  .tc-tray-wide { display: none; }
+  .tc-tray-segs { display: none; }
+  .tc-tray-body { padding-left: 14px; }
+  .tc-tray-part { grid-template-columns: 7px minmax(0, 1fr) auto; }
+  .tc-tray-agent-name { max-width: 9em; }
+  .tc-tray-agent-st::before { display: none; }
+  .tc-tray-agent-st { display: none; }
+  .tc-tray-agent[data-tone="waiting"] .tc-tray-agent-st, .tc-tray-agent[data-tone="stopped"] .tc-tray-agent-st { display: inline; }
+}

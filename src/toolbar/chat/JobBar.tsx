@@ -30,11 +30,23 @@ const KIND_ICON: Record<BarKind, LucideIcon> = {
 
 const warn = (text: string) => useNotificationStore.getState().notify("warn", text);
 
-export function JobBar({ terminalId, agent }: { terminalId: string; agent: string }) {
+export function JobBar({
+  terminalId,
+  agent,
+  embedded = false,
+  skipWorkers,
+}: {
+  terminalId: string;
+  agent: string;
+  /** Its last line, inside the task tray, rather than a card of its own; the tray shows the tasks. */
+  embedded?: boolean;
+  /** Workers the tray already shows on a task. */
+  skipWorkers?: ReadonlySet<string>;
+}) {
   const t = useT();
   const open = useJobBarUi((s) => !!s.open[terminalId]);
   const [now, setNow] = useState(() => Date.now());
-  const view = useJobBar(terminalId, now);
+  const view = useJobBar(terminalId, now, embedded ? { withoutTasks: true, skipWorkers } : undefined);
   const running = view.counts.running > 0;
   const rootRef = useRef<HTMLDivElement>(null);
   const agentName = findAgentAdapter(agent)?.displayName ?? agent;
@@ -71,7 +83,7 @@ export function JobBar({ terminalId, agent }: { terminalId: string; agent: strin
   return (
     <div
       ref={rootRef}
-      className="tc-behind tc-jobs"
+      className={embedded ? "tc-jobs tc-tray-jobs" : "tc-behind tc-jobs"}
       data-open={open || undefined}
       role="region"
       aria-label={t.jobBar.label}

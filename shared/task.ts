@@ -395,10 +395,17 @@ export type Signal =
   | { saw: "closed" }
   | { saw: "restarted"; why?: string };
 
+/** What Tacit sees that ends a try, or would ask about it. */
+const ENDS: ReadonlySet<Signal["saw"]> = new Set(["turn-ended", "still-quiet", "limit", "failed", "closed", "restarted"]);
+
 export function signal(task: Task, ctx: Ctx, tryId: string, s: Signal): Task {
   const t = tryOf(task, tryId);
   // Late news of a try that's over, or of a task that's closed, changes nothing.
   if (!t || task.closed || !currentTries(task).includes(t)) return task;
+  // Its part is done (it said so, or you did): what ends it now ends it as finished, not stuck.
+  if (ENDS.has(s.saw) && (isActive(t.state) || canResume(t.state)) && t.state !== "queued" && t.state !== "sending" && t.part !== null && task.parts.find((p) => p.id === t.part)?.state === "done") {
+    return say(drop(setTry(task, t.id, { state: "reported", ended: ctx.at, why: undefined }), ofTry(t.id, "stuck", "allow", "check")), ctx, `${t.name}: its part was done`, "tacit");
+  }
   if (!isActive(t.state)) {
     if (s.saw !== "working" || !canResume(t.state)) return task;
     const next = drop(setTry(task, t.id, { state: "working", ended: undefined, why: undefined, asked: false, going: false }), ofTry(t.id, "stuck", "allow"));
@@ -757,8 +764,13 @@ export function changePart(task: Task, ctx: Ctx, op: LineOp): Task {
 export function setPart(task: Task, ctx: Ctx, id: string, state: PartState): Task {
   const p = task.parts.find((x) => x.id === id);
   if (!p) throw new TaskError("That part isn't there any more", 409);
-  if (p.state === state) return task;
-  return say({ ...task, parts: task.parts.map((x) => (x.id === id ? { ...x, state } : x)) }, ctx, state === "done" ? `finished “${p.text}”` : state === "doing" ? `started “${p.text}”` : `put “${p.text}” back`);
+  // The worker on it saying its own part is done has finished its try, as finish_task would:
+  // left open, its terminal closing later read as stuck (T-20, try d4bb810c72).
+  const mine = state === "done" ? currentTries(task).find((t) => t.part === id && ctx.by === `terminal:${t.terminal}` && (isLive(t.state) || canResume(t.state))) : undefined;
+  if (p.state === state && !mine) return task;
+  let next: Task = { ...task, parts: task.parts.map((x) => (x.id === id ? { ...x, state } : x)) };
+  if (mine) next = drop(setTry(next, mine.id, { state: "reported", ended: ctx.at, why: undefined }), ofTry(mine.id, "stuck", "allow", "check"));
+  return say(next, ctx, state === "done" ? `finished “${p.text}”` : state === "doing" ? `started “${p.text}”` : `put “${p.text}” back`);
 }
 export function changeRef(task: Task, ctx: Ctx, op: { add: Omit<Ref, "id"> } | { remove: string }): Task {
   if ("remove" in op) return say({ ...task, startFrom: task.startFrom.filter((r) => r.id !== op.remove) }, ctx, "changed where to start from");
