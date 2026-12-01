@@ -173,7 +173,7 @@ export function ComposerBox({
   const pickCommand = (command: SlashCommand) => insertAtTrigger(`${command.command} `);
   return (
     <div className="flex min-w-0 flex-col" data-composer="">
-    {behind && <div className="flex flex-col">{behind}</div>}
+    {behind && <div className="tc-composer-sheets">{behind}</div>}
     <div
       data-composer-box=""
       className="@container relative z-[1] flex flex-col gap-1.5 border px-3 pb-2 pt-2.5 transition-colors"

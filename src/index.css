@@ -1653,18 +1653,33 @@ a.tc-kbd[data-dragover="true"] {
   box-shadow: var(--chrome-shadow), var(--chrome-highlight);
 }
 
-/* The manager's chat stands out from the other panels: a lit top in the
-   accent, an edge tinted with it, and a soft glow around the frame. The
-   navigator beside it stays quiet, and lifts only when it opens over the
-   rest on a narrow window. */
+/* One calm surface in every placement. Photos use the canvas wallpaper
+   layers; their controls remain in Settings, separate from the conversation. */
 .tc-manager-panel {
-  border-color: color-mix(in srgb, var(--accent) 34%, var(--chrome-edge));
-  background-image: radial-gradient(130% 44% at 50% -8%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 62%);
-  box-shadow:
-    var(--chrome-shadow),
-    var(--chrome-highlight),
-    0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent),
-    0 0 52px -10px color-mix(in srgb, var(--accent) 18%, transparent);
+  background: var(--bg);
+  border-color: var(--chrome-edge);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--chrome-shadow), var(--chrome-highlight);
+}
+.tc-manager-header { position: relative; z-index: 1; }
+/* Mask the scroll surface itself: text disappears into the header without
+   covering the photo with a solid strip or intercepting wheel events. */
+.tc-manager-panel .tc-conversation-scroll {
+  padding-top: 26px;
+  mask-image: linear-gradient(to bottom, transparent, black 24px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 24px);
+}
+/* The viewport fills the window. Only its padding forms the reading column,
+   so a wheel in either margin reaches the very same scroll container. */
+.tc-manager-panel[data-placement="full"] .tc-conversation-scroll {
+  padding-inline: max(20px, calc((100% - 840px) / 2));
+}
+.tc-manager-panel[data-placement="full"] .tc-manager-header,
+.tc-manager-panel[data-placement="full"] .tc-manager-composer {
+  width: 100%;
+  max-width: 880px;
+  align-self: center;
 }
 .tc-navigator { box-shadow: var(--chrome-highlight), 0 10px 30px -14px rgba(0, 0, 0, 0.35); }
 .tc-navigator.tc-navigator-over { box-shadow: var(--chrome-shadow), var(--chrome-highlight), 0 30px 70px -10px rgba(0, 0, 0, 0.55); }
@@ -1784,6 +1799,35 @@ a.tc-kbd[data-dragover="true"] {
 /* What waits behind the message box: a question, an approval, a plan, a
    queued message. Narrower than the box and tucked under its top edge, so
    the box stays in front. */
+/* One scroll owner for everything waiting above the message box. Task
+   details, jobs, plans and questions must not compete for separate vertical
+   scroll areas or collectively push the composer out of the chat. */
+.tc-composer-sheets {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(35vh, var(--task-tray-height, 320px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  /* Preserve the cards' tuck beneath the composer without clipping their
+     last action row at the end of the scroll range. */
+  padding-bottom: 22px;
+  margin-bottom: -22px;
+}
+.tc-composer-sheets > * { flex-shrink: 0; }
+.tc-composer-sheets .tc-tray,
+.tc-composer-sheets .tc-jobs-list,
+.tc-composer-sheets .tc-sheet-content,
+.tc-composer-sheets .tc-job-peek {
+  max-height: none;
+  overflow: visible;
+}
+.tc-composer-sheets .tc-job-peek {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .tc-behind {
   position: relative;
   z-index: 0;
@@ -2048,6 +2092,87 @@ a.tc-kbd[data-dragover="true"] {
 }
 .tc-rail-btn[data-on]:hover {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* The left rail's open states (T-29). Switches (the navigator, the manager's
+   chat) fill their icon while their panel is open, cross-fading two faces.
+   Tabs (Tasks, Memory, Activity) show one page at a time on a highlight that
+   slides between them. A switch whose icon can't fill (the Hub's mark, All
+   nodes' tiles) looks pressed while open. */
+.tc-rail-btn[data-lit] { color: var(--text-primary); }
+.tc-rail-btn[data-open] {
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  color: var(--text-primary);
+}
+.tc-rail-faces { position: relative; display: inline-block; width: 18px; height: 18px; }
+.tc-rail-faces > svg { position: absolute; inset: 0; transition: opacity 180ms ease; }
+.tc-rail-faces > .tc-rail-face-fill { opacity: 0; }
+.tc-rail-faces[data-open] > .tc-rail-face-out { opacity: 0; }
+.tc-rail-faces[data-open] > .tc-rail-face-fill { opacity: 1; }
+/* The tab showing has the highlight under it; hovering it adds nothing. */
+.tc-rail-tab[data-lit]:hover { background: transparent; }
+.tc-rail-tab-sel {
+  position: absolute;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  margin-left: -20px;
+  border-radius: 12px;
+  corner-shape: squircle;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+  transition:
+    top 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 180ms ease,
+    transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tc-rail-tab-sel[data-gone] { opacity: 0; transform: scale(0.9); }
+/* Just appeared: in place at once, only fading in. */
+.tc-rail-tab-sel[data-appearing] {
+  transition: opacity 180ms ease, transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Canvas | Grid at the rail's foot: both in view, a thumb under the one you're in. */
+.tc-rail-seg {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 4px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 13px;
+  corner-shape: squircle;
+}
+.tc-rail-seg > button {
+  position: relative;
+  display: inline-flex;
+  width: 34px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  color: var(--text-muted);
+  transition: color 180ms ease, background-color 120ms ease;
+}
+.tc-rail-seg > button:hover { color: var(--text-secondary); }
+.tc-rail-seg > button[aria-pressed="true"] { color: var(--text-primary); }
+.tc-rail-seg > button:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
+.tc-rail-seg-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tc-rail-seg-thumb[data-second] { transform: translateY(36px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-rail-tab-sel, .tc-rail-faces > svg, .tc-rail-seg-thumb { transition: none; }
 }
 
 /* The rail's creation group scrolls when the window is too short for every

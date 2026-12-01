@@ -287,7 +287,6 @@ export const BoardChrome = memo(function BoardChrome() {
   const editing = useBoardStore((s) => s.editingId);
   const canvasTool = useCanvasToolStore((s) => s.tool);
   const shape = useBoardStore((s) => s.style.shape);
-  const scale = useCanvasStore((s) => s.viewport.scale);
   const active: RailTool = boardTool ?? canvasTool;
   const ctx = useOptionsContext();
   const railRef = useRef<HTMLDivElement>(null);
@@ -448,20 +447,59 @@ export const BoardChrome = memo(function BoardChrome() {
         )}
       </div>
 
-      <div className="tc-float tc-bd-zoom" data-scene-box-select-block="" style={{ right: CHROME_INSET, bottom: CHROME_INSET }}>
-        <button type="button" onClick={() => stepZoomAtCenter("out")} aria-label={t.zoom_out} title={t.zoom_out}>
-          −
-        </button>
-        <button type="button" className="tc-bd-pct" onClick={setZoomToHundred} title={t.board_zoom_reset(MOD)}>
-          {Math.round(scale * 100)}%
-        </button>
-        <button type="button" onClick={() => stepZoomAtCenter("in")} aria-label={t.zoom_in} title={t.zoom_in}>
-          +
-        </button>
-        <button type="button" onClick={fitAllProjects} title={`${t.fit} (${MOD}0)`} aria-label={t.fit}>
-          {t.fit}
-        </button>
-      </div>
+      <ZoomPill />
     </>
   );
 });
+
+/** Focus view's mark: one card at full strength between two set aside. */
+function FocusGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
+      <rect x="5.5" y="2.5" width="5" height="11" rx="1.4" />
+      <path d="M2.6 5.4v5.2M13.4 5.4v5.2" opacity="0.42" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/**
+ * How you're looking at the canvas, bottom right: Focus | − 100% + | Fit
+ * (T-29; Focus came from the left rail). Focus view hides the board's tools,
+ * so while it's on the pill stays with Focus alone, lit: the way back out.
+ */
+export function ZoomPill({ focusing = false }: { focusing?: boolean }) {
+  const t = useT();
+  const scale = useCanvasStore((s) => s.viewport.scale);
+  const toggleFocus = () => {
+    const store = useCanvasStore.getState();
+    if (store.focusMode.active) store.exitFocusMode();
+    else store.enterFocusMode();
+  };
+  const focusLabel = focusing ? t.exit_focus_view : t.focus_view;
+  return (
+    <div className="tc-float tc-bd-zoom" data-scene-box-select-block="" style={{ right: CHROME_INSET, bottom: CHROME_INSET }}>
+      <button type="button" className="tc-bd-focus" data-on={focusing ? "" : undefined} aria-pressed={focusing} onClick={toggleFocus} title={focusLabel}>
+        <FocusGlyph />
+        {focusLabel}
+      </button>
+      {!focusing && (
+        <>
+          <span className="tc-bd-sep" aria-hidden="true" />
+          <button type="button" onClick={() => stepZoomAtCenter("out")} aria-label={t.zoom_out} title={t.zoom_out}>
+            −
+          </button>
+          <button type="button" className="tc-bd-pct" onClick={setZoomToHundred} title={t.board_zoom_reset(MOD)}>
+            {Math.round(scale * 100)}%
+          </button>
+          <button type="button" onClick={() => stepZoomAtCenter("in")} aria-label={t.zoom_in} title={t.zoom_in}>
+            +
+          </button>
+          <span className="tc-bd-sep" aria-hidden="true" />
+          <button type="button" onClick={fitAllProjects} title={`${t.fit} (${MOD}0)`} aria-label={t.fit}>
+            {t.fit}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

@@ -21,7 +21,6 @@ import { useWorktreeFilesStore } from "../stores/worktreeFilesStore";
 import { buildChatList, folderDot, liveDot, matchRanges, orderLive, searchChats, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
 import { WorkdeskMenu } from "./WorkdeskMenu";
 import { useCanvasStore } from "../stores/canvasStore";
-import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { panToTerminal } from "../utils/panToTerminal";
 import { addProjectFromDirectoryPath, promptAndAddProjectToScene } from "../canvas/sceneCommands";
@@ -32,7 +31,6 @@ import { useLiveTree } from "./LiveSessions";
 import { useSessionStore } from "../stores/sessionStore";
 import { openListedLiveChat, openListedPastSession } from "../actions/openSession";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
-import { showGridOnFocusedNode, showOpenNodeOnCanvas } from "../workdesk/workdeskModeSwitch";
 import { treeTerminals } from "./liveSessionsModel";
 
 /**
@@ -316,7 +314,6 @@ export function ChatList() {
               </span>
               {managerState === "attention" ? <Dot kind="need" /> : managerState === "active" ? <Dot kind="run" /> : null}
             </button>
-            <ViewSwitch />
 
         <div className="flex items-center pb-1 pl-2 pr-1 pt-4">
           <span className="tc-eyebrow flex-1">{t.nav_folders}</span>
@@ -801,49 +798,6 @@ function NavRow({
       <span className={`min-w-0 flex-1 truncate ${small ? "text-[12.5px]" : "text-[13px]"} ${dim ? "text-[var(--text-muted)]" : selected || !small ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{label}</span>
       {trailing}
     </button>
-  );
-}
-
-/** Canvas ◐ Grid: the workdesk's two views, one small switch; the knob sits on the side that's on. */
-function ViewSwitch() {
-  const t = useT();
-  const mode = useWorkdeskViewStore((s) => s.mode);
-  const grid = mode === "grid";
-  // As the rail's view button: the same node (or the tasks) on the other side.
-  const flip = () => (grid ? void showOpenNodeOnCanvas() : showGridOnFocusedNode());
-  return (
-    <div className="flex h-8 items-center gap-2 px-2 text-[13px]">
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-muted)]">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <rect x="2" y="2" width="5" height="5" rx="1.2" />
-          <rect x="9" y="2" width="5" height="5" rx="1.2" />
-          <rect x="2" y="9" width="5" height="5" rx="1.2" />
-          <rect x="9" y="9" width="5" height="5" rx="1.2" />
-        </svg>
-      </span>
-      <button type="button" className={`ml-0.5 ${grid ? "text-[var(--text-muted)] hover:text-[var(--text-secondary)]" : "text-[var(--text-primary)]"}`} onClick={() => grid && flip()}>
-        {t.nav_view_canvas}
-      </button>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={grid}
-        aria-label={t.nav_view_switch}
-        title={t.nav_view_switch}
-        onClick={flip}
-        className="relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors"
-        style={{ background: "color-mix(in srgb, var(--text-primary) 14%, transparent)", boxShadow: "inset 0 0 0 1px var(--border)" }}
-      >
-        <span
-          aria-hidden="true"
-          className="absolute top-[2px] h-[14px] w-[14px] rounded-full transition-[left] duration-quick"
-          style={{ left: grid ? 14 : 2, background: "var(--text-primary)", boxShadow: "0 1px 3px rgba(0,0,0,0.4)" }}
-        />
-      </button>
-      <button type="button" className={grid ? "text-[var(--text-primary)]" : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"} onClick={() => !grid && flip()}>
-        {t.nav_view_grid}
-      </button>
-    </div>
   );
 }
 

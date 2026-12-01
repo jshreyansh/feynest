@@ -300,7 +300,9 @@ function WallpaperControls({
   image,
   look,
   onChange,
+  manager = false,
 }: {
+  manager?: boolean;
   image: string;
   look: WallpaperLook;
   onChange: (change: Partial<WallpaperLook>) => void;
@@ -313,11 +315,11 @@ function WallpaperControls({
       <div
         className="relative isolate overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg)]"
         style={{ width: previewWidth, aspectRatio: "16 / 10" }}
-        aria-label={t.wallpaper_preview}
+        aria-label={manager ? t.manager_appearance : t.wallpaper_preview}
         role="img"
       >
         <WallpaperLayers image={image} look={look} scale={previewWidth / Math.max(window.innerWidth, 1)} />
-        {look.showGrid && (
+        {!manager && look.showGrid && (
           <div
             className="absolute inset-0"
             // Finer than the canvas's: the same dots shrunk to the preview's size.
@@ -361,9 +363,9 @@ function WallpaperControls({
           />
         </SettingsRow>
       )}
-      <SettingsRow label={t.wallpaper_grid} description={t.wallpaper_grid_desc}>
+      {!manager && <SettingsRow label={t.wallpaper_grid} description={t.wallpaper_grid_desc}>
         <OnOffSegment value={look.showGrid} onChange={(showGrid) => onChange({ showGrid })} />
-      </SettingsRow>
+      </SettingsRow>}
     </>
   );
 }
@@ -809,6 +811,8 @@ export function SettingsModal({ onClose }: Props) {
   const {
     wallpaperLook,
     setWallpaperLook,
+    managerBackgroundImage, setManagerBackgroundImage,
+    managerWallpaperLook, setManagerWallpaperLook,
     canvasBackgroundImage,
     setCanvasBackgroundImage,
     terminalFontSize,
@@ -1217,6 +1221,71 @@ export function SettingsModal({ onClose }: Props) {
                       ]}
                     />
                   </SettingsRow>
+                  <div className="border-t border-[var(--border)] pt-6"><SectionHeader title={t.manager_appearance} subtitle={t.manager_appearance_desc} />
+                  <div className="flex flex-col gap-6">
+                    <SettingsRow label={t.manager_background_image} align="start">
+                      <div className="flex items-center gap-2">
+                        {managerBackgroundImage && <img src={managerBackgroundImage} alt="" className="h-8 w-8 rounded-md object-cover border border-[var(--border)]" />}
+                        <button type="button" className="tc-rail-btn px-2.5 py-1 text-[12px] text-[var(--accent)]" onClick={async () => {
+                          try {
+                            const url = await window.tacit.canvas.pickBackgroundImage();
+                            if (url) setManagerBackgroundImage(url);
+                          } catch (error) {
+                            useNotificationStore.getState().notify("error", String(error));
+                          }
+                        }}>{managerBackgroundImage ? t.canvas_background_image_change : t.canvas_background_image_choose}</button>
+                        {managerBackgroundImage && <button type="button" className="tc-rail-btn px-2.5 py-1 text-[12px]" onClick={() => setManagerBackgroundImage(null)}>{t.canvas_background_image_clear}</button>}
+                      </div>
+                    </SettingsRow>
+                    {managerBackgroundImage && <WallpaperControls manager image={managerBackgroundImage} look={managerWallpaperLook} onChange={setManagerWallpaperLook} />}
+                  </div></div>
+
+                  <SettingsRow
+                    label={t.canvas_background_image}
+                    description={t.canvas_background_image_desc}
+                    align="start"
+                  >
+                    <div className="flex items-center gap-2">
+                      {canvasBackgroundImage && (
+                        <img
+                          src={canvasBackgroundImage}
+                          alt=""
+                          className="h-8 w-8 rounded-md object-cover border border-[var(--border)]"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        className="rounded-md px-2.5 py-1 text-[12px] bg-[var(--surface)] text-[var(--accent)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors duration-quick"
+                        onClick={async () => {
+                          const url =
+                            await window.tacit.canvas.pickBackgroundImage();
+                          if (url) setCanvasBackgroundImage(url);
+                        }}
+                      >
+                        {canvasBackgroundImage
+                          ? t.canvas_background_image_change
+                          : t.canvas_background_image_choose}
+                      </button>
+                      {canvasBackgroundImage && (
+                        <button
+                          type="button"
+                          className="rounded-md px-2.5 py-1 text-[12px] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors duration-quick"
+                          onClick={() => setCanvasBackgroundImage(null)}
+                        >
+                          {t.canvas_background_image_clear}
+                        </button>
+                      )}
+                    </div>
+                  </SettingsRow>
+
+                  {canvasBackgroundImage && (
+                    <WallpaperControls
+                      image={canvasBackgroundImage}
+                      look={wallpaperLook}
+                      onChange={setWallpaperLook}
+                    />
+                  )}
+
                   <SettingsRow label={t.terminal_font_size}>
                     <SliderControl
                       min={6}
@@ -1390,51 +1459,7 @@ export function SettingsModal({ onClose }: Props) {
                     />
                   </SettingsRow>
 
-                  <SettingsRow
-                    label={t.canvas_background_image}
-                    description={t.canvas_background_image_desc}
-                    align="start"
-                  >
-                    <div className="flex items-center gap-2">
-                      {canvasBackgroundImage && (
-                        <img
-                          src={canvasBackgroundImage}
-                          alt=""
-                          className="h-8 w-8 rounded-md object-cover border border-[var(--border)]"
-                        />
-                      )}
-                      <button
-                        type="button"
-                        className="rounded-md px-2.5 py-1 text-[12px] bg-[var(--surface)] text-[var(--accent)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors duration-quick"
-                        onClick={async () => {
-                          const url =
-                            await window.tacit.canvas.pickBackgroundImage();
-                          if (url) setCanvasBackgroundImage(url);
-                        }}
-                      >
-                        {canvasBackgroundImage
-                          ? t.canvas_background_image_change
-                          : t.canvas_background_image_choose}
-                      </button>
-                      {canvasBackgroundImage && (
-                        <button
-                          type="button"
-                          className="rounded-md px-2.5 py-1 text-[12px] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors duration-quick"
-                          onClick={() => setCanvasBackgroundImage(null)}
-                        >
-                          {t.canvas_background_image_clear}
-                        </button>
-                      )}
-                    </div>
-                  </SettingsRow>
 
-                  {canvasBackgroundImage && (
-                    <WallpaperControls
-                      image={canvasBackgroundImage}
-                      look={wallpaperLook}
-                      onChange={setWallpaperLook}
-                    />
-                  )}
                 </div>
               </section>
             )}

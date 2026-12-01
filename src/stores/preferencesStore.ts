@@ -35,6 +35,8 @@ interface PreferencesStore {
   canvasBackgroundImage: string | null;
   /** How that image is shown: dim, blur, bottom fade, grid dots (src/canvas/wallpaper.ts). */
   wallpaperLook: WallpaperLook;
+  managerBackgroundImage: string | null;
+  managerWallpaperLook: WallpaperLook;
   terminalFontSize: number;
   terminalFontFamily: string;
   terminalRenderer: TerminalRendererMode;
@@ -101,6 +103,8 @@ interface PreferencesStore {
   /** Claude and Codex tiles compact themselves at this many tokens; null leaves the agent's own default (shared/auto-compact.ts). */
   agentAutoCompactAt: number | null;
   setAgentAutoCompactAt: (value: number | null) => void;
+  setManagerBackgroundImage: (url: string | null) => void;
+  setManagerWallpaperLook: (change: Partial<WallpaperLook>) => void;
   setWallpaperLook: (change: Partial<WallpaperLook>) => void;
   setAttentionPrefs: (change: Partial<AttentionPrefs>) => void;
   setCanvasBackgroundImage: (url: string | null) => void;
@@ -138,6 +142,8 @@ const PLAINTEXT_FALLBACK_PREFIX = "plain:";
 interface SavedPrefs {
   canvasBackgroundImage: string | null;
   wallpaperLook: WallpaperLook;
+  managerBackgroundImage: string | null;
+  managerWallpaperLook: WallpaperLook;
   terminalFontSize: number;
   terminalFontFamily: string;
   terminalRenderer: TerminalRendererMode;
@@ -345,6 +351,8 @@ function loadPreferences(): SavedPrefs {
 
       return {
         canvasBackgroundImage,
+        managerBackgroundImage: typeof parsed.managerBackgroundImage === "string" && parsed.managerBackgroundImage.startsWith("tc-attachment://") ? parsed.managerBackgroundImage : null,
+        managerWallpaperLook: sanitizeWallpaperLook({ ...DEFAULT_WALLPAPER_LOOK, ...parsed.managerWallpaperLook, showGrid: false }),
         wallpaperLook: sanitizeWallpaperLook(parsed.wallpaperLook),
         terminalFontSize: fontSize,
         terminalFontFamily: fontFamily,
@@ -382,6 +390,8 @@ function loadPreferences(): SavedPrefs {
   }
   return {
     canvasBackgroundImage: null,
+    managerBackgroundImage: null,
+    managerWallpaperLook: { ...DEFAULT_WALLPAPER_LOOK, showGrid: false },
     wallpaperLook: DEFAULT_WALLPAPER_LOOK,
     terminalFontSize: DEFAULT_FONT_SIZE,
     terminalFontFamily: "geist-mono",
@@ -498,6 +508,8 @@ function readLegacyApiKey(): string {
 function getSaveState(state: PreferencesStore): SavedPrefs {
   return {
     canvasBackgroundImage: state.canvasBackgroundImage,
+    managerBackgroundImage: state.managerBackgroundImage,
+    managerWallpaperLook: state.managerWallpaperLook,
     wallpaperLook: state.wallpaperLook,
     terminalFontSize: state.terminalFontSize,
     terminalFontFamily: state.terminalFontFamily,
@@ -535,6 +547,8 @@ const initialPrefs = loadPreferences();
 
 export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
   canvasBackgroundImage: initialPrefs.canvasBackgroundImage,
+  managerBackgroundImage: initialPrefs.managerBackgroundImage,
+  managerWallpaperLook: initialPrefs.managerWallpaperLook,
   wallpaperLook: initialPrefs.wallpaperLook,
   terminalFontSize: initialPrefs.terminalFontSize,
   terminalFontFamily: initialPrefs.terminalFontFamily,
@@ -591,6 +605,15 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
     savePreferences(getSaveState({ ...get(), attentionPrefs }));
   },
 
+  setManagerBackgroundImage: (url) => {
+    if (url !== null && !url.startsWith("tc-attachment://")) return;
+    set({ managerBackgroundImage: url });
+    savePreferences(getSaveState(get()));
+  },
+  setManagerWallpaperLook: (change) => {
+    set({ managerWallpaperLook: sanitizeWallpaperLook({ ...get().managerWallpaperLook, ...change, showGrid: false }) });
+    savePreferences(getSaveState(get()));
+  },
   setWallpaperLook: (change) => {
     const wallpaperLook = sanitizeWallpaperLook({ ...get().wallpaperLook, ...change });
     set({ wallpaperLook });

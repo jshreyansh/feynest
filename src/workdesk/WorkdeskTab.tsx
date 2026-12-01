@@ -219,12 +219,26 @@ function BrowserTab({ card, t }: { card: BrowserCard; t: Dict }) {
   );
 }
 
+/**
+ * The name of a page that isn't a node: Tasks, Memory, Activity, a folder's
+ * memory. On the canvas the pane's bar says it; in the grid nothing did once
+ * these moved from the navigator (where the lit row named them) to the rail.
+ */
+function TabHeading({ title }: { title: string }) {
+  return (
+    <header className="tc-tab-heading">
+      <h1 title={title}>{title}</h1>
+    </header>
+  );
+}
+
 export function WorkdeskTab({ card }: { card: TabCard }) {
   const t = useT();
   if (card.kind === "session") return <PastSessionTab key={card.id} filePath={card.id} />;
   if (card.kind === "tasks") {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
+        <TabHeading title={card.title} />
         <TasksView />
       </div>
     );
@@ -232,6 +246,7 @@ export function WorkdeskTab({ card }: { card: TabCard }) {
   if (card.kind === "tool") {
     return (
       <div className="mx-auto flex min-h-0 w-full max-w-[1100px] flex-1 flex-col">
+        <TabHeading title={card.title} />
         <FolderToolView key={card.id} toolId={card.id} />
       </div>
     );

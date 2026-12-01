@@ -289,7 +289,7 @@ export const en = {
   chat_screenshot_pick: "Click a tile, or drag over any area · Esc to cancel",
   chat_full_show_list: "Show the list (leaves full screen)",
   nav_resize: "Drag to widen the list · double-click to reset",
-  rail_navigator: "Chats, folders and tasks",
+  rail_navigator: "Chats, folders and files",
   rail_chat: (shortcut: string) => `Manager chat (${shortcut})`,
   chat_history_hide: "Hide this chat",
   chat_history_hide_confirm: "Click again to hide it",
@@ -1211,6 +1211,9 @@ export const en = {
   font_download_failed: "Download failed",
   setting_on: "On",
   setting_off: "Off",
+  manager_appearance: "Manager appearance",
+  manager_appearance_desc: "Your background and reading surface, in every Manager window.",
+  manager_background_image: "Background image",
   canvas_background_image: "Canvas wallpaper",
   canvas_background_image_desc:
     "Show a picture from your computer behind the canvas.",

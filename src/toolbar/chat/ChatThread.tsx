@@ -857,7 +857,7 @@ function PlanCard({
       <AskHead kind="plan" label={t.chat_card_plan} title={t.chat_plan_ready} />
       {plan && (
         <div
-          className={`${markdownClassName} tc-chat-md tc-sq-ctl mx-3 max-h-64 overflow-y-auto bg-[color-mix(in_srgb,var(--bg)_55%,transparent)] px-3 py-2`}
+          className={`${markdownClassName} tc-chat-md tc-sheet-content tc-sq-ctl mx-3 max-h-64 overflow-y-auto bg-[color-mix(in_srgb,var(--bg)_55%,transparent)] px-3 py-2`}
           style={{ fontSize: "var(--text-sm)", boxShadow: "inset 0 0 0 1px var(--border)" }}
           onClick={(e) => handleChatLinkClick(e)}
           dangerouslySetInnerHTML={{ __html: renderChatMarkdown(plan) }}
@@ -1184,7 +1184,7 @@ export function ChatThread({
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
-        <ThreadPrimitive.Viewport ref={viewportRef} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
+        <ThreadPrimitive.Viewport ref={viewportRef} className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
           {start > 0 && (
             <div className="flex justify-center pb-3">
               <button

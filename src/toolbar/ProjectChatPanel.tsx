@@ -318,7 +318,7 @@ export function ConversationBody({
   }, [turns.length, running]);
 
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+    <div ref={scrollRef} className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto px-3 py-2">
       {handover && (
         <div className="tc-handover">
           <div className="tc-handover-row">

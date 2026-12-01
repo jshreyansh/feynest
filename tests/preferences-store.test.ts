@@ -252,3 +252,32 @@ test("agents compact themselves at 250k by default; Off and a chosen size are ke
   const bad = await loadPreferencesStoreModule("auto-compact-bad");
   assert.equal(bad.usePreferencesStore.getState().agentAutoCompactAt, 250_000);
 });
+
+
+test("manager appearance persists independently from canvas and drops removed visibility settings", async () => {
+  installLocalStorage(JSON.stringify({
+    canvasBackgroundImage: "tc-attachment://local/canvas.png",
+    wallpaperLook: { dim: 55 },
+    managerWallpaperLook: { blur: 9, fadeHeight: 500, showGrid: true },
+    managerSurfaceOpacity: -1,
+    managerTextOpacity: 900,
+  }));
+  const { usePreferencesStore } = await loadPreferencesStoreModule("manager-appearance");
+  const store = usePreferencesStore.getState();
+  assert.equal(store.managerWallpaperLook.blur, 9);
+  assert.equal(store.managerWallpaperLook.fadeHeight, 100);
+  assert.equal(store.managerWallpaperLook.showGrid, false);
+  store.setManagerBackgroundImage("tc-attachment://local/manager.png");
+  store.setManagerWallpaperLook({ dim: 20, blur: 8, fadeStrength: 70, fadeHeight: 60 });
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+  assert.equal("managerSurfaceOpacity" in saved, false);
+  assert.equal("managerTextOpacity" in saved, false);
+  assert.equal(saved.canvasBackgroundImage, "tc-attachment://local/canvas.png");
+  assert.equal(saved.wallpaperLook.dim, 55);
+  assert.equal(saved.managerBackgroundImage, "tc-attachment://local/manager.png");
+  assert.equal(saved.managerWallpaperLook.blur, 8);
+  store.setManagerBackgroundImage("https://example.com/unselected.png");
+  assert.equal(usePreferencesStore.getState().managerBackgroundImage, saved.managerBackgroundImage);
+  store.setManagerBackgroundImage(null);
+  assert.equal(JSON.parse(localStorage.getItem(STORAGE_KEY)!).managerBackgroundImage, null);
+});

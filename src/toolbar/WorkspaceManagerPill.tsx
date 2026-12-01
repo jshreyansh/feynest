@@ -59,6 +59,7 @@ import { pickAgentMode, PendingSwitchLine } from "../components/AgentModeSwitch"
 import { borrowTerminalView, fitTerminalRuntime, useTerminalViewHolder } from "../terminal/terminalRuntimeStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useCanvasStore } from "../stores/canvasStore";
+import { WallpaperLayers } from "../canvas/WallpaperLayers";
 import { ManagerMark } from "./ManagerMark";
 import { TITLE_STRIP_CSS, titleStripHeight } from "./titleStripHeight";
 import { CHROME_GAP, CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
@@ -126,6 +127,8 @@ const AGENT_HUE: Record<string, string> = {
 
 export function WorkspaceManagerPill() {
   const t = useT();
+  const managerBackgroundImage = usePreferencesStore((s) => s.managerBackgroundImage);
+  const managerWallpaperLook = usePreferencesStore((s) => s.managerWallpaperLook);
   // Context recording's controls are in Activity; what others do to it is said here.
   useContextNotices();
   const bottomOffset = useComposerBottomOffset();
@@ -917,7 +920,7 @@ export function WorkspaceManagerPill() {
       borderRadius: 20,
     };
     innerClass = "absolute inset-y-0 left-0 flex flex-col";
-    innerStyle = { width: shownWidth, ...panelContentStyle(shown) };
+    innerStyle = { width: Math.max(0, shownWidth - 2), ...panelContentStyle(shown) };
   } else if (placement === "float") {
     // Rises into place from its corner.
     frameStyle = {
@@ -948,7 +951,7 @@ export function WorkspaceManagerPill() {
       transition: `${PANEL_REVEAL_TRANSITION}, ${PANEL_SHIFT_TRANSITION}`,
       borderRadius: 20,
     };
-    innerClass = "absolute inset-y-0 inset-x-0 mx-auto flex w-full max-w-[880px] flex-col";
+    innerClass = "absolute inset-0 flex w-full flex-col";
   } else {
     frameStyle = { opacity: shown ? 1 : 0, transition: `opacity 200ms ${ease}` };
     innerStyle = {};
@@ -969,11 +972,13 @@ export function WorkspaceManagerPill() {
     {dockMounted && (
     <aside
       className={`tc-float tc-manager-panel fixed overflow-hidden ${placement === "float" ? "z-[70]" : placement === "full" ? "z-[39]" : "z-[44]"}`}
+      data-placement={placement}
       aria-label={t.project_chat_title}
       aria-hidden={!dockOpen}
       style={
         {
           ...frameStyle,
+          isolation: "isolate",
           // A short floating chat still reserves room for its input and
           // status line; viewport height alone can exceed the panel.
           "--task-tray-height": placement === "float" ? `${Math.min(320, floatRect.h * 0.25)}px` : undefined,
@@ -988,14 +993,8 @@ export function WorkspaceManagerPill() {
         }
       }}
     >
+      {managerBackgroundImage && <WallpaperLayers id="manager-wallpaper" image={managerBackgroundImage} look={managerWallpaperLook} />}
       <div ref={innerRef} className={innerClass} style={innerStyle}>
-      {/* The lit edge, in the colour of whoever holds the seat. */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[2px]"
-        style={{ background: `linear-gradient(90deg, transparent, ${speakingHue ?? "var(--accent)"}, transparent)`, opacity: 0.7 }}
-      />
-
       <div className="flex min-h-0 flex-1">
       <div className="relative flex min-w-0 flex-1 flex-col">
 
@@ -1003,7 +1002,7 @@ export function WorkspaceManagerPill() {
           opened from the list draws its own. */}
       {view !== "sessions" && (
       <div
-        className="flex h-[60px] shrink-0 items-center gap-2.5 pl-3.5 pr-2"
+        className="tc-manager-header flex h-[76px] shrink-0 items-center gap-3 pl-5 pr-3"
         style={{ cursor: placement === "float" ? (dragging ? "grabbing" : "grab") : undefined }}
         // Drag to move a floating chat, or to pop the docked one out;
         // double-click to swap between the two.
@@ -1074,8 +1073,6 @@ export function WorkspaceManagerPill() {
       </div>
 
       )}
-
-      {view !== "sessions" && <div className="shrink-0 border-b border-[var(--border)]" />}
 
       {/* A face (choosing a manager, or past chats) gets a way back. */}
       {view === "roster" && managerTerminal && (
@@ -1259,7 +1256,7 @@ export function WorkspaceManagerPill() {
       )}
 
       {view === "chat" && !viewing && managerTerminal && !showsTerminal && (
-        <div className="shrink-0 px-3 pb-3">
+        <div className="tc-manager-composer shrink-0 px-3 pb-3">
           {/* Folded away, the list still says when a chat needs you. */}
           {!listShown && needsYouItem && (
             <button

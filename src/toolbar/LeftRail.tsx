@@ -1,4 +1,3 @@
-import { ListTodo, Brain, Activity } from "lucide-react";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
@@ -7,7 +6,7 @@ import { useMemoryPendingCount } from "../components/MemoryView";
 import { useRecordingTask } from "../components/ActivityView";
 import { folderToolId, openFolderTool, workdeskMemoryTool, workdeskActivityTool } from "../actions/folderTools";
 import { openAllTasks } from "../actions/openSession";
-import { SidebarGlyph } from "./ChatList";
+import { ActivityIcon, ManagerChatIcon, MemoryIcon, NavigatorIcon, TasksIcon } from "./railIcons";
 import { CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
@@ -15,12 +14,11 @@ import { useHubStore } from "../stores/hubStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useNeedsYouCount } from "./LiveSessions";
 import { useWaitingElsewhere } from "../attention/waiting";
-import { IconChat } from "../components/rightPanelTabs";
 import { ViewControls } from "./ViewControls";
 import { formatShortcut, useShortcutStore } from "../stores/shortcutStore";
 import { useT } from "../i18n/useT";
 import tacitMark from "../assets/tacit-mark.png";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDockStore } from "../stores/dockStore";
 import { useUpdaterStore } from "../stores/updaterStore";
 import { UpdateModal } from "../components/UpdateModal";
@@ -132,6 +130,40 @@ function DockRailButton({ entry }: { entry: DockEntry }) {
   );
 }
 
+/** A rail button's "needs you" or "recording" dot. */
+function RailDot({ color }: { color: string }) {
+  return <span aria-hidden="true" className="absolute right-[9px] top-[9px] h-1.5 w-1.5 rounded-full" style={{ background: color }} />;
+}
+
+/** A rail button's height plus the gap below it: the step between tabs. */
+const RAIL_TAB_STEP = 42;
+
+/**
+ * The highlight under the page showing, the one of Tasks, Memory and Activity
+ * that's open (T-29). One for the group, sliding to the tab you pick; it fades
+ * out when the page closes, and one that has just appeared takes its place at
+ * once and only fades in.
+ */
+function RailTabHighlight({ index }: { index: number | null }) {
+  const last = useRef<number | null>(index);
+  const shown = useRef(index !== null);
+  if (index !== null) last.current = index;
+  const appearing = index !== null && !shown.current;
+  useEffect(() => {
+    shown.current = index !== null;
+  });
+  if (last.current === null) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className="tc-rail-tab-sel"
+      data-gone={index === null ? "" : undefined}
+      data-appearing={appearing ? "" : undefined}
+      style={{ top: last.current * RAIL_TAB_STEP }}
+    />
+  );
+}
+
 export function LeftRail() {
   const t = useT();
   const workdeskId = useCanvasRegistryStore(s => s.activeCanvasId);
@@ -142,10 +174,14 @@ export function LeftRail() {
   const tasksWaiting = useWaitingHere();
   const memoryWaiting = useMemoryPendingCount(workdeskId);
   const recording = useRecordingTask();
-  const destinations = [
-    { key: "tasks", label: t.tb.navTasks, Icon: ListTodo, active: mode === "grid" ? node?.kind === "tasks" : page === "tasks", dot: tasksWaiting > 0, open: openAllTasks },
-    { key: "memory", label: t.mem_title, Icon: Brain, active: !!workdeskId && (mode === "grid" ? node?.kind === "tool" && node.id === folderToolId(workdeskMemoryTool(workdeskId)) : page === "tool" && toolId === folderToolId(workdeskMemoryTool(workdeskId))), dot: memoryWaiting > 0, open: () => workdeskId && openFolderTool(workdeskMemoryTool(workdeskId)) },
-    { key: "activity", label: t.nav_activity, Icon: Activity, active: !!workdeskId && (mode === "grid" ? node?.kind === "tool" && node.id === folderToolId(workdeskActivityTool(workdeskId)) : page === "tool" && toolId === folderToolId(workdeskActivityTool(workdeskId))), dot: !!recording, open: () => workdeskId && openFolderTool(workdeskActivityTool(workdeskId)) },
+  // Pages: one shows at a time; clicking the one showing puts it away.
+  const isMemory = !!workdeskId && (mode === "grid" ? node?.kind === "tool" && node.id === folderToolId(workdeskMemoryTool(workdeskId)) : page === "tool" && toolId === folderToolId(workdeskMemoryTool(workdeskId)));
+  const isActivity = !!workdeskId && (mode === "grid" ? node?.kind === "tool" && node.id === folderToolId(workdeskActivityTool(workdeskId)) : page === "tool" && toolId === folderToolId(workdeskActivityTool(workdeskId)));
+  const putAway = () => (mode === "grid" ? useWorkdeskViewStore.getState().setOpenNode(null) : useCanvasPageStore.getState().close());
+  const destinations: Array<{ key: "tasks" | "memory" | "activity"; label: string; Icon: () => React.ReactElement; active: boolean; dot: string | null; open: () => void }> = [
+    { key: "tasks", label: t.tb.navTasks, Icon: TasksIcon, active: mode === "grid" ? node?.kind === "tasks" : page === "tasks", dot: tasksWaiting > 0 ? "var(--amber)" : null, open: openAllTasks },
+    { key: "memory", label: t.mem_title, Icon: MemoryIcon, active: isMemory, dot: memoryWaiting > 0 ? "var(--amber)" : null, open: () => workdeskId && openFolderTool(workdeskMemoryTool(workdeskId)) },
+    { key: "activity", label: t.nav_activity, Icon: ActivityIcon, active: isActivity, dot: recording ? "var(--red)" : null, open: () => workdeskId && openFolderTool(workdeskActivityTool(workdeskId)) },
   ];
   const chatOpen = useChatDockStore((s) => s.open);
   const chatFace = useChatDockStore((s) => s.face);
@@ -172,6 +208,7 @@ export function LeftRail() {
   const toggleTray = useDockStore((s) => s.toggleTray);
   const updateStatus = useUpdaterStore((s) => s.status);
   const [showUpdate, setShowUpdate] = useState(false);
+  const tabShowing = destinations.findIndex((d) => d.active);
 
   return (
     <>
@@ -196,76 +233,70 @@ export function LeftRail() {
           : "opacity 240ms cubic-bezier(0.05, 0.7, 0.1, 1), transform 240ms cubic-bezier(0.05, 0.7, 0.1, 1)",
       }}
     >
-      {/* What you open beside the rail: the navigator (with each folder's
-          files, changes, history and memory), the manager's chat, then the
-          Hub, the command centre over all of it. Always in view, however
-          short the window. */}
-      <div className="relative flex shrink-0 flex-col items-center gap-0.5 pb-2 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-[color-mix(in_srgb,var(--border)_70%,transparent)]">
-        {/* The navigator: chats, folders and tasks. Folded into the rail on
-            a narrow window, where this opens it over the rest. */}
-        <button
-          className={`${buttonCls} text-[var(--text-muted)]`}
-          data-nav-toggle=""
-          data-on={navShown ? "" : undefined}
-          title={t.rail_navigator}
-          aria-label={t.rail_navigator}
-          aria-pressed={navShown}
-          onClick={() => useChatDockStore.getState().toggleList()}
-        >
-          <SidebarGlyph />
-        </button>
-        {/* The workdesk manager's chat. */}
-        <button
-          className={`${buttonCls} text-[var(--text-muted)]`}
-          data-on={conversationOpen ? "" : undefined}
-          title={needsYou > 0 ? `${chatLabel} · ${t.chat_sessions_needs_you(needsYou)}` : chatLabel}
-          aria-label={needsYou > 0 ? `${chatLabel} · ${t.chat_sessions_needs_you(needsYou)}` : chatLabel}
-          aria-pressed={conversationOpen}
-          onClick={() => {
-            if (conversationOpen) setChatOpen(false);
-            else showChatFace(chatFace);
-          }}
-        >
-          <IconChat size={18} />
-          {needsYou > 0 && !conversationOpen && (
-            <span aria-hidden="true" className="absolute right-[9px] top-[9px] h-[6px] w-[6px] rounded-full bg-[var(--amber)]" />
-          )}
-        </button>
-        <button
-          className={`${buttonCls} text-[var(--text-muted)]`}
-          // The Hub's outside-click handler exempts this attribute so a click
-          // on its own trigger toggles instead of closing-then-reopening.
-          data-hub-trigger="true"
-          data-on={hubOpen ? "" : undefined}
-          onClick={() => toggleHub()}
-          title={waitingElsewhere > 0 ? `${hubLabel} · ${t["hub.needsYouElsewhere"](waitingElsewhere)}` : hubLabel}
-          aria-label={waitingElsewhere > 0 ? `${hubLabel} · ${t["hub.needsYouElsewhere"](waitingElsewhere)}` : hubLabel}
-          aria-pressed={hubOpen}
-        >
-          <HubIcon />
-          {/* Another workdesk has a task waiting on you; the Hub says which. */}
-          {waitingElsewhere > 0 && !hubOpen && (
-            <span aria-hidden="true" className="absolute right-[9px] top-[9px] h-[6px] w-[6px] rounded-full bg-[var(--amber)]" />
-          )}
-        </button>
-
-      </div>
-
-      {/* Workdesk views share the rail; the navigator stays about folders and chats. */}
-      <div className="flex shrink-0 flex-col items-center gap-0.5 pt-2">
-        {destinations.map(({ key, label, Icon, active, dot, open }) => (
-          <button key={key} type="button" className={buttonCls} data-on={active ? "" : undefined} title={label} aria-label={label} aria-pressed={active} onClick={open}>
-            <Icon size={18} strokeWidth={1.7} />
-            {dot && <span aria-hidden="true" className="absolute right-[9px] top-[9px] h-1.5 w-1.5 rounded-full" style={{ background: key === "activity" ? "var(--red)" : "var(--amber)" }} />}
+      {/* This workdesk (T-29). First the two switches, each showing or hiding
+          its panel beside the rail: the icon fills in while it's open. Then
+          the tabs, one page at a time: the one showing sits on a highlight
+          that slides to the next you pick, and clicking it again puts it
+          away. Always in view, however short the window. */}
+      <div className="relative flex shrink-0 flex-col items-center pb-2 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-[color-mix(in_srgb,var(--border)_70%,transparent)]">
+        <div className="flex flex-col items-center gap-0.5">
+          {/* The navigator: chats, folders and files. Folded into the rail on
+              a narrow window, where this opens it over the rest. */}
+          <button
+            className={`${buttonCls} text-[var(--text-muted)]`}
+            data-nav-toggle=""
+            data-lit={navShown ? "" : undefined}
+            title={t.rail_navigator}
+            aria-label={t.rail_navigator}
+            aria-pressed={navShown}
+            onClick={() => useChatDockStore.getState().toggleList()}
+          >
+            <NavigatorIcon open={navShown} />
           </button>
-        ))}
+          {/* The workdesk manager's chat. */}
+          <button
+            className={`${buttonCls} text-[var(--text-muted)]`}
+            data-lit={conversationOpen ? "" : undefined}
+            title={needsYou > 0 ? `${chatLabel} · ${t.chat_sessions_needs_you(needsYou)}` : chatLabel}
+            aria-label={needsYou > 0 ? `${chatLabel} · ${t.chat_sessions_needs_you(needsYou)}` : chatLabel}
+            aria-pressed={conversationOpen}
+            onClick={() => {
+              if (conversationOpen) setChatOpen(false);
+              else showChatFace(chatFace);
+            }}
+          >
+            <ManagerChatIcon open={conversationOpen} />
+            {needsYou > 0 && !conversationOpen && <RailDot color="var(--amber)" />}
+          </button>
+        </div>
+        {/* Switches above, tabs below: a gap says they're two kinds. */}
+        <div className="relative mt-2.5 flex flex-col items-center gap-0.5">
+          <RailTabHighlight index={tabShowing < 0 ? null : tabShowing} />
+          {destinations.map(({ key, label, Icon, active, dot, open }) => (
+            // Muted at rest like everything on the rail; lit while showing.
+            <button
+              key={key}
+              type="button"
+              className={`${buttonCls} tc-rail-tab text-[var(--text-muted)]`}
+              data-lit={active ? "" : undefined}
+              title={label}
+              aria-label={label}
+              aria-pressed={active}
+              onClick={active ? putAway : open}
+            >
+              <Icon />
+              {dot && <RailDot color={dot} />}
+            </button>
+          ))}
+        </div>
       </div>
+
       {/* The dock: what you add to the canvas, the only part that scrolls when
           the window is short. All Nodes leads; what you pin from it follows. */}
       <div className="tc-rail-scroll flex min-h-0 flex-1 flex-col items-center gap-0.5 overflow-y-auto py-2">
         <button
           className={buttonCls}
-          data-on={trayOpen ? "" : undefined}
+          data-open={trayOpen ? "" : undefined}
           onClick={toggleTray}
           title={t.dock_all_nodes}
           aria-label={t.dock_all_nodes}
@@ -279,10 +310,27 @@ export function LeftRail() {
         ))}
       </div>
 
-      {/* The foot, always in view: how you look at the canvas (zoom, Fit,
-          Focus, Canvas or Grid), then Settings in the corner. */}
+      {/* The foot, always in view: Canvas or Grid, then the app itself:
+          the Hub over every workdesk, an update when there is one, and
+          Settings in the corner. Zoom, Fit and Focus sit with the board's
+          tools at the bottom right. */}
       <div className="relative flex shrink-0 flex-col items-center gap-0.5 pt-2 before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-[color-mix(in_srgb,var(--border)_70%,transparent)]">
         <ViewControls />
+        <button
+          className={`${buttonCls} text-[var(--text-muted)]`}
+          // The Hub's outside-click handler exempts this attribute so a click
+          // on its own trigger toggles instead of closing-then-reopening.
+          data-hub-trigger="true"
+          data-open={hubOpen ? "" : undefined}
+          onClick={() => toggleHub()}
+          title={waitingElsewhere > 0 ? `${hubLabel} · ${t["hub.needsYouElsewhere"](waitingElsewhere)}` : hubLabel}
+          aria-label={waitingElsewhere > 0 ? `${hubLabel} · ${t["hub.needsYouElsewhere"](waitingElsewhere)}` : hubLabel}
+          aria-pressed={hubOpen}
+        >
+          <HubIcon />
+          {/* Another workdesk has a task waiting on you; the Hub says which. */}
+          {waitingElsewhere > 0 && !hubOpen && <RailDot color="var(--amber)" />}
+        </button>
         {/* Update, and only when there is one. */}
         {updateStatus !== "idle" && (
           <UpdateStatusButton status={updateStatus} t={t} onClick={() => setShowUpdate(true)} />

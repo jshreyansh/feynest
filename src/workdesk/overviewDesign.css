@@ -63,3 +63,7 @@
 .tc-overview-col-context { width: 15%; }
 @container (max-width: 850px) { .tc-overview-table-context, .tc-overview-col-context { display: none; } .tc-overview-col-name { width: 33%; } }
 @container (max-width: 500px) { .tc-overview-table { min-width: 0; } .tc-overview-table-type, .tc-overview-col-type, .tc-overview-table-details { display: none; } .tc-overview-col-name { width: auto; } .tc-overview-col-status { width: 110px; } }
+
+/* A grid tab's page name (Tasks, Memory, Activity), set like the Overview's. */
+.tc-tab-heading { flex: none; padding: 16px 18px 6px; min-width: 0; }
+.tc-tab-heading h1 { font-size: 17px; font-weight: 550; color: var(--text-primary); letter-spacing: -.35px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

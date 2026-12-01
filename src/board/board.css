@@ -239,3 +239,7 @@
     transition-property: opacity, background-color, color !important; transition-duration: 150ms !important;
   }
 }
+/* Focus | − 100% + | Fit (T-29). */
+.tc-bd-zoom .tc-bd-focus { gap: 6px; padding: 0 9px; font-size: 12.5px; }
+.tc-bd-zoom .tc-bd-focus[data-on] { background: color-mix(in srgb, var(--accent) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent); color: var(--text-primary); }
+.tc-bd-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--border); flex: none; }

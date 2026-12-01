@@ -51,7 +51,7 @@ import { LayerErrorBoundary } from "../components/LayerErrorBoundary";
 import { CanvasCardLayer } from "./CanvasCardLayer";
 import { BoardLayer, boardElementAt } from "../board/BoardLayer";
 import { BoardDrawOverlay } from "../board/BoardDrawOverlay";
-import { BoardChrome } from "../board/BoardChrome";
+import { BoardChrome, ZoomPill } from "../board/BoardChrome";
 import { useBoardKeys } from "../board/useBoardKeys";
 import { createText } from "../board/boardActions";
 import { tileDropped } from "../board/boardMembership";
@@ -1256,6 +1256,12 @@ function XyFlowCanvasInner() {
         <LayerErrorBoundary name="Board tools">
           <BoardDrawOverlay />
           <BoardChrome />
+        </LayerErrorBoundary>
+      )}
+      {/* Focus view hides the board's tools; its own button stays, the way out. */}
+      {!gridMode && focusMode.active && (
+        <LayerErrorBoundary name="Focus">
+          <ZoomPill focusing />
         </LayerErrorBoundary>
       )}
       {petEnabled && (
