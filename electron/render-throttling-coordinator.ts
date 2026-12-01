@@ -1,17 +1,12 @@
 /**
- * Coordinates `webContents.setBackgroundThrottling` based on whether the app
- * has active work that should keep rendering at full speed even when the
- * window is occluded (e.g. the user switched macOS Spaces).
+ * Short rendering lease for browser automation, including covered windows.
+ * Native agents and PTYs continue independently of renderer frame rate and
+ * must never extend this lease. Terminal recovery on return to the window
+ * lives in visibilityObserver / terminalRuntimeStore.
  *
- * Default Chromium behavior throttles backgrounded renderers — RAF stalls,
- * timers are clamped, the WebGL framebuffer can become stale. For an active
- * agent / running PTY, that produces the "blank terminal after Space switch"
- * symptom users have reported.
- *
- * Strategy: leave throttling enabled while idle (saves battery), disable it
- * when activity has been observed within the last `activeWindowMs`. Caller
- * marks activity via `markActivity(reason)`; a periodic re-evaluation flips
- * back to idle once the active window elapses.
+ * BrowserService also keeps the driven guest awake for the action's lifetime,
+ * including long actions. The host hold spans those actions too; the timed
+ * lease covers wake/settling transitions after the final release.
  */
 
 export interface ThrottlingTarget {
@@ -33,7 +28,7 @@ export interface RenderThrottlingCoordinatorOptions {
   clearIntervalFn?: typeof clearInterval;
 }
 
-const DEFAULT_ACTIVE_WINDOW_MS = 30_000;
+const DEFAULT_ACTIVE_WINDOW_MS = 10_000;
 const DEFAULT_REEVALUATE_INTERVAL_MS = 5_000;
 
 export class RenderThrottlingCoordinator {
@@ -47,6 +42,7 @@ export class RenderThrottlingCoordinator {
   private readonly setIntervalFn: typeof setInterval;
   private readonly clearIntervalFn: typeof clearInterval;
 
+  private browserHolds = 0;
   private lastActivityAt = 0;
   private lastActivitySource: string | null = null;
   private throttlingAllowed = true;
@@ -77,7 +73,7 @@ export class RenderThrottlingCoordinator {
     }
   }
 
-  markActivity(source: string): void {
+  markActivity(source: "browser-agent"): void {
     this.lastActivityAt = this.now();
     this.lastActivitySource = source;
     if (this.throttlingAllowed) {
@@ -85,11 +81,25 @@ export class RenderThrottlingCoordinator {
     }
   }
 
+  /** Hold drawing for an entire action, then allow the normal settling tail. */
+  holdBrowserActivity(): () => void {
+    this.browserHolds++;
+    this.markActivity("browser-agent");
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.browserHolds--;
+      this.markActivity("browser-agent");
+    };
+  }
+
   isThrottlingAllowed(): boolean {
     return this.throttlingAllowed;
   }
 
   private hasActiveWork(): boolean {
+    if (this.browserHolds > 0) return true;
     if (this.lastActivityAt === 0) return false;
     return this.now() - this.lastActivityAt < this.activeWindowMs;
   }

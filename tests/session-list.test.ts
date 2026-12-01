@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { mergeAndDedupeSessions } from "../electron/session-list.ts";
+import { mergeAndDedupeSessions, SessionListPublisher } from "../electron/session-list.ts";
 import type { SessionInfo } from "../shared/sessions.ts";
 
 function createSession(
@@ -93,4 +93,28 @@ test("mergeAndDedupeSessions sorts unique sessions by latest activity", () => {
     merged.map((session) => session.sessionId),
     ["session-1", "session-2"],
   );
+});
+
+
+test("live session changes publish without history changes; repeated lists do not", () => {
+  const sent: SessionInfo[][] = [];
+  const publisher = new SessionListPublisher((sessions) => sent.push(sessions));
+  const managed = createSession({ sessionId: "managed", isManaged: true, isLive: true });
+  assert.equal(publisher.publish([], []), true);
+  assert.equal(publisher.publish([], []), false);
+  assert.equal(publisher.publish([managed], []), true);
+  assert.equal(publisher.publish([{ ...managed }], []), false);
+  assert.equal(publisher.publish([{ ...managed, status: "tool_running", currentTool: "Bash" }], []), true);
+  assert.equal(publisher.publish([{ ...managed, isLive: false, status: "idle" }], []), true);
+  assert.equal(publisher.publish([], []), true);
+  assert.equal(sent.length, 5);
+});
+
+test("a reloaded renderer receives even an unchanged empty session list", () => {
+  let notifications = 0;
+  const publisher = new SessionListPublisher(() => { notifications++; });
+  publisher.publish([], []);
+  publisher.reset();
+  assert.equal(publisher.publish([], []), true);
+  assert.equal(notifications, 2);
 });

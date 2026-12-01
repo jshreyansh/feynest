@@ -462,6 +462,11 @@ export function App() {
   // Who drives each browser tile, for the bar on it (src/browser/browserDriving.ts).
   useEffect(() => startBrowserDriving(), []);
   useEffect(() => {
+    return window.tacit?.terminal?.onCompactionUnavailable?.(({ reason }) => {
+      useNotificationStore.getState().notify("warn", `Tacit skipped its compaction setting; the agent will use its own settings. Could not inspect ${reason}`);
+    });
+  }, []);
+  useEffect(() => {
     if (!window.tacit?.terminal?.onToolsUnavailable) return;
     return window.tacit.terminal.onToolsUnavailable(({ terminalType, reason }) => {
       useNotificationStore

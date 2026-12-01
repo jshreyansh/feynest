@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   buildProcessSnapshotFromEntries,
+  createSharedProcessTableReader,
   buildWindowsProcessSnapshot,
   getProcessListCommand,
   parsePsOutput,
@@ -295,4 +296,56 @@ test("buildWindowsProcessSnapshot exposes foreground tool", () => {
 
   assert.equal(snapshot.descendantProcesses.length, 2);
   assert.equal(snapshot.foregroundTool, "npm.cmd run lint");
+});
+
+
+test("24 terminal monitors share one query per freshness window and observe exits/new jobs", async () => {
+  let now = 0;
+  let queries = 0;
+  let entries = Array.from({ length: 24 }, (_, i) => ({ pid: 100 + i, ppid: 10 + i, args: "codex" }));
+  const read = createSharedProcessTableReader(async () => { queries++; return entries; }, () => now);
+  const monitor = async (pid: number) => buildProcessSnapshotFromEntries(await read(), [pid]);
+  const first = await Promise.all(Array.from({ length: 24 }, (_, i) => monitor(10 + i)));
+  assert.equal(queries, 1, "24 simultaneous whole-system queries become one");
+  assert.ok(first.every((s) => s.descendantProcesses.length === 1));
+  now = 999;
+  await monitor(10);
+  assert.equal(queries, 1);
+  now = 1000;
+  entries = [{ pid: 999, ppid: 11, args: "python fresh.py" }];
+  const next = await Promise.all([monitor(10), monitor(11)]);
+  assert.equal(queries, 2);
+  assert.deepEqual(next[0].descendantProcesses, []);
+  assert.equal(next[1].foregroundTool, "python fresh.py");
+});
+
+test("shared query failures reject every waiter, discard expired data, and retry", async () => {
+  let now = 0;
+  let queries = 0;
+  let fail = false;
+  const read = createSharedProcessTableReader(async () => {
+    queries++;
+    if (fail) throw new Error("process listing failed");
+    return [{ pid: 20, ppid: 10, args: "claude" }];
+  }, () => now);
+  await read();
+  now = 1000;
+  fail = true;
+  const failed = await Promise.allSettled([read(), read(), read()]);
+  assert.ok(failed.every((r) => r.status === "rejected"));
+  assert.equal(queries, 2);
+  await assert.rejects(read(), /process listing failed/);
+  assert.equal(queries, 3, "failure is not cached");
+  fail = false;
+  assert.equal((await read())[0].pid, 20);
+  assert.equal(queries, 4);
+});
+
+test("a slow process query does not extend the freshness window", async () => {
+  let now = 0;
+  let queries = 0;
+  const read = createSharedProcessTableReader(async () => { queries++; now += 1500; return []; }, () => now);
+  await read();
+  await read();
+  assert.equal(queries, 2);
 });

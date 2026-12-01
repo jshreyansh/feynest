@@ -111,6 +111,8 @@ import { registerMemoryIpc } from "./memory-ipc";
 import { detectAgents, locateCommand, runVersion } from "./agent-detect";
 import { writeShellIntegrationFiles } from "./shell-integration";
 import { applyLaunchPlan, findAgentAdapter } from "../shared/agent-adapters";
+import { autoCompactSetting } from "../shared/auto-compact";
+import { autoCompactLaunch } from "./auto-compact-launch";
 import { deliveredText } from "../shared/wire-envelope";
 import { parseWireSendRequest } from "./wire-send";
 import {
@@ -296,7 +298,7 @@ import {
 } from "./handoff-tracker";
 import { getOpenCodeDbPath } from "./opencode-session";
 import { SessionScanner } from "./session-scanner.ts";
-import { mergeAndDedupeSessions } from "./session-list.ts";
+import { SessionListPublisher } from "./session-list.ts";
 import { CheckpointStore, reposInside } from "./checkpoints";
 import { lastUndoableTurn, resolveTurnRequest, TurnCheckpoints } from "./turn-checkpoints";
 import { AttentionNotifier } from "./attention-notifier";
@@ -315,11 +317,9 @@ if (isDev && /^\d{4,5}$/.test(process.env.TACIT_DEV_UI_CDP_PORT ?? "")) {
   app.commandLine.appendSwitch("remote-debugging-port", process.env.TACIT_DEV_UI_CDP_PORT!);
   app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
 }
-// Tacit's window keeps drawing while other windows cover it, so an agent can
-// still drive a browser tile then. Without it, Chromium hides every frame from
-// another site in a covered window (Excel Online's grid is one), and they drop
-// input; a tile's own page can be kept drawing per page, those frames can't
-// (electron/browser-service.ts keepAwake). Minimized still stops drawing.
+// Retain the cross-site browser input compatibility override until true
+// occlusion is verified. PTY output no longer disables background throttling,
+// so hidden/minimized windows can rest independently of running agents.
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 // Development only: also keep timers and rendering at full rate in the
 // background, so a recording or test runs as if in front.
@@ -561,10 +561,20 @@ const telemetryService = new TelemetryService({
       terminalId,
       snapshot,
     });
+    // A managed session can change without a history-file write (OpenCode,
+    // process exit, session attachment). Keep that list fresh independently.
+    publishSessionList();
   },
 });
 const agentService = new AgentService();
 const sessionScanner = new SessionScanner();
+const sessionListPublisher = new SessionListPublisher((sessions) => {
+  sendToWindow(mainWindow, "sessions:list-changed", sessions);
+});
+function publishSessionList(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  sessionListPublisher.publish(telemetryService.getManagedSessions(), sessionScanner.getSessions());
+}
 const renderDiagnostics = createRenderDiagnosticsLogger(
   app.getPath("userData"),
 );
@@ -999,6 +1009,7 @@ const apiServer = new ApiServer({
   getWindow: () => mainWindow,
   pageById: (id) => (webContents.fromId(id) as unknown as GuestPage | undefined) ?? null,
   markWindowActive: () => throttlingCoordinator?.markActivity("browser-agent"),
+  holdWindowActive: () => throttlingCoordinator?.holdBrowserActivity() ?? (() => {}),
   // The window's focused element is the tile's <webview>, which keeps it while the window
   // is covered. Asked of the window because the page's own focus says "no" whenever the
   // window isn't in front, and its webContents' focus says "yes" whenever it is.
@@ -1587,9 +1598,9 @@ const TITLE_STRIP_HEIGHT = 28;
   createMenu(mainWindow);
   agentService.setWindow(mainWindow);
 
-  // Disable Chromium's background-occluded throttling whenever there is
-  // active work (PTY output within the last 30s). Idle stays throttled so
-  // battery isn't burned when the user genuinely switched away.
+  // Browser actions may briefly need the window drawing while covered.
+  // PTYs and agents run in main/native processes and do not need this lease.
+  // Terminal framebuffers recover through the focus/show/visibility path.
   if (!throttlingCoordinator) {
     throttlingCoordinator = new RenderThrottlingCoordinator({
       target: {
@@ -1627,6 +1638,9 @@ const TITLE_STRIP_HEIGHT = 28;
       await ptyManager.destroyAll();
     }
     rendererReady = true;
+    // A new renderer has no copy of a previously published, unchanged list.
+    sessionListPublisher.reset();
+    publishSessionList();
     // Every agent starts again with this window: what wires were waiting on
     // is held until each has had a turn (electron/wire-mailbox.ts).
     apiServer.onAgentsRestarted();
@@ -1679,8 +1693,16 @@ function setupIpc() {
         workflowId?: string;
         assignmentId?: string;
         repoPath?: string;
+        /** The agent's own auto-compact limit (Settings); validated here. */
+        autoCompactAt?: unknown;
       },
     ) => {
+      if (!mainWindow || mainWindow.isDestroyed() || _event.sender !== mainWindow.webContents || _event.senderFrame !== mainWindow.webContents.mainFrame) {
+        throw new Error("Terminal creation requires the app window");
+      }
+      if (options.autoCompactAt !== undefined && autoCompactSetting(options.autoCompactAt) === undefined) {
+        throw new Error("Invalid terminal compaction setting");
+      }
       dbg(
         `terminal:create shell=${options.shell ?? "(default)"} args=${JSON.stringify(options.args)} cwd=${options.cwd}`,
       );
@@ -1727,6 +1749,31 @@ function setupIpc() {
         }
       }
 
+      // The agent compacts itself earlier (shared/auto-compact.ts), unless
+      // the person set their own limit or turned it off.
+      let compactEnv: Record<string, string> = {};
+      const compactAt = autoCompactSetting(options.autoCompactAt);
+      if (options.terminalId && compactAt !== undefined) {
+        try {
+          const compact = await autoCompactLaunch(options.terminalType, compactAt, options.cwd, await getLoginShellEnv(), options.args);
+          if (compact.applied) {
+            options.args = [...compact.args, ...(options.args ?? [])];
+            compactEnv = compact.env;
+          }
+          if (!compact.applied && compact.why === "config-unavailable") {
+            dbg(`terminal:create auto-compact-skipped terminalId=${options.terminalId} reason=${compact.reason}`);
+            sendToWindow(mainWindow, "terminal:compaction-unavailable", {
+              terminalId: options.terminalId, reason: compact.reason,
+            });
+          }
+          if (compact.applied || compact.why !== "unsupported") dbg(`terminal:create auto-compact terminalId=${options.terminalId} ${compact.applied ? `at=${compactAt}` : `skipped=${compact.why}`}`);
+        } catch (error) {
+          dbg(`terminal:create auto-compact-failed terminalId=${options.terminalId} reason=${error instanceof Error ? error.message : String(error)}`);
+          throw error;
+        }
+      }
+      delete options.autoCompactAt;
+
       const ptyId = await ptyManager.create({
         ...options,
         extraPathEntries: getTerminalExtraPathEntries(
@@ -1736,6 +1783,7 @@ function setupIpc() {
         shellIntegrationDir: SHELL_INTEGRATION_DIR,
         envOverrides: {
           ...bridgeEnv,
+          ...compactEnv,
           ...(hookSocketPath ? { TACIT_SOCKET: hookSocketPath } : {}),
         },
       });
@@ -1770,7 +1818,6 @@ function setupIpc() {
         ptyManager.captureOutput(ptyId, data);
         telemetryService.recordPtyOutputByPtyId(ptyId, data);
         outputBatcher.push(ptyId, data);
-        throttlingCoordinator?.markActivity("pty");
       });
       ptyManager.onExit(ptyId, (exitCode: number) => {
         // The agent has read its per-terminal config by now; don't let one
@@ -3146,6 +3193,12 @@ function setupIpc() {
 
   // Only the app's own window, and only an agent's session record: the path
   // comes from the renderer, so it can't name any other file.
+  ipcMain.on("sessions:subscribe", (event) => {
+    if (!isMainWindowSender(event) || event.senderFrame !== mainWindow?.webContents.mainFrame) return;
+    sessionListPublisher.reset();
+    publishSessionList();
+  });
+
   ipcMain.handle("sessions:load-replay", async (event, filePath: unknown) => {
     if (!isMainWindowSender(event)) throw new Error("sessions:load-replay is only for the app's window");
     if (!isSessionFile(filePath, os.homedir())) throw new Error("Not an agent session file");
@@ -4804,9 +4857,7 @@ app.whenReady().then(async () => {
       invalidateSessionIndexForFile(filePath);
     }
 
-    const managed = telemetryService.getManagedSessions();
-    const merged = mergeAndDedupeSessions(managed, sessions);
-    sendToWindow(mainWindow, "sessions:list-changed", merged);
+    publishSessionList();
     emitSessionHistoryChanged({
       reason: "session_scan_changed",
       projectDirs,

@@ -301,13 +301,28 @@ test("while a tile is driven, it and Tacit's window keep drawing though the wind
     record: () => {},
     makeDriver: () => fakeDriver(),
     windowActive: () => void calls.push("window active"),
+    holdWindowActive: () => { calls.push("hold"); return () => void calls.push("release"); },
   });
   await s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:a");
   // The window's switch is the coordinator's: asked to stay active, at the start and the end.
-  assert.deepEqual(calls, ["window active", "page false", "window active"]);
+  assert.deepEqual(calls, ["hold", "window active", "page false", "window active", "release"]);
   // Reading needs no drawing, and changes nothing.
   await s.drive("browser-1", "snapshot", {}, "terminal:a");
-  assert.deepEqual(calls, ["window active", "page false", "window active"]);
+  assert.deepEqual(calls, ["hold", "window active", "page false", "window active", "release"]);
+});
+
+test("a failed browser wake releases its host-window drawing hold", async () => {
+  let holds = 0;
+  const guest = page();
+  const s = new BrowserService({
+    context: async () => ({ exists: true, binding: managedBrowserBinding("p1"), webContentsId: 7, permission: { allowed: true } }),
+    pageById: () => guest, hostWebContents: () => HOST,
+    connected: async () => ({}), record: () => {},
+    makeDriver: () => fakeDriver({ drawable: async () => false }),
+    holdWindowActive: () => { holds++; return () => { holds--; }; },
+  });
+  await assert.rejects(s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:a"), /isn't on screen/);
+  assert.equal(holds, 0);
 });
 
 test("Stop stops an agent mid-way: the next input event is refused, and nothing more is typed", async () => {

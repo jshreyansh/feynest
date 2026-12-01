@@ -33,3 +33,23 @@ export function mergeAndDedupeSessions(
     (a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt),
   );
 }
+
+/** Suppress identical IPC lists without tying live sessions to history writes. */
+export class SessionListPublisher {
+  private previous: string | null = null;
+
+  constructor(private readonly send: (sessions: SessionInfo[]) => void) {}
+
+  reset(): void {
+    this.previous = null;
+  }
+
+  publish(managed: SessionInfo[], external: SessionInfo[]): boolean {
+    const sessions = mergeAndDedupeSessions(managed, external);
+    const signature = JSON.stringify(sessions);
+    if (signature === this.previous) return false;
+    this.send(sessions);
+    this.previous = signature;
+    return true;
+  }
+}

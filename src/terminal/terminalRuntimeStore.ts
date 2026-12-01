@@ -1876,12 +1876,14 @@ async function spawnPty(
     workflowId?: string;
     assignmentId?: string;
     repoPath?: string;
+    autoCompactAt?: number | null;
   } = {
     cwd: runtime.meta.worktreePath,
     terminalId: runtime.meta.terminal.id,
     terminalType: runtime.meta.terminal.type,
     origin: runtime.meta.terminal.origin ?? "user",
     theme: useThemeStore.getState().theme,
+    autoCompactAt: usePreferencesStore.getState().agentAutoCompactAt,
     // A Hydra worker says so each time it starts, restarts included, so its
     // wire keeps its role and status (electron/hydra-wire-status.ts).
     ...(runtime.meta.terminal.hydra ?? {}),

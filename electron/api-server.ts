@@ -90,6 +90,7 @@ interface ApiServerDeps {
   clipboardFor: (text: string) => () => void;
   /** An agent is driving a browser tile: Tacit's window keeps drawing at full rate a while. */
   markWindowActive?: () => void;
+  holdWindowActive?: () => () => void;
   /** Whether the window's keyboard is on this tile's page: its focused element is that tile. */
   pageHasKeyboard?: (pageId: number) => Promise<boolean>;
   /** A screenshot's PNG (base64) on white, as a JPEG at most this wide (Electron's nativeImage). */
@@ -243,6 +244,7 @@ export class ApiServer {
       fileAllowed: (filePath) => this.deps.fileOnWorkdesk(filePath),
       clipboardFor: (text) => this.deps.clipboardFor(text),
       windowActive: () => this.deps.markWindowActive?.(),
+      holdWindowActive: () => this.deps.holdWindowActive?.() ?? (() => {}),
       ...(this.deps.pageHasKeyboard ? { pageHasKeyboard: this.deps.pageHasKeyboard } : {}),
       ...(this.deps.jpegOf ? { jpegOf: this.deps.jpegOf } : {}),
       notify: (cardId, state) => sendToWindow(this.deps.getWindow(), "browser:driver", { cardId, ...state }),

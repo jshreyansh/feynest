@@ -232,3 +232,23 @@ test("Don't ask here for agent instructions is kept per project, across a restar
   const corrupt = await loadPreferencesStoreModule("instructions-declined-corrupt");
   assert.deepEqual(corrupt.usePreferencesStore.getState().instructionsDeclined, ["/a"]);
 });
+
+test("agents compact themselves at 250k by default; Off and a chosen size are kept, anything else isn't", async () => {
+  installLocalStorage();
+  const { usePreferencesStore } = await loadPreferencesStoreModule("auto-compact-default");
+  assert.equal(usePreferencesStore.getState().agentAutoCompactAt, 250_000);
+  usePreferencesStore.getState().setAgentAutoCompactAt(null);
+  assert.equal(JSON.parse(localStorage.getItem("tacit-preferences")!).agentAutoCompactAt, null);
+  usePreferencesStore.getState().setAgentAutoCompactAt(123);
+  assert.equal(usePreferencesStore.getState().agentAutoCompactAt, null);
+
+  installLocalStorage(JSON.stringify({ agentAutoCompactAt: null }));
+  const off = await loadPreferencesStoreModule("auto-compact-off");
+  assert.equal(off.usePreferencesStore.getState().agentAutoCompactAt, null);
+  installLocalStorage(JSON.stringify({ agentAutoCompactAt: 400_000 }));
+  const chosen = await loadPreferencesStoreModule("auto-compact-chosen");
+  assert.equal(chosen.usePreferencesStore.getState().agentAutoCompactAt, 400_000);
+  installLocalStorage(JSON.stringify({ agentAutoCompactAt: 5 }));
+  const bad = await loadPreferencesStoreModule("auto-compact-bad");
+  assert.equal(bad.usePreferencesStore.getState().agentAutoCompactAt, 250_000);
+});

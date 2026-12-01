@@ -601,6 +601,8 @@ export interface BrowserServiceDeps extends Partial<ManagedDeps> {
    * one switch, kept by the render throttling coordinator (electron/render-throttling-coordinator.ts).
    */
   windowActive?(): void;
+  /** Hold the host window awake through a complete action; release in finally. */
+  holdWindowActive?(): () => void;
   /** Keeps a tile drawn while it's driven, though off screen or behind the grid; and lets it go. */
   wake?(cardId: string): Promise<void>;
   sleep?(cardId: string): Promise<void>;
@@ -1096,6 +1098,7 @@ export class BrowserService {
       const driver = page && pageId !== null ? this.driverFor(page, pageId, cardId) : null;
       // Into the tile's record: an agent's change, with the page before and after (electron/browser-action-log.ts).
       const entry = writes && actor !== "user" && page ? this.actions.start(cardId, actor, action, [actionLine(action, params)], urlOf(page)) : null;
+      const releaseWindow = needsDrawing ? this.deps.holdWindowActive?.() : undefined;
       try {
         if (needsDrawing) {
           try {
@@ -1141,7 +1144,11 @@ export class BrowserService {
           }
         }
       } finally {
-        if (needsDrawing) this.restAfter(cardId, page!);
+        try {
+          if (needsDrawing) this.restAfter(cardId, page!);
+        } finally {
+          releaseWindow?.();
+        }
       }
     };
     const result = writes ? await this.serial(cardId, run) : await run();

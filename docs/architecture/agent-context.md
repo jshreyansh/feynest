@@ -97,6 +97,38 @@ new default.
 The usage view lists the day's heaviest sessions: all input their calls read,
 the part read from cache, calls and the largest single context.
 
+## Native automatic compaction in terminal tiles
+
+`agentAutoCompactAt` is a persisted preference for newly started or restarted
+Claude and Codex terminal tiles. It defaults to 250,000; offered targets are
+200k, 250k, 300k and 400k. `null` (Agent default) adds no override. It does
+not disable the CLI's own compaction or change an already running process.
+Chats retain their separate context policy described above; OpenCode and
+agents typed manually into a shell keep their native defaults.
+
+The renderer sends the choice through the typed `window.tacit.terminal.create`
+API. Main validates the choice and the calling window/frame, then uses
+`electron/auto-compact-launch.ts` to inspect existing provider settings. Explicit
+environment settings, compaction arguments and settings files take priority;
+ancestor project settings are checked too. A matching setting in any scanned
+Codex profile conservatively preserves that config. If inspection fails (including malformed Claude JSON), Tacit skips its optional
+override for that launch and shows a warning naming the file. Native agent
+settings still apply, and the debug log records the reason.
+
+`shared/auto-compact.ts` adds Claude's `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or
+Codex's global `-c model_auto_compact_token_limit=...` before its command,
+including `resume`. The CLIs decide when to compact during their own work;
+Tacit does not inject `/compact` into a busy terminal. Claude reserves a
+summary buffer inside its window (33k in the tested 2.1.332 build), so the
+target is not an exact trigger. Model limits may also cause earlier compaction.
+See [Claude's window rules](https://code.claude.com/docs/en/model-config#context-window-and-auto-compaction)
+and [Codex's configuration contract](https://github.com/openai/codex/blob/main/codex-rs/config/src/config_toml.rs).
+
+Compaction itself consumes tokens and may lose detail. A smaller context is
+not proof of lower billed cost or subscription usage: cache behavior, future
+turn count, and task correctness must be measured. Short startup probes only
+measure that workload's overhead, not long-session compaction savings.
+
 ## Usage is a different measurement
 
 `shared/chat-usage.ts` normalizes native consumption into stable readings.

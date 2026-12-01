@@ -1,3 +1,4 @@
+import { AUTO_COMPACT_CHOICES } from "../../shared/auto-compact";
 import {
   useState,
   useEffect,
@@ -149,16 +150,18 @@ function SettingsRow({
   description,
   children,
   align = "center",
+  stacked = false,
 }: {
   label: ReactNode;
   description?: ReactNode;
   children: ReactNode;
   align?: "center" | "start";
+  stacked?: boolean;
 }) {
   return (
     <div
-      className={`flex justify-between gap-6 ${
-        align === "start" ? "items-start" : "items-center"
+      className={`flex justify-between ${stacked ? "flex-col gap-3" : "gap-6"} ${
+        stacked || align === "start" ? "items-start" : "items-center"
       }`}
     >
       <div className="flex min-w-0 flex-col gap-1">
@@ -843,6 +846,8 @@ export function SettingsModal({ onClose }: Props) {
     setAgentConfig,
     newAgentMode,
     setNewAgentMode,
+    agentAutoCompactAt,
+    setAgentAutoCompactAt,
   } = usePreferencesStore();
   const [fontSizeDraft, setFontSizeDraft] = useState(terminalFontSize);
   const { shortcuts, setShortcut, resetAll } = useShortcutStore();
@@ -1679,6 +1684,17 @@ export function SettingsModal({ onClose }: Props) {
                           { value: "chat", label: t.workdesk_view_chat },
                         ]}
                         onChange={(v) => setNewAgentMode(v)}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label={t.settings_auto_compact} description={t.settings_auto_compact_desc} stacked>
+                      <Dropdown
+                        label={t.settings_auto_compact}
+                        value={agentAutoCompactAt === null ? "off" : String(agentAutoCompactAt)}
+                        options={[
+                          { value: "off", label: t.settings_auto_compact_off },
+                          ...AUTO_COMPACT_CHOICES.map((n) => ({ value: String(n), label: `${n / 1000}k` })),
+                        ]}
+                        onChange={(v) => setAgentAutoCompactAt(v === "off" ? null : Number(v))}
                       />
                     </SettingsRow>
                   </div>

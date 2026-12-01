@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld("tacit", {
       workflowId?: string;
       assignmentId?: string;
       repoPath?: string;
+      autoCompactAt?: number | null;
     }) => ipcRenderer.invoke("terminal:create", options),
     destroy: (ptyId: number) => ipcRenderer.invoke("terminal:destroy", ptyId),
     getPid: (ptyId: number) =>
@@ -70,6 +71,11 @@ contextBridge.exposeInMainWorld("tacit", {
       ) => callback(ptyId, exitCode);
       ipcRenderer.on("terminal:exit", listener);
       return () => ipcRenderer.removeListener("terminal:exit", listener);
+    },
+    onCompactionUnavailable: (callback: (notice: { terminalId: string; reason: string }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, notice: { terminalId: string; reason: string }) => callback(notice);
+      ipcRenderer.on("terminal:compaction-unavailable", listener);
+      return () => ipcRenderer.removeListener("terminal:compaction-unavailable", listener);
     },
     onToolsUnavailable: (
       callback: (notice: {
@@ -1558,6 +1564,9 @@ contextBridge.exposeInMainWorld("tacit", {
         sessions: unknown[],
       ) => callback(sessions);
       ipcRenderer.on("sessions:list-changed", listener);
+      // Subscribing after a load/reload must receive the current list even
+      // when history is unchanged and no periodic broadcast is needed.
+      ipcRenderer.send("sessions:subscribe");
       return () =>
         ipcRenderer.removeListener("sessions:list-changed", listener);
     },

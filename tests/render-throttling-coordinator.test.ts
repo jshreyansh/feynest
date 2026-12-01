@@ -108,7 +108,7 @@ test("markActivity flips throttling off and tick flips it back on after window",
   });
   coord.start();
 
-  coord.markActivity("pty");
+  coord.markActivity("browser-agent");
   assert.equal(coord.isThrottlingAllowed(), false);
   assert.deepEqual(target.calls, [false]);
   assert.equal(events.length, 1);
@@ -146,12 +146,12 @@ test("repeated markActivity within active window does not re-trigger setBackgrou
   });
   coord.start();
 
-  coord.markActivity("pty");
+  coord.markActivity("browser-agent");
   assert.deepEqual(target.calls, [false]);
 
   for (let i = 0; i < 10; i++) {
     clock.tick(1_000);
-    coord.markActivity("pty");
+    coord.markActivity("browser-agent");
   }
 
   assert.equal(
@@ -174,9 +174,9 @@ test("markActivity inside the idle window resets the timer", () => {
   });
   coord.start();
 
-  coord.markActivity("pty");
+  coord.markActivity("browser-agent");
   clock.tick(25_000);
-  coord.markActivity("pty");
+  coord.markActivity("browser-agent");
   clock.tick(20_000);
   assert.equal(
     coord.isThrottlingAllowed(),
@@ -222,15 +222,57 @@ test("diagnostic payload includes activity source and ms-since-last-activity", (
   });
   coord.start();
 
-  coord.markActivity("hydra");
+  coord.markActivity("browser-agent");
   clock.tick(20_000);
 
   assert.equal(events.length, 2);
-  assert.equal(events[0].data?.last_activity_source, "hydra");
-  assert.equal(events[1].data?.last_activity_source, "hydra");
+  assert.equal(events[0].data?.last_activity_source, "browser-agent");
+  assert.equal(events[1].data?.last_activity_source, "browser-agent");
   assert.equal(typeof events[1].data?.ms_since_last_activity, "number");
   assert.ok(
     (events[1].data?.ms_since_last_activity as number) >= 10_000,
     "idle flip should report a stale activity timestamp",
   );
+});
+
+// Activity without a full-action hold has only the short settling lease.
+test("default browser rendering lease expires after ten seconds", () => {
+  const clock = createFakeClock();
+  const target = createFakeTarget();
+  const coord = new RenderThrottlingCoordinator({
+    target, now: () => clock.now,
+    setIntervalFn: clock.setIntervalFn, clearIntervalFn: clock.clearIntervalFn,
+  });
+  coord.start();
+  coord.markActivity("browser-agent");
+  clock.tick(5_000);
+  assert.equal(coord.isThrottlingAllowed(), false);
+  clock.tick(5_000);
+  assert.equal(coord.isThrottlingAllowed(), true);
+  assert.deepEqual(target.calls, [false, true]);
+  coord.stop();
+});
+
+
+test("overlapping browser actions hold the window awake until the last release plus tail", () => {
+  const clock = createFakeClock();
+  const target = createFakeTarget();
+  const coord = new RenderThrottlingCoordinator({ target, now: () => clock.now,
+    setIntervalFn: clock.setIntervalFn, clearIntervalFn: clock.clearIntervalFn });
+  coord.start();
+  const releaseA = coord.holdBrowserActivity();
+  clock.tick(20_000);
+  const releaseB = coord.holdBrowserActivity();
+  releaseA();
+  releaseA(); // repeated cleanup cannot release another action
+  clock.tick(30_000);
+  assert.equal(coord.isThrottlingAllowed(), false);
+  assert.deepEqual(target.calls, [false]);
+  releaseB();
+  clock.tick(5_000);
+  assert.equal(coord.isThrottlingAllowed(), false);
+  clock.tick(5_000);
+  assert.equal(coord.isThrottlingAllowed(), true);
+  assert.deepEqual(target.calls, [false, true]);
+  coord.stop();
 });

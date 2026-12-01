@@ -318,23 +318,7 @@ export async function detectCli(shellPid: number): Promise<{
   sessionName?: string;
   autoApprove?: boolean;
 } | null> {
-  const processListCommand = getProcessListCommand();
-  const processOutput = await new Promise<string>((resolve, reject) => {
-    execFile(
-      processListCommand.command,
-      processListCommand.args,
-      { timeout: 10_000 },
-      (err, stdout) => {
-        if (err) return reject(err);
-        resolve(stdout);
-      },
-    );
-  });
-
-  const results =
-    process.platform === "win32"
-      ? parseWindowsProcessListOutput(processOutput, [shellPid])
-      : parsePsOutput(processOutput, [shellPid]);
+  const results = collectDetectedClis(await readSharedProcessTable(), [shellPid]);
   if (results.length === 0) return null;
 
   const first = results[0];
@@ -393,23 +377,64 @@ export async function isCliRunningUnder(rootPid: number, cliType: string): Promi
   return cliRunsUnder(output, rootPid, cliType);
 }
 
+/**
+ * Coalesce whole-system queries across terminal monitors and CLI detection.
+ * A completed table is reused for at most one second; failures are never cached
+ * or replaced with the last successful table. Consumers still own their errors.
+ */
+export function createSharedProcessTableReader(
+  load: () => Promise<ProcessEntry[]>,
+  now: () => number = Date.now,
+  maxAgeMs = 1_000,
+): () => Promise<ProcessEntry[]> {
+  let cached: { entries: ProcessEntry[]; at: number } | undefined;
+  let pending: Promise<ProcessEntry[]> | undefined;
+  return () => {
+    if (pending) return pending;
+    if (cached && now() - cached.at < maxAgeMs) return Promise.resolve(cached.entries);
+    // Expired data cannot be reused after a failed refresh.
+    cached = undefined;
+    const startedAt = now();
+    pending = Promise.resolve().then(load).then((entries) => {
+      cached = { entries, at: startedAt };
+      return entries;
+    }).finally(() => { pending = undefined; });
+    return pending;
+  };
+}
+
+function parseProcessTable(output: string): ProcessEntry[] {
+  if (process.platform === "win32") {
+    if (!output.trim()) return [];
+    const parsed = JSON.parse(output) as unknown;
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    return rows.flatMap((row) =>
+      row && typeof row === "object" &&
+      typeof row.ProcessId === "number" &&
+      typeof row.ParentProcessId === "number" &&
+      typeof row.CommandLine === "string" && row.CommandLine.trim()
+        ? [{ pid: row.ProcessId, ppid: row.ParentProcessId, args: row.CommandLine }]
+        : []);
+  }
+  return output.split("\n").flatMap((line) => {
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/);
+    return match ? [{ pid: Number(match[1]), ppid: Number(match[2]), args: match[3] }] : [];
+  });
+}
+
+const readSharedProcessTable = createSharedProcessTableReader(async () => {
+  const { command, args } = getProcessListCommand();
+  const output = await new Promise<string>((resolve, reject) => {
+    execFile(command, args, { timeout: 10_000 }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(stdout);
+    });
+  });
+  return parseProcessTable(output);
+});
+
 export async function getProcessSnapshot(
   shellPid: number,
 ): Promise<ProcessSnapshot> {
-  const processListCommand = getProcessListCommand();
-  const processOutput = await new Promise<string>((resolve, reject) => {
-    execFile(
-      processListCommand.command,
-      processListCommand.args,
-      { timeout: 10_000 },
-      (err, stdout) => {
-        if (err) return reject(err);
-        resolve(stdout);
-      },
-    );
-  });
-
-  return process.platform === "win32"
-    ? buildWindowsProcessSnapshot(processOutput, [shellPid])
-    : parsePsSnapshot(processOutput, [shellPid]);
+  return buildProcessSnapshotFromEntries(await readSharedProcessTable(), [shellPid]);
 }

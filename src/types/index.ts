@@ -606,6 +606,8 @@ export interface TacitAPI {
       /** The tile's measured size, so the process starts at it (SHR-95). */
       cols?: number;
       rows?: number;
+      /** Agents compact themselves at this many tokens; null leaves the agent's own default. */
+      autoCompactAt?: number | null;
     }) => Promise<number>;
     destroy: (ptyId: number) => Promise<void>;
     getPid: (ptyId: number) => Promise<number | null>;
@@ -614,6 +616,8 @@ export interface TacitAPI {
     notifyThemeChanged: (ptyId: number) => void;
     onOutput: (callback: (ptyId: number, data: string) => void) => () => void;
     onExit: (callback: (ptyId: number, exitCode: number) => void) => () => void;
+    /** Tacit's optional compaction override was skipped; native agent settings still apply. */
+    onCompactionUnavailable: (callback: (notice: { terminalId: string; reason: string }) => void) => () => void;
     /**
      * An agent terminal started without Tacit's workspace tools, and why.
      * The terminal itself still opens.

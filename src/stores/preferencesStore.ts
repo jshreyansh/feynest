@@ -3,6 +3,7 @@ import type { TerminalType } from "../types/index.ts";
 import type { AgentApprovalChoice } from "../terminal/agentApprovals";
 import { DEFAULT_ATTENTION_PREFS, sanitizeAttentionPrefs, type AttentionPrefs } from "../../shared/attention";
 import type { AgentProviderConfig } from "../agentProviders";
+import { AUTO_COMPACT_DEFAULT, autoCompactSetting } from "../../shared/auto-compact";
 import { defaultProviderConfig, getPreset, PROVIDER_PRESETS } from "../agentProviders";
 import {
   DEFAULT_WORKTREE_COMPACT_COLUMNS,
@@ -97,6 +98,9 @@ interface PreferencesStore {
   /** How an agent you start opens: in its terminal, or as a chat (Claude, Codex, OpenCode). */
   newAgentMode: NewAgentMode;
   setNewAgentMode: (mode: NewAgentMode) => void;
+  /** Claude and Codex tiles compact themselves at this many tokens; null leaves the agent's own default (shared/auto-compact.ts). */
+  agentAutoCompactAt: number | null;
+  setAgentAutoCompactAt: (value: number | null) => void;
   setWallpaperLook: (change: Partial<WallpaperLook>) => void;
   setAttentionPrefs: (change: Partial<AttentionPrefs>) => void;
   setCanvasBackgroundImage: (url: string | null) => void;
@@ -164,6 +168,7 @@ interface SavedPrefs {
   /** The agent last chosen as a workdesk manager, offered first next time. */
   lastManagerAgent: string | null;
   newAgentMode: NewAgentMode;
+  agentAutoCompactAt: number | null;
 }
 
 function sanitizeAgentApprovals(value: unknown): Record<string, AgentApprovalChoice> {
@@ -369,6 +374,8 @@ function loadPreferences(): SavedPrefs {
         defaultEditor: typeof parsed.defaultEditor === "string" ? parsed.defaultEditor : null,
         lastManagerAgent: typeof parsed.lastManagerAgent === "string" ? parsed.lastManagerAgent : null,
         newAgentMode: parsed.newAgentMode === "chat" ? "chat" : "terminal",
+        agentAutoCompactAt: autoCompactSetting(parsed.agentAutoCompactAt) === undefined
+          ? AUTO_COMPACT_DEFAULT : parsed.agentAutoCompactAt,
       };
     }
   } catch {
@@ -404,6 +411,7 @@ function loadPreferences(): SavedPrefs {
     defaultEditor: null,
     lastManagerAgent: null,
     newAgentMode: "terminal",
+    agentAutoCompactAt: AUTO_COMPACT_DEFAULT,
   };
 }
 
@@ -519,6 +527,7 @@ function getSaveState(state: PreferencesStore): SavedPrefs {
     defaultEditor: state.defaultEditor,
     lastManagerAgent: state.lastManagerAgent,
     newAgentMode: state.newAgentMode,
+    agentAutoCompactAt: state.agentAutoCompactAt,
   };
 }
 
@@ -561,6 +570,13 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
     savePreferences(getSaveState({ ...get(), lastManagerAgent }));
   },
   newAgentMode: initialPrefs.newAgentMode,
+  agentAutoCompactAt: initialPrefs.agentAutoCompactAt,
+  setAgentAutoCompactAt: (value) => {
+    const agentAutoCompactAt = autoCompactSetting(value);
+    if (agentAutoCompactAt === undefined) return;
+    set({ agentAutoCompactAt });
+    savePreferences(getSaveState({ ...get(), agentAutoCompactAt }));
+  },
   setNewAgentMode: (newAgentMode) => {
     set({ newAgentMode });
     savePreferences(getSaveState({ ...get(), newAgentMode }));

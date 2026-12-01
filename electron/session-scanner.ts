@@ -202,14 +202,27 @@ export class SessionScanner {
   private timer: ReturnType<typeof setInterval> | null = null;
   private sessions: SessionInfo[] = [];
   private onChange: ((sessions: SessionInfo[]) => void) | null = null;
+  private metadataCache = new Map<string, {
+    fingerprint: string;
+    sessionId: string;
+    projectDir: string;
+    parsed: { status: SessionInfo["status"]; currentTool?: string; messageCount: number; tokenTotal: number };
+  }>();
+  private scanGeneration = 0;
+  private scanning = false;
+  private published = false;
 
   start(onChange: (sessions: SessionInfo[]) => void): void {
+    this.stop();
     this.onChange = onChange;
-    this.scan();
+    this.published = false;
     this.timer = setInterval(() => this.scan(), SCAN_INTERVAL);
+    this.scan();
   }
 
   stop(): void {
+    this.scanGeneration++;
+    this.scanning = false;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -221,77 +234,19 @@ export class SessionScanner {
   }
 
   private scan(): void {
+    if (this.scanning) return;
+    this.scanning = true;
+    const generation = this.scanGeneration;
     const claudeDir = path.join(os.homedir(), ".claude", "projects");
     const finalize = (claudeFiles: string[]) => {
-      const now = Date.now();
-      const results: SessionInfo[] = [];
-      const files = [
-        ...claudeFiles.map((filePath) => ({
-          filePath,
-          type: "claude" as const,
-        })),
-        ...findCodexJsonlFiles().map((filePath) => ({
-          filePath,
-          type: "codex" as const,
-        })),
-        ...findKimiSessionFiles().map((entry) => ({
-          filePath: entry.filePath,
-          type: "kimi" as const,
-        })),
-      ];
-
-      for (const { filePath, type } of files) {
-        try {
-          const stat = fs.statSync(filePath);
-          if (now - stat.mtimeMs > HISTORY_WINDOW_MS) {
-            continue;
-          }
-
-          const isLive = now - stat.mtimeMs < LIVE_THRESHOLD_MS;
-          // Codex's resume-able id is inside the JSONL; its filename
-          // stem (`rollout-<ts>-<uuid>`) isn't what `codex resume`
-          // accepts. Claude uses the filename directly.
-          const sessionId =
-            type === "codex"
-              ? this.readCodexSessionId(filePath) ??
-                path.basename(filePath, ".jsonl")
-              : type === "kimi"
-                ? path.basename(path.dirname(filePath))
-                : path.basename(filePath, ".jsonl");
-          const projectDir = this.resolveProjectDir(filePath, type, sessionId);
-          const tail = this.readTail(filePath, stat.size);
-          const parsed = this.parseTail(tail, type);
-
-          // If the session file hasn't been modified recently, the agent is no
-          // longer active.  Downgrade in-progress statuses so stale sessions
-          // don't appear as "Thinking" / "Running" in the sidebar.
-          let status = parsed.status;
-          if (
-            !isLive &&
-            (status === "generating" || status === "tool_running")
-          ) {
-            status = "idle";
-          }
-
-          results.push({
-            sessionId,
-            projectDir,
-            filePath,
-            isLive,
-            isManaged: false,
-            status,
-            currentTool: isLive ? parsed.currentTool : undefined,
-            startedAt: new Date(stat.birthtimeMs).toISOString(),
-            lastActivityAt: new Date(stat.mtimeMs).toISOString(),
-            messageCount: parsed.messageCount,
-            tokenTotal: parsed.tokenTotal,
-          });
-        } catch {}
+      if (generation !== this.scanGeneration) return;
+      try {
+        this.scanFiles(claudeFiles);
+      } catch (error) {
+        console.warn("[session-scanner] History discovery failed", error);
+      } finally {
+        this.scanning = false;
       }
-
-      results.sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
-      this.sessions = results;
-      this.onChange?.(results);
     };
 
     if (!fs.existsSync(claudeDir)) {
@@ -304,8 +259,10 @@ export class SessionScanner {
       [claudeDir, "-maxdepth", "2", "-name", "*.jsonl", "-mmin", "-1440"],
       { timeout: FIND_TIMEOUT_MS },
       (err, stdout) => {
+        if (generation !== this.scanGeneration) return;
         if (err) {
-          finalize([]);
+          this.scanning = false;
+          console.warn("[session-scanner] Claude history discovery failed", err);
           return;
         }
         finalize(stdout.trim().split("\n").filter(Boolean));
@@ -313,13 +270,105 @@ export class SessionScanner {
     );
   }
 
+  private scanFiles(claudeFiles: string[]): void {
+    const now = Date.now();
+    const results: SessionInfo[] = [];
+    const files = [
+      ...claudeFiles.map((filePath) => ({
+        filePath,
+        type: "claude" as const,
+      })),
+      ...findCodexJsonlFiles().map((filePath) => ({
+        filePath,
+        type: "codex" as const,
+      })),
+      ...findKimiSessionFiles().map((entry) => ({
+        filePath: entry.filePath,
+        type: "kimi" as const,
+      })),
+    ];
+
+    for (const { filePath, type } of files) {
+      try {
+        const stat = fs.statSync(filePath);
+        if (now - stat.mtimeMs > HISTORY_WINDOW_MS) {
+          continue;
+        }
+
+        const isLive = now - stat.mtimeMs < LIVE_THRESHOLD_MS;
+        const fingerprint = [type, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs].join(":");
+        let metadata = this.metadataCache.get(filePath);
+        if (!metadata || metadata.fingerprint !== fingerprint) {
+          // Only metadata and the bounded tail are retained; full replay reads
+          // remain uncached. Identity/ctime also detect replacement and rewrites.
+          const head = type === "kimi" ? undefined : this.readHeadLines(filePath, 20, true);
+          const sessionId = type === "codex"
+            ? this.readCodexSessionId(filePath, head) ?? path.basename(filePath, ".jsonl")
+            : type === "kimi" ? path.basename(path.dirname(filePath)) : path.basename(filePath, ".jsonl");
+          metadata = {
+            fingerprint,
+            sessionId,
+            projectDir: this.resolveProjectDir(filePath, type, sessionId, head),
+            parsed: this.parseTail(this.readTail(filePath, stat.size), type),
+          };
+          this.metadataCache.set(filePath, metadata);
+        }
+        const { sessionId, parsed } = metadata;
+        // Kimi's project mapping is external to the session file.
+        const projectDir = type === "kimi"
+          ? this.resolveProjectDir(filePath, type, sessionId) : metadata.projectDir;
+
+        // If the session file hasn't been modified recently, the agent is no
+        // longer active.  Downgrade in-progress statuses so stale sessions
+        // don't appear as "Thinking" / "Running" in the sidebar.
+        let status = parsed.status;
+        if (
+          !isLive &&
+          (status === "generating" || status === "tool_running")
+        ) {
+          status = "idle";
+        }
+
+        results.push({
+          sessionId,
+          projectDir,
+          filePath,
+          isLive,
+          isManaged: false,
+          status,
+          currentTool: isLive ? parsed.currentTool : undefined,
+          startedAt: new Date(stat.birthtimeMs).toISOString(),
+          lastActivityAt: new Date(stat.mtimeMs).toISOString(),
+          messageCount: parsed.messageCount,
+          tokenTotal: parsed.tokenTotal,
+        });
+      } catch (error) {
+        this.metadataCache.delete(filePath);
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          console.warn(`[session-scanner] Cannot read history ${filePath}`, error);
+        }
+      }
+    }
+
+    const retained = new Set(results.map((session) => session.filePath));
+    for (const filePath of this.metadataCache.keys()) {
+      if (!retained.has(filePath)) this.metadataCache.delete(filePath);
+    }
+    results.sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt) || a.filePath.localeCompare(b.filePath));
+    if (!this.published || JSON.stringify(results) !== JSON.stringify(this.sessions)) {
+      this.sessions = results;
+      this.published = true;
+      this.onChange?.(results);
+    }
+  }
+
   private readTail(filePath: string, fileSize: number): string {
     const start = Math.max(0, fileSize - TAIL_BYTES);
     const buf = Buffer.alloc(Math.min(TAIL_BYTES, fileSize));
     const fd = fs.openSync(filePath, "r");
     try {
-      fs.readSync(fd, buf, 0, buf.length, start);
-      return buf.toString("utf-8");
+      const bytesRead = fs.readSync(fd, buf, 0, buf.length, start);
+      return buf.subarray(0, bytesRead).toString("utf-8");
     } finally {
       fs.closeSync(fd);
     }
@@ -854,7 +903,7 @@ export class SessionScanner {
   }
 
   /** The first lines of a file, read from its start only (a session file can run to hundreds of MB). */
-  private readHeadLines(filePath: string, maxLines: number): string[] {
+  private readHeadLines(filePath: string, maxLines: number, strict = false): string[] {
     let fd: number | null = null;
     try {
       fd = fs.openSync(filePath, "r");
@@ -871,7 +920,8 @@ export class SessionScanner {
         for (const byte of part) if (byte === 10) newlines++;
       }
       return Buffer.concat(chunks).toString("utf-8").split("\n").slice(0, maxLines);
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       return [];
     } finally {
       if (fd !== null) fs.closeSync(fd);
