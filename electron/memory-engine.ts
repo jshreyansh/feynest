@@ -30,6 +30,22 @@ export interface MemorySearchOptions {
   /** What to search; default notes only. Sessions only come from an engine that indexes them. */
   sources?: readonly MemorySource[];
   includeOutdated?: boolean;
+  includeRecheck?: boolean;
+  records?: readonly RecallHit[];
+  audience?: { workdesk: string | null; folder: string | null; worktree: string | null };
+}
+
+export interface MemorySearchResponse {
+  hits: MemoryEngineHit[];
+  records?: RecallHit[];
+  abstained: boolean;
+  coverage: { notes: "ok" | "degraded" | "off"; sessions: "ok" | "degraded" | "off"; reason?: string };
+}
+
+export async function searchMemory(engine: MemoryEngine, query: string, opts: MemorySearchOptions): Promise<MemorySearchResponse> {
+  if (engine.searchDetailed) return engine.searchDetailed(query, opts);
+  const hits = await engine.search(query, opts);
+  return { hits, abstained: hits.length === 0, coverage: { notes: "ok", sessions: "off", reason: "legacy memory engine" } };
 }
 
 export interface MemorySessionHit {
@@ -51,7 +67,9 @@ export interface MemoryEngine {
   /** "default", or the runner's name. */
   readonly name: string;
   readonly isDefault: boolean;
+  readonly ranksRecord?: boolean;
   search(query: string, opts: MemorySearchOptions): Promise<MemoryEngineHit[]>;
+  searchDetailed?(query: string, opts: MemorySearchOptions): Promise<MemorySearchResponse>;
   /** Re-index from the notes on disk. A no-op for an engine that keeps no index. */
   rebuild(): Promise<void>;
   /** A note was written, forgotten, approved or edited. */

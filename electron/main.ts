@@ -2,6 +2,7 @@ import { observeProcedureEnvironment } from "./procedure-serving";
 import { reconcileProcedureOutcomes } from "./procedure-feedback";
 import {
   app,
+  utilityProcess,
   BrowserWindow,
   clipboard,
   webContents,
@@ -110,6 +111,7 @@ import { getAgentShimDir, getTerminalExtraPathEntries } from "./agent-shims";
 import { prepareBridgeLaunch } from "./agent-launch";
 import { MemoryStore } from "./memory-store";
 import { createMemoryEngine, loadMemoryEngineConfig } from "./memory-engine";
+import { BuiltinMemoryEngine } from "./memory-search/client";
 import { registerMemoryIpc } from "./memory-ipc";
 import { detectAgents, locateCommand, runVersion } from "./agent-detect";
 import { writeShellIntegrationFiles } from "./shell-integration";
@@ -1076,17 +1078,24 @@ taskStore.on("changed", ({ task }) => {
  * The engine behind recall and query_memory (electron/memory-engine.ts). A
  * main-process setting, with no UI: `memory-engine.json` in this instance's
  * data folder, or the file TACIT_MEMORY_ENGINE_CONFIG names. Absent means
- * today's search. The notes stay the source of truth; an engine's index lives
+ * the built-in hybrid in a utility process. The notes stay the source of truth; an engine's index lives
  * in its own folder and can be rebuilt.
  */
 const memoryEngine = (() => {
   const file = process.env.TACIT_MEMORY_ENGINE_CONFIG || path.join(TACIT_DIR, "memory-engine.json");
   const { config, problem } = loadMemoryEngineConfig(file);
-  if (problem) console.warn(`[memory-engine] ${file}: ${problem}; using the default engine`);
-  const engine = createMemoryEngine(config, {
-    allNotes: () => memoryStore.all(),
-    log: (line) => dbg(line),
-  });
+  if (problem) console.warn(`[memory-engine] ${file}: ${problem}; using the built-in engine`);
+  const engine = config.engine === "runner" && !problem
+    ? createMemoryEngine(config, { allNotes: () => memoryStore.all(), log: (line) => dbg(line) })
+    : new BuiltinMemoryEngine(() => utilityProcess.fork(
+        path.join(app.getAppPath(), "dist-electron", "memory-worker.cjs"),
+        [JSON.stringify({
+          resources: app.isPackaged ? path.join(process.resourcesPath, "memory-engine") : path.join(app.getAppPath(), "resources", "memory-engine"),
+          index: path.join(TACIT_DIR, "memory-index", "index.sqlite"),
+          record: getCaptureDir(TACIT_DIR),
+        })],
+        { serviceName: "Tacit memory engine", stdio: "ignore" },
+      ), (line) => dbg(`[memory-engine] ${line}`));
   if (!engine.isDefault) dbg(`[memory-engine] using ${engine.name} from ${file}`);
   memoryStore.onChanged(() => engine.onNotesChanged());
   return engine;

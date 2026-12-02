@@ -26,6 +26,8 @@ import type { CaptureKind, CaptureNodeRef } from "./capture";
  */
 
 export interface RecallQuery {
+  /** Internal audience identity from Tacit; never supplied by an agent. */
+  workdesk?: string | null;
   /** Free text. Absent means "everything matching the filters, newest first". */
   text?: string;
   kinds?: CaptureKind[];
@@ -50,6 +52,8 @@ export interface RecallQuery {
 export type RecallOrigin = "record" | "journal" | "memory" | "session";
 
 export interface RecallDoc {
+  workdesk?: string | null;
+  private?: boolean;
   id: string;
   at: string;
   kind: string;
@@ -93,6 +97,8 @@ const RECENCY_HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** The structural gates of a query (kinds, node, actor, time, injected), without the text. */
 export function passesFilters(doc: RecallDoc, q: RecallQuery): boolean {
+  if (doc.private) return false;
+  if (doc.origin === "record" && q.workdesk !== undefined && (!q.workdesk || doc.workdesk !== q.workdesk)) return false;
   if (q.kinds?.length && !q.kinds.includes(doc.kind as CaptureKind)) return false;
   if (q.node && !doc.nodes.includes(q.node)) return false;
   if (q.actor && doc.actor !== q.actor) return false;

@@ -18,13 +18,17 @@ export interface MemoryDoc {
 }
 export interface EvalQuestion {
   id: string; query: string;
-  category: 'reworded' | 'decision' | 'superseded' | 'temporal' | 'howto' | 'session' | 'negative';
-  expected: string[]; forbidden: string[]; explain: string;
+  category: 'reworded' | 'decision' | 'superseded' | 'temporal' | 'howto' | 'session' | 'negative' | 'pending' | 'scope';
+  expected: string[]; forbidden: string[]; explain?: string;
+  /** Who asks: their workdesk, folder and worktree. Runners default to the corpus's own. */
+  audience?: {workdesk?: string | null; folder?: string | null; worktree?: string | null};
   evidence?: Array<{doc: string; quote: string}>;
 }
 export interface SearchResult { id: string; hits: Array<{doc: string; score: number}>; ms: number }
 interface Runner { name: string; command: string[]; installDir?: string }
-const categories = new Set(['reworded', 'decision', 'superseded', 'temporal', 'howto', 'session', 'negative']);
+const categories = new Set(['reworded', 'decision', 'superseded', 'temporal', 'howto', 'session', 'negative', 'pending', 'scope']);
+/** Questions whose right answer may be nothing: unrelated, waiting for approval, or another folder's. */
+const mayBeEmpty = new Set(['negative', 'pending', 'scope']);
 const self = fileURLToPath(import.meta.url);
 const home = path.join(os.homedir(), '.tacit-memory-pilot');
 function jsonl<T>(file: string): T[] {
@@ -51,8 +55,9 @@ export function validateDataset(docs: MemoryDoc[], questions: EvalQuestion[]) {
   }
   for (const q of questions) {
     if (!q.id || typeof q.query !== 'string' || !q.query.trim() || !categories.has(q.category) ||
-        !Array.isArray(q.expected) || !Array.isArray(q.forbidden) || typeof q.explain !== 'string') throw new Error('Invalid question');
-    if ((q.category === 'negative') !== (q.expected.length === 0)) throw new Error(`${q.id}: only negative questions may have no answer`);
+        !Array.isArray(q.expected) || !Array.isArray(q.forbidden) || (q.explain !== undefined && typeof q.explain !== 'string')) throw new Error('Invalid question');
+    if (q.category === 'negative' && q.expected.length) throw new Error(`${q.id}: a negative question has no answer`);
+    if (!mayBeEmpty.has(q.category) && !q.expected.length) throw new Error(`${q.id}: only negative, pending and scope questions may have no answer`);
     for (const id of [...q.expected, ...q.forbidden]) if (typeof id !== 'string' || !exists(id)) throw new Error(`${q.id}: unknown label ${id}`);
     if (q.expected.some(id => q.forbidden.includes(id))) throw new Error(`${q.id}: conflicting labels`);
     for (const e of q.evidence ?? []) {
@@ -168,7 +173,9 @@ async function main(args: string[]) {
   if (args[0] === '--baseline') { baseline(args.slice(1)); return; }
   const data = path.resolve(arg(args, '--data', home)!);
   const k = Number(arg(args, '--k', '10')); if (!Number.isInteger(k) || k < 5) throw new Error('--k must be an integer >= 5');
-  const corpus = path.join(data, 'corpus.jsonl'), questionsFile = path.join(data, 'questions.jsonl');
+  const corpus = path.join(data, 'corpus.jsonl'), questionsFile = path.resolve(arg(args, '--questions', path.join(data, 'questions.jsonl'))!);
+  // Results for another question set (the held-out one) are kept apart by a tag.
+  const tag = arg(args, '--tag', ''); if (tag && !/^[a-z0-9-]+$/.test(tag)) throw new Error('--tag: lowercase letters, digits and dashes');
   const docs = jsonl<MemoryDoc>(corpus), questions = jsonl<EvalQuestion>(questionsFile);
   validateDataset(docs, questions);
   const config = arg(args, '--config');
@@ -180,7 +187,7 @@ async function main(args: string[]) {
     const results = path.join(data, 'results'); fs.mkdirSync(results, {recursive: true, mode: 0o700});
     const store = path.join(data, 'engines', runner.name, 'index'); fs.mkdirSync(store, {recursive: true, mode: 0o700});
     const index = await run(runner.command, ['index', '--corpus', corpus, '--store', store], path.join(results, `${runner.name}-index.log`));
-    const out = path.join(results, `${runner.name}.jsonl`);
+    const out = path.join(results, `${runner.name}${tag ? '-' + tag : ''}.jsonl`);
     const search = await run(runner.command, ['search', '--store', store, '--questions', questionsFile, '--k', String(k), '--out', out], path.join(results, `${runner.name}-search.log`));
     const rows = jsonl<SearchResult>(out); validateResults(rows, questions, docs, k);
     const install = runner.installDir ? path.resolve(runner.installDir) : null;
@@ -197,7 +204,7 @@ async function main(args: string[]) {
         'Negative empty rate measures abstention only; nearest-neighbor nonempty hits are not automatically judged relevant.',
         'hit@k is any expected document within k returned hits; MRR uses raw returned rank. Session labels match any chunk; each question contributes at most one success.',
         'Existing stores are rebuilt by each runner without harness deletion; index.wallMs may include warm-cache effects. Offline environment flags are not a network sandbox.']};
-    fs.writeFileSync(path.join(results, `${runner.name}.json`), JSON.stringify(report, null, 2) + '\n', {mode: 0o600});
+    fs.writeFileSync(path.join(results, `${runner.name}${tag ? '-' + tag : ''}.json`), JSON.stringify(report, null, 2) + '\n', {mode: 0o600});
     console.log(JSON.stringify({engine: runner.name, index, search, indexSize: report.indexSize, installSize: report.installSize, overall: report.overall, byCategory: report.byCategory}, null, 2));
   }
 }

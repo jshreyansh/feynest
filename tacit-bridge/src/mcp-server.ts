@@ -1075,6 +1075,8 @@ export function createTacitBridgeServer(): McpServer {
           .optional()
           .describe("Restrict to these kinds of entry"),
         since: z.string().optional().describe("ISO timestamp lower bound"),
+        include_history: z.boolean().optional().describe("Include superseded memory notes, flagged as history"),
+        include_recheck: z.boolean().optional().describe("Include memory notes waiting for revalidation, flagged"),
         include_injected: z
           .boolean()
           .optional()
@@ -1082,7 +1084,7 @@ export function createTacitBridgeServer(): McpServer {
         limit: z.number().optional().describe("Max results, default 12"),
       },
     },
-    async ({ query, node, kinds, since, include_injected, limit }) => {
+    async ({ query, node, kinds, since, include_injected, include_history, include_recheck, limit }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Tacit terminal.");
@@ -1090,7 +1092,7 @@ export function createTacitBridgeServer(): McpServer {
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/recall`,
-        { query, node, kinds, since, include_injected, limit },
+        { query, node, kinds, since, include_injected, include_history, include_recheck, limit },
       );
       return textResult(JSON.stringify(result, null, 2));
     },
@@ -1135,18 +1137,22 @@ export function createTacitBridgeServer(): McpServer {
   server.registerTool(
     "query_memory",
     {
-      title: "List memory notes",
+      title: "Search or list memory notes",
       description:
-        "Lists the notes in Tacit's memory that you can see — about the person, this workdesk, this folder and this worktree — optionally narrowed to one scope and to notes containing every word of `query`. Use recall to search memory and the record together by relevance. Open to any terminal.",
+        "Lists the notes in Tacit's memory that you can see — about the person, this workdesk, this folder and this worktree — optionally narrowed to one scope. Nonempty queries use local keyword and meaning search, with abstention when nothing fits. An empty query lists current eligible notes. Use recall to search memory and the record together by relevance. Open to any terminal.",
       inputSchema: {
-        query: z.string().describe("Words every note must contain; empty lists everything"),
+        query: z.string().describe("What to find; empty lists current eligible notes"),
+        include_history: z.boolean().optional().describe("Include superseded notes, flagged as history"),
+        include_recheck: z.boolean().optional().describe("Include notes waiting for revalidation, flagged"),
         scope: z.enum(["you", "workdesk", "folder", "worktree", "workspace"]).optional().describe("One scope only ('workspace' is the older name for workdesk)"),
       },
     },
-    async ({ query, scope }) => {
+    async ({ query, scope, include_history, include_recheck }) => {
       const terminalId = getTerminalId();
       if (!terminalId) return textResult("Not running inside a Tacit terminal.");
       const params = new URLSearchParams({ q: query });
+      if (include_history) params.set("history", "true");
+      if (include_recheck) params.set("recheck", "true");
       if (scope) params.set("scope", scope === "workspace" ? "workdesk" : scope);
       const result = await apiRequest(
         "GET",

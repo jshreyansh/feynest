@@ -429,6 +429,8 @@ function readRecordFile(filePath: string): RecallDoc[] {
       at: entry.at,
       kind: entry.kind,
       origin: "record",
+      workdesk: entry.canvas,
+      private: entry.privacy_scope !== "workspace",
       // Node refs join the searchable text so "what happened with browser-4"
       // works as a plain question, not only as a structural filter.
       text: `${summary} ${nodes.join(" ")}`,

@@ -1,0 +1,43 @@
+{
+  "candidate": "e94e8c01b8ba335201354e99b4689c5349731300",
+  "frozenAt": "2026-12-02T18:30:36.870677+00:00",
+  "branch": "cm/engine",
+  "base": "c4ab88626b0e0e1cfdcf0150595a34d2a772a4df",
+  "scope": "development-only; no prior held-out inputs, per-question outputs or new blind questions inspected or run",
+  "files": {
+    "electron/memory-search/engine.ts": "eb5107738fdc103e738789ef38f6c004d4c360614a77c4968ca5d96a16fa130c",
+    "electron/memory-search/embedder.ts": "ba68908cd631a093514aac22a031d67c1c831f4d8e2e0154b23608124603690e",
+    "electron/memory-search/tokenizer.ts": "ceb547db8b4430400905d9904edb98144636675b131ffbdb8bdfd4417e5d90d1",
+    "electron/memory-search/load.ts": "474d95b36017e73b9948ec77edc02782bcf78b4d8523f6bab28711ef32494b55",
+    "eval/memory/compounding/subjects/engine-retrieval.ts": "49b7106a714ca8f32dcd04e9fd0d004e5e98ef7366ae29c0dbf12091a2fbaa8b",
+    "eval/memory/compounding/development/note-paraphrases.json": "a59e2444f819660fcc60d4f5c1f5cd0d4a6a0d2d97e044fdf39c55431df8feb6"
+  },
+  "model": {
+    "model/model_quantized.onnx": "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1",
+    "model/tokenizer.json": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
+  },
+  "evaluation": {
+    "module": "eval/memory/compounding/subjects/engine-retrieval.ts",
+    "mode": "default quantized MiniLM, no reranker, no tuning overrides",
+    "unset": [
+      "TACIT_ENGINE_TUNING",
+      "TACIT_ENGINE_MODE",
+      "TACIT_ENGINE_RERANKER"
+    ],
+    "index": "fresh task-private SQLite path via TACIT_ENGINE_EVAL_INDEX; no preexisting held-out cache"
+  },
+  "tuning": {
+    "abstainBelow": 0.25,
+    "weakMeaning": 0.5,
+    "wordRescue": 0.4,
+    "keywordOnlyCoverage": 0.6,
+    "depth": 60,
+    "rerankDepth": 8,
+    "relevanceFloor": 0,
+    "rerankOrder": false,
+    "noteMeaningFloor": 0.3,
+    "noteTokenMean": 0.4,
+    "noteTokenQuartile": 0.25,
+    "noteWordMeaning": 0.4
+  }
+}

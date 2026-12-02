@@ -16,6 +16,8 @@ files:
   - dist-electron/**/*
 
 extraResources:
+  - from: resources/memory-engine/model
+    to: memory-engine/model
   - from: dist-cli
     to: cli
     filter:
@@ -43,7 +45,21 @@ extraResources:
 asarUnpack:
   - node_modules/node-pty/**/*
 
+beforePack: scripts/check-memory-engine.cjs
+afterPack: scripts/check-memory-engine-package.cjs
+
 mac:
+  extraResources:
+    # electron-builder excludes a source directory's root node_modules.
+    # Copy each package from inside it so native runtime files reach the app.
+    - from: resources/memory-engine/runtime/darwin-${arch}/node_modules/onnxruntime-node
+      to: memory-engine/runtime/darwin-${arch}/node_modules/onnxruntime-node
+    - from: resources/memory-engine/runtime/darwin-${arch}/node_modules/onnxruntime-common
+      to: memory-engine/runtime/darwin-${arch}/node_modules/onnxruntime-common
+    - from: resources/memory-engine/runtime/onnxruntime-node-LICENSE.txt
+      to: memory-engine/runtime/onnxruntime-node-LICENSE.txt
+    - from: resources/memory-engine/runtime/onnxruntime-common-LICENSE.txt
+      to: memory-engine/runtime/onnxruntime-common-LICENSE.txt
   category: public.app-category.developer-tools
   icon: build/icon.icns
   # Notarization requires the hardened runtime; the hardened runtime requires

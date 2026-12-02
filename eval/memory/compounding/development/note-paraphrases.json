@@ -1,0 +1,295 @@
+{
+  "description": "Development only. Synthetic notes restate public approved architecture/contract facts; queries authored before inspecting engine output. Not a blind evaluation. No held-out inputs used.",
+  "notes": [
+    {
+      "name": "window-close",
+      "description": "Closing the window keeps agents running",
+      "body": "Closing the last window leaves terminal agents alive. Reopening Tacit reconnects to the existing processes instead of starting duplicate agents."
+    },
+    {
+      "name": "reading-overlay",
+      "description": "Remove the Manager reading surface",
+      "body": "Remove the dark reading-surface rectangle and the visibility controls from Manager. Readability comes from bottom blur and gradient over the whole background."
+    },
+    {
+      "name": "memory-node",
+      "description": "Use the Node hybrid memory engine",
+      "body": "Choose SQLite FTS5 BM25 plus local MiniLM embeddings built into Tacit. The embedding model is swappable. Avoid the Python sidecar because its dependency installation was large and failed on arm64."
+    },
+    {
+      "name": "local-only",
+      "description": "Memory must be open source and local",
+      "body": "Do not send memory data to hosted APIs or paid services. The retrieval engine and its model must be open source and run on this computer."
+    },
+    {
+      "name": "agent-proof",
+      "description": "Product agent tests use OpenCode",
+      "body": "For live product-agent validation use OpenCode with the free Big Pickle model. Do not use Claude or Codex for those product tests."
+    },
+    {
+      "name": "release-approval",
+      "description": "Publishing requires fresh approval",
+      "body": "A past release approval is not standing permission. Ask before pushing or publishing a release. Do not republish versions 0.44.23 or 0.44.24."
+    },
+    {
+      "name": "memory-files",
+      "description": "Markdown notes are authoritative",
+      "body": "Memory notes live as readable Markdown files. The SQLite search index is a disposable cache that must rebuild after deletion without losing the notes."
+    },
+    {
+      "name": "compact-requests",
+      "description": "Keep task questions compact",
+      "body": "A long request covered the Manager conversation. Present user questions in bounded scrollable cards that keep chat controls reachable."
+    },
+    {
+      "name": "curator-confirm",
+      "description": "Curator confirms proposed notes",
+      "body": "Initially the curator asks the user to confirm each proposed memory. Successful unchanged confirmations may gradually allow automatic saving for that kind of note."
+    },
+    {
+      "name": "procedure-proof",
+      "description": "A procedure needs repeated successful use",
+      "body": "A learned procedure should have at least two successful uses before it becomes proven. Failed attempts alone must not become instructions."
+    },
+    {
+      "name": "session-scope",
+      "description": "Scope past-session retrieval to the caller",
+      "body": "Return only masked session turns from the asking folder and workdesk. Require reliable provenance and completed workspace run windows; withhold unknown or private sessions."
+    },
+    {
+      "name": "utility-worker",
+      "description": "Run memory inference outside the main process",
+      "body": "SQLite and the local ONNX embedding runtime run in an Electron utility process. The main process only sends search requests to that worker."
+    }
+  ],
+  "queries": [
+    {
+      "id": "p1",
+      "query": "May I dismiss the app tonight while the workers continue?",
+      "expected": [
+        "window-close"
+      ]
+    },
+    {
+      "id": "p2",
+      "query": "When I open the window tomorrow, should it launch replacement processes?",
+      "expected": [
+        "window-close"
+      ]
+    },
+    {
+      "id": "p3",
+      "query": "Should that dark panel behind the conversation still be visible?",
+      "expected": [
+        "reading-overlay"
+      ]
+    },
+    {
+      "id": "p4",
+      "query": "How should the background stay readable after removing the rectangle?",
+      "expected": [
+        "reading-overlay"
+      ]
+    },
+    {
+      "id": "p5",
+      "query": "Which approach won the search-engine comparison and why?",
+      "expected": [
+        "memory-node"
+      ]
+    },
+    {
+      "id": "p6",
+      "query": "Why did we abandon the Python alternative for retrieval?",
+      "expected": [
+        "memory-node"
+      ]
+    },
+    {
+      "id": "p7",
+      "query": "Can a commercial cloud endpoint read our shared memories?",
+      "expected": [
+        "local-only"
+      ]
+    },
+    {
+      "id": "p8",
+      "query": "Does this feature have to work without a subscription service?",
+      "expected": [
+        "local-only"
+      ]
+    },
+    {
+      "id": "p9",
+      "query": "Which assistant and free model may we use for end-to-end product checks?",
+      "expected": [
+        "agent-proof"
+      ]
+    },
+    {
+      "id": "p10",
+      "query": "Is Codex allowed to act as the test agent?",
+      "expected": [
+        "agent-proof"
+      ]
+    },
+    {
+      "id": "p11",
+      "query": "Does yesterday\u2019s go-ahead let us publish every future version?",
+      "expected": [
+        "release-approval"
+      ]
+    },
+    {
+      "id": "p12",
+      "query": "Can we ship the same 0.44.24 build again?",
+      "expected": [
+        "release-approval"
+      ]
+    },
+    {
+      "id": "p13",
+      "query": "If I remove the search database, are the saved memories lost?",
+      "expected": [
+        "memory-files"
+      ]
+    },
+    {
+      "id": "p14",
+      "query": "Which representation is the canonical store of learned notes?",
+      "expected": [
+        "memory-files"
+      ]
+    },
+    {
+      "id": "p15",
+      "query": "How can approval prompts avoid covering the whole conversation?",
+      "expected": [
+        "compact-requests"
+      ]
+    },
+    {
+      "id": "p16",
+      "query": "Where should long task questions scroll?",
+      "expected": [
+        "compact-requests"
+      ]
+    },
+    {
+      "id": "p17",
+      "query": "Must learned facts be reviewed before they first get saved?",
+      "expected": [
+        "curator-confirm"
+      ]
+    },
+    {
+      "id": "p18",
+      "query": "When can the user be asked fewer confirmation questions?",
+      "expected": [
+        "curator-confirm"
+      ]
+    },
+    {
+      "id": "p19",
+      "query": "Is one successful attempt sufficient to trust a how-to?",
+      "expected": [
+        "procedure-proof"
+      ]
+    },
+    {
+      "id": "p20",
+      "query": "Can a failed run supply a reusable set of steps?",
+      "expected": [
+        "procedure-proof"
+      ]
+    },
+    {
+      "id": "p21",
+      "query": "May a project search surface another workdesk\u2019s old transcript?",
+      "expected": [
+        "session-scope"
+      ]
+    },
+    {
+      "id": "p22",
+      "query": "What happens to a transcript whose origin cannot be established?",
+      "expected": [
+        "session-scope"
+      ]
+    },
+    {
+      "id": "p23",
+      "query": "Where should native model inference execute?",
+      "expected": [
+        "utility-worker"
+      ]
+    },
+    {
+      "id": "p24",
+      "query": "Will loading embeddings block the Electron main process?",
+      "expected": [
+        "utility-worker"
+      ]
+    },
+    {
+      "id": "n1",
+      "query": "Which message broker delivers jobs to remote workers?",
+      "expected": []
+    },
+    {
+      "id": "n2",
+      "query": "What exact GPU chip is required to run the embedding model?",
+      "expected": []
+    },
+    {
+      "id": "n3",
+      "query": "Which encryption cipher protects the Markdown files on disk?",
+      "expected": []
+    },
+    {
+      "id": "n4",
+      "query": "How much does the commercial cloud memory endpoint cost per month?",
+      "expected": []
+    },
+    {
+      "id": "n5",
+      "query": "What is the GitHub release upload token?",
+      "expected": []
+    },
+    {
+      "id": "n6",
+      "query": "Which Kubernetes namespace hosts the retrieval service?",
+      "expected": []
+    },
+    {
+      "id": "n7",
+      "query": "What font size was chosen for the compact request cards?",
+      "expected": []
+    },
+    {
+      "id": "n8",
+      "query": "What Docker image contains the Python sidecar?",
+      "expected": []
+    },
+    {
+      "id": "n9",
+      "query": "Which database engine stores browser cookies?",
+      "expected": []
+    },
+    {
+      "id": "n10",
+      "query": "How many users subscribed to the product last month?",
+      "expected": []
+    },
+    {
+      "id": "n11",
+      "query": "What is the sourdough starter feeding schedule?",
+      "expected": []
+    },
+    {
+      "id": "n12",
+      "query": "Which Android application ID did we register?",
+      "expected": []
+    }
+  ]
+}
