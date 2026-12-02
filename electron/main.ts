@@ -107,6 +107,7 @@ import { ensureCliLauncher } from "./cli-launchers";
 import { getAgentShimDir, getTerminalExtraPathEntries } from "./agent-shims";
 import { prepareBridgeLaunch } from "./agent-launch";
 import { MemoryStore } from "./memory-store";
+import { createMemoryEngine, loadMemoryEngineConfig } from "./memory-engine";
 import { registerMemoryIpc } from "./memory-ipc";
 import { detectAgents, locateCommand, runVersion } from "./agent-detect";
 import { writeShellIntegrationFiles } from "./shell-integration";
@@ -1009,6 +1010,26 @@ process.env.HYDRA_BUILTIN_ROLES_DIR = path.join(getCliDir(), "roles", "builtin")
 const memoryStore = new MemoryStore(path.join(TACIT_DIR, "memory"));
 
 /**
+ * The engine behind recall and query_memory (electron/memory-engine.ts). A
+ * main-process setting, with no UI: `memory-engine.json` in this instance's
+ * data folder, or the file TACIT_MEMORY_ENGINE_CONFIG names. Absent means
+ * today's search. The notes stay the source of truth; an engine's index lives
+ * in its own folder and can be rebuilt.
+ */
+const memoryEngine = (() => {
+  const file = process.env.TACIT_MEMORY_ENGINE_CONFIG || path.join(TACIT_DIR, "memory-engine.json");
+  const { config, problem } = loadMemoryEngineConfig(file);
+  if (problem) console.warn(`[memory-engine] ${file}: ${problem}; using the default engine`);
+  const engine = createMemoryEngine(config, {
+    allNotes: () => memoryStore.all(),
+    log: (line) => dbg(line),
+  });
+  if (!engine.isDefault) dbg(`[memory-engine] using ${engine.name} from ${file}`);
+  memoryStore.onChanged(() => engine.onNotesChanged());
+  return engine;
+})();
+
+/**
  * The memory brief an agent starts with, or null. Never holds up a launch
  * for long, and never stops one: an agent without its brief still works.
  */
@@ -1028,6 +1049,7 @@ async function memoryBriefText(terminalId: string, harness: string | undefined, 
 
 const apiServer = new ApiServer({
   memoryStore,
+  memoryEngine,
   wireStatePath: path.join(TACIT_DIR, "wire-state.json"),
   getWindow: () => mainWindow,
   savedTaskTerminal: (id) => taskTerminalFromSnapshot(statePersistence.load(), id, ptyManager.findByTerminal(id) ?? null),
@@ -5185,6 +5207,7 @@ function requestFinalFlushAndWait(win: BrowserWindow | null): Promise<void> {
 
 let isQuitting = false;
 app.on("will-quit", (event) => {
+  memoryEngine.dispose();
   if (isQuitting) return;
   event.preventDefault();
   isQuitting = true;

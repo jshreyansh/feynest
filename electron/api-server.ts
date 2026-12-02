@@ -27,7 +27,8 @@ import {
 } from "./composer-submit";
 import type { ComposerSubmitRequest, TrackedHandoffStatus } from "../src/types";
 import type { RecallService } from "./recall-service";
-import type { RecallDoc, RecallQuery } from "../shared/recall";
+import { passesFilters as passesRecallFilters, type RecallDoc, type RecallHit, type RecallQuery } from "../shared/recall";
+import { DefaultMemoryEngine, fuseRecallHits, sessionRecallDoc, type MemoryEngine } from "./memory-engine";
 import { createApiAuthToken, isAuthorizedBearer } from "./api-auth";
 import type { ConnectedBrowserBroker } from "./connected-browser-broker";
 import { BrowserService, checkBrowserCaller, type BrowserTileContext, type GuestPage } from "./browser-service";
@@ -72,7 +73,6 @@ import {
   MEMORY_SCOPES,
   buildBrief,
   kindFromLegacyType,
-  searchNotes,
   slugify,
   type Brief,
   type LaunchBrief,
@@ -143,6 +143,11 @@ interface ApiServerDeps {
   wireStatePath: string;
   /** Tacit's memory (shared/memory.ts, electron/memory-store.ts). */
   memoryStore: MemoryStore;
+  /**
+   * The engine behind recall and query_memory (electron/memory-engine.ts).
+   * Absent means the default engine: today's search.
+   */
+  memoryEngine?: MemoryEngine;
 }
 
 /** A connection quiet for this long is dropped; wait_for_nodes gets longer. */
@@ -235,8 +240,11 @@ export class ApiServer {
   /** Saving failed and the user was told; said once until it works again. */
   private wireStateSaveFailed = false;
 
+  private readonly memoryEngine: MemoryEngine;
+
   constructor(deps: ApiServerDeps) {
     this.deps = deps;
+    this.memoryEngine = deps.memoryEngine ?? new DefaultMemoryEngine();
     this.browser = new BrowserService({
       context: async (cardId) => (await this.execRenderer(`window.__tcApi.browserActionContext(${JSON.stringify(cardId)})`)) as BrowserTileContext,
       pageById: (id) => this.deps.pageById(id),
@@ -1822,8 +1830,9 @@ export class ApiServer {
   private async terminalMemory(terminalId: string, query: string, scope: string | null) {
     const place = await this.memoryPlaceFor(terminalId);
     const notes = this.memoryNotesAt(place).filter((n) => !scope || n.scope === scope);
+    const hits = await this.memoryEngine.search(query, { notes, limit: 30, sources: ["note"] });
     return {
-      results: searchNotes(notes, query, { limit: 30 }).map(({ note }) => compactNote(note)),
+      results: hits.flatMap((hit) => (hit.source === "note" ? [compactNote(hit.note)] : [])),
     };
   }
 
@@ -2117,7 +2126,10 @@ export class ApiServer {
         notes = [];
       }
     }
-    const hits = this.deps.recallService.query(query, Date.now(), notes.map(noteRecallDoc));
+    const now = Date.now();
+    const hits = this.memoryEngine.isDefault || !query.text?.trim()
+      ? this.deps.recallService.query(query, now, notes.map(noteRecallDoc))
+      : await this.recallWithEngine(query, notes, now);
     return {
       results: hits.map((h) => ({
         at: h.doc.at,
@@ -2128,6 +2140,33 @@ export class ApiServer {
         why: h.why,
       })),
     };
+  }
+
+  /**
+   * Recall with a chosen memory engine: the record ranked as always, the
+   * notes (and, from an engine that indexes them, past sessions) ranked by
+   * the engine, the two merged by rank. The same structural gates apply to
+   * both, and the engine only sees the notes this terminal can.
+   */
+  private async recallWithEngine(query: RecallQuery, notes: MemoryNote[], now: number): Promise<RecallHit[]> {
+    const limit = query.limit ?? 20;
+    const record = this.deps.recallService.query(query, now);
+    const candidates = notes.filter((n) => passesRecallFilters(noteRecallDoc(n), query));
+    const wantsMemory = !query.kinds || (query.kinds as readonly string[]).includes("note");
+    if (!wantsMemory) return record;
+    const engineHits = await this.memoryEngine.search(query.text ?? "", {
+      notes: candidates,
+      limit,
+      sources: ["note", "session"],
+    });
+    const why = [`ranked by the ${this.memoryEngine.name} memory engine`];
+    const memory = engineHits.flatMap((hit): RecallHit[] => {
+      if (hit.source === "note") return [{ doc: noteRecallDoc(hit.note), score: hit.score, why: ["memory note", ...why] }];
+      const doc = sessionRecallDoc(hit.id, hit.session);
+      // A session is about no node and no actor: those filters, and a kinds list, leave it out.
+      return passesRecallFilters(doc, query) && !query.kinds ? [{ doc, score: hit.score, why: ["past session", ...why] }] : [];
+    });
+    return fuseRecallHits(record, memory, limit);
   }
 
   /** Backs the query_memory MCP tool — open to any terminal, no gating

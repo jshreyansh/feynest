@@ -43,8 +43,11 @@ export interface RecallQuery {
   limit?: number;
 }
 
-/** "memory" is a note from Tacit's memory (shared/memory.ts), searched alongside. */
-export type RecallOrigin = "record" | "journal" | "memory";
+/**
+ * "memory" is a note from Tacit's memory (shared/memory.ts), searched alongside;
+ * "session" is a chunk of a past agent session, from a memory engine that indexes them.
+ */
+export type RecallOrigin = "record" | "journal" | "memory" | "session";
 
 export interface RecallDoc {
   id: string;
@@ -88,7 +91,8 @@ const B = 0.75;
 /** A match a week old ranks about half as high as the same match today. */
 const RECENCY_HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000;
 
-function passesFilters(doc: RecallDoc, q: RecallQuery): boolean {
+/** The structural gates of a query (kinds, node, actor, time, injected), without the text. */
+export function passesFilters(doc: RecallDoc, q: RecallQuery): boolean {
   if (q.kinds?.length && !q.kinds.includes(doc.kind as CaptureKind)) return false;
   if (q.node && !doc.nodes.includes(q.node)) return false;
   if (q.actor && doc.actor !== q.actor) return false;

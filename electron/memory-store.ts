@@ -61,6 +61,23 @@ function safeSegment(value: string): string {
 
 export class MemoryStore {
   private readonly repoCache = new Map<string, { folder: string; worktree: string | null }>();
+  private readonly changeListeners = new Set<() => void>();
+
+  /** Called after any note is written, forgotten, approved, edited or deleted through the store. */
+  onChanged(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  }
+
+  private changed() {
+    for (const listener of this.changeListeners) {
+      try {
+        listener();
+      } catch {
+        // A listener (an engine's index) must never fail a write.
+      }
+    }
+  }
 
   constructor(
     readonly root: string = path.join(os.homedir(), ".tacit", "memory"),
@@ -131,6 +148,7 @@ export class MemoryStore {
     if (plan.outdated) {
       writeAtomically(path.join(dir, `${plan.outdated.name}${NOTE_EXT}`), serializeNote(plan.outdated));
     }
+    this.changed();
     return { action: plan.action, scope, name: plan.note.name, status: plan.note.status, filePath };
   }
 
@@ -146,9 +164,11 @@ export class MemoryStore {
     if (!note) return false;
     if (opts.delete) {
       fs.rmSync(file, { force: true });
+      this.changed();
       return true;
     }
     writeAtomically(file, serializeNote({ ...note, status: "outdated", updated: opts.now ?? new Date().toISOString() }));
+    this.changed();
     return true;
   }
 
@@ -160,6 +180,7 @@ export class MemoryStore {
     const note = readNote(file, scope, null);
     if (!note || note.status !== "pending") return false;
     writeAtomically(file, serializeNote({ ...note, status: "active", pendingReason: null, updated: now }));
+    this.changed();
     return true;
   }
 
@@ -179,14 +200,20 @@ export class MemoryStore {
         updated: now,
       }),
     );
+    this.changed();
     return true;
   }
 
   /** Every note waiting for the person's approval, in every scope Tacit has. */
   pending(): MemoryNote[] {
+    return this.all().filter((note) => note.status === "pending");
+  }
+
+  /** Every note in Tacit's memory, any status, every workdesk, folder and worktree; newest first. */
+  all(): MemoryNote[] {
     const out: MemoryNote[] = [];
     const walk = (dir: string, scope: MemoryScope) => {
-      for (const note of readNotesIn(dir, scope, null)) if (note.status === "pending") out.push(note);
+      for (const note of readNotesIn(dir, scope, null)) out.push(note);
     };
     walk(path.join(this.root, "you"), "you");
     for (const sub of listDirs(path.join(this.root, "workdesks"))) walk(sub, "workdesk");
@@ -222,6 +249,7 @@ export class MemoryStore {
     if (!note?.filePath) return false;
     if (action === "delete") {
       fs.rmSync(note.filePath, { force: true });
+      this.changed();
       return true;
     }
     const next: MemoryNote =
@@ -235,6 +263,7 @@ export class MemoryStore {
     // Back from outdated, by the person's choice in the Memory view.
     if (action === "restore" && note.status !== "outdated") return false;
     writeAtomically(note.filePath, serializeNote(next));
+    this.changed();
     return true;
   }
 
