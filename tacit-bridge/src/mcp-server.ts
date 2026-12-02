@@ -826,10 +826,19 @@ export function createTacitBridgeServer(): McpServer {
           .enum(["project", "feedback", "reference"])
           .optional()
           .describe("Older name for kind: project = fact, feedback = preference"),
-        replaces: z.string().optional().describe("Name of a note in the same scope this one makes wrong; it's marked outdated"),
+        replaces: z
+          .string()
+          .optional()
+          .describe("Name of a note in the same scope this one makes wrong; it's marked outdated once this one is live (a note waiting for approval leaves it current until approved)"),
+        version: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("To update safely: the note's version as you read it (0 for a new note). If someone changed it since, nothing is saved and you get a conflict with the current version."),
       },
     },
-    async ({ name, description, body, scope, kind, type, replaces }) => {
+    async ({ name, description, body, scope, kind, type, replaces, version }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Tacit terminal.");
@@ -837,7 +846,7 @@ export function createTacitBridgeServer(): McpServer {
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/remember`,
-        { name, description, body, scope, kind, type, replaces },
+        { name, description, body, scope, kind, type, replaces, version },
       );
       return textResult(JSON.stringify(result, null, 2));
     },
@@ -846,9 +855,9 @@ export function createTacitBridgeServer(): McpServer {
   server.registerTool(
     "forget",
     {
-      title: "Mark a memory note outdated",
+      title: "Retire a memory note",
       description:
-        "Marks a note in Tacit's memory outdated, when it's no longer true. It stops reaching agents but is kept, so what changed can still be traced. To correct a note rather than retire it, call remember with the same name.",
+        "Retires a note in Tacit's memory (archived) when it's no longer true. It stops reaching agents but is kept, so what changed can still be traced, and the person can restore it. To correct a note rather than retire it, call remember with the same name; when another note makes it wrong, pass replaces there instead.",
       inputSchema: {
         name: z.string().describe("The note's name"),
         scope: memoryScope,

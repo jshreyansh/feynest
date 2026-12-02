@@ -35,10 +35,42 @@
 export const MEMORY_SCOPES = ["you", "workdesk", "folder", "worktree"] as const;
 export type MemoryScope = (typeof MEMORY_SCOPES)[number];
 
-export const MEMORY_KINDS = ["preference", "decision", "howto", "fact", "reference", "event", "handover"] as const;
+export const MEMORY_KINDS = ["preference", "decision", "howto", "fact", "reference", "event", "handover", "procedure"] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
 
-export type MemoryStatus = "active" | "pending" | "outdated";
+/**
+ * pending → active → recheck | outdated (superseded) | archived.
+ * Forgetting erases a note outright; it has no status.
+ */
+export const MEMORY_STATUSES = ["active", "pending", "outdated", "archived", "recheck"] as const;
+export type MemoryStatus = (typeof MEMORY_STATUSES)[number];
+
+/**
+ * A procedure's body: these level-2 headings, in this order, any of them
+ * missing, so it stays a readable markdown note.
+ */
+export const PROCEDURE_SECTIONS = ["Use when", "Don't use when", "Steps", "Checks", "Stop if", "Needs approval", "Environment"] as const;
+export type ProcedureSection = (typeof PROCEDURE_SECTIONS)[number];
+
+export type ProcedureStrength = "provisional" | "proven";
+
+export const CURATOR_RUNNERS = ["opencode", "local", "claude", "codex"] as const;
+
+/** Who learned a note: `you`, `agent:<terminal>` or `curator:<runner>`. */
+export type LearnedBy = string;
+
+/**
+ * Where a note's support lives: `task:<taskId>#<tryId>`, `record:<entryId>`,
+ * `transcript:<sessionKey>#<startTurn>-<endTurn>`, `check:<taskId>#<lineId>`,
+ * `note:<scope>/<name>@<version>`.
+ */
+export type EvidenceRef = string;
+
+/** The environment a procedure holds in; it isn't served outside it. */
+export interface AppliesTo {
+  branch?: string;
+  tools?: Record<string, string>;
+}
 
 /** Why a note waits for approval. */
 export type PendingReason = "web" | "you-scope";
@@ -69,6 +101,14 @@ export interface MemoryNote {
   sources: string[];
   /** Read from a CLI's own memory (read-only), not written to Tacit's. */
   native: string | null;
+  /** Starts at 1 and goes up on every change to the body or description; a note written before versions is 1. */
+  version: number;
+  /** Procedures only: provisional until proven by use. Null for every other kind. */
+  strength: ProcedureStrength | null;
+  learnedBy: LearnedBy | null;
+  evidence: EvidenceRef[];
+  /** Procedures: the environment they hold in. */
+  appliesTo: AppliesTo | null;
   filePath?: string;
 }
 
@@ -81,8 +121,110 @@ export interface MemoryDraft {
   harness?: string | null;
   tainted?: boolean;
   sources?: string[];
-  /** A note in the same scope this one replaces; it is marked outdated. */
+  /**
+   * A note in the same scope this one replaces. It is marked outdated when
+   * this one is admitted: at once when this one is active, on approval when
+   * it waits.
+   */
   replaces?: string | null;
+  /** Default: `you` for the person, `agent:<id>` for a terminal's note. */
+  learnedBy?: LearnedBy | null;
+  evidence?: EvidenceRef[];
+  /** Procedures only; default provisional. */
+  strength?: ProcedureStrength | null;
+  appliesTo?: AppliesTo | null;
+}
+
+const EVIDENCE_PATTERNS = [
+  /^task:[^\s#]+#[^\s#]+$/,
+  /^record:\S+$/,
+  /^transcript:[^\s#]+#\d+-\d+$/,
+  /^check:[^\s#]+#[^\s#]+$/,
+  /^note:(you|workdesk|folder|worktree)\/[a-z0-9-]+@\d+$/,
+];
+
+export function isEvidenceRef(value: unknown): value is EvidenceRef {
+  return typeof value === "string" && value.length <= 300 && EVIDENCE_PATTERNS.some((re) => re.test(value));
+}
+
+export function isLearnedBy(value: unknown): value is LearnedBy {
+  if (typeof value !== "string" || value.length > 200) return false;
+  if (value === "you") return true;
+  if (/^agent:\S+$/.test(value)) return true;
+  const curator = value.match(/^curator:(\S+)$/);
+  return !!curator && (CURATOR_RUNNERS as readonly string[]).includes(curator[1]);
+}
+
+export function isAppliesTo(value: unknown): value is AppliesTo {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  if (Object.keys(v).some((k) => k !== "branch" && k !== "tools")) return false;
+  if (v.branch !== undefined && typeof v.branch !== "string") return false;
+  if (v.tools !== undefined) {
+    if (!v.tools || typeof v.tools !== "object" || Array.isArray(v.tools)) return false;
+    if (Object.values(v.tools).some((t) => typeof t !== "string")) return false;
+  }
+  return true;
+}
+
+/** Who learned a note an author wrote, when the draft doesn't say. */
+export function learnedByFor(author: string): LearnedBy | null {
+  if (author === "you") return "you";
+  const terminal = author.match(/^terminal:(\S+)$/);
+  return terminal ? `agent:${terminal[1]}` : null;
+}
+
+/** A procedure body's sections by heading; text before the first heading is `intro`. */
+export function procedureSections(body: string): { intro: string; sections: Partial<Record<ProcedureSection, string>> } {
+  const sections: Partial<Record<ProcedureSection, string>> = {};
+  const parts = body.split(/^##[ \t]+(.+?)[ \t]*$/m);
+  const intro = parts[0].trim();
+  for (let i = 1; i < parts.length; i += 2) {
+    const heading = PROCEDURE_SECTIONS.find((h) => h.toLowerCase() === parts[i].trim().toLowerCase());
+    if (heading) sections[heading] = parts[i + 1].trim();
+  }
+  return { intro, sections };
+}
+
+/** A procedure body from its sections, in the agreed order. */
+export function renderProcedure(sections: Partial<Record<ProcedureSection, string>>, intro = ""): string {
+  const out = intro.trim() ? [intro.trim()] : [];
+  for (const heading of PROCEDURE_SECTIONS) {
+    const text = sections[heading]?.trim();
+    if (text) out.push(`## ${heading}\n\n${text}`);
+  }
+  return out.join("\n\n");
+}
+
+/**
+ * Why a procedure body doesn't follow the agreed shape, or null when it
+ * does: only the agreed headings, in order, at least one of them.
+ */
+export function procedureProblem(body: string): string | null {
+  const headings = [...body.matchAll(/^##[ \t]+(.+?)[ \t]*$/gm)].map((m) => m[1].trim());
+  if (headings.length === 0) return `a procedure needs at least one of the sections ${PROCEDURE_SECTIONS.map((h) => `"## ${h}"`).join(", ")}`;
+  let last = -1;
+  for (const heading of headings) {
+    const at = PROCEDURE_SECTIONS.findIndex((h) => h.toLowerCase() === heading.toLowerCase());
+    if (at < 0) return `"## ${heading}" isn't a procedure section; use ${PROCEDURE_SECTIONS.map((h) => `"## ${h}"`).join(", ")}`;
+    if (at <= last) return `procedure sections must appear once each, in the order ${PROCEDURE_SECTIONS.join(", ")}`;
+    last = at;
+  }
+  return null;
+}
+
+/** Whether a note may be served (brief, recall, search): active, or recheck when asked; outdated only when history is asked for. */
+export function isServable(note: MemoryNote, opts: { includeOutdated?: boolean; includeRecheck?: boolean } = {}): boolean {
+  switch (note.status) {
+    case "active":
+      return true;
+    case "recheck":
+      return opts.includeRecheck === true;
+    case "outdated":
+      return opts.includeOutdated === true;
+    default:
+      return false;
+  }
 }
 
 /** Lowercase, filesystem-safe; also closes off path traversal in agent-given names. */
@@ -142,6 +284,12 @@ export function serializeNote(note: MemoryNote): string {
     ...(note.supersedes ? [`supersedes: ${note.supersedes}`] : []),
     ...(note.replacedBy ? [`replaced_by: ${note.replacedBy}`] : []),
     ...(note.sources.length ? [`sources: ${JSON.stringify(note.sources)}`] : []),
+    // Tolerant of a note object made before versions (other code builds them by hand).
+    `version: ${note.version ?? 1}`,
+    ...(note.strength ? [`strength: ${note.strength}`] : []),
+    ...(note.learnedBy ? [`learned_by: ${encode(note.learnedBy)}`] : []),
+    ...(note.evidence?.length ? [`evidence: ${JSON.stringify(note.evidence)}`] : []),
+    ...(note.appliesTo ? [`applies_to: ${JSON.stringify(note.appliesTo)}`] : []),
   ];
   return `---\n${lines.join("\n")}\n---\n\n${note.body.trim()}\n`;
 }
@@ -190,6 +338,11 @@ export function parseNote(
       replacedBy: null,
       sources: [],
       native: defaults.native,
+      version: 1,
+      strength: null,
+      learnedBy: null,
+      evidence: [],
+      appliesTo: null,
     };
   }
   const fm = match[1];
@@ -200,35 +353,48 @@ export function parseNote(
     return nested ? frontmatterValue(nested[1]) : null;
   };
   const status = get("status");
-  const sourcesRaw = get("sources");
-  let sources: string[] = [];
-  if (sourcesRaw) {
+  const json = (key: string): unknown => {
+    const raw = get(key);
+    if (!raw) return null;
     try {
-      const parsed = JSON.parse(sourcesRaw);
-      if (Array.isArray(parsed)) sources = parsed.filter((s): s is string => typeof s === "string");
+      return JSON.parse(raw);
     } catch {
-      sources = [];
+      return null;
     }
-  }
+  };
+  const sourcesRaw = json("sources");
+  const sources = Array.isArray(sourcesRaw) ? sourcesRaw.filter((s): s is string => typeof s === "string") : [];
+  const evidenceRaw = json("evidence");
+  const evidence = Array.isArray(evidenceRaw) ? evidenceRaw.filter(isEvidenceRef) : [];
+  const appliesRaw = json("applies_to");
+  const versionRaw = Number(get("version"));
+  const learnedBy = get("learned_by");
+  const strengthRaw = get("strength");
   const pending = get("pending_reason");
   const scope = get("scope");
+  const kind = kindFromLegacyType(get("kind") ?? get("type")) ?? "fact";
   return {
     name: slugify(get("name") ?? fallbackName),
     scope: (MEMORY_SCOPES as readonly string[]).includes(scope ?? "") ? (scope as MemoryScope) : defaults.scope,
-    kind: kindFromLegacyType(get("kind") ?? get("type")) ?? "fact",
+    kind,
     description: get("description") ?? fallbackName,
     body: match[2].trim(),
     author: get("author") ?? defaults.native ?? "unknown",
     harness: get("harness") || null,
     created: get("created") ?? now,
     updated: get("updated") ?? get("modified") ?? now,
-    status: status === "pending" || status === "outdated" ? status : "active",
+    status: (MEMORY_STATUSES as readonly string[]).includes(status ?? "") ? (status as MemoryStatus) : "active",
     pendingReason: pending === "web" || pending === "you-scope" ? pending : null,
     tainted: get("tainted") === "true",
     supersedes: get("supersedes"),
     replacedBy: get("replaced_by"),
     sources,
     native: defaults.native ?? null,
+    version: Number.isInteger(versionRaw) && versionRaw >= 1 ? versionRaw : 1,
+    strength: kind === "procedure" ? (strengthRaw === "proven" ? "proven" : "provisional") : null,
+    learnedBy: isLearnedBy(learnedBy) ? learnedBy : null,
+    evidence,
+    appliesTo: kind === "procedure" && isAppliesTo(appliesRaw) ? appliesRaw : null,
   };
 }
 
@@ -237,15 +403,32 @@ export function parseNote(
 
 export type WritePlan =
   | { action: "skip"; reason: "unchanged" | "duplicate"; existing: MemoryNote }
-  | { action: "add" | "update"; note: MemoryNote; outdated: MemoryNote | null };
+  | { action: "invalid"; reason: string }
+  | { action: "add" | "update"; note: MemoryNote; outdated: MemoryNote | null; previous: MemoryNote | null };
 
 const normalize = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 
 /**
+ * The note a newly admitted note supersedes, marked outdated and pointing
+ * at it; null when there is none, or it was already superseded by another.
+ */
+export function supersession(existing: readonly MemoryNote[], admitted: MemoryNote, now: string): MemoryNote | null {
+  if (!admitted.supersedes || admitted.supersedes === admitted.name) return null;
+  const target = existing.find((n) => n.name === admitted.supersedes);
+  if (!target || target.status === "pending") return null;
+  if (target.status === "outdated" && target.replacedBy && target.replacedBy !== admitted.name) return null;
+  if (target.status === "outdated" && target.replacedBy === admitted.name) return null;
+  return { ...target, status: "outdated", replacedBy: admitted.name, updated: now };
+}
+
+/**
  * What writing `draft` into a scope that holds `existing` does:
- * - the same name updates that note in place (keeping when it was created);
+ * - the same name updates that note in place (keeping when it was created),
+ *   and its version goes up;
  * - the same text as another live note is a repeat, and is skipped;
- * - `replaces` marks the named note outdated, pointing at the new one;
+ * - `replaces` marks the named note outdated, pointing at the new one, once
+ *   the new one is admitted: a note that waits for approval leaves the one
+ *   it replaces current until it is approved;
  * - a note shaped by web content, or an agent's note about you, waits for
  *   your approval.
  */
@@ -260,10 +443,22 @@ export function planWrite(
   const body = draft.body.trim();
   const description = draft.description.replace(/[\r\n]+/g, " ").trim();
 
-  if (same && normalize(same.body) === normalize(body) && same.description === description && same.status !== "outdated") {
+  if (draft.kind === "procedure") {
+    const problem = procedureProblem(body);
+    if (problem) return { action: "invalid", reason: problem };
+  }
+  if (draft.evidence?.some((ref) => !isEvidenceRef(ref))) {
+    return { action: "invalid", reason: `evidence refs must be task:<id>#<try>, record:<id>, transcript:<session>#<from>-<to>, check:<task>#<line> or note:<scope>/<name>@<version>` };
+  }
+  if (draft.learnedBy && !isLearnedBy(draft.learnedBy)) {
+    return { action: "invalid", reason: `learned_by must be you, agent:<terminal> or curator:<${CURATOR_RUNNERS.join("|")}>` };
+  }
+  if (draft.appliesTo && !isAppliesTo(draft.appliesTo)) return { action: "invalid", reason: "applies_to takes { branch?, tools?: { name: version } }" };
+
+  if (same && normalize(same.body) === normalize(body) && same.description === description && same.status !== "outdated" && same.status !== "archived") {
     return { action: "skip", reason: "unchanged", existing: same };
   }
-  const repeat = existing.find((n) => n.name !== name && n.status !== "outdated" && normalize(n.body) === normalize(body));
+  const repeat = existing.find((n) => n.name !== name && isServable(n, { includeRecheck: true }) && normalize(n.body) === normalize(body));
   if (repeat) return { action: "skip", reason: "duplicate", existing: repeat };
 
   const tainted = draft.tainted === true;
@@ -271,6 +466,8 @@ export function planWrite(
 
   const replacesName = draft.replaces ? slugify(draft.replaces) : null;
   const replaced = replacesName && replacesName !== name ? existing.find((n) => n.name === replacesName) ?? null : null;
+  const contentChanged = !same || normalize(same.body) !== normalize(body) || same.description !== description;
+  const procedure = draft.kind === "procedure";
 
   const note: MemoryNote = {
     name,
@@ -289,9 +486,67 @@ export function planWrite(
     replacedBy: null,
     sources: [...new Set([...(same?.sources ?? []), ...(draft.sources ?? [])])].slice(-10),
     native: null,
+    version: same ? same.version + (contentChanged ? 1 : 0) : 1,
+    // New steps are unproven until used, whatever the old ones were.
+    strength: procedure ? (draft.strength ?? "provisional") : null,
+    learnedBy: draft.learnedBy ?? learnedByFor(draft.author) ?? same?.learnedBy ?? null,
+    evidence: [...new Set([...(same?.evidence ?? []), ...(draft.evidence ?? [])])].slice(-20),
+    appliesTo: procedure ? (draft.appliesTo ?? same?.appliesTo ?? null) : null,
   };
-  const outdated = replaced ? { ...replaced, status: "outdated" as const, replacedBy: name, updated: now } : null;
-  return { action: same ? "update" : "add", note, outdated };
+  const outdated = note.status === "active" ? supersession(existing, note, now) : null;
+  return { action: same ? "update" : "add", note, outdated, previous: same };
+}
+
+// ---------------------------------------------------------------------------
+// The ledger: what happened to each note, append-only
+
+export const LEDGER_EVENT_TYPES = [
+  "proposed",
+  "admitted",
+  "rejected",
+  "edited",
+  "served",
+  "applied",
+  "outcome",
+  "recheck",
+  "archived",
+  "restored",
+  "superseded",
+  "forgotten",
+  "auto-enabled",
+  "auto-disabled",
+] as const;
+export type LedgerEventType = (typeof LEDGER_EVENT_TYPES)[number];
+
+/** One line of `<memory root>/.ledger/<YYYY-MM>.jsonl`. */
+export interface LedgerEvent {
+  at: string;
+  type: LedgerEventType;
+  scope: MemoryScope;
+  /** The note's name. */
+  note: string;
+  /** The note's version after the event. */
+  version: number;
+  /** Who did it: `you`, `terminal:<id>`, `curator:<runner>`… */
+  by: string;
+  reason?: string;
+  episode?: string;
+  task?: string;
+  evidence?: EvidenceRef[];
+  detail?: Record<string, unknown>;
+  /**
+   * Which workdesk, folder or worktree: the scope's folder under the memory
+   * root (`workdesks/<id>`, `folders/<repo>`…), since the scope alone can't
+   * tell two folders apart.
+   */
+  place?: string;
+}
+
+/** The parts of an event a forget leaves: that something happened, not what. */
+export const LEDGER_BARE_KEYS = ["at", "type", "scope", "note", "version", "by", "place"] as const;
+
+export function isLedgerEventType(value: unknown): value is LedgerEventType {
+  return typeof value === "string" && (LEDGER_EVENT_TYPES as readonly string[]).includes(value);
 }
 
 // ---------------------------------------------------------------------------
@@ -358,6 +613,7 @@ const KIND_ORDER: Record<MemoryKind, number> = {
   fact: 4,
   reference: 5,
   event: 6,
+  procedure: 3,
 };
 
 export const DEFAULT_BRIEF_BUDGET = 9000;
@@ -500,12 +756,11 @@ export interface MemoryHit {
 }
 
 /** Notes matching every word of the query, title matches first, then newest. */
-export function searchNotes(notes: readonly MemoryNote[], query: string, opts: { includeOutdated?: boolean; limit?: number } = {}): MemoryHit[] {
+export function searchNotes(notes: readonly MemoryNote[], query: string, opts: { includeOutdated?: boolean; includeRecheck?: boolean; limit?: number } = {}): MemoryHit[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const hits: MemoryHit[] = [];
   for (const note of notes) {
-    if (note.status === "outdated" && !opts.includeOutdated) continue;
-    if (note.status === "pending") continue;
+    if (!isServable(note, opts)) continue;
     const title = `${note.name} ${note.description}`.toLowerCase();
     const text = `${title} ${note.body.toLowerCase()}`;
     if (words.length && !words.every((w) => text.includes(w))) continue;
@@ -540,9 +795,14 @@ export interface MemoryViewData {
   native: Array<{ cli: string; dir: string; notes: MemoryNote[] }>;
 }
 
+/**
+ * The person's actions in the Memory view. `version` is the note's version
+ * as shown; when it has changed since, nothing happens and the answer is a
+ * conflict. forget retires (archived); delete erases.
+ */
 export type MemoryAction =
-  | { action: "approve" | "restore" | "forget" | "delete"; filePath: string }
-  | { action: "edit"; filePath: string; description?: string; body?: string }
+  | { action: "approve" | "reject" | "restore" | "forget" | "delete"; filePath: string; version?: number }
+  | { action: "edit"; filePath: string; description?: string; body?: string; version?: number }
   | {
       action: "add";
       scope: MemoryScope;
