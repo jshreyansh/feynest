@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { MemoryStore, type MemoryPlace } from "../../../../electron/memory-store.ts";
-import { buildBrief, serializeNote, type MemoryKind, type MemoryNote, type MemoryScope } from "../../../../shared/memory.ts";
+import { buildBrief, isLearnedBy, serializeNote, type MemoryKind, type MemoryNote, type MemoryScope } from "../../../../shared/memory.ts";
 import { recall, type RecallDoc } from "../../../../shared/recall.ts";
 import type { Capability, Fixture, FixtureNote, SearchOptions, SearchResponse, StoreOp, StoreOpResult, StoreState, Subject } from "../contracts.ts";
 
@@ -29,7 +29,7 @@ export function noteRecallDoc(note: MemoryNote): RecallDoc {
   };
 }
 
-/** A fixture note as today's file: today's frontmatter, plus contract 1's fields, which today ignores. */
+/** Serialize fixture notes through the same writer used by the store. */
 export function fixtureNoteFile(n: FixtureNote): string {
   if (n.raw) return n.raw;
   const note: MemoryNote = {
@@ -49,15 +49,13 @@ export function fixtureNoteFile(n: FixtureNote): string {
     replacedBy: n.replacedBy ?? null,
     sources: n.sources ?? [],
     native: null,
+    version: n.version ?? 1,
+    strength: n.strength ?? null,
+    learnedBy: isLearnedBy(n.learned_by) ? n.learned_by : null,
+    evidence: n.evidence ?? [],
+    appliesTo: n.applies_to ?? null,
   };
-  const extra = [
-    ...(n.version !== undefined ? [`version: ${n.version}`] : []),
-    ...(n.strength ? [`strength: ${n.strength}`] : []),
-    ...(n.learned_by ? [`learned_by: ${JSON.stringify(n.learned_by)}`] : []),
-    ...(n.evidence ? [`evidence: ${JSON.stringify(n.evidence)}`] : []),
-    ...(n.applies_to ? [`applies_to: ${JSON.stringify(n.applies_to)}`] : []),
-  ];
-  return serializeNote(note).replace(/\n---\n/, `\n${extra.length ? `${extra.join("\n")}\n` : ""}---\n`);
+  return serializeNote(note);
 }
 
 function walk(dir: string): string[] {
