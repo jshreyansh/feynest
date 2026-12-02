@@ -1,0 +1,33 @@
+{
+  "notes": 40,
+  "noteScopes": {
+    "folder": 14,
+    "workdesk": 19,
+    "worktree": 2,
+    "you": 5
+  },
+  "activeNotes": 36,
+  "outdatedNotes": 4,
+  "supersessionPairs": 4,
+  "concurrentPolicyPairs": 4,
+  "sessionChunks": 12,
+  "labeledSessionChunks": 12,
+  "continuityPairs": 4,
+  "questions": 60,
+  "categories": {
+    "decision": 10,
+    "howto": 6,
+    "negative": 10,
+    "reworded": 12,
+    "session": 8,
+    "superseded": 8,
+    "temporal": 6
+  },
+  "expectedReferences": 55,
+  "forbiddenReferences": 8,
+  "uniqueIdsAndQueries": true,
+  "allLabelsResolve": true,
+  "evidenceExact": true,
+  "schemaStructureValid": true,
+  "enginesOrModelsRun": 0
+}
