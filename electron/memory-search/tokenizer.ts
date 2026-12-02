@@ -18,11 +18,13 @@ export interface WordPieceConfig {
   stripAccents: boolean;
   handleChineseChars: boolean;
   cleanText: boolean;
+  specialTokens?: Record<string, number>;
 }
 
 /** Reads the parts of a Hugging Face tokenizer.json this tokenizer understands; anything else is refused. */
 export function wordPieceConfigFromTokenizerJson(json: unknown): WordPieceConfig {
   const t = json as {
+    added_tokens?: Array<{ content: string; id: number; special?: boolean }>;
     normalizer?: { type?: string; clean_text?: boolean; handle_chinese_chars?: boolean; strip_accents?: boolean | null; lowercase?: boolean };
     pre_tokenizer?: { type?: string };
     model?: { type?: string; vocab?: Record<string, number>; unk_token?: string; continuing_subword_prefix?: string; max_input_chars_per_word?: number };
@@ -33,6 +35,7 @@ export function wordPieceConfigFromTokenizerJson(json: unknown): WordPieceConfig
   const lowercase = t.normalizer.lowercase !== false;
   return {
     vocab: t.model.vocab,
+    specialTokens: Object.fromEntries((t.added_tokens ?? []).filter(a => a.special && t.model!.vocab![a.content] === a.id).map(a => [a.content, a.id])),
     unkToken: t.model.unk_token ?? "[UNK]",
     clsToken: "[CLS]",
     sepToken: "[SEP]",
@@ -171,8 +174,17 @@ export class WordPieceTokenizer {
   /** Word-piece ids of a text, no special tokens, stopping after `limit`. */
   pieces(text: string, limit: number): number[] {
     const ids: number[] = [];
-    for (const word of this.preTokenize(this.normalize(text))) {
-      this.wordPiece(word, ids);
+    // Added special tokens are recognized before BERT normalization, just
+    // as Hugging Face's tokenizer does (literal [MASK] stays one token).
+    const special = this.config.specialTokens ?? {};
+    const pattern = Object.keys(special).sort((a,b) => b.length-a.length).map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    const parts = pattern ? text.split(new RegExp(`(${pattern})`, 'g')) : [text];
+    for (const part of parts) {
+      if (Object.hasOwn(special, part)) ids.push(special[part]);
+      else for (const word of this.preTokenize(this.normalize(part))) {
+        this.wordPiece(word, ids);
+        if (ids.length >= limit) break;
+      }
       if (ids.length >= limit) break;
     }
     ids.length = Math.min(ids.length, limit);
@@ -185,6 +197,7 @@ export class WordPieceTokenizer {
    * Face tokenizers do) to `maxLength` in all.
    */
   encodePair(a: string, b: string, maxLength: number): { ids: number[]; typeIds: number[] } {
+    if (!Number.isInteger(maxLength) || maxLength < 3) throw new Error("pair token limit must be >= 3");
     const room = maxLength - 3;
     const first = this.pieces(a, room);
     const second = this.pieces(b, room);
@@ -199,14 +212,7 @@ export class WordPieceTokenizer {
 
   /** Token ids with [CLS] and [SEP], truncated to `maxLength` in all. */
   encode(text: string, maxLength: number): number[] {
-    const ids: number[] = [this.clsId];
-    const room = maxLength - 1;
-    for (const word of this.preTokenize(this.normalize(text))) {
-      this.wordPiece(word, ids);
-      if (ids.length >= room) break;
-    }
-    ids.length = Math.min(ids.length, room);
-    ids.push(this.sepId);
-    return ids;
+    if (!Number.isInteger(maxLength) || maxLength < 2) throw new Error("token limit must be >= 2");
+    return [this.clsId, ...this.pieces(text, maxLength - 2), this.sepId];
   }
 }

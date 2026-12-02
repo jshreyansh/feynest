@@ -136,8 +136,8 @@ export interface EngineTuning {
 
 export const DEFAULT_TUNING: EngineTuning = {
   abstainBelow: 0.25,
-  weakMeaning: 0.4,
-  wordRescue: 0.75,
+  weakMeaning: 0.5,
+  wordRescue: 0.4,
   unknownLimit: 0.2,
   keywordOnlyCoverage: 0.6,
   depth: 60,
@@ -278,6 +278,7 @@ export class MemorySearchEngine {
     this.db = new DatabaseSync(options.dbPath);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA temp_store = MEMORY;
       CREATE TABLE IF NOT EXISTS info(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS docs(
         n INTEGER PRIMARY KEY,
@@ -289,6 +290,7 @@ export class MemorySearchEngine {
         model TEXT
       );
       CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(title, body, tokenize = 'porter unicode61');
+      CREATE VIRTUAL TABLE temp.eligible USING fts5(title, body, tokenize = 'porter unicode61');
     `);
     const version = this.db.prepare("SELECT value FROM info WHERE key = 'schema'").get() as { value: string } | undefined;
     if (version && version.value !== SCHEMA_VERSION) {
@@ -381,6 +383,8 @@ export class MemorySearchEngine {
     const deleteText = this.db.prepare("DELETE FROM fts WHERE rowid = ?");
     const deleteDoc = this.db.prepare("DELETE FROM docs WHERE n = ?");
     const metaHash = this.db.prepare("SELECT hash, meta FROM docs WHERE n = ?");
+    const oldRows = new Map([...this.rows].map(([n, row]) => [n, { ...row }]));
+    const oldPending = new Set(this.pending);
     this.db.exec("BEGIN");
     try {
       for (const doc of docs) {
@@ -428,6 +432,9 @@ export class MemorySearchEngine {
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
+      this.rows = oldRows;
+      this.byId = new Map([...oldRows.values()].map(row => [row.id, row]));
+      this.pending = oldPending;
       throw error;
     }
     return { added, changed, removed };
@@ -458,7 +465,10 @@ export class MemorySearchEngine {
           if (!row || !this.pending.has(n)) continue;
           const text = textOf.get(n) as { title: string; body: string } | undefined;
           if (!text) throw new Error(`memory index: ${row.id} has no text`);
+          const before = hashOf([text.title, text.body]);
           const vec = await embedder.embed(`${text.title}\n${text.body}`);
+          const after = textOf.get(n) as { title: string; body: string } | undefined;
+          if (!after || hashOf([after.title, after.body]) !== before) continue;
           // The document may have changed or gone while the model ran.
           if (this.rows.get(n) !== row || !this.pending.has(n)) continue;
           save.run(toBlob(vec), this.modelId, n);
@@ -507,7 +517,7 @@ export class MemorySearchEngine {
     if (row.meta.source === "note") {
       if (!sources.includes("notes")) return null;
       const meta = row.meta;
-      if (!dirs.has(meta.dir)) return null;
+      if (!dirs.has(meta.dir) || meta.tainted) return null;
       if (options.kinds && !options.kinds.includes(meta.kind)) return null;
       if (meta.status === "active") {
         // An active note another one names as its replacement is history.
@@ -523,7 +533,8 @@ export class MemorySearchEngine {
     const meta = row.meta;
     // A session belongs to the folder it worked in and to the workdesk it ran in.
     if (!audience.folder || meta.folder !== audience.folder) return null;
-    if (meta.workdesk && audience.workdesk && meta.workdesk !== audience.workdesk) return null;
+    if (!audience.workdesk || !meta.workdesk || meta.workdesk !== audience.workdesk) return null;
+    if (meta.worktree !== audience.worktree) return null;
     return "ok";
   }
 
@@ -544,21 +555,21 @@ export class MemorySearchEngine {
     const applies = meta.appliesTo;
     if (!applies) return null;
     if (!env) return "its environment couldn't be checked";
-    if (applies.branch && env.branch && applies.branch !== env.branch) return `it holds on branch ${applies.branch}`;
+    if (applies.branch && applies.branch !== env.branch) return `it holds on branch ${applies.branch}`;
     for (const [tool, version] of Object.entries(applies.tools ?? {})) {
       const have = env.tools?.[tool];
       if (have === undefined) return `it needs ${tool}`;
-      if (have !== version) return `it holds for ${tool} ${version}, here ${have}`;
+      if (have !== version && !have.startsWith(`${version}.`)) return `it holds for ${tool} ${version}, here ${have}`;
     }
     return null;
   }
 
   async search(query: string, given: EngineSearchOptions): Promise<EngineSearchResult> {
     // Unless the caller says, a question about the past ("when did…") may see history.
-    const options = { ...given, includeHistory: given.includeHistory ?? asksAboutThePast(query) };
+    const options = { ...given, includeHistory: given.includeHistory === true };
     const sources = options.sources ?? ["notes", "sessions"];
     const limit = Math.max(1, Math.min(options.limit ?? 10, 50));
-    const coverage = this.coverage(sources);
+    let coverage = this.coverage(sources);
     const dirs = new Set(options.audience.noteDirs);
     const words = contentWords(query);
     const emptySignals: SearchSignals = { topMeaning: null, wordCoverage: 0, unknownWords: 0, contentWords: words.length, topRelevance: null };
@@ -609,7 +620,16 @@ export class MemorySearchEngine {
     const terms = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
     if (terms.length) {
       const match = terms.map(ftsPhrase).join(" OR ");
-      const found = this.db.prepare("SELECT rowid AS n FROM fts WHERE fts MATCH ? ORDER BY bm25(fts, 2.0, 1.0)").all(match) as Array<{ n: number }>;
+      // FTS5 computes IDF over its whole table. Rank a temporary, gated
+      // corpus so another audience's text cannot affect even the scores.
+      this.db.exec("BEGIN");
+      try {
+        this.db.exec("DELETE FROM temp.eligible");
+        const copy = this.db.prepare("INSERT INTO temp.eligible(rowid, title, body) SELECT rowid, title, body FROM fts WHERE rowid = ?");
+        for (const n of allowed.keys()) copy.run(n);
+        this.db.exec("COMMIT");
+      } catch (e) { this.db.exec("ROLLBACK"); throw e; }
+      const found = this.db.prepare("SELECT rowid AS n FROM temp.eligible WHERE eligible MATCH ? ORDER BY bm25(eligible, 2.0, 1.0)").all(match) as Array<{ n: number }>;
       const seen = new Set<string>();
       for (const { n } of found) {
         if (!allowed.has(n)) continue;
@@ -660,6 +680,7 @@ export class MemorySearchEngine {
         this.embedError = error instanceof Error ? error.message : String(error);
       }
     }
+    coverage = this.coverage(sources);
     if (this.shouldAbstain(signals, queryVec !== null)) return { hits: [], abstained: true, coverage, signals };
 
     // Replacement is explicit: a note's `replaces` outdates the older one,

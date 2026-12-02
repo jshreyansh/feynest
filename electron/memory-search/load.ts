@@ -67,7 +67,8 @@ export async function loadModel(options: { runtimeDir: string; files: ModelFiles
   const ort = requireRuntime(options.runtimeDir);
   const { model, tokenizer } = readFiles(options.files);
   const embedder = await Embedder.create({ ort, model, tokenizer, maxTokens: MAX_TOKENS, sessionOptions: sessionOptions(options.threads) });
-  const modelId = `${createHash("sha256").update(model).digest("hex").slice(0, 16)}:${MAX_TOKENS}`;
+  const tokenizerId = createHash("sha256").update(fs.readFileSync(options.files.tokenizer)).digest("hex").slice(0, 16);
+  const modelId = `${createHash("sha256").update(model).digest("hex").slice(0, 16)}:${tokenizerId}:${MAX_TOKENS}:bert-v1`;
   return { embedder, modelId, loadMs: performance.now() - started };
 }
 

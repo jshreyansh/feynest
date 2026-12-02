@@ -49,15 +49,9 @@ export function fixtureNoteFile(n: FixtureNote): string {
     replacedBy: n.replacedBy ?? null,
     sources: n.sources ?? [],
     native: null,
+    version: n.version ?? 1, strength: n.strength ?? null, learnedBy: n.learned_by ?? null, evidence: n.evidence ?? [], appliesTo: n.applies_to ?? null,
   };
-  const extra = [
-    ...(n.version !== undefined ? [`version: ${n.version}`] : []),
-    ...(n.strength ? [`strength: ${n.strength}`] : []),
-    ...(n.learned_by ? [`learned_by: ${JSON.stringify(n.learned_by)}`] : []),
-    ...(n.evidence ? [`evidence: ${JSON.stringify(n.evidence)}`] : []),
-    ...(n.applies_to ? [`applies_to: ${JSON.stringify(n.applies_to)}`] : []),
-  ];
-  return serializeNote(note).replace(/\n---\n/, `\n${extra.length ? `${extra.join("\n")}\n` : ""}---\n`);
+  return serializeNote(note);
 }
 
 function walk(dir: string): string[] {

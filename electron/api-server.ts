@@ -28,7 +28,7 @@ import {
 import type { ComposerSubmitRequest, TrackedHandoffStatus } from "../src/types";
 import type { RecallService } from "./recall-service";
 import { passesFilters as passesRecallFilters, type RecallDoc, type RecallHit, type RecallQuery } from "../shared/recall";
-import { DefaultMemoryEngine, fuseRecallHits, sessionRecallDoc, type MemoryEngine } from "./memory-engine";
+import { DefaultMemoryEngine, fuseRecallHits, sessionRecallDoc, searchMemory, type MemoryEngine } from "./memory-engine";
 import { createApiAuthToken, isAuthorizedBearer } from "./api-auth";
 import type { ConnectedBrowserBroker } from "./connected-browser-broker";
 import { BrowserService, checkBrowserCaller, type BrowserTileContext, type GuestPage } from "./browser-service";
@@ -1841,9 +1841,10 @@ export class ApiServer {
   private async terminalMemory(terminalId: string, query: string, scope: string | null) {
     const place = await this.memoryPlaceFor(terminalId);
     const notes = this.memoryNotesAt(place).filter((n) => !scope || n.scope === scope);
-    const hits = await this.memoryEngine.search(query, { notes, limit: 30, sources: ["note"] });
+    const result = await searchMemory(this.memoryEngine, query, { notes, limit: 30, sources: ["note"], audience: { workdesk: place.workdeskId ?? null, folder: place.folder ?? null, worktree: place.worktree ?? null } });
     return {
-      results: hits.flatMap((hit) => (hit.source === "note" ? [compactNote(hit.note)] : [])),
+      abstained: result.abstained, coverage: result.coverage,
+      results: result.hits.flatMap((hit) => (hit.source === "note" ? [compactNote(hit.note)] : [])),
     };
   }
 
@@ -2130,18 +2131,22 @@ export class ApiServer {
     };
     // Memory notes are searched with the record, unless only record kinds were asked for.
     let notes: MemoryNote[] = [];
+    let place: MemoryPlace = { workdeskId: null, folder: null, worktree: null };
     if (!query.kinds || (query.kinds as readonly string[]).includes("note")) {
       try {
-        notes = this.memoryNotesAt(await this.memoryPlaceFor(terminalId)).filter((n) => n.status === "active");
+        place = await this.memoryPlaceFor(terminalId);
+        notes = this.memoryNotesAt(place).filter((n) => n.status === "active");
       } catch {
         notes = [];
       }
     }
     const now = Date.now();
-    const hits = this.memoryEngine.isDefault || !query.text?.trim()
-      ? this.deps.recallService.query(query, now, notes.map(noteRecallDoc))
-      : await this.recallWithEngine(query, notes, now);
+    const ranked = this.memoryEngine.isDefault || !query.text?.trim()
+      ? { hits: this.deps.recallService.query(query, now, notes.map(noteRecallDoc)) }
+      : await this.recallWithEngine(query, notes, now, place);
+    const hits = ranked.hits;
     return {
+      ...("coverage" in ranked ? { coverage: ranked.coverage, abstained: hits.length === 0 } : {}),
       results: hits.map((h) => ({
         at: h.doc.at,
         kind: h.doc.kind,
@@ -2159,25 +2164,26 @@ export class ApiServer {
    * the engine, the two merged by rank. The same structural gates apply to
    * both, and the engine only sees the notes this terminal can.
    */
-  private async recallWithEngine(query: RecallQuery, notes: MemoryNote[], now: number): Promise<RecallHit[]> {
+  private async recallWithEngine(query: RecallQuery, notes: MemoryNote[], now: number, place: MemoryPlace) {
     const limit = query.limit ?? 20;
     const record = this.deps.recallService.query(query, now);
     const candidates = notes.filter((n) => passesRecallFilters(noteRecallDoc(n), query));
     const wantsMemory = !query.kinds || (query.kinds as readonly string[]).includes("note");
-    if (!wantsMemory) return record;
-    const engineHits = await this.memoryEngine.search(query.text ?? "", {
+    if (!wantsMemory) return { hits: record };
+    const result = await searchMemory(this.memoryEngine, query.text ?? "", {
       notes: candidates,
       limit,
       sources: ["note", "session"],
+      audience: { workdesk: place.workdeskId ?? null, folder: place.folder ?? null, worktree: place.worktree ?? null },
     });
     const why = [`ranked by the ${this.memoryEngine.name} memory engine`];
-    const memory = engineHits.flatMap((hit): RecallHit[] => {
+    const memory = result.hits.flatMap((hit): RecallHit[] => {
       if (hit.source === "note") return [{ doc: noteRecallDoc(hit.note), score: hit.score, why: ["memory note", ...why] }];
       const doc = sessionRecallDoc(hit.id, hit.session);
       // A session is about no node and no actor: those filters, and a kinds list, leave it out.
       return passesRecallFilters(doc, query) && !query.kinds ? [{ doc, score: hit.score, why: ["past session", ...why] }] : [];
     });
-    return fuseRecallHits(record, memory, limit);
+    return { hits: fuseRecallHits(record, memory, limit), coverage: result.coverage };
   }
 
   /** Backs the query_memory MCP tool — open to any terminal, no gating

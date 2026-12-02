@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { MemorySearchEngine, type EngineNote, type EngineSearchOptions } from '../electron/memory-search/engine.ts';
+import { BuiltinMemoryEngine, type EngineProcess } from '../electron/memory-search/client.ts';
+import { readRecordedSessions } from '../electron/memory-search/sessions.ts';
+
+const note = (name: string, changes: Partial<EngineNote> = {}): EngineNote => ({ id: `note:${name}`, dir: '/memory/folder', scope: 'folder', kind: 'decision', status: 'active', name, description: 'neon retrieval', body: 'neon retrieval', created: '', updated: '', supersedes: null, replacedBy: null, tainted: false, ...changes });
+const options: EngineSearchOptions = { audience: { workdesk: 'desk-a', folder: '/repo', worktree: null, noteDirs: ['/memory/folder'] }, limit: 50 };
+const engine = () => new MemorySearchEngine({ dbPath: ':memory:', embedder: null, modelId: 'none' });
+
+test('gates precede ranking: audience, lifecycle, taint and procedure environment', async () => {
+  const e = engine();
+  e.syncNotes([
+    note('current'), note('other-folder',{dir:'/secret'}), note('pending',{status:'pending'}), note('archived',{status:'archived'}),
+    note('recheck',{status:'recheck'}), note('web',{tainted:true}), note('branch',{kind:'procedure',appliesTo:{branch:'cm/engine'}}),
+    note('tool',{kind:'procedure',appliesTo:{tools:{node:'26'}}}),
+  ]);
+  const ids = async (o: EngineSearchOptions) => (await e.search('neon retrieval',o)).hits.map(h=>h.doc);
+  assert.deepEqual(await ids(options),['note:current']);
+  assert.deepEqual(await ids({...options,environment:{}}),['note:current']);
+  assert.deepEqual((await ids({...options,includeRecheck:true,environment:{branch:'cm/engine',tools:{node:'26'}}})).sort(), ['note:branch','note:current','note:recheck','note:tool']);
+  assert.equal((await e.search('orchid surgery weather',options)).abstained,true);
+  assert.deepEqual((await e.search('orchid surgery weather',options)).hits,[]);
+  e.close();
+});
+
+test('supersession excludes old decisions even for temporal wording unless history is explicit', async()=>{
+  const e=engine(); e.syncNotes([note('old',{status:'outdated',replacedBy:'new'}),note('new',{supersedes:'old'})]);
+  assert.deepEqual((await e.search('neon retrieval',options)).hits.map(h=>h.doc),['note:new']);
+  assert.deepEqual((await e.search('neon retrieval',{...options,includeHistory:true})).hits.map(h=>h.doc),['note:new','note:old']);
+  e.close();
+});
+
+test('session gates require exact folder, workdesk and worktree with unknown identities withheld',async()=>{
+  const e=engine(); e.syncNotes([]);
+  const s={id:'session:opencode:a#0',title:'neon retrieval',text:'neon retrieval',folder:'/repo',worktree:null,workdesk:'desk-a',updated:''};
+  e.syncSessions([s,{...s,id:'other-desk',workdesk:'desk-b'},{...s,id:'unknown',workdesk:null},{...s,id:'other-folder',folder:'/other'},{...s,id:'other-tree',worktree:'/tree'}]);
+  assert.deepEqual((await e.search('neon retrieval',options)).hits.map(h=>h.doc),[s.id]);
+  assert.deepEqual((await e.search('neon retrieval',{...options,audience:{...options.audience,workdesk:null}})).hits,[]);
+  e.close();
+});
+
+test('failed sync rolls back SQLite and in-memory state; forget remains forgotten after rebuild',async()=>{
+  const e=engine(); e.syncNotes([note('keep')]);
+  assert.throws(()=>e.syncNotes([note('new'),note('new')]),/duplicate/);
+  assert.deepEqual((await e.search('neon retrieval',options)).hits.map(h=>h.doc),['note:keep']);
+  e.syncNotes([]); assert.deepEqual((await e.search('neon retrieval',options)).hits,[]); e.close();
+});
+
+test('a persisted index is rebuilt from current markdown, including deletions and status changes',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tacit-index-test-')), dbPath=path.join(dir,'index.sqlite');
+  try {
+    let e=new MemorySearchEngine({dbPath,embedder:null,modelId:'none'});e.syncNotes([note('gone'),note('changed')]);e.close();
+    e=new MemorySearchEngine({dbPath,embedder:null,modelId:'none'});e.syncNotes([note('changed',{status:'pending'})]);
+    assert.deepEqual((await e.search('neon retrieval',options)).hits,[]);e.close();
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+class FakeProcess extends EventEmitter { sent: any[]=[]; killed=false;postMessage(v:unknown){this.sent.push(v);}kill(){this.killed=true;this.emit('exit',9);} }
+const reply={hits:[],abstained:true,coverage:{notes:'ok',sessions:'off'},signals:{},sessions:{}};
+test('utility client correlates concurrent responses, fails visibly on exit and restarts next request',async()=>{
+  const children:FakeProcess[]=[];const e=new BuiltinMemoryEngine(()=>{const c=new FakeProcess();children.push(c);return c as EngineProcess;});
+  const a=e.searchDetailed('first',{notes:[]}), b=e.searchDetailed('second',{notes:[]});
+  children[0].emit('message',{id:2,result:reply});children[0].emit('message',{id:1,result:reply});
+  assert.equal((await a).coverage.notes,'ok');assert.equal((await b).abstained,true);
+  const c=e.searchDetailed('crash',{notes:[]});children[0].emit('exit',1);
+  assert.match((await c).coverage.reason!,/exited/);
+  const d=e.searchDetailed('restart',{notes:[]});assert.equal(children.length,2);children[1].emit('message',{id:4,result:reply});await d;e.dispose();
+});
+test('utility timeouts clear pending work and do not silently use legacy search',async()=>{
+  const p=new FakeProcess(); const e=new BuiltinMemoryEngine(()=>p as EngineProcess,()=>{},10);
+  const r=await e.searchDetailed('neon retrieval',{notes:[]});assert.equal(p.killed,true);assert.deepEqual(r.hits,[]);assert.match(r.coverage.reason!,/timed out/);e.dispose();
+});
+
+test('recorded sessions read only masked Tacit copies and withhold ambiguous workdesks and missing folders',async()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tacit-recorded-'));
+  try {
+    fs.mkdirSync(path.join(root,'transcripts/codex'),{recursive:true});
+    const link=(id:string,canvas:string)=>({kind:'session',provider:'codex',session_id:id,canvas});
+    fs.writeFileSync(path.join(root,'2026-12-02.jsonl'),[link('valid','desk-a'),link('ambiguous','desk-a'),link('ambiguous','desk-b'),link('unknown','desk-a')].map(e=>JSON.stringify(e)).join('\n'));
+    for(const id of ['valid','ambiguous','unknown']) fs.writeFileSync(path.join(root,`transcripts/codex/${id}.jsonl`),[
+      ...(id==='unknown'?[]:[{type:'session_meta',payload:{cwd:'/nonexistent-repo'}}]),
+      {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'neon retrieval'}]}}
+    ].map(e=>JSON.stringify(e)).join('\n'));
+    const r=await readRecordedSessions(root);assert.deepEqual(r.chunks.map(c=>c.id),['session:codex:valid#0']);assert.equal(r.chunks[0].workdesk,'desk-a');assert.match(r.problem!,/ambiguous/);assert.match(r.problem!,/folder unknown/);
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('private documents cannot alter FTS relevance statistics or visible ordering',async()=>{
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:null,modelId:'none',tuning:{keywordOnlyCoverage:0}});
+  const visible=[note('alpha',{description:'alpha',body:'alpha'}),note('beta',{description:'beta',body:'beta'})];
+  e.syncNotes(visible);
+  const before=(await e.search('alpha beta',options)).hits;
+  e.syncNotes([...visible,...Array.from({length:100},(_,i)=>note(`private-${i}`,{dir:'/private',description:'alpha',body:'alpha alpha alpha'}))]);
+  assert.deepEqual((await e.search('alpha beta',options)).hits,before);e.close();
+});
+
+import { WordPieceTokenizer, wordPieceConfigFromTokenizerJson } from '../electron/memory-search/tokenizer.ts';
+import { Embedder } from '../electron/memory-search/embedder.ts';
+// Reference ids generated offline with the pilot's Hugging Face AutoTokenizer
+// and the pinned all-MiniLM tokenizer. Fixture retains only the required vocab.
+test('BERT tokenization matches Hugging Face reference ids, including Unicode and special tokens',()=>{
+  const config=JSON.parse(fs.readFileSync(new URL('./fixtures/memory-tokenizer.json',import.meta.url),'utf8'));
+  const t=new WordPieceTokenizer(wordPieceConfigFromTokenizerJson(config));
+  const cases:[string,number[]][]=[
+    ['Hello world!',[101,7592,2088,999,102]],['Café naïve résumé',[101,7668,15743,13746,102]],
+    ['你好世界',[101,100,100,1745,100,102]],['नमस्ते दुनिया',[101,1327,29867,29874,29859,1325,29863,29877,29868,29876,102]],
+    ['hello\u0000 world\tfoo',[101,7592,2088,29379,102]],['[MASK] hello [SEP]',[101,103,7592,102,102]],
+    ['constructor __proto__',[101,9570,2953,1035,1035,15053,1035,1035,102]],['🙂 hello',[101,100,7592,102]],
+  ];
+  for(const [text,ids] of cases) assert.deepEqual(t.encode(text,256),ids,text);
+  assert.deepEqual(t.encode('hello world foo',3),[101,7592,102]);
+  assert.throws(()=>t.encode('hello',1),/limit/);
+  const pair=t.encodePair('hello world','hello world',6);assert.equal(pair.ids.length,6);assert.deepEqual(pair.typeIds,[0,0,0,0,1,1]);
+});
+
+test('embedding mean pooling excludes padding and refuses an incompatible model output',async()=>{
+  const tokenizer=new WordPieceTokenizer(wordPieceConfigFromTokenizerJson(JSON.parse(fs.readFileSync(new URL('./fixtures/memory-tokenizer.json',import.meta.url),'utf8'))));
+  class Tensor {constructor(public type:string,public data:BigInt64Array,public dims:readonly number[]) {}}
+  const ort={Tensor,InferenceSession:{async create(){return {inputNames:['input_ids','attention_mask'],async run(feeds:Record<string,unknown>){const n=(feeds.input_ids as Tensor).dims[1];return {last_hidden_state:{data:Float32Array.from({length:n*2},(_,i)=>i%2?4:3),dims:[1,n,2]}};}};}}};
+  const e=await Embedder.create({ort,model:new Uint8Array(),tokenizer});assert.equal(e.dimensions,2);assert.deepEqual(Array.from(await e.embed('hello')),Array.from(new Float32Array([0.6,0.8])));
+  const bad={...ort,InferenceSession:{async create(){return {inputNames:['input_ids','attention_mask'],async run(){return {last_hidden_state:{data:new Float32Array(2),dims:[1,2]}};}};}}};
+  await assert.rejects(Embedder.create({ort:bad,model:new Uint8Array(),tokenizer}),/token states/);
+});

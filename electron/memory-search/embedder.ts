@@ -73,7 +73,9 @@ export class Embedder {
     const hidden = out.last_hidden_state ?? Object.values(out)[0];
     if (!hidden) throw new Error("embedding model returned no output");
     const data = hidden.data as Float32Array;
+    if (hidden.dims.length !== 3 || hidden.dims[0] !== 1 || hidden.dims[1] !== n) throw new Error("embedding model must return token states [1, tokens, dimensions]");
     const width = hidden.dims[hidden.dims.length - 1];
+    if (!Number.isInteger(width) || width < 1 || data.length !== n * width) throw new Error("invalid embedding output shape");
     const vec = new Float32Array(width);
     for (let t = 0; t < n; t++) {
       for (let d = 0; d < width; d++) vec[d] += data[t * width + d];
@@ -83,7 +85,8 @@ export class Embedder {
       vec[d] /= n;
       norm += vec[d] * vec[d];
     }
-    norm = Math.sqrt(norm) || 1;
+    if (!Number.isFinite(norm) || norm <= 0) throw new Error("embedding model returned an invalid vector");
+    norm = Math.sqrt(norm);
     for (let d = 0; d < width; d++) vec[d] /= norm;
     return vec;
   }
@@ -99,6 +102,7 @@ export class Embedder {
 }
 
 export function dot(a: Float32Array, b: Float32Array): number {
+  if (a.length !== b.length) throw new Error("embedding vector dimensions differ; rebuild the index");
   let s = 0;
   for (let i = 0; i < a.length; i++) s += a[i] * b[i];
   return s;

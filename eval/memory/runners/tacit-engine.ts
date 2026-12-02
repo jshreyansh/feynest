@@ -93,7 +93,7 @@ async function engine(store: string) {
   }
   let reranker = null;
   const rerankerDir = process.env.TACIT_ENGINE_RERANKER;
-  if (mode === "hybrid" && command === "search" && rerankerDir !== "none") {
+  if (mode === "hybrid" && command === "search" && rerankerDir && rerankerDir !== "none") {
     const files = rerankerDir ? { model: path.join(rerankerDir, "onnx", "model_quantized.onnx"), tokenizer: path.join(rerankerDir, "tokenizer.json") } : bundledRerankerFiles(resources);
     const loaded = await loadReranker({ runtimeDir: bundledRuntimeDir(resources), files });
     reranker = loaded.reranker;
@@ -144,7 +144,7 @@ if (command === "index") {
         supersedes: note.supersedes,
         replacedBy: note.replacedBy,
         tainted: note.tainted,
-        appliesTo: null,
+        appliesTo: note.appliesTo,
       });
     } else {
       const place = d.cwd ? placeOf(d.cwd) : { folder: null, worktree: null };
