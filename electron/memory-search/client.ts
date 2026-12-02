@@ -12,6 +12,7 @@ export interface EngineProcess {
 export class BuiltinMemoryEngine implements MemoryEngine {
   readonly name = 'tacit-hybrid';
   readonly isDefault = false;
+  readonly ranksRecord = true;
   private child: EngineProcess | null = null;
   private seq = 0;
   private disposed = false;
@@ -47,7 +48,7 @@ export class BuiltinMemoryEngine implements MemoryEngine {
   }
   async searchDetailed(query: string, opts: MemorySearchOptions): Promise<MemorySearchResponse> {
     try {
-      const r = await this.request({ query, notes: [...opts.notes], audience: opts.audience ?? { workdesk: null, folder: null, worktree: null }, limit: opts.limit, sources: (opts.sources ?? ['note']).map(s => s === 'note' ? 'notes' : 'sessions'), includeHistory: opts.includeOutdated, includeRecheck: opts.includeRecheck });
+      const r = await this.request({ query, notes: [...opts.notes], audience: opts.audience ?? { workdesk: null, folder: null, worktree: null }, limit: opts.limit, sources: (opts.sources ?? ['note']).map(s => s === 'note' ? 'notes' : 'sessions'), includeHistory: opts.includeOutdated, includeRecheck: opts.includeRecheck, records: opts.records?.map(h => ({ id: `record:${h.doc.id}`, text: h.doc.text, at: h.doc.at })) });
       const byId = new Map(opts.notes.map(n => [`note:${n.filePath ?? `${n.scope}/${n.native ?? ''}/${n.name}`}`, n]));
       const hits: MemoryEngineHit[] = r.hits.flatMap((h): MemoryEngineHit[] => {
         if (h.source === 'note') {
@@ -55,12 +56,14 @@ export class BuiltinMemoryEngine implements MemoryEngine {
         }
         const session = r.sessions[h.doc]; return session ? [{ source: 'session', id: h.doc, score: h.score, session }] : [];
       });
-      return { hits, abstained: r.abstained, coverage: r.coverage };
+      const byRecord = new Map((opts.records ?? []).map(h => [`record:${h.doc.id}`, h]));
+      const records = r.hits.flatMap(h => { const prior = byRecord.get(h.doc); return prior ? [{ ...prior, score: h.score, why: [...prior.why, ...h.why] }] : []; });
+      return { hits, records, abstained: r.abstained, coverage: r.coverage };
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e); this.log(reason);
       // Fail closed and visible. Falling back to searchNotes would bypass
       // abstention and the new status/environment gates.
-      return { hits: [], abstained: true, coverage: { notes: 'degraded', sessions: 'degraded', reason } };
+      return { hits: [], records: [], abstained: true, coverage: { notes: 'degraded', sessions: 'degraded', reason } };
     }
   }
   async search(query: string, opts: MemorySearchOptions) { return (await this.searchDetailed(query, opts)).hits; }

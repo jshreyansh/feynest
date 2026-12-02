@@ -582,7 +582,13 @@ export class MemorySearchEngine {
       if (row.meta.source === "note" && row.meta.kind === "procedure" && this.environmentProblem(row.meta, options.environment)) continue;
       allowed.set(row.n, gate);
     }
-    if (!query.trim() || !allowed.size) return { hits: [], abstained: true, coverage, signals: emptySignals };
+    if (!allowed.size) return { hits: [], abstained: true, coverage, signals: emptySignals };
+    if (!query.trim()) {
+      const hits: EngineHit[] = [...allowed.keys()].map(n => this.rows.get(n)!).filter(r => r.source === 'note')
+        .sort((a,b) => b.meta.updated.localeCompare(a.meta.updated) || a.id.localeCompare(b.id)).slice(0, limit)
+        .map(r => { const m = r.meta as NoteMeta; return { doc:r.parent, source:'note', scope:m.scope, kind:m.kind, status:m.status, score:0, why:['listed'] }; });
+      return { hits, abstained: hits.length === 0, coverage, signals: emptySignals };
+    }
 
     // Meaning, per row (a note, or one passage of a session).
     let queryVec: Float32Array | null = null;

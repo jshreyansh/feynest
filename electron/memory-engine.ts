@@ -31,11 +31,13 @@ export interface MemorySearchOptions {
   sources?: readonly MemorySource[];
   includeOutdated?: boolean;
   includeRecheck?: boolean;
+  records?: readonly RecallHit[];
   audience?: { workdesk: string | null; folder: string | null; worktree: string | null };
 }
 
 export interface MemorySearchResponse {
   hits: MemoryEngineHit[];
+  records?: RecallHit[];
   abstained: boolean;
   coverage: { notes: "ok" | "degraded" | "off"; sessions: "ok" | "degraded" | "off"; reason?: string };
 }
@@ -65,6 +67,7 @@ export interface MemoryEngine {
   /** "default", or the runner's name. */
   readonly name: string;
   readonly isDefault: boolean;
+  readonly ranksRecord?: boolean;
   search(query: string, opts: MemorySearchOptions): Promise<MemoryEngineHit[]>;
   searchDetailed?(query: string, opts: MemorySearchOptions): Promise<MemorySearchResponse>;
   /** Re-index from the notes on disk. A no-op for an engine that keeps no index. */

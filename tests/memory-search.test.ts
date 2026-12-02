@@ -81,12 +81,29 @@ test('recorded sessions read only masked Tacit copies and withhold ambiguous wor
   try {
     fs.mkdirSync(path.join(root,'transcripts/codex'),{recursive:true});
     const link=(id:string,canvas:string)=>({kind:'session',provider:'codex',session_id:id,canvas});
-    fs.writeFileSync(path.join(root,'2026-12-02.jsonl'),[link('valid','desk-a'),link('ambiguous','desk-a'),link('ambiguous','desk-b'),link('unknown','desk-a')].map(e=>JSON.stringify(e)).join('\n'));
-    for(const id of ['valid','ambiguous','unknown']) fs.writeFileSync(path.join(root,`transcripts/codex/${id}.jsonl`),[
+    const start = '2026-12-02T10:00:00.000Z', end = '2026-12-02T10:15:00.000Z';
+    const record = [
+      {kind:'run_started',canvas:'desk-a',run_id:'run-a',at:start,privacy_scope:'workspace'},
+      link('valid','desk-a'), link('ambiguous','desk-a'), link('ambiguous','desk-b'), link('unknown','desk-a'), link('unbounded','desk-a'),
+      {kind:'run_ended',canvas:'desk-a',run_id:'run-a',at:end,privacy_scope:'workspace',
+        transcripts:['valid','ambiguous','unknown'].map(session_id=>({provider:'codex',session_id}))},
+    ];
+    fs.writeFileSync(path.join(root,'2026-12-02.jsonl'),record.map(e=>JSON.stringify(e)).join('\n'));
+    const turn = (text:string,timestamp?:string) => ({type:'response_item',timestamp,payload:{type:'message',role:'user',content:[{type:'input_text',text}]}});
+    for(const id of ['valid','ambiguous','unknown','unbounded']) fs.writeFileSync(path.join(root,`transcripts/codex/${id}.jsonl`),[
       ...(id==='unknown'?[]:[{type:'session_meta',payload:{cwd:'/nonexistent-repo'}}]),
-      {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'neon retrieval'}]}}
+      turn('PRIVATE BEFORE WINDOW','2026-12-02T09:59:00.000Z'),
+      turn('neon retrieval',start),
+      turn('PRIVATE UNKNOWN TIME'),
+      turn('PRIVATE AFTER WINDOW','2026-12-02T10:16:00.000Z'),
     ].map(e=>JSON.stringify(e)).join('\n'));
-    const r=await readRecordedSessions(root);assert.deepEqual(r.chunks.map(c=>c.id),['session:codex:valid#0']);assert.equal(r.chunks[0].workdesk,'desk-a');assert.match(r.problem!,/ambiguous/);assert.match(r.problem!,/folder unknown/);
+    const r=await readRecordedSessions(root);
+    assert.deepEqual(r.chunks.map(c=>c.id),['session:codex:valid#0']);
+    assert.equal(r.chunks[0].workdesk,'desk-a');
+    assert.equal(r.chunks[0].text,'user: neon retrieval');
+    assert.match(r.problem!,/ambiguous/);
+    assert.match(r.problem!,/folder unknown/);
+    assert.match(r.problem!,/no complete workspace run/);
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
 

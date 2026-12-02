@@ -18,6 +18,7 @@ export interface SearchRequest {
   limit?: number;
   includeHistory?: boolean;
   includeRecheck?: boolean;
+  records?: { id: string; text: string; at: string }[];
 }
 export interface ServiceResult extends EngineSearchResult { sessions: Record<string, MemorySessionHit> }
 export const noteId = (n: MemoryNote) => `note:${n.filePath ?? `${n.scope}/${n.native ?? ''}/${n.name}`}`;
@@ -37,6 +38,11 @@ export class SearchService {
   async search(req: SearchRequest): Promise<ServiceResult> {
     if (!req || typeof req.query !== 'string' || req.query.length > 16000 || !Array.isArray(req.notes) || !req.audience || ![req.audience.workdesk, req.audience.folder, req.audience.worktree].every(v => v === null || typeof v === 'string')) throw new Error('invalid memory search request');
     const notes = req.notes.map(n => ({ ...n, id: noteId(n), dir: n.filePath ? path.dirname(n.filePath) : `scope:${n.scope}` }));
+    const recordDir = `record:${req.audience.workdesk}`;
+    if (req.audience.workdesk) for (const r of req.records ?? []) {
+      if (typeof r.id !== 'string' || typeof r.text !== 'string' || typeof r.at !== 'string') throw new Error('invalid recall candidate');
+      notes.push({ id:r.id, dir:recordDir, scope:'workdesk', kind:'event', status:'active', name:r.id, description:'', body:r.text, created:r.at, updated:r.at, supersedes:null, replacedBy:null, tainted:false } as typeof notes[number]);
+    }
     this.engine.syncNotes(notes);
     const recorded = await readRecordedSessions(this.config.record);
     this.engine.syncSessions(recorded.chunks, recorded.problem);

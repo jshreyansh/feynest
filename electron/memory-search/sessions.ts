@@ -8,6 +8,12 @@ import type { EngineSessionChunk } from './engine.ts';
 import type { MemorySessionHit } from '../memory-engine.ts';
 
 const MAX_BYTES = 32 * 1024 * 1024;
+type Closure = { run: string; desk: string; end: number };
+
+function timestamp(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  return typeof value === 'string' ? Date.parse(value) : NaN;
+}
 function text(value: unknown): string {
   if (typeof value === 'string') return value;
   if (!Array.isArray(value)) return '';
@@ -18,34 +24,51 @@ function inside(file: string, root: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
-export async function readRecordedSessions(record: string): Promise<{ chunks: EngineSessionChunk[]; hits: Record<string, MemorySessionHit>; problem: string | null }> {
+export async function readRecordedSessions(record: string, limits: { maxRecordBytes?: number } = {}): Promise<{ chunks: EngineSessionChunk[]; hits: Record<string, MemorySessionHit>; problem: string | null }> {
   const chunks: EngineSessionChunk[] = [], hits: Record<string, MemorySessionHit> = {};
   const issues = new Set<string>();
   if (!fs.existsSync(record)) return { chunks, hits, problem: null };
-  const links = new Map<string, { provider: string; id: string; desks: Set<string>; private: boolean }>();
+  const links = new Map<string, { provider: string; id: string; desks: Set<string>; private: boolean; closed: Closure[] }>();
+  const starts = new Map<string, number>();
   let bytes = 0;
+  let completeProvenance = true;
+  const privateIds = new Set<string>();
   try {
     for (const name of fs.readdirSync(record).filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).sort().reverse()) {
       const file = path.join(record, name), size = fs.statSync(file).size;
-      if (bytes + size > MAX_BYTES) { issues.add('record scan byte budget exceeded'); break; }
-      if (!inside(file, record)) { issues.add('record link outside data directory'); continue; }
+      if (bytes + size > (limits.maxRecordBytes ?? MAX_BYTES)) { issues.add('record scan byte budget exceeded; all sessions withheld because provenance is incomplete'); completeProvenance = false; break; }
+      if (!inside(file, record)) { issues.add('record link outside data directory'); completeProvenance = false; continue; }
       bytes += size;
       for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
         let e;
-        try { e = JSON.parse(line); } catch { issues.add('malformed record entries'); continue; }
+        try { e = JSON.parse(line); } catch { issues.add('malformed record entries; session provenance incomplete'); completeProvenance = false; continue; }
+        if (e.privacy_scope && e.privacy_scope !== 'workspace') for (const id of [e.session_id, e.session]) if (typeof id === 'string') privateIds.add(id);
+        if (e.kind === 'run_started' && typeof e.canvas === 'string' && typeof e.run_id === 'string' && e.privacy_scope === 'workspace') {
+          starts.set(JSON.stringify([e.canvas, e.run_id]), timestamp(e.at));
+        }
         const refs = e.kind === 'run_ended' ? e.transcripts ?? [] : e.kind === 'session' ? [{ provider: e.provider, session_id: e.session_id }] : [];
         for (const ref of refs) {
           if (!transcriptPath(ref.provider, ref.session_id)) continue;
           const key = `${ref.provider}:${ref.session_id}`;
-          const link = links.get(key) ?? { provider: ref.provider, id: ref.session_id, desks: new Set<string>(), private: false };
+          const link = links.get(key) ?? { provider: ref.provider, id: ref.session_id, desks: new Set<string>(), private: false, closed: [] };
           if (typeof e.canvas === 'string') link.desks.add(e.canvas);
+          else link.private = true; // Missing workdesk on any link is ambiguous.
           if (e.privacy_scope && e.privacy_scope !== 'workspace') link.private = true;
+          if (e.kind === 'run_ended' && typeof e.canvas === 'string' && typeof e.run_id === 'string' && e.privacy_scope === 'workspace') {
+            link.closed.push({ desk: e.canvas, run: e.run_id, end: timestamp(e.at) });
+          }
           links.set(key, link);
         }
       }
     }
+    if (!completeProvenance) return { chunks, hits, problem: [...issues].join('; ') };
     for (const link of links.values()) {
-      if (link.private || link.desks.size !== 1) { issues.add('private or ambiguous session scope withheld'); continue; }
+      if (link.private || privateIds.has(link.id) || privateIds.has(`${link.provider}:${link.id}`) || link.desks.size !== 1) { issues.add('private or ambiguous session scope withheld'); continue; }
+      const windows = link.closed.flatMap(({ desk, run, end }) => {
+        const start = starts.get(JSON.stringify([desk, run]));
+        return start !== undefined && Number.isFinite(start) && Number.isFinite(end) && start <= end ? [{ start, end }] : [];
+      });
+      if (!windows.length) { issues.add('session has no complete workspace run; withheld'); continue; }
       const file = path.join(record, transcriptPath(link.provider, link.id)!);
       if (!fs.existsSync(file)) { issues.add('transcript copies missing'); continue; }
       const size = fs.statSync(file).size;
@@ -54,9 +77,10 @@ export async function readRecordedSessions(record: string): Promise<{ chunks: En
       bytes += size;
       const cwds = new Set<string>(), turns: string[] = [];
       const roles = new Map<string,string>();
+      let malformed = false;
       for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
         let e;
-        try { e = JSON.parse(line); } catch { issues.add('malformed transcript entries'); continue; }
+        try { e = JSON.parse(line); } catch { issues.add('malformed transcript entries; session withheld'); malformed = true; break; }
         const p = e.payload ?? {};
         const cwd = e.cwd ?? (e.type === 'session_meta' ? p.cwd : null) ?? e.data?.path?.cwd;
         if (typeof cwd === 'string' && path.isAbsolute(cwd)) cwds.add(path.resolve(cwd));
@@ -68,8 +92,12 @@ export async function readRecordedSessions(record: string): Promise<{ chunks: En
           if (['user','assistant'].includes(e.type)) { role = e.type; content = text(e.data?.content ?? e.data?.text ?? e.data?.parts); }
           if (e.type === 'part' && e.data?.type === 'text') { role = roles.get(e.message_id) ?? ''; content = text(e.data.text); }
         }
-        if (['user','assistant'].includes(role) && content.trim()) turns.push(`${role}: ${content}`);
+        const at = timestamp(e.timestamp ?? e.time_created ?? e.time?.created);
+        if (['user','assistant'].includes(role) && content.trim() && windows.some(({ start, end }) => at >= start && at <= end)) {
+          turns.push(`${role}: ${content}`);
+        }
       }
+      if (malformed) continue;
       if (cwds.size !== 1) { issues.add('session folder unknown or ambiguous; withheld'); continue; }
       const cwd = [...cwds][0];
       let folder = cwd, worktree: string | null = null;
