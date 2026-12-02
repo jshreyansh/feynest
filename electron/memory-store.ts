@@ -282,9 +282,10 @@ export class MemoryStore {
    * Returns false when there was no such note.
    */
   forget(scope: MemoryScope, place: MemoryPlace, name: string, opts: { delete?: boolean; now?: string; by?: string } = {}): boolean {
-    return opts.delete
-      ? this.erase(scope, place, name, { now: opts.now, by: opts.by }).ok
-      : this.archive(scope, place, name, { now: opts.now, by: opts.by }).ok;
+    if (opts.delete) return this.erase(scope, place, name, { now: opts.now, by: opts.by }).ok;
+    const result = this.archive(scope, place, name, { now: opts.now, by: opts.by });
+    // Already outdated or archived: it isn't served either way.
+    return result.ok || result.reason === "state";
   }
 
   /** The person's yes to a note waiting for approval; what it replaces is superseded now. */
