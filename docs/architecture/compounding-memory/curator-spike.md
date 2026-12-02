@@ -13,7 +13,16 @@ A llama.cpp conversation run echoes its prompt and prints a timing footer. The r
 
 The OpenCode Big Pickle baseline returned a provider free-usage limit (HTTP 429) on the initial run and again after the manager's local permissions were restored. The retry window was about 6 h 23 min as of 17:34 UTC on Dec 2. No paid replacement was used. There is no qualifying local candidate yet. Keep the model-independent controller separable from the runner until the grounded proposal and abstention checks pass.
 
-Model sources: [Qwen3 quantization](https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/blob/daeb8e2/Qwen3-1.7B-Q4_K_M.gguf), [SmolLM3 quantization](https://huggingface.co/ggml-org/SmolLM3-3B-GGUF/blob/4965cb6/SmolLM3-Q4_K_M.gguf).
+Both upstream models and the evaluated GGUF distributions list Apache-2.0.
+[Qwen3 upstream](https://huggingface.co/Qwen/Qwen3-1.7B),
+[Qwen3 GGUF](https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF),
+[SmolLM3 upstream](https://huggingface.co/HuggingFaceTB/SmolLM3-3B),
+[SmolLM3 GGUF](https://huggingface.co/ggml-org/SmolLM3-3B-GGUF).
+
+| Pinned artifact | Verified SHA-256 |
+| --- | --- |
+| [Qwen3 Q4_K_M](https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/blob/daeb8e2/Qwen3-1.7B-Q4_K_M.gguf) | `d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5` |
+| [SmolLM3 Q4_K_M](https://huggingface.co/ggml-org/SmolLM3-3B-GGUF/blob/4965cb6/SmolLM3-Q4_K_M.gguf) | `8334b850b7bd46238c16b0c550df2138f0889bf433809008cc17a8b05761863e` |
 
 ## Evidence-first development retry
 
