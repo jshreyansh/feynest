@@ -72,6 +72,25 @@ test('new keyword matches survive while an existing semantic index warms',async(
   } finally {e.close();}
 });
 
+test('replacement names are searchable without returning the superseded content',async()=>{
+  const e=engine();
+  try {
+    e.syncNotes([note('manager-reading-surface-80',{status:'outdated',body:'obsolete secretphrase'}),note('remove-overlay',{supersedes:'manager-reading-surface-80'})]);
+    assert.deepEqual((await e.search('manager reading surface 80',options)).hits.map(h=>h.doc),['note:remove-overlay']);
+    assert.deepEqual((await e.search('obsolete secretphrase',options)).hits,[]);
+  } finally {e.close();}
+});
+
+test('unknown terms are penalized through coverage without a second hard veto',async()=>{
+  const embedder={embed:async(text:string)=>new Float32Array(text==='neon retrieval explain'?[0.4,Math.sqrt(0.84)]:[1,0])};
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'coverage-test'});
+  try {
+    e.syncNotes([note('current'),...Array.from({length:5},(_,i)=>note(`other-${i}`,{description:'railway signals',body:'railway signals'}))]);await e.embedPending();
+    const r=await e.search('neon retrieval explain',options);
+    assert.ok(r.signals.unknownWords>0.2);assert.ok(r.signals.wordCoverage>=0.4);assert.equal(r.abstained,false);
+  } finally {e.close();}
+});
+
 class FakeProcess extends EventEmitter { sent: any[]=[]; killed=false;postMessage(v:unknown){this.sent.push(v);}kill(){this.killed=true;this.emit('exit',9);} }
 const reply={hits:[],abstained:true,coverage:{notes:'ok',sessions:'off'},signals:{},sessions:{}};
 test('utility client correlates concurrent responses, fails visibly on exit and restarts next request',async()=>{

@@ -120,8 +120,6 @@ export interface EngineTuning {
   weakMeaning: number;
   /** Word coverage that rescues a weak-meaning answer. */
   wordRescue: number;
-  /** Share of content words unknown to every document that, with weak meaning, means "not here". */
-  unknownLimit: number;
   /** Keyword-only mode: word coverage below which it abstains. */
   keywordOnlyCoverage: number;
   /** Candidates from each list before fusion. */
@@ -138,7 +136,6 @@ export const DEFAULT_TUNING: EngineTuning = {
   abstainBelow: 0.25,
   weakMeaning: 0.5,
   wordRescue: 0.4,
-  unknownLimit: 0.2,
   keywordOnlyCoverage: 0.6,
   depth: 60,
   rerankDepth: 8,
@@ -151,13 +148,6 @@ const SCHEMA_VERSION = "2";
 /** Session passages: about what the model reads at once (256 tokens), overlapping a little. */
 const PASSAGE_WORDS = 170;
 const PASSAGE_STRIDE = 150;
-
-const PAST = /\b(when (did|was|were|had)|what (date|day|time)|at what time|on what (date|day)|as of|previously|originally|used to|earlier|history|before (we|the|it|that))\b/i;
-
-/** Whether a question asks about the past, so notes since replaced are wanted too (below their replacement). */
-export function asksAboutThePast(query: string): boolean {
-  return PAST.test(query);
-}
 
 /** A session chunk's text in overlapping passages of words. */
 export function passages(text: string): string[] {
@@ -250,7 +240,7 @@ function fromBlob(blob: Uint8Array): Float32Array {
 }
 
 function noteText(note: EngineNote): { title: string; text: string } {
-  return { title: `${note.description}\n${note.name.replace(/-/g, " ")}`, text: note.body };
+  return { title: `${note.description}\n${note.name.replace(/-/g, " ")}${note.supersedes ? `\nreplaces ${note.supersedes.replace(/-/g, " ")}` : ''}`, text: note.body };
 }
 
 export class MemorySearchEngine {
@@ -791,7 +781,9 @@ export class MemorySearchEngine {
     if (!withMeaning || s.topMeaning === null) return s.wordCoverage < t.keywordOnlyCoverage;
     if (s.topMeaning < t.abstainBelow) return true;
     if (s.topMeaning < t.weakMeaning) {
-      if (s.unknownWords >= t.unknownLimit) return true;
+      // Unknown terms already carry the largest weight in wordCoverage.
+      // A second unknown-word veto would count them twice and reject a
+      // well-covered question merely for using a new conversational verb.
       return s.wordCoverage < t.wordRescue;
     }
     return false;
