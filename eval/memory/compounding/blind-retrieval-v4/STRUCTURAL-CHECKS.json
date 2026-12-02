@@ -1,0 +1,147 @@
+{
+  "set": "blind-retrieval-v4",
+  "validator": "pass",
+  "counts": {
+    "notes": 42,
+    "notesByScope": {
+      "folder": 35,
+      "workdesk": 3,
+      "worktree": 1,
+      "you": 3
+    },
+    "notesByKind": {
+      "howto": 7,
+      "decision": 17,
+      "fact": 9,
+      "handover": 1,
+      "event": 4,
+      "reference": 1,
+      "preference": 3
+    },
+    "notesByStatus": {
+      "active": 38,
+      "outdated": 3,
+      "pending": 1
+    },
+    "sessionChunks": 12,
+    "sessionsByCli": {
+      "codex": 4,
+      "claude": 4,
+      "opencode": 4
+    },
+    "questions": 66,
+    "questionsByCategory": {
+      "reworded": 9,
+      "decision": 10,
+      "superseded": 8,
+      "temporal": 7,
+      "howto": 8,
+      "session": 10,
+      "negative": 14
+    },
+    "nearDomainNegatives": 8,
+    "farNegatives": 6,
+    "multiExpected": 5,
+    "withForbidden": 6,
+    "supersessionPairs": 3,
+    "activeLookAlikeGroups": 3,
+    "labelsResolved": 64,
+    "docsNeverExpected": 9
+  },
+  "validatorSelfTests": {
+    "total": 17,
+    "rejected": 17,
+    "mutants": [
+      {
+        "name": "expected label does not resolve",
+        "rejected": true
+      },
+      {
+        "name": "forbidden label does not resolve",
+        "rejected": true
+      },
+      {
+        "name": "evidence quote not in its doc",
+        "rejected": true
+      },
+      {
+        "name": "negative question with an expected doc",
+        "rejected": true
+      },
+      {
+        "name": "question expects an outdated note",
+        "rejected": true
+      },
+      {
+        "name": "question forbids an active note",
+        "rejected": true
+      },
+      {
+        "name": "superseded question forbids nothing",
+        "rejected": true
+      },
+      {
+        "name": "category missing",
+        "rejected": true
+      },
+      {
+        "name": "fewer than 12 unrelated questions",
+        "rejected": true
+      },
+      {
+        "name": "unknown category",
+        "rejected": true
+      },
+      {
+        "name": "duplicate question id",
+        "rejected": true
+      },
+      {
+        "name": "broken supersession back-link",
+        "rejected": true
+      },
+      {
+        "name": "look-alikes linked by supersession",
+        "rejected": true
+      },
+      {
+        "name": "near-domain absent term present in the corpus",
+        "rejected": true
+      },
+      {
+        "name": "near-domain shared term missing from the corpus",
+        "rejected": true
+      },
+      {
+        "name": "session question expects a note",
+        "rejected": true
+      },
+      {
+        "name": "session id with no chunk",
+        "rejected": true
+      }
+    ]
+  },
+  "privacyScan": [
+    {
+      "name": "email",
+      "hits": 0
+    },
+    {
+      "name": "url",
+      "hits": 0
+    },
+    {
+      "name": "home path",
+      "hits": 0
+    },
+    {
+      "name": "key-like",
+      "hits": 0
+    },
+    {
+      "name": "ipv4",
+      "hits": 0
+    }
+  ]
+}
