@@ -682,7 +682,17 @@ export function createTacitBridgeServer(): McpServer {
         "Reports that you've finished. Ending your turn isn't finishing: this is. Say what you did, and for every Done when line whether you checked it and how (with no lines, how you checked in `checked`); say plainly what you didn't check. Tacit adds what it saw itself (files changed, tests run). A clean report goes straight to Done; otherwise the user looks. Run the tests before this, not piped into another command, so Tacit can see how they ended.",
       inputSchema: {
         id: taskId,
+        take_over: z.boolean().optional().describe("Manager only: report work you completed after a previous worker stopped, without leaving your other task. Requires no active worker or pending decision or approval."),
         summary: z.string().describe("What you did and found, for the user"),
+        lessons: z.array(z.object({
+          kind: z.enum(["decision", "preference", "fact", "procedure"]),
+          scope: z.enum(["you", "workdesk", "folder", "worktree"]),
+          name: z.string().max(120).describe("Kebab-case note name"),
+          description: z.string().max(1000), body: z.string().max(24000),
+          evidence: z.array(z.string()).min(1).max(20).describe("Resolvable task, check, record or transcript refs from your task evidence"),
+          episode: z.string().optional(), replaces: z.string().optional(),
+          why: z.string().max(4000),
+        }).strict()).min(1).max(3).optional().describe("Optional lessons for review. Quote decisions exactly; procedures need witnessed task checks. Tacit supplies your identity. Never grants permission."),
         lines: z
           .array(z.object({ line: z.string().describe("The Done when line's id"), checked: z.boolean(), how: z.string().optional().describe("How you checked, or why you couldn't") }))
           .optional(),
@@ -1084,6 +1094,42 @@ export function createTacitBridgeServer(): McpServer {
         `/terminal/${encodeURIComponent(terminalId)}/recall`,
         { query, node, kinds, since, include_injected, include_history, include_recheck, limit },
       );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "report_procedure_applied",
+    {
+      title: "Report applying a learned procedure",
+      description: "Records your claim that you applied the exact procedure version retrieved in this task try. This is not a verified outcome. Tacit independently checks task evidence; claims cannot increase strength or grant permission.",
+      inputSchema: {
+        scope: z.enum(["you", "workdesk", "folder", "worktree"]), name: z.string().min(1),
+        version: z.number().int().positive(), receipt: z.string().min(1).describe("Receipt from get_procedure"),
+        task: z.string().min(1).describe("Task id"), attempt: z.string().min(1).describe("Task try id"),
+      },
+    },
+    async (input) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      return textResult(JSON.stringify(await apiRequest("POST", `/terminal/${encodeURIComponent(terminalId)}/procedure-applied`, input), null, 2));
+    },
+  );
+
+  server.registerTool(
+    "get_procedure",
+    {
+      title: "Read a learned procedure",
+      description: "Returns an eligible procedure's full steps, version and evidence in your current scope and environment. A procedure never grants permission; obtain approvals for the current task.",
+      inputSchema: {
+        scope: z.enum(["you", "workdesk", "folder", "worktree"]),
+        name: z.string().min(1).describe("Procedure name listed in your memory brief"),
+      },
+    },
+    async ({ scope, name }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      const result = await apiRequest("POST", `/terminal/${encodeURIComponent(terminalId)}/procedure`, { scope, name });
       return textResult(JSON.stringify(result, null, 2));
     },
   );

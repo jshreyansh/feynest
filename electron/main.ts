@@ -1,3 +1,5 @@
+import { observeProcedureEnvironment } from "./procedure-serving";
+import { reconcileProcedureOutcomes } from "./procedure-feedback";
 import {
   app,
   utilityProcess,
@@ -266,6 +268,10 @@ import { RenderThrottlingCoordinator } from "./render-throttling-coordinator";
 import { HookReceiver } from "./hook-receiver";
 import { CaptureService, getCaptureDir, makeRecordPrivate } from "./capture-service";
 import { TranscriptKeeper } from "./transcript-keeper";
+import { MemoryCuratorController } from "./memory-curator";
+import { MemoryCuratorService } from "./memory-curator-service";
+import { EpisodeService } from "./episode-service";
+import { EpisodeStore } from "./episode-store";
 import { RunTracker } from "./run-tracker";
 import {
   InjectedTextTracker,
@@ -744,7 +750,21 @@ const chatAttachments = new ChatAttachments({
 
 const runTracker = new RunTracker({
   statePath: path.join(TACIT_DIR, "current-run.json"),
-  write: (event, now) => captureService.record(event, captureCanvasId, now, { method: "main" }),
+  write: (event, now) => {
+    const landed = captureService.record(event, captureCanvasId, now, { method: "main" });
+    if (landed && event.kind === "run_ended" && captureCanvasId) {
+      const workdesk = captureCanvasId;
+      // RunTracker schedules the copy after write returns. Wait until that
+      // scheduling has happened, then join only the durable masked evidence.
+      setImmediate(() => {
+        void transcriptKeeper.whenIdle().then(() => {
+          episodeService.endedRun(workdesk, event.run_id, now.toISOString(), taskStore.list(workdesk));
+          void curatorService.activity(workdesk).catch(error => console.warn("[curator] activity failed", error));
+        }).catch((error) => console.warn("[episodes] run assembly failed", error));
+      });
+    }
+    return landed;
+  },
   isBusy: () => telemetryService.anyTerminalRunning(),
   onChange: (run, change) => sendToWindow(mainWindow, "run:changed", { run, change }),
   sessionOf: (node) => {
@@ -769,6 +789,11 @@ const runTracker = new RunTracker({
   if (changed || failed) console.log(`[CaptureService] made the record private: ${changed} changed, ${failed} couldn't be`);
 }
 const transcriptKeeper = new TranscriptKeeper(getCaptureDir(TACIT_DIR));
+const episodeService = new EpisodeService(
+  getCaptureDir(TACIT_DIR),
+  new EpisodeStore(path.join(TACIT_DIR, "episodes")),
+  (cwd) => memoryStore.placeOf(cwd),
+);
 const captureService = new CaptureService(getCaptureDir(TACIT_DIR), undefined, {
   harnessOf: (ref) => recordNodes.harnessOf(ref),
   taskIdFor: (event) => runTracker.taskIdFor(event),
@@ -937,9 +962,27 @@ const hookReceiver = new HookReceiver((event) => {
 });
 /** Tasks (electron/task-store.ts), and what connects them to agents (electron/task-runner.ts). */
 const taskStore = new TaskStore(path.join(TACIT_DIR, "tasks"));
+const pendingEpisodeTasks = new Set<string>();
+taskStore.on("changed", ({ task }) => {
+  if (!task.tries.length) return;
+  const key = `${task.workdesk}/${task.id}`;
+  if (pendingEpisodeTasks.has(key)) return;
+  pendingEpisodeTasks.add(key);
+  setTimeout(() => {
+    pendingEpisodeTasks.delete(key);
+    const current = taskStore.get(task.workdesk, task.id);
+    if (!current) return;
+    void transcriptKeeper.whenIdle().then(() => {
+      episodeService.task(current, new Date(), taskStore.list(task.workdesk));
+      return curatorService.activity(task.workdesk);
+    })
+      .catch((error) => console.warn("[episodes] task assembly failed", error));
+  }, 250);
+});
 /** Files attached to tasks: held like a chat message's, then kept with the task. */
 const taskFiles = new TaskFiles({ store: taskStore, pastedDir: CHAT_ATTACHMENTS_DIR, preview: attachmentPreview });
 const taskEvidence = new TaskEvidence({
+  environment: (dir) => observeProcedureEnvironment({ folder: dir }),
   mark: (terminal, dir, name) => turnCheckpoints.mark(terminal, dir, name),
   changedFrom: (terminal, dir, commit) => turnCheckpoints.changedFrom(terminal, dir, commit),
   changedSince: (terminal, dir, since) => turnCheckpoints.changedSince(terminal, dir, since),
@@ -953,6 +996,7 @@ const canvasRequests = new CanvasRequests(path.join(TACIT_DIR, "canvas-requests.
 });
 const taskRunner: TaskRunner = new TaskRunner({
   store: taskStore,
+  curateFinish: (task, tryId, terminal, lessons) => curatorService.atFinish(task, tryId, terminal, lessons),
   terminal: async (id): Promise<TaskTerminal | null> => {
     const found = await apiServer.taskTerminal(id);
     if (!found) return null;
@@ -1010,6 +1054,25 @@ process.env.HYDRA_BUILTIN_ROLES_DIR = path.join(getCliDir(), "roles", "builtin")
  * into the installed app's memory.
  */
 const memoryStore = new MemoryStore(path.join(TACIT_DIR, "memory"));
+// T-43 has no qualified runner. This service stays explicitly unconfigured.
+let curatorController: MemoryCuratorController | undefined;
+const curatorService = new MemoryCuratorService({
+  get controller() { return curatorController ??= new MemoryCuratorController(memoryStore); },
+  episodes: episodeService.store, assembler: episodeService,
+  idle: () => !telemetryService.anyTerminalRunning(),
+  whenEvidenceIdle: () => transcriptKeeper.whenIdle(),
+  tasks: workdesk => taskStore.list(workdesk),
+});
+
+// Reconcile only durable task evidence. The ledger makes restart/retry idempotent.
+for (const task of taskStore.all()) {
+  try { reconcileProcedureOutcomes(memoryStore, task); }
+  catch (error) { console.warn("[procedure-feedback] restart reconciliation failed", error); }
+}
+taskStore.on("changed", ({ task }) => {
+  try { reconcileProcedureOutcomes(memoryStore, task); }
+  catch (error) { console.warn("[procedure-feedback] reconciliation failed", error); }
+});
 
 /**
  * The engine behind recall and query_memory (electron/memory-engine.ts). A

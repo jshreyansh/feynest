@@ -1,3 +1,5 @@
+import { reportProcedureApplied } from "./procedure-feedback";
+import { getProcedure, observeProcedureEnvironment, recheckProcedureDrift } from "./procedure-serving";
 import type { BrowserActRules } from "../shared/browser-permission";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -708,6 +710,34 @@ export class ApiServer {
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/spawn-note$/)) {
       const id = pathname.split("/")[2];
       return this.spawnNote(id, body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/procedure-applied$/)) {
+      const id = pathname.split("/")[2];
+      if (!caller || caller !== id) throw Object.assign(new Error("procedure feedback requires the calling terminal's credentials"), { status: 403 });
+      if (!body || !["name", "receipt", "task", "attempt"].every(k => typeof body[k] === "string" && body[k].trim()) ||
+        !Number.isSafeInteger(body.version) || body.version < 1 || !(MEMORY_SCOPES as readonly unknown[]).includes(body.scope)) {
+        throw Object.assign(new Error("scope, name, version, receipt, task and attempt are required"), { status: 400 });
+      }
+      const terminal = await this.taskTerminal(caller);
+      if (!terminal) throw Object.assign(new Error("calling terminal is unavailable"), { status: 403 });
+      const place: MemoryPlace = { workdeskId: terminal.workdesk, ...(terminal.worktree
+        ? this.deps.memoryStore.placeOf(terminal.worktree) : { folder: null, worktree: null }) };
+      const task = this.deps.taskStore.get(terminal.workdesk, body.task);
+      return reportProcedureApplied(this.deps.memoryStore, place, caller, {
+        scope: body.scope, name: body.name, version: body.version, receipt: body.receipt, task: body.task, attempt: body.attempt,
+      }, task, observeProcedureEnvironment(place));
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/procedure$/)) {
+      const id = pathname.split("/")[2];
+      if (!caller || caller !== id) throw Object.assign(new Error("procedure lookup requires the calling terminal's credentials"), { status: 403 });
+      if (!body || typeof body.name !== "string" || !body.name.trim() || !(MEMORY_SCOPES as readonly unknown[]).includes(body.scope)) {
+        throw Object.assign(new Error("name and a valid scope are required"), { status: 400 });
+      }
+      const terminal = await this.taskTerminal(caller);
+      if (!terminal) throw Object.assign(new Error("calling terminal is unavailable"), { status: 403 });
+      const place: MemoryPlace = { workdeskId: terminal.workdesk, ...(terminal.worktree
+        ? this.deps.memoryStore.placeOf(terminal.worktree) : { folder: null, worktree: null }) };
+      return { procedure: getProcedure(this.deps.memoryStore, place, body.scope, body.name, observeProcedureEnvironment(place), caller) };
     }
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/recall$/)) {
       return this.recall(pathname.split("/")[2], body);
@@ -1868,24 +1898,35 @@ export class ApiServer {
     let manager = false;
     try {
       const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("renderer timeout")), 1500));
-      place = await Promise.race([this.memoryPlaceFor(terminalId), timeout]);
-      manager = (await Promise.race([
-        this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`) as Promise<boolean>,
-        timeout,
-      ])) === true;
+      const terminal = await Promise.race([this.taskTerminal(terminalId), timeout]);
+      if (terminal) {
+        place = { workdeskId: terminal.workdesk, ...(terminal.worktree
+          ? store.placeOf(terminal.worktree) : { folder: null, worktree: null }) };
+        manager = terminal.manager;
+      }
     } catch {
       // The terminal may not be on the canvas yet; its folder still counts.
     }
     if (!place.folder && cwd) place = { ...place, ...store.placeOf(cwd) };
     const native: Record<string, MemoryNote[]> = place.folder ? { "claude-memory": store.claudeMemory(place.folder) } : {};
+    // Reuse one snapshot for rendering and ledger versions; never reread a
+    // newer title after rendering the old one.
+    const notes = {
+      you: store.list("you", place), workdesk: store.list("workdesk", place),
+      folder: store.list("folder", place), worktree: store.list("worktree", place),
+    };
+    const environment = observeProcedureEnvironment(place);
+    for (const note of Object.values(notes).flat()) recheckProcedureDrift(store, place, note, environment);
     const brief = buildBrief({
+      ...notes,
+      environment,
+      includeProcedureTitle: (note) => store.recordEvent(note.scope, place, {
+        type: "served", note: note.name, version: note.version, by: `terminal:${terminalId}`,
+        evidence: note.evidence, detail: { surface: "brief-title" },
+      }, { servedProcedureVersion: note.version }),
       harness,
       role: manager ? "manager" : "worker",
       lean: !manager,
-      you: store.list("you", place),
-      workdesk: store.list("workdesk", place),
-      folder: store.list("folder", place),
-      worktree: store.list("worktree", place),
       native,
       folderLabel: place.folder ? path.basename(place.folder) : null,
       worktreeLabel: place.worktree ? path.basename(place.worktree) : null,
@@ -1893,7 +1934,7 @@ export class ApiServer {
       budget: harness === "claude" && (native["claude-memory"]?.length ?? 0) > 0 ? BRIEF_BUDGET_WITH_NATIVE : undefined,
     });
     const byKey = new Map<string, MemoryNote>();
-    for (const list of [store.list("you", place), store.list("workdesk", place), store.list("worktree", place), ...Object.values(native), store.list("folder", place)]) {
+    for (const list of [notes.you, notes.workdesk, notes.worktree, ...Object.values(native), notes.folder]) {
       for (const note of list) byKey.set(`${note.scope}/${note.name}`, note);
     }
     const item = (key: string, listed: boolean) => {

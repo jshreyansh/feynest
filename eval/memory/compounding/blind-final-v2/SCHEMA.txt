@@ -1,0 +1,6 @@
+export interface EvalQuestion {
+  id: string; query: string;
+  category: 'reworded' | 'decision' | 'superseded' | 'temporal' | 'howto' | 'session' | 'negative';
+  expected: string[]; forbidden: string[]; explain: string;
+  evidence?: Array<{doc: string; quote: string}>;
+}

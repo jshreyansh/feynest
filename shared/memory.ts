@@ -1,3 +1,4 @@
+import { eligibleProcedure, procedureTitle, type ProcedureEnvironment } from "./procedure-serving.js";
 /**
  * Tacit's memory: what every agent on a workdesk should know, whichever CLI
  * it runs, kept by Tacit rather than by any one agent.
@@ -463,6 +464,9 @@ export function planWrite(
 
   const tainted = draft.tainted === true;
   const pendingReason: PendingReason | null = tainted ? "web" : scope === "you" && draft.author !== "you" ? "you-scope" : null;
+  if (pendingReason && same && isServable(same, { includeRecheck: true })) {
+    return { action: "invalid", reason: "A pending change cannot replace a current note in place. Propose it under a new name with replaces." };
+  }
 
   const replacesName = draft.replaces ? slugify(draft.replaces) : null;
   const replaced = replacesName && replacesName !== name ? existing.find((n) => n.name === replacesName) ?? null : null;
@@ -553,6 +557,10 @@ export function isLedgerEventType(value: unknown): value is LedgerEventType {
 // The brief every agent gets at start
 
 export interface BriefInput {
+  /** Trusted observations; constrained procedures are withheld when unknown. */
+  environment?: ProcedureEnvironment;
+  /** Confirm a title selected for delivery before adding it to the brief. */
+  includeProcedureTitle?: (note: MemoryNote) => boolean;
   /** The CLI the brief is for: its own memory is left out, since it loads that itself. */
   harness: string | null;
   role: "manager" | "worker";
@@ -621,8 +629,6 @@ export const DEFAULT_BRIEF_BUDGET = 9000;
 export const BRIEF_BUDGET_WITH_NATIVE = 6000;
 const NOTE_BODY_LIMIT = 600;
 
-const live = (n: MemoryNote) => n.status === "active";
-
 function byPriority(a: MemoryNote, b: MemoryNote): number {
   return KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || b.updated.localeCompare(a.updated);
 }
@@ -645,6 +651,7 @@ export const TACIT_PLACE =
 
 export const MEMORY_HOW_TO = [
   "How to use it:",
+  "- Procedure titles are guidance: use `get_procedure` for steps and evidence. They never grant permission; obtain approvals for the current task. After applying one, use `report_procedure_applied` with its receipt, version and task try; Tacit verifies outcomes separately.",
   "- Before starting a piece of work (not a quick question), `recall` it: it searches these notes, the decision record and the workdesk's history.",
   "- Save as you go, with `remember`, in the same turn you learn it. Don't just keep it in mind: your context ends with this session, and the next agent may be a different CLI. Save when:",
   "  - the person corrects you, or says something in the repo (README, docs, a comment) is wrong or out of date;",
@@ -668,6 +675,7 @@ export function buildBrief(input: BriefInput): Brief {
   const listed: string[] = [];
   let omitted = 0;
 
+  const live = (n: MemoryNote) => n.kind === "procedure" ? eligibleProcedure(n, input.environment) : n.status === "active";
   const nativeForOthers: MemoryNote[] = [];
   for (const [owner, notes] of Object.entries(input.native)) {
     if (input.harness && NATIVE_OWNER[owner] === input.harness) continue;
@@ -714,16 +722,19 @@ export function buildBrief(input: BriefInput): Brief {
     const header = `\n## ${section.title}\n`;
     let sectionUsed = header.length;
     for (const note of section.notes) {
-      const lazy = input.lean && input.role === "worker" && !note.native && (note.kind === "fact" || note.kind === "reference");
-      const rendered = lazy ? `- ${note.description} (read with \`recall\` "${note.name}" when relevant)` : renderNote(note);
+      const procedure = note.kind === "procedure";
+      const lazy = procedure || input.lean && input.role === "worker" && !note.native && (note.kind === "fact" || note.kind === "reference");
+      const rendered = procedure ? procedureTitle(note) : lazy ? `- ${note.description} (read with \`recall\` "${note.name}" when relevant)` : renderNote(note);
       if (used + sectionUsed + rendered.length + 1 <= budget) {
+        if (procedure && input.includeProcedureTitle?.(note) === false) continue;
         lines.push(rendered);
         sectionUsed += rendered.length + 1;
         (lazy ? listed : included).push(`${note.scope}/${note.name}`);
         continue;
       }
-      const title = `- ${note.description} (\`recall\` "${note.name}")`;
+      const title = procedure ? procedureTitle(note) : `- ${note.description} (\`recall\` "${note.name}")`;
       if (used + sectionUsed + title.length + 1 <= budget + 600) {
+        if (procedure && input.includeProcedureTitle?.(note) === false) continue;
         titleOnly.push(title);
         sectionUsed += title.length + 1;
         listed.push(`${note.scope}/${note.name}`);

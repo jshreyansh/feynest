@@ -1,3 +1,4 @@
+import { withCuratorLock, eraseCuratorPayloads, curatorPlace } from "./memory-curator-persistence";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -298,9 +299,9 @@ export class MemoryStore {
     return this.transitionAt(this.target(scope, place), name, ["pending"], "active", "admitted", opts);
   }
 
-  /** The person's no to a note waiting for approval: kept, archived, never served. */
+  /** Discards an unapproved note while retaining a rejection event for audit. */
   reject(scope: MemoryScope, place: MemoryPlace, name: string, opts: MemoryWriteOptions & { now?: string } = {}): MemoryChange {
-    return this.transitionAt(this.target(scope, place), name, ["pending"], "archived", "rejected", opts);
+    return this.rejectAt(this.target(scope, place), name, opts);
   }
 
   /** Retired: no longer served, kept for the record. Archive is not erase. */
@@ -391,8 +392,11 @@ export class MemoryStore {
   /** A note's earlier versions, oldest first. */
   history(scope: MemoryScope, place: MemoryPlace, name: string): Array<{ version: number; note: MemoryNote }> {
     const dir = this.dirFor(scope, place);
-    if (!dir) return [];
-    const hdir = path.join(dir, HISTORY_DIR, slugify(name));
+    return dir ? this.historyIn(dir, scope, slugify(name)) : [];
+  }
+
+  private historyIn(dir: string, scope: MemoryScope, name: string): Array<{ version: number; note: MemoryNote }> {
+    const hdir = path.join(dir, HISTORY_DIR, name);
     let files: string[];
     try {
       files = fs.readdirSync(hdir);
@@ -455,6 +459,9 @@ export class MemoryStore {
   }
 
   private eraseAt(t: Target | null, name: string, opts: { now?: string; by?: string }): MemoryChange {
+    return withCuratorLock(this.root, () => this.eraseLocked(t, name, opts));
+  }
+  private eraseLocked(t: Target | null, name: string, opts: { now?: string; by?: string }): MemoryChange {
     if (!t) return { ok: false, reason: "no-scope" };
     const { dir, scope } = t;
     const slug = slugify(name);
@@ -467,6 +474,7 @@ export class MemoryStore {
       const version = note?.version ?? 0;
       const placeKey = this.placeKey(dir);
       const forgotten: LedgerEvent = { at: now, type: "forgotten", scope, note: slug, version, by: opts.by ?? "you", place: placeKey };
+      this.scrubCurator(forgotten, [...(note?.evidence ?? []), ...this.historyIn(dir, scope, slug).flatMap(v => v.note.evidence)]);
       this.commit(dir, {
         files: [{ path: `${slug}${NOTE_EXT}`, contents: null }],
         eraseHistory: [slug],
@@ -480,12 +488,71 @@ export class MemoryStore {
   }
 
   /** Records a ledger event about a note (served, applied, outcome, auto-enabled…). */
-  recordEvent(scope: MemoryScope, place: MemoryPlace, event: Omit<LedgerEvent, "scope" | "place" | "at"> & { at?: string }): boolean {
+  recordEvent(scope: MemoryScope, place: MemoryPlace, event: Omit<LedgerEvent, "scope" | "place" | "at"> & { at?: string }, opts: { servedProcedureVersion?: number } = {}): boolean {
     const dir = this.dirFor(scope, place);
     if (!dir || !isLedgerEventType(event.type)) return false;
     if (event.evidence?.some((ref) => !isEvidenceRef(ref))) return false;
-    this.appendEvents([{ ...event, at: event.at ?? new Date().toISOString(), scope, place: this.placeKey(dir), note: slugify(event.note) }]);
-    return true;
+    const name = slugify(event.note);
+    return this.withLock(dir, () => {
+      // Erase uses this same lock. An event written before erase is scrubbed;
+      // one arriving after erase must not put the deleted payload back.
+      const current = readNote(path.join(dir, `${name}${NOTE_EXT}`), scope, null);
+      if (!current) return false;
+      // A concurrent edit, withdrawal or forget must not serve a stale procedure.
+      if (opts.servedProcedureVersion !== undefined && (event.type !== "served" || current.kind !== "procedure" ||
+        current.version !== opts.servedProcedureVersion || current.version !== event.version || current.status !== "active" ||
+        current.tainted || current.replacedBy)) return false;
+      this.appendEvents([{ ...event, at: event.at ?? new Date().toISOString(), scope, place: this.placeKey(dir), note: name }]);
+      return true;
+    });
+  }
+
+  /** Internal feedback transaction. Only main-process evidence adapters call outcome.
+   * Receipt, audience and version checks share the scope lock with forget/edit.
+   */
+  procedureFeedback(scope: MemoryScope, place: MemoryPlace, input: {
+    name: string; version: number; receipt: string; terminal: string; task: string; attempt: string;
+    type: "applied" | "outcome"; ok?: boolean; evidence?: string[];
+  }, now = new Date().toISOString()): MemoryChange {
+    const dir = this.dirFor(scope, place);
+    if (!dir) return { ok: false, reason: "no-scope" };
+    const result = this.withLock(dir, (): MemoryChange => {
+      const note = readNote(path.join(dir, `${slugify(input.name)}${NOTE_EXT}`), scope, null);
+      if (!note) return { ok: false, reason: "missing" };
+      const conflict = this.checkVersion(note, input.version);
+      if (conflict) return conflict;
+      if (note.kind !== "procedure" || note.tainted || note.replacedBy ||
+        !["active", "recheck"].includes(note.status)) return { ok: false, reason: "state" };
+      const audience = { workdeskId: place.workdeskId ?? null, folder: place.folder ?? null, worktree: place.worktree ?? null };
+      const ledger = this.readLedger().filter(e => e.scope === scope && e.place === this.placeKey(dir) &&
+        e.note === note.name && e.version === input.version);
+      const served = ledger.find(e => e.type === "served" && e.detail?.receipt === input.receipt && e.by === `terminal:${input.terminal}` &&
+        e.detail?.surface === "get_procedure" && JSON.stringify(e.detail.audience) === JSON.stringify(audience));
+      if (!served) return { ok: false, reason: "invalid", detail: "no matching served receipt for this audience/version" };
+      const sameUse = (e: LedgerEvent) => e.task === input.task && e.detail?.attempt === input.attempt &&
+        JSON.stringify(e.detail.audience) === JSON.stringify(audience);
+      if (ledger.some(e => e.type === "applied" && e.detail?.receipt === input.receipt && !sameUse(e))) return { ok: false, reason: "invalid", detail: "receipt already belongs to another task try" };
+      const applied = ledger.find(e => e.type === "applied" && sameUse(e));
+      if (input.type === "outcome" && (!applied || typeof input.ok !== "boolean" ||
+        !input.evidence?.length || input.evidence.some(ref => !isEvidenceRef(ref)))) {
+        return { ok: false, reason: "invalid", detail: "outcome requires an applied use and observed evidence" };
+      }
+      if (ledger.some(e => e.type === input.type && sameUse(e) &&
+        (input.type !== "outcome" || input.ok === true || e.detail?.ok === false))) return { ok: true, name: note.name, version: note.version, status: note.status };
+      if (input.type === "applied" && note.status !== "active") return { ok: false, reason: "state" };
+      const event = this.event(dir, note, input.type, input.type === "applied" ? `terminal:${input.terminal}` : "tacit", now,
+        { task: input.task }, input.evidence, { receipt: input.receipt, attempt: input.attempt, audience,
+          verified: input.type === "outcome", ...(input.type === "outcome" ? { ok: input.ok } : {}) });
+      const failed = input.type === "outcome" && input.ok === false && note.status === "active";
+      const next = failed ? { ...note, status: "recheck" as const, updated: now } : note;
+      const events = [event];
+      if (failed) events.push(this.event(dir, next, "recheck", "tacit", now,
+        { task: input.task, reason: "verified procedure failure" }, input.evidence, { receipt: input.receipt, attempt: input.attempt }));
+      this.commit(dir, { files: failed ? this.replaceFiles(note, next) : [], events });
+      return { ok: true, name: note.name, version: note.version, status: next.status };
+    });
+    if (result.ok && result.status === "recheck") this.changed();
+    return result;
   }
 
   /** The ledger's events, oldest first: one month (`YYYY-MM`), or all of it. */
@@ -581,7 +648,7 @@ export class MemoryStore {
       case "approve":
         return this.transitionAt(t, note.name, ["pending"], "active", "admitted", o);
       case "reject":
-        return this.transitionAt(t, note.name, ["pending"], "archived", "rejected", o);
+        return this.rejectAt(t, note.name, o);
       case "restore":
         return this.transitionAt(t, note.name, ["outdated", "archived", "recheck"], "active", "restored", o);
       case "forget":
@@ -610,6 +677,38 @@ export class MemoryStore {
 
   // -------------------------------------------------------------------------
   // Status changes, history, the journal, the ledger, the lock
+
+  private rejectAt(t: Target | null, name: string, opts: MemoryWriteOptions & { now?: string }): MemoryChange {
+    if (!t) return { ok: false, reason: "no-scope" };
+    const { dir, scope } = t;
+    const slug = slugify(name);
+    const filename = `${slug}${NOTE_EXT}`;
+    const now = opts.now ?? new Date().toISOString();
+    const result = this.withLock(dir, (): MemoryChange => {
+      const note = readNote(path.join(dir, filename), scope, null);
+      if (!note) return { ok: false, reason: "missing" };
+      const conflict = this.checkVersion(note, opts.expectedVersion);
+      if (conflict) return conflict;
+      if (note.status !== "pending") return { ok: false, reason: "state", detail: `${slug} is ${note.status}` };
+
+      const history = this.historyIn(dir, scope, slug);
+      // Older versions of the store could replace a current note in place with
+      // a pending edit. Rejecting that draft should bring back the prior note.
+      const previous = [...history].reverse().find((entry) => entry.note.status !== "pending")?.note;
+      const restored = previous ? { ...previous, version: note.version + 1 } : null;
+      const files: JournalEntry["files"] = [{ path: filename, contents: restored ? serializeNote(restored) : null }];
+      for (const entry of history) {
+        if (entry.note.status === "pending") files.push({ path: path.join(HISTORY_DIR, slug, `v${entry.version}${NOTE_EXT}`), contents: null });
+      }
+      const by = opts.by ?? "you";
+      const events = [this.event(dir, note, "rejected", by, now, opts)];
+      if (restored) events.push(this.event(dir, restored, "restored", by, now, opts));
+      this.commit(dir, { files, events });
+      return { ok: true, name: slug, version: restored?.version ?? note.version, status: restored?.status ?? null };
+    });
+    if (result.ok) this.changed();
+    return result;
+  }
 
   private transitionAt(
     t: Target | null,
@@ -696,6 +795,13 @@ export class MemoryStore {
     };
   }
 
+  private scrubCurator(event: LedgerEvent, evidence: readonly string[] = []) {
+    eraseCuratorPayloads(this.root, event, evidence, (scope, place) => {
+      const dir = this.dirFor(scope as MemoryScope, place);
+      return dir ? curatorPlace(this.root, dir) : null;
+    });
+  }
+
   /** A scope's folder relative to the memory root, with `/` separators. */
   private placeKey(dir: string): string {
     return path.relative(this.root, dir).split(path.sep).join("/");
@@ -739,7 +845,11 @@ export class MemoryStore {
       this.options.afterJournalStep?.(++step, file.path);
     }
     for (const name of entry.eraseHistory ?? []) fs.rmSync(path.join(dir, HISTORY_DIR, name), { recursive: true, force: true });
-    if (entry.scrubLedger) this.scrubLedger(entry.scrubLedger);
+    if (entry.scrubLedger) {
+      const forgotten = entry.events.find(e => e.type === "forgotten");
+      if (forgotten) this.scrubCurator(forgotten);
+      this.scrubLedger(entry.scrubLedger);
+    }
     this.appendEvents(entry.events, replay);
   }
 

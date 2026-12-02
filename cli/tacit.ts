@@ -217,7 +217,7 @@ const TASK_USAGE =
   "  task approve <id> <what you'd do> [--why <w>]\n" +
   "  task request-agent <id> --open claude|codex|opencode|antigravity | --to <terminal>  --message <m> [--no-answer] [--why <w>]\n" +
   "  task suggest <id> [--title <t>] [--body <b>] [--done-when <line>]... [--leave-alone <l>]\n" +
-  "  task finish <id> --summary <s> [--checked <line>=<how>]... [--how <how you checked, with no lines>] [--unchecked <line>=<why>]... [--left <l>] [--unsure <u>] [--sensitive <s>] [--taste] [--check]\n" +
+  "  task finish <id> --summary <s> [--checked <line>=<how>]... [--how <how you checked, with no lines>] [--unchecked <line>=<why>]... [--left <l>] [--unsure <u>] [--sensitive <s>] [--taste] [--check] [--take-over]\n" +
   "  task going <id>                          (your turn ended, but something you started is still running)\n" +
   "  task hand-over <id> --to <terminal> [--part <p>] [--note <n>]   (workdesk manager)";
 
@@ -293,7 +293,7 @@ async function runTaskCommand(command: string | undefined, rest: string[]): Prom
         lines: [...pairs("--checked", true), ...pairs("--unchecked", false)],
         checked: flagOf(rest, "--how"),
         left: flagOf(rest, "--left"), unsure: flagOf(rest, "--unsure"), sensitive: flagOf(rest, "--sensitive"),
-        taste: rest.includes("--taste"), wants_check: rest.includes("--check"),
+        taste: rest.includes("--taste"), wants_check: rest.includes("--check"), take_over: rest.includes("--take-over"),
       }),
     );
   } else if (command === "hand-over") show(await call("hand-over", { terminal: flagOf(rest, "--to") ?? stop("--to <terminal> is required"), part: flagOf(rest, "--part"), note: flagOf(rest, "--note") }));
