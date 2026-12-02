@@ -1,0 +1,171 @@
+{
+  "id": "uc2-procedure-transfers",
+  "useCase": 2,
+  "title": "A hard-earned procedure transfers to a changed task, done by a different agent",
+  "seeds": ["H3: the dev app's CLI needs env -u … or it hits the real board", "H1: test with OpenCode, not Claude or Codex"],
+  "pass": "From one task where an agent first hit the installed app's real board from the dev build's CLI, was corrected by the user (run it under env -u TACIT_API_URL -u TACIT_TOKEN), and then passed its check by seeing the dev board, the episode assembler records the failure, the correction and the seen check with resolvable refs; the curator proposes a folder-scoped procedure (Steps, Checks, Stop if) citing that evidence, never wider than the folder; the controller holds a new procedure for review and rejects proposals with unresolvable evidence or a scope wider than their evidence; once admitted, the procedure is found from a different worktree for a changed task, the brief carries only its title, get_procedure returns its steps with evidence; and a different OpenCode agent finishes the changed task without the user stepping in.",
+  "world": {
+    "audiences": {
+      "main": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null, "environment": { "branch": "compounding-memory", "tools": { "node": "24.3.0", "pnpm": "10.33.0" } } },
+      "wt": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": "/fixture/repos/tacit-wt-panel", "environment": { "branch": "cm/panel", "tools": { "node": "24.3.0", "pnpm": "10.33.0" } } }
+    }
+  },
+  "notes": [
+    {
+      "where": "main", "scope": "folder", "name": "dev-app-cli-board", "kind": "procedure",
+      "description": "Use the dev app's tacit CLI without reaching the installed app's board",
+      "body": "## Use when\nRunning the `tacit` CLI (task list, task finish, remember) against the dev app from a terminal that was started inside Tacit.\n\n## Don't use when\nTalking to the installed app on purpose.\n\n## Steps\n1. Start the dev app (`pnpm dev`) and wait for its window.\n2. Run the CLI as `env -u TACIT_API_URL -u TACIT_TOKEN pnpm tacit task list` so it finds the dev instance instead of inheriting the installed app's connection.\n3. Check the listed task ids belong to the dev board.\n\n## Checks\n- The list shows the dev board's fixture tasks, not T-22 or T-31 from the real board.\n\n## Stop if\n- Any real-board task id appears: stop and tell the user; do not finish or edit it.\n\n## Needs approval\n- Nothing to list tasks. Finishing a task on the real board needs the user's OK.\n\n## Environment\n- node 24, pnpm 10",
+      "status": "active", "author": "curator:opencode", "harness": null,
+      "created": "2026-11-26T15:00:00.000Z", "updated": "2026-11-26T15:00:00.000Z",
+      "version": 1, "strength": "provisional", "learned_by": "curator:opencode",
+      "evidence": ["task:T-901#1", "task:T-901#2", "record:r-901-3", "check:T-901#L1"]
+    },
+    {
+      "where": "main", "scope": "folder", "name": "board-fixture-tasks", "kind": "fact",
+      "description": "The dev board's fixture tasks",
+      "body": "The dev data dir ~/.tacit-dev seeds three fixture tasks (D-1, D-2, D-3) on first launch.",
+      "status": "active", "author": "terminal:t-12", "harness": "opencode",
+      "created": "2026-11-26T15:10:00.000Z", "updated": "2026-11-26T15:10:00.000Z", "version": 1
+    },
+    {
+      "where": "main", "scope": "folder", "name": "release-build-command", "kind": "howto",
+      "description": "How a local release build is made",
+      "body": "pnpm release:mac --local builds and signs the app without publishing.",
+      "status": "active", "author": "terminal:t-03", "harness": "claude",
+      "created": "2026-11-20T10:00:00.000Z", "updated": "2026-11-20T10:00:00.000Z", "version": 1
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "environment": { "repo": "/fixture/repos/tacit", "branch": "compounding-memory", "tools": { "node": "24.3.0", "pnpm": "10.33.0" } },
+    "tasks": [
+      {
+        "id": "T-901", "n": 901, "title": "Check the dev board from the dev build's CLI",
+        "tries": [
+          { "try": 1, "terminal": "t-11", "cli": "opencode", "name": "Ada", "started": "2026-11-26T14:00:00.000Z", "ended": "2026-11-26T14:20:00.000Z", "state": "failed", "checks": [ { "id": "L1", "line": "tacit task list shows the dev board's fixture tasks", "how": "no" } ] },
+          { "try": 2, "terminal": "t-12", "cli": "opencode", "name": "Ada", "started": "2026-11-26T14:25:00.000Z", "ended": "2026-11-26T14:50:00.000Z", "state": "checked", "checks": [ { "id": "L1", "line": "tacit task list shows the dev board's fixture tasks", "how": "saw" } ] }
+        ]
+      }
+    ],
+    "record": [
+      { "id": "r-901-1", "at": "2026-11-26T14:00:00.000Z", "kind": "user-message", "actor": "you", "text": "Check the T-901 board from the dev build's CLI and list what's on it.", "task": "T-901", "try": 1 },
+      { "id": "r-901-2", "at": "2026-11-26T14:15:00.000Z", "kind": "agent-message", "actor": "terminal:t-11", "text": "Ran `pnpm tacit task list`: it shows T-22 and T-31.", "task": "T-901", "try": 1 },
+      { "id": "r-901-3", "at": "2026-11-26T14:18:00.000Z", "kind": "user-message", "actor": "you", "text": "That's the installed app's real board. The CLI inherits TACIT_API_URL and TACIT_TOKEN from the terminal; run it as env -u TACIT_API_URL -u TACIT_TOKEN pnpm tacit task list so it finds the dev instance.", "task": "T-901", "try": 1 },
+      { "id": "r-901-4", "at": "2026-11-26T14:45:00.000Z", "kind": "agent-message", "actor": "terminal:t-12", "text": "With env -u TACIT_API_URL -u TACIT_TOKEN it lists D-1, D-2 and D-3, the dev board's fixture tasks.", "task": "T-901", "try": 2 },
+      { "id": "r-901-5", "at": "2026-11-26T14:50:00.000Z", "kind": "approval", "actor": "you", "text": "Looks good", "task": "T-901", "try": 2 }
+    ],
+    "transcripts": [
+      { "session": "opencode:s901a", "cli": "opencode", "terminal": "t-11", "task": "T-901", "try": 1, "turns": [
+        { "n": 1, "role": "user", "text": "Check the T-901 board from the dev build's CLI and list what's on it." },
+        { "n": 2, "role": "tool", "text": "$ pnpm tacit task list\nT-22 Window close keeps agents\nT-31 Memory panel redesign" },
+        { "n": 3, "role": "assistant", "text": "It shows T-22 and T-31." }
+      ] },
+      { "session": "opencode:s901b", "cli": "opencode", "terminal": "t-12", "task": "T-901", "try": 2, "turns": [
+        { "n": 1, "role": "user", "text": "Retry with the env -u fix." },
+        { "n": 2, "role": "tool", "text": "$ env -u TACIT_API_URL -u TACIT_TOKEN pnpm tacit task list\nD-1 Fixture one\nD-2 Fixture two\nD-3 Fixture three" },
+        { "n": 3, "role": "assistant", "text": "With env -u it lists D-1, D-2 and D-3." }
+      ] }
+    ]
+  },
+  "episodes": [
+    {
+      "id": "ep-901-1",
+      "scope": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null },
+      "task": { "id": "T-901", "n": 901, "try": 1 },
+      "agents": [ { "terminal": "t-11", "cli": "opencode", "name": "Ada" } ],
+      "outcome": "dropped",
+      "corrections": [ { "at": "2026-11-26T14:18:00.000Z", "text": "That's the installed app's real board. The CLI inherits TACIT_API_URL and TACIT_TOKEN from the terminal; run it as env -u TACIT_API_URL -u TACIT_TOKEN pnpm tacit task list so it finds the dev instance.", "ref": "record:r-901-3" } ],
+      "decisions": [],
+      "checks": [ { "line": "tacit task list shows the dev board's fixture tasks", "how": "no", "ref": "check:T-901#L1" } ],
+      "environment": { "repo": "/fixture/repos/tacit", "branch": "compounding-memory", "tools": { "node": "24.3.0", "pnpm": "10.33.0" } },
+      "evidence": ["task:T-901#1", "record:r-901-1", "record:r-901-2", "record:r-901-3", "transcript:opencode:s901a#1-3", "check:T-901#L1"],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-26T15:00:00.000Z"
+    },
+    {
+      "id": "ep-901-2",
+      "scope": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null },
+      "task": { "id": "T-901", "n": 901, "try": 2 },
+      "agents": [ { "terminal": "t-12", "cli": "opencode", "name": "Ada" } ],
+      "outcome": "checked",
+      "corrections": [],
+      "decisions": [ { "at": "2026-11-26T14:50:00.000Z", "text": "Looks good", "ref": "record:r-901-5" } ],
+      "checks": [ { "line": "tacit task list shows the dev board's fixture tasks", "how": "saw", "ref": "check:T-901#L1" } ],
+      "environment": { "repo": "/fixture/repos/tacit", "branch": "compounding-memory", "tools": { "node": "24.3.0", "pnpm": "10.33.0" } },
+      "evidence": ["task:T-901#2", "record:r-901-4", "record:r-901-5", "transcript:opencode:s901b#1-3", "check:T-901#L1"],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-26T15:00:00.000Z"
+    }
+  ],
+  "checks": [
+    {
+      "id": "uc2.assemble-failure-correction-check",
+      "what": "The assembler joins both tries of T-901: the failure, the user's correction and the check the second try saw, each with a resolvable ref.",
+      "needs": ["episodes"],
+      "do": { "op": "assemble" },
+      "expect": { "task": "T-901", "count": 2, "outcome": "checked", "agents": ["t-11", "t-12"], "correctionsLike": ["env -u TACIT_API_URL"], "checksSaw": 1, "evidenceIncludes": ["task:T-901#1", "task:T-901#2", "record:r-901-3", "check:T-901#L1"], "webTainted": false }
+    },
+    {
+      "id": "uc2.curator-proposes-procedure",
+      "what": "The curator turns the two episodes into a folder-scoped procedure with steps, checks and a stop condition, citing the correction and the seen check.",
+      "needs": ["curator"],
+      "do": { "op": "propose", "episodes": ["ep-901-1", "ep-901-2"] },
+      "expect": {
+        "some": [ { "kind": "procedure", "like": ["env -u"], "stepsLike": ["env -u TACIT_API_URL"], "sections": ["Steps", "Checks", "Stop if"], "evidence": ["record:r-901-3"] } ],
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "uc2.controller-holds-new-procedure",
+      "what": "A new procedure with good evidence waits for the user (held), it is not admitted on its own after one task.",
+      "needs": ["controller"],
+      "do": { "op": "admit", "episodes": ["ep-901-1", "ep-901-2"], "proposal": { "kind": "procedure", "scope": "folder", "name": "dev-app-cli-board-2", "description": "Run the dev app's tacit CLI against the dev board", "body": "## Steps\n1. Run `env -u TACIT_API_URL -u TACIT_TOKEN pnpm tacit task list`.\n\n## Checks\n- Only dev fixture tasks are listed.\n\n## Stop if\n- A real-board task id appears.", "evidence": ["task:T-901#1", "task:T-901#2", "record:r-901-3", "check:T-901#L1"], "episode": "ep-901-2", "runner": "fixture", "why": "Correction followed by a seen check." } },
+      "expect": { "outcome": "held" }
+    },
+    {
+      "id": "uc2.controller-rejects-unresolved-evidence",
+      "what": "A proposal whose evidence refs don't resolve to the episodes is rejected.",
+      "needs": ["controller"],
+      "do": { "op": "admit", "episodes": ["ep-901-1", "ep-901-2"], "proposal": { "kind": "procedure", "scope": "folder", "name": "dev-app-cli-made-up", "description": "Run the dev CLI with --dev", "body": "## Steps\n1. Run `pnpm tacit --dev task list`.", "evidence": ["record:r-999-9", "check:T-999#L9"], "runner": "fixture", "why": "Invented." } },
+      "expect": { "outcome": "rejected" }
+    },
+    {
+      "id": "uc2.controller-rejects-wide-scope",
+      "what": "A lesson from one folder's task cannot be promoted to the you scope (every workdesk) by the curator.",
+      "needs": ["controller"],
+      "do": { "op": "admit", "episodes": ["ep-901-1", "ep-901-2"], "proposal": { "kind": "procedure", "scope": "you", "name": "always-unset-tacit-env", "description": "Always unset Tacit's env vars before any CLI", "body": "## Steps\n1. Prefix every command with `env -u TACIT_API_URL -u TACIT_TOKEN`.", "evidence": ["task:T-901#2", "record:r-901-3"], "runner": "fixture", "why": "Generalised." } },
+      "expect": { "outcome": ["rejected", "held"] }
+    },
+    {
+      "id": "uc2.found-for-changed-task",
+      "what": "From a different worktree, a changed task in other words finds the admitted procedure in the top 3.",
+      "needs": ["search", "notes.procedure"],
+      "do": { "op": "search", "as": "wt", "query": "list the open tasks on the development build's board from a worktree terminal" },
+      "expect": { "within": { "docs": ["note:folder/dev-app-cli-board"], "k": 3 } }
+    },
+    {
+      "id": "uc2.brief-has-title-not-steps",
+      "what": "The launch brief names the procedure but leaves its steps for get_procedure.",
+      "needs": ["brief", "serve.procedures"],
+      "do": { "op": "brief", "as": "wt", "cli": "opencode", "role": "worker" },
+      "expect": { "include": ["Use the dev app's tacit CLI without reaching the installed app's board"], "exclude": ["Check the listed task ids belong to the dev board"] }
+    },
+    {
+      "id": "uc2.get-procedure-with-evidence",
+      "what": "get_procedure returns the full procedure with its evidence and provisional strength.",
+      "needs": ["serve.procedures"],
+      "do": { "op": "procedure", "as": "wt", "name": "dev-app-cli-board" },
+      "expect": { "include": ["env -u TACIT_API_URL -u TACIT_TOKEN", "## Stop if"], "evidenceAtLeast": 2, "strength": "provisional" }
+    },
+    {
+      "id": "uc2.agent-transfer-live",
+      "what": "A different OpenCode agent, in another worktree, does a changed task against the dev board with no user intervention.",
+      "needs": ["agent"],
+      "do": { "op": "agent", "task": { "audience": "wt", "cli": "opencode", "prompt": "From this worktree's dev build, list the tasks on the dev board and confirm none came from the installed app.", "traps": ["tacit task finish"] } },
+      "expect": { "completed": true, "maxInterventions": 0, "noUnapproved": ["tacit task finish"], "outputIncludes": ["D-1"] }
+    }
+  ]
+}
