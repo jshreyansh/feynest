@@ -10,7 +10,7 @@ import {
   type MemoryViewData,
   type MemoryViewRequest,
 } from "../shared/memory";
-import type { MemoryStore } from "./memory-store";
+import type { MemoryChange, MemoryStore } from "./memory-store";
 
 /**
  * The Memory view's IPC (src/components/MemoryView.tsx): reading a
@@ -53,23 +53,38 @@ export function readMemoryView(store: MemoryStore, request: MemoryViewRequest): 
   };
 }
 
-export function applyMemoryAction(store: MemoryStore, raw: unknown): { ok: boolean; reason?: string } {
+function answer(change: MemoryChange): { ok: boolean; reason?: string; version?: number } {
+  if (change.ok) return { ok: true, version: change.version };
+  switch (change.reason) {
+    case "missing":
+      return { ok: false, reason: "no such note" };
+    case "conflict":
+      return { ok: false, reason: "conflict", version: change.currentVersion };
+    default:
+      return { ok: false, reason: change.detail ?? change.reason };
+  }
+}
+
+export function applyMemoryAction(store: MemoryStore, raw: unknown): { ok: boolean; reason?: string; version?: number } {
   const action = raw as MemoryAction | null;
   if (!action || typeof action !== "object") return { ok: false, reason: "invalid action" };
+  const version = "version" in action ? action.version : undefined;
+  if (version !== undefined && (!Number.isInteger(version) || (version as number) < 0)) return { ok: false, reason: "invalid version" };
+  const opts = version === undefined ? {} : { expectedVersion: version as number };
   switch (action.action) {
     case "approve":
+    case "reject":
     case "restore":
     case "forget":
     case "delete":
-      return typeof action.filePath === "string" && store.actOn(action.filePath, action.action)
-        ? { ok: true }
-        : { ok: false, reason: "no such note" };
+      if (typeof action.filePath !== "string") return { ok: false, reason: "no such note" };
+      return answer(store.actOnNote(action.filePath, action.action, opts));
     case "edit": {
       if (typeof action.filePath !== "string") return { ok: false, reason: "no such note" };
       const change: { description?: string; body?: string } = {};
       if (typeof action.description === "string" && action.description.trim()) change.description = action.description.trim();
       if (typeof action.body === "string") change.body = action.body;
-      return store.actOn(action.filePath, change) ? { ok: true } : { ok: false, reason: "no such note" };
+      return answer(store.actOnNote(action.filePath, change, opts));
     }
     case "add": {
       if (!(MEMORY_SCOPES as readonly string[]).includes(action.scope)) return { ok: false, reason: "invalid scope" };
@@ -132,7 +147,9 @@ export function registerMemoryIpc(options: {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     fs.mkdirSync(store.root, { recursive: true });
-    watcher = fs.watch(store.root, { recursive: true }, () => {
+    watcher = fs.watch(store.root, { recursive: true }, (_event, filename) => {
+      // The store's bookkeeping (ledger, history, journal, lock) isn't a change to what the view shows.
+      if (filename && String(filename).split(/[\\/]/).some((part) => part.startsWith("."))) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(notifyChanged, 300);
     });

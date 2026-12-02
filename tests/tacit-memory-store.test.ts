@@ -63,23 +63,24 @@ test("pending notes are listed for review, and approving makes them live", () =>
   assert.deepEqual(store.pending().map((n) => n.name), ["from-docs"]);
 });
 
-test("forget marks outdated; the person's forget deletes", () => {
+test("an agent's forget retires (archived); the person's forget erases", () => {
   const { store } = setup();
   const place = { folder: "/repo" };
   store.write("folder", place, { name: "x", kind: "fact", description: "X", body: "x", author: "terminal:a" });
   assert.ok(store.forget("folder", place, "x"));
-  assert.equal(store.get("folder", place, "x")?.status, "outdated");
+  // Outdated now means superseded by another note; a retired note is archived.
+  assert.equal(store.get("folder", place, "x")?.status, "archived");
   assert.ok(store.forget("folder", place, "x", { delete: true }));
   assert.equal(store.get("folder", place, "x"), null);
   assert.equal(store.forget("folder", place, "nothing"), false);
 });
 
-test("the person can restore a note marked outdated from the Memory panel", () => {
+test("the person can restore a note they retired from the Memory panel", () => {
   const { store } = setup();
   const place = { folder: "/repo" };
   const { filePath } = store.write("folder", place, { name: "y", kind: "fact", description: "Y", body: "y", author: "terminal:a" });
   assert.ok(filePath && store.actOn(filePath, "forget"));
-  assert.equal(store.get("folder", place, "y")?.status, "outdated");
+  assert.equal(store.get("folder", place, "y")?.status, "archived");
   // Approving is only for notes waiting for the person; restoring is its own action.
   assert.equal(store.actOn(filePath!, "approve"), false);
   assert.ok(store.actOn(filePath!, "restore"));

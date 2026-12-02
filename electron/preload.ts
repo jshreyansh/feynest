@@ -980,7 +980,7 @@ contextBridge.exposeInMainWorld("tacit", {
       ipcRenderer.invoke("memory:note-status", filePath) as Promise<import("../shared/memory").MemoryNote["status"] | null>,
     /** The person's approve, edit, forget or new note. */
     act: (action: import("../shared/memory").MemoryAction) =>
-      ipcRenderer.invoke("memory:act", action) as Promise<{ ok: boolean; reason?: string }>,
+      ipcRenderer.invoke("memory:act", action) as Promise<{ ok: boolean; reason?: string; version?: number }>,
     /** What an agent was told at its latest launch. */
     launchBrief: (terminalId: string) =>
       ipcRenderer.invoke("memory:launch-brief", terminalId) as Promise<import("../shared/memory").LaunchBrief | null>,

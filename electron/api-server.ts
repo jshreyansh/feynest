@@ -1742,25 +1742,36 @@ export class ApiServer {
       return { ok: false, reason: "this terminal isn't in a linked worktree; use scope folder for the repository" };
     }
 
+    const expected = body?.version;
+    if (expected !== undefined && (!Number.isInteger(expected) || expected < 0)) {
+      throw Object.assign(new Error("version must be the note's version you read (0 for a new note)"), { status: 400 });
+    }
+
     const provenance = this.journalProvenance(terminalId);
-    const result = this.deps.memoryStore.write(scope, place, {
-      name,
-      kind,
-      description,
-      body: noteBody,
-      author: provenance.node,
-      harness: provenance.harness,
-      tainted: provenance.tainted,
-      sources: provenance.session ? [`session:${provenance.session}`] : [],
-      replaces: typeof body?.replaces === "string" ? body.replaces : null,
-    });
-    if (result.action !== "skip") {
+    const result = this.deps.memoryStore.write(
+      scope,
+      place,
+      {
+        name,
+        kind,
+        description,
+        body: noteBody,
+        author: provenance.node,
+        harness: provenance.harness,
+        tainted: provenance.tainted,
+        sources: provenance.session ? [`session:${provenance.session}`] : [],
+        replaces: typeof body?.replaces === "string" ? body.replaces : null,
+      },
+      undefined,
+      expected === undefined ? {} : { expectedVersion: expected },
+    );
+    if (result.action === "add" || result.action === "update") {
       this.deps.recordDecision(
         journalWriteEvent(provenance, { tool: "remember", scope, title: result.name, file: result.filePath ? path.basename(result.filePath) : result.name }),
       );
     }
     return {
-      ok: result.action !== "skip" || result.reason === "unchanged",
+      ok: result.action === "add" || result.action === "update" || (result.action === "skip" && result.reason === "unchanged"),
       ...result,
       ...(result.status === "pending"
         ? { note: result.scope === "you" ? "Saved; it waits for the person's approval before agents see it." : "Saved; web content reached you this turn, so it waits for the person's approval." }
@@ -1769,7 +1780,7 @@ export class ApiServer {
     };
   }
 
-  /** Backs the forget MCP tool: marks a note outdated. The person's notes about themselves are theirs to retire. */
+  /** Backs the forget MCP tool: retires a note (archived, kept). The person's notes about themselves are theirs to retire. */
   private async terminalForget(terminalId: string, body: any) {
     const name = body?.name;
     const scope = body?.scope;
@@ -1808,7 +1819,7 @@ export class ApiServer {
       tainted: provenance.tainted,
       sources: provenance.session ? [`session:${provenance.session}`] : [],
     });
-    if (result.action !== "skip") {
+    if (result.action === "add" || result.action === "update") {
       this.deps.recordDecision(journalWriteEvent(provenance, { tool: "update_handover", scope: "workdesk", title: "handover", file: "handover.md" }));
     }
     return { ok: true, ...result };

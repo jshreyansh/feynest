@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { searchNotes, type MemoryNote } from "../shared/memory";
+import { isServable, searchNotes, type MemoryNote } from "../shared/memory";
 import type { RecallDoc, RecallHit } from "../shared/recall";
 
 /**
@@ -254,8 +254,7 @@ export class RunnerMemoryEngine implements MemoryEngine {
       const ranked = await this.runSearch(index, query, Math.max(limit * 4, 40));
       const visible = new Map<string, MemoryNote>();
       for (const n of opts.notes) {
-        if (n.status === "pending") continue;
-        if (n.status === "outdated" && !opts.includeOutdated) continue;
+        if (!isServable(n, { includeOutdated: opts.includeOutdated })) continue;
         if (n.filePath) visible.set(path.resolve(n.filePath), n);
       }
       const out: MemoryEngineHit[] = [];

@@ -1328,7 +1328,7 @@ export interface TacitAPI {
     /** A saved note's status now, or null when it's gone. */
     noteStatus: (filePath: string) => Promise<import("../../shared/memory").MemoryNote["status"] | null>;
     /** The person's approve, edit, forget or new note. */
-    act: (action: import("../../shared/memory").MemoryAction) => Promise<{ ok: boolean; reason?: string }>;
+    act: (action: import("../../shared/memory").MemoryAction) => Promise<{ ok: boolean; reason?: string; version?: number }>;
     launchBrief: (terminalId: string) => Promise<import("../../shared/memory").LaunchBrief | null>;
     onLaunchBrief: (callback: (terminalId: string) => void) => () => void;
     /** Anything in Tacit's memory changed. */
