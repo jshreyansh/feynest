@@ -298,9 +298,9 @@ export class MemoryStore {
     return this.transitionAt(this.target(scope, place), name, ["pending"], "active", "admitted", opts);
   }
 
-  /** The person's no to a note waiting for approval: kept, archived, never served. */
+  /** Discards an unapproved note while retaining a rejection event for audit. */
   reject(scope: MemoryScope, place: MemoryPlace, name: string, opts: MemoryWriteOptions & { now?: string } = {}): MemoryChange {
-    return this.transitionAt(this.target(scope, place), name, ["pending"], "archived", "rejected", opts);
+    return this.rejectAt(this.target(scope, place), name, opts);
   }
 
   /** Retired: no longer served, kept for the record. Archive is not erase. */
@@ -391,8 +391,11 @@ export class MemoryStore {
   /** A note's earlier versions, oldest first. */
   history(scope: MemoryScope, place: MemoryPlace, name: string): Array<{ version: number; note: MemoryNote }> {
     const dir = this.dirFor(scope, place);
-    if (!dir) return [];
-    const hdir = path.join(dir, HISTORY_DIR, slugify(name));
+    return dir ? this.historyIn(dir, scope, slugify(name)) : [];
+  }
+
+  private historyIn(dir: string, scope: MemoryScope, name: string): Array<{ version: number; note: MemoryNote }> {
+    const hdir = path.join(dir, HISTORY_DIR, name);
     let files: string[];
     try {
       files = fs.readdirSync(hdir);
@@ -587,7 +590,7 @@ export class MemoryStore {
       case "approve":
         return this.transitionAt(t, note.name, ["pending"], "active", "admitted", o);
       case "reject":
-        return this.transitionAt(t, note.name, ["pending"], "archived", "rejected", o);
+        return this.rejectAt(t, note.name, o);
       case "restore":
         return this.transitionAt(t, note.name, ["outdated", "archived", "recheck"], "active", "restored", o);
       case "forget":
@@ -616,6 +619,38 @@ export class MemoryStore {
 
   // -------------------------------------------------------------------------
   // Status changes, history, the journal, the ledger, the lock
+
+  private rejectAt(t: Target | null, name: string, opts: MemoryWriteOptions & { now?: string }): MemoryChange {
+    if (!t) return { ok: false, reason: "no-scope" };
+    const { dir, scope } = t;
+    const slug = slugify(name);
+    const filename = `${slug}${NOTE_EXT}`;
+    const now = opts.now ?? new Date().toISOString();
+    const result = this.withLock(dir, (): MemoryChange => {
+      const note = readNote(path.join(dir, filename), scope, null);
+      if (!note) return { ok: false, reason: "missing" };
+      const conflict = this.checkVersion(note, opts.expectedVersion);
+      if (conflict) return conflict;
+      if (note.status !== "pending") return { ok: false, reason: "state", detail: `${slug} is ${note.status}` };
+
+      const history = this.historyIn(dir, scope, slug);
+      // Older versions of the store could replace a current note in place with
+      // a pending edit. Rejecting that draft should bring back the prior note.
+      const previous = history.findLast((entry) => entry.note.status !== "pending")?.note;
+      const restored = previous ? { ...previous, version: note.version + 1 } : null;
+      const files: JournalEntry["files"] = [{ path: filename, contents: restored ? serializeNote(restored) : null }];
+      for (const entry of history) {
+        if (entry.note.status === "pending") files.push({ path: path.join(HISTORY_DIR, slug, `v${entry.version}${NOTE_EXT}`), contents: null });
+      }
+      const by = opts.by ?? "you";
+      const events = [this.event(dir, note, "rejected", by, now, opts)];
+      if (restored) events.push(this.event(dir, restored, "restored", by, now, opts));
+      this.commit(dir, { files, events });
+      return { ok: true, name: slug, version: restored?.version ?? note.version, status: restored?.status ?? null };
+    });
+    if (result.ok) this.changed();
+    return result;
+  }
 
   private transitionAt(
     t: Target | null,

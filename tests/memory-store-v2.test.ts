@@ -273,10 +273,8 @@ test("a rejected replacement never touches what it would have replaced; the plan
   store.write("folder", place, { name: "deploy-v2", kind: "decision", description: "v2", body: "box 3", author: "terminal:b", tainted: true, replaces: "deploy" });
   assert.ok(store.reject("folder", place, "deploy-v2").ok);
   assert.equal(store.get("folder", place, "deploy")?.status, "active");
-  assert.equal(store.get("folder", place, "deploy-v2")?.status, "archived");
-  // An agent retiring a note that's already out of service is a no-op, not "no such note".
-  assert.equal(store.forget("folder", place, "deploy-v2"), true);
-  assert.equal(store.get("folder", place, "deploy-v2")?.status, "archived");
+  assert.equal(store.get("folder", place, "deploy-v2"), null);
+  assert.ok(store.readLedger().some((event) => event.type === "rejected" && event.note === "deploy-v2"));
 
   const existing = store.list("folder", place);
   const plan = planWrite(existing, "you", { name: "x", kind: "preference", description: "x", body: "x", author: "terminal:c", replaces: "deploy" }, T1);
@@ -284,6 +282,25 @@ test("a rejected replacement never touches what it would have replaced; the plan
   // An active replacement still supersedes at once.
   const live = planWrite(existing, "folder", { name: "deploy-v3", kind: "decision", description: "v3", body: "box 4", author: "terminal:c", replaces: "deploy" }, T1);
   assert.ok(live.action === "add" && live.outdated?.status === "outdated" && live.outdated.replacedBy === "deploy-v3");
+});
+
+test("rejecting a legacy in-place draft restores its admitted version", () => {
+  const { store, root } = setup();
+  store.write("folder", place, { name: "deploy", kind: "decision", description: "Deploy target", body: "box 2", author: "you" });
+  const admitted = store.get("folder", place, "deploy")!;
+  const history = path.join(folderDir(root), ".history", "deploy");
+  fs.mkdirSync(history, { recursive: true });
+  fs.writeFileSync(path.join(history, "v1.md"), serializeNote(admitted));
+  fs.writeFileSync(admitted.filePath!, serializeNote({
+    ...admitted, version: 2, body: "draft box 3", status: "pending", pendingReason: "web", tainted: true,
+  }));
+
+  assert.equal(store.reject("folder", place, "deploy", { expectedVersion: 1 }).ok, false);
+  assert.deepEqual(store.reject("folder", place, "deploy", { expectedVersion: 2 }), {
+    ok: true, name: "deploy", version: 3, status: "active",
+  });
+  assert.equal(store.get("folder", place, "deploy")?.body, "box 2");
+  assert.deepEqual(store.history("folder", place, "deploy").map((entry) => entry.version), [1]);
 });
 
 test("the person's edit of a pending replacement approves it and applies the supersession", () => {
@@ -350,7 +367,8 @@ test("the ledger records each agreed event type, one JSON line each, by month", 
     assert.ok(store.recordEvent("folder", place, { type, note: "c", version: 1, by: "terminal:z", at: T0, evidence: ["task:T-40#t2"] }));
   }
   assert.equal(store.recordEvent("folder", place, { type: "bogus" as never, note: "c", version: 1, by: "x" }), false);
-  store.erase("folder", place, "b", { now: T0 }); // forgotten
+  w("d");
+  store.erase("folder", place, "d", { now: T0 }); // forgotten
 
   const file = path.join(root, ".ledger", "2026-12.jsonl");
   const lines = fs.readFileSync(file, "utf-8").trim().split("\n");
@@ -372,7 +390,8 @@ test("the ledger records each agreed event type, one JSON line each, by month", 
       "outcome:c",
       "auto-enabled:c",
       "auto-disabled:c",
-      "forgotten:b",
+      "admitted:d",
+      "forgotten:d",
     ],
   );
   const first = events[0];
