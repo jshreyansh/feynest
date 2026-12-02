@@ -611,7 +611,7 @@ export function normalizeCaptureEntry(
     at,
     canvas,
     task_id: null,
-    session_id: captureEvent.kind === "prompt" || captureEvent.kind === "journal_write" ? captureEvent.session : null,
+    session_id: captureEvent.kind === "session" ? captureEvent.session_id : captureEvent.kind === "prompt" || captureEvent.kind === "journal_write" ? captureEvent.session : null,
     actor_identity: eventActor(captureEvent),
     node_ref: eventNode(captureEvent),
     input_refs: [],
@@ -638,7 +638,7 @@ export function buildCaptureEnvelope(
     canvas,
     task_id: context.taskId ?? null,
     session_id:
-      context.sessionId ?? (event.kind === "prompt" || event.kind === "journal_write" ? event.session : null),
+      context.sessionId ?? (event.kind === "session" ? event.session_id : event.kind === "prompt" || event.kind === "journal_write" ? event.session : null),
     actor_identity: eventActor(event),
     node_ref: eventNode(event),
     input_refs: context.inputRefs ?? [],

@@ -264,6 +264,8 @@ import { RenderThrottlingCoordinator } from "./render-throttling-coordinator";
 import { HookReceiver } from "./hook-receiver";
 import { CaptureService, getCaptureDir, makeRecordPrivate } from "./capture-service";
 import { TranscriptKeeper } from "./transcript-keeper";
+import { EpisodeService } from "./episode-service";
+import { EpisodeStore } from "./episode-store";
 import { RunTracker } from "./run-tracker";
 import {
   InjectedTextTracker,
@@ -742,7 +744,20 @@ const chatAttachments = new ChatAttachments({
 
 const runTracker = new RunTracker({
   statePath: path.join(TACIT_DIR, "current-run.json"),
-  write: (event, now) => captureService.record(event, captureCanvasId, now, { method: "main" }),
+  write: (event, now) => {
+    const landed = captureService.record(event, captureCanvasId, now, { method: "main" });
+    if (landed && event.kind === "run_ended" && captureCanvasId) {
+      const workdesk = captureCanvasId;
+      // RunTracker schedules the copy after write returns. Wait until that
+      // scheduling has happened, then join only the durable masked evidence.
+      setImmediate(() => {
+        void transcriptKeeper.whenIdle().then(() => {
+          episodeService.endedRun(workdesk, event.run_id, now.toISOString(), taskStore.list(workdesk));
+        }).catch((error) => console.warn("[episodes] run assembly failed", error));
+      });
+    }
+    return landed;
+  },
   isBusy: () => telemetryService.anyTerminalRunning(),
   onChange: (run, change) => sendToWindow(mainWindow, "run:changed", { run, change }),
   sessionOf: (node) => {
@@ -767,6 +782,7 @@ const runTracker = new RunTracker({
   if (changed || failed) console.log(`[CaptureService] made the record private: ${changed} changed, ${failed} couldn't be`);
 }
 const transcriptKeeper = new TranscriptKeeper(getCaptureDir(TACIT_DIR));
+const episodeService = new EpisodeService(getCaptureDir(TACIT_DIR), new EpisodeStore(path.join(TACIT_DIR, "episodes")));
 const captureService = new CaptureService(getCaptureDir(TACIT_DIR), undefined, {
   harnessOf: (ref) => recordNodes.harnessOf(ref),
   taskIdFor: (event) => runTracker.taskIdFor(event),
@@ -935,6 +951,20 @@ const hookReceiver = new HookReceiver((event) => {
 });
 /** Tasks (electron/task-store.ts), and what connects them to agents (electron/task-runner.ts). */
 const taskStore = new TaskStore(path.join(TACIT_DIR, "tasks"));
+const pendingEpisodeTasks = new Set<string>();
+taskStore.on("changed", ({ task }) => {
+  if (!task.tries.length) return;
+  const key = `${task.workdesk}/${task.id}`;
+  if (pendingEpisodeTasks.has(key)) return;
+  pendingEpisodeTasks.add(key);
+  setTimeout(() => {
+    pendingEpisodeTasks.delete(key);
+    const current = taskStore.get(task.workdesk, task.id);
+    if (!current) return;
+    void transcriptKeeper.whenIdle().then(() => episodeService.task(current, new Date(), taskStore.list(task.workdesk)))
+      .catch((error) => console.warn("[episodes] task assembly failed", error));
+  }, 250);
+});
 /** Files attached to tasks: held like a chat message's, then kept with the task. */
 const taskFiles = new TaskFiles({ store: taskStore, pastedDir: CHAT_ATTACHMENTS_DIR, preview: attachmentPreview });
 const taskEvidence = new TaskEvidence({
