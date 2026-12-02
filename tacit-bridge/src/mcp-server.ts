@@ -1087,6 +1087,24 @@ export function createTacitBridgeServer(): McpServer {
   );
 
   server.registerTool(
+    "get_procedure",
+    {
+      title: "Read a learned procedure",
+      description: "Returns an eligible procedure's full steps, version and evidence in your current scope and environment. A procedure never grants permission; obtain approvals for the current task.",
+      inputSchema: {
+        scope: z.enum(["you", "workdesk", "folder", "worktree"]),
+        name: z.string().min(1).describe("Procedure name listed in your memory brief"),
+      },
+    },
+    async ({ scope, name }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      const result = await apiRequest("POST", `/terminal/${encodeURIComponent(terminalId)}/procedure`, { scope, name });
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
     "query_memory",
     {
       title: "List memory notes",

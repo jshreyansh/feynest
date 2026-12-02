@@ -483,7 +483,7 @@ export class MemoryStore {
   }
 
   /** Records a ledger event about a note (served, applied, outcome, auto-enabled…). */
-  recordEvent(scope: MemoryScope, place: MemoryPlace, event: Omit<LedgerEvent, "scope" | "place" | "at"> & { at?: string }): boolean {
+  recordEvent(scope: MemoryScope, place: MemoryPlace, event: Omit<LedgerEvent, "scope" | "place" | "at"> & { at?: string }, opts: { servedProcedureVersion?: number } = {}): boolean {
     const dir = this.dirFor(scope, place);
     if (!dir || !isLedgerEventType(event.type)) return false;
     if (event.evidence?.some((ref) => !isEvidenceRef(ref))) return false;
@@ -491,7 +491,12 @@ export class MemoryStore {
     return this.withLock(dir, () => {
       // Erase uses this same lock. An event written before erase is scrubbed;
       // one arriving after erase must not put the deleted payload back.
-      if (!readNote(path.join(dir, `${name}${NOTE_EXT}`), scope, null)) return false;
+      const current = readNote(path.join(dir, `${name}${NOTE_EXT}`), scope, null);
+      if (!current) return false;
+      // A concurrent edit, withdrawal or forget must not serve a stale procedure.
+      if (opts.servedProcedureVersion !== undefined && (event.type !== "served" || current.kind !== "procedure" ||
+        current.version !== opts.servedProcedureVersion || current.version !== event.version || current.status !== "active" ||
+        current.tainted || current.replacedBy)) return false;
       this.appendEvents([{ ...event, at: event.at ?? new Date().toISOString(), scope, place: this.placeKey(dir), note: name }]);
       return true;
     });
