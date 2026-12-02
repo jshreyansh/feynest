@@ -1,0 +1,26 @@
+{
+  "questions": 60,
+  "categories": {
+    "reworded": 12,
+    "decision": 8,
+    "superseded": 8,
+    "temporal": 8,
+    "howto": 8,
+    "session": 8,
+    "negative": 8
+  },
+  "uniqueIds": 60,
+  "uniqueQueries": 60,
+  "notes": 42,
+  "sessionChunks": 8,
+  "positiveQuestions": 52,
+  "negativeQuestions": 8,
+  "expectedReferences": 52,
+  "forbiddenReferences": 8,
+  "referencesResolve": true,
+  "expectedForbiddenDisjoint": true,
+  "evidenceQuotesExact": true,
+  "engineRuns": 0,
+  "audienceIsolationTested": false,
+  "isolatedEvalQuestionTypecheck": "passed: tsc --noEmit --skipLibCheck --target ES2022 --types node against the copied interface and all 60 rows"
+}
