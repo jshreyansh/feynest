@@ -498,6 +498,9 @@ test("forget erases the note, its history and its ledger payloads, leaving a bar
 
   const { filePath } = store.get("folder", place, "creds")!;
   assert.deepEqual(applyMemoryAction(store, { action: "delete", filePath: filePath! }), { ok: true, version: 2 });
+  assert.equal(store.recordEvent("folder", place, {
+    type: "outcome", note: "creds", version: 2, by: "terminal:b", detail: { result: secret },
+  }), false);
 
   const dir = folderDir(root);
   assert.equal(fs.existsSync(path.join(dir, "creds.md")), false);

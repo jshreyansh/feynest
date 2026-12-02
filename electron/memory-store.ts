@@ -484,8 +484,14 @@ export class MemoryStore {
     const dir = this.dirFor(scope, place);
     if (!dir || !isLedgerEventType(event.type)) return false;
     if (event.evidence?.some((ref) => !isEvidenceRef(ref))) return false;
-    this.appendEvents([{ ...event, at: event.at ?? new Date().toISOString(), scope, place: this.placeKey(dir), note: slugify(event.note) }]);
-    return true;
+    const name = slugify(event.note);
+    return this.withLock(dir, () => {
+      // Erase uses this same lock. An event written before erase is scrubbed;
+      // one arriving after erase must not put the deleted payload back.
+      if (!readNote(path.join(dir, `${name}${NOTE_EXT}`), scope, null)) return false;
+      this.appendEvents([{ ...event, at: event.at ?? new Date().toISOString(), scope, place: this.placeKey(dir), note: name }]);
+      return true;
+    });
   }
 
   /** The ledger's events, oldest first: one month (`YYYY-MM`), or all of it. */
