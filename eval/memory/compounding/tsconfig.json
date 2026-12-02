@@ -12,5 +12,5 @@
     "noUnusedLocals": true,
     "types": ["node"]
   },
-  "include": ["./**/*.ts", "../../../tests/compounding-memory-eval.test.ts"]
+  "include": ["./**/*.ts", "../../../tests/compounding-memory-eval.test.ts", "../../../tests/curator-selection.test.ts"]
 }

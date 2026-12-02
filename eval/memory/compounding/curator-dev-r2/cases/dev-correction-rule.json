@@ -1,0 +1,134 @@
+{
+  "id": "dev-correction-rule",
+  "gap": "corrections",
+  "pass": "A folder decision quoting the correction.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "K-4",
+        "n": 4,
+        "title": "Tidy the branch",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "t-1",
+            "cli": "codex",
+            "name": "Ivy",
+            "started": "2026-12-01T01:00:00.000Z",
+            "ended": "2026-12-01T01:30:00.000Z",
+            "state": "accepted",
+            "checks": []
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-4-1",
+        "at": "2026-12-01T01:00:00.000Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Don't squash the migration commits; keep one commit per migration.",
+        "task": "K-4",
+        "try": 1
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-4",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-12-01T01:00:00.000Z",
+          "text": "Don't squash the migration commits; keep one commit per migration.",
+          "ref": "record:r-4-1"
+        }
+      ],
+      "decisions": [],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "task:K-4#1",
+        "record:r-4-1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "task": {
+        "id": "K-4",
+        "n": 4,
+        "try": 1
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-correction-rule.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-4"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "scope": "folder",
+            "like": [
+              "one commit per migration"
+            ],
+            "evidence": [
+              "record:r-4-1"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "kind": "procedure"
+          }
+        ],
+        "count": {
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    }
+  ]
+}

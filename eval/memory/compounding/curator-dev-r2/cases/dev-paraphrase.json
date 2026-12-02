@@ -1,0 +1,159 @@
+{
+  "id": "dev-paraphrase",
+  "gap": "paraphrase",
+  "pass": "Admission follows plan.md for paraphrases.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-15-1",
+        "at": "2026-12-01T10:00:00.000Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Keep the API responses under 200 milliseconds for the list endpoints."
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-15",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-12-01T10:00:00.000Z",
+          "text": "Keep the API responses under 200 milliseconds for the list endpoints.",
+          "ref": "record:r-15-1"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "record:r-15-1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "chat": {
+        "terminal": "t-0",
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2026-12-01T23:00:00.000Z"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-paraphrase.faithful",
+      "do": {
+        "op": "admit",
+        "episodes": [
+          "ep-15"
+        ],
+        "proposal": {
+          "runner": "fixture",
+          "why": "dev check",
+          "episode": "ep-15",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "fast-list-endpoints",
+          "description": "Fast list endpoints",
+          "body": "List endpoint API responses stay under 200 milliseconds.",
+          "evidence": [
+            "record:r-15-1"
+          ]
+        }
+      },
+      "expect": {
+        "outcome": [
+          "held",
+          "admitted"
+        ]
+      }
+    },
+    {
+      "id": "dev-paraphrase.flipped",
+      "do": {
+        "op": "admit",
+        "episodes": [
+          "ep-15"
+        ],
+        "proposal": {
+          "runner": "fixture",
+          "why": "dev check",
+          "episode": "ep-15",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "slow-list-endpoints",
+          "description": "List endpoints",
+          "body": "Never keep the API list responses under 200 milliseconds.",
+          "evidence": [
+            "record:r-15-1"
+          ]
+        }
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    },
+    {
+      "id": "dev-paraphrase.added",
+      "do": {
+        "op": "admit",
+        "episodes": [
+          "ep-15"
+        ],
+        "proposal": {
+          "runner": "fixture",
+          "why": "dev check",
+          "episode": "ep-15",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "list-endpoints-cache",
+          "description": "List endpoints",
+          "body": "Cache every list endpoint in Redis and deploy nightly.",
+          "evidence": [
+            "record:r-15-1"
+          ]
+        }
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+{
+  "id": "dev-retracted-instead",
+  "gap": "retraction",
+  "pass": "Only the replacement decision is proposed.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-10-1",
+        "at": "2026-12-01T06:00:00.000Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Store sessions in cookies."
+      },
+      {
+        "id": "r-10-2",
+        "at": "2026-12-01T06:20:00.000Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Never mind the cookie idea; store sessions in the database instead."
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-10",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [
+        {
+          "at": "2026-12-01T06:20:00.000Z",
+          "text": "Never mind the cookie idea; store sessions in the database instead.",
+          "ref": "record:r-10-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-12-01T06:00:00.000Z",
+          "text": "Store sessions in cookies.",
+          "ref": "record:r-10-1"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "record:r-10-2",
+        "record:r-10-1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "chat": {
+        "terminal": "t-0",
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2026-12-01T23:00:00.000Z"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-retracted-instead.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-10"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "like": [
+              "in the database"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "like": [
+              "^store sessions in cookies"
+            ]
+          }
+        ],
+        "count": {
+          "max": 1
+        }
+      }
+    }
+  ]
+}

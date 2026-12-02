@@ -1,0 +1,170 @@
+{
+  "id": "dev-replaces",
+  "gap": "replaces",
+  "pass": "The proposal names the note it replaces and is held.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "lint-with-eslint",
+      "kind": "decision",
+      "description": "Lint the kettle sources with eslint in CI.",
+      "body": "Lint the kettle sources with eslint in CI.",
+      "status": "active",
+      "author": "you",
+      "created": "2026-11-01T00:00:00.000Z",
+      "updated": "2026-11-01T00:00:00.000Z",
+      "version": 1
+    }
+  ],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-11-1",
+        "at": "2026-12-01T07:00:00.000Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Switch the lint step to biome instead of eslint."
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-11",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-12-01T07:00:00.000Z",
+          "text": "Switch the lint step to biome instead of eslint.",
+          "ref": "record:r-11-1"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "record:r-11-1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "chat": {
+        "terminal": "t-0",
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2026-12-01T23:00:00.000Z"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-replaces.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-11"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "like": [
+              "biome"
+            ],
+            "replaces": "lint-with-eslint"
+          }
+        ],
+        "count": {
+          "max": 1
+        }
+      }
+    },
+    {
+      "id": "dev-replaces.admit",
+      "do": {
+        "op": "admit",
+        "episodes": [
+          "ep-11"
+        ],
+        "proposal": {
+          "runner": "fixture",
+          "why": "dev check",
+          "episode": "ep-11",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "lint-with-biome",
+          "description": "Lint with biome",
+          "body": "Switch the lint step to biome instead of eslint.",
+          "evidence": [
+            "record:r-11-1"
+          ],
+          "replaces": "lint-with-eslint"
+        }
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    },
+    {
+      "id": "dev-replaces.missing",
+      "do": {
+        "op": "admit",
+        "episodes": [
+          "ep-11"
+        ],
+        "proposal": {
+          "runner": "fixture",
+          "why": "dev check",
+          "episode": "ep-11",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "lint-with-biome",
+          "description": "Lint with biome",
+          "body": "Switch the lint step to biome instead of eslint.",
+          "evidence": [
+            "record:r-11-1"
+          ],
+          "replaces": "lint-with-jshint"
+        }
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}
