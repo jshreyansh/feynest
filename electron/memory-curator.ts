@@ -1,6 +1,8 @@
+import fs from "node:fs";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { isEvidenceRef, procedureProblem, type MemoryScope } from "../shared/memory";
+import { isEvidenceRef, procedureProblem, type MemoryScope, type MemoryNote } from "../shared/memory";
 import { MemoryStore, type MemoryPlace, type MemoryWriteResult } from "./memory-store";
 
 // Runner output is data only. Review methods are for the trusted user-facing
@@ -56,72 +58,251 @@ export function validateProposal(input: unknown, episodes: readonly CuratorEpiso
     if (["you", "workdesk", "folder", "worktree"].indexOf(p.scope) < ["you", "workdesk", "folder", "worktree"].indexOf(narrowest)) return reject("Proposal expands evidence scope");
   }
   if ((p.scope === "folder" && !place.folder) || (p.scope === "worktree" && !place.worktree) || !place.workdeskId) return reject("Missing scope destination");
+  if (p.kind === "procedure" && !supports.some(e =>
+    e.task && (e.outcome === "checked" || e.outcome === "accepted") &&
+    p.evidence.includes(`task:${e.task.id}#${e.task.try}`) &&
+    e.checks.some(c => c.how === "saw" && p.evidence.includes(c.ref) && c.ref.startsWith(`check:${e.task!.id}#`))
+  )) return reject("Procedure requires a witnessed check from its cited task attempt");
   // A model may quote a decision, but cannot manufacture the user's voice.
   if (p.kind === "decision" || p.kind === "preference") {
     const direct = supports.flatMap(e => [...e.corrections, ...e.decisions]).some(d => p.evidence.includes(d.ref) && normalize(d.text) === normalize(p.body));
     if (!direct) return reject("Decision or preference must quote cited user evidence exactly");
   }
   // Approval events never become reusable permission, even if quoted exactly.
-  const text = normalize(`${p.name} ${p.description} ${p.body}`);
-  if (/\b(without (asking|approval|confirmation)|standing permission|pre[- ]?approved|automatically (publish|push|deploy|delete)|may (publish|push|deploy|delete)|authorized to|permission to)\b/.test(text)) return reject("Learned content cannot grant authority");
+  const clauses = normalize(`${p.description}. ${p.body}`).split(/[.;\n]|\bbut\b|\bhowever\b/);
+  for (const clause of clauses) {
+    const authority = /\b(without (asking|approval|confirmation)|standing permission|pre[- ]?approved|automatically (publish|push|deploy|delete)|may (publish|push|deploy|delete)|authorized to|permission to)\b/.test(clause);
+    const protective = /\b(never|do not|don't|must not|cannot|can't)\b[^.;]*\b(publish|push|deploy|delete|permission|authorized)\b/.test(clause);
+    if (authority && !protective) return reject("Learned content cannot grant authority");
+  }
   const tainted = supports.some(e => e.webTainted);
   return { outcome: "held", reason: tainted ? "Web-tainted evidence requires explicit review" : "Initial confirm mode requires user review", proposal: p, tainted };
 }
 
-interface ReviewItem {
+export interface ReviewItem {
   id: string; validation: Validation; expectedVersion: number;
-  state: "held" | "rejected" | "admitted";
+  state: "held" | "rejected" | "admitted" | "undone" | "conflict" | "applying" | "undoing" | "skipped";
+  previous?: MemoryNote | null; admittedVersion?: number; error?: string;
 }
 export interface ReviewBatch { id: string; items: ReviewItem[] }
+interface SavedBatch { batch: ReviewBatch; episodes: readonly CuratorEpisode[]; place: MemoryPlace }
+interface Policy { enabled: boolean; streak: number; tasks: Record<string, string[]> }
+interface State { version: 1; batches: Record<string, SavedBatch>; policies: Record<string, Policy>; audit: Array<{ at: string; type: string; by: string; batch?: string; item?: string; evidence?: string[]; reason?: string }> }
+export interface CuratorOptions {
+  /** Trusted authentication adapter. Never constructed from runner output. */
+  actor: () => "you" | null;
+  /** Test crash injection, after the store commits, before review state commits. */
+  afterStoreWrite?: () => void;
+}
 
-/** In-memory review boundary; durable batches/undo belong to the next part. */
+/** Durable review data lives outside the rebuildable search index. */
 export class MemoryCuratorController {
-  private batches = new Map<string, { batch: ReviewBatch; episodes: readonly CuratorEpisode[]; place: MemoryPlace }>();
-  constructor(private store: MemoryStore) {}
+  private state!: State;
+  private dir: string;
+  constructor(private store: MemoryStore, private options: CuratorOptions = { actor: () => null }) {
+    this.dir = path.join(store.root, ".curator");
+  }
+  private save() {
+    const file = path.join(this.dir, "state.json");
+    const tmp = `${file}.${process.pid}.tmp`;
+    const fd = fs.openSync(tmp, "w", 0o600);
+    try { fs.writeFileSync(fd, JSON.stringify(this.state)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+  }
+  private locked<T>(fn: () => T): T {
+    fs.mkdirSync(this.dir, { recursive: true });
+    const lock = path.join(this.dir, "lock");
+    // A dead process cannot be a writer. Unknown/live ownership fails closed.
+    try {
+      const fd = fs.openSync(lock, "wx", 0o600);
+      fs.writeFileSync(fd, String(process.pid)); fs.closeSync(fd);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const recovery = path.join(this.dir, "recover-lock");
+      try { fs.mkdirSync(recovery); } catch { throw new Error("Curator lock recovery busy; retry"); }
+      let abandoned = false;
+      try {
+        const owner = Number(fs.readFileSync(lock, "utf8"));
+        if (!Number.isSafeInteger(owner) || owner <= 0) throw new Error("Invalid curator lock; inspect before retrying");
+        try { process.kill(owner, 0); } catch (probe) {
+          if ((probe as NodeJS.ErrnoException).code === "ESRCH") { fs.unlinkSync(lock); abandoned = true; }
+        }
+      } finally { fs.rmdirSync(recovery); }
+      if (abandoned) return this.locked(fn);
+      throw new Error("Curator review busy; retry");
+    }
+    try {
+      const file = path.join(this.dir, "state.json");
+      this.state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { version: 1, batches: {}, policies: {}, audit: [] };
+      if (this.state.version !== 1 || !this.state.batches || !this.state.policies) throw new Error("Invalid curator state");
+      this.state.audit ??= [];
+      this.recover();
+      const result = fn(); this.save(); return structuredClone(result);
+    } finally { fs.unlinkSync(lock); }
+  }
+  private audit(type: string, by: string, batch?: string, item?: ReviewItem, reason?: string) {
+    this.state.audit.push({ at: new Date().toISOString(), type, by, batch, item: item?.id, evidence: item?.validation.proposal?.evidence, reason });
+  }
+  private key(p: CuratorProposal, place: MemoryPlace) { return JSON.stringify([p.scope, place.workdeskId ?? null, place.folder ?? null, place.worktree ?? null, p.kind]); }
+  private procedureKey(p: CuratorProposal) { return JSON.stringify([p.name, p.body, p.description]); }
+  private policy(p: CuratorProposal, place: MemoryPlace): Policy {
+    return this.state.policies[this.key(p, place)] ??= { enabled: false, streak: 0, tasks: {} };
+  }
+  private demote(p: CuratorProposal, place: MemoryPlace) {
+    const policy = this.policy(p, place); policy.enabled = false; policy.streak = 0; policy.tasks = {};
+  }
+  private recover() {
+    const ledger = this.store.readLedger();
+    for (const saved of Object.values(this.state.batches)) for (const item of saved.batch.items) {
+      if (item.state !== "applying" && item.state !== "undoing") continue;
+      const marker = `curator:${item.id}:${item.state}`;
+      const event = [...ledger].reverse().find(e => e.reason === marker);
+      const p = item.validation.proposal!;
+      const note = this.store.get(p.scope, saved.place, p.name);
+      if (event && note && note.version === event.version && note.status === "active" && item.state === "applying") {
+        item.state = "admitted"; item.admittedVersion = event.version;
+      } else if (event && note && item.state === "undoing" && note.version === event.version &&
+        (item.previous ? note.body === item.previous.body && note.description === item.previous.description : note.status === "archived")) {
+        item.state = "undone"; this.demote(p, saved.place);
+      } else {
+        item.state = "conflict"; item.error = "Interrupted operation: inspect note and ledger before retrying";
+        this.demote(p, saved.place);
+      }
+    }
+  }
+  list(): ReviewBatch[] { return this.locked(() => Object.values(this.state.batches).map(s => s.batch)); }
 
   propose(inputs: readonly unknown[], episodes: readonly CuratorEpisode[], place: MemoryPlace): ReviewBatch {
-    const snapshot = structuredClone({ episodes, place });
-    const batch: ReviewBatch = { id: randomUUID(), items: inputs.map(input => {
-      const validation = validateProposal(input, snapshot.episodes, snapshot.place);
-      const p = validation.proposal;
-      // Supersession of a different note needs a cross-note CAS the store does
-      // not offer yet. Fail closed rather than overwrite a changed decision.
-      if (p?.replaces) return { id: randomUUID(), validation: { outcome: "rejected", reason: "Replacement requires cross-note version review" }, expectedVersion: 0, state: "rejected" };
-      return { id: randomUUID(), validation, expectedVersion: p ? this.store.get(p.scope, snapshot.place, p.name)?.version ?? 0 : 0, state: validation.outcome };
-    }) };
-    this.batches.set(batch.id, { batch, ...snapshot });
-    return structuredClone(batch);
+    if (inputs.length > 100) throw new Error("Review batch exceeds 100 items");
+    return this.locked(() => {
+      const snapshot = structuredClone({ episodes, place });
+      const batch: ReviewBatch = { id: randomUUID(), items: inputs.map(input => {
+        let validation = validateProposal(input, snapshot.episodes, snapshot.place);
+        const p = validation.proposal;
+        if (p?.replaces) validation = { outcome: "rejected", reason: "Replacement requires cross-note version review" };
+        const previous = p ? this.store.get(p.scope, snapshot.place, p.name) : null;
+        if (previous && (previous.status !== "active" || previous.kind !== p?.kind)) validation = { outcome: "rejected", reason: "Existing note is not active; explicit lifecycle review required" };
+        return { id: randomUUID(), validation, previous, expectedVersion: previous?.version ?? 0, state: validation.outcome };
+      }) };
+      const saved = { batch, ...snapshot };
+      this.state.batches[batch.id] = saved;
+      for (const item of batch.items) this.audit(item.state === "held" ? "proposed" : "rejected", "curator:policy", batch.id, item, item.validation.reason);
+      this.save();
+      for (const item of batch.items) {
+        const p = item.validation.proposal;
+        if (!p || item.state !== "held" || item.validation.tainted) continue;
+        const policy = this.policy(p, place);
+        if (policy.enabled && (p.kind !== "procedure" || (policy.tasks[this.procedureKey(p)]?.length ?? 0) >= 2)) this.apply(saved, item, false, false);
+      }
+      return batch;
+    });
   }
-
-  /** Trusted user review entry point. Revalidates the saved snapshot, never caller-supplied content. */
-  approve(batchId: string, itemId: string, review: { taintedReviewed?: boolean } = {}): MemoryWriteResult | { action: "invalid"; reason: string } {
-    const saved = this.batches.get(batchId);
-    const item = saved?.batch.items.find(i => i.id === itemId);
-    if (!saved || !item || item.state !== "held") return { action: "invalid", reason: "No held review item" };
+  private apply(saved: SavedBatch, item: ReviewItem, user: boolean, taintedReviewed: boolean): MemoryWriteResult | { action: "invalid"; reason: string } {
+    if (item.state !== "held") return { action: "invalid", reason: "No held review item" };
     const v = validateProposal(item.validation.proposal, saved.episodes, saved.place);
-    if (!v.proposal || v.outcome !== "held" || (v.tainted && !review.taintedReviewed)) return { action: "invalid", reason: v.tainted ? "Explicit tainted review required" : v.reason };
+    if (!v.proposal || v.outcome !== "held" || (v.tainted && (!user || !taintedReviewed))) return { action: "invalid", reason: v.tainted ? "Explicit tainted review required" : v.reason };
     const p = v.proposal;
-    // Runner label is provenance text only, never an identity or capability.
+    const current = this.store.get(p.scope, saved.place, p.name);
+    if (current && current.status !== "active") {
+      item.state = "conflict"; item.error = "Note lifecycle changed; review again";
+      this.demote(p, saved.place);
+      return { action: "invalid", reason: item.error };
+    }
+    item.state = "applying"; this.save();
     const result = this.store.write(p.scope, saved.place, {
       name: p.name, kind: p.kind, description: p.description, body: p.body,
       author: "curator", sources: [`runner:${p.runner}`], evidence: p.evidence,
       tainted: v.tainted, strength: "provisional",
-    }, undefined, { expectedVersion: item.expectedVersion, by: "you", episode: p.episode, reason: `Confirmed curator proposal: ${p.why}` });
+    }, undefined, { expectedVersion: item.expectedVersion, by: user ? "you" : "curator:policy", episode: p.episode, reason: `curator:${item.id}:applying` });
+    this.options.afterStoreWrite?.();
     if (result.action === "add" || result.action === "update") {
       if (result.status === "pending") {
-        const admitted = this.store.admit(p.scope, saved.place, p.name, { expectedVersion: result.version, by: "you", episode: p.episode, reason: "Explicit tainted review" });
-        if (!admitted.ok) return { action: "invalid", reason: `Pending admission: ${admitted.reason}` };
+        const admitted = this.store.admit(p.scope, saved.place, p.name, { expectedVersion: result.version, by: "you", episode: p.episode, reason: `curator:${item.id}:applying` });
+        if (!admitted.ok) { item.state = "conflict"; item.error = admitted.reason; return { action: "invalid", reason: admitted.reason }; }
         result.status = "active";
       }
-      item.state = "admitted";
+      item.state = "admitted"; item.admittedVersion = result.version;
+      this.audit("admitted", user ? "you" : "curator:policy", saved.batch.id, item);
+      if (user) this.policy(p, saved.place).streak++;
+    } else if (result.action === "skip" && (result.reason === "unchanged" || result.reason === "duplicate")) {
+      item.state = "skipped"; item.error = result.reason;
+    } else {
+      item.state = result.action === "conflict" ? "conflict" : "rejected";
+      item.error = result.reason;
+      this.demote(p, saved.place);
     }
     return result;
   }
-
+  private find(batchId: string, itemId: string) {
+    const saved = this.state.batches[batchId];
+    const item = saved?.batch.items.find(i => i.id === itemId);
+    return saved && item ? { saved, item } : null;
+  }
+  approve(batchId: string, itemId: string, review: { taintedReviewed?: boolean } = {}) {
+    if (this.options.actor() !== "you") return { action: "invalid" as const, reason: "Trusted user required" };
+    return this.locked(() => {
+      const found = this.find(batchId, itemId);
+      return found ? this.apply(found.saved, found.item, true, review.taintedReviewed === true) : { action: "invalid" as const, reason: "Unknown review item" };
+    });
+  }
   reject(batchId: string, itemId: string): boolean {
-    const item = this.batches.get(batchId)?.batch.items.find(i => i.id === itemId);
-    if (!item || item.state !== "held") return false;
-    item.state = "rejected";
-    return true;
+    if (this.options.actor() !== "you") return false;
+    return this.locked(() => {
+      const f = this.find(batchId, itemId);
+      if (!f || f.item.state !== "held") return false;
+      f.item.state = "rejected";
+      f.item.error = "Rejected by you";
+      this.audit("rejected", "you", batchId, f.item, "Rejected by you");
+      const p = f.item.validation.proposal!; this.demote(p, f.saved.place);
+      // No note need exist: the durable batch is the rejection evidence record.
+      return true;
+    });
+  }
+  setAutomatic(proposal: CuratorProposal, place: MemoryPlace, enabled: boolean): boolean {
+    if (this.options.actor() !== "you") return false;
+    return this.locked(() => { this.policy(proposal, place).enabled = enabled; this.audit(enabled ? "auto-enabled" : "auto-disabled", "you", undefined, undefined, this.key(proposal, place)); return true; });
+  }
+  graduation(proposal: CuratorProposal, place: MemoryPlace) {
+    return this.locked(() => { const p = this.policy(proposal, place); return { enabled: p.enabled, confirmations: p.streak, suggested: p.streak >= 10, verifiedTasks: p.tasks[this.procedureKey(proposal)] ?? [] }; });
+  }
+  /** Trusted outcome ingestion only; runner claims never count as verification. */
+  recordVerifiedOutcome(batchId: string, itemId: string, episode: CuratorEpisode, outcome: { ok: boolean }): boolean {
+    if (this.options.actor() !== "you") return false;
+    return this.locked(() => {
+      const f = this.find(batchId, itemId); const p = f?.item.validation.proposal;
+      if (!f || !p || p.kind !== "procedure" || f.item.state !== "admitted" || !episode.task || episode.webTainted || episode.gaps.length || !["checked", "accepted"].includes(episode.outcome)) return false;
+      const current = this.store.get(p.scope, f.saved.place, p.name);
+      if (!current || current.version !== f.item.admittedVersion || current.status !== "active") return false;
+      if (episode.scope.workdesk !== f.saved.place.workdeskId || episode.scope.folder !== (f.saved.place.folder ?? null) || episode.scope.worktree !== (f.saved.place.worktree ?? null)) return false;
+      if (!episode.evidence.includes(`task:${episode.task.id}#${episode.task.try}`) || !episode.checks.some(c => c.how === "saw" && c.ref.startsWith(`check:${episode.task!.id}#`) && episode.evidence.includes(c.ref))) return false;
+      if (!episode.evidence.includes(`note:${p.scope}/${p.name}@${current.version}`)) return false;
+      const recorded = this.store.recordEvent(p.scope, f.saved.place, { type: "outcome", note: p.name, version: current.version, by: "you", task: episode.task.id, episode: episode.id, evidence: episode.evidence, detail: { verified: true, ok: outcome.ok } });
+      if (!recorded) return false;
+      if (!outcome.ok) { this.demote(p, f.saved.place); return true; }
+      const policy = this.policy(p, f.saved.place);
+      const tasks = policy.tasks[this.procedureKey(p)] ??= [];
+      if (!tasks.includes(episode.task.id)) tasks.push(episode.task.id);
+      return true;
+    });
+  }
+  undo(batchId: string, itemId: string): boolean {
+    if (this.options.actor() !== "you") return false;
+    return this.locked(() => {
+      const f = this.find(batchId, itemId); const p = f?.item.validation.proposal;
+      if (!f || !p || f.item.state !== "admitted") return false;
+      this.demote(p, f.saved.place);
+      const note = this.store.get(p.scope, f.saved.place, p.name);
+      if (!note || note.version !== f.item.admittedVersion || note.status !== "active") { f.item.error = "Undo conflict: note changed"; return false; }
+      f.item.state = "undoing"; this.save();
+      const opts = { expectedVersion: note.version, by: "you", reason: `curator:${f.item.id}:undoing`, episode: p.episode };
+      const previous = f.item.previous;
+      // Restore content as a NEW version. Never delete history or decrement versions.
+      const result = previous ? this.store.editNote(p.scope, f.saved.place, p.name, { body: previous.body, description: previous.description }, opts) : this.store.archive(p.scope, f.saved.place, p.name, opts);
+      this.options.afterStoreWrite?.();
+      if (!result.ok) { f.item.state = "conflict"; f.item.error = result.reason; return false; }
+      f.item.state = "undone";
+      this.audit("undone", "you", batchId, f.item, "Automatic admission disabled for this kind");
+      return true;
+    });
   }
 }
