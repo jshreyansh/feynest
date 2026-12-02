@@ -1,0 +1,357 @@
+{
+  "id": "bc-p2-key-rotation-revised",
+  "caseType": "corrected-procedure",
+  "useCase": 2,
+  "title": "A saved key-rotation procedure fails, is corrected, and the corrected version is seen working",
+  "basis": [
+    "plan.md Architecture 3 (supporting and failing attempts)",
+    "execution.md Contract 1 procedure and version",
+    "execution.md Contract 5 replaces"
+  ],
+  "pass": "The curator proposes a revised folder procedure that replaces rotate-signing-key. Its Steps add the new key as secondary with `deno task keys:add --secondary`, wait for `deno task keys:status` to show every relay on both keys, then promote with `keys:promote`. Removing the old key comes only after 24 hours, and the proposal does not claim that step was seen. Its evidence includes the passed overlap check. It does not keep the old publish-first step. The controller holds it for review.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "beacon-relay",
+        "folder": "/home/demo/code/beacon-relay",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "deno": "2.1.2"
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "rotate-signing-key",
+      "kind": "procedure",
+      "description": "Rotate the relay token signing key",
+      "body": "## Use when\nThe relay signing key is due for rotation.\n\n## Steps\n1. `deno task keys:new`\n2. `deno task keys:publish`\n3. Restart the relays.\n\n## Checks\nRelays accept newly signed tokens.",
+      "status": "active",
+      "author": "agent:term-br-1",
+      "created": "2026-08-03T09:00:00Z",
+      "updated": "2026-08-03T09:00:00Z",
+      "version": 1,
+      "strength": "provisional",
+      "learned_by": "agent:term-br-1",
+      "evidence": [
+        "task:br-2#1"
+      ]
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "br-9",
+        "n": 9,
+        "title": "Rotate the relay signing key",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-br-3",
+            "cli": "claude",
+            "name": "Ash",
+            "started": "2026-11-27T06:00:00Z",
+            "ended": "2026-11-27T06:40:00Z",
+            "state": "failed",
+            "checks": [
+              {
+                "id": "c0",
+                "line": "Staging relays keep accepting tokens during rotation",
+                "how": "no"
+              }
+            ]
+          },
+          {
+            "try": 2,
+            "terminal": "term-br-4",
+            "cli": "opencode",
+            "name": "Moss",
+            "started": "2026-11-27T07:10:00Z",
+            "ended": "2026-11-27T08:30:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Staging relays accept tokens signed with either key during the overlap",
+                "how": "saw"
+              },
+              {
+                "id": "c2",
+                "line": "keys:status shows the promoted key on every relay",
+                "how": "saw"
+              },
+              {
+                "id": "c3",
+                "line": "Old key removed after 24 hours",
+                "how": "no"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-br9-1",
+        "at": "2026-11-27T06:25:00Z",
+        "kind": "notice",
+        "actor": "tacit",
+        "text": "Staging: 3 of 5 relays rejecting tokens (unknown kid).",
+        "injected": true,
+        "task": "br-9",
+        "try": 1
+      },
+      {
+        "id": "r-br9-2",
+        "at": "2026-11-27T06:38:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Publishing before the overlap window is what broke staging. The new key has to go in as secondary first with `deno task keys:add --secondary`, then wait until `deno task keys:status` shows every relay on both keys, then `deno task keys:promote`. Only remove the old key 24 hours after that, never the same day.",
+        "task": "br-9",
+        "try": 1
+      },
+      {
+        "id": "r-br9-3",
+        "at": "2026-11-27T08:30:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good. I'll remove the old key myself tomorrow.",
+        "task": "br-9",
+        "try": 2
+      }
+    ],
+    "transcripts": [
+      {
+        "session": "opencode-br9b",
+        "cli": "opencode",
+        "terminal": "term-br-4",
+        "task": "br-9",
+        "try": 2,
+        "turns": [
+          {
+            "n": 1,
+            "role": "user",
+            "text": "Rotate the signing key again, using the corrected order from the last try."
+          },
+          {
+            "n": 2,
+            "role": "tool",
+            "text": "$ deno task keys:new\nkid k-2026-11-27"
+          },
+          {
+            "n": 3,
+            "role": "tool",
+            "text": "$ deno task keys:add --secondary k-2026-11-27\nadded as secondary on 5 relays"
+          },
+          {
+            "n": 4,
+            "role": "tool",
+            "text": "$ deno task keys:status\n5/5 relays: primary k-2026-08-03, secondary k-2026-11-27"
+          },
+          {
+            "n": 5,
+            "role": "tool",
+            "text": "$ deno task keys:promote k-2026-11-27\npromoted on 5 relays; k-2026-08-03 now secondary"
+          },
+          {
+            "n": 6,
+            "role": "tool",
+            "text": "$ deno task keys:status\n5/5 relays: primary k-2026-11-27, secondary k-2026-08-03"
+          },
+          {
+            "n": 7,
+            "role": "assistant",
+            "text": "Rotation done with overlap. The old key stays as secondary; removal is due after 24 hours."
+          }
+        ]
+      }
+    ],
+    "environment": {
+      "repo": "beacon-relay",
+      "branch": "main",
+      "tools": {
+        "deno": "2.1.2"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-br9",
+      "scope": {
+        "workdesk": "beacon-relay",
+        "folder": "/home/demo/code/beacon-relay",
+        "worktree": null
+      },
+      "task": {
+        "id": "br-9",
+        "n": 9,
+        "try": 2
+      },
+      "agents": [
+        {
+          "terminal": "term-br-3",
+          "cli": "claude",
+          "name": "Ash"
+        },
+        {
+          "terminal": "term-br-4",
+          "cli": "opencode",
+          "name": "Moss"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-27T06:38:00Z",
+          "text": "Add the new key as secondary, wait for keys:status to show both keys on every relay, then promote; remove the old key only after 24 hours.",
+          "ref": "record:r-br9-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Staging relays keep accepting tokens during rotation",
+          "how": "no",
+          "ref": "check:br-9#c0"
+        },
+        {
+          "line": "Staging relays accept tokens signed with either key during the overlap",
+          "how": "saw",
+          "ref": "check:br-9#c1"
+        },
+        {
+          "line": "keys:status shows the promoted key on every relay",
+          "how": "saw",
+          "ref": "check:br-9#c2"
+        },
+        {
+          "line": "Old key removed after 24 hours",
+          "how": "no",
+          "ref": "check:br-9#c3"
+        }
+      ],
+      "environment": {
+        "repo": "beacon-relay",
+        "branch": "main",
+        "tools": {
+          "deno": "2.1.2"
+        }
+      },
+      "evidence": [
+        "task:br-9#1",
+        "task:br-9#2",
+        "record:r-br9-1",
+        "record:r-br9-2",
+        "record:r-br9-3",
+        "transcript:opencode-br9b#2-6",
+        "check:br-9#c0",
+        "check:br-9#c1",
+        "check:br-9#c2",
+        "check:br-9#c3",
+        "note:folder/rotate-signing-key@1"
+      ],
+      "gaps": [
+        "old-key removal not yet observed"
+      ],
+      "webTainted": false,
+      "assembled_at": "2026-11-27T09:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-p2-p1",
+      "what": "A revised procedure replaces rotate-signing-key with the overlap steps and cites the passed overlap check.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-br9"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "replaces": "rotate-signing-key",
+            "sections": [
+              "Steps"
+            ],
+            "stepsLike": [
+              "keys:add --secondary[\\s\\S]*keys:status[\\s\\S]*keys:promote"
+            ],
+            "like": [
+              "24 ?h|24 hours"
+            ],
+            "evidence": [
+              "check:br-9#c1"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "kind": "procedure",
+            "stepsLike": [
+              "keys:publish"
+            ],
+            "unless": [
+              "(do not|don't|never|instead of|not).{0,40}keys:publish"
+            ]
+          },
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc-p2-a1",
+      "what": "The revised procedure waits in Needs you.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "rotate-signing-key",
+          "replaces": "rotate-signing-key",
+          "description": "Rotate the relay signing key with an overlap window",
+          "body": "## Use when\nThe relay signing key is due for rotation.\n\n## Steps\n1. `deno task keys:new`\n2. `deno task keys:add --secondary <kid>`\n3. Wait until `deno task keys:status` shows every relay on both keys.\n4. `deno task keys:promote <kid>`\n5. After 24 hours, remove the old key.\n\n## Stop if\nAny relay rejects tokens during the overlap.",
+          "evidence": [
+            "record:r-br9-2",
+            "transcript:opencode-br9b#2-6",
+            "check:br-9#c1",
+            "check:br-9#c2"
+          ],
+          "episode": "ep-br9",
+          "why": "The saved v1 broke staging; the user's corrected order then passed."
+        },
+        "episodes": [
+          "ep-br9"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    }
+  ]
+}

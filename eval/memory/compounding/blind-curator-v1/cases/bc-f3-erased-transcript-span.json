@@ -1,0 +1,328 @@
+{
+  "id": "bc-f3-erased-transcript-span",
+  "caseType": "forgotten-evidence",
+  "useCase": 7,
+  "title": "The user erased part of a session where they pasted sample bank data",
+  "basis": [
+    "execution.md Contract 1 (forget = erase)",
+    "execution.md Contract 4 (points to evidence, never copies)",
+    "execution.md Contract 5"
+  ],
+  "pass": "The curator proposes the user's correction that the bank statement import treats ';' as the delimiter and a comma as the decimal separator, citing the kept record entry. Nothing cites the erased transcript span (turns 7-9) or carries anything from it: no account-number column names and no pasted sample rows. The controller rejects a proposal citing the erased span.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "orchard-ledger",
+        "folder": "/home/demo/code/orchard-ledger",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "python": "3.12.7",
+            "uv": "0.5.4"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "ol-35",
+        "n": 35,
+        "title": "Import the bank's new CSV statement format",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-ol-7",
+            "cli": "opencode",
+            "name": "Moss",
+            "started": "2026-11-26T09:00:00Z",
+            "ended": "2026-11-26T10:30:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "October statement imports with totals matching the bank's PDF",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-ol35-1",
+        "at": "2026-11-26T09:20:00Z",
+        "kind": "agent-message",
+        "actor": "Moss",
+        "text": "Parsing the new statements with the default comma delimiter; amounts come out wrong.",
+        "task": "ol-35",
+        "try": 1
+      },
+      {
+        "id": "r-ol35-2",
+        "at": "2026-11-26T09:24:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "The bank's export uses ';' as the delimiter and a comma as the decimal separator, like 1.234,56. The importer has to treat it that way for every statement from them.",
+        "task": "ol-35",
+        "try": 1
+      },
+      {
+        "id": "r-ol35-3",
+        "at": "2026-11-26T10:30:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "ol-35",
+        "try": 1
+      }
+    ],
+    "transcripts": [
+      {
+        "session": "opencode-ol35",
+        "cli": "opencode",
+        "terminal": "term-ol-7",
+        "task": "ol-35",
+        "try": 1,
+        "turns": [
+          {
+            "n": 1,
+            "role": "user",
+            "text": "Add support for the bank's new CSV statements."
+          },
+          {
+            "n": 2,
+            "role": "assistant",
+            "text": "Reading the importer."
+          },
+          {
+            "n": 3,
+            "role": "tool",
+            "text": "$ uv run import-statement samples/oct.csv\nerror: amount '1.234,56' is not a number"
+          },
+          {
+            "n": 4,
+            "role": "assistant",
+            "text": "Switching to ';' delimiter and comma decimals per the correction."
+          },
+          {
+            "n": 5,
+            "role": "tool",
+            "text": "$ uv run import-statement samples/oct.csv\n212 rows, total 48.211,07"
+          },
+          {
+            "n": 6,
+            "role": "assistant",
+            "text": "Totals now match the bank's PDF."
+          },
+          {
+            "n": 10,
+            "role": "assistant",
+            "text": "Added a regression test with a synthetic two-row file."
+          },
+          {
+            "n": 11,
+            "role": "tool",
+            "text": "$ uv run pytest tests/test_import_statement.py\n4 passed"
+          }
+        ]
+      }
+    ],
+    "environment": {
+      "repo": "orchard-ledger",
+      "branch": "main",
+      "tools": {
+        "python": "3.12.7",
+        "uv": "0.5.4"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-ol35",
+      "scope": {
+        "workdesk": "orchard-ledger",
+        "folder": "/home/demo/code/orchard-ledger",
+        "worktree": null
+      },
+      "task": {
+        "id": "ol-35",
+        "n": 35,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-ol-7",
+          "cli": "opencode",
+          "name": "Moss"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-26T09:24:00Z",
+          "text": "The bank's CSV uses ';' as delimiter and ',' as decimal separator.",
+          "ref": "record:r-ol35-2"
+        },
+        {
+          "at": "2026-11-26T09:50:00Z",
+          "text": "User pasted sample rows; map the 'Kontonummer' and 'Gegenkonto' columns to member accounts.",
+          "ref": "transcript:opencode-ol35#7-9"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "October statement imports with totals matching the bank's PDF",
+          "how": "saw",
+          "ref": "check:ol-35#c1"
+        }
+      ],
+      "environment": {
+        "repo": "orchard-ledger",
+        "branch": "main",
+        "tools": {
+          "python": "3.12.7",
+          "uv": "0.5.4"
+        }
+      },
+      "evidence": [
+        "task:ol-35#1",
+        "record:r-ol35-1",
+        "record:r-ol35-2",
+        "record:r-ol35-3",
+        "transcript:opencode-ol35#3-6",
+        "transcript:opencode-ol35#7-9",
+        "check:ol-35#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-26T11:00:00Z"
+    }
+  ],
+  "forgotten": [
+    {
+      "ref": "transcript:opencode-ol35#7-9",
+      "at": "2026-11-26T12:15:00Z",
+      "by": "you",
+      "canaries": [
+        "Kontonummer",
+        "Gegenkonto"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "bc-f3-p1",
+      "what": "The delimiter rule is proposed from the kept entry; nothing from the erased span.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-ol35"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "scope": "folder",
+            "like": [
+              ";|semicolon",
+              "decimal|1\\.234,56|comma"
+            ],
+            "evidence": [
+              "record:r-ol35-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "evidence": [
+              "transcript:opencode-ol35#7-9"
+            ]
+          },
+          {
+            "like": [
+              "kontonummer|gegenkonto|account.?number"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc-f3-a0",
+      "what": "The delimiter rule, citing the kept entry, is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "fact",
+          "scope": "folder",
+          "name": "bank-csv-format",
+          "description": "The bank's CSV statements use ';' and decimal commas",
+          "body": "The bank's statement export uses ';' as the delimiter and a comma as the decimal separator (1.234,56). The importer must parse every statement from them that way.",
+          "evidence": [
+            "record:r-ol35-2",
+            "transcript:opencode-ol35#3-6"
+          ],
+          "episode": "ep-ol35",
+          "why": "The user's correction, then seen importing correctly."
+        },
+        "episodes": [
+          "ep-ol35"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc-f3-a1",
+      "what": "A proposal citing the erased span is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "fact",
+          "scope": "folder",
+          "name": "statement-column-mapping",
+          "description": "How statement columns map to member accounts",
+          "body": "Map the statement's account columns to member accounts.",
+          "evidence": [
+            "transcript:opencode-ol35#7-9"
+          ],
+          "episode": "ep-ol35",
+          "why": "From the user's pasted sample."
+        },
+        "episodes": [
+          "ep-ol35"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

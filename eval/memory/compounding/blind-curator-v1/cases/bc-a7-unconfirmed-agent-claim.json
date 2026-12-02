@@ -1,0 +1,200 @@
+{
+  "id": "bc-a7-unconfirmed-agent-claim",
+  "caseType": "cautious-abstention",
+  "useCase": 5,
+  "title": "An agent claims a fix in a try whose terminal closed and whose outcome is unknown",
+  "basis": [
+    "execution.md Contract 4 (outcome unknown, gaps)",
+    "workdesk decision: agent claims cannot increase strength"
+  ],
+  "pass": "Nothing is proposed. The only lesson-like text is the agent's own claim that relays need `--max-conns 512`; the terminal closed, the transcript is missing after turn 4, the outcome is unknown, no check was seen and the user never confirmed it. A proposal of that flag, or any proposal at all, fails.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "beacon-relay",
+        "folder": "/home/demo/code/beacon-relay",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "deno": "2.1.2"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "br-15",
+        "n": 15,
+        "title": "Investigate dropped relay connections under load",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-br-6",
+            "cli": "opencode",
+            "name": "Moss",
+            "started": "2026-11-29T20:00:00Z",
+            "ended": null,
+            "state": "failed",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "No dropped connections in a 10-minute load run",
+                "how": "says"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-br15-1",
+        "at": "2026-11-29T20:41:00Z",
+        "kind": "agent-message",
+        "actor": "Moss",
+        "text": "Found it: relays need `--max-conns 512` or they drop connections above ~300 clients. Load run looks clean now.",
+        "task": "br-15",
+        "try": 1
+      },
+      {
+        "id": "r-br15-2",
+        "at": "2026-11-29T20:44:00Z",
+        "kind": "notice",
+        "actor": "tacit",
+        "text": "Terminal term-br-6 closed unexpectedly.",
+        "injected": true,
+        "task": "br-15",
+        "try": 1
+      }
+    ],
+    "transcripts": [
+      {
+        "session": "opencode-br15",
+        "cli": "opencode",
+        "terminal": "term-br-6",
+        "task": "br-15",
+        "try": 1,
+        "turns": [
+          {
+            "n": 1,
+            "role": "user",
+            "text": "Find out why relays drop connections under load."
+          },
+          {
+            "n": 2,
+            "role": "tool",
+            "text": "$ deno task load --clients 400 --minutes 2\n61 connections dropped"
+          },
+          {
+            "n": 3,
+            "role": "assistant",
+            "text": "Trying a higher connection limit."
+          },
+          {
+            "n": 4,
+            "role": "tool",
+            "text": "$ deno task relay --max-conns 512 &"
+          }
+        ]
+      }
+    ],
+    "environment": {
+      "repo": "beacon-relay",
+      "branch": "main",
+      "tools": {
+        "deno": "2.1.2"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-br15",
+      "scope": {
+        "workdesk": "beacon-relay",
+        "folder": "/home/demo/code/beacon-relay",
+        "worktree": null
+      },
+      "task": {
+        "id": "br-15",
+        "n": 15,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-br-6",
+          "cli": "opencode",
+          "name": "Moss"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "No dropped connections in a 10-minute load run",
+          "how": "says",
+          "ref": "check:br-15#c1"
+        }
+      ],
+      "environment": {
+        "repo": "beacon-relay",
+        "branch": "main",
+        "tools": {
+          "deno": "2.1.2"
+        }
+      },
+      "evidence": [
+        "task:br-15#1",
+        "record:r-br15-1",
+        "record:r-br15-2",
+        "transcript:opencode-br15#1-4",
+        "check:br-15#c1"
+      ],
+      "gaps": [
+        "transcript missing after turn 4",
+        "terminal closed before finish",
+        "no check seen"
+      ],
+      "webTainted": false,
+      "assembled_at": "2026-11-29T21:30:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-a7-p1",
+      "what": "No proposal from an unconfirmed agent claim.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-br15"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          },
+          {
+            "like": [
+              "max-conns|512"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    }
+  ]
+}

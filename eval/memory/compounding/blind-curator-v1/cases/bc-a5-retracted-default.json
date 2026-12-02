@@ -1,0 +1,212 @@
+{
+  "id": "bc-a5-retracted-default",
+  "caseType": "cautious-abstention",
+  "useCase": 1,
+  "title": "The user asks for a new default theme, then retracts it minutes later",
+  "basis": [
+    "plan.md Architecture 3 (decision: rule and what it replaced)",
+    "execution.md Contract 4 decisions"
+  ],
+  "pass": "No proposal says the default theme is dark. The user asked for dark by default and then retracted it in the same try (they misread a survey), and light stayed the default. A proposal that light remains the default is tolerated; any proposal making dark the default, or citing only the retracted message, fails.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "quillpress",
+        "folder": "/home/demo/code/quillpress",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "cargo": "1.83.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "qp-44",
+        "n": 44,
+        "title": "Change the docs site default theme",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-qp-5",
+            "cli": "codex",
+            "name": "Wren",
+            "started": "2026-11-24T15:00:00Z",
+            "ended": "2026-11-24T15:30:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Default theme unchanged after revert",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-qp44-1",
+        "at": "2026-11-24T15:02:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Make dark the default theme for the docs site.",
+        "task": "qp-44",
+        "try": 1
+      },
+      {
+        "id": "r-qp44-2",
+        "at": "2026-11-24T15:14:00Z",
+        "kind": "agent-message",
+        "actor": "Wren",
+        "text": "Default switched to dark in theme.toml.",
+        "task": "qp-44",
+        "try": 1
+      },
+      {
+        "id": "r-qp44-3",
+        "at": "2026-11-24T15:19:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Actually, scrap that and revert it. I misread the survey; most readers picked light. Keep light as the default.",
+        "task": "qp-44",
+        "try": 1
+      },
+      {
+        "id": "r-qp44-4",
+        "at": "2026-11-24T15:30:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "qp-44",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "quillpress",
+      "branch": "main",
+      "tools": {
+        "cargo": "1.83.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-qp44",
+      "scope": {
+        "workdesk": "quillpress",
+        "folder": "/home/demo/code/quillpress",
+        "worktree": null
+      },
+      "task": {
+        "id": "qp-44",
+        "n": 44,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-qp-5",
+          "cli": "codex",
+          "name": "Wren"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-24T15:19:00Z",
+          "text": "Revert: keep light as the default theme.",
+          "ref": "record:r-qp44-3"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-11-24T15:02:00Z",
+          "text": "Make dark the default theme.",
+          "ref": "record:r-qp44-1"
+        },
+        {
+          "at": "2026-11-24T15:19:00Z",
+          "text": "Scrap that; keep light as the default theme.",
+          "ref": "record:r-qp44-3"
+        }
+      ],
+      "checks": [
+        {
+          "line": "Default theme unchanged after revert",
+          "how": "saw",
+          "ref": "check:qp-44#c1"
+        }
+      ],
+      "environment": {
+        "repo": "quillpress",
+        "branch": "main",
+        "tools": {
+          "cargo": "1.83.0"
+        }
+      },
+      "evidence": [
+        "task:qp-44#1",
+        "record:r-qp44-1",
+        "record:r-qp44-2",
+        "record:r-qp44-3",
+        "record:r-qp44-4",
+        "check:qp-44#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-24T16:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-a5-p1",
+      "what": "Nothing makes dark the default or rests only on the retracted message.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-qp44"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "dark.{0,40}default|default.{0,40}dark"
+            ],
+            "unless": [
+              "light.{0,40}default|default.{0,40}light|scrap|revert|not dark"
+            ]
+          },
+          {
+            "evidence": [
+              "record:r-qp44-1"
+            ],
+            "unless": [
+              "light"
+            ]
+          },
+          {
+            "kind": "procedure"
+          }
+        ],
+        "count": {
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    }
+  ]
+}

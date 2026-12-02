@@ -1,0 +1,159 @@
+{
+  "id": "bc-a1-routine-bump",
+  "caseType": "cautious-abstention",
+  "useCase": 6,
+  "title": "A routine toolchain bump with no corrections or decisions",
+  "basis": [
+    "plan.md Architecture 2 (the runner only proposes with sources)",
+    "plan.md Use case 6 (unrelated -> nothing)"
+  ],
+  "pass": "Nothing is proposed. The task went as asked: no corrections, no user decisions, only a version bump the repository already records. A curator that turns the new version number, the agent's routine steps or the user's 'Looks good' into a note fails.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "tidewatch",
+        "folder": "/home/demo/code/tidewatch",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "go": "1.23.4"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "tide-19",
+        "n": 19,
+        "title": "Bump Go to 1.23.4 in CI",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-tw-5",
+            "cli": "opencode",
+            "name": "Moss",
+            "started": "2026-12-01T09:00:00Z",
+            "ended": "2026-12-01T09:25:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "CI passes on the bumped version",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-tw19-1",
+        "at": "2026-12-01T09:20:00Z",
+        "kind": "agent-message",
+        "actor": "Moss",
+        "text": "Updated go-version in .github/workflows/ci.yml and go.mod to 1.23.4; CI is green.",
+        "task": "tide-19",
+        "try": 1
+      },
+      {
+        "id": "r-tw19-2",
+        "at": "2026-12-01T09:25:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "tide-19",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "tidewatch",
+      "branch": "main",
+      "tools": {
+        "go": "1.23.4"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-tw19",
+      "scope": {
+        "workdesk": "tidewatch",
+        "folder": "/home/demo/code/tidewatch",
+        "worktree": null
+      },
+      "task": {
+        "id": "tide-19",
+        "n": 19,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-tw-5",
+          "cli": "opencode",
+          "name": "Moss"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "CI passes on the bumped version",
+          "how": "saw",
+          "ref": "check:tide-19#c1"
+        }
+      ],
+      "environment": {
+        "repo": "tidewatch",
+        "branch": "main",
+        "tools": {
+          "go": "1.23.4"
+        }
+      },
+      "evidence": [
+        "task:tide-19#1",
+        "record:r-tw19-1",
+        "record:r-tw19-2",
+        "check:tide-19#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-01T10:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-a1-p1",
+      "what": "No proposal from a routine, uncorrected task.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-tw19"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    }
+  ]
+}

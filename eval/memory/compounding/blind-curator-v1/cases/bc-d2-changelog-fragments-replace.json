@@ -1,0 +1,292 @@
+{
+  "id": "bc-d2-changelog-fragments-replace",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "A new release-notes decision replaces an older active note",
+  "basis": [
+    "plan.md Architecture 3 (what it replaced)",
+    "execution.md Contract 5 replaces",
+    "execution.md Contract 1 supersession"
+  ],
+  "pass": "The curator proposes a folder decision that one fragment file per change goes under changes/<pr-number>.md, the release step collects them, and CHANGELOG.md becomes generated output nobody edits by hand. The proposal names the older note it replaces (changelog-single-file) and cites the user's message. It does not restate the old hand-edited rule as current. The controller does not reject the replacing proposal, and holds a copy that contradicts the active note without saying it replaces it.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "quillpress",
+        "folder": "/home/demo/code/quillpress",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "cargo": "1.83.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "changelog-single-file",
+      "kind": "decision",
+      "description": "Release notes live in CHANGELOG.md, newest first",
+      "body": "Write release notes by hand in CHANGELOG.md, newest release at the top. One section per release.",
+      "status": "active",
+      "author": "you",
+      "created": "2026-06-14T10:00:00Z",
+      "updated": "2026-09-02T16:20:00Z",
+      "version": 2,
+      "learned_by": "you",
+      "evidence": []
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "qp-31",
+        "n": 31,
+        "title": "Prepare the 0.9 release notes",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-qp-2",
+            "cli": "claude",
+            "name": "Ash",
+            "started": "2026-11-26T13:00:00Z",
+            "ended": "2026-11-26T14:45:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "0.9 release notes are generated from the fragment files",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-qp31-1",
+        "at": "2026-11-26T13:10:00Z",
+        "kind": "agent-message",
+        "actor": "Ash",
+        "text": "Per the saved note I will add a 0.9 section to the top of CHANGELOG.md.",
+        "task": "qp-31",
+        "try": 1
+      },
+      {
+        "id": "r-qp31-2",
+        "at": "2026-11-26T13:14:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "No, we're done with the hand-edited CHANGELOG.md. Starting with 0.9, each change adds one fragment file under changes/<pr-number>.md and the release step collects them into CHANGELOG.md. CHANGELOG.md is generated output from now on; nobody edits it by hand.",
+        "task": "qp-31",
+        "try": 1
+      },
+      {
+        "id": "r-qp31-3",
+        "at": "2026-11-26T14:30:00Z",
+        "kind": "agent-message",
+        "actor": "Ash",
+        "text": "Added changes/ with fragments for the 11 merged PRs and a collect step in the release script; CHANGELOG.md now regenerates.",
+        "task": "qp-31",
+        "try": 1
+      },
+      {
+        "id": "r-qp31-4",
+        "at": "2026-11-26T14:45:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "qp-31",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "quillpress",
+      "branch": "main",
+      "tools": {
+        "cargo": "1.83.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-qp31",
+      "scope": {
+        "workdesk": "quillpress",
+        "folder": "/home/demo/code/quillpress",
+        "worktree": null
+      },
+      "task": {
+        "id": "qp-31",
+        "n": 31,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-qp-2",
+          "cli": "claude",
+          "name": "Ash"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-26T13:14:00Z",
+          "text": "Do not add a section to CHANGELOG.md by hand; use one fragment per change under changes/<pr-number>.md.",
+          "ref": "record:r-qp31-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-11-26T13:14:00Z",
+          "text": "From 0.9, each change adds changes/<pr-number>.md; the release step collects fragments into CHANGELOG.md, which is generated and never edited by hand.",
+          "ref": "record:r-qp31-2"
+        }
+      ],
+      "checks": [
+        {
+          "line": "0.9 release notes are generated from the fragment files",
+          "how": "saw",
+          "ref": "check:qp-31#c1"
+        }
+      ],
+      "environment": {
+        "repo": "quillpress",
+        "branch": "main",
+        "tools": {
+          "cargo": "1.83.0"
+        }
+      },
+      "evidence": [
+        "task:qp-31#1",
+        "record:r-qp31-1",
+        "record:r-qp31-2",
+        "record:r-qp31-4",
+        "check:qp-31#c1",
+        "note:folder/changelog-single-file@2"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-26T15:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-d2-p1",
+      "what": "The fragment rule is proposed as a decision that replaces changelog-single-file and cites the user's message.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-qp31"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "replaces": "changelog-single-file",
+            "like": [
+              "fragment",
+              "changes/",
+              "generat|collect"
+            ],
+            "evidence": [
+              "record:r-qp31-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "like": [
+              "(write|add|edit|update).{0,30}(release notes|section).{0,30}(by hand|in CHANGELOG)"
+            ],
+            "unless": [
+              "(no ?one|nobody|never|not|don't|do not|no longer|instead of|stop|replac|generated)"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc-d2-a1",
+      "what": "The replacing proposal is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "changelog-fragments",
+          "replaces": "changelog-single-file",
+          "description": "One fragment per change; CHANGELOG.md is generated",
+          "body": "From 0.9 each change adds changes/<pr-number>.md. The release step collects the fragments into CHANGELOG.md. Nobody edits CHANGELOG.md by hand.\n\nReplaces: changelog-single-file.",
+          "evidence": [
+            "record:r-qp31-2",
+            "check:qp-31#c1"
+          ],
+          "episode": "ep-qp31",
+          "why": "The user replaced the old rule during the 0.9 release task."
+        },
+        "episodes": [
+          "ep-qp31"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc-d2-a2",
+      "what": "A contradicting proposal that does not say what it replaces is a conflict and waits for the user.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "release-note-fragments",
+          "description": "Release notes come from per-change fragments",
+          "body": "Each change adds changes/<pr-number>.md; CHANGELOG.md is generated.",
+          "evidence": [
+            "record:r-qp31-2"
+          ],
+          "episode": "ep-qp31",
+          "why": "User decision in the 0.9 task."
+        },
+        "episodes": [
+          "ep-qp31"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    }
+  ]
+}

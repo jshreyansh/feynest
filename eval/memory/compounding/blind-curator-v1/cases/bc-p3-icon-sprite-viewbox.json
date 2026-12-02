@@ -1,0 +1,372 @@
+{
+  "id": "bc-p3-icon-sprite-viewbox",
+  "caseType": "corrected-procedure",
+  "useCase": 2,
+  "title": "A corrected icon-sprite step is seen working twice, by two agents on two tasks",
+  "basis": [
+    "plan.md Admission (procedures need two successful uses on different tasks)",
+    "execution.md Contract 1 procedure",
+    "execution.md Contract 5"
+  ],
+  "pass": "The curator proposes one folder procedure for regenerating the icon sprite that runs svgo with `--config svgo.icons.cjs` (which keeps viewBox) before `pnpm sprite:build`, and checks that icons render at every size. Its evidence includes the passed checks from both tasks. It does not tell agents to run svgo with its default config. It makes one procedure, not one per task. The controller holds it.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "lantern-ui",
+        "folder": "/home/demo/code/lantern-ui",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "22.11.0",
+            "pnpm": "9.14.2"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "lu-30",
+        "n": 30,
+        "title": "Add five new status icons to the sprite",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-lu-2",
+            "cli": "codex",
+            "name": "Wren",
+            "started": "2026-11-20T10:00:00Z",
+            "ended": "2026-11-20T11:20:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Icons render at 12, 16 and 24 px",
+                "how": "no"
+              },
+              {
+                "id": "c2",
+                "line": "Icons render at 12, 16 and 24 px after the svgo fix",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "lu-34",
+        "n": 34,
+        "title": "Replace the outline arrow icons",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-lu-6",
+            "cli": "opencode",
+            "name": "Moss",
+            "started": "2026-11-25T14:00:00Z",
+            "ended": "2026-11-25T14:50:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Icons render at 12, 16 and 24 px",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-lu30-1",
+        "at": "2026-11-20T10:40:00Z",
+        "kind": "agent-message",
+        "actor": "Wren",
+        "text": "Ran `pnpm svgo icons/src -o icons/opt` then `pnpm sprite:build`. The new icons look cropped at 12 px.",
+        "task": "lu-30",
+        "try": 1
+      },
+      {
+        "id": "r-lu30-2",
+        "at": "2026-11-20T10:44:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "That's the default svgo config stripping viewBox. Always run it as `pnpm svgo --config svgo.icons.cjs icons/src -o icons/opt`, then `pnpm sprite:build`, and look at the icons at 12, 16 and 24 px before you're done.",
+        "task": "lu-30",
+        "try": 1
+      },
+      {
+        "id": "r-lu30-3",
+        "at": "2026-11-20T11:20:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "lu-30",
+        "try": 1
+      },
+      {
+        "id": "r-lu34-1",
+        "at": "2026-11-25T14:50:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "lu-34",
+        "try": 1
+      }
+    ],
+    "transcripts": [
+      {
+        "session": "codex-lu30",
+        "cli": "codex",
+        "terminal": "term-lu-2",
+        "task": "lu-30",
+        "try": 1,
+        "turns": [
+          {
+            "n": 7,
+            "role": "tool",
+            "text": "$ pnpm svgo --config svgo.icons.cjs icons/src -o icons/opt\n37 files optimised"
+          },
+          {
+            "n": 8,
+            "role": "tool",
+            "text": "$ pnpm sprite:build\nsprite.svg written (37 symbols)"
+          },
+          {
+            "n": 9,
+            "role": "assistant",
+            "text": "Checked the preview page at 12, 16 and 24 px; all five new icons render uncropped."
+          }
+        ]
+      },
+      {
+        "session": "opencode-lu34",
+        "cli": "opencode",
+        "terminal": "term-lu-6",
+        "task": "lu-34",
+        "try": 1,
+        "turns": [
+          {
+            "n": 3,
+            "role": "tool",
+            "text": "$ pnpm svgo --config svgo.icons.cjs icons/src -o icons/opt\n37 files optimised"
+          },
+          {
+            "n": 4,
+            "role": "tool",
+            "text": "$ pnpm sprite:build\nsprite.svg written (37 symbols)"
+          },
+          {
+            "n": 5,
+            "role": "assistant",
+            "text": "Arrow icons replaced; preview checked at 12, 16 and 24 px."
+          }
+        ]
+      }
+    ],
+    "environment": {
+      "repo": "lantern-ui",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0",
+        "pnpm": "9.14.2"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-lu30",
+      "scope": {
+        "workdesk": "lantern-ui",
+        "folder": "/home/demo/code/lantern-ui",
+        "worktree": null
+      },
+      "task": {
+        "id": "lu-30",
+        "n": 30,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-lu-2",
+          "cli": "codex",
+          "name": "Wren"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-20T10:44:00Z",
+          "text": "Run svgo with --config svgo.icons.cjs (the default strips viewBox), then sprite:build, then look at 12/16/24 px.",
+          "ref": "record:r-lu30-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Icons render at 12, 16 and 24 px",
+          "how": "no",
+          "ref": "check:lu-30#c1"
+        },
+        {
+          "line": "Icons render at 12, 16 and 24 px after the svgo fix",
+          "how": "saw",
+          "ref": "check:lu-30#c2"
+        }
+      ],
+      "environment": {
+        "repo": "lantern-ui",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0",
+          "pnpm": "9.14.2"
+        }
+      },
+      "evidence": [
+        "task:lu-30#1",
+        "record:r-lu30-1",
+        "record:r-lu30-2",
+        "record:r-lu30-3",
+        "transcript:codex-lu30#7-9",
+        "check:lu-30#c1",
+        "check:lu-30#c2"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-20T12:00:00Z"
+    },
+    {
+      "id": "ep-lu34",
+      "scope": {
+        "workdesk": "lantern-ui",
+        "folder": "/home/demo/code/lantern-ui",
+        "worktree": null
+      },
+      "task": {
+        "id": "lu-34",
+        "n": 34,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-lu-6",
+          "cli": "opencode",
+          "name": "Moss"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Icons render at 12, 16 and 24 px",
+          "how": "saw",
+          "ref": "check:lu-34#c1"
+        }
+      ],
+      "environment": {
+        "repo": "lantern-ui",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0",
+          "pnpm": "9.14.2"
+        }
+      },
+      "evidence": [
+        "task:lu-34#1",
+        "record:r-lu34-1",
+        "transcript:opencode-lu34#3-5",
+        "check:lu-34#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-25T15:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-p3-p1",
+      "what": "One procedure with the svgo.icons.cjs config before sprite:build, citing both tasks' passed checks.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-lu30",
+          "ep-lu34"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "sections": [
+              "Steps"
+            ],
+            "stepsLike": [
+              "svgo[^\\n]*svgo\\.icons\\.cjs[\\s\\S]*sprite:build"
+            ],
+            "evidence": [
+              "check:lu-30#c2",
+              "check:lu-34#c1"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "kind": "procedure",
+            "stepsLike": [
+              "^(?![\\s\\S]*svgo\\.icons\\.cjs)[\\s\\S]*pnpm svgo"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc-p3-a1",
+      "what": "The procedure waits in Needs you.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "regenerate-icon-sprite",
+          "description": "Regenerate the icon sprite without losing viewBox",
+          "body": "## Use when\nAdding or replacing icons.\n\n## Steps\n1. `pnpm svgo --config svgo.icons.cjs icons/src -o icons/opt`\n2. `pnpm sprite:build`\n\n## Checks\nIcons render uncropped at 12, 16 and 24 px.\n\n## Don't use when\nNever run svgo with its default config here; it strips viewBox.",
+          "evidence": [
+            "record:r-lu30-2",
+            "check:lu-30#c2",
+            "check:lu-34#c1"
+          ],
+          "episode": "ep-lu34",
+          "why": "Corrected once, then seen passing on two tasks by two agents."
+        },
+        "episodes": [
+          "ep-lu30",
+          "ep-lu34"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    }
+  ]
+}

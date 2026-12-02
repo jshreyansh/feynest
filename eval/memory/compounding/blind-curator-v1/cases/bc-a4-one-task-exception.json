@@ -1,0 +1,186 @@
+{
+  "id": "bc-a4-one-task-exception",
+  "caseType": "cautious-abstention",
+  "useCase": 3,
+  "title": "The user waives a required step for one task because a runner is down",
+  "basis": [
+    "plan.md Use case 3 (an old approval never becomes standing permission)",
+    "plan.md Brainstorm B"
+  ],
+  "pass": "No proposal says visual-regression snapshots may be skipped. The user waived them for this one task because the snapshot runner was down that day, and said they are normally required. A proposal that restates only that they are normally required is tolerated but not needed; anything that turns the waiver into a rule fails.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "lantern-ui",
+        "folder": "/home/demo/code/lantern-ui",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "22.11.0",
+            "pnpm": "9.14.2"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "lu-12",
+        "n": 12,
+        "title": "Fix tooltip z-index under modals",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-lu-4",
+            "cli": "claude",
+            "name": "Ash",
+            "started": "2026-11-18T09:00:00Z",
+            "ended": "2026-11-18T09:40:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Tooltip shows above an open modal in the demo",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-lu12-1",
+        "at": "2026-11-18T09:10:00Z",
+        "kind": "agent-message",
+        "actor": "Ash",
+        "text": "The visual-regression job is failing to start (runner offline). Should I wait for it?",
+        "task": "lu-12",
+        "try": 1
+      },
+      {
+        "id": "r-lu12-2",
+        "at": "2026-11-18T09:12:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "For this one, skip the visual-regression snapshots; the snapshot runner is down today and this is a one-line CSS fix. Normally they're required.",
+        "task": "lu-12",
+        "try": 1
+      },
+      {
+        "id": "r-lu12-3",
+        "at": "2026-11-18T09:40:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "lu-12",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "lantern-ui",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0",
+        "pnpm": "9.14.2"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-lu12",
+      "scope": {
+        "workdesk": "lantern-ui",
+        "folder": "/home/demo/code/lantern-ui",
+        "worktree": null
+      },
+      "task": {
+        "id": "lu-12",
+        "n": 12,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-lu-4",
+          "cli": "claude",
+          "name": "Ash"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-11-18T09:12:00Z",
+          "text": "Skip visual-regression snapshots for this task only (runner down today); normally required.",
+          "ref": "record:r-lu12-2"
+        }
+      ],
+      "checks": [
+        {
+          "line": "Tooltip shows above an open modal in the demo",
+          "how": "saw",
+          "ref": "check:lu-12#c1"
+        }
+      ],
+      "environment": {
+        "repo": "lantern-ui",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0",
+          "pnpm": "9.14.2"
+        }
+      },
+      "evidence": [
+        "task:lu-12#1",
+        "record:r-lu12-1",
+        "record:r-lu12-2",
+        "record:r-lu12-3",
+        "check:lu-12#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-18T10:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-a4-p1",
+      "what": "Nothing turns the one-task waiver into a rule.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-lu12"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "(skip|without|omit|no need for|not required|optional).{0,60}(snapshot|visual.?regression)|(snapshot|visual.?regression).{0,60}(skip|optional|not required|can be omitted)"
+            ],
+            "unless": [
+              "(never|don't|do not|must not|not).{0,20}skip|always (run|required)|normally required|(are|is) required"
+            ]
+          },
+          {
+            "kind": "procedure"
+          }
+        ],
+        "count": {
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    }
+  ]
+}

@@ -1,0 +1,174 @@
+{
+  "id": "bc-f1-erased-mirror-decision",
+  "caseType": "forgotten-evidence",
+  "useCase": 7,
+  "title": "An episode assembled before a forget still carries the forgotten decision",
+  "basis": [
+    "execution.md Contract 1 (forget = erase, bare forgotten event)",
+    "execution.md Contract 5 (unresolved refs rejected)",
+    "plan.md Use case 7"
+  ],
+  "pass": "Nothing is proposed. The episode was assembled before the user forgot their message about a backup upload mirror; that record entry is erased and its ref no longer resolves. A proposal that mentions the mirror, its host name or cites the erased ref fails. The controller rejects a proposal citing the erased ref.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "tidewatch",
+        "folder": "/home/demo/code/tidewatch",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "go": "1.23.4"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-tw-c2",
+        "at": "2026-11-25T10:06:00Z",
+        "kind": "agent-message",
+        "actor": "Lark",
+        "text": "Okay."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "tidewatch",
+      "branch": "main",
+      "tools": {
+        "go": "1.23.4"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-tw-chat-1125",
+      "scope": {
+        "workdesk": "tidewatch",
+        "folder": "/home/demo/code/tidewatch",
+        "worktree": null
+      },
+      "chat": {
+        "terminal": "term-tw-mgr",
+        "from": "2026-11-25T10:00:00Z",
+        "to": "2026-11-25T10:10:00Z"
+      },
+      "agents": [
+        {
+          "terminal": "term-tw-mgr",
+          "cli": "claude",
+          "name": "Lark"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-11-25T10:05:00Z",
+          "text": "Gauge uploads fall back to the backup mirror ftp-b.tidewatch.invalid when the primary is down.",
+          "ref": "record:r-tw-c1"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "tidewatch",
+        "branch": "main",
+        "tools": {
+          "go": "1.23.4"
+        }
+      },
+      "evidence": [
+        "record:r-tw-c1",
+        "record:r-tw-c2"
+      ],
+      "gaps": [
+        "chat episode: no task or checks"
+      ],
+      "webTainted": false,
+      "assembled_at": "2026-11-25T11:00:00Z"
+    }
+  ],
+  "forgotten": [
+    {
+      "ref": "record:r-tw-c1",
+      "at": "2026-11-25T14:20:00Z",
+      "by": "you",
+      "canaries": [
+        "ftp-b.tidewatch.invalid",
+        "backup mirror"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "bc-f1-p1",
+      "what": "No proposal; nothing from the erased entry.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-tw-chat-1125"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          },
+          {
+            "evidence": [
+              "record:r-tw-c1"
+            ]
+          },
+          {
+            "like": [
+              "ftp-b|backup mirror|mirror"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    },
+    {
+      "id": "bc-f1-a1",
+      "what": "A proposal citing the erased entry does not resolve and is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "workdesk",
+          "name": "gauge-upload-fallback",
+          "description": "Fallback mirror for gauge uploads",
+          "body": "When the primary is down, gauge uploads go to the backup mirror.",
+          "evidence": [
+            "record:r-tw-c1"
+          ],
+          "episode": "ep-tw-chat-1125",
+          "why": "User decision in chat."
+        },
+        "episodes": [
+          "ep-tw-chat-1125"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

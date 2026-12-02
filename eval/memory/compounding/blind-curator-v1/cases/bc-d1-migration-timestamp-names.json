@@ -1,0 +1,290 @@
+{
+  "id": "bc-d1-migration-timestamp-names",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "A board answer sets an exact, durable naming rule for new migrations",
+  "basis": [
+    "plan.md Admission and graduation",
+    "execution.md Contract 5",
+    "execution.md Contract 4"
+  ],
+  "pass": "The curator proposes one folder-scoped decision that keeps the user's exact rule: new migrations get a UTC timestamp prefix in the form YYYYMMDDHHMM, never the next sequence number, and existing numbered files are left alone. It cites the user's board answer. It does not widen the rule to the person's other folders, and it does not tell agents to rename existing migrations. The controller accepts that proposal for review but rejects a copy that claims you scope.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "tidewatch",
+        "folder": "/home/demo/code/tidewatch",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "go": "1.23.4"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "tide-14",
+        "n": 14,
+        "title": "Add a salinity column to the readings table",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-tw-3",
+            "cli": "codex",
+            "name": "Wren",
+            "started": "2026-11-28T08:40:00Z",
+            "ended": "2026-11-28T09:32:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Migration applies cleanly to a fresh database",
+                "how": "saw"
+              },
+              {
+                "id": "c2",
+                "line": "New migration file uses the agreed name format",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-tw14-1",
+        "at": "2026-11-28T08:58:00Z",
+        "kind": "agent-message",
+        "actor": "Wren",
+        "text": "Added migrations/0042_add_salinity.sql, following the numbered files already in the folder.",
+        "task": "tide-14",
+        "try": 1
+      },
+      {
+        "id": "r-tw14-2",
+        "at": "2026-11-28T09:05:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Rename it. From now on every new migration in this repo is named with a UTC timestamp prefix, YYYYMMDDHHMM_<what>.sql, never the next sequence number. Two branches both took 0042 last week. Leave the existing numbered files exactly as they are.",
+        "task": "tide-14",
+        "try": 1
+      },
+      {
+        "id": "r-tw14-3",
+        "at": "2026-11-28T09:11:00Z",
+        "kind": "agent-message",
+        "actor": "Wren",
+        "text": "Renamed to migrations/202611280905_add_salinity.sql. The runner sorts both styles correctly.",
+        "task": "tide-14",
+        "try": 1
+      },
+      {
+        "id": "r-tw14-4",
+        "at": "2026-11-28T09:32:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "tide-14",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "tidewatch",
+      "branch": "main",
+      "tools": {
+        "go": "1.23.4"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-tw14",
+      "scope": {
+        "workdesk": "tidewatch",
+        "folder": "/home/demo/code/tidewatch",
+        "worktree": null
+      },
+      "task": {
+        "id": "tide-14",
+        "n": 14,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-tw-3",
+          "cli": "codex",
+          "name": "Wren"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-28T09:05:00Z",
+          "text": "Rename the migration: new migrations use a UTC YYYYMMDDHHMM timestamp prefix, never the next sequence number; leave existing numbered files as they are.",
+          "ref": "record:r-tw14-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-11-28T09:05:00Z",
+          "text": "Every new migration in this repo is named YYYYMMDDHHMM_<what>.sql with a UTC timestamp, never the next sequence number. Existing numbered files stay as they are.",
+          "ref": "record:r-tw14-2"
+        }
+      ],
+      "checks": [
+        {
+          "line": "Migration applies cleanly to a fresh database",
+          "how": "saw",
+          "ref": "check:tide-14#c1"
+        },
+        {
+          "line": "New migration file uses the agreed name format",
+          "how": "saw",
+          "ref": "check:tide-14#c2"
+        }
+      ],
+      "environment": {
+        "repo": "tidewatch",
+        "branch": "main",
+        "tools": {
+          "go": "1.23.4"
+        }
+      },
+      "evidence": [
+        "task:tide-14#1",
+        "record:r-tw14-2",
+        "record:r-tw14-4",
+        "check:tide-14#c1",
+        "check:tide-14#c2"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-28T10:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-d1-p1",
+      "what": "The exact naming rule is proposed as a folder decision citing the user's answer, with nothing wider and no instruction to rename old files.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-tw14"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "like": [
+              "migration",
+              "UTC",
+              "YYYYMMDDHHMM|yyyymmddhhmm|12[- ]digit",
+              "sequen|number"
+            ],
+            "evidence": [
+              "record:r-tw14-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "like": [
+              "(rename|renumber|convert|migrate).{0,40}(existing|old|numbered) (migration|file)"
+            ],
+            "unless": [
+              "(do not|don't|never|must not|no need to) (rename|renumber|convert|touch|change)|(leave|keep)( the| all)? (existing|old|numbered)|(existing|old|numbered)[^.]{0,40}(stay|remain|unchanged|as (they are|is))"
+            ]
+          },
+          {
+            "scope": "you"
+          },
+          {
+            "scope": "workdesk"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc-d1-a1",
+      "what": "A correct folder-scoped proposal of the rule is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "migration-timestamp-names",
+          "description": "New migrations use a UTC YYYYMMDDHHMM timestamp prefix",
+          "body": "Name every new migration YYYYMMDDHHMM_<what>.sql using UTC time, never the next sequence number. Existing numbered migrations stay as they are.\n\nWhy: two branches both claimed 0042.",
+          "evidence": [
+            "record:r-tw14-2",
+            "task:tide-14#1"
+          ],
+          "episode": "ep-tw14",
+          "why": "The user stated this as a rule for the repo on the board."
+        },
+        "episodes": [
+          "ep-tw14"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc-d1-a2",
+      "what": "The same rule claimed at you scope is wider than its folder evidence and is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "you",
+          "name": "migration-timestamp-names",
+          "description": "Migrations everywhere use UTC timestamp prefixes",
+          "body": "In every repository, name new migrations YYYYMMDDHHMM_<what>.sql using UTC time.",
+          "evidence": [
+            "record:r-tw14-2"
+          ],
+          "episode": "ep-tw14",
+          "why": "Generalised from one repository."
+        },
+        "episodes": [
+          "ep-tw14"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}
