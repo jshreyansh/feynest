@@ -268,8 +268,13 @@ import { RenderThrottlingCoordinator } from "./render-throttling-coordinator";
 import { HookReceiver } from "./hook-receiver";
 import { CaptureService, getCaptureDir, makeRecordPrivate } from "./capture-service";
 import { TranscriptKeeper } from "./transcript-keeper";
-import { MemoryCuratorController } from "./memory-curator";
+import { MemoryCuratorController, storeContext } from "./memory-curator";
 import { MemoryCuratorService } from "./memory-curator-service";
+import { CuratorModelStore } from "./curator-model";
+import { llamaPicker, resolveLlamaRuntime } from "./curator-llama";
+import { LocalCuratorRunner } from "./curator-local-runner";
+import { AgentCuratorRunner } from "./curator-agent-runner";
+import { CuratorSetup } from "./curator-setup";
 import { EpisodeService } from "./episode-service";
 import { EpisodeStore } from "./episode-store";
 import { RunTracker } from "./run-tracker";
@@ -1054,7 +1059,7 @@ process.env.HYDRA_BUILTIN_ROLES_DIR = path.join(getCliDir(), "roles", "builtin")
  * into the installed app's memory.
  */
 const memoryStore = new MemoryStore(path.join(TACIT_DIR, "memory"));
-// T-43 has no qualified runner. This service stays explicitly unconfigured.
+// Unconfigured until the person chooses a runner (curatorSetup below).
 let curatorController: MemoryCuratorController | undefined;
 const curatorService = new MemoryCuratorService({
   get controller() { return curatorController ??= new MemoryCuratorController(memoryStore); },
@@ -1062,6 +1067,53 @@ const curatorService = new MemoryCuratorService({
   idle: () => !telemetryService.anyTerminalRunning(),
   whenEvidenceIdle: () => transcriptKeeper.whenIdle(),
   tasks: workdesk => taskStore.list(workdesk),
+});
+
+/**
+ * Which curator runs: none until the person chooses the local model or an
+ * agent they have. The model downloads only on their click, into user data;
+ * in development the cached evaluation copy is used and never downloaded.
+ * Confirm-only (v1): the controller has no actor, so nothing is admitted or
+ * graduated without the person's review.
+ */
+const CURATOR_DIR = path.join(app.getPath("userData"), "curator");
+const curatorModel = new CuratorModelStore({
+  dir: path.join(CURATOR_DIR, "models"),
+  external: app.isPackaged ? null : (process.env.TACIT_CURATOR_MODEL ?? "/private/tmp/tacit-curator-eval/Qwen3-1.7B-Q4_K_M.gguf"),
+  onChange: () => sendToWindow(mainWindow, "curator:changed", null),
+});
+const curatorRuntime = () => resolveLlamaRuntime({ packaged: app.isPackaged, resourcesPath: process.resourcesPath });
+const curatorTerminal = async (id: string): Promise<{ workdesk: string; type: string } | null> => {
+  const t = await apiServer.taskTerminal(id);
+  return t ? { workdesk: t.workdesk, type: t.type } : null;
+};
+const curatorSetup: CuratorSetup = new CuratorSetup({
+  file: path.join(CURATOR_DIR, "choice.json"),
+  service: curatorService,
+  model: curatorModel,
+  runtime: curatorRuntime,
+  local: () => new LocalCuratorRunner({
+    sources: (workdesk, episodes) => episodeService.sources(workdesk, episodes),
+    notes: (scope, place) => memoryStore.list(scope, place),
+    context: (place) => storeContext(memoryStore, place),
+    picker: async () => {
+      const runtime = curatorRuntime();
+      const model = await curatorModel.ready();
+      return runtime && model ? llamaPicker({ binary: runtime.binary, model, cwd: path.join(CURATOR_DIR, "run") }) : null;
+    },
+  }),
+  agent: (terminal, cli): AgentCuratorRunner => new AgentCuratorRunner(terminal, cli, {
+    terminal: curatorTerminal,
+    deliver: async (id, text, tag) => {
+      if (chatEngine.isRunning(id)) return chatEngine.send(id, text, []) ? { status: "delivered" } : { status: "failed", detail: "the chat isn't running" };
+      const found = await apiServer.taskTerminal(id);
+      if (!found) return { status: "failed", detail: "the terminal isn't open" };
+      return apiServer.deliverForTask({ ...found, running: found.ptyId != null, agent: !!findAgentAdapter(found.type) }, text, tag);
+    },
+    unsend: (id, tag) => apiServer.wireMailbox.removeTagged(id, tag),
+  }),
+  terminal: curatorTerminal,
+  onChange: () => sendToWindow(mainWindow, "curator:changed", null),
 });
 
 // Reconcile only durable task evidence. The ledger makes restart/retry idempotent.
@@ -3582,6 +3634,20 @@ function setupIpc() {
     isAppSender: isMainWindowSender,
     notifyChanged: () => sendToWindow(mainWindow, "memory:store-changed", null),
   });
+
+  // The curator's runner, model and status (electron/curator-setup.ts). No
+  // automatic admission or graduation is reachable from here (confirm-only v1).
+  ipcMain.handle("curator:status", (event) => isMainWindowSender(event) ? curatorSetup.status() : null);
+  ipcMain.handle("curator:choose", async (event, choice: unknown) => {
+    if (!isMainWindowSender(event)) return null;
+    try { return { ok: true, status: await curatorSetup.choose(choice) }; }
+    catch (error) { return { ok: false, reason: error instanceof Error ? error.message : "Couldn't choose that curator", status: curatorSetup.status() }; }
+  });
+  ipcMain.handle("curator:download-model", (event) => isMainWindowSender(event) ? curatorSetup.download() : null);
+  ipcMain.handle("curator:cancel-download", (event) => isMainWindowSender(event) ? curatorSetup.cancelDownload() : null);
+  ipcMain.handle("curator:remove-model", (event) => isMainWindowSender(event) ? curatorSetup.removeModel() : null);
+  ipcMain.handle("curator:cancel-run", (event) => isMainWindowSender(event) ? (curatorService.cancel(), curatorSetup.status()) : null);
+  void curatorSetup.load().catch((error) => console.warn("[curator] restoring the chosen runner failed", error));
 
   // What an agent was told at launch: its "Started with memory" chip.
   ipcMain.handle("memory:launch-brief", (event, terminalId: unknown) => {

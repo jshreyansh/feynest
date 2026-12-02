@@ -6,6 +6,7 @@ import type { Episode, EpisodeInput } from "../shared/episodes";
 import { approves, type Task, type Try } from "../shared/task";
 import { assembleEpisode, episodeSignalKind, episodeFolderVerified } from "./episode-assembler";
 import { EpisodeStore } from "./episode-store";
+import type { Sources as CuratorSources } from "../eval/memory/compounding/contracts.ts";
 
 const terminalRef = (id: string) => id.startsWith("terminal:") ? id : `terminal:${id}`;
 const episodeId = (key: string) => `ep-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
@@ -111,6 +112,41 @@ export class EpisodeService {
     }
     if (!input.environment) input.gaps.push("branch and tool versions not recorded; current environment is not historical evidence");
     return input;
+  }
+
+  /**
+   * The durable record entries these episodes cite, in the curator's trusted
+   * source form. Only an uninjected prompt the person typed is theirs; an
+   * explicit decision intent is a decision. Everything else is not the person.
+   * Transcript turns are not read here, so they never count as the person's words.
+   */
+  sources(workdesk: string, episodes: readonly Episode[]): CuratorSources {
+    const wanted = new Set<string>();
+    let from = Infinity, to = -Infinity;
+    for (const e of episodes) {
+      if (e.scope.workdesk !== workdesk) continue;
+      for (const ref of [...e.evidence, ...e.decisions.map((d) => d.ref), ...e.corrections.map((c) => c.ref)]) {
+        const m = /^record:(\S+)$/.exec(ref);
+        if (m) wanted.add(m[1]);
+      }
+      for (const at of [e.chat?.from, e.chat?.to, e.assembled_at, ...e.decisions.map((d) => d.at), ...e.corrections.map((c) => c.at)]) {
+        const t = at ? Date.parse(at) : NaN;
+        if (Number.isFinite(t)) { from = Math.min(from, t); to = Math.max(to, t); }
+      }
+    }
+    const record: CuratorSources["record"] = [];
+    if (!wanted.size || !Number.isFinite(from)) return { tasks: [], record, transcripts: [] };
+    // Evidence in a span can predate its first item: look back a week.
+    const { entries } = this.record(workdesk, new Date(from - 7 * 86400000).toISOString(), new Date(to).toISOString());
+    for (const e of entries) {
+      if (!wanted.has(e.event_id)) continue;
+      const text = e.kind === "prompt" ? e.text ?? "" : "";
+      if (e.kind === "prompt" && !e.source && e.actor_identity.kind === "user") {
+        record.push({ id: e.event_id, at: e.at, kind: e.provenance.intent_explicit && e.intent === "decision" ? "decision" : "user-message", actor: "you", text });
+      } else if (e.kind === "browser_action") record.push({ id: e.event_id, at: e.at, kind: "web-read", actor: "tacit", text: "", injected: true });
+      else record.push({ id: e.event_id, at: e.at, kind: e.actor_identity.kind === "agent" ? "agent-message" : "notice", actor: e.actor_identity.ref, text, injected: true });
+    }
+    return { tasks: [], record, transcripts: [] };
   }
 
   task(task: Task, now = new Date(), peers: Task[] = [task]): Episode[] {

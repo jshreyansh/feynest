@@ -57,3 +57,4 @@ docs/research/harness-articles-2026/
 
 # Memory engine model and ONNX runtime (scripts/fetch-memory-engine.mjs)
 resources/memory-engine/
+resources/curator-runtime/

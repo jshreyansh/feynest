@@ -1334,6 +1334,17 @@ export interface TacitAPI {
     /** Anything in Tacit's memory changed. */
     onStoreChanged: (callback: () => void) => () => void;
   };
+  /** The memory curator: which runner, its model, and status. Confirm-only; no panel yet (T-31). */
+  curator: {
+    status: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    choose: (choice: import("../../shared/curator").CuratorChoice) => Promise<{ ok: boolean; reason?: string; status: import("../../shared/curator").CuratorSetupStatus } | null>;
+    /** Starts or resumes the pinned model download; only on the person's click. */
+    downloadModel: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    cancelDownload: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    removeModel: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    cancelRun: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    onChanged: (callback: () => void) => () => void;
+  };
   fonts: {
     listDownloaded: () => Promise<string[]>;
     /** A downloaded font's file, by its registry file name. */

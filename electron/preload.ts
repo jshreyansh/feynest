@@ -996,6 +996,23 @@ contextBridge.exposeInMainWorld("tacit", {
       return () => ipcRenderer.removeListener("memory:store-changed", listener);
     },
   },
+  /** The memory curator: which runner, its model, and status. Confirm-only; no panel yet (T-31). */
+  curator: {
+    status: () => ipcRenderer.invoke("curator:status") as Promise<import("../shared/curator").CuratorSetupStatus | null>,
+    /** none, local, or { runner: "agent", terminal, cli: "claude" | "opencode" }. */
+    choose: (choice: import("../shared/curator").CuratorChoice) =>
+      ipcRenderer.invoke("curator:choose", choice) as Promise<{ ok: boolean; reason?: string; status: import("../shared/curator").CuratorSetupStatus } | null>,
+    /** Starts or resumes the pinned model download; only on the person's click. */
+    downloadModel: () => ipcRenderer.invoke("curator:download-model") as Promise<import("../shared/curator").CuratorSetupStatus | null>,
+    cancelDownload: () => ipcRenderer.invoke("curator:cancel-download") as Promise<import("../shared/curator").CuratorSetupStatus | null>,
+    removeModel: () => ipcRenderer.invoke("curator:remove-model") as Promise<import("../shared/curator").CuratorSetupStatus | null>,
+    cancelRun: () => ipcRenderer.invoke("curator:cancel-run") as Promise<import("../shared/curator").CuratorSetupStatus | null>,
+    onChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("curator:changed", listener);
+      return () => ipcRenderer.removeListener("curator:changed", listener);
+    },
+  },
   agents: {
     /** Which agent CLIs are installed, and their versions. */
     detect: (options?: {

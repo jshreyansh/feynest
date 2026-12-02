@@ -9,6 +9,8 @@ import { MemoryCuratorController, type ReviewBatch } from "./memory-curator";
  * credentials or a command executor. Selection/qualification is trusted config. */
 export interface CuratorRunner {
   id: string;
+  /** How long one run may take; the service default is 30 s. */
+  timeoutMs?: number;
   propose(input: { episodes: readonly Episode[]; signal: AbortSignal }): Promise<unknown>;
 }
 export interface RunnerAssignment { runner: CuratorRunner; assigned: true; qualified: true }
@@ -19,6 +21,7 @@ export interface CurationResult {
 export class MemoryCuratorService {
   private assignment: RunnerAssignment | null = null;
   private running = false;
+  private abort: AbortController | null = null;
   private seen = new Set<string>();
   private last: CurationResult = { state: "unconfigured", reason: "No assigned and qualified curator runner" };
   constructor(private deps: {
@@ -32,11 +35,18 @@ export class MemoryCuratorService {
   }) {}
   /** Main-process configuration only. Nothing is selected automatically. */
   assign(assignment: RunnerAssignment | null) {
-    if (this.running) throw new Error("Curator is busy");
+    // A run in progress for the old runner is cancelled; its episodes stay for later.
+    if (this.running) this.abort?.abort();
     if (assignment && (assignment.assigned !== true || assignment.qualified !== true || !assignment.runner.id)) throw new Error("Runner must be assigned and qualified");
     this.assignment = assignment;
     this.seen.clear();
     this.last = assignment ? { state: "deferred", reason: "Waiting for idle activity" } : { state: "unconfigured", reason: "No assigned and qualified curator runner" };
+  }
+  /** Stops a run in progress; its episodes stay for a later idle notification. */
+  cancel(): boolean {
+    if (!this.abort) return false;
+    this.abort.abort();
+    return true;
   }
   status(): CurationResult & { runner: string | null; configured: boolean } {
     return { ...this.last, runner: this.assignment?.runner.id ?? null, configured: this.assignment !== null };
@@ -60,6 +70,7 @@ export class MemoryCuratorService {
     if (!this.deps.idle()) return this.result({ state: "deferred", reason: "Agents are active" });
     this.running = true;
     const abort = new AbortController();
+    this.abort = abort;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const episodes = this.deps.controller.eligibleEpisodes(this.deps.episodes.list(workdesk));
@@ -77,15 +88,18 @@ export class MemoryCuratorService {
         if (this.seen.has(fingerprint)) continue;
         const proposals = await Promise.race([
           assignment.runner.propose({ episodes: structuredClone(bounded), signal: abort.signal }),
-          new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { abort.abort(); reject(new Error("Curator runner timed out")); }, this.deps.timeoutMs ?? 30_000); }),
+          new Promise<never>((_resolve, reject) => abort.signal.addEventListener("abort", () => reject(new Error("Curator run cancelled")), { once: true })),
+          new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { reject(new Error("Curator runner timed out")); abort.abort(); }, this.deps.timeoutMs ?? assignment.runner.timeoutMs ?? 30_000); }),
         ]);
         const result = this.submit(proposals, bounded, assignment.runner.id);
         if (result.state === "review" || result.state === "unchanged") this.seen.add(fingerprint);
         return result; // one bounded review batch per idle notification
       }
       return this.result({ state: "unchanged" });
-    } catch (error) { return this.result({ state: "failed", reason: error instanceof Error ? error.message : "Curator runner failed" }); }
-    finally { if (timer) clearTimeout(timer); abort.abort(); this.running = false; }
+    } catch (error) {
+      const failed: CurationResult = { state: "failed", reason: error instanceof Error ? error.message : "Curator runner failed" };
+      return this.assignment === assignment ? this.result(failed) : failed;
+    } finally { if (timer) clearTimeout(timer); abort.abort(); if (this.abort === abort) this.abort = null; this.running = false; }
   }
   /** TaskRunner supplies the authenticated terminal and witnessed saved task;
    * runner-authored fields cannot pick their own task, try or audience. */
