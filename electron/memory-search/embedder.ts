@@ -32,6 +32,8 @@ export interface EmbedderOptions {
   sessionOptions?: Record<string, unknown>;
 }
 
+export interface TokenEvidence { mean: number; lowerQuartile: number }
+
 export class Embedder {
   readonly dimensions: number;
   private readonly session: OrtSessionLike;
@@ -57,7 +59,7 @@ export class Embedder {
     return new Embedder(session, options, dims);
   }
 
-  private async embedRaw(text: string): Promise<Float32Array> {
+  private async states(text: string): Promise<{ ids: number[]; data: Float32Array; width: number }> {
     const ids = this.tokenizer.encode(text, this.maxTokens);
     const n = ids.length;
     const inputIds = BigInt64Array.from(ids, (id) => BigInt(id));
@@ -76,6 +78,12 @@ export class Embedder {
     if (hidden.dims.length !== 3 || hidden.dims[0] !== 1 || hidden.dims[1] !== n) throw new Error("embedding model must return token states [1, tokens, dimensions]");
     const width = hidden.dims[hidden.dims.length - 1];
     if (!Number.isInteger(width) || width < 1 || data.length !== n * width) throw new Error("invalid embedding output shape");
+    return { ids, data, width };
+  }
+
+  private async embedRaw(text: string): Promise<Float32Array> {
+    const { ids, data, width } = await this.states(text);
+    const n = ids.length;
     const vec = new Float32Array(width);
     for (let t = 0; t < n; t++) {
       for (let d = 0; d < width; d++) vec[d] += data[t * width + d];
@@ -94,6 +102,39 @@ export class Embedder {
   /** One normalized vector per text. */
   async embed(text: string): Promise<Float32Array> {
     return this.embedRaw(text);
+  }
+
+  /** Contextual token coverage, for a bounded shortlist of weak note matches.
+   * Reuses the sentence model; it is corroborating evidence, not entailment.
+   * No token-state cache persists deleted or previously visible note text.
+   */
+  async evidence(query: string, passages: readonly string[], words: readonly string[]): Promise<TokenEvidence[]> {
+    if (!passages.length) return [];
+    const q = await this.states(query);
+    const keep = this.tokenizer.contentMask(query,words,this.maxTokens);
+    const vectors = (states: Awaited<ReturnType<Embedder['states']>>, filter?: readonly boolean[]) => {
+      const result: Float32Array[] = [];
+      for (let t=1;t<states.ids.length-1;t++) {
+        if (filter && !filter[t]) continue;
+        const v=states.data.slice(t*states.width,(t+1)*states.width);
+        let norm=0;for(const x of v)norm+=x*x;
+        if (!Number.isFinite(norm) || norm<=0) throw new Error('invalid token evidence vector');
+        norm=Math.sqrt(norm);for(let d=0;d<v.length;d++)v[d]/=norm;
+        result.push(v);
+      }
+      return result;
+    };
+    const queryVectors=vectors(q,keep);
+    if (!queryVectors.length) return passages.map(()=>({mean:0,lowerQuartile:0}));
+    const result: TokenEvidence[]=[];
+    for (const passage of passages) {
+      const documentVectors=vectors(await this.states(passage));
+      const scores=queryVectors.map(v=>{
+        let best=0;for(const d of documentVectors)best=Math.max(best,dot(v,d));return best;
+      }).sort((a,b)=>a-b);
+      result.push({mean:scores.reduce((a,b)=>a+b,0)/scores.length,lowerQuartile:scores[Math.floor(scores.length/4)]});
+    }
+    return result;
   }
 
   async dispose(): Promise<void> {

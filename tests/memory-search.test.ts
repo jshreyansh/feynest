@@ -115,6 +115,49 @@ test('unknown terms are penalized through coverage without a second hard veto',a
   } finally {e.close();}
 });
 
+test('weak paraphrase evidence reads only eligible notes and keeps a bounded shortlist',async()=>{
+  const read:string[][]=[];
+  const embedder={
+    embed:async(text:string)=>new Float32Array(text==='retain workers overnight'?[0.4,Math.sqrt(0.84)]:[1,0]),
+    evidence:async(_q:string,passages:string[])=>{read.push(passages);return passages.map(()=>({mean:0.7,lowerQuartile:0.5}));},
+  };
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'note-evidence-test'});
+  try {
+    e.syncNotes([
+      ...Array.from({length:12},(_,i)=>note(`current-${i}`)),
+      note('PRIVATE',{dir:'/secret',body:'PRIVATE'}),note('PENDING',{status:'pending'}),
+      note('OUTDATED',{status:'outdated'}),note('TAINTED',{tainted:true}),
+      note('WRONG-ENV',{kind:'procedure',appliesTo:{branch:'other'}}),
+    ]);await e.embedPending();
+    const r=await e.search('retain workers overnight',options);
+    assert.equal(r.abstained,false);assert.equal(r.hits.length,8);
+    assert.equal(read.length,1);assert.equal(read[0].length,8);
+    assert.ok(read[0].every(text=>!['PRIVATE','PENDING','OUTDATED','TAINTED','WRONG-ENV'].some(word=>text.includes(word))));
+    assert.ok(r.hits.every(h=>h.doc.startsWith('note:current-')));
+  } finally {e.close();}
+});
+
+test('new note evidence cannot rescue an unsupported named identifier from another note or scope',async()=>{
+  let count=-1;
+  const embedder={embed:async(text:string)=>new Float32Array(text==='which Jira project handles overnight workers'?[0.4,Math.sqrt(0.84)]:[1,0]),evidence:async(_q:string,p:string[])=>{count=p.length;return p.map(()=>({mean:1,lowerQuartile:1}));}};
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'identifier-test'});
+  try {
+    e.syncNotes([note('current',{body:'project handles overnight agents'}),note('private',{dir:'/secret',body:'Jira project handles overnight workers'})]);await e.embedPending();
+    const r=await e.search('which Jira project handles overnight workers',options);
+    assert.equal(r.abstained,true);assert.deepEqual(r.hits,[]);assert.equal(count,0);
+  } finally {e.close();}
+});
+
+test('note evidence failure is visible and does not bypass abstention',async()=>{
+  const embedder={embed:async(text:string)=>new Float32Array(text==='retain workers overnight'?[0.4,Math.sqrt(0.84)]:[1,0]),evidence:async()=>{throw new Error('invalid token state');}};
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'evidence-failure'});
+  try {
+    e.syncNotes([note('current')]);await e.embedPending();
+    const r=await e.search('retain workers overnight',options);
+    assert.equal(r.abstained,true);assert.deepEqual(r.hits,[]);assert.equal(r.coverage.notes,'degraded');assert.match(r.coverage.reason!,/note evidence unavailable/);
+  } finally {e.close();}
+});
+
 class FakeProcess extends EventEmitter { sent: any[]=[]; killed=false;postMessage(v:unknown){this.sent.push(v);}kill(){this.killed=true;this.emit('exit',9);} }
 const reply={hits:[],abstained:true,coverage:{notes:'ok',sessions:'off'},signals:{},sessions:{}};
 test('utility client correlates concurrent responses, fails visibly on exit and restarts next request',async()=>{
@@ -197,6 +240,26 @@ test('embedding mean pooling excludes padding and refuses an incompatible model 
   const e=await Embedder.create({ort,model:new Uint8Array(),tokenizer});assert.equal(e.dimensions,2);assert.deepEqual(Array.from(await e.embed('hello')),Array.from(new Float32Array([0.6,0.8])));
   const bad={...ort,InferenceSession:{async create(){return {inputNames:['input_ids','attention_mask'],async run(){return {last_hidden_state:{data:new Float32Array(2),dims:[1,2]}};}};}}};
   await assert.rejects(Embedder.create({ort:bad,model:new Uint8Array(),tokenizer}),/token states/);
+});
+
+test('contextual note evidence measures weak query terms and excludes boundary/stop tokens',async()=>{
+  const split=new WordPieceTokenizer(wordPieceConfigFromTokenizerJson({normalizer:{type:'BertNormalizer'},pre_tokenizer:{type:'BertPreTokenizer'},model:{type:'WordPiece',vocab:{'[UNK]':0,'[CLS]':1,'[SEP]':2,a:3,'##s':4,b:5}}}));
+  assert.deepEqual(split.encode('as bs',256),[1,3,4,5,4,2]);
+  assert.deepEqual(split.contentMask('as bs',['bs'],256),[false,false,false,true,true,false]);
+  assert.deepEqual(split.contentMask('as bs',['bs'],5),[false,false,false,true,false]);
+  const config=JSON.parse(fs.readFileSync(new URL('./fixtures/memory-tokenizer.json',import.meta.url),'utf8'));
+  const tokenizer=new WordPieceTokenizer(wordPieceConfigFromTokenizerJson(config));
+  const hello=tokenizer.encode('hello',256)[1], world=tokenizer.encode('world',256)[1];
+  assert.notEqual(hello,world);
+  class Tensor {constructor(public type:string,public data:BigInt64Array,public dims:readonly number[]) {}}
+  const ort={Tensor,InferenceSession:{async create(){return {inputNames:['input_ids','attention_mask'],async run(feeds:Record<string,unknown>){
+    const ids=Array.from((feeds.input_ids as Tensor).data,Number);
+    return {last_hidden_state:{data:Float32Array.from(ids.flatMap(id=>id===hello?[1,0]:id===world?[0,1]:[1,1])),dims:[1,ids.length,2]}};
+  }};}}};
+  const e=await Embedder.create({ort,model:new Uint8Array(),tokenizer});
+  assert.deepEqual(await e.evidence('hello world',['hello','hello world'],['hello','world']),[{mean:0.5,lowerQuartile:0},{mean:1,lowerQuartile:1}]);
+  assert.deepEqual(await e.evidence('hello world',['hello'],['hello']),[{mean:1,lowerQuartile:1}]);
+  assert.deepEqual(await e.evidence('hello world',['hello'],[]),[{mean:0,lowerQuartile:0}]);
 });
 
 import { ApiServer } from '../electron/api-server.ts';

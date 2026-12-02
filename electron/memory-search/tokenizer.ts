@@ -171,24 +171,39 @@ export class WordPieceTokenizer {
     out.push(...pieces);
   }
 
-  /** Word-piece ids of a text, no special tokens, stopping after `limit`. */
-  pieces(text: string, limit: number): number[] {
+  private tokenPieces(text: string, limit: number, keep?: ReadonlySet<string>): { ids: number[]; selected: boolean[] } {
     const ids: number[] = [];
+    const selected: boolean[] = [];
     // Added special tokens are recognized before BERT normalization, just
     // as Hugging Face's tokenizer does (literal [MASK] stays one token).
     const special = this.config.specialTokens ?? {};
     const pattern = Object.keys(special).sort((a,b) => b.length-a.length).map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
     const parts = pattern ? text.split(new RegExp(`(${pattern})`, 'g')) : [text];
     for (const part of parts) {
-      if (Object.hasOwn(special, part)) ids.push(special[part]);
+      if (Object.hasOwn(special, part)) { ids.push(special[part]); selected.push(false); }
       else for (const word of this.preTokenize(this.normalize(part))) {
+        const before=ids.length;
         this.wordPiece(word, ids);
+        for(let i=before;i<ids.length;i++)selected.push(keep?.has(word)??true);
         if (ids.length >= limit) break;
       }
       if (ids.length >= limit) break;
     }
     ids.length = Math.min(ids.length, limit);
-    return ids;
+    selected.length=ids.length;
+    return {ids,selected};
+  }
+
+  /** Word-piece ids of a text, no special tokens, stopping after `limit`. */
+  pieces(text: string, limit: number): number[] {
+    return this.tokenPieces(text,limit).ids;
+  }
+
+  /** Select positions by whole normalized words, not shared subword ids. */
+  contentMask(text: string, words: readonly string[], maxLength: number): boolean[] {
+    if (!Number.isInteger(maxLength) || maxLength<2) throw new Error('token limit must be >= 2');
+    const keep=new Set(words.flatMap(word=>this.preTokenize(this.normalize(word))));
+    return [false,...this.tokenPieces(text,maxLength-2,keep).selected,false];
   }
 
   /**
