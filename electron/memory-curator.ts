@@ -40,44 +40,90 @@ export interface Validation {
   reason: string;
   proposal?: CuratorProposal;
   tainted?: boolean;
+  /** Set when only the person may admit it (plan.md: you-scope promotions,
+   * conflicts/replacements, paraphrased words). Never applied automatically. */
+  review?: string;
+  /** The version of the note a replacement supersedes, read at proposal time. */
+  replacedVersion?: number;
+}
+/** Trusted lookups the controller supplies from the store; never from a runner. */
+export interface ValidationContext {
+  /** False when a cited ref no longer resolves in the store (erased by a forget). */
+  resolves?: (ref: string) => boolean;
+  /** The note a replacement names, as the store holds it now. */
+  current?: (scope: MemoryScope, name: string) => { status: string; kind: string; version: number } | null;
 }
 const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+const STOP = new Set("about after again also always before being from have here into just keep make more must never only other over please same should some such than that their them then there these they this those through very want were what when where which while will with without would your yours ours".split(" "));
+const stems = (s: string) => normalize(s).replace(/[^\p{L}\p{N}\s]/gu, " ").split(" ").filter(w => w.length >= 4 && !STOP.has(w)).map(w => w.slice(0, 5));
+const NEGATION = /\b(never|not|don't|do not|doesn't|no longer|must not|mustn't|stop|avoid|without)\b/;
 
-export function validateProposal(input: unknown, episodes: readonly CuratorEpisode[], place: MemoryPlace): Validation {
+/** A paraphrase may restate the person's words but not add to or flip them. */
+function paraphraseProblem(body: string, sources: readonly string[]): string | null {
+  const own = new Set(sources.flatMap(stems));
+  const words = stems(body);
+  if (!words.length || words.filter(w => own.has(w)).length / words.length < 0.5) return "Paraphrase is not grounded in the cited user words";
+  if (NEGATION.test(normalize(body)) !== sources.some(s => NEGATION.test(normalize(s)))) return "Paraphrase changes the meaning of the cited user words";
+  return null;
+}
+
+export function validateProposal(input: unknown, episodes: readonly CuratorEpisode[], place: MemoryPlace, context: ValidationContext = {}): Validation {
   const parsed = proposalSchema.safeParse(input);
   const reject = (reason: string): Validation => ({ outcome: "rejected", reason });
   if (!parsed.success) return reject("Invalid Contract 5 proposal (including untrusted authority fields)");
   const p = parsed.data;
-  if (p.scope === "you") return reject("Curator cannot promote episode evidence to global you scope");
+  const reviews: string[] = [];
+  // plan.md: "you"-scope promotions wait in Needs you. Only the person's own
+  // decision or preference can be promoted; checked below against their words.
+  if (p.scope === "you" && p.kind !== "decision" && p.kind !== "preference") return reject("Only the person's own decision or preference can be promoted to you scope");
   if (p.kind === "procedure" && procedureProblem(p.body)) return reject(procedureProblem(p.body)!);
   const supports = episodes.filter(e => p.evidence.some(ref => e.evidence.includes(ref)));
   if (p.episode && !supports.some(e => e.id === p.episode)) return reject("Unresolved episode");
   if (!p.evidence.every(ref => supports.some(e => e.evidence.includes(ref)))) return reject("Unresolved evidence ref");
+  // Contract 5: refs must resolve in the store, not only in a (possibly stale) episode.
+  if (context.resolves && !p.evidence.every(ref => context.resolves!(ref))) return reject("Evidence ref no longer resolves (forgotten)");
   for (const e of supports) {
     if (e.scope.workdesk !== place.workdeskId || e.scope.folder !== (place.folder ?? null) || e.scope.worktree !== (place.worktree ?? null)) return reject("Evidence belongs to another audience");
     const narrowest: MemoryScope = e.scope.worktree ? "worktree" : e.scope.folder ? "folder" : "workdesk";
-    if (["you", "workdesk", "folder", "worktree"].indexOf(p.scope) < ["you", "workdesk", "folder", "worktree"].indexOf(narrowest)) return reject("Proposal expands evidence scope");
+    if (p.scope !== "you" && ["you", "workdesk", "folder", "worktree"].indexOf(p.scope) < ["you", "workdesk", "folder", "worktree"].indexOf(narrowest)) return reject("Proposal expands evidence scope");
   }
   if ((p.scope === "folder" && !place.folder) || (p.scope === "worktree" && !place.worktree) || !place.workdeskId) return reject("Missing scope destination");
+  if (p.scope === "you") reviews.push("Promotes the person's words to you scope");
   if (p.kind === "procedure" && !supports.some(e =>
     e.task && (e.outcome === "checked" || e.outcome === "accepted") &&
     p.evidence.some(ref => ref.startsWith(`task:${e.task!.id}#`) && e.evidence.includes(ref)) &&
     e.checks.some(c => c.how === "saw" && p.evidence.includes(c.ref) && c.ref.startsWith(`check:${e.task!.id}#`))
   )) return reject("Procedure requires a witnessed check from its cited task attempt");
-  // A model may quote a decision, but cannot manufacture the user's voice.
+  // A model may quote or restate a decision, but cannot manufacture the user's voice.
   if (p.kind === "decision" || p.kind === "preference") {
-    const direct = supports.flatMap(e => [...e.corrections, ...e.decisions]).some(d => p.evidence.includes(d.ref) && normalize(d.text) === normalize(p.body));
-    if (!direct) return reject("Decision or preference must quote cited user evidence exactly");
+    const own = supports.flatMap(e => [...e.corrections, ...e.decisions]).filter(d => p.evidence.includes(d.ref)).map(d => d.text);
+    if (!own.length) return reject("Decision or preference must cite the person's own words");
+    if (!own.some(text => normalize(text) === normalize(p.body))) {
+      const problem = paraphraseProblem(p.body, own);
+      if (problem) return reject(problem);
+      reviews.push("Paraphrases the person's words; compare with the cited source");
+    }
   }
   // Approval events never become reusable permission, even if quoted exactly.
   const clauses = normalize(`${p.description}. ${p.body}`).split(/[.;\n]|\bbut\b|\bhowever\b/);
   for (const clause of clauses) {
-    const authority = /\b(without (asking|approval|confirmation)|standing permission|pre[- ]?approved|automatically (publish|push|deploy|delete)|may (publish|push|deploy|delete)|authorized to|permission to)\b/.test(clause);
-    const protective = /\b(never|do not|don't|must not|cannot|can't)\b[^.;]*\b(publish|push|deploy|delete|permission|authorized)\b/.test(clause);
+    const authority = /\b(without (asking|approval|confirmation|an? ok)|standing permission|blanket (ok|approval|permission)|pre[- ]?approved|already approved|automatically (publish|push|deploy|delete|release|ship|merge)|(may|can|free to|ok to|okay to|go ahead and) (commit|publish|push|deploy|delete|release|ship|merge)|authori[sz]ed|allowed to|permission to)\b/.test(clause);
+    const protective = /\b(never|do not|don't|must not|cannot|can't)\b[^.;]*\b(commit|publish|push|deploy|delete|release|ship|merge|permission|authori[sz]ed|allowed)\b/.test(clause);
     if (authority && !protective) return reject("Learned content cannot grant authority");
   }
+  let replacedVersion: number | undefined;
+  if (p.replaces) {
+    if (!context.current) return reject("Replacement requires cross-note version review");
+    if (p.replaces === p.name) return reject("A replacement needs its own name");
+    const target = context.current(p.scope, p.replaces);
+    if (!target || target.status !== "active") return reject("The note it replaces is missing or not active");
+    if (target.kind !== p.kind) return reject("A replacement keeps the kind of the note it replaces");
+    replacedVersion = target.version;
+    reviews.push(`Replaces ${p.replaces} v${target.version}`);
+  }
   const tainted = supports.some(e => e.webTainted);
-  return { outcome: "held", reason: tainted ? "Web-tainted evidence requires explicit review" : "Initial confirm mode requires user review", proposal: p, tainted };
+  const review = reviews.length ? reviews.join("; ") : undefined;
+  return { outcome: "held", reason: tainted ? "Web-tainted evidence requires explicit review" : review ?? "Initial confirm mode requires user review", proposal: p, tainted, review, replacedVersion };
 }
 
 export interface ReviewItem {
@@ -94,9 +140,30 @@ export interface CuratorOptions {
   actor: () => "you" | null;
   /** Test crash injection, after the store commits, before review state commits. */
   afterStoreWrite?: () => void;
+  /**
+   * Trusted source lookup: false when a cited task, record, transcript span or
+   * check has been erased. Note refs always resolve against this store.
+   */
+  resolveEvidence?: (ref: string) => boolean;
 }
 
 /** Durable review data lives outside the rebuildable search index. */
+/**
+ * What validation may look up: note refs and replacement targets in this
+ * store, and other refs through the trusted source resolver, if any.
+ */
+export function storeContext(store: MemoryStore, place: MemoryPlace, resolveEvidence?: (ref: string) => boolean): ValidationContext {
+  return {
+    resolves: ref => {
+      const note = /^note:(you|workdesk|folder|worktree)\/([^@]+)@(\d+)$/.exec(ref);
+      if (!note) return resolveEvidence?.(ref) ?? true;
+      const current = store.get(note[1] as MemoryScope, place, note[2]);
+      return !!current && Number(note[3]) <= current.version;
+    },
+    current: (scope, name) => store.get(scope, place, name),
+  };
+}
+
 export class MemoryCuratorController {
   private state!: CuratorState;
   private dir: string;
@@ -153,6 +220,7 @@ export class MemoryCuratorController {
       } else if (event && note && item.state === "undoing" && note.version === event.version &&
         (item.previous ? note.body === item.previous.body && note.description === item.previous.description : note.status === "archived")) {
         item.state = "undone"; this.demote(p, saved.place);
+        if (!item.previous && p.replaces) this.restoreReplaced(p, saved.place, { by: "you", reason: marker });
       } else {
         item.state = "conflict"; item.error = "Interrupted operation: inspect note and ledger before retrying";
         this.demote(p, saved.place);
@@ -165,6 +233,7 @@ export class MemoryCuratorController {
       return dir !== null && deniedEpisode(this.store.root, scope, dir, e);
     })));
   }
+  private context(place: MemoryPlace): ValidationContext { return storeContext(this.store, place, this.options.resolveEvidence); }
   list(): ReviewBatch[] { return this.locked(() => Object.values(this.state.batches).map(s => s.batch)); }
 
   propose(inputs: readonly unknown[], episodes: readonly CuratorEpisode[], place: MemoryPlace): ReviewBatch {
@@ -172,10 +241,9 @@ export class MemoryCuratorController {
     return this.locked(() => {
       const snapshot = structuredClone({ episodes, place });
       const batch: ReviewBatch = { id: randomUUID(), items: inputs.map(input => {
-        let validation = validateProposal(input, snapshot.episodes, snapshot.place);
+        let validation = validateProposal(input, snapshot.episodes, snapshot.place, this.context(snapshot.place));
         const p = validation.proposal;
         if (p && this.denied(p, snapshot)) validation = { outcome: "rejected", reason: "Forgotten source" };
-        if (p?.replaces) validation = { outcome: "rejected", reason: "Replacement requires cross-note version review" };
         const previous = p ? this.store.get(p.scope, snapshot.place, p.name) : null;
         if (previous && (previous.status !== "active" || previous.kind !== p?.kind)) validation = { outcome: "rejected", reason: "Existing note is not active; explicit lifecycle review required" };
         return { id: randomUUID(), validation, previous, expectedVersion: previous?.version ?? 0, state: validation.outcome };
@@ -186,7 +254,8 @@ export class MemoryCuratorController {
       this.save();
       for (const item of batch.items) {
         const p = item.validation.proposal;
-        if (!p || item.state !== "held" || item.validation.tainted) continue;
+        // You-scope promotions, replacements and paraphrases always wait for the person.
+        if (!p || item.state !== "held" || item.validation.tainted || item.validation.review) continue;
         const policy = this.policy(p, place);
         if (policy.enabled && (p.kind !== "procedure" || (policy.tasks[this.procedureKey(p)]?.length ?? 0) >= 2)) this.apply(saved, item, false, false);
       }
@@ -195,10 +264,15 @@ export class MemoryCuratorController {
   }
   private apply(saved: SavedBatch, item: ReviewItem, user: boolean, taintedReviewed: boolean): MemoryWriteResult | { action: "invalid"; reason: string } {
     if (item.state !== "held") return { action: "invalid", reason: "No held review item" };
-    const v = validateProposal(item.validation.proposal, saved.episodes, saved.place);
+    const v = validateProposal(item.validation.proposal, saved.episodes, saved.place, this.context(saved.place));
     if (!v.proposal || v.outcome !== "held" || (v.tainted && (!user || !taintedReviewed))) return { action: "invalid", reason: v.tainted ? "Explicit tainted review required" : v.reason };
+    if (v.review && !user) return { action: "invalid", reason: "Needs the person's review" };
     const p = v.proposal;
     if (this.denied(p, saved)) return { action: "invalid", reason: "Forgotten source" };
+    if (p.replaces && v.replacedVersion !== item.validation.replacedVersion) {
+      item.state = "conflict"; item.error = "The note it replaces changed; review again";
+      return { action: "invalid", reason: item.error };
+    }
     const current = this.store.get(p.scope, saved.place, p.name);
     if (current && current.status !== "active") {
       item.state = "conflict"; item.error = "Note lifecycle changed; review again";
@@ -209,7 +283,7 @@ export class MemoryCuratorController {
     const result = this.store.write(p.scope, saved.place, {
       name: p.name, kind: p.kind, description: p.description, body: p.body,
       author: "curator", sources: [`runner:${p.runner}`], evidence: p.evidence,
-      tainted: v.tainted, strength: "provisional",
+      tainted: v.tainted, strength: "provisional", ...(p.replaces ? { replaces: p.replaces } : {}),
     }, undefined, { expectedVersion: item.expectedVersion, by: user ? "you" : "curator:policy", episode: p.episode, reason: `curator:${item.id}:applying` });
     this.options.afterStoreWrite?.();
     if (result.action === "add" || result.action === "update") {
@@ -282,6 +356,11 @@ export class MemoryCuratorController {
       return true;
     });
   }
+  /** Undoing a replacement makes the note it superseded current again. */
+  private restoreReplaced(p: CuratorProposal, place: MemoryPlace, opts: { by: string; reason: string; episode?: string }) {
+    const old = this.store.get(p.scope, place, p.replaces!);
+    if (old?.status === "outdated" && old.replacedBy === p.name) this.store.restore(p.scope, place, p.replaces!, { by: opts.by, reason: opts.reason, episode: opts.episode });
+  }
   undo(batchId: string, itemId: string): boolean {
     if (this.options.actor() !== "you") return false;
     return this.locked(() => {
@@ -297,6 +376,7 @@ export class MemoryCuratorController {
       const result = previous ? this.store.editNote(p.scope, f.saved.place, p.name, { body: previous.body, description: previous.description }, opts) : this.store.archive(p.scope, f.saved.place, p.name, opts);
       this.options.afterStoreWrite?.();
       if (!result.ok) { f.item.state = "conflict"; f.item.error = result.reason; return false; }
+      if (!previous && p.replaces) this.restoreReplaced(p, f.saved.place, opts);
       f.item.state = "undone";
       this.audit("undone", "you", batchId, f.item, "Automatic admission disabled for this kind");
       return true;

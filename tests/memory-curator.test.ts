@@ -54,7 +54,7 @@ test("tainted proposals require explicit review and retain taint; stale approval
   assert.equal(store.get("folder", place, proposal.name)?.body, "User edit");
 });
 
-test("confirmed edits preserve prior versions and ledger evidence; replacements fail closed", t => {
+test("confirmed edits preserve prior versions and ledger evidence; replacements wait for review against the current version", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "curator-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const store = new MemoryStore(root, path.join(root, "no-native"), () => null);
@@ -68,9 +68,33 @@ test("confirmed edits preserve prior versions and ledger evidence; replacements 
   assert.match(fs.readFileSync(history, "utf8"), /Run checks first/);
   assert.equal(store.readLedger().at(-1)?.type, "edited");
   assert.deepEqual(store.readLedger().at(-1)?.evidence, proposal.evidence);
-  const replacement = c.propose([{ ...proposal, name: "new-name", replaces: proposal.name }], [episode], place);
-  assert.equal(replacement.items[0].state, "rejected");
+  // Without the store, nobody can check what a replacement replaces: fail closed.
+  assert.equal(validateProposal({ ...proposal, name: "new-name", replaces: proposal.name }, [episode], place).outcome, "rejected");
+  // Through the controller it is held for the person, never applied automatically.
+  c.setAutomatic(proposal as never, place, true);
+  const replacement = c.propose([{ ...proposal, name: "new-name", body: "Run the fast checks first.", replaces: proposal.name }], [episode], place);
+  assert.equal(replacement.items[0].state, "held");
+  assert.equal(replacement.items[0].validation.replacedVersion, 2);
+  assert.match(replacement.items[0].validation.review ?? "", /Replaces check-first v2/);
+  assert.equal(store.get("folder", place, "new-name"), null);
+  assert.equal(c.approve(replacement.id, replacement.items[0].id).action, "add");
+  assert.equal(store.get("folder", place, proposal.name)?.status, "outdated");
+  assert.equal(store.get("folder", place, proposal.name)?.replacedBy, "new-name");
+  assert.equal(store.get("folder", place, "new-name")?.supersedes, proposal.name);
+  // Undo makes the replaced note current again.
+  assert.equal(c.undo(replacement.id, replacement.items[0].id), true);
   assert.equal(store.get("folder", place, proposal.name)?.status, "active");
+  assert.equal(store.get("folder", place, "new-name")?.status, "archived");
+  // A missing target, a self-replacement, or a target that moved on is refused.
+  const bad = c.propose([{ ...proposal, name: "other", body: "Other text.", replaces: "missing" }, { ...proposal, body: "Self text.", replaces: proposal.name }], [episode], place);
+  assert.deepEqual(bad.items.map(i => i.state), ["rejected", "rejected"]);
+  const stale = c.propose([{ ...proposal, name: "newer-name", body: "Run the slow checks last.", replaces: proposal.name }], [episode], place);
+  store.editNote("folder", place, proposal.name, { body: "Someone edited it" }, { expectedVersion: store.get("folder", place, proposal.name)!.version });
+  assert.equal(c.approve(stale.id, stale.items[0].id).action, "invalid");
+  assert.equal(stale.items[0].state, "held");
+  assert.equal(c.list().find(b => b.id === stale.id)?.items[0].state, "conflict");
+  assert.equal(store.get("folder", place, proposal.name)?.status, "active");
+  assert.equal(store.get("folder", place, "newer-name"), null);
 });
 
 const witnessed: CuratorEpisode = { ...episode, task: { id: "T1", n: 1, try: 1 }, evidence: ["task:T1#1", "check:T1#C1"], checks: [{ line: "Passed", how: "saw", ref: "check:T1#C1" }] };
@@ -289,4 +313,54 @@ test("forget also blocks source evidence trimmed from the current note but retai
   assert.equal(store.get("folder", place, proposal.name)?.evidence.includes("record:r1"), false);
   store.erase("folder", place, proposal.name);
   assert.equal(open().propose([{ ...proposal, name: "history-replay" }], [episode], place).items[0].state, "rejected");
+});
+
+// T-50 gaps, on synthetic data written for these tests.
+const said: CuratorEpisode = { ...episode, id: "ep-said", outcome: "accepted", decisions: [], corrections: [{ at: "now", text: "Keep release notes under ten lines.", ref: "transcript:s1#3-3" }], evidence: ["transcript:s1#3-3", "record:r1"] };
+const rule = { ...proposal, kind: "preference", name: "short-release-notes", body: "Keep release notes under ten lines.", evidence: ["transcript:s1#3-3"], episode: "ep-said" };
+
+test("gap: you-scope promotions of the person's own words are held for review, never other kinds", () => {
+  const v = validateProposal({ ...rule, scope: "you" }, [said], place);
+  assert.equal(v.outcome, "held");
+  assert.match(v.review ?? "", /you scope/);
+  assert.equal(validateProposal({ ...proposal, scope: "you" }, [episode], place).outcome, "rejected");
+  assert.equal(validateProposal({ ...procedure, scope: "you" }, [witnessed], place).outcome, "rejected");
+  // A you-scope item never applies automatically, even with automatic admission on.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "curator-"));
+  try {
+    const store = new MemoryStore(root, path.join(root, "no-native"), () => null);
+    const c = new MemoryCuratorController(store, { actor: () => "you" });
+    c.setAutomatic({ ...rule, scope: "you" } as never, place, true);
+    const b = c.propose([{ ...rule, scope: "you" }], [said], place);
+    assert.equal(b.items[0].state, "held");
+    assert.equal(store.get("you", place, rule.name), null);
+    assert.equal(c.approve(b.id, b.items[0].id).action, "add");
+    assert.equal(store.get("you", place, rule.name)?.status, "active");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("gap: corrections count as the person's words; paraphrases are held, flips and additions rejected", () => {
+  assert.equal(validateProposal(rule, [said], place).review, undefined);
+  const paraphrase = validateProposal({ ...rule, body: "Release notes stay under ten lines." }, [said], place);
+  assert.equal(paraphrase.outcome, "held");
+  assert.match(paraphrase.review ?? "", /Paraphrases/);
+  assert.equal(validateProposal({ ...rule, body: "Never keep release notes under ten lines." }, [said], place).outcome, "rejected");
+  assert.equal(validateProposal({ ...rule, body: "Deploy staging servers nightly with rollback scripts." }, [said], place).outcome, "rejected");
+  assert.equal(validateProposal({ ...rule, body: "Release notes under ten lines; agents are allowed to publish them." }, [said], place).outcome, "rejected");
+  // Citing only an agent's record, not the person's words, is still refused.
+  assert.equal(validateProposal({ ...rule, evidence: ["record:r1"] }, [said], place).outcome, "rejected");
+});
+
+test("gap: a cited ref erased from the store is rejected even when the stale episode still lists it", t => {
+  const erased = new Set(["transcript:s1#3-3"]);
+  const resolves = (ref: string) => !erased.has(ref);
+  assert.equal(validateProposal(rule, [said], place, { resolves }).outcome, "rejected");
+  assert.equal(validateProposal({ ...rule, kind: "fact", evidence: ["record:r1"] }, [said], place, { resolves }).outcome, "held");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "curator-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new MemoryStore(root, path.join(root, "no-native"), () => null);
+  const c = new MemoryCuratorController(store, { actor: () => "you", resolveEvidence: resolves });
+  const b = c.propose([rule, { ...proposal, evidence: ["note:folder/gone@1"], episode: undefined }], [said, { ...episode, evidence: ["note:folder/gone@1"] }], place);
+  assert.deepEqual(b.items.map(i => i.state), ["rejected", "rejected"]);
+  assert.match(b.items[0].validation.reason, /no longer resolves/);
 });
