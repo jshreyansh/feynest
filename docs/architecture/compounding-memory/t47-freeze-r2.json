@@ -1,0 +1,167 @@
+{
+  "candidate": "eb2e3c243a23267295bba1ad8a37ebe35823a473",
+  "frozenAt": "2026-12-02T18:59:25.583190+00:00",
+  "branch": "cm/engine",
+  "base": "e519f82a",
+  "previousCandidate": "e94e8c01b8ba335201354e99b4689c5349731300",
+  "scope": "development-only (round 2); calibrated on the small paraphrase corpus, a new synthetic mixed corpus, the private pilot development corpus and 98 new unrelated questions written for them. No prior held-out or blind inputs, per-question blind outputs or new blind questions were opened or run.",
+  "files": {
+    "electron/memory-search/engine.ts": "17fddb02213557552d4a8f49eb5a8f9deabdc562f589410ed5f42ef0adc44e14",
+    "electron/memory-search/embedder.ts": "ba68908cd631a093514aac22a031d67c1c831f4d8e2e0154b23608124603690e",
+    "electron/memory-search/tokenizer.ts": "ceb547db8b4430400905d9904edb98144636675b131ffbdb8bdfd4417e5d90d1",
+    "electron/memory-search/load.ts": "474d95b36017e73b9948ec77edc02782bcf78b4d8523f6bab28711ef32494b55",
+    "eval/memory/compounding/subjects/engine-retrieval.ts": "49b7106a714ca8f32dcd04e9fd0d004e5e98ef7366ae29c0dbf12091a2fbaa8b",
+    "eval/memory/compounding/development/note-paraphrases.json": "a59e2444f819660fcc60d4f5c1f5cd0d4a6a0d2d97e044fdf39c55431df8feb6",
+    "eval/memory/compounding/development/mixed-corpus.json": "8badf8d364aa469b17f3cb87a81542e280744a3d10542c7a5d20ef376bbc42af",
+    "eval/memory/compounding/development/unrelated.json": "7500e369fdf64a208b0c7e9b093f98ac888aab53d85a9b659ee8a447eec42bf0",
+    "eval/memory/compounding/development/abstention.ts": "1598c509be8c668a4c97c4718e21b3e71f092d212d49dede32e8550de42de98b"
+  },
+  "model": {
+    "model/model_quantized.onnx": "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1",
+    "model/tokenizer.json": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
+  },
+  "evaluation": {
+    "module": "eval/memory/compounding/subjects/engine-retrieval.ts",
+    "mode": "default quantized MiniLM, no reranker, no tuning overrides",
+    "unset": [
+      "TACIT_ENGINE_TUNING",
+      "TACIT_ENGINE_MODE",
+      "TACIT_ENGINE_RERANKER"
+    ],
+    "index": "fresh task-private SQLite path via TACIT_ENGINE_EVAL_INDEX; no preexisting held-out cache"
+  },
+  "tuning": {
+    "abstainBelow": 0.25,
+    "weakMeaning": 0.5,
+    "wordRescue": 0.4,
+    "keywordOnlyCoverage": 0.6,
+    "depth": 60,
+    "rerankDepth": 8,
+    "relevanceFloor": 0,
+    "rerankOrder": false,
+    "evidenceDepth": 8,
+    "evidenceMeaningFloor": 0.3,
+    "evidenceTokenQuartile": 0.25,
+    "evidenceMeaning": 0.45,
+    "evidenceTokenMean": 0.4
+  },
+  "development": {
+    "runner": "pnpm exec tsx eval/memory/compounding/development/abstention.ts --sets small,mixed,pilot",
+    "before": "e519f82a (engine of e94e8c01)",
+    "after": "eb2e3c24",
+    "sets": {
+      "small": "note-paraphrases.json: 24 notes, 24 positives, 12 original + 28 new unrelated",
+      "mixed": "mixed-corpus.json: 24 notes (2 superseded), 8 sessions, 30 positives, 40 new unrelated",
+      "pilot": "private pilot corpus (954 docs), 66 positives, 6 original + 30 new unrelated"
+    },
+    "results": {
+      "small": {
+        "before": {
+          "positives": 24,
+          "hit1": 0.625,
+          "hit5": 0.625,
+          "mrr": 0.625,
+          "originalNegativesEmpty": "12/12",
+          "newUnrelatedEmpty": "26/28",
+          "unrelatedReturningResults": 2,
+          "largestUnrelatedResult": 10,
+          "fullPages": 1,
+          "forbiddenHits": "0/0",
+          "latencyMs": {
+            "p50": 1.6,
+            "p95": 8.1
+          }
+        },
+        "after": {
+          "positives": 24,
+          "hit1": 0.625,
+          "hit5": 0.625,
+          "mrr": 0.625,
+          "originalNegativesEmpty": "12/12",
+          "newUnrelatedEmpty": "27/28",
+          "unrelatedReturningResults": 1,
+          "largestUnrelatedResult": 1,
+          "fullPages": 0,
+          "forbiddenHits": "0/0",
+          "latencyMs": {
+            "p50": 3.9,
+            "p95": 7.4
+          }
+        }
+      },
+      "mixed": {
+        "before": {
+          "positives": 30,
+          "hit1": 0.7333,
+          "hit5": 0.9,
+          "mrr": 0.8167,
+          "originalNegativesEmpty": "0/0",
+          "newUnrelatedEmpty": "28/40",
+          "unrelatedReturningResults": 12,
+          "largestUnrelatedResult": 10,
+          "fullPages": 4,
+          "forbiddenHits": "0/2",
+          "latencyMs": {
+            "p50": 1.6,
+            "p95": 12.4
+          }
+        },
+        "after": {
+          "positives": 30,
+          "hit1": 0.8333,
+          "hit5": 0.9,
+          "mrr": 0.8667,
+          "originalNegativesEmpty": "0/0",
+          "newUnrelatedEmpty": "32/40",
+          "unrelatedReturningResults": 8,
+          "largestUnrelatedResult": 2,
+          "fullPages": 0,
+          "forbiddenHits": "0/2",
+          "latencyMs": {
+            "p50": 5.0,
+            "p95": 18.6
+          }
+        }
+      },
+      "pilot": {
+        "before": {
+          "positives": 66,
+          "hit1": 0.7273,
+          "hit5": 0.9545,
+          "mrr": 0.8198,
+          "originalNegativesEmpty": "6/6",
+          "newUnrelatedEmpty": "23/30",
+          "unrelatedReturningResults": 7,
+          "largestUnrelatedResult": 10,
+          "fullPages": 6,
+          "forbiddenHits": "6/6",
+          "latencyMs": {
+            "p50": 26.0,
+            "p95": 62.4
+          }
+        },
+        "after": {
+          "positives": 66,
+          "hit1": 0.7273,
+          "hit5": 0.9394,
+          "mrr": 0.8106,
+          "originalNegativesEmpty": "6/6",
+          "newUnrelatedEmpty": "25/30",
+          "unrelatedReturningResults": 5,
+          "largestUnrelatedResult": 6,
+          "fullPages": 0,
+          "forbiddenHits": "4/6",
+          "latencyMs": {
+            "p50": 99.5,
+            "p95": 159.9
+          }
+        }
+      }
+    }
+  },
+  "checks": {
+    "focused": "tests/memory-search, memory-engine, recall, compounding-memory-eval: 113 tests, 78 pass, 0 fail, 35 TODO",
+    "acceptance": "eval:memory:acceptance --subject engine.ts: 22 pass, 0 fail, 34 pending",
+    "typecheck": "typecheck:electron and typecheck:memory-eval pass"
+  }
+}
