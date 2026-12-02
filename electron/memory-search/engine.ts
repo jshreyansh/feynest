@@ -687,7 +687,13 @@ export class MemorySearchEngine {
       }
     }
     coverage = this.coverage(sources);
-    if (this.shouldAbstain(signals, queryVec !== null)) return { hits: [], abstained: true, coverage, signals };
+    if (this.shouldAbstain(signals, queryVec !== null)) {
+      const explicitSessionSearch = sources.length === 1 && sources[0] === "sessions";
+      ranked = explicitSessionSearch
+        ? this.matchSessionPhrases(terms, ranked, best, meaning)
+        : [];
+      if (ranked.length === 0) return { hits: [], abstained: true, coverage, signals };
+    }
 
     // Replacement is explicit: a note's `replaces` outdates the older one,
     // which the status gate left out above. Similarity can't tell an update
@@ -741,6 +747,38 @@ export class MemorySearchEngine {
       }
     }
     return { hits, abstained: false, coverage, signals };
+  }
+
+  /**
+   * For explicit session searches, a passage just below the meaning cutoff
+   * can answer a conversational query when it also contains an exact phrase.
+   * Only return passages that supply both signals.
+   */
+  private matchSessionPhrases(
+    terms: string[],
+    ranked: string[],
+    best: Map<string, number>,
+    meaning: Map<number, number>,
+  ): string[] {
+    const minimumMeaning = Math.max(this.tuning.abstainBelow, this.tuning.weakMeaning - 0.025);
+    const candidates = new Map<number, string>();
+    for (const key of ranked) {
+      const row = best.get(key)!;
+      if ((meaning.get(row) ?? -1) >= minimumMeaning) candidates.set(row, key);
+    }
+    if (candidates.size === 0) return [];
+
+    const phrases = new Set<string>();
+    for (let i = 1; i < terms.length; i++) {
+      const phrase = `${terms[i - 1]} ${terms[i]}`;
+      if (contentWords(phrase).length === 2) phrases.add(ftsPhrase(phrase));
+    }
+    if (phrases.size === 0) return [];
+
+    const matching = this.db.prepare("SELECT rowid AS n FROM temp.eligible WHERE eligible MATCH ?")
+      .all([...phrases].join(" OR ")) as Array<{ n: number }>;
+    const matched = new Set(matching.map(({ n }) => candidates.get(n)));
+    return ranked.filter(key => matched.has(key));
   }
 
   /**

@@ -44,6 +44,30 @@ test('session gates require exact folder, workdesk and worktree with unknown ide
   e.close();
 });
 
+test('explicit session search can recover a borderline phrase match within the caller scope', async () => {
+  const embedder = {
+    embed: async (text: string) => new Float32Array(text.startsWith('what') ? [0.488, Math.sqrt(1 - 0.488 ** 2)] : [1, 0]),
+  };
+  const e = new MemorySearchEngine({ dbPath: ':memory:', embedder: embedder as any, modelId: 'session-phrase-test' });
+  const session = { id: 'session:a', title: 'Database migration', text: 'Rehearsed the database migration.', folder: '/repo', worktree: null, workdesk: 'desk-a', updated: '' };
+  const sessionOptions: EngineSearchOptions = { ...options, sources: ['sessions'] };
+  try {
+    e.syncSessions([
+      session,
+      { ...session, id: 'session:unrelated', title: 'Unit tests', text: 'Ran tests.' },
+      { ...session, id: 'session:private', workdesk: 'desk-b' },
+    ]);
+    await e.embedPending();
+    const query = 'what happened afterward during the database migration attempt';
+    assert.deepEqual((await e.search(query, sessionOptions)).hits.map(hit => hit.doc), [session.id]);
+    assert.deepEqual((await e.search(query, options)).hits, []);
+    assert.deepEqual((await e.search('what unexpectedly happened to the database after migration last month', sessionOptions)).hits, []);
+    assert.deepEqual((await e.search(query, { ...sessionOptions, audience: { ...options.audience, workdesk: 'desk-c' } })).hits, []);
+  } finally {
+    e.close();
+  }
+});
+
 test('failed sync rolls back SQLite and in-memory state; forget remains forgotten after rebuild',async()=>{
   const e=engine(); e.syncNotes([note('keep')]);
   assert.throws(()=>e.syncNotes([note('new'),note('new')]),/duplicate/);
