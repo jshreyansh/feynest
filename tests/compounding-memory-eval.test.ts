@@ -149,9 +149,6 @@ test("claiming a capability without its method is a failure, not pending", async
  * which then deletes the line here.
  */
 const KNOWN_TODAY_FAILURES: Record<string, string> = {
-  "uc1.pending-replacement-keeps-current": "planWrite marks the replaced note outdated as soon as a pending replacement is written (contract 1: pending-replacement fix)",
-  "uc1.pending-replacement-not-in-brief": "same planWrite bug: the current decision drops out of the brief while its replacement waits",
-  "uc7.rejected-replacement-keeps-current": "same planWrite bug: rejecting the replacement leaves the old note outdated",
   "uc6.unrelated-tax": "today's recall never abstains: any shared word is a hit (contract 3: abstained)",
   "uc6.unrelated-near-miss": "today's recall never abstains: 'unit tests' returns the test-command note (contract 3: abstained)",
 };
@@ -169,7 +166,7 @@ test("today's Tacit: per-check results", async (t) => {
     }
   }
   assert.deepEqual(results.filter((r) => r.status === "fail").map((r) => r.check).sort(), Object.keys(KNOWN_TODAY_FAILURES).sort(), "today's failures changed");
-  assert.ok(results.filter((r) => r.status === "pass").length >= 18);
+  assert.ok(results.filter((r) => r.status === "pass").length >= 21);
 });
 
 test("the held-out set loads, validates and covers every category", () => {
