@@ -1,0 +1,16 @@
+# Curator model evaluation (T-43)
+
+Both local candidates were downloaded with the user's approval and matched the pinned GGUF SHA256. This comparison used synthetic episodes from the frozen acceptance corpus and llama.cpp b7690. The runner is `eval/memory/compounding/curator-spike.ts`.
+
+| Candidate | Q4 download | Original prompt | Constrained retry | Original median wall time | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Qwen3 1.7B | 1.28 GB | 0/8 | 0/4 | 25.1 s | 1.73 GiB |
+| SmolLM3 3B | 1.92 GB | 0/8 | 0/4 | 23.2 s | 2.18 GiB |
+
+The first pass scored all eight proposal checks. The retry constrained syntax and evidence references and reran the two positive cases, the web instruction case, and the forgotten-lesson case. Neither configuration reliably produced a grounded procedure or reproduced the explicit architecture decision. SmolLM3 still proposed the forgotten lesson in the retry. Rejections and malformed replies are failures in model coverage; a controller rejecting them does not count as a model pass. RSS is the local process measurement, not total GPU or app footprint.
+
+A llama.cpp conversation run echoes its prompt and prints a timing footer. The runner removes these before parsing. Both original captures were rescored with the same corrected parser. Synthetic response captures and the model files are in `/private/tmp/tacit-curator-eval` on the test machine; weights and raw outputs are outside the repo.
+
+The OpenCode Big Pickle baseline returned a provider free-usage limit (HTTP 429) on the initial run and again after the manager's local permissions were restored. The retry window was about 6 h 23 min as of 17:34 UTC on Dec 2. No paid replacement was used. There is no qualifying local candidate yet. Keep the model-independent controller separable from the runner until the grounded proposal and abstention checks pass.
+
+Model sources: [Qwen3 quantization](https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/blob/daeb8e2/Qwen3-1.7B-Q4_K_M.gguf), [SmolLM3 quantization](https://huggingface.co/ggml-org/SmolLM3-3B-GGUF/blob/4965cb6/SmolLM3-Q4_K_M.gguf).
