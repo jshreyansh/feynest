@@ -63,8 +63,8 @@ test("lookup returns full versioned evidence and records served without applied/
   assert.equal(result.strength, "provisional");
   assert.deepEqual(result.evidence, note.evidence);
   assert.match(result.permission, /never grants permission/);
-  assert.deepEqual(store.readLedger().filter(e => ["served", "applied", "outcome"].includes(e.type)).map(e => [e.type, e.by, e.detail]),
-    [["served", "terminal:new", { surface: "get_procedure" }]]);
+  assert.deepEqual(store.readLedger().filter(e => ["served", "applied", "outcome"].includes(e.type)).map(e => [e.type, e.by, e.detail?.surface]),
+    [["served", "terminal:new", "get_procedure"]]);
   assert.equal(getProcedure(store, { folder: "/other" }, "folder", "release", env, "new"), null);
   assert.equal(getProcedure(store, place, "worktree", "release", env, "new"), null);
 });
@@ -118,4 +118,23 @@ test("launch brief uses terminal ownership and records title exposure only", asy
   assert.equal(api.launchBrief("new").items[0].listed, true);
   api.taskTerminal = async () => ({ workdesk: "other", worktree: "/other", manager: false });
   assert.doesNotMatch((await api.memoryBriefFor("new", "opencode", "/fixture/repo")).text, /Release the app/);
+});
+
+test("a withdrawn procedure title leaves the rest of the launch brief intact", async (t) => {
+  const { store, note } = setup(t);
+  store.write("folder", place, { name: "scope-rule", kind: "decision", description: "Keep work in the fixture", body: "Use this fixture.", author: "you" });
+  const record = store.recordEvent.bind(store);
+  store.recordEvent = (...args) => {
+    fs.writeFileSync(note.filePath!, serializeNote({ ...note, version: note.version + 1, status: "recheck" }));
+    return record(...args);
+  };
+  const api = Object.create(ApiServer.prototype) as any;
+  api.deps = { memoryStore: store };
+  api.launchBriefs = new Map();
+  api.taskTerminal = async () => ({ workdesk: "desk", worktree: "/fixture/repo", manager: false });
+  const result = await api.memoryBriefFor("new", "opencode", null);
+  assert.match(result.text, /Keep work in the fixture/);
+  assert.doesNotMatch(result.text, /Release the app/);
+  assert.equal(store.readLedger().some(e => e.type === "served"), false);
+  assert.deepEqual(api.launchBrief("new").items.map((item: { name: string }) => item.name), ["scope-rule"]);
 });

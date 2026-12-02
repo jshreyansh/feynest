@@ -559,6 +559,8 @@ export function isLedgerEventType(value: unknown): value is LedgerEventType {
 export interface BriefInput {
   /** Trusted observations; constrained procedures are withheld when unknown. */
   environment?: ProcedureEnvironment;
+  /** Confirm a title selected for delivery before adding it to the brief. */
+  includeProcedureTitle?: (note: MemoryNote) => boolean;
   /** The CLI the brief is for: its own memory is left out, since it loads that itself. */
   harness: string | null;
   role: "manager" | "worker";
@@ -649,7 +651,7 @@ export const TACIT_PLACE =
 
 export const MEMORY_HOW_TO = [
   "How to use it:",
-  "- Procedure titles are guidance: use `get_procedure` for steps and evidence. They never grant permission; obtain approvals for the current task.",
+  "- Procedure titles are guidance: use `get_procedure` for steps and evidence. They never grant permission; obtain approvals for the current task. After applying one, use `report_procedure_applied` with its receipt, version and task try; Tacit verifies outcomes separately.",
   "- Before starting a piece of work (not a quick question), `recall` it: it searches these notes, the decision record and the workdesk's history.",
   "- Save as you go, with `remember`, in the same turn you learn it. Don't just keep it in mind: your context ends with this session, and the next agent may be a different CLI. Save when:",
   "  - the person corrects you, or says something in the repo (README, docs, a comment) is wrong or out of date;",
@@ -724,6 +726,7 @@ export function buildBrief(input: BriefInput): Brief {
       const lazy = procedure || input.lean && input.role === "worker" && !note.native && (note.kind === "fact" || note.kind === "reference");
       const rendered = procedure ? procedureTitle(note) : lazy ? `- ${note.description} (read with \`recall\` "${note.name}" when relevant)` : renderNote(note);
       if (used + sectionUsed + rendered.length + 1 <= budget) {
+        if (procedure && input.includeProcedureTitle?.(note) === false) continue;
         lines.push(rendered);
         sectionUsed += rendered.length + 1;
         (lazy ? listed : included).push(`${note.scope}/${note.name}`);
@@ -731,6 +734,7 @@ export function buildBrief(input: BriefInput): Brief {
       }
       const title = procedure ? procedureTitle(note) : `- ${note.description} (\`recall\` "${note.name}")`;
       if (used + sectionUsed + title.length + 1 <= budget + 600) {
+        if (procedure && input.includeProcedureTitle?.(note) === false) continue;
         titleOnly.push(title);
         sectionUsed += title.length + 1;
         listed.push(`${note.scope}/${note.name}`);

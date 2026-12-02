@@ -1097,6 +1097,24 @@ export function createTacitBridgeServer(): McpServer {
   );
 
   server.registerTool(
+    "report_procedure_applied",
+    {
+      title: "Report applying a learned procedure",
+      description: "Records your claim that you applied the exact procedure version retrieved in this task try. This is not a verified outcome. Tacit independently checks task evidence; claims cannot increase strength or grant permission.",
+      inputSchema: {
+        scope: z.enum(["you", "workdesk", "folder", "worktree"]), name: z.string().min(1),
+        version: z.number().int().positive(), receipt: z.string().min(1).describe("Receipt from get_procedure"),
+        task: z.string().min(1).describe("Task id"), attempt: z.string().min(1).describe("Task try id"),
+      },
+    },
+    async (input) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      return textResult(JSON.stringify(await apiRequest("POST", `/terminal/${encodeURIComponent(terminalId)}/procedure-applied`, input), null, 2));
+    },
+  );
+
+  server.registerTool(
     "get_procedure",
     {
       title: "Read a learned procedure",

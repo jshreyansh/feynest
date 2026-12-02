@@ -205,7 +205,7 @@ test.before(async () => {
 });
 
 test("the bridge lists its tools in-process, as an agent receives them", () => {
-  assert.equal(bridgeTools.length, 52);
+  assert.equal(bridgeTools.length, 53);
   assert.ok(bridgeTools.some((tool) => tool.name === "get_procedure"));
   for (const tool of bridgeTools) {
     assert.ok(tool.inputSchema && typeof tool.inputSchema === "object", tool.name);
