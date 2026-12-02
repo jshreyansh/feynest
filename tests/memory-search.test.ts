@@ -148,13 +148,60 @@ test('new note evidence cannot rescue an unsupported named identifier from anoth
   } finally {e.close();}
 });
 
-test('note evidence failure is visible and does not bypass abstention',async()=>{
+test('evidence failure is visible and fails closed, even for a strong meaning match',async()=>{
   const embedder={embed:async(text:string)=>new Float32Array(text==='retain workers overnight'?[0.4,Math.sqrt(0.84)]:[1,0]),evidence:async()=>{throw new Error('invalid token state');}};
   const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'evidence-failure'});
   try {
     e.syncNotes([note('current')]);await e.embedPending();
-    const r=await e.search('retain workers overnight',options);
-    assert.equal(r.abstained,true);assert.deepEqual(r.hits,[]);assert.equal(r.coverage.notes,'degraded');assert.match(r.coverage.reason!,/note evidence unavailable/);
+    for (const query of ['retain workers overnight','neon retrieval']) {
+      const r=await e.search(query,options);
+      assert.equal(r.abstained,true);assert.deepEqual(r.hits,[]);assert.equal(r.coverage.notes,'degraded');assert.match(r.coverage.reason!,/result evidence unavailable/);
+    }
+  } finally {e.close();}
+});
+
+// Unrelated near-domain questions used to pass the query-level test on one
+// document's meaning or another's words and then return the whole ranking.
+test('each returned note or session needs its own corroboration; no full page for a near-domain question',async()=>{
+  const read:string[][]=[];
+  const embedder={
+    // Every document is a strong meaning match for the question (0.6; 0.96 for the answers).
+    embed:async(text:string)=>new Float32Array(text==='how long does a review take'?[0.6,0.8]:text.includes('ANSWER')?[0.8,0.6]:[1,0]),
+    evidence:async(_q:string,passages:string[])=>{read.push(passages);return passages.map(p=>p.includes('ANSWER')?{mean:0.6,lowerQuartile:0.4}:{mean:0.6,lowerQuartile:0.1});},
+  };
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'per-candidate'});
+  try {
+    e.syncNotes([...Array.from({length:10},(_,i)=>note(`neighbour-${i}`,{description:'review limits',body:'review limits'})),note('answer',{description:'review limits',body:'review limits ANSWER'})]);
+    const s={id:'session:a#0',title:'review limits',text:'review limits',folder:'/repo',worktree:null,workdesk:'desk-a',updated:''};
+    e.syncSessions([s,{...s,id:'session:b#0',text:'review limits ANSWER'}]);
+    await e.embedPending();
+    const r=await e.search('how long does a review take',options);
+    assert.equal(r.abstained,false);
+    assert.deepEqual(r.hits.map(h=>h.doc).sort(),['note:answer','session:b#0'],'only corroborated documents come back');
+    assert.equal(read.length,1);assert.equal(read[0].length,8,'evidence reads a bounded shortlist');
+    // Nothing corroborated: abstain, though meaning alone was strong.
+    const none=new MemorySearchEngine({dbPath:':memory:',embedder:{...embedder,evidence:async(_q:string,p:string[])=>p.map(()=>({mean:0.6,lowerQuartile:0.1}))} as any,modelId:'per-candidate-none'});
+    try {
+      none.syncNotes([note('neighbour',{description:'review limits',body:'review limits'})]);none.syncSessions([s]);await none.embedPending();
+      const n=await none.search('how long does a review take',options);
+      assert.equal(n.abstained,true);assert.deepEqual(n.hits,[]);
+    } finally {none.close();}
+  } finally {e.close();}
+});
+
+test('a weak match must contain the identifiers the question names',async()=>{
+  let read:string[]=[];
+  const embedder={
+    embed:async(text:string)=>new Float32Array(text.startsWith('which GPU')?[0.45,Math.sqrt(1-0.45**2)]:[1,0]),
+    evidence:async(_q:string,p:string[])=>{read=p;return p.map(()=>({mean:0.9,lowerQuartile:0.9}));},
+  };
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'identifier-weak'});
+  try {
+    e.syncNotes([note('local-model',{description:'local review model',body:'The local review model runs on the laptop.'}),note('gpu',{description:'local review model',body:'The local review model needs no GPU.'})]);
+    await e.embedPending();
+    const r=await e.search('which GPU runs the local review model',options);
+    assert.equal(r.abstained,false);assert.deepEqual(r.hits.map(h=>h.doc),['note:gpu']);
+    assert.ok(read.every(p=>p.includes('GPU')),'documents without the identifier are not read');
   } finally {e.close();}
 });
 

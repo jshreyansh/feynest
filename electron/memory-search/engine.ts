@@ -130,12 +130,15 @@ export interface EngineTuning {
   relevanceFloor: number;
   /** Order the candidates the relevance model read by its score. */
   rerankOrder: boolean;
-  /** Corroborating token evidence for weak, eligible note candidates. */
-  noteMeaningFloor: number;
-  noteTokenMean: number;
-  noteTokenQuartile: number;
-  /** Meaning support for retaining an existing word-rescued note match. */
-  noteWordMeaning: number;
+  /** Candidates (notes and session passages) whose token evidence is read; only these can be returned. */
+  evidenceDepth: number;
+  /** Each returned candidate needs this much meaning similarity of its own, */
+  evidenceMeaningFloor: number;
+  /** this lower-quartile token coverage (no query word left unsupported), */
+  evidenceTokenQuartile: number;
+  /** and either this much meaning or this mean token coverage. */
+  evidenceMeaning: number;
+  evidenceTokenMean: number;
 }
 
 export const DEFAULT_TUNING: EngineTuning = {
@@ -147,10 +150,11 @@ export const DEFAULT_TUNING: EngineTuning = {
   rerankDepth: 8,
   relevanceFloor: 0,
   rerankOrder: false,
-  noteMeaningFloor: 0.3,
-  noteTokenMean: 0.4,
-  noteTokenQuartile: 0.25,
-  noteWordMeaning: 0.4,
+  evidenceDepth: 8,
+  evidenceMeaningFloor: 0.3,
+  evidenceTokenQuartile: 0.25,
+  evidenceMeaning: 0.45,
+  evidenceTokenMean: 0.4,
 };
 
 const RRF_K = 60;
@@ -698,44 +702,56 @@ export class MemorySearchEngine {
     }
     coverage = this.coverage(sources);
     let abstained = this.shouldAbstain(signals, queryVec !== null);
-    // Weak note matches need corroboration on the same eligible document.
-    // Absolute sentence similarity and corpus-dependent lexical IDF alone
-    // rejected paraphrases in small development corpora. Lower-quartile token
-    // coverage prevents a few matching topic words supplying all the evidence.
-    if (queryVec && this.embedder?.evidence && topMeaning !== null && topMeaning < this.tuning.weakMeaning && sources.includes('notes')) {
-      const notes = ranked.filter(key=>this.rows.get(best.get(key)!)!.source==='note').slice(0,8);
-      const read=this.db.prepare('SELECT title, body FROM fts WHERE rowid = ?');
-      const texts=notes.map(key=>{
-        const r=read.get(best.get(key)!) as {title:string;body:string};return `${r.title}\n${r.body}`;
-      });
-      const anchors=terms.filter((term,i)=>term.length>1 && !STOPWORDS.has(term.toLowerCase()) && (/[A-Z].*[A-Z]|[a-z][A-Z]|[A-Za-z]\d/.test(term) || (i>0 && /^\p{Lu}/u.test(term))));
-      const supported=new Set(notes.filter((_,i)=>{
-        const tokens=new Set((texts[i].toLowerCase().match(/[\p{L}\p{N}_]+/gu)??[]));
-        return anchors.every(a=>tokens.has(a.toLowerCase()));
-      }));
-      const candidates=notes.flatMap((key,i)=>supported.has(key) && (meaningOf.get(key)??-1)>=this.tuning.noteMeaningFloor ? [{key,text:texts[i]}] : []);
+    const considered = ranked;
+    // Each returned document needs its own corroboration. The query-level
+    // test mixes evidence from different documents (meaning from one, word
+    // coverage from another), and once it passed every ranked candidate came
+    // back: unrelated near-domain questions returned a full page. Measured on
+    // development data only (development/abstention.ts): a candidate needs
+    // its own meaning and contextual token coverage of the query's content
+    // words, read for a bounded shortlist of notes and session passages.
+    if (queryVec && this.embedder?.evidence) {
+      const t = this.tuning;
+      const read = this.db.prepare('SELECT title, body FROM fts WHERE rowid = ?');
+      const textOf = (key: string) => { const r = read.get(best.get(key)!) as { title: string; body: string }; return `${r.title}\n${r.body}`; };
+      // Named terms in a weakly matched question (Jira, GPU, iCloud) must
+      // appear in the document itself: token evidence can't stand in for a
+      // missing entity. Plain capitalized words (December, Latest, Manager)
+      // are not reliable entity hints, so they constrain only the note
+      // rescue below, as before; identifiers constrain every weak match.
+      const anchors = terms.filter((term, i) => term.length > 1 && !STOPWORDS.has(term.toLowerCase()) && (/[A-Z].*[A-Z]|[a-z][A-Z]|[A-Za-z]\d/.test(term) || (i > 0 && /^\p{Lu}/u.test(term))));
+      const identifiers = anchors.filter(a => /[A-Z].*[A-Z]|[a-z][A-Z]|[A-Za-z]\d/.test(a));
+      const names = (key: string, list: string[]) => {
+        if (!list.length) return true;
+        const tokens = new Set(textOf(key).toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []);
+        return list.every(a => tokens.has(a.toLowerCase()));
+      };
+      const weakQuery = topMeaning !== null && topMeaning < t.weakMeaning;
+      let shortlist: string[];
+      if (!abstained) shortlist = ranked.slice(0, t.evidenceDepth).filter(key => !weakQuery || names(key, identifiers));
+      // A weak question the words did not carry may still match a note paraphrase.
+      else if (weakQuery && sources.includes('notes')) shortlist = ranked.filter(key => isNote(key)).slice(0, t.evidenceDepth).filter(key => names(key, anchors));
+      else shortlist = [];
+      shortlist = shortlist.filter(key => (meaningOf.get(key) ?? -1) >= t.evidenceMeaningFloor);
       try {
-        const evidence=await this.embedder.evidence(query,candidates.map(c=>c.text),words);
-        const qualified=new Set(candidates.filter((_,i)=>evidence[i].mean>=this.tuning.noteTokenMean && evidence[i].lowerQuartile>=this.tuning.noteTokenQuartile).map(c=>c.key));
-        // Retain existing word-rescued matches with moderate meaning support.
-        // Capitalized date words and UI labels are not reliable entity hints;
-        // identifier anchors constrain the new semantic rescue, not those
-        // already justified by both word and sentence evidence.
-        if(!abstained && topMeaning>=this.tuning.noteWordMeaning)for(const key of notes)qualified.add(key);
-        // Preserve existing session acceptance; the note rescue never admits a
-        // session or changes its phrase fallback, scope or provenance gates.
-        ranked=ranked.filter(key=>qualified.has(key) || (!abstained && !isNote(key)));
-        abstained=ranked.length===0;
-      } catch(error) {
-        this.embedError=`note evidence unavailable: ${error instanceof Error?error.message:String(error)}`;
-        ranked=ranked.filter(key=>!abstained && !isNote(key));abstained=ranked.length===0;
+        const evidence = await this.embedder.evidence(query, shortlist.map(textOf), words);
+        ranked = shortlist.filter((key, i) => {
+          const m = meaningOf.get(key)!, e = evidence[i];
+          return e.lowerQuartile >= t.evidenceTokenQuartile && (m >= t.evidenceMeaning || e.mean >= t.evidenceTokenMean);
+        });
+      } catch (error) {
+        // Without corroboration nothing is returned (fail closed); the
+        // explicit session phrase match below still applies.
+        this.embedError = `result evidence unavailable: ${error instanceof Error ? error.message : String(error)}`;
+        ranked = [];
       }
-      coverage=this.coverage(sources);
+      abstained = ranked.length === 0;
+      coverage = this.coverage(sources);
     }
     if (abstained) {
       const explicitSessionSearch = sources.length === 1 && sources[0] === "sessions";
       ranked = explicitSessionSearch
-        ? this.matchSessionPhrases(terms, ranked, best, meaning)
+        ? this.matchSessionPhrases(terms, considered, best, meaning)
         : [];
       if (ranked.length === 0) return { hits: [], abstained: true, coverage, signals };
     }
