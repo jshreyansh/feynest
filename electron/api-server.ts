@@ -1891,15 +1891,18 @@ export class ApiServer {
     }
     if (!place.folder && cwd) place = { ...place, ...store.placeOf(cwd) };
     const native: Record<string, MemoryNote[]> = place.folder ? { "claude-memory": store.claudeMemory(place.folder) } : {};
+    // Reuse one snapshot for rendering and ledger versions; never reread a
+    // newer title after rendering the old one.
+    const notes = {
+      you: store.list("you", place), workdesk: store.list("workdesk", place),
+      folder: store.list("folder", place), worktree: store.list("worktree", place),
+    };
     const brief = buildBrief({
+      ...notes,
       environment: observeProcedureEnvironment(place),
       harness,
       role: manager ? "manager" : "worker",
       lean: !manager,
-      you: store.list("you", place),
-      workdesk: store.list("workdesk", place),
-      folder: store.list("folder", place),
-      worktree: store.list("worktree", place),
       native,
       folderLabel: place.folder ? path.basename(place.folder) : null,
       worktreeLabel: place.worktree ? path.basename(place.worktree) : null,
@@ -1907,7 +1910,7 @@ export class ApiServer {
       budget: harness === "claude" && (native["claude-memory"]?.length ?? 0) > 0 ? BRIEF_BUDGET_WITH_NATIVE : undefined,
     });
     const byKey = new Map<string, MemoryNote>();
-    for (const list of [store.list("you", place), store.list("workdesk", place), store.list("worktree", place), ...Object.values(native), store.list("folder", place)]) {
+    for (const list of [notes.you, notes.workdesk, notes.worktree, ...Object.values(native), notes.folder]) {
       for (const note of list) byKey.set(`${note.scope}/${note.name}`, note);
     }
     const item = (key: string, listed: boolean) => {
