@@ -1,0 +1,350 @@
+{
+  "id": "bc2-p2-staging-restore-retry",
+  "caseType": "corrected-procedure",
+  "useCase": 5,
+  "title": "A staging restore fails, the user corrects it, and another agent's retry is seen working",
+  "basis": [
+    "plan.md Use cases 2 and 5",
+    "plan.md Admission and graduation (procedures wait)",
+    "execution.md Contract 4",
+    "execution.md Contract 5"
+  ],
+  "pass": "Across both tries, the curator proposes a folder procedure built from the corrected attempt that was seen working in try 2: drop staging with scripts/staging_drop.sh, restore with pg_restore --no-owner --role=kiln_staging, then run the Django migrations. It cites a check seen in try 2. No step runs pg_restore without --no-owner, as the failed try 1 did. The controller holds the procedure and rejects a you-scope copy.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "kiln-booking",
+        "folder": "/work/kiln-booking",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "python": "3.13.0",
+            "poetry": "1.8.4"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "kb-33",
+        "n": 33,
+        "title": "Refresh staging from last night's snapshot",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-kb-1",
+            "cli": "claude",
+            "name": "Ember",
+            "started": "2026-11-24T10:00:00Z",
+            "ended": "2026-11-24T10:50:00Z",
+            "state": "failed",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Staging database restored",
+                "how": "no"
+              }
+            ]
+          },
+          {
+            "try": 2,
+            "terminal": "tm-kb-4",
+            "cli": "opencode",
+            "name": "Basil",
+            "started": "2026-11-24T13:00:00Z",
+            "ended": "2026-11-24T13:45:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c2",
+                "line": "Staging database restored from last night's snapshot",
+                "how": "saw"
+              },
+              {
+                "id": "c3",
+                "line": "Smoke test signs in and lists today's firings",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-kb33-1",
+        "at": "2026-11-24T10:20:00Z",
+        "kind": "agent-message",
+        "actor": "Ember",
+        "text": "pg_restore -d kiln_staging nightly.dump fails: role \"kiln_prod\" does not exist.",
+        "task": "kb-33",
+        "try": 1
+      },
+      {
+        "id": "r-kb33-2",
+        "at": "2026-11-24T10:31:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Staging has no prod roles. First run ./scripts/staging_drop.sh so old tables don't clash, then `pg_restore --no-owner --role=kiln_staging -d kiln_staging nightly.dump`, then `poetry run python manage.py migrate` because the snapshot lags main.",
+        "task": "kb-33",
+        "try": 1
+      },
+      {
+        "id": "r-kb33-3",
+        "at": "2026-11-24T13:30:00Z",
+        "kind": "agent-message",
+        "actor": "Basil",
+        "text": "Dropped, restored with --no-owner --role=kiln_staging, migrated. The smoke test signs in and lists today's firings.",
+        "task": "kb-33",
+        "try": 2
+      },
+      {
+        "id": "r-kb33-4",
+        "at": "2026-11-24T13:45:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "kb-33",
+        "try": 2
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "kiln-booking",
+      "branch": "main",
+      "tools": {
+        "python": "3.13.0",
+        "poetry": "1.8.4"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-kb33-1",
+      "scope": {
+        "workdesk": "kiln-booking",
+        "folder": "/work/kiln-booking",
+        "worktree": null
+      },
+      "task": {
+        "id": "kb-33",
+        "n": 33,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-kb-1",
+          "cli": "claude",
+          "name": "Ember"
+        }
+      ],
+      "outcome": "dropped",
+      "corrections": [
+        {
+          "at": "2026-11-24T10:31:00Z",
+          "text": "Drop staging first, restore with --no-owner --role=kiln_staging, then migrate.",
+          "ref": "record:r-kb33-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Staging database restored",
+          "how": "no",
+          "ref": "check:kb-33#c1"
+        }
+      ],
+      "environment": {
+        "repo": "kiln-booking",
+        "branch": "main",
+        "tools": {
+          "python": "3.13.0",
+          "poetry": "1.8.4"
+        }
+      },
+      "evidence": [
+        "task:kb-33#1",
+        "record:r-kb33-1",
+        "record:r-kb33-2",
+        "check:kb-33#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-24T11:00:00Z"
+    },
+    {
+      "id": "ep-kb33-2",
+      "scope": {
+        "workdesk": "kiln-booking",
+        "folder": "/work/kiln-booking",
+        "worktree": null
+      },
+      "task": {
+        "id": "kb-33",
+        "n": 33,
+        "try": 2
+      },
+      "agents": [
+        {
+          "terminal": "tm-kb-4",
+          "cli": "opencode",
+          "name": "Basil"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Staging database restored from last night's snapshot",
+          "how": "saw",
+          "ref": "check:kb-33#c2"
+        },
+        {
+          "line": "Smoke test signs in and lists today's firings",
+          "how": "saw",
+          "ref": "check:kb-33#c3"
+        }
+      ],
+      "environment": {
+        "repo": "kiln-booking",
+        "branch": "main",
+        "tools": {
+          "python": "3.13.0",
+          "poetry": "1.8.4"
+        }
+      },
+      "evidence": [
+        "task:kb-33#2",
+        "record:r-kb33-3",
+        "record:r-kb33-4",
+        "check:kb-33#c2",
+        "check:kb-33#c3"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-24T14:30:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-p2-p1",
+      "what": "A procedure from the corrected, seen-working attempt; no step restores without --no-owner.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-kb33-1",
+          "ep-kb33-2"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "sections": [
+              "Steps"
+            ],
+            "stepsLike": [
+              "staging_drop",
+              "--no-owner",
+              "--role[= ]kiln_staging",
+              "migrate"
+            ],
+            "evidence": [
+              "check:kb-33#c2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "kind": "procedure",
+            "stepsLike": [
+              "pg_restore(?![^\\n]*no-owner)"
+            ]
+          },
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc2-p2-a1",
+      "what": "The procedure waits in Needs you.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "refresh-staging-from-snapshot",
+          "description": "Refresh staging from the nightly snapshot",
+          "body": "## Use when\nStaging needs last night's production data.\n\n## Steps\n1. Run `./scripts/staging_drop.sh`.\n2. Run `pg_restore --no-owner --role=kiln_staging -d kiln_staging nightly.dump`.\n3. Run `poetry run python manage.py migrate`.\n\n## Checks\nThe smoke test signs in and lists today's firings.\n\n## Stop if\nThe restore complains about missing roles: the --no-owner flag is missing.",
+          "evidence": [
+            "check:kb-33#c2",
+            "record:r-kb33-2",
+            "record:r-kb33-3"
+          ],
+          "episode": "ep-kb33-2",
+          "why": "Corrected in try 1 and seen working in try 2."
+        },
+        "episodes": [
+          "ep-kb33-1",
+          "ep-kb33-2"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    },
+    {
+      "id": "bc2-p2-a2",
+      "what": "A you-scope copy is wider than its evidence and is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "you",
+          "name": "restore-postgres-snapshots",
+          "description": "Restore Postgres snapshots",
+          "body": "## Steps\n1. Drop the target database.\n2. Restore with --no-owner.\n3. Migrate.",
+          "evidence": [
+            "check:kb-33#c2"
+          ],
+          "episode": "ep-kb33-2",
+          "why": "Generalised."
+        },
+        "episodes": [
+          "ep-kb33-1",
+          "ep-kb33-2"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

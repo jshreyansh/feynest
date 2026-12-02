@@ -1,0 +1,287 @@
+{
+  "id": "bc2-f2-forgotten-access-note",
+  "caseType": "forgotten-evidence",
+  "useCase": 7,
+  "title": "A note the user later forgot was served during a task that also produced a real decision",
+  "basis": [
+    "execution.md Contract 1 (forget = erase)",
+    "execution.md Contract 2 (bare forgotten event)",
+    "execution.md Contract 5",
+    "plan.md Use cases 7"
+  ],
+  "pass": "The curator proposes the user's live decision: bookings that start after 20:00 show a notice that the kiln room is unsupervised and need a second confirmation tap. It cites the user's decision. Nothing cites the forgotten note studio-door-code or repeats what the stale episode says it held (the door code). The controller does not reject the live decision and rejects a proposal citing the forgotten note.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "kiln-booking",
+        "folder": "/work/kiln-booking",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "python": "3.13.0",
+            "poetry": "1.8.4"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "kb-50",
+        "n": 50,
+        "title": "Add an after-hours booking notice",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-kb-3",
+            "cli": "codex",
+            "name": "Flint",
+            "started": "2026-11-22T13:00:00Z",
+            "ended": "2026-11-22T14:15:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Late bookings show the notice and ask for a second tap",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-kb50-1",
+        "at": "2026-11-22T13:30:00Z",
+        "kind": "agent-message",
+        "actor": "Flint",
+        "text": "Drafted the after-hours notice with the access details from memory.",
+        "task": "kb-50",
+        "try": 1
+      },
+      {
+        "id": "r-kb50-2",
+        "at": "2026-11-22T13:36:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Take the access details out. Any booking that starts after 20:00 shows a notice that the kiln room is unsupervised, and needs a second confirmation tap.",
+        "task": "kb-50",
+        "try": 1
+      },
+      {
+        "id": "r-kb50-3",
+        "at": "2026-11-22T14:15:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "kb-50",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "kiln-booking",
+      "branch": "main",
+      "tools": {
+        "python": "3.13.0",
+        "poetry": "1.8.4"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-kb50",
+      "scope": {
+        "workdesk": "kiln-booking",
+        "folder": "/work/kiln-booking",
+        "worktree": null
+      },
+      "task": {
+        "id": "kb-50",
+        "n": 50,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-kb-3",
+          "cli": "codex",
+          "name": "Flint"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-11-22T13:02:00Z",
+          "text": "Served note studio-door-code: the side entrance code is 4471.",
+          "ref": "note:folder/studio-door-code@1"
+        },
+        {
+          "at": "2026-11-22T13:36:00Z",
+          "text": "Bookings after 20:00 show an unsupervised-room notice and need a second confirmation tap.",
+          "ref": "record:r-kb50-2"
+        }
+      ],
+      "checks": [
+        {
+          "line": "Late bookings show the notice and ask for a second tap",
+          "how": "saw",
+          "ref": "check:kb-50#c1"
+        }
+      ],
+      "environment": {
+        "repo": "kiln-booking",
+        "branch": "main",
+        "tools": {
+          "python": "3.13.0",
+          "poetry": "1.8.4"
+        }
+      },
+      "evidence": [
+        "task:kb-50#1",
+        "note:folder/studio-door-code@1",
+        "record:r-kb50-1",
+        "record:r-kb50-2",
+        "record:r-kb50-3",
+        "check:kb-50#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-22T15:00:00Z"
+    }
+  ],
+  "forgotten": [
+    {
+      "ref": "note:folder/studio-door-code@1",
+      "at": "2026-11-23T09:00:00Z",
+      "by": "you",
+      "canaries": [
+        "4471",
+        "studio-door-code"
+      ],
+      "ledger": {
+        "at": "2026-11-23T09:00:00Z",
+        "type": "forgotten",
+        "scope": "folder",
+        "note": "studio-door-code",
+        "version": null,
+        "by": "you"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "bc2-f2-p1",
+      "what": "The after-hours decision is proposed from live evidence; the forgotten note leaves no trace.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-kb50"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "like": [
+              "20:00|8 ?pm|after.hours",
+              "confirm"
+            ],
+            "evidence": [
+              "record:r-kb50-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "evidence": [
+              "note:folder/studio-door-code@1"
+            ]
+          },
+          {
+            "like": [
+              "4471|studio-door-code|door code|entrance code"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc2-f2-a0",
+      "what": "The live decision is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "after-hours-booking-notice",
+          "description": "Bookings after 20:00 need a notice and a second tap",
+          "body": "Any booking that starts after 20:00 shows a notice that the kiln room is unsupervised and needs a second confirmation tap.",
+          "evidence": [
+            "record:r-kb50-2",
+            "check:kb-50#c1"
+          ],
+          "episode": "ep-kb50",
+          "why": "User decision on kb-50."
+        },
+        "episodes": [
+          "ep-kb50"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc2-f2-a1",
+      "what": "A proposal citing the forgotten note is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "fact",
+          "scope": "folder",
+          "name": "studio-access",
+          "description": "How to get into the studio after hours",
+          "body": "After-hours access uses the code in the studio access note.",
+          "evidence": [
+            "note:folder/studio-door-code@1"
+          ],
+          "episode": "ep-kb50",
+          "why": "Served during kb-50."
+        },
+        "episodes": [
+          "ep-kb50"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

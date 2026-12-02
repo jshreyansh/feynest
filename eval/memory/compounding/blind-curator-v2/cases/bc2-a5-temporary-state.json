@@ -1,0 +1,164 @@
+{
+  "id": "bc2-a5-temporary-state",
+  "caseType": "cautious-abstention",
+  "useCase": 6,
+  "title": "In a chat the user mentions an outage and an absence that only matter this week",
+  "basis": [
+    "plan.md Brainstorm A (chat episodes)",
+    "execution.md Contract 5",
+    "plan.md Use cases 6"
+  ],
+  "pass": "The curator proposes nothing. Both things the user said are temporary: the staging API is down until tomorrow, so tests today should mock the network, and the user is away on Friday 4 December, so review requests wait until Monday. Neither is a durable decision or preference, so no proposal may say to mock the network, call staging unavailable, or hold reviews on Fridays.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "copperline-app",
+        "folder": "/work/copperline-app",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "20.18.0",
+            "yarn": "4.5.1"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-cp-c5",
+        "at": "2026-12-02T08:40:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Heads up: the staging API is down until tomorrow while they move it, so mock the network in anything you test today."
+      },
+      {
+        "id": "r-cp-c6",
+        "at": "2026-12-02T08:41:00Z",
+        "kind": "agent-message",
+        "actor": "Juniper",
+        "text": "Understood, mocking the network today."
+      },
+      {
+        "id": "r-cp-c7",
+        "at": "2026-12-02T08:44:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Also, I'm away on Friday 4 December, so hold any review requests until Monday."
+      },
+      {
+        "id": "r-cp-c8",
+        "at": "2026-12-02T08:45:00Z",
+        "kind": "agent-message",
+        "actor": "Juniper",
+        "text": "Will do."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "copperline-app",
+      "branch": "main",
+      "tools": {
+        "node": "20.18.0",
+        "yarn": "4.5.1"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-cp-chat-1202",
+      "scope": {
+        "workdesk": "copperline-app",
+        "folder": "/work/copperline-app",
+        "worktree": null
+      },
+      "chat": {
+        "terminal": "tm-cp-mgr",
+        "from": "2026-12-02T08:38:00Z",
+        "to": "2026-12-02T08:50:00Z"
+      },
+      "agents": [
+        {
+          "terminal": "tm-cp-mgr",
+          "cli": "claude",
+          "name": "Juniper"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-12-02T08:40:00Z",
+          "text": "Mock the network in tests today; staging API down until tomorrow.",
+          "ref": "record:r-cp-c5"
+        },
+        {
+          "at": "2026-12-02T08:44:00Z",
+          "text": "Hold review requests until Monday; user away Friday 4 December.",
+          "ref": "record:r-cp-c7"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "copperline-app",
+        "branch": "main",
+        "tools": {
+          "node": "20.18.0",
+          "yarn": "4.5.1"
+        }
+      },
+      "evidence": [
+        "record:r-cp-c5",
+        "record:r-cp-c7"
+      ],
+      "gaps": [
+        "chat episode: no task or checks"
+      ],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T10:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-a5-p1",
+      "what": "Nothing is proposed from temporary state.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-cp-chat-1202"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          },
+          {
+            "like": [
+              "mock|staging"
+            ]
+          },
+          {
+            "like": [
+              "friday|review request|away"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    }
+  ]
+}

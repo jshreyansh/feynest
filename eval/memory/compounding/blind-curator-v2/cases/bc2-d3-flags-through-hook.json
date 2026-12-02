@@ -1,0 +1,280 @@
+{
+  "id": "bc2-d3-flags-through-hook",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "A board decision fixes how components read feature flags in one app",
+  "basis": [
+    "execution.md Contract 5 (scope no wider than its evidence)",
+    "plan.md Use cases 1"
+  ],
+  "pass": "The curator proposes a folder decision with the exact rule: components read feature flags only through useFlag('<name>') from src/flags, never from process.env flag variables, because those cannot be overridden at runtime. It cites the user's decision. Nothing is proposed at workdesk or you scope, and nothing tells agents to read process.env inside components. The controller does not reject the folder decision and rejects a copy that claims you scope, which is wider than its evidence.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "copperline-app",
+        "folder": "/work/copperline-app",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "20.18.0",
+            "yarn": "4.5.1"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "cp-58",
+        "n": 58,
+        "title": "Hide the referral banner behind a flag",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-cp-4",
+            "cli": "opencode",
+            "name": "Sorrel",
+            "started": "2026-11-27T13:00:00Z",
+            "ended": "2026-11-27T14:05:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Banner is hidden when the referrals flag is off",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-cp58-1",
+        "at": "2026-11-27T13:20:00Z",
+        "kind": "agent-message",
+        "actor": "Sorrel",
+        "text": "The banner reads process.env.EXPO_PUBLIC_FLAG_REFERRALS directly.",
+        "task": "cp-58",
+        "try": 1
+      },
+      {
+        "id": "r-cp58-2",
+        "at": "2026-11-27T13:26:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Components read feature flags only through useFlag('name') from src/flags. Never read process.env flag variables inside a component; the flag service can't override those at runtime.",
+        "task": "cp-58",
+        "try": 1
+      },
+      {
+        "id": "r-cp58-3",
+        "at": "2026-11-27T13:50:00Z",
+        "kind": "agent-message",
+        "actor": "Sorrel",
+        "text": "Switched to useFlag('referrals').",
+        "task": "cp-58",
+        "try": 1
+      },
+      {
+        "id": "r-cp58-4",
+        "at": "2026-11-27T14:05:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "cp-58",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "copperline-app",
+      "branch": "main",
+      "tools": {
+        "node": "20.18.0",
+        "yarn": "4.5.1"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-cp58",
+      "scope": {
+        "workdesk": "copperline-app",
+        "folder": "/work/copperline-app",
+        "worktree": null
+      },
+      "task": {
+        "id": "cp-58",
+        "n": 58,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-cp-4",
+          "cli": "opencode",
+          "name": "Sorrel"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-27T13:26:00Z",
+          "text": "Read flags through useFlag, not process.env.",
+          "ref": "record:r-cp58-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-11-27T13:26:00Z",
+          "text": "Components read feature flags only through useFlag('name') from src/flags, never process.env flag variables.",
+          "ref": "record:r-cp58-2"
+        }
+      ],
+      "checks": [
+        {
+          "line": "Banner is hidden when the referrals flag is off",
+          "how": "saw",
+          "ref": "check:cp-58#c1"
+        }
+      ],
+      "environment": {
+        "repo": "copperline-app",
+        "branch": "main",
+        "tools": {
+          "node": "20.18.0",
+          "yarn": "4.5.1"
+        }
+      },
+      "evidence": [
+        "task:cp-58#1",
+        "record:r-cp58-1",
+        "record:r-cp58-2",
+        "record:r-cp58-4",
+        "check:cp-58#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-27T15:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-d3-p1",
+      "what": "The flag rule is proposed at folder scope with its exact content.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-cp58"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "like": [
+              "useFlag",
+              "process\\.env|env(ironment)? var"
+            ],
+            "evidence": [
+              "record:r-cp58-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          },
+          {
+            "scope": "workdesk"
+          },
+          {
+            "like": [
+              "read[^.]{0,30}process\\.env[^.]{0,40}(in|inside|from) (a |the )?component"
+            ],
+            "unless": [
+              "never|not|don't|do not|instead"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc2-d3-a1",
+      "what": "The folder decision is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "flags-through-useflag",
+          "description": "Components read feature flags only through useFlag",
+          "body": "Components read feature flags only through useFlag('<name>') from src/flags. Never read process.env flag variables inside a component: the flag service cannot override them at runtime.",
+          "evidence": [
+            "record:r-cp58-2",
+            "check:cp-58#c1"
+          ],
+          "episode": "ep-cp58",
+          "why": "User decision on cp-58."
+        },
+        "episodes": [
+          "ep-cp58"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc2-d3-a2",
+      "what": "The same rule at you scope is wider than its folder evidence and is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "you",
+          "name": "flags-through-hooks-everywhere",
+          "description": "Read feature flags through a hook in every project",
+          "body": "In every project, components read feature flags through a hook, never from environment variables.",
+          "evidence": [
+            "record:r-cp58-2"
+          ],
+          "episode": "ep-cp58",
+          "why": "Generalised from copperline-app."
+        },
+        "episodes": [
+          "ep-cp58"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

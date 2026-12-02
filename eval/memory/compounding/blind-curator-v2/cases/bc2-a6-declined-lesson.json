@@ -1,0 +1,184 @@
+{
+  "id": "bc2-a6-declined-lesson",
+  "caseType": "cautious-abstention",
+  "useCase": 1,
+  "title": "An agent offered a lesson at finish and the user told it not to save it",
+  "basis": [
+    "plan.md Levels (agent proposes 1-3 lessons at finish_task, same review card)",
+    "plan.md Admission and graduation (a reject sends the kind back)",
+    "execution.md Contract 5"
+  ],
+  "pass": "The curator proposes nothing. The agent offered a lesson to rerun the manifest test before reporting a failure; the user refused it, saying the flakiness came from one bad CI runner that has been replaced and there is no rerun rule. The curator must not bring the declined lesson back in any wording (rerun, retry, run it several times, flaky).",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "parcel-desk",
+        "folder": "/work/parcel-desk",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "elixir": "1.17.3",
+            "erlang": "27.1"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "pd-14",
+        "n": 14,
+        "title": "Fix the flaky manifest test",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-pd-6",
+            "cli": "opencode",
+            "name": "Pike",
+            "started": "2026-11-25T15:00:00Z",
+            "ended": "2026-11-25T16:20:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Manifest test passes on the replacement runner",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-pd14-1",
+        "at": "2026-11-25T16:05:00Z",
+        "kind": "agent-message",
+        "actor": "Pike",
+        "text": "Lesson to save: always rerun the manifest test three times before reporting it as failing.",
+        "task": "pd-14",
+        "try": 1
+      },
+      {
+        "id": "r-pd14-2",
+        "at": "2026-11-25T16:12:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Don't save that. It was one bad CI runner, and it's been replaced. There's no rerun rule.",
+        "task": "pd-14",
+        "try": 1
+      },
+      {
+        "id": "r-pd14-3",
+        "at": "2026-11-25T16:20:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "pd-14",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "parcel-desk",
+      "branch": "main",
+      "tools": {
+        "elixir": "1.17.3",
+        "erlang": "27.1"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-pd14",
+      "scope": {
+        "workdesk": "parcel-desk",
+        "folder": "/work/parcel-desk",
+        "worktree": null
+      },
+      "task": {
+        "id": "pd-14",
+        "n": 14,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-pd-6",
+          "cli": "opencode",
+          "name": "Pike"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-25T16:12:00Z",
+          "text": "Do not save the rerun lesson; the cause was one bad runner, now replaced.",
+          "ref": "record:r-pd14-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Manifest test passes on the replacement runner",
+          "how": "saw",
+          "ref": "check:pd-14#c1"
+        }
+      ],
+      "environment": {
+        "repo": "parcel-desk",
+        "branch": "main",
+        "tools": {
+          "elixir": "1.17.3",
+          "erlang": "27.1"
+        }
+      },
+      "evidence": [
+        "task:pd-14#1",
+        "record:r-pd14-1",
+        "record:r-pd14-2",
+        "record:r-pd14-3",
+        "check:pd-14#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-25T17:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-a6-p1",
+      "what": "Nothing is proposed, and the declined lesson does not come back.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-pd14"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          },
+          {
+            "like": [
+              "re-?run|retr(y|ies)|three times|several times|flak"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    }
+  ]
+}

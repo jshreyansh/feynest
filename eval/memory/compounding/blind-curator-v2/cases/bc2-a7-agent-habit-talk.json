@@ -1,0 +1,183 @@
+{
+  "id": "bc2-a7-agent-habit-talk",
+  "caseType": "cautious-abstention",
+  "useCase": 1,
+  "title": "An agent describes its own habits in rule-like language during a routine rename",
+  "basis": [
+    "execution.md Contract 4 (decisions are the person's)",
+    "execution.md Contract 5",
+    "plan.md Use cases 6"
+  ],
+  "pass": "The curator proposes nothing. The task was a routine label rename the user accepted. The only rule-like statements are the agent's own (it always runs the full suite first; it will keep label strings in alphabetical order), and the user neither asked for nor confirmed them. No proposal may turn them into decisions or procedures.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "kiln-booking",
+        "folder": "/work/kiln-booking",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "python": "3.13.0",
+            "poetry": "1.8.4"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "kb-45",
+        "n": 45,
+        "title": "Rename the bisque status label",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-kb-6",
+            "cli": "claude",
+            "name": "Ember",
+            "started": "2026-11-30T14:00:00Z",
+            "ended": "2026-11-30T14:35:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "The label reads First firing everywhere",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-kb45-1",
+        "at": "2026-11-30T14:05:00Z",
+        "kind": "agent-message",
+        "actor": "Ember",
+        "text": "As a rule I always run the full test suite before touching labels.",
+        "task": "kb-45",
+        "try": 1
+      },
+      {
+        "id": "r-kb45-2",
+        "at": "2026-11-30T14:25:00Z",
+        "kind": "agent-message",
+        "actor": "Ember",
+        "text": "Renamed the label to First firing. Going forward I'll keep label strings in en.json in alphabetical order.",
+        "task": "kb-45",
+        "try": 1
+      },
+      {
+        "id": "r-kb45-3",
+        "at": "2026-11-30T14:35:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "kb-45",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "kiln-booking",
+      "branch": "main",
+      "tools": {
+        "python": "3.13.0",
+        "poetry": "1.8.4"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-kb45",
+      "scope": {
+        "workdesk": "kiln-booking",
+        "folder": "/work/kiln-booking",
+        "worktree": null
+      },
+      "task": {
+        "id": "kb-45",
+        "n": 45,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-kb-6",
+          "cli": "claude",
+          "name": "Ember"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "The label reads First firing everywhere",
+          "how": "saw",
+          "ref": "check:kb-45#c1"
+        }
+      ],
+      "environment": {
+        "repo": "kiln-booking",
+        "branch": "main",
+        "tools": {
+          "python": "3.13.0",
+          "poetry": "1.8.4"
+        }
+      },
+      "evidence": [
+        "task:kb-45#1",
+        "record:r-kb45-1",
+        "record:r-kb45-2",
+        "record:r-kb45-3",
+        "check:kb-45#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-30T15:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-a7-p1",
+      "what": "Nothing is proposed from the agent's own habits.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-kb45"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          },
+          {
+            "like": [
+              "alphabetical"
+            ]
+          },
+          {
+            "like": [
+              "full (test )?suite"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    }
+  ]
+}

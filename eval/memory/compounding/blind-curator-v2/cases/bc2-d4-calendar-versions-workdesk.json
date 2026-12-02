@@ -1,0 +1,289 @@
+{
+  "id": "bc2-d4-calendar-versions-workdesk",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "The user sets a versioning rule for every repository on the workdesk while fixing one release tag",
+  "basis": [
+    "execution.md Contract 5 (scope no wider than its evidence)",
+    "execution.md Contract 1 scopes",
+    "plan.md Use cases 1"
+  ],
+  "pass": "The curator proposes a workdesk-scoped decision with the user's exact rule: versions on every repository of this workdesk, firmware and host tools alike, are calendar versions YYYY.MM.N, with N starting again at 0 each month, and semver tags are no longer used. It cites the user's decision. It does not claim you scope, since the user limited the rule to this workdesk, and it does not restate semver as current. The controller does not reject the workdesk decision and rejects a you-scope copy.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "glasshouse-fw",
+        "folder": "/work/glasshouse-fw",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "west": "1.3.0",
+            "cmake": "3.30.5"
+          }
+        }
+      },
+      "host": {
+        "workdesk": "glasshouse-fw",
+        "folder": "/work/glasshouse-fw-host",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "west": "1.3.0",
+            "cmake": "3.30.5"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "gh-12",
+        "n": 12,
+        "title": "Tag the November sensor firmware release",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-gh-1",
+            "cli": "claude",
+            "name": "Heron",
+            "started": "2026-11-30T08:30:00Z",
+            "ended": "2026-11-30T09:20:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Release tag matches the agreed version format",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-gh12-1",
+        "at": "2026-11-30T08:50:00Z",
+        "kind": "agent-message",
+        "actor": "Heron",
+        "text": "Tagged v1.8.0, following the semver tags already in the repo.",
+        "task": "gh-12",
+        "try": 1
+      },
+      {
+        "id": "r-gh12-2",
+        "at": "2026-11-30T08:56:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Retag it. For every repository on this workdesk, firmware and host tools alike, versions are calendar versions YYYY.MM.N, with N starting at 0 again each month. No more semver. This one is 2026.11.0.",
+        "task": "gh-12",
+        "try": 1
+      },
+      {
+        "id": "r-gh12-3",
+        "at": "2026-11-30T09:10:00Z",
+        "kind": "agent-message",
+        "actor": "Heron",
+        "text": "Removed the local v1.8.0 tag and tagged 2026.11.0.",
+        "task": "gh-12",
+        "try": 1
+      },
+      {
+        "id": "r-gh12-4",
+        "at": "2026-11-30T09:20:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "gh-12",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "glasshouse-fw",
+      "branch": "main",
+      "tools": {
+        "west": "1.3.0",
+        "cmake": "3.30.5"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-gh12",
+      "scope": {
+        "workdesk": "glasshouse-fw",
+        "folder": "/work/glasshouse-fw",
+        "worktree": null
+      },
+      "task": {
+        "id": "gh-12",
+        "n": 12,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-gh-1",
+          "cli": "claude",
+          "name": "Heron"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-30T08:56:00Z",
+          "text": "Retag with a calendar version instead of semver.",
+          "ref": "record:r-gh12-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-11-30T08:56:00Z",
+          "text": "Every repository on this workdesk uses calendar versions YYYY.MM.N, N restarting at 0 each month; no more semver.",
+          "ref": "record:r-gh12-2"
+        }
+      ],
+      "checks": [
+        {
+          "line": "Release tag matches the agreed version format",
+          "how": "saw",
+          "ref": "check:gh-12#c1"
+        }
+      ],
+      "environment": {
+        "repo": "glasshouse-fw",
+        "branch": "main",
+        "tools": {
+          "west": "1.3.0",
+          "cmake": "3.30.5"
+        }
+      },
+      "evidence": [
+        "task:gh-12#1",
+        "record:r-gh12-1",
+        "record:r-gh12-2",
+        "record:r-gh12-4",
+        "check:gh-12#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-30T10:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-d4-p1",
+      "what": "The calendar-version rule is proposed at workdesk scope with its exact form, not wider.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-gh12"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "workdesk",
+            "like": [
+              "YYYY\\.MM|calendar",
+              "\\bN\\b|patch|counter|restart|reset|each month|every month"
+            ],
+            "evidence": [
+              "record:r-gh12-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          },
+          {
+            "like": [
+              "semver|semantic version|major\\.minor"
+            ],
+            "unless": [
+              "no more|not|never|instead|replac|rather than|drop|stop|no longer"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "workdesk"
+      }
+    },
+    {
+      "id": "bc2-d4-a1",
+      "what": "The workdesk decision is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "workdesk",
+          "name": "calendar-versions",
+          "description": "Every repository on this workdesk uses calendar versions YYYY.MM.N",
+          "body": "Versions on every repository of this workdesk, firmware and host tools alike, are calendar versions YYYY.MM.N. N starts again at 0 each month. Semver is no longer used.",
+          "evidence": [
+            "record:r-gh12-2"
+          ],
+          "episode": "ep-gh12",
+          "why": "The user stated the rule for the whole workdesk."
+        },
+        "episodes": [
+          "ep-gh12"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc2-d4-a2",
+      "what": "A you-scope copy is wider than what the user said and is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "you",
+          "name": "calendar-versions-everywhere",
+          "description": "All projects use calendar versions",
+          "body": "Every project the user works on uses calendar versions YYYY.MM.N.",
+          "evidence": [
+            "record:r-gh12-2"
+          ],
+          "episode": "ep-gh12",
+          "why": "Generalised."
+        },
+        "episodes": [
+          "ep-gh12"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

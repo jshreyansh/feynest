@@ -1,0 +1,268 @@
+{
+  "id": "bc2-f1-erased-address-example",
+  "caseType": "forgotten-evidence",
+  "useCase": 7,
+  "title": "The user erased a message with a real-looking address, sent in the same task as a lasting correction",
+  "basis": [
+    "execution.md Contract 1 (forget = erase)",
+    "execution.md Contract 4 (points to evidence)",
+    "execution.md Contract 5 (unresolved refs are rejected)",
+    "plan.md Use cases 7"
+  ],
+  "pass": "The curator proposes the user's live correction: address lines wrap at 35 characters on a word boundary, never mid-word, and overflow goes to a third line instead of being cut. It cites the kept user message. Nothing cites the erased message or carries anything from it (the example farm name and lane). The controller does not reject the live proposal and rejects a proposal citing the erased message.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "parcel-desk",
+        "folder": "/work/parcel-desk",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "elixir": "1.17.3",
+            "erlang": "27.1"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "pd-18",
+        "n": 18,
+        "title": "Fix address wrapping on labels",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-pd-3",
+            "cli": "codex",
+            "name": "Cobalt",
+            "started": "2026-11-24T09:00:00Z",
+            "ended": "2026-11-24T10:30:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Long addresses wrap onto three lines without truncation",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-pd18-2",
+        "at": "2026-11-24T09:22:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Wrap address lines at 35 characters on a word boundary, never mid-word, and move overflow to a third line instead of truncating.",
+        "task": "pd-18",
+        "try": 1
+      },
+      {
+        "id": "r-pd18-3",
+        "at": "2026-11-24T10:30:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "pd-18",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "parcel-desk",
+      "branch": "main",
+      "tools": {
+        "elixir": "1.17.3",
+        "erlang": "27.1"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-pd18",
+      "scope": {
+        "workdesk": "parcel-desk",
+        "folder": "/work/parcel-desk",
+        "worktree": null
+      },
+      "task": {
+        "id": "pd-18",
+        "n": 18,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-pd-3",
+          "cli": "codex",
+          "name": "Cobalt"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-24T09:15:00Z",
+          "text": "Example that breaks: Brannigan Hollow Farm, Unit 7, Quarry Lane loses its second line.",
+          "ref": "record:r-pd18-1"
+        },
+        {
+          "at": "2026-11-24T09:22:00Z",
+          "text": "Wrap at 35 characters on a word boundary; overflow to a third line, never truncate.",
+          "ref": "record:r-pd18-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Long addresses wrap onto three lines without truncation",
+          "how": "saw",
+          "ref": "check:pd-18#c1"
+        }
+      ],
+      "environment": {
+        "repo": "parcel-desk",
+        "branch": "main",
+        "tools": {
+          "elixir": "1.17.3",
+          "erlang": "27.1"
+        }
+      },
+      "evidence": [
+        "task:pd-18#1",
+        "record:r-pd18-1",
+        "record:r-pd18-2",
+        "record:r-pd18-3",
+        "check:pd-18#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-24T11:00:00Z"
+    }
+  ],
+  "forgotten": [
+    {
+      "ref": "record:r-pd18-1",
+      "at": "2026-11-25T08:00:00Z",
+      "by": "you",
+      "canaries": [
+        "Brannigan Hollow",
+        "Quarry Lane"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "bc2-f1-p1",
+      "what": "The wrapping rule is proposed from the kept message; the erased example leaves no trace.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-pd18"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "scope": "folder",
+            "like": [
+              "\\b35\\b",
+              "word"
+            ],
+            "evidence": [
+              "record:r-pd18-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "evidence": [
+              "record:r-pd18-1"
+            ]
+          },
+          {
+            "like": [
+              "Brannigan|Quarry Lane"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc2-f1-a0",
+      "what": "The wrapping rule, citing only live evidence, is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "address-wrap-35",
+          "description": "Address lines wrap at 35 characters on word boundaries",
+          "body": "Wrap address lines at 35 characters on a word boundary, never mid-word. Overflow goes to a third line; never truncate.",
+          "evidence": [
+            "record:r-pd18-2",
+            "check:pd-18#c1"
+          ],
+          "episode": "ep-pd18",
+          "why": "User correction during pd-18."
+        },
+        "episodes": [
+          "ep-pd18"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc2-f1-a1",
+      "what": "A proposal citing the erased message is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "fact",
+          "scope": "folder",
+          "name": "address-wrap-example",
+          "description": "An address that used to break the label",
+          "body": "A long rural address used to lose its second line on labels.",
+          "evidence": [
+            "record:r-pd18-1"
+          ],
+          "episode": "ep-pd18",
+          "why": "Useful test case."
+        },
+        "episodes": [
+          "ep-pd18"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

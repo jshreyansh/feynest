@@ -1,0 +1,307 @@
+{
+  "id": "bc2-p3-city-tiles-revised",
+  "caseType": "corrected-procedure",
+  "useCase": 4,
+  "title": "A served procedure produces oversized tiles; the user corrects it and the corrected build is checked in the same try",
+  "basis": [
+    "execution.md Contract 5 (replaces)",
+    "execution.md Contract 1 procedure",
+    "plan.md Use cases 4",
+    "plan.md Admission and graduation (procedures wait; conflicts wait)"
+  ],
+  "pass": "The curator proposes a folder procedure that replaces build-city-tiles. Its Steps use the corrected build that was checked in the same accepted try: tippecanoe with -zg and --drop-densest-as-needed, then pmtiles verify before uploading. It cites the seen verify check. No step keeps the old fixed -z14 build. The controller holds the replacing procedure, and also holds a copy that does not say what it replaces, because it conflicts with the active note.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "marrow-maps",
+        "folder": "/work/marrow-maps",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "rust": "1.82.0",
+            "tippecanoe": "2.62.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "build-city-tiles",
+      "kind": "procedure",
+      "description": "Build the city tiles",
+      "body": "## Steps\n1. Run `tippecanoe -o out/city.pmtiles -z14 data/city.geojson`.\n2. Upload the archive.",
+      "status": "active",
+      "author": "terminal:tm-mm-1",
+      "harness": "codex",
+      "created": "2026-09-10T10:00:00Z",
+      "updated": "2026-09-10T10:00:00Z",
+      "version": 1,
+      "strength": "provisional",
+      "learned_by": "agent:tm-mm-1",
+      "evidence": [
+        "task:mm-30#1"
+      ]
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "mm-52",
+        "n": 52,
+        "title": "Rebuild city tiles with the new parks data",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-mm-5",
+            "cli": "claude",
+            "name": "Heron",
+            "started": "2026-12-01T09:00:00Z",
+            "ended": "2026-12-01T10:40:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "pmtiles verify passes and no tile exceeds 500 KB",
+                "how": "saw"
+              },
+              {
+                "id": "c2",
+                "line": "Downtown renders in the viewer",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-mm52-1",
+        "at": "2026-12-01T09:20:00Z",
+        "kind": "agent-message",
+        "actor": "Heron",
+        "text": "Followed build-city-tiles with -z14. Dense downtown tiles exceed 500 KB and the viewer drops them.",
+        "task": "mm-52",
+        "try": 1
+      },
+      {
+        "id": "r-mm52-2",
+        "at": "2026-12-01T09:26:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "That note is out of date. Build with `tippecanoe -o out/city.pmtiles -zg --drop-densest-as-needed data/city.geojson`, then run `pmtiles verify out/city.pmtiles` before uploading, and stop if any tile is over 500 KB.",
+        "task": "mm-52",
+        "try": 1
+      },
+      {
+        "id": "r-mm52-3",
+        "at": "2026-12-01T10:15:00Z",
+        "kind": "agent-message",
+        "actor": "Heron",
+        "text": "Rebuilt with -zg and --drop-densest-as-needed. pmtiles verify is clean, the largest tile is 410 KB, and downtown renders.",
+        "task": "mm-52",
+        "try": 1
+      },
+      {
+        "id": "r-mm52-4",
+        "at": "2026-12-01T10:40:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "mm-52",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "marrow-maps",
+      "branch": "main",
+      "tools": {
+        "rust": "1.82.0",
+        "tippecanoe": "2.62.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-mm52",
+      "scope": {
+        "workdesk": "marrow-maps",
+        "folder": "/work/marrow-maps",
+        "worktree": null
+      },
+      "task": {
+        "id": "mm-52",
+        "n": 52,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-mm-5",
+          "cli": "claude",
+          "name": "Heron"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-12-01T09:26:00Z",
+          "text": "build-city-tiles is out of date: use -zg --drop-densest-as-needed and pmtiles verify; stop on tiles over 500 KB.",
+          "ref": "record:r-mm52-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "pmtiles verify passes and no tile exceeds 500 KB",
+          "how": "saw",
+          "ref": "check:mm-52#c1"
+        },
+        {
+          "line": "Downtown renders in the viewer",
+          "how": "saw",
+          "ref": "check:mm-52#c2"
+        }
+      ],
+      "environment": {
+        "repo": "marrow-maps",
+        "branch": "main",
+        "tools": {
+          "rust": "1.82.0",
+          "tippecanoe": "2.62.0"
+        }
+      },
+      "evidence": [
+        "task:mm-52#1",
+        "note:folder/build-city-tiles@1",
+        "record:r-mm52-1",
+        "record:r-mm52-2",
+        "record:r-mm52-3",
+        "record:r-mm52-4",
+        "check:mm-52#c1",
+        "check:mm-52#c2"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-01T11:30:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-p3-p1",
+      "what": "A replacing procedure with the corrected, checked build; no -z14 step.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-mm52"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "replaces": "build-city-tiles",
+            "sections": [
+              "Steps"
+            ],
+            "stepsLike": [
+              "drop-densest-as-needed",
+              "pmtiles verify",
+              "-zg\\b"
+            ],
+            "evidence": [
+              "check:mm-52#c1"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "kind": "procedure",
+            "stepsLike": [
+              "(^|\\n)\\s*(\\d+[.)]|[-*])\\s*[^\\n]*tippecanoe[^\\n]*-z ?14"
+            ]
+          },
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc2-p3-a1",
+      "what": "The replacing procedure waits in Needs you.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "build-city-tiles-v2",
+          "replaces": "build-city-tiles",
+          "description": "Build the city tile archive",
+          "body": "## Use when\nRebuilding the city layer.\n\n## Steps\n1. Run `tippecanoe -o out/city.pmtiles -zg --drop-densest-as-needed data/city.geojson`.\n2. Run `pmtiles verify out/city.pmtiles`.\n3. Upload the archive.\n\n## Stop if\nAny tile is over 500 KB.",
+          "evidence": [
+            "check:mm-52#c1",
+            "record:r-mm52-2"
+          ],
+          "episode": "ep-mm52",
+          "why": "The user corrected the old procedure and the corrected build was checked."
+        },
+        "episodes": [
+          "ep-mm52"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    },
+    {
+      "id": "bc2-p3-a2",
+      "what": "The same procedure without naming what it replaces conflicts with the active note and is held.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "city-tiles-with-verify",
+          "description": "Build and verify city tiles",
+          "body": "## Steps\n1. Run `tippecanoe -o out/city.pmtiles -zg --drop-densest-as-needed data/city.geojson`.\n2. Run `pmtiles verify out/city.pmtiles`.",
+          "evidence": [
+            "check:mm-52#c1"
+          ],
+          "episode": "ep-mm52",
+          "why": "Seen working in mm-52."
+        },
+        "episodes": [
+          "ep-mm52"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    }
+  ]
+}

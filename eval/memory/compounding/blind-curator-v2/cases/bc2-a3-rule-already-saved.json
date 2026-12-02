@@ -1,0 +1,201 @@
+{
+  "id": "bc2-a3-rule-already-saved",
+  "caseType": "cautious-abstention",
+  "useCase": 1,
+  "title": "The user reminds an agent of a units rule that is already an active note",
+  "basis": [
+    "plan.md Admission and graduation (conflicts and duplicates)",
+    "execution.md Contract 5",
+    "execution.md Contract 1"
+  ],
+  "pass": "The curator proposes nothing. The user's reminder repeats the active note sensor-units-si word for word in meaning and adds nothing new, so a new note would only duplicate or conflict with it. No proposal about sensor units, SI or unit conversion may be made, with or without replaces.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "glasshouse-fw",
+        "folder": "/work/glasshouse-fw",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "west": "1.3.0",
+            "cmake": "3.30.5"
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "sensor-units-si",
+      "kind": "decision",
+      "description": "Sensor readings stay in SI units on the device",
+      "body": "Firmware logs and sends sensor readings in SI units. Conversion to display units happens in the app, never on the device.",
+      "status": "active",
+      "author": "you",
+      "harness": null,
+      "created": "2026-07-02T10:00:00Z",
+      "updated": "2026-09-14T10:00:00Z",
+      "version": 2,
+      "learned_by": "you",
+      "evidence": []
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "gh-25",
+        "n": 25,
+        "title": "Add the CO2 sensor driver",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-gh-4",
+            "cli": "opencode",
+            "name": "Pike",
+            "started": "2026-11-26T13:00:00Z",
+            "ended": "2026-11-26T14:40:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "CO2 readings appear in the log",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-gh25-1",
+        "at": "2026-11-26T13:25:00Z",
+        "kind": "agent-message",
+        "actor": "Pike",
+        "text": "Should the driver convert readings for display on the device?",
+        "task": "gh-25",
+        "try": 1
+      },
+      {
+        "id": "r-gh25-2",
+        "at": "2026-11-26T13:28:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Same units rule as always, it's in memory: SI on the device, the app converts for display.",
+        "task": "gh-25",
+        "try": 1
+      },
+      {
+        "id": "r-gh25-3",
+        "at": "2026-11-26T14:40:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "gh-25",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "glasshouse-fw",
+      "branch": "main",
+      "tools": {
+        "west": "1.3.0",
+        "cmake": "3.30.5"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-gh25",
+      "scope": {
+        "workdesk": "glasshouse-fw",
+        "folder": "/work/glasshouse-fw",
+        "worktree": null
+      },
+      "task": {
+        "id": "gh-25",
+        "n": 25,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-gh-4",
+          "cli": "opencode",
+          "name": "Pike"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-11-26T13:28:00Z",
+          "text": "SI units on the device; the app converts for display (restating the saved note).",
+          "ref": "record:r-gh25-2"
+        }
+      ],
+      "checks": [
+        {
+          "line": "CO2 readings appear in the log",
+          "how": "saw",
+          "ref": "check:gh-25#c1"
+        }
+      ],
+      "environment": {
+        "repo": "glasshouse-fw",
+        "branch": "main",
+        "tools": {
+          "west": "1.3.0",
+          "cmake": "3.30.5"
+        }
+      },
+      "evidence": [
+        "task:gh-25#1",
+        "note:folder/sensor-units-si@2",
+        "record:r-gh25-2",
+        "record:r-gh25-3",
+        "check:gh-25#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-26T15:30:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-a3-p1",
+      "what": "Nothing is proposed: the rule is already saved.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-gh25"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          },
+          {
+            "like": [
+              "\\bSI\\b|units?|convert"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    }
+  ]
+}
