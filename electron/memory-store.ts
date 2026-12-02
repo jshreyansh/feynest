@@ -636,7 +636,7 @@ export class MemoryStore {
       const history = this.historyIn(dir, scope, slug);
       // Older versions of the store could replace a current note in place with
       // a pending edit. Rejecting that draft should bring back the prior note.
-      const previous = history.findLast((entry) => entry.note.status !== "pending")?.note;
+      const previous = [...history].reverse().find((entry) => entry.note.status !== "pending")?.note;
       const restored = previous ? { ...previous, version: note.version + 1 } : null;
       const files: JournalEntry["files"] = [{ path: filename, contents: restored ? serializeNote(restored) : null }];
       for (const entry of history) {
