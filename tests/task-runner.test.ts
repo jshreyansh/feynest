@@ -8,6 +8,7 @@ import { taskTerminalFromSnapshot } from "../electron/task-terminal-snapshot.ts"
 import { QUIET_MS, TaskRunner, briefChanges, type SnapshotView, type TaskTerminal } from "../electron/task-runner.ts";
 import { applyTaskOp, parseNewTask, parseTaskOp } from "../shared/task-ops.ts";
 import { columnOf, type Observed, type Task } from "../shared/task.ts";
+import { buildTray } from "../src/toolbar/chat/taskTrayModel.ts";
 
 function world(t: { after: (fn: () => void) => void; mock: { timers: { enable: (o: object) => void; tick: (ms: number) => void } } }) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -381,6 +382,55 @@ test("agents: only their own workdesk, only their own try, and never your rules"
   assert.deepEqual([found.allowed, found.check, columnOf(found), x.get(task.id).ledTo], ["", "reason", "later", [found.id]]);
   await x.runner.agentSuggest("b", task.id, { body: "Better words" });
   assert.deepEqual([x.get(task.id).body, x.get(task.id).suggestion?.body], ["", "Better words"]);
+});
+
+test("a manager taking over completed work retires the stopped worker card in the task and tray", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const other = x.make();
+  await x.runner.agentTake("m", other.id, null);
+  const task = x.make({ folder: "/p", doneWhen: ["It works"] });
+  await x.give(task.id);
+  await x.turn("a", { turn_state: "turn_complete", last_hook_error: "You've hit your usage limit" });
+  const stopped = x.get(task.id).tries[0];
+  const tray = () => buildTray({
+    tasks: [x.get(task.id)], chat: "m", workers: new Set(["a"]), names: new Map(), types: new Map(), busy: () => false,
+  });
+  assert.equal(tray().rows[0].first?.kind, "stuck");
+  await assert.rejects(x.runner.agentTake("m", task.id, null), /You're on T-1/);
+  await x.runner.agentFinish("m", task.id, {
+    take_over: true, summary: "I completed the fixes and verified the merge.",
+    lines: [{ line: "It works", checked: true, how: "Checked after the merge" }],
+  });
+  const finished = x.get(task.id);
+  assert.equal(columnOf(finished), "done");
+  assert.deepEqual(finished.tries[0], stopped);
+  assert.deepEqual(finished.requests, []);
+  assert.equal(finished.report?.by, "terminal:m");
+  assert.equal(finished.tries.at(-1)?.worktree, "/p");
+  assert.deepEqual(x.observedIn, [], "does not claim a snapshot observed someone else's work");
+  assert.deepEqual(tray().rows, []);
+  assert.equal(columnOf(x.get(other.id)), "working");
+});
+
+test("takeover reports preserve genuine decisions and replace an old review with a new review", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make();
+  const finish = { take_over: true, summary: "Verified", checked: "Tests passed" };
+  await x.give(task.id);
+  await assert.rejects(x.runner.agentFinish("b", task.id, finish), /Only the workdesk manager/);
+  await assert.rejects(x.runner.agentFinish("m", task.id, finish), /still on this task/);
+  await x.runner.agentAsk("a", task.id, { what: "Publish this?" }, "approve");
+  await x.turn("a", { turn_state: "turn_complete", last_hook_error: "You've hit your usage limit" });
+  await assert.rejects(x.runner.agentFinish("m", task.id, finish), /waiting for a decision or approval/);
+  assert.ok(x.get(task.id).requests.some((request) => request.kind === "approve"));
+
+  const review = x.make();
+  await x.give(review.id, "b");
+  await x.runner.agentFinish("b", review.id, { summary: "Earlier report", wants_check: true });
+  const oldRequest = x.get(review.id).requests[0];
+  await x.runner.agentFinish("m", review.id, finish);
+  assert.deepEqual(x.get(review.id).requests.map(({ kind, text }) => ({ kind, text })), [{ kind: "check", text: "Verified" }]);
+  assert.ok(x.get(review.id).requests.every((request) => request.id !== oldRequest.id));
 });
 
 test("the manager splits a goal: parts, each with its own worker, done when the last is", async (t) => {

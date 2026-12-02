@@ -785,11 +785,38 @@ export class TaskRunner {
 
   async agentFinish(terminal: string, ref: string, raw: unknown): Promise<unknown> {
     const { me, task } = await this.mine(terminal, ref);
-    const t = this.speaking(task, me);
     const input = finishInput(raw);
-    const seen = await this.deps.observe(me.id, t.worktree ?? me.worktree, Date.parse(t.at));
-    const saved = this.change(task, `terminal:${me.id}`, (x, ctx) => T.finish(x, ctx, this.speaking(x, me).id, input, seen));
-    this.over(saved, t.id);
+    const takeover = (raw as { take_over?: unknown } | null)?.take_over === true;
+    const by = `terminal:${me.id}`;
+    let saved: Task;
+    if (takeover) {
+      if (!me.manager) throw new T.TaskError("Only the workdesk manager can report a takeover", 403);
+      saved = this.change(task, by, (current, ctx) => {
+        if (T.activeTries(current).length) throw new T.TaskError("An agent is still on this task", 409);
+        if (current.requests.some((request) => request.kind === "decide" || request.kind === "approve")) {
+          throw new T.TaskError("The task is still waiting for a decision or approval", 409);
+        }
+        const previous = current.tries.at(-1);
+        if (!previous) throw new T.TaskError("There is no earlier attempt to take over", 409);
+        const worktree = current.folder ?? previous.worktree ?? me.worktree;
+        const taken = T.handOver(current, ctx, { terminal: me.id, name: me.name, took: true, ...(worktree ? { worktree } : {}) });
+        // With every previous attempt inactive, retire their recovery cards.
+        // A previous review still calls for review of the replacement report.
+        const ready = { ...taken, requests: taken.requests.filter((request) => !["stuck", "allow", "check"].includes(request.kind)) };
+        const wantsCheck = input.wantsCheck || current.requests.some((request) => request.kind === "check");
+        // This report covers work already done. There was no observation window
+        // for this new try, so prior work is reported in the manager's own words.
+        return T.finish(ready, ctx, taken.tries.at(-1)!.id, { ...input, wantsCheck }, { files: [], known: false, shared: false });
+      });
+    } else {
+      if (me.manager && !this.tryIn(task, me.id) && !T.activeTries(task).length && task.requests.some((request) => request.kind === "stuck")) {
+        throw new T.TaskError("If you completed the stopped worker's task, call finish_task with take_over: true.", 409);
+      }
+      const t = this.speaking(task, me);
+      const seen = await this.deps.observe(me.id, t.worktree ?? me.worktree, Date.parse(t.at));
+      saved = this.change(task, by, (x, ctx) => T.finish(x, ctx, this.speaking(x, me).id, input, seen));
+      this.over(saved, t.id);
+    }
     void this.checkLanded(saved);
     const column = T.columnOf(saved);
     return {

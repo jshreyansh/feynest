@@ -682,6 +682,7 @@ export function createTacitBridgeServer(): McpServer {
         "Reports that you've finished. Ending your turn isn't finishing: this is. Say what you did, and for every Done when line whether you checked it and how (with no lines, how you checked in `checked`); say plainly what you didn't check. Tacit adds what it saw itself (files changed, tests run). A clean report goes straight to Done; otherwise the user looks. Run the tests before this, not piped into another command, so Tacit can see how they ended.",
       inputSchema: {
         id: taskId,
+        take_over: z.boolean().optional().describe("Manager only: report work you completed after a previous worker stopped, without leaving your other task. Requires no active worker or pending decision or approval."),
         summary: z.string().describe("What you did and found, for the user"),
         lines: z
           .array(z.object({ line: z.string().describe("The Done when line's id"), checked: z.boolean(), how: z.string().optional().describe("How you checked, or why you couldn't") }))
