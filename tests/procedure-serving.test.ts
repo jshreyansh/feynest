@@ -63,8 +63,8 @@ test("lookup returns full versioned evidence and records served without applied/
   assert.equal(result.strength, "provisional");
   assert.deepEqual(result.evidence, note.evidence);
   assert.match(result.permission, /never grants permission/);
-  assert.deepEqual(store.readLedger().filter(e => ["served", "applied", "outcome"].includes(e.type)).map(e => [e.type, e.by, e.detail]),
-    [["served", "terminal:new", { surface: "get_procedure" }]]);
+  assert.deepEqual(store.readLedger().filter(e => ["served", "applied", "outcome"].includes(e.type)).map(e => [e.type, e.by, e.detail?.surface]),
+    [["served", "terminal:new", "get_procedure"]]);
   assert.equal(getProcedure(store, { folder: "/other" }, "folder", "release", env, "new"), null);
   assert.equal(getProcedure(store, place, "worktree", "release", env, "new"), null);
 });

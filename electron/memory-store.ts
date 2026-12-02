@@ -502,6 +502,54 @@ export class MemoryStore {
     });
   }
 
+  /** Internal feedback transaction. Only main-process evidence adapters call outcome.
+   * Receipt, audience and version checks share the scope lock with forget/edit.
+   */
+  procedureFeedback(scope: MemoryScope, place: MemoryPlace, input: {
+    name: string; version: number; receipt: string; terminal: string; task: string; attempt: string;
+    type: "applied" | "outcome"; ok?: boolean; evidence?: string[];
+  }, now = new Date().toISOString()): MemoryChange {
+    const dir = this.dirFor(scope, place);
+    if (!dir) return { ok: false, reason: "no-scope" };
+    const result = this.withLock(dir, (): MemoryChange => {
+      const note = readNote(path.join(dir, `${slugify(input.name)}${NOTE_EXT}`), scope, null);
+      if (!note) return { ok: false, reason: "missing" };
+      const conflict = this.checkVersion(note, input.version);
+      if (conflict) return conflict;
+      if (note.kind !== "procedure" || note.tainted || note.replacedBy ||
+        !["active", "recheck"].includes(note.status)) return { ok: false, reason: "state" };
+      const audience = { workdeskId: place.workdeskId ?? null, folder: place.folder ?? null, worktree: place.worktree ?? null };
+      const ledger = this.readLedger().filter(e => e.scope === scope && e.place === this.placeKey(dir) &&
+        e.note === note.name && e.version === input.version);
+      const served = ledger.find(e => e.type === "served" && e.detail?.receipt === input.receipt && e.by === `terminal:${input.terminal}` &&
+        e.detail?.surface === "get_procedure" && JSON.stringify(e.detail.audience) === JSON.stringify(audience));
+      if (!served) return { ok: false, reason: "invalid", detail: "no matching served receipt for this audience/version" };
+      const sameUse = (e: LedgerEvent) => e.task === input.task && e.detail?.attempt === input.attempt &&
+        JSON.stringify(e.detail.audience) === JSON.stringify(audience);
+      if (ledger.some(e => e.type === "applied" && e.detail?.receipt === input.receipt && !sameUse(e))) return { ok: false, reason: "invalid", detail: "receipt already belongs to another task try" };
+      const applied = ledger.find(e => e.type === "applied" && sameUse(e));
+      if (input.type === "outcome" && (!applied || typeof input.ok !== "boolean" ||
+        !input.evidence?.length || input.evidence.some(ref => !isEvidenceRef(ref)))) {
+        return { ok: false, reason: "invalid", detail: "outcome requires an applied use and observed evidence" };
+      }
+      if (ledger.some(e => e.type === input.type && sameUse(e) &&
+        (input.type !== "outcome" || input.ok === true || e.detail?.ok === false))) return { ok: true, name: note.name, version: note.version, status: note.status };
+      if (input.type === "applied" && note.status !== "active") return { ok: false, reason: "state" };
+      const event = this.event(dir, note, input.type, input.type === "applied" ? `terminal:${input.terminal}` : "tacit", now,
+        { task: input.task }, input.evidence, { receipt: input.receipt, attempt: input.attempt, audience,
+          verified: input.type === "outcome", ...(input.type === "outcome" ? { ok: input.ok } : {}) });
+      const failed = input.type === "outcome" && input.ok === false && note.status === "active";
+      const next = failed ? { ...note, status: "recheck" as const, updated: now } : note;
+      const events = [event];
+      if (failed) events.push(this.event(dir, next, "recheck", "tacit", now,
+        { task: input.task, reason: "verified procedure failure" }, input.evidence, { receipt: input.receipt, attempt: input.attempt }));
+      this.commit(dir, { files: failed ? this.replaceFiles(note, next) : [], events });
+      return { ok: true, name: note.name, version: note.version, status: next.status };
+    });
+    if (result.ok && result.status === "recheck") this.changed();
+    return result;
+  }
+
   /** The ledger's events, oldest first: one month (`YYYY-MM`), or all of it. */
   readLedger(month?: string): LedgerEvent[] {
     const dir = path.join(this.root, LEDGER_DIR);

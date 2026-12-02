@@ -1,4 +1,5 @@
-import { getProcedure, observeProcedureEnvironment } from "./procedure-serving";
+import { reportProcedureApplied } from "./procedure-feedback";
+import { getProcedure, observeProcedureEnvironment, recheckProcedureDrift } from "./procedure-serving";
 import type { BrowserActRules } from "../shared/browser-permission";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -709,6 +710,22 @@ export class ApiServer {
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/spawn-note$/)) {
       const id = pathname.split("/")[2];
       return this.spawnNote(id, body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/procedure-applied$/)) {
+      const id = pathname.split("/")[2];
+      if (!caller || caller !== id) throw Object.assign(new Error("procedure feedback requires the calling terminal's credentials"), { status: 403 });
+      if (!body || !["name", "receipt", "task", "attempt"].every(k => typeof body[k] === "string" && body[k].trim()) ||
+        !Number.isSafeInteger(body.version) || body.version < 1 || !(MEMORY_SCOPES as readonly unknown[]).includes(body.scope)) {
+        throw Object.assign(new Error("scope, name, version, receipt, task and attempt are required"), { status: 400 });
+      }
+      const terminal = await this.taskTerminal(caller);
+      if (!terminal) throw Object.assign(new Error("calling terminal is unavailable"), { status: 403 });
+      const place: MemoryPlace = { workdeskId: terminal.workdesk, ...(terminal.worktree
+        ? this.deps.memoryStore.placeOf(terminal.worktree) : { folder: null, worktree: null }) };
+      const task = this.deps.taskStore.get(terminal.workdesk, body.task);
+      return reportProcedureApplied(this.deps.memoryStore, place, caller, {
+        scope: body.scope, name: body.name, version: body.version, receipt: body.receipt, task: body.task, attempt: body.attempt,
+      }, task, observeProcedureEnvironment(place));
     }
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/procedure$/)) {
       const id = pathname.split("/")[2];
@@ -1897,9 +1914,11 @@ export class ApiServer {
       you: store.list("you", place), workdesk: store.list("workdesk", place),
       folder: store.list("folder", place), worktree: store.list("worktree", place),
     };
+    const environment = observeProcedureEnvironment(place);
+    for (const note of Object.values(notes).flat()) recheckProcedureDrift(store, place, note, environment);
     const brief = buildBrief({
       ...notes,
-      environment: observeProcedureEnvironment(place),
+      environment,
       harness,
       role: manager ? "manager" : "worker",
       lean: !manager,

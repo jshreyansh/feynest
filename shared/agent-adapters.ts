@@ -39,7 +39,7 @@ export const TACIT_MCP_SERVER_NAME = "tacit";
  * Allowed per launch (--allowedTools); the person's Claude settings are
  * never written.
  */
-export const TACIT_MEMORY_TOOLS: readonly string[] = ["recall", "remember", "forget", "update_handover", "query_memory", "get_procedure"];
+export const TACIT_MEMORY_TOOLS: readonly string[] = ["recall", "remember", "forget", "update_handover", "query_memory", "get_procedure", "report_procedure_applied"];
 
 /**
  * The task tools it may use the same way: they only change Tacit's own board,

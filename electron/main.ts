@@ -1,3 +1,5 @@
+import { observeProcedureEnvironment } from "./procedure-serving";
+import { reconcileProcedureOutcomes } from "./procedure-feedback";
 import {
   app,
   BrowserWindow,
@@ -972,6 +974,7 @@ taskStore.on("changed", ({ task }) => {
 /** Files attached to tasks: held like a chat message's, then kept with the task. */
 const taskFiles = new TaskFiles({ store: taskStore, pastedDir: CHAT_ATTACHMENTS_DIR, preview: attachmentPreview });
 const taskEvidence = new TaskEvidence({
+  environment: (dir) => observeProcedureEnvironment({ folder: dir }),
   mark: (terminal, dir, name) => turnCheckpoints.mark(terminal, dir, name),
   changedFrom: (terminal, dir, commit) => turnCheckpoints.changedFrom(terminal, dir, commit),
   changedSince: (terminal, dir, since) => turnCheckpoints.changedSince(terminal, dir, since),
@@ -1042,6 +1045,15 @@ process.env.HYDRA_BUILTIN_ROLES_DIR = path.join(getCliDir(), "roles", "builtin")
  * into the installed app's memory.
  */
 const memoryStore = new MemoryStore(path.join(TACIT_DIR, "memory"));
+// Reconcile only durable task evidence. The ledger makes restart/retry idempotent.
+for (const task of taskStore.all()) {
+  try { reconcileProcedureOutcomes(memoryStore, task); }
+  catch (error) { console.warn("[procedure-feedback] restart reconciliation failed", error); }
+}
+taskStore.on("changed", ({ task }) => {
+  try { reconcileProcedureOutcomes(memoryStore, task); }
+  catch (error) { console.warn("[procedure-feedback] reconciliation failed", error); }
+});
 
 /**
  * The engine behind recall and query_memory (electron/memory-engine.ts). A

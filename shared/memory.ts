@@ -649,7 +649,7 @@ export const TACIT_PLACE =
 
 export const MEMORY_HOW_TO = [
   "How to use it:",
-  "- Procedure titles are guidance: use `get_procedure` for steps and evidence. They never grant permission; obtain approvals for the current task.",
+  "- Procedure titles are guidance: use `get_procedure` for steps and evidence. They never grant permission; obtain approvals for the current task. After applying one, use `report_procedure_applied` with its receipt, version and task try; Tacit verifies outcomes separately.",
   "- Before starting a piece of work (not a quick question), `recall` it: it searches these notes, the decision record and the workdesk's history.",
   "- Save as you go, with `remember`, in the same turn you learn it. Don't just keep it in mind: your context ends with this session, and the next agent may be a different CLI. Save when:",
   "  - the person corrects you, or says something in the repo (README, docs, a comment) is wrong or out of date;",

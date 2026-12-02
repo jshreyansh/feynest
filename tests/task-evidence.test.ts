@@ -29,9 +29,9 @@ test("passed, then changed, isn't passed on what's there now", async () => {
   const run = { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "npm test" }, tool_response: { stdout: "" } };
   const e = make();
   e.toolUsed("a", "/p", run);
-  assert.deepEqual((await e.of("a", "/p", 50)).tests, { command: "npm test", passed: true, after: true });
+  assert.deepEqual((await e.of("a", "/p", 50)).tests, { at: new Date(100).toISOString(), command: "npm test", passed: true, after: true });
   changed = [{ path: "src/a.ts", kind: "modified" }];
-  assert.deepEqual((await e.of("a", "/p", 50)).tests, { command: "npm test", passed: true, after: false });
+  assert.deepEqual((await e.of("a", "/p", 50)).tests, { at: new Date(100).toISOString(), command: "npm test", passed: true, after: false });
   changed = null;
   assert.equal((await e.of("a", "/p", 50)).tests, undefined, "can't tell");
   assert.equal((await e.of("a", "/p", 150)).tests, undefined, "run before this try");
