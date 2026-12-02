@@ -1,5 +1,5 @@
 /** Real HTTP routes and Electron utility, using only temporary data.
- * pnpm exec esbuild scripts/smoke-memory-api.ts --bundle --platform=node --format=cjs --external:electron --outfile=/private/tmp/tacit-memory-api.cjs
+ * Bundle as CJS with Electron external and import.meta.url defined from __filename.
  * node_modules/.bin/electron /private/tmp/tacit-memory-api.cjs
  */
 import { app, utilityProcess } from 'electron';

@@ -60,6 +60,18 @@ test('a persisted index is rebuilt from current markdown, including deletions an
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });
 
+test('new keyword matches survive while an existing semantic index warms',async()=>{
+  const embedder={embed:async()=>new Float32Array([1,0])};
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'warmup-test'});
+  try {
+    e.syncNotes([note('cached')]);await e.embedPending();
+    e.syncNotes([note('cached'),note('new',{description:'unit tests pnpm test',body:'unit tests pnpm test'})]);
+    const r=await e.search('unit tests pnpm test',options);
+    assert.equal(r.signals.topMeaning,null);assert.equal(r.abstained,false);assert.equal(r.hits[0].doc,'note:new');
+    assert.equal(r.coverage.notes,'degraded');
+  } finally {e.close();}
+});
+
 class FakeProcess extends EventEmitter { sent: any[]=[]; killed=false;postMessage(v:unknown){this.sent.push(v);}kill(){this.killed=true;this.emit('exit',9);} }
 const reply={hits:[],abstained:true,coverage:{notes:'ok',sessions:'off'},signals:{},sessions:{}};
 test('utility client correlates concurrent responses, fails visibly on exit and restarts next request',async()=>{

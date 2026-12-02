@@ -567,7 +567,7 @@ export class MemorySearchEngine {
   }
 
   async search(query: string, given: EngineSearchOptions): Promise<EngineSearchResult> {
-    // Unless the caller says, a question about the past ("when did…") may see history.
+    // History is always an explicit caller choice.
     const options = { ...given, includeHistory: given.includeHistory === true };
     const sources = options.sources ?? ["notes", "sessions"];
     const limit = Math.max(1, Math.min(options.limit ?? 10, 50));
@@ -594,7 +594,11 @@ export class MemorySearchEngine {
 
     // Meaning, per row (a note, or one passage of a session).
     let queryVec: Float32Array | null = null;
-    if (this.embedder && !this.embedderProblem) {
+    // A partially warmed index cannot use unrelated cached vectors to veto
+    // a new document's exact keyword match. Use keyword ranking/abstention
+    // until every eligible passage has its current vector.
+    const meaningReady = [...allowed.keys()].every(n => this.rows.get(n)!.vec !== null);
+    if (this.embedder && !this.embedderProblem && meaningReady) {
       try {
         queryVec = await this.embedder.embed(query);
       } catch (error) {
