@@ -255,6 +255,18 @@ test("a pending replacement leaves the current decision live until it is approve
   );
 });
 
+test("a pending write under the current name cannot hide the admitted note", () => {
+  const { store } = setup();
+  store.write("folder", place, { name: "deploy", kind: "decision", description: "Deploy target", body: "box 2", author: "you" });
+  const pending = store.write("folder", place, {
+    name: "deploy", kind: "decision", description: "Deploy target", body: "box 3", author: "terminal:b", tainted: true,
+  });
+  assert.equal(pending.action, "invalid");
+  assert.equal(store.get("folder", place, "deploy")?.status, "active");
+  assert.equal(store.get("folder", place, "deploy")?.body, "box 2");
+  assert.deepEqual(store.history("folder", place, "deploy"), []);
+});
+
 test("a rejected replacement never touches what it would have replaced; the planner agrees", () => {
   const { store } = setup();
   store.write("folder", place, { name: "deploy", kind: "decision", description: "Deploy target", body: "box 2", author: "terminal:a" });

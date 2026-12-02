@@ -463,6 +463,9 @@ export function planWrite(
 
   const tainted = draft.tainted === true;
   const pendingReason: PendingReason | null = tainted ? "web" : scope === "you" && draft.author !== "you" ? "you-scope" : null;
+  if (pendingReason && same && isServable(same, { includeRecheck: true })) {
+    return { action: "invalid", reason: "A pending change cannot replace a current note in place. Propose it under a new name with replaces." };
+  }
 
   const replacesName = draft.replaces ? slugify(draft.replaces) : null;
   const replaced = replacesName && replacesName !== name ? existing.find((n) => n.name === replacesName) ?? null : null;
