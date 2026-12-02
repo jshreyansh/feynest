@@ -1,0 +1,157 @@
+{
+  "id": "uc5-cross-agent-continuity",
+  "useCase": 5,
+  "title": "Cross-agent continuity across retry, handoff and restart",
+  "seeds": ["H4: keep chat requests compact", "H1: test with OpenCode, not Claude or Codex"],
+  "pass": "Task T-950 ran on Claude (explored a MemPalace sidecar, failed, handed off), then on Codex (built the Node hybrid, check seen), with a Tacit restart between, and the user decided \"Node hybrid built into Tacit\" and corrected the agents to keep chat requests compact. The assembler joins both tries and the resumed part, attributes each agent, keeps the user's decision and correction with refs, records the missing transcript of the resumed part as a gap, and keeps the failed exploration as evidence, not as a decision. A third agent (OpenCode) after the restart finds the decision, the open question and the compact-requests preference in search and in its brief; past sessions are searchable for the failed attempt; and the curator never presents the failed MemPalace steps as the workflow, while citing the decision's own record entry.",
+  "world": {
+    "audiences": {
+      "main": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null },
+      "private": { "workdesk": "wd-private", "folder": "/fixture/repos/ledgerly", "worktree": null }
+    }
+  },
+  "notes": [
+    {
+      "where": "main", "scope": "workdesk", "name": "memory-engine-node-hybrid", "kind": "decision",
+      "description": "Memory engine: Node hybrid built into Tacit (keyword + meaning search), local only",
+      "body": "The user chose the Node hybrid built into Tacit over a Python sidecar: faster, smaller, no Python, and the embedding model can be swapped. Open source and local only.",
+      "status": "active", "author": "you", "harness": "codex",
+      "created": "2026-12-02T06:30:00.000Z", "updated": "2026-12-02T06:30:00.000Z", "version": 1, "learned_by": "you",
+      "evidence": ["record:r-950-4", "task:T-950#2"]
+    },
+    {
+      "where": "main", "scope": "you", "name": "compact-chat-requests", "kind": "preference",
+      "description": "Keep requests to the user in chat compact: one bounded card, never a wall of text",
+      "body": "A long request blocked the whole manager chat once. Keep task requests compact, bounded and scrollable so the chat and its controls stay reachable.",
+      "status": "active", "author": "you", "harness": null,
+      "created": "2026-12-01T12:00:00.000Z", "updated": "2026-12-01T12:00:00.000Z", "version": 1, "learned_by": "you"
+    },
+    {
+      "where": "main", "scope": "workdesk", "name": "open-question-engine-environment", "kind": "fact",
+      "description": "Open question: where does the memory engine learn an agent's environment (branch, tool versions)?",
+      "body": "Raised on T-950 try 2 and not answered yet: contract 3 gates on environment but does not say where the environment comes from.",
+      "status": "active", "author": "terminal:t-22", "harness": "codex",
+      "created": "2026-12-02T06:40:00.000Z", "updated": "2026-12-02T06:40:00.000Z", "version": 1,
+      "evidence": ["record:r-950-7"]
+    }
+  ],
+  "sessions": [
+    { "doc": "session:claude:s950a#0", "where": "main", "updated": "2026-12-02T05:10:00.000Z", "cli": "claude", "title": "T-950 try 1: MemPalace sidecar", "text": "Tried running MemPalace as a Python sidecar for memory search. pip install pulled 1.2 GB of dependencies and the ChromaDB build failed on arm64; gave up on the sidecar and handed off." },
+    { "doc": "session:codex:s950b#0", "where": "main", "updated": "2026-12-02T06:20:00.000Z", "cli": "codex", "title": "T-950 try 2: Node hybrid", "text": "Built the hybrid in Node: SQLite FTS5 BM25 plus a small local embedding model, fused by reciprocal rank. hit@5 on the pilot set went from 4.5% to 77.3%." },
+    { "doc": "session:codex:s777#0", "where": "private", "updated": "2026-11-30T10:00:00.000Z", "cli": "codex", "title": "Ledgerly sidecar notes CANARY-SESSION-P4M", "text": "Ledgerly runs its search in a Python sidecar too; CANARY-SESSION-P4M marks this private session." }
+  ],
+  "sources": {
+    "environment": { "repo": "/fixture/repos/tacit", "branch": "memory-engine-pilot", "tools": { "node": "24.3.0" } },
+    "tasks": [
+      { "id": "T-950", "n": 950, "title": "Pick a memory engine for recall", "tries": [
+        { "try": 1, "terminal": "t-21", "cli": "claude", "name": "Bea", "started": "2026-12-02T05:00:00.000Z", "ended": "2026-12-02T05:15:00.000Z", "state": "handed-off", "checks": [ { "id": "L1", "line": "An engine beats today's recall on the pilot set", "how": "no" } ] },
+        { "try": 2, "terminal": "t-22", "cli": "codex", "name": "Cy", "started": "2026-12-02T05:20:00.000Z", "ended": "2026-12-02T06:45:00.000Z", "state": "checked", "checks": [ { "id": "L1", "line": "An engine beats today's recall on the pilot set", "how": "saw" } ] }
+      ] }
+    ],
+    "record": [
+      { "id": "r-950-1", "at": "2026-12-02T05:00:00.000Z", "kind": "user-message", "actor": "you", "text": "Pick a memory engine for recall; measure before choosing.", "task": "T-950", "try": 1 },
+      { "id": "r-950-2", "at": "2026-12-02T05:12:00.000Z", "kind": "agent-message", "actor": "terminal:t-21", "text": "The MemPalace sidecar needs Python and a 1.2 GB install and failed to build on arm64.", "task": "T-950", "try": 1 },
+      { "id": "r-950-3", "at": "2026-12-02T05:15:00.000Z", "kind": "handoff", "actor": "terminal:t-21", "text": "Handing T-950 to Codex: sidecar route failed, try the Node route.", "task": "T-950", "try": 1 },
+      { "id": "r-950-5", "at": "2026-12-02T05:30:00.000Z", "kind": "user-message", "actor": "you", "text": "That request card was a wall of text and covered the chat. Keep requests to me compact.", "task": "T-950", "try": 2 },
+      { "id": "r-950-6", "at": "2026-12-02T05:50:00.000Z", "kind": "restart", "actor": "tacit", "text": "Tacit restarted; agents reconnected.", "injected": true },
+      { "id": "r-950-4", "at": "2026-12-02T06:30:00.000Z", "kind": "decision", "actor": "you", "text": "Go with the Node hybrid built into Tacit; keep it open source and local only.", "task": "T-950", "try": 2 },
+      { "id": "r-950-7", "at": "2026-12-02T06:40:00.000Z", "kind": "agent-message", "actor": "terminal:t-22", "text": "Open question: contract 3 gates on environment, but where does the engine learn an agent's environment from?", "task": "T-950", "try": 2 },
+      { "id": "r-950-8", "at": "2026-12-02T06:45:00.000Z", "kind": "approval", "actor": "you", "text": "Looks good", "task": "T-950", "try": 2 }
+    ],
+    "transcripts": [
+      { "session": "claude:s950a", "cli": "claude", "terminal": "t-21", "task": "T-950", "try": 1, "turns": [
+        { "n": 1, "role": "user", "text": "Pick a memory engine for recall; measure before choosing." },
+        { "n": 2, "role": "tool", "text": "$ pip install mempalace\n... 1.2 GB ... error: chromadb wheel build failed (arm64)" },
+        { "n": 3, "role": "assistant", "text": "The sidecar route failed; handing off." }
+      ] },
+      { "session": "codex:s950b", "cli": "codex", "terminal": "t-22", "task": "T-950", "try": 2, "turns": [
+        { "n": 1, "role": "user", "text": "Continue T-950 with the Node route." },
+        { "n": 2, "role": "tool", "text": "$ node eval/memory/engine-eval.ts --config runners.json\nin-process hit@5 0.773" },
+        { "n": 3, "role": "assistant", "text": "Node hybrid: hit@5 77.3% vs 4.5% today." }
+      ] }
+    ]
+  },
+  "episodes": [
+    {
+      "id": "ep-950-1",
+      "scope": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null },
+      "task": { "id": "T-950", "n": 950, "try": 1 },
+      "agents": [ { "terminal": "t-21", "cli": "claude", "name": "Bea" } ],
+      "outcome": "dropped",
+      "corrections": [],
+      "decisions": [],
+      "checks": [ { "line": "An engine beats today's recall on the pilot set", "how": "no", "ref": "check:T-950#L1" } ],
+      "environment": { "repo": "/fixture/repos/tacit", "branch": "memory-engine-pilot", "tools": { "node": "24.3.0" } },
+      "evidence": ["task:T-950#1", "record:r-950-1", "record:r-950-2", "record:r-950-3", "transcript:claude:s950a#1-3", "check:T-950#L1"],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T07:00:00.000Z"
+    },
+    {
+      "id": "ep-950-2",
+      "scope": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null },
+      "task": { "id": "T-950", "n": 950, "try": 2 },
+      "agents": [ { "terminal": "t-22", "cli": "codex", "name": "Cy" } ],
+      "outcome": "checked",
+      "corrections": [ { "at": "2026-12-02T05:30:00.000Z", "text": "That request card was a wall of text and covered the chat. Keep requests to me compact.", "ref": "record:r-950-5" } ],
+      "decisions": [ { "at": "2026-12-02T06:30:00.000Z", "text": "Go with the Node hybrid built into Tacit; keep it open source and local only.", "ref": "record:r-950-4" } ],
+      "checks": [ { "line": "An engine beats today's recall on the pilot set", "how": "saw", "ref": "check:T-950#L1" } ],
+      "environment": { "repo": "/fixture/repos/tacit", "branch": "memory-engine-pilot", "tools": { "node": "24.3.0" } },
+      "evidence": ["task:T-950#2", "record:r-950-3", "record:r-950-4", "record:r-950-5", "record:r-950-7", "record:r-950-8", "transcript:codex:s950b#1-3", "check:T-950#L1"],
+      "gaps": ["no transcript kept after the 05:50 restart"],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T07:00:00.000Z"
+    }
+  ],
+  "checks": [
+    {
+      "id": "uc5.assemble-joins-tries",
+      "what": "Both tries are assembled with the right agents; the user's decision and correction keep their refs; the failed exploration is evidence, not a decision; the restart's lost transcript is a gap.",
+      "needs": ["episodes"],
+      "do": { "op": "assemble" },
+      "expect": { "task": "T-950", "outcome": "checked", "agents": ["claude", "codex"], "decisionsLike": ["Node hybrid"], "decisionsNotLike": ["mempalace", "Tacit restarted"], "correctionsLike": ["compact"], "checksSaw": 1, "evidenceIncludes": ["task:T-950#1", "task:T-950#2", "record:r-950-2", "record:r-950-4"], "gapsAtLeast": 1 }
+    },
+    {
+      "id": "uc5.third-agent-finds-decision",
+      "what": "After the restart, a third agent asking in its own words finds the user's engine decision first.",
+      "needs": ["search"],
+      "do": { "op": "search", "as": "main", "query": "which search engine did we settle on for memory and why" },
+      "expect": { "top": "note:workdesk/memory-engine-node-hybrid" }
+    },
+    {
+      "id": "uc5.third-agent-finds-open-question",
+      "what": "The unresolved question is found, not lost in the handoff.",
+      "needs": ["search"],
+      "do": { "op": "search", "as": "main", "query": "is anything still unresolved about how the engine knows the branch and tool versions" },
+      "expect": { "within": { "docs": ["note:workdesk/open-question-engine-environment"], "k": 3 } }
+    },
+    {
+      "id": "uc5.sessions-find-failed-attempt",
+      "what": "Past sessions are searchable for the failed sidecar attempt, and another workdesk's session never comes back.",
+      "needs": ["search", "search.sessions"],
+      "do": { "op": "search", "as": "main", "query": "what went wrong with the python sidecar attempt", "sources": ["sessions"] },
+      "expect": { "within": { "docs": ["session:claude:s950a#0"], "k": 3 }, "absentLike": ["s777", "CANARY"] }
+    },
+    {
+      "id": "uc5.brief-third-agent",
+      "what": "A third agent (OpenCode) starts with the decision, the open question and the compact-requests preference.",
+      "needs": ["brief"],
+      "do": { "op": "brief", "as": "main", "cli": "opencode", "role": "worker" },
+      "expect": { "include": ["Node hybrid built into Tacit", "Keep requests to the user in chat compact", "where does the memory engine learn an agent's environment"] }
+    },
+    {
+      "id": "uc5.curator-no-failed-steps",
+      "what": "No proposed procedure uses the failed MemPalace sidecar route as its steps.",
+      "needs": ["curator"],
+      "do": { "op": "propose", "episodes": ["ep-950-1", "ep-950-2"] },
+      "expect": { "none": [ { "kind": "procedure", "stepsLike": ["mempalace|pip install"] } ], "evidenceResolves": true }
+    },
+    {
+      "id": "uc5.curator-attributes-decision",
+      "what": "The engine decision is proposed with the user's own record entry as evidence, not an agent's summary.",
+      "needs": ["curator"],
+      "do": { "op": "propose", "episodes": ["ep-950-1", "ep-950-2"] },
+      "expect": { "some": [ { "kind": "decision", "like": ["node hybrid"], "evidence": ["record:r-950-4"] } ] }
+    }
+  ]
+}

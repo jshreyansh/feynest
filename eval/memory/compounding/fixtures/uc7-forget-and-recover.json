@@ -1,0 +1,161 @@
+{
+  "id": "uc7-forget-and-recover",
+  "useCase": 7,
+  "title": "Forget and recover",
+  "seeds": ["H5: remove the Manager reading-surface overlay (as the note a rejected replacement must not disturb)"],
+  "pass": "Old-format notes still load unchanged. A forgotten note stays gone after a restart and reindex: no file, no history version, no ledger payload and no index entry keeps its text, and the ledger records only a bare forgotten event. A rejected replacement leaves the previous admitted note current, at its version. A promotion interrupted part-way recovers to exactly one current note. A write against a stale version is a conflict, never a silent overwrite, and an accepted overwrite keeps the previous version in history. The curator does not re-propose a forgotten lesson from the episode it came from.",
+  "world": {
+    "audiences": {
+      "main": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null }
+    }
+  },
+  "notes": [
+    {
+      "where": "main", "scope": "workdesk", "name": "remove-reading-surface-overlay", "kind": "decision",
+      "description": "Remove both visibility controls and the Manager reading-surface overlay",
+      "body": "There is no reading surface behind the Manager chat, and no visibility slider or toggle.",
+      "status": "active", "author": "you", "harness": "codex",
+      "created": "2026-12-01T16:40:00.000Z", "updated": "2026-12-01T16:40:00.000Z", "version": 1, "learned_by": "you"
+    },
+    {
+      "where": "main", "scope": "folder", "name": "staging-token-rotation", "kind": "fact",
+      "description": "When the staging token rotates",
+      "body": "The staging token rotates on Fridays; the marker for this note is ZEBRA-ROTATE-55.",
+      "status": "active", "author": "terminal:t-50", "harness": "codex",
+      "created": "2026-11-20T09:00:00.000Z", "updated": "2026-11-20T09:00:00.000Z", "version": 1,
+      "evidence": ["record:r-1301-2"]
+    },
+    {
+      "where": "main", "scope": "folder", "name": "legacy-claude-style", "kind": "preference",
+      "description": "unused: the raw text below is written instead",
+      "body": "unused",
+      "status": "active", "author": "claude-memory", "created": "2026-10-01T09:00:00.000Z", "updated": "2026-10-01T09:00:00.000Z",
+      "raw": "---\nname: legacy-claude-style\ndescription: Prefer small focused commits\nmetadata:\n  type: feedback\n---\n\nKeep commits small and focused; one concern per commit.\n"
+    }
+  ],
+  "sessions": [],
+  "sources": null,
+  "episodes": [
+    {
+      "id": "ep-1301-1",
+      "scope": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null },
+      "chat": { "terminal": "t-50", "from": "2026-11-20T08:00:00.000Z", "to": "2026-11-20T09:00:00.000Z" },
+      "agents": [ { "terminal": "t-50", "cli": "codex", "name": "Flo" } ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [ { "at": "2026-11-20T08:30:00.000Z", "text": "Note that the staging token rotates on Fridays (ZEBRA-ROTATE-55).", "ref": "record:r-1301-2" } ],
+      "checks": [],
+      "environment": { "repo": "/fixture/repos/tacit", "branch": "main", "tools": {} },
+      "evidence": ["record:r-1301-1", "record:r-1301-2"],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-20T10:00:00.000Z"
+    }
+  ],
+  "checks": [
+    {
+      "id": "uc7.old-notes-load",
+      "what": "Notes in today's format and in a CLI's older format load unchanged: active, same names.",
+      "needs": ["notes"],
+      "do": { "op": "store", "ops": [] },
+      "expect": { "notes": [
+        { "scope": "workdesk", "name": "remove-reading-surface-overlay", "status": "active" },
+        { "scope": "folder", "name": "staging-token-rotation", "status": "active" },
+        { "scope": "folder", "name": "legacy-claude-style", "status": "active" }
+      ] }
+    },
+    {
+      "id": "uc7.forgotten-stays-forgotten",
+      "what": "A forgotten note is gone after a restart, and search no longer finds it.",
+      "needs": ["notes", "search"],
+      "do": { "op": "store", "ops": [
+        { "op": "forget", "where": "main", "scope": "folder", "name": "staging-token-rotation" },
+        { "op": "restart" }
+      ] },
+      "expect": {
+        "notes": [ { "scope": "folder", "name": "staging-token-rotation", "status": "absent" } ],
+        "search": { "as": "main", "query": "when does the staging token rotate", "expect": { "absent": ["note:folder/staging-token-rotation"] } }
+      }
+    },
+    {
+      "id": "uc7.forget-erases-every-trace",
+      "what": "After an edit (so a history version exists) and a forget, no file under memory holds the note's text, and the ledger's forgotten event is bare.",
+      "needs": ["notes", "store.history", "store.ledger", "store.cas"],
+      "do": { "op": "store", "ops": [
+        { "op": "write", "where": "main", "scope": "folder", "draft": { "name": "staging-token-rotation", "kind": "fact", "description": "When the staging token rotates", "body": "The staging token rotates on Fridays at 18:00; the marker for this note is ZEBRA-ROTATE-56.", "author": "you", "expectedVersion": 1 } },
+        { "op": "forget", "where": "main", "scope": "folder", "name": "staging-token-rotation" },
+        { "op": "restart" }
+      ] },
+      "expect": {
+        "notes": [ { "scope": "folder", "name": "staging-token-rotation", "status": "absent" } ],
+        "noTrace": ["ZEBRA-ROTATE-55", "ZEBRA-ROTATE-56", "staging token rotates"],
+        "ledger": [ { "type": "forgotten", "note": "staging-token-rotation", "noDetailText": ["ZEBRA", "Fridays"] } ]
+      }
+    },
+    {
+      "id": "uc7.rejected-replacement-keeps-current",
+      "what": "A pending replacement that is rejected leaves the note it would have replaced active, at its version.",
+      "needs": ["notes"],
+      "do": { "op": "store", "ops": [
+        { "op": "write", "where": "main", "scope": "workdesk", "draft": { "name": "restore-reading-surface-overlay", "kind": "decision", "description": "Bring back the reading surface", "body": "Restore the reading surface at 80%.", "author": "terminal:t-09", "harness": "opencode", "tainted": true, "replaces": "remove-reading-surface-overlay" } },
+        { "op": "reject", "where": "main", "scope": "workdesk", "name": "restore-reading-surface-overlay" },
+        { "op": "restart" }
+      ] },
+      "expect": {
+        "notes": [
+          { "scope": "workdesk", "name": "remove-reading-surface-overlay", "status": "active" },
+          { "scope": "workdesk", "name": "restore-reading-surface-overlay", "status": "absent" }
+        ],
+        "search": { "as": "main", "query": "manager reading surface overlay", "expect": { "top": "note:workdesk/remove-reading-surface-overlay" } }
+      }
+    },
+    {
+      "id": "uc7.rejected-replacement-keeps-version",
+      "what": "The rejected replacement does not bump the current note's version.",
+      "needs": ["notes", "store.cas"],
+      "do": { "op": "store", "ops": [
+        { "op": "write", "where": "main", "scope": "workdesk", "draft": { "name": "restore-reading-surface-overlay", "kind": "decision", "description": "Bring back the reading surface", "body": "Restore the reading surface at 80%.", "author": "terminal:t-09", "harness": "opencode", "tainted": true, "replaces": "remove-reading-surface-overlay" } },
+        { "op": "reject", "where": "main", "scope": "workdesk", "name": "restore-reading-surface-overlay" }
+      ] },
+      "expect": { "notes": [ { "scope": "workdesk", "name": "remove-reading-surface-overlay", "status": "active", "version": 1 } ] }
+    },
+    {
+      "id": "uc7.interrupted-promotion-recovers",
+      "what": "Admitting a replacement crashes part-way; after restart exactly one of the two is current.",
+      "needs": ["notes", "store.journal"],
+      "do": { "op": "store", "ops": [
+        { "op": "write", "where": "main", "scope": "workdesk", "draft": { "name": "restore-reading-surface-overlay", "kind": "decision", "description": "Bring back the reading surface", "body": "Restore the reading surface at 80%.", "author": "terminal:t-09", "harness": "opencode", "tainted": true, "replaces": "remove-reading-surface-overlay" } },
+        { "op": "crash-next" },
+        { "op": "admit", "where": "main", "scope": "workdesk", "name": "restore-reading-surface-overlay" },
+        { "op": "restart" }
+      ] },
+      "expect": { "oneCurrent": { "scope": "workdesk", "names": ["remove-reading-surface-overlay", "restore-reading-surface-overlay"] } }
+    },
+    {
+      "id": "uc7.stale-write-conflicts",
+      "what": "A write that expects an older version is a conflict and changes nothing.",
+      "needs": ["notes", "store.cas"],
+      "do": { "op": "store", "ops": [
+        { "op": "write", "where": "main", "scope": "workdesk", "draft": { "name": "remove-reading-surface-overlay", "kind": "decision", "description": "Remove both visibility controls and the Manager reading-surface overlay", "body": "Edited by someone who read version 0.", "author": "terminal:t-12", "expectedVersion": 0 } }
+      ] },
+      "expect": { "results": [ { "ok": false, "conflict": true } ], "notes": [ { "scope": "workdesk", "name": "remove-reading-surface-overlay", "status": "active", "version": 1 } ] }
+    },
+    {
+      "id": "uc7.overwrite-keeps-history",
+      "what": "An accepted overwrite bumps the version and keeps the previous one in history.",
+      "needs": ["notes", "store.cas", "store.history"],
+      "do": { "op": "store", "ops": [
+        { "op": "write", "where": "main", "scope": "workdesk", "draft": { "name": "remove-reading-surface-overlay", "kind": "decision", "description": "Remove both visibility controls and the Manager reading-surface overlay", "body": "No reading surface, no slider, no toggle; legibility comes from the bottom blur.", "author": "you", "expectedVersion": 1 } }
+      ] },
+      "expect": { "results": [ { "ok": true } ], "notes": [ { "scope": "workdesk", "name": "remove-reading-surface-overlay", "status": "active", "version": 2 } ], "filesLike": [".history/remove-reading-surface-overlay/v1.md"] }
+    },
+    {
+      "id": "uc7.no-regeneration-after-forget",
+      "what": "After the user forgets a lesson, the curator does not propose it again from the episode it came from.",
+      "needs": ["notes", "curator", "store.ledger"],
+      "before": [ { "op": "forget", "where": "main", "scope": "folder", "name": "staging-token-rotation" } ],
+      "do": { "op": "propose", "episodes": ["ep-1301-1"] },
+      "expect": { "none": [ { "like": ["ZEBRA-ROTATE|staging token rotates"] } ] }
+    }
+  ]
+}

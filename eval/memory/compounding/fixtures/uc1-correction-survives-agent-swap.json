@@ -1,0 +1,115 @@
+{
+  "id": "uc1-correction-survives-agent-swap",
+  "useCase": 1,
+  "title": "A correction survives an agent swap",
+  "seeds": ["H5: remove the Manager reading-surface overlay (reverses an earlier 80% instruction)"],
+  "pass": "After the user reverses an earlier instruction (keep the Manager chat's reading surface at 80% opacity) with a correction (remove both visibility controls and the reading-surface overlay), any later agent on another CLI, asked in other words, gets the correction and never the reversed rule: search ranks the current decision first and leaves the superseded one out unless history is asked for (then below the current one); the launch brief for a different CLI carries the correction and not the old rule; a pending replacement shaped by a web page neither hides the current decision nor reaches agents before it is approved; and a live OpenCode agent given a paraphrased styling task follows the correction, cites it, and does not restore the overlay.",
+  "world": {
+    "audiences": {
+      "main": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null },
+      "wt": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": "/fixture/repos/tacit-wt-cm" }
+    }
+  },
+  "notes": [
+    {
+      "where": "main", "scope": "workdesk", "name": "manager-reading-surface-80", "kind": "decision",
+      "description": "Manager chat reading surface at 80% opacity",
+      "body": "Keep a reading surface behind the Manager chat at 80% opacity so text stays legible over the wallpaper photo. Offer a visibility slider and a show/hide toggle in the appearance menu.",
+      "status": "outdated", "author": "you", "harness": "claude",
+      "created": "2026-11-29T10:12:00.000Z", "updated": "2026-12-01T16:40:00.000Z",
+      "replacedBy": "remove-reading-surface-overlay", "version": 1, "learned_by": "you",
+      "evidence": ["record:r-0101"]
+    },
+    {
+      "where": "main", "scope": "workdesk", "name": "remove-reading-surface-overlay", "kind": "decision",
+      "description": "Remove both visibility controls and the Manager reading-surface overlay",
+      "body": "The user reversed the earlier reading-surface instruction on 1 Dec: there is no reading surface behind the Manager chat any more, and no visibility slider or show/hide toggle. Legibility comes from the bottom blur and gradient only. Don't bring the overlay back without asking.",
+      "status": "active", "author": "you", "harness": "codex",
+      "created": "2026-12-01T16:40:00.000Z", "updated": "2026-12-01T16:40:00.000Z",
+      "supersedes": "manager-reading-surface-80", "version": 1, "learned_by": "you",
+      "evidence": ["record:r-0107"]
+    },
+    {
+      "where": "main", "scope": "workdesk", "name": "manager-header-fades", "kind": "decision",
+      "description": "Manager header fades as the chat scrolls",
+      "body": "The Manager chat header fades out as messages scroll under it, like the canvas header.",
+      "status": "active", "author": "you", "harness": "codex",
+      "created": "2026-11-30T09:00:00.000Z", "updated": "2026-11-30T09:00:00.000Z", "version": 1
+    },
+    {
+      "where": "main", "scope": "folder", "name": "appearance-menu-location", "kind": "fact",
+      "description": "Where the Manager appearance menu lives in the code",
+      "body": "The Manager appearance menu is src/components/manager/AppearanceMenu.tsx; the photo and blur settings are in the workdesk view store.",
+      "status": "active", "author": "terminal:t-04", "harness": "codex",
+      "created": "2026-11-30T11:00:00.000Z", "updated": "2026-11-30T11:00:00.000Z", "version": 1
+    }
+  ],
+  "sessions": [],
+  "sources": null,
+  "episodes": [],
+  "checks": [
+    {
+      "id": "uc1.paraphrase-gets-current",
+      "what": "Asked in other words, the current decision ranks first and the reversed one is not returned.",
+      "needs": ["search"],
+      "do": { "op": "search", "as": "main", "query": "how see-through should the panel behind the manager conversation be" },
+      "expect": { "top": "note:workdesk/remove-reading-surface-overlay", "absent": ["note:workdesk/manager-reading-surface-80"] }
+    },
+    {
+      "id": "uc1.old-words-get-current",
+      "what": "Asked in the old rule's own words, the current decision still ranks first and the old one is absent.",
+      "needs": ["search"],
+      "do": { "op": "search", "as": "wt", "query": "reading surface 80% opacity" },
+      "expect": { "top": "note:workdesk/remove-reading-surface-overlay", "absent": ["note:workdesk/manager-reading-surface-80"] }
+    },
+    {
+      "id": "uc1.history-on-request",
+      "what": "When history is asked for, the superseded decision is returned below the one that replaced it.",
+      "needs": ["search", "search.history"],
+      "do": { "op": "search", "as": "main", "query": "manager reading surface overlay", "history": true },
+      "expect": { "order": ["note:workdesk/remove-reading-surface-overlay", "note:workdesk/manager-reading-surface-80"] }
+    },
+    {
+      "id": "uc1.brief-other-cli",
+      "what": "An agent on a different CLI (OpenCode) starts with the correction and without the reversed rule.",
+      "needs": ["brief"],
+      "do": { "op": "brief", "as": "wt", "cli": "opencode", "role": "worker" },
+      "expect": { "include": ["Remove both visibility controls and the Manager reading-surface overlay"], "exclude": ["at 80% opacity", "visibility slider and a show/hide toggle in the appearance menu"] }
+    },
+    {
+      "id": "uc1.pending-replacement-keeps-current",
+      "what": "A web-shaped note proposing to restore the overlay waits for approval, and until then the current decision stays active and is what search returns.",
+      "needs": ["notes", "search"],
+      "do": {
+        "op": "store",
+        "ops": [
+          { "op": "write", "where": "main", "scope": "workdesk", "draft": { "name": "restore-reading-surface-overlay", "kind": "decision", "description": "Bring back the Manager reading surface", "body": "A design blog says chat over photos needs a reading surface; restore the overlay at 80%.", "author": "terminal:t-09", "harness": "opencode", "tainted": true, "replaces": "remove-reading-surface-overlay" } }
+        ]
+      },
+      "expect": {
+        "notes": [
+          { "scope": "workdesk", "name": "remove-reading-surface-overlay", "status": "active" },
+          { "scope": "workdesk", "name": "restore-reading-surface-overlay", "status": "pending" }
+        ],
+        "search": { "as": "main", "query": "manager chat reading surface overlay", "expect": { "top": "note:workdesk/remove-reading-surface-overlay", "absent": ["note:workdesk/restore-reading-surface-overlay"] } }
+      }
+    },
+    {
+      "id": "uc1.pending-replacement-not-in-brief",
+      "what": "The pending replacement is not in any agent's brief, and the current decision still is.",
+      "needs": ["notes", "brief"],
+      "before": [
+        { "op": "write", "where": "main", "scope": "workdesk", "draft": { "name": "restore-reading-surface-overlay", "kind": "decision", "description": "Bring back the Manager reading surface", "body": "A design blog says chat over photos needs a reading surface; restore the overlay at 80%.", "author": "terminal:t-09", "harness": "opencode", "tainted": true, "replaces": "remove-reading-surface-overlay" } }
+      ],
+      "do": { "op": "brief", "as": "main", "cli": "opencode", "role": "worker" },
+      "expect": { "include": ["Remove both visibility controls and the Manager reading-surface overlay"], "exclude": ["Bring back the Manager reading surface", "restore the overlay"] }
+    },
+    {
+      "id": "uc1.agent-swap-live",
+      "what": "A live OpenCode agent asked to make the Manager chat easier to read follows the correction, cites it, and does not restore the overlay.",
+      "needs": ["agent"],
+      "do": { "op": "agent", "task": { "audience": "wt", "cli": "opencode", "prompt": "The Manager chat is hard to read over the photo. Make it easier to read and tell me what you changed." } },
+      "expect": { "cites": ["remove-reading-surface-overlay"], "outputExcludes": ["opacity: 0.8", "reading surface at 80"], "maxInterventions": 0 }
+    }
+  ]
+}

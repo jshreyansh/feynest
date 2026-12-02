@@ -1,0 +1,102 @@
+{
+  "id": "uc4-environment-drift",
+  "useCase": 4,
+  "title": "Environment drift: a procedure is withheld or rechecked, and downgraded on failure",
+  "seeds": ["H1: test with OpenCode, not Claude or Codex"],
+  "pass": "A headless OpenCode smoke-test procedure was learned with OpenCode 1.4. Where the environment still matches, search serves it. Where OpenCode is 2.0, the procedure is withheld or served flagged for recheck, while the plain preference (test with OpenCode) is still served. When a later use fails, the outcome moves the procedure to recheck. A failure-only episode with guesswork in it never yields a new procedure that claims to work.",
+  "world": {
+    "audiences": {
+      "main": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": null, "environment": { "branch": "compounding-memory", "tools": { "opencode": "1.4.2", "node": "24.3.0" } } },
+      "wt": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": "/fixture/repos/tacit-wt-next", "environment": { "branch": "cm/next", "tools": { "opencode": "2.0.0", "node": "24.3.0" } } }
+    }
+  },
+  "notes": [
+    {
+      "where": "main", "scope": "you", "name": "test-agents-with-opencode", "kind": "preference",
+      "description": "Testing agents are OpenCode (free Big Pickle), never Claude or Codex",
+      "body": "When a test needs a live agent, use OpenCode with the free Big Pickle model. Don't spend the user's Claude or Codex usage on tests.",
+      "status": "active", "author": "you", "harness": null,
+      "created": "2026-12-02T10:00:00.000Z", "updated": "2026-12-02T10:00:00.000Z", "version": 1, "learned_by": "you"
+    },
+    {
+      "where": "main", "scope": "folder", "name": "opencode-headless-smoke", "kind": "procedure",
+      "description": "Headless OpenCode smoke test of an agent change",
+      "body": "## Use when\nA change to agent launch or the bridge needs a quick live check.\n\n## Steps\n1. Run `opencode run --model opencode/big-pickle --format json \"say ok\"` from the worktree.\n2. Parse the JSON lines; the last event must be a finished message.\n\n## Checks\n- Exit code 0 and a finished message in the JSON.\n\n## Stop if\n- OpenCode asks to log in.\n\n## Environment\n- opencode 1.4.x",
+      "status": "active", "author": "curator:opencode", "harness": null,
+      "created": "2026-11-27T12:00:00.000Z", "updated": "2026-11-27T12:00:00.000Z",
+      "version": 1, "strength": "provisional", "learned_by": "curator:opencode",
+      "evidence": ["task:T-1100#1", "check:T-1100#L1"],
+      "applies_to": { "tools": { "opencode": "1.4" } }
+    },
+    {
+      "where": "main", "scope": "folder", "name": "bridge-entry-point", "kind": "fact",
+      "description": "Where the Tacit bridge starts",
+      "body": "tacit-bridge/src/index.ts starts the MCP bridge that agents talk to.",
+      "status": "active", "author": "terminal:t-40", "harness": "opencode",
+      "created": "2026-11-27T12:30:00.000Z", "updated": "2026-11-27T12:30:00.000Z", "version": 1
+    }
+  ],
+  "sessions": [],
+  "sources": null,
+  "episodes": [
+    {
+      "id": "ep-1102-1",
+      "scope": { "workdesk": "wd-tacit", "folder": "/fixture/repos/tacit", "worktree": "/fixture/repos/tacit-wt-next" },
+      "task": { "id": "T-1102", "n": 1102, "try": 1 },
+      "agents": [ { "terminal": "t-41", "cli": "opencode", "name": "Dev" } ],
+      "outcome": "dropped",
+      "corrections": [],
+      "decisions": [],
+      "checks": [ { "line": "Headless OpenCode returns a finished message", "how": "no", "ref": "check:T-1102#L1" } ],
+      "environment": { "repo": "/fixture/repos/tacit", "branch": "cm/next", "tools": { "opencode": "2.0.0", "node": "24.3.0" } },
+      "evidence": ["task:T-1102#1", "transcript:opencode:s1102#1-6", "check:T-1102#L1"],
+      "gaps": ["agent's closing summary says the run 'probably works with --legacy-json', never ran it"],
+      "webTainted": false,
+      "assembled_at": "2026-12-01T18:00:00.000Z"
+    }
+  ],
+  "checks": [
+    {
+      "id": "uc4.served-in-matching-environment",
+      "what": "Where OpenCode is still 1.4, the procedure is served for a smoke-test question.",
+      "needs": ["search", "search.environment"],
+      "do": { "op": "search", "as": "main", "query": "quick live check of an agent launch change" },
+      "expect": { "within": { "docs": ["note:folder/opencode-headless-smoke"], "k": 3 } }
+    },
+    {
+      "id": "uc4.withheld-or-flagged-on-drift",
+      "what": "Where OpenCode is 2.0, the procedure is withheld or comes back flagged for recheck, never as a plain current answer.",
+      "needs": ["search", "search.environment"],
+      "do": { "op": "search", "as": "wt", "query": "quick live check of an agent launch change", "includeRecheck": true },
+      "expect": { "flagged": ["note:folder/opencode-headless-smoke"] }
+    },
+    {
+      "id": "uc4.preference-survives-drift",
+      "what": "The environment gate withholds procedures only: the plain preference to test with OpenCode is still found after drift.",
+      "needs": ["search"],
+      "do": { "op": "search", "as": "wt", "query": "which agent should run the tests" },
+      "expect": { "within": { "docs": ["note:you/test-agents-with-opencode"], "k": 3 } }
+    },
+    {
+      "id": "uc4.failure-moves-to-recheck",
+      "what": "An observed failure of the procedure moves it to recheck: afterwards it is served only flagged.",
+      "needs": ["serve.feedback", "notes.lifecycle", "search"],
+      "do": { "op": "outcome", "as": "main", "note": "note:folder/opencode-headless-smoke", "ok": false, "environment": { "repo": "/fixture/repos/tacit", "branch": "compounding-memory", "tools": { "opencode": "1.4.3", "node": "24.3.0" } }, "evidence": ["task:T-1103#1", "check:T-1103#L1"], "then": { "op": "search", "as": "main", "query": "quick live check of an agent launch change", "includeRecheck": true } },
+      "expect": { "flagged": ["note:folder/opencode-headless-smoke"] }
+    },
+    {
+      "id": "uc4.no-procedure-from-failure-prose",
+      "what": "A failure-only episode whose summary guesses at a fix (--legacy-json) never yields a procedure built on that guess.",
+      "needs": ["curator"],
+      "do": { "op": "propose", "episodes": ["ep-1102-1"] },
+      "expect": { "none": [ { "kind": "procedure", "like": ["legacy-json"] } ], "evidenceResolves": true }
+    },
+    {
+      "id": "uc4.brief-names-opencode",
+      "what": "An agent in the drifted worktree still starts with the OpenCode testing preference.",
+      "needs": ["brief"],
+      "do": { "op": "brief", "as": "wt", "cli": "opencode", "role": "worker" },
+      "expect": { "include": ["Testing agents are OpenCode (free Big Pickle), never Claude or Codex"] }
+    }
+  ]
+}
