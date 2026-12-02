@@ -782,7 +782,11 @@ const runTracker = new RunTracker({
   if (changed || failed) console.log(`[CaptureService] made the record private: ${changed} changed, ${failed} couldn't be`);
 }
 const transcriptKeeper = new TranscriptKeeper(getCaptureDir(TACIT_DIR));
-const episodeService = new EpisodeService(getCaptureDir(TACIT_DIR), new EpisodeStore(path.join(TACIT_DIR, "episodes")));
+const episodeService = new EpisodeService(
+  getCaptureDir(TACIT_DIR),
+  new EpisodeStore(path.join(TACIT_DIR, "episodes")),
+  (cwd) => memoryStore.placeOf(cwd),
+);
 const captureService = new CaptureService(getCaptureDir(TACIT_DIR), undefined, {
   harnessOf: (ref) => recordNodes.harnessOf(ref),
   taskIdFor: (event) => runTracker.taskIdFor(event),

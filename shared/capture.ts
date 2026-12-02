@@ -491,6 +491,8 @@ export type CaptureEntry = CaptureEvent & {
   provenance: {
     method: CaptureMethod;
     source_schema_version: 1 | 2;
+    /** Absent on older records, whose decision intent may be inferred. */
+    intent_explicit?: true;
   };
   /**
    * Which agent the entry's node runs (`claude`, `codex`, `opencode`,
@@ -649,6 +651,7 @@ export function buildCaptureEnvelope(
     provenance: {
       method: context.method ?? "main",
       source_schema_version: CAPTURE_SCHEMA_VERSION,
+      ...(context.intent !== undefined ? { intent_explicit: true as const } : {}),
     },
   } as CaptureEntry;
 }

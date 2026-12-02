@@ -1,6 +1,21 @@
 import { maskSecrets } from "../shared/secret-mask";
 import type { Episode, EpisodeInput } from "../shared/episodes";
 
+/** Shared by capture and the older fixture-source adapter. A default capture
+ * decision is not an explicit decision. Text can supply a correction candidate,
+ * never a decision or an approval. Curator review still determines the lesson. */
+export function episodeSignalKind(text: string, explicitIntent?: "decision" | "correction" | "observation"): "decision" | "correction" | "evidence" {
+  if (explicitIntent === "decision" || explicitIntent === "correction") return explicitIntent;
+  if (explicitIntent === "observation") return "evidence";
+  return /\b(?:that's|that request|instead|wrong|don't|keep requests)\b/i.test(text) ? "correction" : "evidence";
+}
+
+/** No historical repository relationship can be inferred from different paths.
+ * Retain folder/worktree metadata, but expose no curation evidence when unsure. */
+export function episodeFolderVerified(folder: string | null, recordedPath: string | null | undefined): boolean {
+  return !!folder && !!recordedPath && folder === recordedPath;
+}
+
 export function assembleEpisode(input: EpisodeInput, now = new Date()): Episode {
   if (!input.task && !input.chat) throw new Error("Episode needs a task try or bounded chat");
   if (input.chat && (!Number.isFinite(Date.parse(input.chat.from)) || !Number.isFinite(Date.parse(input.chat.to)) || Date.parse(input.chat.to) < Date.parse(input.chat.from))) throw new Error("Invalid chat bounds");

@@ -3,8 +3,8 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { normalizeCaptureEntry, transcriptPath, type CaptureEntry } from "../shared/capture";
 import type { Episode, EpisodeInput } from "../shared/episodes";
-import type { Task, Try } from "../shared/task";
-import { assembleEpisode } from "./episode-assembler";
+import { approves, type Task, type Try } from "../shared/task";
+import { assembleEpisode, episodeSignalKind, episodeFolderVerified } from "./episode-assembler";
 import { EpisodeStore } from "./episode-store";
 
 const terminalRef = (id: string) => id.startsWith("terminal:") ? id : `terminal:${id}`;
@@ -13,7 +13,12 @@ const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
 
 /** Reads only Tacit's durable record and masked transcript copies, never CLI homes. */
 export class EpisodeService {
-  constructor(private readonly recordDir: string, readonly store: EpisodeStore) {}
+  constructor(
+    private readonly recordDir: string,
+    readonly store: EpisodeStore,
+    private readonly placeOf: (cwd: string) => { folder: string; worktree: string | null } =
+      (cwd) => ({ folder: path.resolve(cwd), worktree: null }),
+  ) {}
 
   private record(workdesk: string, from: string, to: string): { entries: CaptureEntry[]; gaps: string[] } {
     const entries: CaptureEntry[] = [], gaps: string[] = [];
@@ -47,7 +52,10 @@ export class EpisodeService {
       const ref = `record:${e.event_id}`;
       input.evidence.push(ref);
       if (e.kind === "prompt" && !e.source && e.text && e.actor_identity.kind === "user") {
-        input.signals.push({ at: e.at, text: e.text, ref, kind: e.intent === "correction" ? "correction" : "decision", user: true });
+        // Correction was never an inferred CaptureIntent, so old explicitly
+        // tagged corrections remain readable. Old decision intents are ambiguous.
+        const intent = e.provenance.intent_explicit || e.intent === "correction" ? e.intent : undefined;
+        input.signals.push({ at: e.at, text: e.text, ref, kind: episodeSignalKind(e.text, intent), user: true });
         if (e.truncated) input.gaps.push(`prompt truncated: ${ref}`);
       }
       if ((e.kind === "browser_action" && e.ok) || (e.kind === "journal_write" && e.tainted)) input.webTainted = true;
@@ -108,6 +116,25 @@ export class EpisodeService {
   task(task: Task, now = new Date(), peers: Task[] = [task]): Episode[] {
     return task.tries.map((attempt: Try) => {
       const to = attempt.ended ?? task.closed?.at ?? now.toISOString();
+      const taskPlace = task.folder ? this.placeOf(task.folder) : null;
+      const tryPlace = attempt.worktree ? this.placeOf(attempt.worktree) : null;
+      const verified = episodeFolderVerified(taskPlace?.folder ?? null, tryPlace?.folder);
+      const scope = verified && tryPlace
+        ? { workdesk: task.workdesk, ...tryPlace }
+        : { workdesk: task.workdesk, folder: task.folder, worktree: attempt.worktree ?? null };
+      const key = `${task.workdesk}/${task.id}/${attempt.id}`;
+      const taskRef = { id: task.id, n: task.n, try: attempt.n, ...(attempt.part ? { part: attempt.part } : {}) };
+      if (!verified) {
+        const episode = assembleEpisode({
+          id: episodeId(key), scope, task: taskRef,
+          agents: [{ terminal: attempt.terminal, cli: "unknown", name: attempt.name }],
+          outcome: "unknown", signals: [], checks: [], evidence: [], webTainted: false,
+          environment: { repo: null, branch: null, tools: {} },
+          gaps: ["folder mismatch or missing recorded path; all curation evidence withheld; no repository relationship verified"],
+        }, now);
+        this.store.save(episode);
+        return episode;
+      }
       const { entries, gaps } = this.record(task.workdesk, attempt.at, to);
       const node = terminalRef(attempt.terminal);
       // capture.task_id is a RUN id, not a task-board id. Never equate them.
@@ -115,9 +142,8 @@ export class EpisodeService {
       const selected = ambiguous ? [] : entries.filter((e) => e.node_ref === node || e.actor_identity.ref === node || (e.kind === "run_ended" && e.transcripts?.some((t) => t.node === node)));
       if (ambiguous) gaps.push("overlapping task on terminal; record and transcript evidence withheld");
       const cli = selected.find((e) => e.harness)?.harness ?? "unknown";
-      const scope = { workdesk: task.workdesk, folder: task.folder, worktree: attempt.worktree ?? null };
-      const input = this.input(scope, `${task.workdesk}/${task.id}/${attempt.id}`, [{ terminal: attempt.terminal, cli, name: attempt.name }], selected, attempt.at, to, gaps);
-      input.task = { id: task.id, n: task.n, try: attempt.n, ...(attempt.part ? { part: attempt.part } : {}) };
+      const input = this.input(scope, key, [{ terminal: attempt.terminal, cli, name: attempt.name }], selected, attempt.at, to, gaps);
+      input.task = taskRef;
       input.evidence.push(`task:${task.id}#${attempt.id}`);
       // Proofs have timestamps but no try id. Attribute only to the report's
       // try, within its time bounds; never copy the latest proof to old tries.
@@ -128,7 +154,7 @@ export class EpisodeService {
       } else input.gaps.push("no try-specific report/checks retained");
       const accepted = task.closed?.as === "done" && task.closed.by === "user" && task.report?.try === attempt.id && !task.report.stale;
       input.outcome = task.closed?.as === "dropped" ? "dropped" : accepted ? "accepted" : task.report?.try === attempt.id && !task.report.stale && input.checks.length > 0 && input.checks.length === task.doneWhen.length && input.checks.every((c) => c.how === "saw") ? "checked" : "unknown";
-      for (const d of task.decisions) if (d.at >= attempt.at && d.at <= to) {
+      for (const d of task.decisions) if (d.at >= attempt.at && d.at <= to && !approves(d.answer)) {
         // The task object is the resolvable source for board answers.
         input.signals.push({ at: d.at, text: `${d.text}\n${d.answer}`, ref: `task:${task.id}#${attempt.id}`, kind: "decision", user: true });
       }

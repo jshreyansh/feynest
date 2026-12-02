@@ -21,15 +21,27 @@ There is no startup historical import, UI, IPC, or curator in this stream.
   transcript evidence; the manifest explains the ambiguity. Only the report's
   own try gets its checks. Earlier tries retain gaps rather than inheriting the
   latest report.
+- The task folder and try path must resolve to the same canonical repository.
+  A linked try retains its actual worktree. Missing paths or different
+  repositories produce a gap-only manifest with no
+  evidence, decisions, corrections or checks, an unknown outcome and unknown
+  environment. The existing stable manifest is replaced so earlier evidence is
+  not left available. Its original scope metadata is retained for diagnosis;
+  the run hook still excludes it from broader workdesk chat episodes.
 - `accepted` requires explicit user closure with a non-stale report for the try;
   `checked` requires every Done-when line to have an observed `saw` proof. Claims,
   failures, stale reports and idle run endings are `unknown`. Dropped is a
   disposition, not a failed technique.
-- Explicit user capture intents become corrections/decisions. Injected app,
-  harness and agent messages remain evidence only. The assembler does not infer
-  semantic corrections or learned procedures. The synthetic acceptance adapter
-  bridges its older message format separately; it does not change production
-  classification.
+- New capture entries mark explicitly supplied intents in provenance. The old
+  inferred `decision` default on a user prompt does not establish a decision:
+  ordinary questions and requests remain evidence references. Explicit user
+  decision/correction tags and board answers retain their attribution. A one-time
+  approval remains task evidence. Older
+  explicit correction intents remain readable (capture never inferred those).
+  A small shared lexical classifier also records correction candidates; those
+  are not confirmed lessons. Injected app, harness and agent messages remain
+  evidence only. Production and the frozen-source adapter use the same
+  classifier and folder gate; eval has no separate correction heuristic.
 - Free-chat episodes require a recorded run start/end and carry workdesk scope
   only (folder and worktree null). Terminals assigned to overlapping board tasks
   do not also create broader chat episodes.
@@ -74,3 +86,11 @@ the changed files. The broader memory-eval typecheck is blocked by the existing
 `subjects/today.ts` adapter missing store-v2 MemoryNote fields; the episode
 subject itself typechecks via `tsconfig.episodes.json`. Dependency symlinks are
 local setup only and are excluded from the commit.
+
+Try 2 addresses the review blockers with regression tests for untagged prompts,
+explicit/injected intents, folder mismatch/missing paths, replacement of earlier
+evidence, prevention of workdesk-chat fallback, and eval/production parity.
+The frozen fixture format records its path in `sources.environment.repo`; it
+has no per-try path, so that recorded path is what its folder gate verifies.
+Production checks `Try.worktree`. Existing v2 decision intents without the new
+explicit marker remain evidence rather than being guessed into decisions.
