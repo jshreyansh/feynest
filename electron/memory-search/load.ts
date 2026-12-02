@@ -19,7 +19,7 @@ import { WordPieceTokenizer, wordPieceConfigFromTokenizerJson } from "./tokenize
 
 export interface LoadedModel {
   embedder: Embedder;
-  /** Names the vectors: model file hash and token limit. */
+  /** Names the vectors: model/tokenizer hashes, token limit and tokenizer version. */
   modelId: string;
   loadMs: number;
 }

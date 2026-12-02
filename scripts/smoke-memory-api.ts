@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
   let child: ReturnType<typeof utilityProcess.fork> | undefined;
   const record = path.join(root, 'record');
   const engine = new BuiltinMemoryEngine(() => {
-    child = utilityProcess.fork(path.resolve('dist-electron/memory-worker.cjs'), [JSON.stringify({ resources:path.resolve('resources/memory-engine'), index:path.join(root,'index.sqlite'), record })], { serviceName:'Memory API smoke', stdio:'pipe' });
+    child = utilityProcess.fork(process.env.TACIT_MEMORY_SMOKE_WORKER ?? path.resolve('dist-electron/memory-worker.cjs'), [JSON.stringify({ resources:process.env.TACIT_MEMORY_SMOKE_RESOURCES ?? path.resolve('resources/memory-engine'), index:path.join(root,'index.sqlite'), record })], { serviceName:'Memory API smoke', stdio:'pipe' });
     child.stderr?.on('data', b => process.stderr.write(b));
     return child;
   });
