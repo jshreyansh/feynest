@@ -707,6 +707,49 @@ export function createTacitBridgeServer(): McpServer {
     async ({ id, ...body }) => taskCall("POST", id, "finish", body),
   );
 
+  // Memory curation, for the one agent the person assigned to curate. Tacit
+  // checks the caller is that terminal; everything submitted waits for review.
+  const curationPath = (terminalId: string) => `/terminal/${encodeURIComponent(terminalId)}/curation`;
+  server.registerTool(
+    "curation_job",
+    {
+      title: "Read the waiting memory curation job",
+      description:
+        "Only for the agent the user assigned to curate Tacit's memory. Returns the waiting job: its id, the rules, and the episodes (what happened in tasks and chats, with refs). Read nothing else to curate. Returns job: null when nothing is waiting.",
+      inputSchema: {},
+    },
+    async () => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      return textResult(JSON.stringify(await apiRequest("GET", curationPath(terminalId)), null, 2));
+    },
+  );
+  server.registerTool(
+    "submit_curation",
+    {
+      title: "Answer a memory curation job",
+      description:
+        "Only for the assigned curator agent. Submit up to three proposals for the job from curation_job, or an empty list when nothing is worth keeping. Quote the person's words exactly and cite refs from the job's episodes. Every proposal waits for the user's review; nothing is saved without them.",
+      inputSchema: {
+        job: z.string().describe("The job id from curation_job"),
+        proposals: z.array(z.object({
+          kind: z.enum(["decision", "preference", "fact", "procedure"]),
+          scope: z.enum(["you", "workdesk", "folder", "worktree"]),
+          name: z.string().max(120).describe("Kebab-case note name"),
+          description: z.string().max(1000), body: z.string().max(24000),
+          evidence: z.array(z.string()).min(1).max(20).describe("Refs from the job's episodes"),
+          episode: z.string().optional(), replaces: z.string().optional(),
+          why: z.string().max(4000),
+        }).strict()).max(3),
+      },
+    },
+    async ({ job, proposals }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      return textResult(JSON.stringify(await apiRequest("POST", curationPath(terminalId), { job, proposals }), null, 2));
+    },
+  );
+
   const taskOptions = z
     .array(z.object({ label: z.string(), detail: z.string().optional(), recommended: z.boolean().optional() }))
     .optional()

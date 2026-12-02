@@ -1172,6 +1172,7 @@ async function memoryBriefText(terminalId: string, harness: string | undefined, 
 }
 
 const apiServer = new ApiServer({
+  curatorAgent: (): AgentCuratorRunner | null => curatorSetup.agent(),
   memoryStore,
   memoryEngine,
   wireStatePath: path.join(TACIT_DIR, "wire-state.json"),
