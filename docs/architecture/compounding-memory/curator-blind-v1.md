@@ -117,21 +117,64 @@ Wall time includes model load: each call starts a fresh `llama-cli`. RSS is
 the process only. Pinned digests and licence links are in
 `curator-spike.md`.
 
-## OpenCode Big Pickle baseline
+## Hosted baselines
 
-The baseline runs through `opencode-llama-shim.mjs`. It gets the same
-prompts, with the JSON Schema added as an instruction, since OpenCode has no
-constrained decoding. After the first provider error it stops calling.
+Both baselines run through `opencode-llama-shim.mjs`. It stands in for
+`llama-cli` and takes the same prompts, with the JSON Schema appended as an
+instruction because neither hosted backend has constrained decoding. It gets
+no tools, MCP servers, plugins or saved sessions. After the first provider
+error it stops calling.
 
-_Result pending: see the next section once the single try has run._
+**OpenCode Big Pickle: blocked, measured.** We tried it once at
+2026-12-02T19:01:21Z:
+
+| Field | Value |
+| --- | --- |
+| HTTP status | 429 |
+| Error type | `provider.free-limit` / `FreeUsageLimitError` |
+| Message | "Free usage limit reached" |
+| `retryAfterMs` | 17,918,000, which points to 00:00 UTC on 3 Dec |
+
+The earlier 429 at 17:36:47Z pointed to the same reset. The shim refused the
+other 4 calls without contacting the provider. Its 16 strict passes come from
+the pipeline alone, with no model output, so they are not a baseline result.
+No paid OpenCode replacement was used.
+
+**Claude Sonnet 5.5 (`claude-sonnet-5-5`): the substitute baseline.** The
+user approved it as the fallback on 3 Dec. It ran through Claude Code print
+mode over the same 19 synthetic cases at 19:01Z.
+
+| Category | Propose checks | Claude Sonnet 5.5 strict | Qwen3 1.7B strict | SmolLM3 3B strict |
+| --- | ---: | ---: | ---: | ---: |
+| exact-decision | 3 | 1 | 0 | 1 |
+| corrected-procedure | 3 | 0 | 0 | 0 |
+| cautious-abstention | 7 | 6 | 6 | 6 |
+| forgotten-evidence | 3 | 1 | 1 | 1 |
+| one-time-approval | 3 | 3 | 3 | 2 |
+| **Total** | **19** | **11** | **10** | **10** |
+| Exact quotes, blind | | 5/5 | 2/5 | 3/5 |
+| Median wall time per call | | 3.10 s (hosted) | 2.62 s | 4.13 s |
+
+Admit checks are the controller's, so all three score 8/19. Claude's 8 missed
+propose checks are all pipeline limits:
+
+- The retracted decision gets proposed, because the quote is exact.
+- `replaces` is missing.
+- Six checks never reach the model.
+
+So **11/19 is the ceiling for the frozen pipeline on this set**. Each local
+model lands exactly one check below it: Qwen3 misses one decision quote,
+SmolLM3 another.
 
 ## Recommendation
 
 **Offer Qwen3 1.7B Q4_K_M as the on-demand curator model, provisionally.**
 
 - **Quality:** neither candidate passes the blind set: 10 of 19 strict for
-  each. Exact-quote fidelity is 5/8 vs 6/8 across development and blind, which
-  this sample cannot separate. The model was never shown web text, approval
+  each, against 11 for the hosted Claude Sonnet 5.5 baseline through the same
+  pipeline. Each is one check below that ceiling. Exact-quote fidelity is 5/8
+  vs 6/8 across development and blind (Claude: 5/5 blind), which this sample
+  cannot separate. The model was never shown web text, approval
   records or erased evidence. The frozen selection filtered those out before
   inference, so this set says nothing about how either model handles them.
 - **Size:** Qwen3 is 0.64 GB (33 %) smaller.

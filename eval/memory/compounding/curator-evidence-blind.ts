@@ -27,7 +27,8 @@ import { validateProposal } from "../../../electron/memory-curator.ts";
 const dir = resolve(process.env.TACIT_CURATOR_EVAL_CACHE ?? join(tmpdir(), "tacit-curator-eval"));
 const runDir = join(dir, "empty");
 const [model, setDir, executable = "llama-cli"] = process.argv.slice(2);
-if (!model || !/^[\w.-]+\.gguf$/.test(model) && model !== "big-pickle") throw new Error("Select a GGUF already in the evaluation cache, or big-pickle with the OpenCode shim");
+const BASELINES = ["big-pickle", "claude-sonnet"];
+if (!model || !/^[\w.-]+\.gguf$/.test(model) && !BASELINES.includes(model)) throw new Error("Select a GGUF already in the evaluation cache, or a baseline (big-pickle, claude-sonnet) with the shim");
 if (!setDir) throw new Error("Pass the blind fixture set directory");
 type Outcome = "admitted" | "held" | "rejected";
 type BlindCase = {
@@ -164,6 +165,5 @@ for (const fixture of cases) for (const check of fixture.checks) {
   console.log({ check: check.id, op: "propose", passed: problems.length === 0, matcherOnly: failures.length === 0, modelCalls: observations.length, proposals: proposals.length });
 }
 if (!results.length) throw new Error("No checks in fixture set");
-const label = model === "big-pickle" ? "big-pickle" : model;
-writeFileSync(join(dir, `${label}.evidence-first-${basename(resolve(setDir))}.json`), JSON.stringify(results, null, 2), { mode: 0o600 });
+writeFileSync(join(dir, `${model}.evidence-first-${basename(resolve(setDir))}.json`), JSON.stringify(results, null, 2), { mode: 0o600 });
 if (results.some(result => result.problems.length > 0)) process.exitCode = 1;
