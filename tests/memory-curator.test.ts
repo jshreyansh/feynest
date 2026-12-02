@@ -186,3 +186,107 @@ test("interrupted undo recovers and durable audit preserves rejection evidence",
   assert.ok(state.audit.some((e: { type: string; by: string; evidence: string[] }) => e.type === "rejected" && e.by === "you" && e.evidence.includes("record:r1")));
   assert.equal(store.get("folder", place, proposal.name)?.status, "archived");
 });
+
+test("store erase scrubs curator snapshots, audit and source replays across restart while preserving unrelated data", t => {
+  const { root, store, open } = setup(t); const c = open();
+  const secret = "FORGET-CANARY-74652";
+  const ep = { ...episode, id: "secret-episode", evidence: ["record:SECRET-REF-74652"], decisions: [{ at: "now", text: secret, ref: "record:SECRET-REF-74652" }] };
+  const p = { ...proposal, body: secret, evidence: ep.evidence, episode: ep.id };
+  const b = c.propose([p], [ep], place); c.approve(b.id, b.items[0].id);
+  const pending = c.propose([{ ...p, name: "alias-copy", body: `Derived ${secret}` }], [ep], place);
+  const unrelated = c.propose([{ ...proposal, name: "unrelated", body: "Keep this fact" }], [episode], place);
+  const otherPlace = { ...place, folder: "/fixture/other" };
+  const otherEp = { ...ep, scope: { ...ep.scope, folder: otherPlace.folder } };
+  const other = c.propose([p], [otherEp], otherPlace);
+  assert.equal(store.erase("folder", place, p.name).ok, true);
+  const state = fs.readFileSync(path.join(root, ".curator", "state.json"), "utf8");
+  // The separate audience legitimately retains its own source copy.
+  const parsed = JSON.parse(state);
+  assert.equal(JSON.stringify(parsed.batches[b.id]).includes(secret), false);
+  assert.equal(JSON.stringify(parsed.batches[pending.id]).includes(secret), false);
+  assert.equal(JSON.stringify(parsed.audit.filter((a: { batch: string }) => a.batch !== other.id)).includes("SECRET-REF"), false);
+  assert.ok(JSON.stringify(parsed.batches[other.id]).includes(secret));
+  assert.ok(JSON.stringify(parsed.batches[unrelated.id]).includes("Keep this fact"));
+  assert.equal(open().approve(pending.id, pending.items[0].id).action, "invalid");
+  const replay = open().propose([{ ...p, name: "renamed-replay" }], [ep], place);
+  assert.equal(replay.items[0].state, "rejected");
+  assert.equal(store.get("folder", place, "renamed-replay"), null);
+  const reassembled = { ...ep, id: "new-episode-id" };
+  assert.equal(open().propose([{ ...p, name: "new-alias", episode: reassembled.id }], [reassembled], place).items[0].state, "rejected");
+  const barriers = fs.readFileSync(path.join(root, ".curator", "forgotten.json"), "utf8");
+  assert.equal(barriers.includes(secret), false);
+  assert.equal(barriers.includes("SECRET-REF"), false);
+});
+
+test("interrupted store erase finishes on restart and a stale curator cannot restore forgotten payloads", t => {
+  const { root, store, open } = setup(t); const c = open();
+  const p = { ...proposal, body: "ERASE-RESTART-CANARY" };
+  const b = c.propose([p], [episode], place); c.approve(b.id, b.items[0].id);
+  // An orphan staging file must also be removed by a successful forget.
+  fs.writeFileSync(path.join(root, ".curator", "state.json.999.tmp"), p.body);
+  let crash = true;
+  const crashing = new MemoryStore(root, path.join(root, "no-native"), () => null, { afterJournalStep: () => { if (crash) { crash = false; throw new Error("erase crash"); } } });
+  assert.throws(() => crashing.erase("folder", place, p.name), /erase crash/);
+  const restarted = new MemoryStore(root, path.join(root, "no-native"), () => null);
+  assert.equal(restarted.get("folder", place, p.name), null);
+  assert.equal(c.approve(b.id, b.items[0].id).action, "invalid");
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [fs.readFileSync(path.join(dir, e.name), "utf8")]);
+  assert.equal(walk(root).some(text => text.includes(p.body)), false);
+  assert.equal(open().propose([p], [episode], place).items[0].state, "rejected");
+});
+
+test("restart applies a durable forget barrier to an unsanitized review snapshot", t => {
+  const { root, store, open } = setup(t); const c = open();
+  const p = { ...proposal, body: "BARRIER-CRASH-CANARY" };
+  const b = c.propose([p], [episode], place); c.approve(b.id, b.items[0].id);
+  const file = path.join(root, ".curator", "state.json");
+  const before = fs.readFileSync(file, "utf8");
+  store.erase("folder", place, p.name);
+  // Simulate process loss after the durable barrier rename, before state rename.
+  fs.writeFileSync(file, before);
+  fs.writeFileSync(`${file}.999.tmp`, before);
+  const restarted = open();
+  assert.equal(fs.readFileSync(file, "utf8").includes(p.body), false);
+  const items = restarted.list();
+  assert.equal(items.find(batch => batch.id === b.id)?.items[0].state, "rejected");
+  assert.equal(fs.readFileSync(file, "utf8").includes(p.body), false);
+  assert.equal(fs.existsSync(`${file}.999.tmp`), false);
+  assert.equal(open().propose([{ ...p, name: "another-alias" }], [episode], place).items[0].state, "rejected");
+});
+
+test("forget removes procedure body keys and verified outcome payloads from curator and store", t => {
+  const { root, store, open } = setup(t); const c = open();
+  const p = { ...procedure, body: "## Steps\nFORGET-PROCEDURE-CANARY" };
+  const b = c.propose([p], [witnessed], place); c.approve(b.id, b.items[0].id);
+  const outcome = { ...witnessed, evidence: [...witnessed.evidence, `note:folder/${p.name}@1`] };
+  assert.equal(c.recordVerifiedOutcome(b.id, b.items[0].id, outcome, { ok: true }), true);
+  assert.ok(fs.readFileSync(path.join(root, ".curator", "state.json"), "utf8").includes("FORGET-PROCEDURE-CANARY"));
+  store.erase("folder", place, p.name);
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [fs.readFileSync(path.join(dir, e.name), "utf8")]);
+  assert.equal(walk(root).some(s => s.includes("FORGET-PROCEDURE-CANARY")), false);
+  assert.equal(open().graduation(p, place).verifiedTasks.length, 0);
+  assert.equal(open().propose([p], [witnessed], place).items[0].state, "rejected");
+});
+
+test("legacy forgotten ledger events scrub pre-upgrade curator payloads on startup", t => {
+  const { root, store, open } = setup(t); const c = open();
+  const p = { ...proposal, body: "LEGACY-FORGET-CANARY" };
+  const b = c.propose([p], [episode], place); c.approve(b.id, b.items[0].id);
+  const file = path.join(root, ".curator", "state.json");
+  const legacy = fs.readFileSync(file, "utf8");
+  store.erase("folder", place, p.name);
+  fs.unlinkSync(path.join(root, ".curator", "forgotten.json"));
+  fs.writeFileSync(file, legacy);
+  open();
+  assert.equal(fs.readFileSync(file, "utf8").includes(p.body), false);
+  assert.equal(open().propose([{ ...p, name: "legacy-alias" }], [episode], place).items[0].state, "rejected");
+});
+
+test("forget also blocks source evidence trimmed from the current note but retained in history", t => {
+  const { store, open } = setup(t);
+  store.write("folder", place, { ...proposal, kind: "fact", author: "curator" });
+  store.write("folder", place, { ...proposal, kind: "fact", author: "curator", body: "New version", evidence: Array.from({ length: 20 }, (_, n) => `record:new-${n}`) });
+  assert.equal(store.get("folder", place, proposal.name)?.evidence.includes("record:r1"), false);
+  store.erase("folder", place, proposal.name);
+  assert.equal(open().propose([{ ...proposal, name: "history-replay" }], [episode], place).items[0].state, "rejected");
+});

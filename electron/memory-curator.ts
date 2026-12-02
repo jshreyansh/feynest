@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isEvidenceRef, procedureProblem, type MemoryScope, type MemoryNote } from "../shared/memory";
+import { withCuratorLock, writeCuratorJson, scrubCuratorState, deniedProposal, curatorPlace, syncCuratorForgotten } from "./memory-curator-persistence";
 import { MemoryStore, type MemoryPlace, type MemoryWriteResult } from "./memory-store";
 
 // Runner output is data only. Review methods are for the trusted user-facing
@@ -87,7 +88,7 @@ export interface ReviewItem {
 export interface ReviewBatch { id: string; items: ReviewItem[] }
 interface SavedBatch { batch: ReviewBatch; episodes: readonly CuratorEpisode[]; place: MemoryPlace }
 interface Policy { enabled: boolean; streak: number; tasks: Record<string, string[]> }
-interface State { version: 1; batches: Record<string, SavedBatch>; policies: Record<string, Policy>; audit: Array<{ at: string; type: string; by: string; batch?: string; item?: string; evidence?: string[]; reason?: string }> }
+export interface CuratorState { version: 1; batches: Record<string, SavedBatch>; policies: Record<string, Policy>; audit: Array<{ at: string; type: string; by: string; batch?: string; item?: string; evidence?: string[]; reason?: string }> }
 export interface CuratorOptions {
   /** Trusted authentication adapter. Never constructed from runner output. */
   actor: () => "you" | null;
@@ -97,48 +98,36 @@ export interface CuratorOptions {
 
 /** Durable review data lives outside the rebuildable search index. */
 export class MemoryCuratorController {
-  private state!: State;
+  private state!: CuratorState;
   private dir: string;
   constructor(private store: MemoryStore, private options: CuratorOptions = { actor: () => null }) {
     this.dir = path.join(store.root, ".curator");
+    if (fs.existsSync(this.dir)) this.locked(() => undefined);
+  }
+  private resolve = (scope: string, place: MemoryPlace) => {
+    const dir = this.store.dirFor(scope as MemoryScope, place);
+    return dir ? curatorPlace(this.store.root, dir) : null;
+  };
+  private scrub() { scrubCuratorState(this.store.root, this.state, this.resolve); }
+  private denied(p: CuratorProposal, saved: { place: MemoryPlace; episodes: readonly CuratorEpisode[] }) {
+    const dir = this.resolve(p.scope, saved.place);
+    return dir === null || deniedProposal(this.store.root, p.scope, dir, p, saved.episodes);
   }
   private save() {
-    const file = path.join(this.dir, "state.json");
-    const tmp = `${file}.${process.pid}.tmp`;
-    const fd = fs.openSync(tmp, "w", 0o600);
-    try { fs.writeFileSync(fd, JSON.stringify(this.state)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    fs.renameSync(tmp, file);
+    this.scrub();
+    writeCuratorJson(path.join(this.dir, "state.json"), this.state);
   }
   private locked<T>(fn: () => T): T {
-    fs.mkdirSync(this.dir, { recursive: true });
-    const lock = path.join(this.dir, "lock");
-    // A dead process cannot be a writer. Unknown/live ownership fails closed.
-    try {
-      const fd = fs.openSync(lock, "wx", 0o600);
-      fs.writeFileSync(fd, String(process.pid)); fs.closeSync(fd);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const recovery = path.join(this.dir, "recover-lock");
-      try { fs.mkdirSync(recovery); } catch { throw new Error("Curator lock recovery busy; retry"); }
-      let abandoned = false;
-      try {
-        const owner = Number(fs.readFileSync(lock, "utf8"));
-        if (!Number.isSafeInteger(owner) || owner <= 0) throw new Error("Invalid curator lock; inspect before retrying");
-        try { process.kill(owner, 0); } catch (probe) {
-          if ((probe as NodeJS.ErrnoException).code === "ESRCH") { fs.unlinkSync(lock); abandoned = true; }
-        }
-      } finally { fs.rmdirSync(recovery); }
-      if (abandoned) return this.locked(fn);
-      throw new Error("Curator review busy; retry");
-    }
-    try {
+    return withCuratorLock(this.store.root, () => {
       const file = path.join(this.dir, "state.json");
       this.state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { version: 1, batches: {}, policies: {}, audit: [] };
       if (this.state.version !== 1 || !this.state.batches || !this.state.policies) throw new Error("Invalid curator state");
       this.state.audit ??= [];
+      syncCuratorForgotten(this.store.root, this.store.readLedger(), this.resolve);
+      this.scrub();
       this.recover();
       const result = fn(); this.save(); return structuredClone(result);
-    } finally { fs.unlinkSync(lock); }
+    });
   }
   private audit(type: string, by: string, batch?: string, item?: ReviewItem, reason?: string) {
     this.state.audit.push({ at: new Date().toISOString(), type, by, batch, item: item?.id, evidence: item?.validation.proposal?.evidence, reason });
@@ -179,6 +168,7 @@ export class MemoryCuratorController {
       const batch: ReviewBatch = { id: randomUUID(), items: inputs.map(input => {
         let validation = validateProposal(input, snapshot.episodes, snapshot.place);
         const p = validation.proposal;
+        if (p && this.denied(p, snapshot)) validation = { outcome: "rejected", reason: "Forgotten source" };
         if (p?.replaces) validation = { outcome: "rejected", reason: "Replacement requires cross-note version review" };
         const previous = p ? this.store.get(p.scope, snapshot.place, p.name) : null;
         if (previous && (previous.status !== "active" || previous.kind !== p?.kind)) validation = { outcome: "rejected", reason: "Existing note is not active; explicit lifecycle review required" };
@@ -202,6 +192,7 @@ export class MemoryCuratorController {
     const v = validateProposal(item.validation.proposal, saved.episodes, saved.place);
     if (!v.proposal || v.outcome !== "held" || (v.tainted && (!user || !taintedReviewed))) return { action: "invalid", reason: v.tainted ? "Explicit tainted review required" : v.reason };
     const p = v.proposal;
+    if (this.denied(p, saved)) return { action: "invalid", reason: "Forgotten source" };
     const current = this.store.get(p.scope, saved.place, p.name);
     if (current && current.status !== "active") {
       item.state = "conflict"; item.error = "Note lifecycle changed; review again";

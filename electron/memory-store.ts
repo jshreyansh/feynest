@@ -1,3 +1,4 @@
+import { withCuratorLock, eraseCuratorPayloads, curatorPlace } from "./memory-curator-persistence";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -458,6 +459,9 @@ export class MemoryStore {
   }
 
   private eraseAt(t: Target | null, name: string, opts: { now?: string; by?: string }): MemoryChange {
+    return withCuratorLock(this.root, () => this.eraseLocked(t, name, opts));
+  }
+  private eraseLocked(t: Target | null, name: string, opts: { now?: string; by?: string }): MemoryChange {
     if (!t) return { ok: false, reason: "no-scope" };
     const { dir, scope } = t;
     const slug = slugify(name);
@@ -470,6 +474,7 @@ export class MemoryStore {
       const version = note?.version ?? 0;
       const placeKey = this.placeKey(dir);
       const forgotten: LedgerEvent = { at: now, type: "forgotten", scope, note: slug, version, by: opts.by ?? "you", place: placeKey };
+      this.scrubCurator(forgotten, [...(note?.evidence ?? []), ...this.historyIn(dir, scope, slug).flatMap(v => v.note.evidence)]);
       this.commit(dir, {
         files: [{ path: `${slug}${NOTE_EXT}`, contents: null }],
         eraseHistory: [slug],
@@ -737,6 +742,13 @@ export class MemoryStore {
     };
   }
 
+  private scrubCurator(event: LedgerEvent, evidence: readonly string[] = []) {
+    eraseCuratorPayloads(this.root, event, evidence, (scope, place) => {
+      const dir = this.dirFor(scope as MemoryScope, place);
+      return dir ? curatorPlace(this.root, dir) : null;
+    });
+  }
+
   /** A scope's folder relative to the memory root, with `/` separators. */
   private placeKey(dir: string): string {
     return path.relative(this.root, dir).split(path.sep).join("/");
@@ -780,7 +792,11 @@ export class MemoryStore {
       this.options.afterJournalStep?.(++step, file.path);
     }
     for (const name of entry.eraseHistory ?? []) fs.rmSync(path.join(dir, HISTORY_DIR, name), { recursive: true, force: true });
-    if (entry.scrubLedger) this.scrubLedger(entry.scrubLedger);
+    if (entry.scrubLedger) {
+      const forgotten = entry.events.find(e => e.type === "forgotten");
+      if (forgotten) this.scrubCurator(forgotten);
+      this.scrubLedger(entry.scrubLedger);
+    }
     this.appendEvents(entry.events, replay);
   }
 

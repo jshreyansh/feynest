@@ -38,18 +38,43 @@ Undo archives a newly created note, or restores the previous body/description as
 a new version. It never deletes history or decrements versions. A changed note
 causes a conflict and preserves the newer content.
 
-Manager integration flags (no store/contract changes made):
+Manager integration flags (ledger/proposal contracts unchanged):
 - Replacements stay rejected until both target and superseded versions can be
   checked under one lock. The current store CAS checks only the target name.
 - Store status transitions do not bump content versions. The controller rechecks
   status before writing, but atomic status-plus-version guards need store support
   before lifecycle operations can run concurrently with runner admission.
-- Before live wiring, explicit forget must also scrub curator snapshots/audit.
-  The current store erase contract does not know about `.curator` payloads.
-- Runner/activity wiring, local source resolution, UI and forget integration
+- Runner/activity wiring, local source resolution, UI
   remain deferred. No downloads, hosted calls or runner execution are included.
 
 The frozen adapter advertises only `controller` and runs five applicable checks;
 other stream capabilities remain pending. Focused tests use the real store in
 temporary directories and exercise policy persistence, authentication, witnessed
 checks, conflicts, history, undo and interrupted admission.
+
+## Forget guarantee
+
+Store erase now shares the curator lock and scrubs review payloads before the
+note erase commit. Its existing erase journal repeats that scrub on recovery.
+A durable `.curator/forgotten.json` barrier is written first: only the bare
+forgotten event and SHA-256 denial identifiers survive. These identifiers cover
+current/historical source refs and episode IDs, never source text, bodies or plaintext evidence.
+The note name stays blocked; renaming an old-source proposal or reassembling
+its evidence under a new episode ID also stays blocked. Fresh evidence for other
+notes remains usable. There is no implicit resurrection or unforget operation.
+
+Every controller read and write reapplies the barriers before returning data.
+Affected proposals, previous-version snapshots, episode copies, audit evidence
+and reasons, and procedure cache keys are scrubbed. Audit item/batch identifiers
+remain. Matching is against canonical scope directories, so the same note name
+in a different folder survives. Unrelated batches and policies survive; affected
+kinds return to confirmation. Sources shared with a forgotten item are treated
+conservatively as affected. Orphan state staging files are removed under the lock.
+
+The bare store ledger schema and journal shape are unchanged. The new helper
+`memory-curator-persistence.ts` coordinates locking, atomic synced persistence and
+scrubbing. A crash before the barrier commits leaves erase incomplete; a crash
+after it commits cannot expose payloads through the controller, and restart or
+store journal recovery completes the scrub. This covers curator-owned disk
+copies and APIs. It cannot revoke snapshots already returned to a caller or erase
+original task/transcript/episode source records owned by other subsystems.
