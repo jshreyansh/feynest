@@ -3,7 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isEvidenceRef, procedureProblem, type MemoryScope, type MemoryNote } from "../shared/memory";
-import { withCuratorLock, writeCuratorJson, scrubCuratorState, deniedProposal, curatorPlace, syncCuratorForgotten } from "./memory-curator-persistence";
+import { withCuratorLock, writeCuratorJson, scrubCuratorState, deniedProposal, deniedEpisode, curatorPlace, syncCuratorForgotten } from "./memory-curator-persistence";
 import { MemoryStore, type MemoryPlace, type MemoryWriteResult } from "./memory-store";
 
 // Runner output is data only. Review methods are for the trusted user-facing
@@ -61,7 +61,7 @@ export function validateProposal(input: unknown, episodes: readonly CuratorEpiso
   if ((p.scope === "folder" && !place.folder) || (p.scope === "worktree" && !place.worktree) || !place.workdeskId) return reject("Missing scope destination");
   if (p.kind === "procedure" && !supports.some(e =>
     e.task && (e.outcome === "checked" || e.outcome === "accepted") &&
-    p.evidence.includes(`task:${e.task.id}#${e.task.try}`) &&
+    p.evidence.some(ref => ref.startsWith(`task:${e.task!.id}#`) && e.evidence.includes(ref)) &&
     e.checks.some(c => c.how === "saw" && p.evidence.includes(c.ref) && c.ref.startsWith(`check:${e.task!.id}#`))
   )) return reject("Procedure requires a witnessed check from its cited task attempt");
   // A model may quote a decision, but cannot manufacture the user's voice.
@@ -158,6 +158,12 @@ export class MemoryCuratorController {
         this.demote(p, saved.place);
       }
     }
+  }
+  eligibleEpisodes(episodes: readonly CuratorEpisode[]): CuratorEpisode[] {
+    return this.locked(() => episodes.filter(e => !(["you", "workdesk", "folder", "worktree"] as const).some(scope => {
+      const dir = this.resolve(scope, { workdeskId: e.scope.workdesk, folder: e.scope.folder, worktree: e.scope.worktree });
+      return dir !== null && deniedEpisode(this.store.root, scope, dir, e);
+    })));
   }
   list(): ReviewBatch[] { return this.locked(() => Object.values(this.state.batches).map(s => s.batch)); }
 

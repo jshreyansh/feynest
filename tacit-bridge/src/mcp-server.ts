@@ -684,6 +684,15 @@ export function createTacitBridgeServer(): McpServer {
         id: taskId,
         take_over: z.boolean().optional().describe("Manager only: report work you completed after a previous worker stopped, without leaving your other task. Requires no active worker or pending decision or approval."),
         summary: z.string().describe("What you did and found, for the user"),
+        lessons: z.array(z.object({
+          kind: z.enum(["decision", "preference", "fact", "procedure"]),
+          scope: z.enum(["you", "workdesk", "folder", "worktree"]),
+          name: z.string().max(120).describe("Kebab-case note name"),
+          description: z.string().max(1000), body: z.string().max(24000),
+          evidence: z.array(z.string()).min(1).max(20).describe("Resolvable task, check, record or transcript refs from your task evidence"),
+          episode: z.string().optional(), replaces: z.string().optional(),
+          why: z.string().max(4000),
+        }).strict()).min(1).max(3).optional().describe("Optional lessons for review. Quote decisions exactly; procedures need witnessed task checks. Tacit supplies your identity. Never grants permission."),
         lines: z
           .array(z.object({ line: z.string().describe("The Done when line's id"), checked: z.boolean(), how: z.string().optional().describe("How you checked, or why you couldn't") }))
           .optional(),
