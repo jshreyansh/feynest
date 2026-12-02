@@ -50,7 +50,7 @@ export async function readRecordedSessions(record: string, limits: { maxRecordBy
         for (const ref of refs) {
           if (!transcriptPath(ref.provider, ref.session_id)) continue;
           const key = `${ref.provider}:${ref.session_id}`;
-          const link = links.get(key) ?? { provider: ref.provider, id: ref.session_id, desks: new Set<string>(), private: false, closed: [] };
+          const link = links.get(key) ?? { provider: ref.provider, id: ref.session_id, desks: new Set<string>(), private: false, closed: [] as Closure[] };
           if (typeof e.canvas === 'string') link.desks.add(e.canvas);
           else link.private = true; // Missing workdesk on any link is ambiguous.
           if (e.privacy_scope && e.privacy_scope !== 'workspace') link.private = true;

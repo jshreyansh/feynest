@@ -44,8 +44,9 @@ export class SearchService {
       notes.push({ id:r.id, dir:recordDir, scope:'workdesk', kind:'event', status:'active', name:r.id, description:'', body:r.text, created:r.at, updated:r.at, supersedes:null, replacedBy:null, tainted:false } as typeof notes[number]);
     }
     this.engine.syncNotes(notes);
-    const recorded = await readRecordedSessions(this.config.record);
-    this.engine.syncSessions(recorded.chunks, recorded.problem);
+    const wantsSessions = req.sources?.includes('sessions') === true;
+    const recorded: Awaited<ReturnType<typeof readRecordedSessions>> = wantsSessions ? await readRecordedSessions(this.config.record) : { chunks: [], hits: {}, problem: null };
+    if (wantsSessions) this.engine.syncSessions(recorded.chunks, recorded.problem);
     // Searches remain responsive while the rebuild warms; coverage reports
     // pending vectors. Markdown changes synchronously invalidate old vectors.
     void this.engine.embedPending();

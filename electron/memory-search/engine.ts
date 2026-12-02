@@ -268,6 +268,7 @@ export class MemorySearchEngine {
   private embedError: string | null = null;
   private synced = { notes: false, sessions: false };
   private sessionProblem: string | null = null;
+  private eligibility: string | null = null;
 
   constructor(options: MemorySearchEngineOptions) {
     this.tuning = { ...DEFAULT_TUNING, ...options.tuning };
@@ -437,6 +438,7 @@ export class MemorySearchEngine {
       this.pending = oldPending;
       throw error;
     }
+    if (added || changed || removed) this.eligibility = null;
     return { added, changed, removed };
   }
 
@@ -628,6 +630,8 @@ export class MemorySearchEngine {
       const match = terms.map(ftsPhrase).join(" OR ");
       // FTS5 computes IDF over its whole table. Rank a temporary, gated
       // corpus so another audience's text cannot affect even the scores.
+      const eligibility = [...allowed.keys()].join(",");
+      if (this.eligibility !== eligibility) {
       this.db.exec("BEGIN");
       try {
         this.db.exec("DELETE FROM temp.eligible");
@@ -635,6 +639,8 @@ export class MemorySearchEngine {
         for (const n of allowed.keys()) copy.run(n);
         this.db.exec("COMMIT");
       } catch (e) { this.db.exec("ROLLBACK"); throw e; }
+      this.eligibility = eligibility;
+      }
       const found = this.db.prepare("SELECT rowid AS n FROM temp.eligible WHERE eligible MATCH ? ORDER BY bm25(eligible, 2.0, 1.0)").all(match) as Array<{ n: number }>;
       const seen = new Set<string>();
       for (const { n } of found) {
@@ -667,7 +673,7 @@ export class MemorySearchEngine {
     const topMeaning = queryVec && meaningOf.size ? Math.max(...meaningOf.values()) : null;
     const signals = this.signals(words, ranked.slice(0, 5).map((key) => best.get(key)!), allowed, topMeaning);
     const relevance = new Map<string, number>();
-    if (this.reranker && !this.embedderProblem) {
+    if (this.reranker && !this.embedderProblem && (this.tuning.rerankOrder || this.shouldAbstain(signals, queryVec !== null))) {
       const read = ranked.slice(0, this.tuning.rerankDepth);
       const text = this.db.prepare("SELECT title, body FROM fts WHERE rowid = ?");
       const passages = read.map((key) => {
@@ -774,7 +780,10 @@ export class MemorySearchEngine {
 
   private shouldAbstain(s: SearchSignals, withMeaning: boolean): boolean {
     const t = this.tuning;
-    if (s.topRelevance !== null) return s.topRelevance < t.relevanceFloor;
+    // Independent relevance evidence may rescue a weak semantic/word match.
+    // A low cross-encoder score cannot discard a strong embedding match: the
+    // development set includes domain-specific UI paraphrases it misjudges.
+    if (s.topRelevance !== null && s.topRelevance >= t.relevanceFloor) return false;
     if (!withMeaning || s.topMeaning === null) return s.wordCoverage < t.keywordOnlyCoverage;
     if (s.topMeaning < t.abstainBelow) return true;
     if (s.topMeaning < t.weakMeaning) {

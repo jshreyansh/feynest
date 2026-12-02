@@ -143,3 +143,69 @@ test('embedding mean pooling excludes padding and refuses an incompatible model 
   const bad={...ort,InferenceSession:{async create(){return {inputNames:['input_ids','attention_mask'],async run(){return {last_hidden_state:{data:new Float32Array(2),dims:[1,2]}};}};}}};
   await assert.rejects(Embedder.create({ort:bad,model:new Uint8Array(),tokenizer}),/token states/);
 });
+
+import { ApiServer } from '../electron/api-server.ts';
+import { SearchService } from '../electron/memory-search/service.ts';
+import { MemoryStore } from '../electron/memory-store.ts';
+import { RecallService } from '../electron/recall-service.ts';
+import { CaptureService } from '../electron/capture-service.ts';
+
+async function apiHarness() {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tacit-engine-api-'));
+  const record=path.join(root,'record'), store=new MemoryStore(path.join(root,'memory'),path.join(root,'no-native'),()=>null);
+  const service=await SearchService.create({resources:path.resolve('resources/memory-engine'),index:path.join(root,'index.sqlite'),record,keyword:true});
+  class InProcessUtility extends EventEmitter {
+    queue=Promise.resolve();
+    postMessage(msg:any) { this.queue=this.queue.then(async()=>{try{this.emit('message',{id:msg.id,result:await service.search(msg.request)});}catch(e){this.emit('message',{id:msg.id,error:String(e)});}}); }
+    kill(){}
+  }
+  const engine=new BuiltinMemoryEngine(()=>new InProcessUtility() as EngineProcess);
+  // Use the real HTTP router with only the UI adapter replaced. No app window
+  // or terminal-agent process is created by this focused harness.
+  const api=Object.create(ApiServer.prototype) as any;
+  api.authToken='memory-api-test-token';api.memoryEngine=engine;
+  api.deps={memoryStore:store,recallService:new RecallService(record,()=>null)};
+  api.execRenderer=async (code:string)=>code.includes('getActiveCanvasId')?'desk-a':{worktreePath:root};
+  const port=await api.start();
+  const request=async (route:string,body?:unknown)=>{
+    const r=await fetch(`http://127.0.0.1:${port}/terminal/worker/${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer memory-api-test-token','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    assert.equal(r.status,200);return await r.json() as any;
+  };
+  return {root,record,store,request,async close(){api.stop();engine.dispose();service.close();fs.rmSync(root,{recursive:true,force:true});}};
+}
+
+test('actual recall HTTP route cannot reintroduce a legacy record hit after engine abstention',async()=>{
+  const h=await apiHarness();
+  try {
+    const capture=new CaptureService(h.record);
+    capture.record({kind:'prompt',actor:'terminal:worker',session:null,text:'Unit tests run with pnpm test in this repository.'},'desk-a');
+    const nearMiss='how do unit tests work in an unrelated Kubernetes operator';
+    assert.ok(new RecallService(h.record,()=>null).query({text:nearMiss}).length>0,'the legacy path really is a near-miss hit');
+    const response=await h.request('recall',{query:nearMiss});
+    assert.deepEqual(response.results,[]);assert.equal(response.abstained,true);assert.ok(response.coverage);
+    const known=await h.request('recall',{query:'unit tests pnpm test'});assert.equal(known.abstained,false);assert.ok(known.results.some((r:any)=>r.origin==='record'));
+    capture.record({kind:'prompt',actor:'terminal:other',session:null,text:'PRIVATE CANARY railway signal'},'desk-b');
+    assert.deepEqual((await h.request('recall',{query:'PRIVATE CANARY railway signal'})).results,[]);
+  } finally {await h.close();}
+});
+
+test('query_memory HTTP route supports listing, status gates, explicit history and abstention',async()=>{
+  const h=await apiHarness();
+  try {
+    const place={folder:h.root,worktree:null,workdeskId:'desk-a'};
+    h.store.write('folder',place,{name:'railway',kind:'decision',description:'neon railway signals',body:'neon railway signals use green lights',author:'you'});
+    h.store.write('folder',place,{name:'new-railway',kind:'decision',description:'neon railway signals',body:'neon railway signals use blue lights',author:'you',replaces:'railway'});
+    const listed=await h.request('memory?q=');assert.equal(listed.results.length,1);assert.equal(listed.results[0].name,'new-railway');
+    assert.deepEqual((await h.request('memory?q=orchid%20surgery%20recipe')).results,[]);
+    const searched=await h.request('memory?q=neon%20railway%20signals');assert.equal(searched.results[0].name,'new-railway');assert.equal(searched.abstained,false);
+    const historical=await h.request('memory?q=neon%20railway%20signals&history=true');assert.deepEqual(historical.results.map((n:any)=>n.name),['new-railway','railway']);
+  } finally {await h.close();}
+});
+
+test('incomplete record scan fails closed instead of treating partial provenance as scope proof',async()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tacit-provenance-budget-'));
+  try {
+    fs.writeFileSync(path.join(root,'2026-12-02.jsonl'),JSON.stringify({kind:'session',canvas:'desk-a',provider:'codex',session_id:'a'}));
+    const r=await readRecordedSessions(root,{maxRecordBytes:1});assert.deepEqual(r.chunks,[]);assert.match(r.problem!,/provenance is incomplete/);
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});

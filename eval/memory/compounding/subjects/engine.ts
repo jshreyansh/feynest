@@ -4,7 +4,7 @@ import path from 'node:path';
 import { TodaySubject } from './today.ts';
 import { MemoryStore } from '../../../../electron/memory-store.ts';
 import { MemorySearchEngine } from '../../../../electron/memory-search/engine.ts';
-import { loadModel, bundledModelFiles, bundledRuntimeDir } from '../../../../electron/memory-search/load.ts';
+import { loadModel, bundledModelFiles, bundledRuntimeDir, loadReranker, bundledRerankerFiles } from '../../../../electron/memory-search/load.ts';
 import type { Capability, Fixture, SearchOptions, SearchResponse } from '../contracts.ts';
 
 export class EngineSubject extends TodaySubject {
@@ -18,7 +18,8 @@ export class EngineSubject extends TodaySubject {
     this.storeV2=new MemoryStore(path.join(dir,'memory'),path.join(dir,'no-native'),()=>null);
     const resources=path.resolve('resources/memory-engine');
     const m=process.env.TACIT_ENGINE_MODE==='keyword'?null:await loadModel({runtimeDir:bundledRuntimeDir(resources),files:bundledModelFiles(resources)});
-    this.engine=new MemorySearchEngine({dbPath:':memory:',embedder:m?.embedder??null,modelId:m?.modelId??'none'});
+    const ranker=m && process.env.TACIT_ENGINE_RERANKER==='bundled' ? (await loadReranker({runtimeDir:bundledRuntimeDir(resources),files:bundledRerankerFiles(resources)})).reranker : null;
+    this.engine=new MemorySearchEngine({reranker:ranker,dbPath:':memory:',embedder:m?.embedder??null,modelId:m?.modelId??'none'});
   }
   async search(query: string, opts: SearchOptions): Promise<SearchResponse> {
     this.engine.syncNotes(this.storeV2.all().map(n=>({...n,id:`note:${n.scope}/${n.name}`,dir:path.dirname(n.filePath!)})));

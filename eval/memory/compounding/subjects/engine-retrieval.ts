@@ -18,7 +18,7 @@ export default function create(): RetrievalEngine {
       const resources = path.resolve('resources/memory-engine');
       const model = keyword ? null : await loadModel({ runtimeDir: bundledRuntimeDir(resources), files: bundledModelFiles(resources) });
       const ranker = !keyword && process.env.TACIT_ENGINE_RERANKER === 'bundled' ? (await loadReranker({ runtimeDir: bundledRuntimeDir(resources), files: bundledRerankerFiles(resources) })).reranker : null;
-      engine = new MemorySearchEngine({ reranker: ranker, dbPath: process.env.TACIT_ENGINE_EVAL_INDEX ?? ':memory:', embedder: model?.embedder ?? null, modelId: model?.modelId ?? 'none', embedderProblem: keyword ? 'keyword comparison' : null, tuning: { rerankOrder: true, ...(process.env.TACIT_ENGINE_TUNING ? JSON.parse(process.env.TACIT_ENGINE_TUNING) : {}) } });
+      engine = new MemorySearchEngine({ reranker: ranker, dbPath: process.env.TACIT_ENGINE_EVAL_INDEX ?? ':memory:', embedder: model?.embedder ?? null, modelId: model?.modelId ?? 'none', embedderProblem: keyword ? 'keyword comparison' : null, tuning: { rerankOrder: false, ...(process.env.TACIT_ENGINE_TUNING ? JSON.parse(process.env.TACIT_ENGINE_TUNING) : {}) } });
       const notes: EngineNote[] = [], sessions: EngineSessionChunk[] = [];
       for (const d of docs) {
         if (d.source === 'note') {
