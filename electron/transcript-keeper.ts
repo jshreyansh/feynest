@@ -32,6 +32,9 @@ export class TranscriptKeeper {
 
   constructor(private readonly recordDir: string) {}
 
+  /** Episode assembly waits for already scheduled masked copies, never native files. */
+  whenIdle(): Promise<void> { return this.queue; }
+
   /** Copies each session's transcript. Copies run one at a time, in order. */
   keep(sources: TranscriptSource[]): Promise<void> {
     const run = this.queue.then(async () => {

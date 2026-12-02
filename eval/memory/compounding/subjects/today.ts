@@ -7,7 +7,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { MemoryStore, type MemoryPlace } from "../../../../electron/memory-store.ts";
+import { MemoryStore, type MemoryPlace, type MemoryStoreOptions } from "../../../../electron/memory-store.ts";
 import { buildBrief, isLearnedBy, serializeNote, type MemoryKind, type MemoryNote, type MemoryScope } from "../../../../shared/memory.ts";
 import { recall, type RecallDoc } from "../../../../shared/recall.ts";
 import type { Capability, Fixture, FixtureNote, SearchOptions, SearchResponse, StoreOp, StoreOpResult, StoreState, Subject } from "../contracts.ts";
@@ -68,7 +68,7 @@ export class TodaySubject implements Subject {
   readonly capabilities: ReadonlySet<Capability> = new Set<Capability>(["notes", "search", "brief"]);
   private fixture!: Fixture;
   private root!: string;
-  private memory!: MemoryStore;
+  protected memory!: MemoryStore;
 
   async setUp(fixture: Fixture, dir: string): Promise<void> {
     this.fixture = fixture;
@@ -84,12 +84,12 @@ export class TodaySubject implements Subject {
 
   async dispose(): Promise<void> {}
 
-  private open() {
+  protected open(options?: MemoryStoreOptions) {
     // No git: places are given, never looked up. No Claude projects: no CLI memory in fixtures.
-    return new MemoryStore(this.root, path.join(this.root, "..", "no-claude-projects"), () => null);
+    return new MemoryStore(this.root, path.join(this.root, "..", "no-claude-projects"), () => null, options);
   }
 
-  private place(key: string): MemoryPlace {
+  protected place(key: string): MemoryPlace {
     const a = this.fixture.world.audiences[key];
     if (!a) throw new Error(`unknown audience ${key}`);
     return { workdeskId: a.workdesk, folder: a.folder, worktree: a.worktree };
@@ -140,21 +140,29 @@ export class TodaySubject implements Subject {
     }).text;
   }
 
+  protected write(op: Extract<StoreOp, { op: "write" }>, expectedVersion?: number): StoreOpResult {
+    const r = this.memory.write(op.scope, this.place(op.where), {
+      name: op.draft.name,
+      kind: op.draft.kind as MemoryKind,
+      description: op.draft.description,
+      body: op.draft.body,
+      author: op.draft.author,
+      harness: op.draft.harness ?? null,
+      tainted: op.draft.tainted,
+      replaces: op.draft.replaces ?? null,
+    }, undefined, { expectedVersion });
+    return {
+      ok: r.action === "add" || r.action === "update" || r.reason === "unchanged",
+      status: r.status,
+      ...(r.action === "conflict" ? { conflict: true } : {}),
+      ...(r.reason ? { error: r.reason } : {}),
+    };
+  }
+
   async store(op: StoreOp): Promise<StoreOpResult> {
     switch (op.op) {
-      case "write": {
-        const r = this.memory.write(op.scope, this.place(op.where), {
-          name: op.draft.name,
-          kind: op.draft.kind as MemoryKind,
-          description: op.draft.description,
-          body: op.draft.body,
-          author: op.draft.author,
-          harness: op.draft.harness ?? null,
-          tainted: op.draft.tainted,
-          replaces: op.draft.replaces ?? null,
-        });
-        return { ok: r.action !== "skip" || r.reason === "unchanged", status: r.status, ...(r.action === "skip" ? { error: r.reason } : {}) };
-      }
+      case "write":
+        return this.write(op);
       case "admit":
         return { ok: this.memory.approve(op.scope, this.place(op.where), op.name) };
       case "reject": {

@@ -101,8 +101,9 @@ ledger. Start with the 7 use cases as fixtures and grow; runs use free tools
 ## Order of work (drawing 5)
 0. Plan: this document, brainstorm, freeze tests.
 1. Memory store v2: versions, procedure kind, ledger, pending-replacement fix, safe writes.
-2. Engine (T-36): utility process, keyword default + optional model download,
-   scope gates, current-decision ranking, abstention, held-out eval incl. keyword-only.
+2. Engine (T-36): utility process with built-in keyword and meaning search,
+   scope gates, current-decision ranking, abstention, and a held-out comparison
+   including keyword-only retrieval.
 3. Episode assembler.
 4. Curator in confirm mode: OpenCode Big Pickle vs a downloaded local model side by side.
 5. Serving + feedback: procedures in brief/get_procedure, usage and outcomes, revalidation.
