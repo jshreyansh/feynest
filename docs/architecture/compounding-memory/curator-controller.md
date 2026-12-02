@@ -44,8 +44,7 @@ Manager integration flags (ledger/proposal contracts unchanged):
 - Store status transitions do not bump content versions. The controller rechecks
   status before writing, but atomic status-plus-version guards need store support
   before lifecycle operations can run concurrently with runner admission.
-- Runner/activity wiring, local source resolution, UI
-  remain deferred. No downloads, hosted calls or runner execution are included.
+- Local source resolution and UI remain deferred. No downloads, hosted calls or runner execution are included.
 
 The frozen adapter advertises only `controller` and runs five applicable checks;
 other stream capabilities remain pending. Focused tests use the real store in
@@ -78,3 +77,36 @@ after it commits cannot expose payloads through the controller, and restart or
 store journal recovery completes the scrub. This covers curator-owned disk
 copies and APIs. It cannot revoke snapshots already returned to a caller or erase
 original task/transcript/episode source records owned by other subsystems.
+
+## Runner and finish/activity integration
+
+`MemoryCuratorService` takes an explicitly assigned and qualified `CuratorRunner`.
+The main app supplies no assignment: both local candidates failed qualification,
+and no Big Pickle baseline qualified. There are no provider adapters, downloads,
+paid fallbacks or implicit model choices in this change. `status()` reports an
+unconfigured/deferred/busy/review/failed/unchanged result explicitly.
+
+Existing durable task/run episode assembly notifies the service. An activity run
+requires idle agents, gives the runner one audience, at most 20 episodes and a
+64,000-character group, and accepts at most three Contract 5 proposals. Runner
+input contains episode data and an AbortSignal only; it has no admission/actions
+or trusted actor capability. Timeout is 30 seconds and late output is discarded.
+One batch is emitted per notification. Scoped groups progress in bounded chunks;
+completed content fingerprints deduplicate repeats during this process. Restart
+may offer a new review batch; durable exactly-once scheduling is not claimed.
+Busy/deferred inputs remain in EpisodeStore for later idle activity notifications.
+No background polling or automatic assignment is installed.
+
+`finish_task` accepts optional `lessons` (1–3 proposals). TaskRunner first saves
+the authenticated finish report, then supplies its task/try/terminal to the
+service. Assembly waits for masked evidence copies and includes peer tasks so
+ambiguous attribution stays withheld. Lessons use deterministic admission even
+with no configured model. Curation failures are returned separately and never
+roll back or conceal a saved task report. Runner provenance is supplied by the
+trusted service, not the generated proposal. Neither path grants approval.
+
+Forget barriers filter episodes before runner dispatch and proposals after runner
+completion. Already dispatched snapshots cannot be revoked. Synthetic-only checks
+cover unconfigured mode, timeout/malformed output, idle gating, audience separation,
+Forget filtering, deduplication and real task assembly/finish hooks. UI review and
+runner selection/qualification controls remain for the panel stream.

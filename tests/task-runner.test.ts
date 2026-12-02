@@ -26,6 +26,7 @@ function world(t: { after: (fn: () => void) => void; mock: { timers: { enable: (
   const chats = new Set<string>();
   const reach: Array<{ from: string; what: object }> = [];
   const w = {
+    curated: [] as Array<{ task: string; tryId: string; terminal: string; lessons: unknown }>, curateError: false,
     chats, reach, awaits: false, missing: null as string | null, wired: false, refuse: null as string | null, hold: null as Promise<void> | null,
     store, terminals, sent, interrupted, unsent, busy, mail, snaps, now: Date.now(), result: "delivered" as "delivered" | "queued" | "failed",
     seen: { files: [], known: true, shared: false } as Observed, tokens: 100 as number | null, landed: null as "committed" | null, observedIn: [] as Array<string | null>,
@@ -48,6 +49,11 @@ function world(t: { after: (fn: () => void) => void; mock: { timers: { enable: (
   };
   const runner = new TaskRunner({
     store,
+    curateFinish: async (task, tryId, terminal, lessons) => {
+      w.curated.push({ task: task.id, tryId, terminal, lessons });
+      if (w.curateError) throw new Error("Fixture curation failure");
+      return { state: "review", batch: "fixture-batch", count: 1 };
+    },
     terminal: async (id) => terminals.get(id) ?? null,
     send: async (to, text, tag) => {
       sent.push({ to: to.id, text, tag });
@@ -818,4 +824,17 @@ test("closed-window task lookup uses saved names and folders but main's live PTY
   assert.equal(manager.ptyId, null, "persisted PTY ids never become live ownership");
   assert.equal(taskTerminalFromSnapshot(snapshot, "gone", 7), null);
   assert.equal(taskTerminalFromSnapshot(null, "worker", 7), null);
+});
+
+
+test("finish lessons use authenticated saved task context; curation failure preserves the report", async t => {
+  const x = world(t as unknown as Ctx); const task = x.make(); await x.give(task.id);
+  await assert.rejects(() => x.runner.agentFinish("b", task.id, { summary: "impostor", lessons: [] }));
+  assert.equal(x.w.curated.length, 0);
+  const result = await x.runner.agentFinish("a", task.id, { summary: "Finished", checked: "Fixture checks", lessons: [{ name: "fixture" }] }) as { curation: { state: string } };
+  assert.equal(result.curation.state, "review");
+  assert.deepEqual(x.w.curated[0], { task: task.id, tryId: x.get(task.id).report!.try, terminal: "a", lessons: [{ name: "fixture" }] });
+  const next = x.make(); await x.give(next.id); x.w.curateError = true;
+  const failed = await x.runner.agentFinish("a", next.id, { summary: "Still finished", checked: "Fixture checks", lessons: [] }) as { curation: { state: string } };
+  assert.equal(failed.curation.state, "failed"); assert.equal(x.get(next.id).report?.summary, "Still finished");
 });

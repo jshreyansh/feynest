@@ -53,6 +53,11 @@ export function deniedProposal(root: string, scope: string, place: string, p: Cu
       episodes.some(e => (p.episode === e.id || e.evidence.some(ref => p.evidence.includes(ref))) && b.denied.includes(identity(scope, place, `episode:${e.id}`)))));
 }
 
+export function deniedEpisode(root: string, scope: string, place: string, episode: { id: string; evidence: string[] }): boolean {
+  return barriers(root).some(b => b.event.scope === scope && b.event.place === place &&
+    (b.denied.includes(identity(scope, place, `episode:${episode.id}`)) || episode.evidence.some(ref => b.denied.includes(identity(scope, place, ref)))));
+}
+
 /** Pure scrub used on every read, including after interruption between barrier and state writes. */
 export function scrubCuratorState(root: string, state: CuratorState, placeFor: (scope: string, place: import("./memory-store").MemoryPlace) => string | null): void {
   for (const barrier of barriers(root)) {

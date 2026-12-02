@@ -264,6 +264,8 @@ import { RenderThrottlingCoordinator } from "./render-throttling-coordinator";
 import { HookReceiver } from "./hook-receiver";
 import { CaptureService, getCaptureDir, makeRecordPrivate } from "./capture-service";
 import { TranscriptKeeper } from "./transcript-keeper";
+import { MemoryCuratorController } from "./memory-curator";
+import { MemoryCuratorService } from "./memory-curator-service";
 import { EpisodeService } from "./episode-service";
 import { EpisodeStore } from "./episode-store";
 import { RunTracker } from "./run-tracker";
@@ -753,6 +755,7 @@ const runTracker = new RunTracker({
       setImmediate(() => {
         void transcriptKeeper.whenIdle().then(() => {
           episodeService.endedRun(workdesk, event.run_id, now.toISOString(), taskStore.list(workdesk));
+          void curatorService.activity(workdesk).catch(error => console.warn("[curator] activity failed", error));
         }).catch((error) => console.warn("[episodes] run assembly failed", error));
       });
     }
@@ -965,7 +968,10 @@ taskStore.on("changed", ({ task }) => {
     pendingEpisodeTasks.delete(key);
     const current = taskStore.get(task.workdesk, task.id);
     if (!current) return;
-    void transcriptKeeper.whenIdle().then(() => episodeService.task(current, new Date(), taskStore.list(task.workdesk)))
+    void transcriptKeeper.whenIdle().then(() => {
+      episodeService.task(current, new Date(), taskStore.list(task.workdesk));
+      return curatorService.activity(task.workdesk);
+    })
       .catch((error) => console.warn("[episodes] task assembly failed", error));
   }, 250);
 });
@@ -985,6 +991,7 @@ const canvasRequests = new CanvasRequests(path.join(TACIT_DIR, "canvas-requests.
 });
 const taskRunner: TaskRunner = new TaskRunner({
   store: taskStore,
+  curateFinish: (task, tryId, terminal, lessons) => curatorService.atFinish(task, tryId, terminal, lessons),
   terminal: async (id): Promise<TaskTerminal | null> => {
     const found = await apiServer.taskTerminal(id);
     if (!found) return null;
@@ -1042,6 +1049,14 @@ process.env.HYDRA_BUILTIN_ROLES_DIR = path.join(getCliDir(), "roles", "builtin")
  * into the installed app's memory.
  */
 const memoryStore = new MemoryStore(path.join(TACIT_DIR, "memory"));
+// T-43 has no qualified runner. This service stays explicitly unconfigured.
+const curatorService = new MemoryCuratorService({
+  controller: new MemoryCuratorController(memoryStore),
+  episodes: episodeService.store, assembler: episodeService,
+  idle: () => !telemetryService.anyTerminalRunning(),
+  whenEvidenceIdle: () => transcriptKeeper.whenIdle(),
+  tasks: workdesk => taskStore.list(workdesk),
+});
 
 /**
  * The engine behind recall and query_memory (electron/memory-engine.ts). A

@@ -47,6 +47,7 @@ export interface SnapshotView {
 
 export interface RunnerDeps {
   store: TaskStore;
+  curateFinish?: (task: Task, tryId: string, terminal: string, lessons: unknown) => Promise<unknown>;
   terminal: (id: string) => Promise<TaskTerminal | null>;
   /** Types it in when the agent's turn is over. `tag` comes back through `mailDelivered` or `mailFailed` if it has to wait. */
   send: (to: TaskTerminal, text: string, tag: string, /** Pictures to go with it as pictures, where its CLI takes them (whole paths). */ images?: readonly string[]) => Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }>;
@@ -791,9 +792,16 @@ export class TaskRunner {
     const saved = this.change(task, `terminal:${me.id}`, (x, ctx) => T.finish(x, ctx, this.speaking(x, me).id, input, seen));
     this.over(saved, t.id);
     void this.checkLanded(saved);
+    const lessons = (raw as { lessons?: unknown } | null)?.lessons;
+    let curation: unknown;
+    if (lessons !== undefined) {
+      try { curation = this.deps.curateFinish ? await this.deps.curateFinish(saved, t.id, me.id, lessons) : { state: "unconfigured", reason: "Lesson admission unavailable" }; }
+      catch { curation = { state: "failed", reason: "Lesson admission failed; task report saved" }; }
+    }
     const column = T.columnOf(saved);
     return {
       task: summary(saved, me.id),
+      ...(curation === undefined ? {} : { curation }),
       outcome: column === "done" ? "Done." : column === "needs" ? `The user will check it: ${saved.report?.reasons.join(", ")}. Nothing more to do unless they send it back.` : "Your part is done.",
     };
   }
