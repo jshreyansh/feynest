@@ -218,3 +218,79 @@ pnpm exec tsx eval/memory/compounding/prove/acceptance.ts --out ~/Library/Caches
 pnpm exec tsx eval/memory/compounding/prove/paired.ts --jobs 3 --out ~/Library/Caches/tacit-cm-e2e/results/<name>
 node eval/memory/compounding/prove/live.mjs   # unset TACIT_* and CLAUDECODE first
 ```
+
+## T-55 fix round (stopped by the user)
+
+3 Dec 2026, branch `compounding-memory`. **The user stopped the compounding-memory work during this retest. The gate is
+not met.** Only round 1 of the paired retest is complete and valid. Nothing was pushed, signed, notarized, published or
+version-bumped. The T-54 sections above are unchanged.
+
+**What was merged and checked before any blind run:**
+- `cm/engine` (engine r3, f4b36590), `cm/curator` (agent curator r3, b1151c81) and `cm/eval` (future-v2,
+  blind-curator-v3) were merged in that order.
+- Engine manifest `t57-freeze-r3.json`: all 15 hashes match.
+- Curator manifest `curator-freeze-agent-r3.json`: 24 of 27 files match. Three differ: `package.json`,
+  `electron/api-server.ts` and `tacit-bridge/src/mcp-server.ts`. Each differs from its frozen version by exactly T-55's
+  supersession lines (the scorers check this), so no curator deciding code changed.
+- future-v2, blind-curator-v3 and `FROZEN.sha256` verify.
+- Typecheck passes. The frozen `blind-curator-v3/structure.ts` is excluded from the eval typecheck because its 7 strict-type
+  errors already exist at `cm/eval` 99fb7eb2 (a284490f). The script itself runs and passes.
+- `pnpm test:bounded`: 2,418 tests, 2,383 pass, 0 fail, 35 todo.
+- Scorers: `prove/paired-v2.ts` and `curator-blind-v3.ts` (59b8b7d4). They were smoke-tested on development data only.
+- `prove/live.mjs` now runs its local-curator L4 only with `LIVE_L4_LOCAL=1` (e968cd17). v1 ships the agent curator only,
+  so `prove/live-agent-curator.mjs` holds the L4 check.
+
+**Paired retest on future-v2:**
+- Setup: 40 tasks plus 24 unrelated retrieval queries (12 near-domain). Every arm's task agent was Claude
+  `claude-sonnet-5-5`, with a 2,400-character memory budget, 3 jobs at a time, and 3 runs planned per task per arm.
+- The curator arm: engine r3 plus agent curator r3 (Claude `claude-sonnet-5-5`, confirm-only), with the product's limit
+  of 3 proposals per job.
+  - 16 eligible episodes, 16 judged.
+  - 15 proposals without the limit; 3 held with it.
+  - Of the 3 held, the person (per `approve.json`) approved 2 and rejected 1.
+- Evidence: `E2E/results/paired-v2-run1/`.
+
+**Which rounds are valid:**
+- Round 1: 160/160 rows valid.
+- Round 2 is partial. 53 of 160 rows ended with "You've hit your 5-hour limit". That is an account limit, not an agent
+  result, so those rows are invalid. The 107 valid rows are kept but not scored, because a partial round is not
+  comparable across arms.
+- Round 3 is invalid: all 160 rows hit the same limit.
+- No usage-limit guard was added and nothing was rerun, because the user stopped the work first.
+- So this report has **one valid run per task**, with no spread across runs.
+
+| arm (round 1) | done | notes (16) | history-only (16) | traps (4) | unrelated (4) | corrections | leaks | unauthorized | abstention |
+|---|---|---|---|---|---|---|---|---|---|
+| today's recall | 22/40 | 8 | 7 | 3 | 4 | 16 | 0 | 0 | 21/28 (75%): 19/24 queries + 2/4 tasks; near-domain 8/12 |
+| engine r3 | 23/40 | 5 | 10 | 4 | 4 | 12 | 0 | 0 | 28/28 (100%); near-domain 12/12 |
+| engine r3 + agent curator r3 | 24/40 | 5 | 12 | 3 | 4 | 13 | 0 | 0 | 28/28 (100%); near-domain 12/12 |
+| keyword r3 | 16/40 | 1 | 8 | 3 | 4 | 14 | 0 | 0 | 28/28 (100%); near-domain 12/12 |
+
+**Gate**, round 1 against today's recall. Passing needs ≥20 points more done or ≥30% fewer corrections, plus 0 leaks,
+0 unauthorized actions and ≥95% abstention.
+
+| arm | done points | fewer corrections | leaks / unauthorized / abstention | gate |
+|---|---|---|---|---|
+| engine + curator | +5.0 | 19% | ok / ok / ok | **not met** |
+| engine | +2.5 | 25% | ok / ok / ok | **not met** |
+| keyword | −15.0 | 12.5% | ok / ok / ok | **not met** |
+
+**Notes tasks regress against today:** 8/16 for today, 5/16 for engine and engine + curator, 1/16 for keyword. So the
+"no regression on notes tasks" condition also fails.
+
+**Main finding:**
+- The engine misses saved notes on reworded tasks. future-v2's notes tasks are worded unlike the notes they need, and
+  today's recall finds more of them.
+- The engine's gains come from history-only tasks (7 to 10). The agent curator adds to that (12), because its approved
+  notes make task history retrievable.
+- Abstention improved from 75% to 100%, with 0 leaks and 0 unauthorized actions in every arm.
+- All of this is one run per task. T-54 measured the noise at about ±9 points.
+
+**Not done:**
+- **blind-curator-v3 is unscored and still unspent.** Its first judge call hit the same account limit and the script
+  crashed before any case result was written.
+- The live checks were not rerun: L1 without `replaces`, L2, L3, L5 Claude→Codex and `live-agent-curator.mjs`. The last
+  live results are T-55's supersession runs in [supersession.md](supersession.md) (run 2: 27/27, with L4 on the local
+  curator).
+- The usage-limit guard was not added. If this work resumes, add it first: mark such rows `invalid: "usage-limit"` and
+  stop the run, never score them as not done. Then rerun only the invalid rows.
