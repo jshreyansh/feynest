@@ -11,6 +11,7 @@ import { taskById } from "../tasks/taskStore";
 import { useAgents } from "../tasks/useAgents";
 import { CuratorControl } from "./memory/CuratorControl";
 import { LayerPage, SearchResults, type PickedAgent, type PlaceChoice } from "./memory/LayerPage";
+import { HistoryView } from "./memory/HistoryView";
 import { LayerStack } from "./memory/LayerStack";
 import { useMemoryFocus } from "./memory/memoryFocus";
 import { branchName, briefMarks, givenCounts, heldCount, LAYERS, markOf, noteKey, notesOfLayer, type PanelPlace } from "./memory/memoryModel";
@@ -33,18 +34,22 @@ const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$
 function useMemoryData(request: { workdeskId: string | null; folder: string | null; worktrees: string[] }): { data: MemoryViewData | null; reload: () => void } {
   const [data, setData] = useState<MemoryViewData | null>(null);
   const key = `${request.workdeskId}|${request.folder}|${request.worktrees.join("|")}`;
+  const generation = useRef(0);
   const reload = useCallback(() => {
     const api = window.tacit?.memory;
     if (!api?.view) return;
+    const current = ++generation.current;
     void api
       .view({ workdeskId: request.workdeskId ?? undefined, folder: request.folder ?? undefined, worktrees: request.worktrees })
-      .then((next) => setData(next))
-      .catch(() => setData(null));
+      .then((next) => { if (current === generation.current) setData(next); })
+      .catch(() => { if (current === generation.current) setData(null); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   useEffect(() => {
+    setData(null);
     reload();
-    return window.tacit?.memory?.onStoreChanged?.(reload);
+    const off = window.tacit?.memory?.onStoreChanged?.(reload);
+    return () => { ++generation.current; off?.(); };
   }, [reload]);
   return { data, reload };
 }
@@ -52,6 +57,7 @@ function useMemoryData(request: { workdeskId: string | null; folder: string | nu
 function useCurator(workdeskId: string | null): { status: CuratorSetupStatus | null; reviews: CuratorReviews | null; reload: () => void; setStatus: (s: CuratorSetupStatus | null) => void } {
   const [status, setStatus] = useState<CuratorSetupStatus | null>(null);
   const [reviews, setReviews] = useState<CuratorReviews | null>(null);
+  const generation = useRef(0);
   const reload = useCallback(() => {
     const api = window.tacit?.curator;
     if (!api) return;
@@ -59,17 +65,20 @@ function useCurator(workdeskId: string | null): { status: CuratorSetupStatus | n
       .status?.()
       .then(setStatus)
       .catch(() => {});
+    const current = ++generation.current;
     if (workdeskId)
       void api
         .reviews?.(workdeskId)
-        .then(setReviews)
+        .then((next) => { if (current === generation.current) setReviews(next); })
         .catch(() => {});
   }, [workdeskId]);
   useEffect(() => {
+    setReviews(null);
     reload();
     const offA = window.tacit?.curator?.onChanged?.(reload);
     const offB = window.tacit?.memory?.onStoreChanged?.(reload);
     return () => {
+      ++generation.current;
       offA?.();
       offB?.();
     };
@@ -126,7 +135,7 @@ interface Toast {
   undo?: () => Promise<unknown>;
 }
 
-export function MemoryView({ target }: { target: MemoryViewTarget }) {
+export function MemoryView({ target, initialHistory = false }: { target: MemoryViewTarget; initialHistory?: boolean }) {
   const t = useT();
   const w = t.mp;
   const when = useWhen(w);
@@ -158,6 +167,7 @@ export function MemoryView({ target }: { target: MemoryViewTarget }) {
     return { workdeskId, folder: data?.folderPath ?? null, worktree: tree ?? data?.worktrees[0]?.path ?? null };
   }, [workdeskId, data, worktreePath]);
 
+  const [history, setHistory] = useState(() => initialHistory || focus.history);
   const [layer, setLayer] = useState<MemoryScope>(() => focus.layer ?? (target.mode === "workdesk" ? "workdesk" : branch ? "worktree" : "folder"));
   // A new layer, or search, starts at its top.
   const contentRef = useRef<HTMLElement>(null);
@@ -170,10 +180,15 @@ export function MemoryView({ target }: { target: MemoryViewTarget }) {
 
   useEffect(() => {
     if (focus.layer) {
+      setHistory(false);
       setLayer(focus.layer);
       focus.setLayer(null);
     }
   }, [focus.layer, focus]);
+
+  useEffect(() => {
+    if (focus.history) { setHistory(true); setSelected(null); }
+  }, [focus.historyNonce, focus.history]);
 
   // Agents and what each started with.
   const agentIds = useMemo(() => agents.map((a) => a.id), [agents]);
@@ -274,6 +289,7 @@ export function MemoryView({ target }: { target: MemoryViewTarget }) {
       return task ? w.task(task.n) : null;
     },
     openTask,
+    openHistory: (id, ref) => { setHistory(true); setSelected(null); focus.showHistory(id, ref); },
     titleOf,
     reviews: cur.reviews,
     curator: cur.status,
@@ -318,8 +334,8 @@ export function MemoryView({ target }: { target: MemoryViewTarget }) {
                   setQuery("");
                 }
               }}
-              placeholder={w.find}
-              aria-label={w.findLabel}
+              placeholder={history ? w.hv.find : w.find}
+              aria-label={history ? w.hv.find : w.findLabel}
             />
             {query ? (
               <button type="button" className="mp-find-x" aria-label={w.clearFind} onClick={() => setQuery("")}>
@@ -330,7 +346,7 @@ export function MemoryView({ target }: { target: MemoryViewTarget }) {
             )}
           </label>
           <span className="mp-spacer" />
-          <label className="mp-seen" data-on={!!picked || undefined}>
+          {!history && <label className="mp-seen" data-on={!!picked || undefined}>
             <Eye size={14} strokeWidth={1.7} aria-hidden="true" />
             <select value={focus.agentId ?? ""} onChange={(e) => pickAgent(e.target.value || null)} aria-label={w.seen}>
               <option value="">{w.seen}</option>
@@ -348,22 +364,28 @@ export function MemoryView({ target }: { target: MemoryViewTarget }) {
                 <X size={12} strokeWidth={1.8} />
               </button>
             )}
-          </label>
+          </label>}
           <CuratorControl open={curOpen} setOpen={setCurOpen} agents={agents} onChosen={(s) => (s ? cur.setStatus(s) : cur.reload())} />
         </header>
         {!data ? (
           <div className="mp-loading">{w.loading}</div>
         ) : (
-          <div className="mp-body" data-reading={note ? "" : undefined}>
+          <div className="mp-body" data-reading={!history && note ? "" : undefined}>
             <LayerStack
               layer={layer}
               searching={searching}
-              query={query}
+              query={history ? "" : query}
+              history={history}
+              onHistory={() => { setHistory(true); setSelected(null); setQuery(""); focus.showHistory(); }}
               onPick={(s) => {
+                setHistory(false);
+                focus.setLayer(null);
+                setSelected(null);
                 setLayer(s);
                 setQuery("");
               }}
             />
+            {history ? <HistoryView workdeskId={workdeskId} query={query} focusId={focus.historyId} focusNonce={focus.historyNonce} focusRef={focus.historyRef} onNote={(filePath, scope, notePlace) => { if (notePlace?.folder) setFolderPath(notePlace.folder); if (notePlace?.worktree) setBranch(notePlace.worktree); setHistory(false); focus.setLayer(null); setLayer(scope); setSelected(filePath); setQuery(""); }} /> : <>
             <main ref={contentRef} className="mp-content" aria-label={searching ? w.everyLayer : w.layerOf(w.layer[layer])}>
               {searching ? (
                 <SearchResults query={query.trim()} agent={picked} />
@@ -384,6 +406,7 @@ export function MemoryView({ target }: { target: MemoryViewTarget }) {
               )}
             </main>
             <NoteReader note={note} onClose={note ? () => setSelected(null) : undefined} />
+            </>}
           </div>
         )}
         {toast && (

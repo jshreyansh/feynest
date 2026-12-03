@@ -39,6 +39,7 @@ export interface PanelContext {
   /** "T-58" for a task id, or null when the task isn't known here. */
   taskLabel: (id: string) => string | null;
   openTask: (id: string) => void;
+  openHistory: (id?: string, ref?: string) => void;
   /** A note's title by scope and name, for "Replaced by …" lines. */
   titleOf: (scope: MemoryScope, name: string) => string;
   reviews: CuratorReviews | null;

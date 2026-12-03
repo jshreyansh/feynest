@@ -1,4 +1,3 @@
-import { agentNameOf } from "./agentNames";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n/useT";
 import { Dropdown } from "../components/ui/parts";
@@ -22,9 +21,10 @@ import { ago, partTry, runLines, sortRequests, timeAndUse, waitsForYou } from ".
 import { useAgents } from "./useAgents";
 import { useNow } from "./useNow";
 import { useTaskText } from "./useTaskText";
-import { FilesSection, MessageFiles, takesFiles } from "./TaskFiles";
+import { FilesSection, takesFiles } from "./TaskFiles";
 import { useAttachments } from "../toolbar/chat/Composer";
 import { AttachmentTray, PaperclipIcon } from "../toolbar/chat/Attachments";
+import { TaskHistory } from "../components/memory/TaskHistory";
 import "./tasks.css";
 
 /** One task: the brief an agent works from, then what came of it, then a line to say something. */
@@ -79,7 +79,7 @@ export function TaskPage({ task, onBack }: { task: Task; onBack?: () => void }) 
           <Fields key={task.id} task={task} />
           {(!task.closed || task.files.length > 0) && <FilesSection task={task} />}
           <Decisions task={task} />
-          <Activity task={task} />
+          <TaskHistory key={task.id} workdeskId={task.workdesk} taskId={task.id} taskRevision={task.rev} task={task} />
         </div>
       </div>
       <TaskComposer task={task} />
@@ -688,57 +688,6 @@ function Decisions({ task }: { task: Task }) {
   );
 }
 
-/** How much of what happened shows at first. */
-const SHOWN = 10;
-
-/** What happened and what was said, in order, as a chat is. */
-function Activity({ task }: { task: Task }) {
-  const t = useT();
-  const now = useNow();
-  const [all, setAll] = useState(false);
-  const who = (by: string) => (by === "user" ? t.tb.actors.user : by === "tacit" ? t.tb.actors.tacit : (task.tries.find((x) => `terminal:${x.terminal}` === by)?.name ?? nameOf(by)));
-  const items = [
-    ...task.history.map((h, i) => ({ key: `h${i}`, at: h.at, line: h, message: null })),
-    ...task.messages.map((m) => ({ key: m.id, at: m.at, line: null, message: m })),
-  ].sort((a, b) => a.at.localeCompare(b.at));
-  const shown = all ? items : items.slice(-SHOWN);
-  return (
-    <Section title={t.tb.activity}>
-      <div className="flex flex-col gap-1.5">
-        {items.length > shown.length && (
-          <button type="button" className="tc-tk-more !px-0" onClick={() => setAll(true)}>
-            {t.tb.earlier(items.length - shown.length)}
-          </button>
-        )}
-        {shown.map(({ key, line, message: m }) =>
-          m ? (
-            <div key={key} className={`flex flex-col gap-1 py-1 ${m.by === "user" ? "items-end" : "items-start"}`}>
-              <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-metadata)]">
-                {m.by !== "user" && <AgentMark type={typeOf(m.by)} size={14} />}
-                {m.by === "user" ? "" : `${m.byName} `}
-                {t.tb.waited(ago(m.at, now))}
-                {t.tb.said[m.state] && <span className={m.state === "failed" ? "text-[var(--red)]" : ""}>{t.tb.said[m.state]}</span>}
-              </span>
-              <MessageFiles task={task} ids={m.files} mine={m.by === "user"} />
-              {m.text && <p className={m.by === "user" ? "tc-tk-bubble" : "whitespace-pre-wrap text-[13.5px] leading-relaxed [overflow-wrap:anywhere]"}>{m.text}</p>}
-            </div>
-          ) : (
-            line && (
-              <p key={key} className="tc-tk-event">
-                <span className="min-w-0">
-                  <span className="text-[var(--text-primary)]">{who(line.by)}</span> {line.text}
-                </span>
-                <span className="shrink-0">{t.tb.waited(ago(line.at, now))}</span>
-              </p>
-            )
-          ),
-        )}
-      </div>
-    </Section>
-  );
-}
-const typeOf = (by: string) => (by.startsWith("terminal:") ? (findTerminal(by.slice("terminal:".length))?.terminal.type ?? "") : "");
-
 /** Saying something on it: to whoever has it, or a note for the next one. The chat's own box. */
 function TaskComposer({ task }: { task: Task }) {
   const t = useT();
@@ -827,11 +776,6 @@ function TaskComposer({ task }: { task: Task }) {
       </div>
     </div>
   );
-}
-
-function nameOf(by: string): string {
-  const found = by.startsWith("terminal:") ? findTerminal(by.slice("terminal:".length)) : null;
-  return found ? agentNameOf(found.terminal) : "Agent";
 }
 
 /* ---------- its details ---------- */

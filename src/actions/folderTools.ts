@@ -1,3 +1,4 @@
+import { useMemoryFocus } from "../components/memory/memoryFocus";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useProjectStore } from "../stores/projectStore";
@@ -49,6 +50,10 @@ export function workdeskActivityTool(workdeskId: string): FolderTool {
 }
 
 export function openFolderTool(tool: FolderTool): void {
+  if (tool.kind === "activity") {
+    useMemoryFocus.getState().showHistory();
+    tool = { ...tool, kind: "memory" };
+  }
   const id = folderToolId(tool);
   const view = useWorkdeskViewStore.getState();
   if (view.mode === "grid") view.openTool(id);

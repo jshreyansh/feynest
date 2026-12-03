@@ -41,7 +41,7 @@ export function KindChip({ kind, extra }: { kind: MemoryKind; extra?: string | n
 
 /** "Claude 7 from T-55": who learned a note and on which task, the task a link to it. */
 export function LearnedLine({ note, withWhen }: { note: MemoryNote; withWhen?: boolean }) {
-  const { w, nameOf, taskLabel, openTask, when } = usePanel();
+  const { w, nameOf, taskLabel, openHistory, when } = usePanel();
   const from = learnedFrom(note);
   const who =
     from.who.kind === "you"
@@ -68,7 +68,7 @@ export function LearnedLine({ note, withWhen }: { note: MemoryNote; withWhen?: b
             className="mp-link"
             onClick={(e) => {
               e.stopPropagation();
-              openTask(from.task!.id);
+              openHistory(`task:${from.task!.id}`, [...note.evidence, ...note.sources].find(ref => ref.startsWith("record:")));
             }}
           >
             {label}

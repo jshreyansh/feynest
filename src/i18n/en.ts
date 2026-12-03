@@ -791,7 +791,7 @@ export const en = {
   task_new: "Record a new context",
   task_new_hint: "Ends this one and starts recording a new context",
   task_start_recording: "Start recording",
-  task_show_activity: "Show in Activity",
+  task_show_activity: "Show in Memory history",
   task_notice_started: (who: string, goal: string) => `${who} started recording “${goal}”`,
   task_notice_named: (who: string, goal: string) => `${who} named this context “${goal}”`,
   task_notice_ended: (who: string, goal: string) => `${who} ended context “${goal}”`,

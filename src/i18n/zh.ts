@@ -786,7 +786,7 @@ export const zh = {
   task_new: "记录新上下文",
   task_new_hint: "结束当前上下文并开始记录新的上下文",
   task_start_recording: "开始记录",
-  task_show_activity: "在活动中查看",
+  task_show_activity: "在记忆历史中查看",
   task_notice_started: (who: string, goal: string) => `${who} 开始记录「${goal}」`,
   task_notice_named: (who: string, goal: string) => `${who} 将上下文命名为「${goal}」`,
   task_notice_ended: (who: string, goal: string) => `${who} 结束了上下文「${goal}」`,

@@ -1,0 +1,70 @@
+// T-63: drive only the isolated panel fixture started by panel.mjs.
+// node eval/memory/compounding/prove/history-check.mjs <panel-run> [inspect|flows]
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+const [run,mode='inspect']=process.argv.slice(2);
+if(!run || !fs.existsSync(path.join(run,'seeded'))) throw Error('An isolated seeded panel run is required');
+const ports=JSON.parse(fs.readFileSync(path.join(run,'ports.json'),'utf8'));
+const {workdesk}=JSON.parse(fs.readFileSync(path.join(run,'seeded'),'utf8'));
+const browser=await chromium.connectOverCDP(`http://127.0.0.1:${ports.cdpPort}`,{timeout:15000});
+const page=browser.contexts()[0].pages().find(p=>p.url().includes(`:${ports.vitePort}`));
+assert.ok(page,'Isolated app page not found');page.setDefaultTimeout(12000);
+const out=path.join(run,'history');fs.mkdirSync(out,{recursive:true});
+const errors=[];page.on('pageerror',e=>errors.push(e.message));
+try {
+ const skip=page.getByRole("button",{name:"Skip setup",exact:true});
+ if(await skip.isVisible()) await skip.click();
+ const pendingForget=page.locator("dialog.mh-forget[open]");
+ if(await pendingForget.isVisible()) await pendingForget.getByRole("button",{name:"Cancel",exact:true}).click();
+ const initial=await page.evaluate(async workdesk=>({active:window.__tcApi.getActiveCanvasId(),history:await window.tacit.history.list(workdesk)}),workdesk);
+ assert.equal(initial.active,workdesk,'Must use only fixture workdesk');
+ await page.evaluate(async workdesk=>{const tools=await import('/src/actions/folderTools.ts');tools.openFolderTool(tools.workdeskActivityTool(workdesk));},workdesk);
+ await page.getByRole('heading',{name:'The work behind your memory',exact:true}).waitFor();
+ await page.setViewportSize({width:1600,height:1000});
+ await page.screenshot({path:path.join(out,'01-history.png')});
+ console.log(JSON.stringify({rows:initial.history.items.length,paused:initial.history.paused,errors,visibleText:(await page.locator('.mh-content').innerText()).slice(0,1200)}));
+ if(mode==='flows') {
+   await page.getByRole('button',{name:'Pause',exact:true}).click();
+   await page.getByText('Recording paused for this workdesk',{exact:true}).waitFor();
+   assert.equal((await page.evaluate(w=>window.tacit.history.list(w),workdesk)).paused,true);
+   await page.screenshot({path:path.join(out,'02-paused.png')});
+   await page.getByRole('button',{name:'Resume',exact:true}).click();
+   await page.getByText('Recording this workdesk',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'What is recorded?',exact:true}).click();
+   await page.getByText('No screen recording.',{exact:false}).waitFor();
+   await page.screenshot({path:path.join(out,'03-recording-help.png')});
+   const made=await page.evaluate(async w=>{const r=await window.tacit.tasks.create(w,{title:`Check History source links ${Date.now()}`,body:'Synthetic fixture task for T-63',kind:'build',priority:'none',folder:null,doneWhen:['Source timeline readable']});if(!r.ok)throw Error(JSON.stringify(r));const task=r.task??r.value;await window.tacit.tasks.say(w,task.id,'The timeline keeps the user’s actual words.');return task;},workdesk);
+   const taskRow=page.locator('.mh-row').filter({hasText:made.title}).last();
+   await taskRow.waitFor({timeout:20000});await taskRow.click();
+   await page.locator('.mh-reader').getByText('The timeline keeps the user’s actual words.',{exact:false}).waitFor();
+   await page.screenshot({path:path.join(out,'04-task-reader.png')});
+   await page.getByRole('button',{name:'Open task',exact:true}).click();
+   await page.locator('.mh-task-timeline').getByText('The timeline keeps the user’s actual words.',{exact:false}).waitFor();
+   await page.screenshot({path:path.join(out,'05-task-page.png')});
+   await page.getByRole('button',{name:'View source history',exact:true}).click();
+   await page.getByRole('heading',{name:'The work behind your memory',exact:true}).waitFor();
+   await page.locator('.mh-reader').getByRole('heading',{name:made.title,exact:true}).waitFor();
+   await page.getByRole('button',{name:'Forget session',exact:true}).click();
+   await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).waitFor();
+   await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).getByRole('button',{name:'Cancel',exact:true}).click();
+   assert.ok((await page.evaluate(([w,id])=>window.tacit.history.detail(w,`task:${id}`),[workdesk,made.id])));
+   await page.getByRole('button',{name:'Forget session',exact:true}).click();
+   await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).getByRole('button',{name:'Forget session',exact:true}).click();
+   await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).waitFor({state:'hidden'});
+   assert.equal(await page.evaluate(([w,id])=>window.tacit.history.detail(w,`task:${id}`),[workdesk,made.id]),null);
+   assert.equal(await page.locator('.mh-row').filter({hasText:made.title}).count(),0);
+   await page.screenshot({path:path.join(out,'06-forgotten.png')});
+   await page.setViewportSize({width:1000,height:760});
+   await page.locator('.mh-row').first().click();
+   await page.locator('.mh-reader[data-open]').waitFor();
+   await page.screenshot({path:path.join(out,'07-narrow-reader.png')});
+   await page.getByRole('button',{name:'Close history',exact:true}).click();
+   await page.setViewportSize({width:760,height:680});
+   await page.screenshot({path:path.join(out,'08-small.png')});
+   await page.setViewportSize({width:1600,height:1000});
+   console.log(JSON.stringify({passed:['pause','resume','recording disclosure','task live update','timeline words','task page timeline','source history link','forget cancel','forget confirm','narrow reader'],errors}));
+ }
+ fs.writeFileSync(path.join(out,`result-${mode}.json`),JSON.stringify({errors,at:new Date().toISOString()},null,2));
+} finally { await browser.close(); }

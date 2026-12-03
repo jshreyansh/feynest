@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from "react";
-import { Lock } from "lucide-react";
+import { History, Lock } from "lucide-react";
 import type { MemoryScope } from "../../../shared/memory";
 import { kindBar, LAYERS, noteMatches, notesOfLayer, proposalsFor, splitByStatus } from "./memoryModel";
 import { usePanel } from "./panelContext";
@@ -11,7 +11,7 @@ import { cliName } from "./parts";
  * what needs a look (waiting to join, outdated), or with an agent picked,
  * how much of it that agent was given in full.
  */
-export function LayerStack({ layer, searching, query, onPick }: { layer: MemoryScope; searching: boolean; query: string; onPick: (layer: MemoryScope) => void }) {
+export function LayerStack({ layer, searching, query, onPick, history = false, onHistory }: { layer: MemoryScope; searching: boolean; query: string; onPick: (layer: MemoryScope) => void; history?: boolean; onHistory: () => void }) {
   const { w, data, place, placeName, markFor, picked, reviews, select, selected } = usePanel();
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
   const [nativeOpen, setNativeOpen] = useState(false);
@@ -40,7 +40,7 @@ export function LayerStack({ layer, searching, query, onPick }: { layer: MemoryS
           const full = picked ? split.live.filter((n) => markFor(n) === "full").length : 0;
           const bar = kindBar(split.live);
           const missing = (scope === "folder" && !place.folder) || (scope === "worktree" && !place.worktree);
-          const on = layer === scope && !searching;
+          const on = layer === scope && !searching && !history;
           return (
             <button
               key={scope}
@@ -87,6 +87,13 @@ export function LayerStack({ layer, searching, query, onPick }: { layer: MemoryS
         })}
       </div>
       <p className="mp-stack-foot">{w.stackFoot}</p>
+      <div className="mp-history-base">
+        <p>{w.hv.foundation}</p>
+        <button type="button" className="mp-history-pick" aria-pressed={history} onClick={onHistory}>
+          <History size={17} strokeWidth={1.7} aria-hidden="true" />
+          <span><b>{w.hv.title}</b><small>{w.hv.subtitle}</small></span>
+        </button>
+      </div>
       {native && (
         <div className="mp-native">
           <Lock size={14} strokeWidth={1.7} aria-hidden="true" />

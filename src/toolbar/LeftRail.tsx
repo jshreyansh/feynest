@@ -3,10 +3,9 @@ import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useWaitingHere } from "../attention/waiting";
 import { useMemoryPendingCount } from "../components/MemoryView";
-import { useRecordingTask } from "../components/ActivityView";
-import { folderToolId, openFolderTool, workdeskMemoryTool, workdeskActivityTool } from "../actions/folderTools";
+import { openFolderTool, parseFolderToolId, workdeskMemoryTool } from "../actions/folderTools";
 import { openAllTasks } from "../actions/openSession";
-import { ActivityIcon, ManagerChatIcon, MemoryIcon, NavigatorIcon, TasksIcon } from "./railIcons";
+import { ManagerChatIcon, MemoryIcon, NavigatorIcon, TasksIcon } from "./railIcons";
 import { CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
@@ -173,15 +172,14 @@ export function LeftRail() {
   const node = useWorkdeskViewStore(s => s.openNode);
   const tasksWaiting = useWaitingHere();
   const memoryWaiting = useMemoryPendingCount(workdeskId);
-  const recording = useRecordingTask();
   // Pages: one shows at a time; clicking the one showing puts it away.
-  const isMemory = !!workdeskId && (mode === "grid" ? node?.kind === "tool" && node.id === folderToolId(workdeskMemoryTool(workdeskId)) : page === "tool" && toolId === folderToolId(workdeskMemoryTool(workdeskId)));
-  const isActivity = !!workdeskId && (mode === "grid" ? node?.kind === "tool" && node.id === folderToolId(workdeskActivityTool(workdeskId)) : page === "tool" && toolId === folderToolId(workdeskActivityTool(workdeskId)));
+  const shownToolId = mode === "grid" ? (node?.kind === "tool" ? node.id : null) : (page === "tool" ? toolId : null);
+  const shownTool = shownToolId ? parseFolderToolId(shownToolId) : null;
+  const isMemory = shownTool?.kind === "memory" || shownTool?.kind === "activity";
   const putAway = () => (mode === "grid" ? useWorkdeskViewStore.getState().setOpenNode(null) : useCanvasPageStore.getState().close());
-  const destinations: Array<{ key: "tasks" | "memory" | "activity"; label: string; Icon: () => React.ReactElement; active: boolean; dot: string | null; open: () => void }> = [
+  const destinations: Array<{ key: "tasks" | "memory"; label: string; Icon: () => React.ReactElement; active: boolean; dot: string | null; open: () => void }> = [
     { key: "tasks", label: t.tb.navTasks, Icon: TasksIcon, active: mode === "grid" ? node?.kind === "tasks" : page === "tasks", dot: tasksWaiting > 0 ? "var(--amber)" : null, open: openAllTasks },
     { key: "memory", label: t.mem_title, Icon: MemoryIcon, active: isMemory, dot: memoryWaiting > 0 ? "var(--amber)" : null, open: () => workdeskId && openFolderTool(workdeskMemoryTool(workdeskId)) },
-    { key: "activity", label: t.nav_activity, Icon: ActivityIcon, active: isActivity, dot: recording ? "var(--red)" : null, open: () => workdeskId && openFolderTool(workdeskActivityTool(workdeskId)) },
   ];
   const chatOpen = useChatDockStore((s) => s.open);
   const chatFace = useChatDockStore((s) => s.face);

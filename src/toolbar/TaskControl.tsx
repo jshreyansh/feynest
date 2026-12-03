@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RunChange, RunInfo } from "../../shared/capture";
 import { RUN_GOAL_MAX_LENGTH } from "../../shared/capture";
 import { useT } from "../i18n/useT";
-import { useActivityFocusStore } from "../stores/activityFocusStore";
+import { useMemoryFocus } from "../components/memory/memoryFocus";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { taskActorName } from "../utils/taskActor";
@@ -174,7 +174,7 @@ function TaskPanel({
   const showInActivity = (taskId: string) => {
     const workdeskId = useCanvasRegistryStore.getState().activeCanvasId;
     if (workdeskId) openFolderTool(workdeskActivityTool(workdeskId));
-    useActivityFocusStore.getState().focusTask(taskId);
+    useMemoryFocus.getState().showHistory(`run:${taskId}`);
     onDone();
   };
 
