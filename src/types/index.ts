@@ -1336,6 +1336,7 @@ export interface TacitAPI {
     /** Anything in Tacit's memory changed. */
     onStoreChanged: (callback: () => void) => () => void;
   };
+  history: import('../../shared/history').HistoryApi;
   /** The memory curator: which runner, its model, status, and its proposals. Confirm-only. */
   curator: {
     status: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;

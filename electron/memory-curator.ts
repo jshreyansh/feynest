@@ -145,6 +145,7 @@ export interface CuratorOptions {
    * check has been erased. Note refs always resolve against this store.
    */
   resolveEvidence?: (ref: string) => boolean;
+  episodeAvailable?: (episode: CuratorEpisode) => boolean;
 }
 
 /** Durable review data lives outside the rebuildable search index. */
@@ -175,7 +176,19 @@ export class MemoryCuratorController {
     const dir = this.store.dirFor(scope as MemoryScope, place);
     return dir ? curatorPlace(this.store.root, dir) : null;
   };
-  private scrub() { scrubCuratorState(this.store.root, this.state, this.resolve); }
+  private scrub() {
+    scrubCuratorState(this.store.root, this.state, this.resolve);
+    // History barriers are persisted before deletion; every read recovers the scrub.
+    const removed = new Set<string>();
+    for (const [key, saved] of Object.entries(this.state.batches)) {
+      if (saved.episodes.some(e => this.options.episodeAvailable && !this.options.episodeAvailable(e))) {
+        saved.batch.items.forEach(i => removed.add(i.id));
+        delete this.state.batches[key];
+        for (const policy of Object.values(this.state.policies)) { policy.enabled = false; policy.streak = 0; policy.tasks = {}; }
+      }
+    }
+    this.state.audit = this.state.audit.filter(a => !a.item || !removed.has(a.item));
+  }
   private denied(p: CuratorProposal, saved: { place: MemoryPlace; episodes: readonly CuratorEpisode[] }) {
     const dir = this.resolve(p.scope, saved.place);
     return dir === null || deniedProposal(this.store.root, p.scope, dir, p, saved.episodes);
@@ -228,7 +241,7 @@ export class MemoryCuratorController {
     }
   }
   eligibleEpisodes(episodes: readonly CuratorEpisode[]): CuratorEpisode[] {
-    return this.locked(() => episodes.filter(e => !(["you", "workdesk", "folder", "worktree"] as const).some(scope => {
+    return this.locked(() => episodes.filter(e => (!this.options.episodeAvailable || this.options.episodeAvailable(e)) && !(["you", "workdesk", "folder", "worktree"] as const).some(scope => {
       const dir = this.resolve(scope, { workdeskId: e.scope.workdesk, folder: e.scope.folder, worktree: e.scope.worktree });
       return dir !== null && deniedEpisode(this.store.root, scope, dir, e);
     })));

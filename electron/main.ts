@@ -1,3 +1,6 @@
+import { HistoryPolicy } from './history-policy';
+import { HistoryService } from './history-service';
+import { registerHistoryIpc } from './history-ipc';
 import { observeProcedureEnvironment } from "./procedure-serving";
 import { reconcileProcedureOutcomes } from "./procedure-feedback";
 import {
@@ -780,6 +783,7 @@ const runTracker = new RunTracker({
     return { provider: snapshot.provider, session_id: snapshot.session_id, file: snapshot.session_file ?? null };
   },
   keepTranscripts: (sessions) => {
+    if (historyPolicy.paused(captureCanvasId)) return;
     void transcriptKeeper.keep(
       sessions.map((s) => {
         // A session found before its file was: the terminal may know it now.
@@ -795,10 +799,11 @@ const runTracker = new RunTracker({
   const { changed, failed } = makeRecordPrivate(getCaptureDir(TACIT_DIR));
   if (changed || failed) console.log(`[CaptureService] made the record private: ${changed} changed, ${failed} couldn't be`);
 }
+const historyPolicy = new HistoryPolicy(getCaptureDir(TACIT_DIR));
 const transcriptKeeper = new TranscriptKeeper(getCaptureDir(TACIT_DIR));
 const episodeService = new EpisodeService(
   getCaptureDir(TACIT_DIR),
-  new EpisodeStore(path.join(TACIT_DIR, "episodes")),
+  new EpisodeStore(path.join(TACIT_DIR, "episodes"), e => historyPolicy.episodeAllowed(e)),
   (cwd) => memoryStore.placeOf(cwd),
 );
 const captureService = new CaptureService(getCaptureDir(TACIT_DIR), undefined, {
@@ -1070,7 +1075,7 @@ let curatorController: MemoryCuratorController | undefined;
  * turn on automatic saving (setAutomatic has no IPC): confirm-only v1.
  */
 let curatorUserAct = false;
-const curator = () => curatorController ??= new MemoryCuratorController(memoryStore, { actor: () => (curatorUserAct ? "you" : null) });
+const curator = () => curatorController ??= new MemoryCuratorController(memoryStore, { actor: () => (curatorUserAct ? "you" : null), episodeAvailable: e => historyPolicy.episodeAllowed(e), resolveEvidence: ref => !historyPolicy.denied(ref) });
 const asYou = <T>(fn: () => T): T => {
   curatorUserAct = true;
   try { return fn(); } finally { curatorUserAct = false; }
@@ -1081,6 +1086,14 @@ const curatorService = new MemoryCuratorService({
   idle: () => !telemetryService.anyTerminalRunning(),
   whenEvidenceIdle: () => transcriptKeeper.whenIdle(),
   tasks: workdesk => taskStore.list(workdesk),
+  paused: w => historyPolicy.paused(w),
+  allowed: e => historyPolicy.episodeAllowed(e),
+  reviewed: episodes => historyPolicy.markReviewed(episodes),
+});
+const historyService = new HistoryService({
+  recordDir: getCaptureDir(TACIT_DIR), episodes: episodeService.store,
+  tasks: w => taskStore.list(w), curator, memory: memoryStore,
+  cancel: w => { curatorService.cancel(w); }, whenIdle: () => transcriptKeeper.whenIdle(),
 });
 
 /**
@@ -3658,6 +3671,9 @@ function setupIpc() {
       return snapshotHistory.append(args);
     },
   );
+
+  registerHistoryIpc({ ipcMain, service: historyService, isAppSender: isMainWindowSender,
+    notifyChanged: () => { sendToWindow(mainWindow, "history:changed", null); sendToWindow(mainWindow, "curator:changed", null); } });
 
   registerMemoryIpc({
     ipcMain,

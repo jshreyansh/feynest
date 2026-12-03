@@ -11,9 +11,10 @@ const segment = (s: string) => {
 
 /** Main-process local store. Atomic replacement allows late task reports to refresh gaps. */
 export class EpisodeStore {
-  constructor(private readonly root: string) {}
+  constructor(private readonly root: string, private readonly allowed: (episode: Episode) => boolean = () => true) {}
   private dir(workdesk: string): string { return path.join(this.root, segment(workdesk)); }
   save(episode: Episode): void {
+    if (!this.allowed(episode)) return;
     const dir = this.dir(episode.scope.workdesk);
     const file = path.join(dir, `${segment(episode.id)}.json`);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -33,6 +34,20 @@ export class EpisodeStore {
       const ep = JSON.parse(fs.readFileSync(path.join(dir, n), "utf8")) as Episode;
       if (ep.scope.workdesk !== workdesk || `${segment(ep.id)}.json` !== n) throw new Error("Episode scope mismatch");
       return ep;
-    });
+    }).filter(this.allowed);
   }
+  purgeUnavailable(): void {
+    if (!fs.existsSync(this.root)) return;
+    for (const workdesk of fs.readdirSync(this.root)) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/.test(workdesk)) continue;
+      const dir = this.dir(workdesk);
+      if (!fs.lstatSync(dir).isDirectory()) continue;
+      for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
+        const ep = JSON.parse(fs.readFileSync(path.join(dir,name),'utf8')) as Episode;
+        if (ep.scope.workdesk !== workdesk || `${segment(ep.id)}.json` !== name) throw new Error('Episode scope mismatch');
+        if (!this.allowed(ep)) this.remove(workdesk,ep.id);
+      }
+    }
+  }
+  remove(workdesk: string, id: string) { fs.rmSync(path.join(this.dir(workdesk), `${segment(id)}.json`), { force: true }); }
 }

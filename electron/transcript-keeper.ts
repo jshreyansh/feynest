@@ -1,3 +1,4 @@
+import { HistoryPolicy } from './history-policy';
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -56,7 +57,8 @@ export class TranscriptKeeper {
 
   private async keepOne(source: TranscriptSource): Promise<void> {
     const relative = transcriptPath(source.provider, source.sessionId);
-    if (!relative || !source.sessionFile) return;
+    const policy = new HistoryPolicy(this.recordDir);
+    if (!relative || !source.sessionFile || !policy.sessionAllowed(source.provider, source.sessionId)) return;
     const target = path.join(this.recordDir, relative);
     if (source.provider === "opencode") {
       const lines = exportOpenCodeSession(source.sessionFile, source.sessionId);
@@ -65,7 +67,9 @@ export class TranscriptKeeper {
       return;
     }
     await copyMasked(source.sessionFile, target);
+    if (!policy.sessionAllowed(source.provider, source.sessionId)) { fs.rmSync(target, { force: true }); return; }
     if (source.provider === "claude") await this.keepClaudeSubagents(source.sessionFile, target);
+    if (!policy.sessionAllowed(source.provider, source.sessionId)) { fs.rmSync(target, { force: true }); fs.rmSync(target.replace(/\.jsonl$/, ""), { recursive: true, force: true }); }
   }
 
   /** `<session>/subagents/*` beside the session file, to `<copy>/subagents/`. */

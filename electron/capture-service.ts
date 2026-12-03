@@ -1,3 +1,4 @@
+import { HistoryPolicy } from './history-policy';
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -92,6 +93,8 @@ export class CaptureService {
     context: CaptureRecordContext = {},
   ): boolean {
     try {
+      const policy = new HistoryPolicy(this.dirPath);
+      if (policy.paused(canvasId)) return false;
       // Before anything reads it: an automatic run is named from the prompt.
       event = maskCaptureSecrets(event);
       // Asked before building: a prompt with no run open starts one, whose
@@ -104,6 +107,7 @@ export class CaptureService {
         if (this.lastWritten.get(repeat.key) === repeat.value) return true;
       }
       const entry = this.buildEntry(event, canvasId, now, { ...context, taskId });
+      if (!policy.entryAllowed(entry)) return false;
       this.onRecorded(entry);
       const fileName = captureFileNameFor(now);
       const filePath = path.join(this.dirPath, fileName);

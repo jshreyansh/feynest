@@ -1,3 +1,4 @@
+import { HistoryPolicy } from './history-policy';
 import fs from "node:fs";
 import path from "node:path";
 import { detectHarnessText, detectLegacyAppText } from "../shared/capture";
@@ -124,7 +125,9 @@ export class RecallService {
 
   private load(): RecallDoc[] {
     const files = this.listFiles();
-    const signature = files.map((f) => `${f.path}:${f.mtimeMs}`).join("|");
+    const barrier = path.join(this.recordDir, '.history.json');
+    const barrierSignature = fs.existsSync(barrier) ? fs.readFileSync(barrier, 'utf8') : '';
+    const signature = barrierSignature + files.map((f) => `${f.path}:${f.mtimeMs}`).join("|");
     if (this.cache?.signature === signature) return this.cache.docs;
 
     const docs: RecallDoc[] = [];
@@ -169,6 +172,7 @@ export class RecallService {
       return []; // No record directory yet — an empty history, not an error.
     }
 
+    const policy = new HistoryPolicy(this.recordDir);
     const out: CaptureEntryView[] = [];
     // A drawing request is one line: how it ended, which is newer, stands
     // for its asking too. One not answered yet shows as asked.
@@ -191,6 +195,7 @@ export class RecallService {
         } catch {
           continue; // a truncated tail is normal on a hard kill
         }
+        if (!policy.entryAllowed(entry)) continue;
         // Entries written before the renderer reported a canvas carry null,
         // and those belong to every canvas rather than none.
         if (canvasId && entry.canvas && entry.canvas !== canvasId) continue;
@@ -410,6 +415,7 @@ function nodesOf(entry: CaptureEntry): CaptureNodeRef[] {
 }
 
 function readRecordFile(filePath: string): RecallDoc[] {
+  const policy = new HistoryPolicy(path.dirname(filePath));
   const docs: RecallDoc[] = [];
   const lines = fs.readFileSync(filePath, "utf-8").split("\n");
   lines.forEach((line, i) => {
@@ -424,6 +430,7 @@ function readRecordFile(filePath: string): RecallDoc[] {
     }
     const summary = summarize(entry);
     const nodes = nodesOf(entry);
+    if (!policy.entryAllowed(entry)) return;
     docs.push({
       id: `${path.basename(filePath)}#${i}`,
       at: entry.at,

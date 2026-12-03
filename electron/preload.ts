@@ -999,6 +999,16 @@ contextBridge.exposeInMainWorld("tacit", {
       return () => ipcRenderer.removeListener("memory:store-changed", listener);
     },
   },
+  history: {
+    list: (workdeskId: string) => ipcRenderer.invoke('history:list', workdeskId),
+    detail: (workdeskId: string, id: string) => ipcRenderer.invoke('history:detail', workdeskId, id),
+    setPaused: (workdeskId: string, paused: boolean) => ipcRenderer.invoke('history:set-paused', workdeskId, paused),
+    forget: (workdeskId: string, id: string) => ipcRenderer.invoke('history:forget', workdeskId, id),
+    onChanged: (callback: () => void) => {
+      const listener = () => callback(); ipcRenderer.on('history:changed', listener);
+      return () => ipcRenderer.removeListener('history:changed', listener);
+    },
+  } satisfies import('../shared/history').HistoryApi,
   /** The memory curator: which runner, its model, status, and its proposals. Confirm-only. */
   curator: {
     status: () => ipcRenderer.invoke("curator:status") as Promise<import("../shared/curator").CuratorSetupStatus | null>,

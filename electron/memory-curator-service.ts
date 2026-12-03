@@ -21,6 +21,7 @@ export interface CurationResult {
 export class MemoryCuratorService {
   private assignment: RunnerAssignment | null = null;
   private running = false;
+  private runningWorkdesk: string | null = null;
   private abort: AbortController | null = null;
   private seen = new Set<string>();
   private last: CurationResult = { state: "unconfigured", reason: "No assigned and qualified curator runner" };
@@ -32,6 +33,9 @@ export class MemoryCuratorService {
     whenEvidenceIdle: () => Promise<void>;
     tasks: (workdesk: string) => Task[];
     timeoutMs?: number;
+    paused?: (workdesk: string) => boolean;
+    allowed?: (episode: Episode) => boolean;
+    reviewed?: (episodes: readonly Episode[]) => void;
   }) {}
   /** Main-process configuration only. Nothing is selected automatically. */
   assign(assignment: RunnerAssignment | null) {
@@ -43,7 +47,8 @@ export class MemoryCuratorService {
     this.last = assignment ? { state: "deferred", reason: "Waiting for idle activity" } : { state: "unconfigured", reason: "No assigned and qualified curator runner" };
   }
   /** Stops a run in progress; its episodes stay for a later idle notification. */
-  cancel(): boolean {
+  cancel(workdesk?: string): boolean {
+    if (workdesk && this.runningWorkdesk !== workdesk) return false;
     if (!this.abort) return false;
     this.abort.abort();
     return true;
@@ -64,11 +69,13 @@ export class MemoryCuratorService {
   /** Explicit activity notification. Busy/deferred work remains in EpisodeStore
    * for a later idle notification; no source text is copied into a job cache. */
   async activity(workdesk: string): Promise<CurationResult> {
+    if (this.deps.paused?.(workdesk)) return this.result({ state: "deferred", reason: "Recording paused" });
     const assignment = this.assignment;
     if (!assignment) return this.result({ state: "unconfigured", reason: "No assigned and qualified curator runner" });
     if (this.running) return this.result({ state: "busy" });
     if (!this.deps.idle()) return this.result({ state: "deferred", reason: "Agents are active" });
     this.running = true;
+    this.runningWorkdesk = workdesk;
     const abort = new AbortController();
     this.abort = abort;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -91,7 +98,9 @@ export class MemoryCuratorService {
           new Promise<never>((_resolve, reject) => abort.signal.addEventListener("abort", () => reject(new Error("Curator run cancelled")), { once: true })),
           new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { reject(new Error("Curator runner timed out")); abort.abort(); }, this.deps.timeoutMs ?? assignment.runner.timeoutMs ?? 30_000); }),
         ]);
+        if (abort.signal.aborted || this.deps.paused?.(workdesk) || bounded.some(e => this.deps.allowed && !this.deps.allowed(e))) return this.result({ state: "deferred", reason: "Evidence paused or forgotten" });
         const result = this.submit(proposals, bounded, assignment.runner.id);
+        if (result.state === "review" || result.state === "unchanged") this.deps.reviewed?.(bounded);
         if (result.state === "review" || result.state === "unchanged") this.seen.add(fingerprint);
         return result; // one bounded review batch per idle notification
       }
@@ -99,11 +108,12 @@ export class MemoryCuratorService {
     } catch (error) {
       const failed: CurationResult = { state: "failed", reason: error instanceof Error ? error.message : "Curator runner failed" };
       return this.assignment === assignment ? this.result(failed) : failed;
-    } finally { if (timer) clearTimeout(timer); abort.abort(); if (this.abort === abort) this.abort = null; this.running = false; }
+    } finally { if (timer) clearTimeout(timer); abort.abort(); if (this.abort === abort) this.abort = null; this.running = false; this.runningWorkdesk = null; }
   }
   /** TaskRunner supplies the authenticated terminal and witnessed saved task;
    * runner-authored fields cannot pick their own task, try or audience. */
   async atFinish(task: Task, tryId: string, terminal: string, lessons: unknown): Promise<CurationResult> {
+    if (this.deps.paused?.(task.workdesk)) return { state: "deferred", reason: "Recording paused" };
     if (!Array.isArray(lessons) || lessons.length < 1 || lessons.length > 3) return { state: "failed", reason: "Supply one to three lessons" };
     const attempt = task.tries.find(t => t.id === tryId && t.terminal === terminal);
     if (!attempt || task.report?.try !== tryId || task.report.by !== `terminal:${terminal}` || task.report.stale) return { state: "failed", reason: "No authenticated finish report for this task attempt" };
@@ -114,7 +124,10 @@ export class MemoryCuratorService {
       if (!current || current.report?.try !== tryId || current.report.by !== `terminal:${terminal}` || current.report.stale || current.report.at !== task.report.at) return { state: "failed", reason: "Finish report changed while evidence was being assembled" };
       const episodes = this.deps.controller.eligibleEpisodes(this.deps.assembler.task(current, new Date(), peers).filter(e => e.task?.try === attempt.n));
       // Assembling may discover missing/ambiguous evidence; validation fails closed.
-      return this.submit(lessons, episodes, `agent:${terminal}`);
+      if (this.deps.paused?.(task.workdesk) || episodes.some(e => this.deps.allowed && !this.deps.allowed(e))) return { state: "deferred", reason: "Evidence paused or forgotten" };
+      const result = this.submit(lessons, episodes, `agent:${terminal}`);
+      if (result.state === "review") this.deps.reviewed?.(episodes);
+      return result;
     } catch (error) { return { state: "failed", reason: error instanceof Error ? error.message : "Lesson assembly failed" }; }
   }
 }

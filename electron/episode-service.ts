@@ -1,3 +1,4 @@
+import { HistoryPolicy } from './history-policy';
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -24,6 +25,7 @@ export class EpisodeService {
   private record(workdesk: string, from: string, to: string): { entries: CaptureEntry[]; gaps: string[] } {
     const entries: CaptureEntry[] = [], gaps: string[] = [];
     if (!fs.existsSync(this.recordDir)) return { entries, gaps: ["decision record unavailable"] };
+    const policy = new HistoryPolicy(this.recordDir);
     let bytes = 0;
     for (const name of fs.readdirSync(this.recordDir).sort().reverse()) {
       if (!/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)) continue;
@@ -38,7 +40,7 @@ export class EpisodeService {
         try {
           const e = normalizeCaptureEntry(JSON.parse(line));
           // Legacy null canvases are NOT implicitly shared with all workdesks.
-          if (e.canvas === workdesk && e.at >= from && e.at <= to && e.privacy_scope === "workspace") entries.push(e);
+          if (policy.entryAllowed(e) && e.canvas === workdesk && e.at >= from && e.at <= to && e.privacy_scope === "workspace") entries.push(e);
         } catch { gaps.push(`unreadable decision record entry in ${name}`); }
       }
     }
@@ -150,6 +152,8 @@ export class EpisodeService {
   }
 
   task(task: Task, now = new Date(), peers: Task[] = [task]): Episode[] {
+    const policy = new HistoryPolicy(this.recordDir);
+    if (policy.paused(task.workdesk) || policy.sourceDenied(task.workdesk, `task:${task.id}`)) return [];
     return task.tries.map((attempt: Try) => {
       const to = attempt.ended ?? task.closed?.at ?? now.toISOString();
       const taskPlace = task.folder ? this.placeOf(task.folder) : null;
@@ -211,7 +215,7 @@ export class EpisodeService {
   /** A run can have multiple agents. Each chat is bounded and workdesk-only:
    * capture does not establish a folder for free chat. Run end is never success. */
   run(end: Extract<CaptureEntry, { kind: "run_ended" }>, tasks: Task[] = []): Episode[] {
-    if (!end.canvas) return [];
+    if (!end.canvas || new HistoryPolicy(this.recordDir).paused(end.canvas) || new HistoryPolicy(this.recordDir).sourceDenied(end.canvas, `run:${end.run_id}`)) return [];
     const { entries, gaps } = this.record(end.canvas, "1970-01-01T00:00:00.000Z", end.at);
     const run = entries.filter((e) => e.task_id === end.run_id);
     const start = run.find((e) => e.kind === "run_started");

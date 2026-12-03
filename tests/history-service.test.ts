@@ -1,0 +1,158 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { HistoryService } from '../electron/history-service';
+import { HistoryPolicy } from '../electron/history-policy';
+import { registerHistoryIpc } from '../electron/history-ipc';
+import { CaptureService } from '../electron/capture-service';
+import { EpisodeStore } from '../electron/episode-store';
+import { EpisodeService } from '../electron/episode-service';
+import { MemoryStore } from '../electron/memory-store';
+import { MemoryCuratorController } from '../electron/memory-curator';
+import { MemoryCuratorService } from '../electron/memory-curator-service';
+import { RecallService } from '../electron/recall-service';
+import { TranscriptKeeper } from '../electron/transcript-keeper';
+import { makeTask } from '../shared/task-ops';
+import type { Episode } from '../shared/episodes';
+import type { CaptureEvent } from '../shared/capture';
+const start='2026-12-02T10:00:00.000Z', end='2026-12-02T10:10:00.000Z';
+function setup(t: TestContext) {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'history-')); t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const recordDir=path.join(root,'record'), policy=new HistoryPolicy(recordDir);
+  const memory=new MemoryStore(path.join(root,'memory'),path.join(root,'no-native'),()=>null);
+  const curator=new MemoryCuratorController(memory,{actor:()=> 'you',episodeAvailable:e=>policy.episodeAllowed(e)});
+  const episodes=new EpisodeStore(path.join(root,'episodes'),e=>policy.episodeAllowed(e));
+  const task=makeTask({title:'Real board task',folder:'/fixture/repo'},{id:'same-id',n:7,workdesk:'wd'},{at:start,by:'user',newId:()=> 'line'});
+  task.tries=[{id:'try-1',n:1,part:null,terminal:'agent',name:'Ada',state:'reported',at:start,ended:end,worktree:'/fixture/repo'}];
+  task.history=[{at:start,by:'user',text:'Board history CANARY'}];
+  task.messages=[{id:'msg-1',at:end,by:'terminal:agent',byName:'Ada',text:'Board message CANARY',state:'said'}];
+  const ep:Episode={id:'ep-1',scope:{workdesk:'wd',folder:'/fixture/repo',worktree:null},task:{id:task.id,n:7,try:1},agents:[{terminal:'agent',cli:'codex',name:'Ada'}],outcome:'unknown',decisions:[],corrections:[],checks:[],evidence:['record:r1','task:same-id#try-1'],environment:{repo:null,branch:null,tools:{}},gaps:[],webTainted:false,assembled_at:end};
+  const capture=new CaptureService(recordDir,undefined,{harnessOf:()=> 'claude'});
+  const write=(event:CaptureEvent,id:string,at=start,desk='wd',run='same-id')=>capture.record(event,desk,new Date(at),{eventId:id,taskId:run});
+  write({kind:'run_started',run_id:'same-id',goal:'Recording heading',started_by:'user'},'rs');
+  write({kind:'prompt',actor:'terminal:agent',session:'s1',text:'RECORD CANARY'},'r1');
+  write({kind:'run_ended',run_id:'same-id',by:'user',reason:'ended'},'re',end);
+  episodes.save(ep);
+  const keeper=new TranscriptKeeper(recordDir);
+  const assembler=new EpisodeService(recordDir,episodes);
+  const service=new HistoryService({recordDir,episodes,tasks:w=>w==='wd'?[task]:[],curator:()=>curator,memory,cancel:()=>{},whenIdle:()=>keeper.whenIdle()});
+  return {root,recordDir,policy,memory,curator,episodes,task,ep,capture,write,keeper,assembler,service};
+}
+test('real board/run namespaces, exact workdesk scope and task timeline/messages',t=>{
+  const f=setup(t);
+  f.write({kind:'prompt',actor:'terminal:agent',session:'x',text:'FOREIGN CANARY'},'foreign',start,'other');
+  const rows=f.service.list('wd').items;
+  assert.deepEqual(new Set(rows.map(r=>r.id)),new Set(['task:same-id','run:same-id']));
+  assert.equal(rows.find(r=>r.kind==='task')?.learning.state,'unreviewed');
+  const detail=f.service.detail('wd','task:same-id')!;
+  assert.ok(detail.timeline.some(e=>e.text==='Board history CANARY'&&e.actor==='user'));
+  assert.ok(detail.timeline.some(e=>e.text==='Board message CANARY'&&e.actor==='Ada'));
+  assert.ok(!JSON.stringify(detail).includes('FOREIGN CANARY'));
+  assert.equal(f.service.detail('other','task:same-id'),null);
+  assert.equal(f.service.detail('other','run:missing'),null);
+});
+test('pause persists across restart, gates capture/assembly and scopes cancellation',async t=>{
+  const f=setup(t); f.service.setPaused('wd',true);
+  assert.equal(new HistoryPolicy(f.recordDir).paused('wd'),true);
+  assert.equal(new CaptureService(f.recordDir).record({kind:'prompt',actor:'terminal:agent',session:'s1',text:'PAUSED CANARY'},'wd'),false);
+  assert.deepEqual(f.assembler.task(f.task),[]);
+  assert.equal(f.write({kind:'close',node:'terminal:other',by:'user'},'other',end,'other'),true);
+  f.service.setPaused('wd',false);
+  assert.equal(f.write({kind:'close',node:'terminal:agent',by:'user'},'resumed',end),true);
+});
+test('ordinary notes require explicit provenance; saved count is independent of review',t=>{
+  const f=setup(t);
+  f.memory.write('folder',{workdeskId:'wd',folder:'/fixture/repo'},{name:'linked',kind:'fact',description:'Linked saved note',body:'Fact',author:'you',evidence:['task:same-id#try-1']});
+  f.memory.write('folder',{workdeskId:'wd',folder:'/fixture/repo'},{name:'unrelated',kind:'fact',description:'Unrelated',body:'Fact',author:'you'});
+  const d=f.service.detail('wd','task:same-id')!;
+  assert.deepEqual(d.notes.map(n=>n.name),['linked']); assert.equal(d.learning.saved,1); assert.equal(d.learning.state,'unreviewed');
+  assert.deepEqual(d.notes[0].place,{folder:'/fixture/repo',worktree:null});
+});
+test('successful empty curator result is persisted as reviewed; no empty-result inference',async t=>{
+  const f=setup(t);
+  const service=new MemoryCuratorService({controller:f.curator,episodes:f.episodes,assembler:f.assembler,idle:()=>true,whenEvidenceIdle:async()=>{},tasks:()=>[f.task],reviewed:eps=>f.policy.markReviewed(eps),paused:w=>f.policy.paused(w),allowed:e=>f.policy.episodeAllowed(e)});
+  assert.equal(f.service.list('wd').items[0].learning.state,'unreviewed');
+  service.assign({runner:{id:'fixture',propose:async()=>[]},assigned:true,qualified:true});
+  assert.equal((await service.activity('wd')).state,'unchanged');
+  assert.equal(new HistoryPolicy(f.recordDir).reviewed(f.ep),true);
+  assert.equal(f.service.detail('wd','task:same-id')!.learning.state,'reviewed');
+});
+test('forget erases record/search/copies/proposals, retains saved note and never reimports native transcript',async t=>{
+  const f=setup(t);
+  const source=path.join(f.root,'native.jsonl');fs.writeFileSync(source,'{"type":"user","timestamp":"'+start+'","message":{"role":"user","content":"NATIVE CANARY"}}\n');
+  await f.keeper.keep([{provider:'claude',sessionId:'s1',sessionFile:source}]);
+  const ep={...f.ep,evidence:[...f.ep.evidence,'transcript:claude:s1#1-1']}; f.episodes.save(ep);
+  const p={name:'lesson',kind:'fact',scope:'folder',description:'Saved lesson',body:'Approved fact',runner:'fixture',why:'Evidence',episode:'ep-1',evidence:['record:r1']};
+  const batch=f.curator.propose([p],[ep],{workdeskId:'wd',folder:'/fixture/repo',worktree:null});
+  f.curator.approve(batch.id,batch.items[0].id);
+  const recall=new RecallService(f.recordDir,()=>null);assert.ok(recall.query({workdesk:'wd',text:'CANARY'}).length);
+  assert.deepEqual(await f.service.forget('wd','run:same-id'),{ok:true});
+  assert.equal(f.service.detail('wd','run:same-id'),null);assert.equal(f.episodes.list('wd').length,0);
+  assert.equal(recall.query({workdesk:'wd',text:'CANARY'}).length,0);assert.equal(f.curator.snapshot().batches.length,0);
+  assert.equal(f.memory.get('folder',{folder:'/fixture/repo'},'lesson')?.body,'Approved fact');
+  assert.match(fs.readFileSync(source,'utf8'),/NATIVE CANARY/);
+  await new TranscriptKeeper(f.recordDir).keep([{provider:'claude',sessionId:'s1',sessionFile:source}]);
+  assert.equal(fs.existsSync(path.join(f.recordDir,'transcripts/claude/s1.jsonl')),false);
+  f.episodes.save(ep);assert.equal(f.episodes.list('wd').length,0);
+  assert.equal(f.write({kind:'close',node:'terminal:agent',by:'user'},'late',end),false);
+});
+test('in-flight runner result is refused after forgetting, and unrelated pause does not cancel it',async t=>{
+  const f=setup(t);let release!:(v:unknown)=>void;
+  const service=new MemoryCuratorService({controller:f.curator,episodes:f.episodes,assembler:f.assembler,idle:()=>true,whenEvidenceIdle:async()=>{},tasks:()=>[],allowed:e=>f.policy.episodeAllowed(e),paused:w=>f.policy.paused(w)});
+  service.assign({runner:{id:'fixture',propose:()=>new Promise(resolve=>{release=resolve;})},assigned:true,qualified:true});
+  const pending=service.activity('wd');assert.equal(service.cancel('other'),false);
+  f.policy.deny(['episode:ep-1']);release([]);assert.equal((await pending).state,'deferred');assert.equal(f.curator.list().length,0);
+});
+test('active recordings/tasks cannot be forgotten',async t=>{
+  const f=setup(t);
+  f.write({kind:'run_started',run_id:'active',goal:'Still running',started_by:'user'},'active',end,'wd','active');
+  assert.equal((await f.service.forget('wd','run:active')).ok,false);
+  delete f.task.tries[0].ended;assert.equal((await f.service.forget('wd','task:same-id')).ok,false);
+});
+test('IPC refuses untrusted callers and malformed identifiers; accepted reads remain exactly scoped',async t=>{
+  const f=setup(t),handlers=new Map<string,Function>();let changed=0;
+  registerHistoryIpc({ipcMain:{handle:(name,fn)=>{handlers.set(name,fn);}},service:f.service,isAppSender:event=>(event as unknown)==='trusted',notifyChanged:()=>changed++});
+  assert.throws(()=>handlers.get('history:list')!('hostile','wd'),/audience/);
+  assert.equal(handlers.get('history:detail')!('trusted','wd','run:../../bad'),null);
+  assert.equal(handlers.get('history:detail')!('trusted','other','task:same-id'),null);
+  assert.equal((await handlers.get('history:forget')!('hostile','wd','run:same-id')).ok,false);
+  handlers.get('history:set-paused')!('trusted','wd',true);assert.equal(changed,1);
+});
+test('long record uses one curator snapshot, bounded output and no silent completeness claim',t=>{
+  const f=setup(t);
+  const file=path.join(f.recordDir,'2026-12-01.jsonl');
+  const base=JSON.parse(fs.readFileSync(path.join(f.recordDir,'2026-12-02.jsonl'),'utf8').split('\n')[1]);
+  const lines=[];
+  for(let i=0;i<12000;i++) lines.push(JSON.stringify({...base,event_id:`long-${i}`,task_id:`long-run-${Math.floor(i/40)}`,at:new Date(Date.parse(start)+i*1000).toISOString()}));
+  fs.writeFileSync(file,lines.join('\n')+'\n');
+  let snapshots=0;const snapshot=f.curator.snapshot.bind(f.curator);f.curator.snapshot=()=>{snapshots++;return snapshot();};
+  const before=performance.now();const result=f.service.list('wd');const elapsed=performance.now()-before;
+  assert.equal(snapshots,1);assert.equal(result.items.length,200);
+  assert.ok(result.items[0].gaps.some(g=>g.includes('latest 200')));
+  console.log(`History long-record check: 12000 events, 302 sources, ${elapsed.toFixed(1)} ms, ${snapshots} curator snapshot`);
+  assert.ok(elapsed<10000,'representative History read must finish within 10s');
+});
+test('restart completes interrupted forget before search, proposal and copy readers can resurrect it',async t=>{
+  const f=setup(t);
+  const source=path.join(f.root,'native.jsonl');fs.writeFileSync(source,'{"message":{"role":"user","content":"CANARY"}}\n');
+  await f.keeper.keep([{provider:'claude',sessionId:'s1',sessionFile:source}]);
+  f.curator.propose([{name:'held',kind:'fact',scope:'folder',description:'Held',body:'CANARY held',runner:'fixture',why:'Evidence',episode:'ep-1',evidence:['record:r1']}],[f.ep],{workdeskId:'wd',folder:'/fixture/repo'});
+  f.policy.deny(['source:wd:run:same-id','record:r1','episode:ep-1','session:claude:s1']);
+  // Deliberately leave files and curator state untouched, as if the process died.
+  assert.ok(fs.existsSync(path.join(f.recordDir,'transcripts/claude/s1.jsonl')));
+  const reopened=new HistoryService({recordDir:f.recordDir,episodes:f.episodes,tasks:()=>[f.task],curator:()=>f.curator,memory:f.memory,cancel:()=>{},whenIdle:async()=>{}});
+  assert.equal(reopened.detail('wd','run:same-id'),null);
+  assert.equal(fs.existsSync(path.join(f.recordDir,'transcripts/claude/s1.jsonl')),false);
+  assert.equal(f.curator.list().length,0);
+  assert.equal(fs.existsSync(path.join(f.root,'episodes/wd/ep-1.json')),false);
+  assert.equal(new RecallService(f.recordDir,()=>null).query({workdesk:'wd',text:'CANARY'}).length,0);
+});
+test('later evidence refresh does not inherit an older episode review',t=>{
+  const f=setup(t);
+  f.curator.propose([],[f.ep],{workdeskId:'wd',folder:'/fixture/repo'});
+  assert.equal(f.service.detail('wd','task:same-id')!.learning.state,'reviewed');
+  f.episodes.save({...f.ep,evidence:[...f.ep.evidence,'record:later']});
+  assert.equal(f.service.detail('wd','task:same-id')!.learning.state,'unreviewed');
+});
