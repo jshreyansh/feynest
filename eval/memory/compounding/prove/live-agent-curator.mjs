@@ -9,6 +9,8 @@ import os from 'node:os';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { until, wait, freePort, evaluate, inMain } from '../../../../tests/browser-e2e/lib.mjs';
+// T-60: if the curator's Claude hit the account's usage limit, the run stops and is invalid, never a failure.
+import { guardUsageLimit, usageLimitLine, UsageLimitHit, verdict } from './usage-limit.ts';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const RUN = path.join(os.homedir(), 'Library/Caches/tacit-cm-e2e/live-agent-curator', new Date().toISOString().replace(/[:.]/g,'-'));
 const home = path.join(RUN,'home'), userdata = path.join(RUN,'userdata'), folder = path.join(RUN,'harbor-notes');
@@ -20,8 +22,10 @@ const clean = {...process.env};
 for (const key of Object.keys(clean)) if (key.startsWith('TACIT_') || key.startsWith('CLAUDE_CODE') || key === 'CLAUDECODE') delete clean[key];
 const save = (file, value) => fs.writeFileSync(path.join(RUN,file),typeof value === 'string' ? value : JSON.stringify(value,null,2),{mode:0o600});
 const vite = await freePort(), debug = await freePort();
-let app, log = '', results = [];
+let app, log = '', results = [], ended;
 const ui = expr => evaluate(debug,`:${vite}`,expr);
+const claudeOutput = () => ['claude.jsonl','claude.stderr'].map(f=>{try{return fs.readFileSync(path.join(RUN,f),'utf8');}catch{return '';}});
+let agentStarted = -1; // results.length when the curator's Claude was started
 const check = (name,ok,detail) => { results.push({name,ok:!!ok,detail}); if (!ok) throw Error(name+': '+JSON.stringify(detail)); console.log('PASS '+name); };
 const review = (mode,...args) => JSON.parse(execFileSync('pnpm',['exec','tsx','eval/memory/compounding/prove/live-curator.ts',memory,mode,...args],{cwd:ROOT,env:clean,encoding:'utf8'}));
 try {
@@ -70,8 +74,10 @@ try {
    const response=await fetch(`http://127.0.0.1:${port}/terminal/${id}/curation`,{headers:{Authorization:`Bearer ${auth}`,'x-tacit-terminal':id,'x-tacit-terminal-token':fs.readFileSync(tokenFile,'utf8')}});
    return response.ok && (await response.json()).job;
  },60000);
+ agentStarted = results.length;
  fs.writeFileSync(path.join(RUN,'start'),'go');
  await until('Claude completion',()=>fs.existsSync(path.join(RUN,'claude-exit.json')),190000);
+ guardUsageLimit('claude curator',...claudeOutput());
  const exit=JSON.parse(fs.readFileSync(path.join(RUN,'claude-exit.json'),'utf8'));
  check('Claude exits successfully',exit.code===0,exit);
  const held = await until('held proposal',()=>{const rows=review('list');return rows.some(r=>r.state==='held')?rows:null;},180000,2000);
@@ -90,11 +96,19 @@ try {
  const after=await until('approved launch brief',()=>ui(`window.tacit.memory.launchBrief(${JSON.stringify(afterId)})`),30000);save('after-approval.json',after);
  check('approved proposal served',after.items.some(i=>i.name===item.proposal.name),after.items.map(i=>i.name));
  await until('Claude exits',()=>fs.existsSync(path.join(RUN,'claude-exit.json')),30000);
+ guardUsageLimit('claude curator',...claudeOutput());
  const transcript=fs.readFileSync(path.join(RUN,'claude.jsonl'),'utf8');
  check('real Claude used both bridge tools',transcript.includes('mcp__tacit__curation_job') && transcript.includes('mcp__tacit__submit_curation'),JSON.parse(fs.readFileSync(path.join(RUN,'claude-exit.json'),'utf8')));
-} catch(e) { results.push({name:'run',ok:false,detail:String(e.stack??e)});console.error(e); }
+} catch(e) { ended=e; console.error(e); }
 finally {
  if(app){try{process.kill(-app.pid,'SIGTERM');}catch{}await wait(4000);try{process.kill(-app.pid,'SIGKILL');}catch{}await wait(1500);}
- save('results.json',{run:RUN,home,userdata,memory,results,stopped:true});console.log(JSON.stringify({run:RUN,results}));
+ // A check that failed after the curator's Claude started, when its output says the account hit its
+ // limit, failed because no agent ran: the run is invalid and those rows are kept apart, unscored.
+ let unscored=[];
+ if(agentStarted>=0 && !(ended instanceof UsageLimitHit)){const line=usageLimitLine(...claudeOutput());if(line){ended=new UsageLimitHit('claude curator',line);}}
+ if(ended instanceof UsageLimitHit && agentStarted>=0){unscored=results.slice(agentStarted).filter(r=>!r.ok);results=results.filter((r,i)=>i<agentStarted||r.ok);}
+ const v=verdict(results,ended);
+ if(ended && v.status!=='invalid')results.push({name:'run',ok:false,detail:String(ended.stack??ended)});
+ save('results.json',{run:RUN,home,userdata,memory,status:v.status,invalid:v.invalid,results,unscored,stopped:true});console.log(JSON.stringify({run:RUN,status:v.status,invalid:v.invalid,results}));
+ process.exitCode=v.exitCode;
 }
-process.exitCode=results.every(r=>r.ok)?0:1;

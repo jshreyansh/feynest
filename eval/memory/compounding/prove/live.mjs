@@ -27,13 +27,15 @@
 // T-55: v1 ships the agent curator only (llama.cpp is out of the package), so
 // L4 here needs LIVE_L4_LOCAL=1 and a dev build with the runtime. Without it L4
 // is run by live-agent-curator.mjs: a real Claude curator in an app terminal.
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { wait, until, freePort, agent, evaluate, cdp, inMain } from "../../../../tests/browser-e2e/lib.mjs";
+// T-60: an agent row whose output says the account hit its limit stops the run, which is then invalid, never a failure.
+import { guardUsageLimit, verdict } from "./usage-limit.ts";
 
 const CLAUDE_MODEL = "claude-sonnet-5-5";
 const CODEX_MODEL = "gpt-6.1-sol";
@@ -169,10 +171,11 @@ function claudeAgent({ prompt, system, terminalId, token, label, allowed = ["mcp
     "--strict-mcp-config", "--mcp-config", JSON.stringify(mcp), "--setting-sources", "project", "--no-session-persistence",
     "--tools", "", "--allowedTools", allowed.join(",")];
   const started = Date.now();
-  let out = "";
-  try { out = execFileSync("claude", args, { cwd: workdesk, env: process.env, encoding: "utf8", timeout: 240_000, maxBuffer: 16 << 20 }); }
-  catch (e) { out = String(e.stdout ?? "") || String(e.message); }
+  const run = spawnSync("claude", args, { cwd: workdesk, env: process.env, encoding: "utf8", timeout: 240_000, maxBuffer: 16 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  const out = run.stdout || String(run.error?.message ?? run.stderr ?? "");
   save(`claude-${label}.json`, out);
+  if (run.stderr) save(`claude-${label}.stderr`, run.stderr);
+  guardUsageLimit(`claude ${label}`, run.stdout, run.stderr);
   let parsed = null;
   try { parsed = JSON.parse(out); } catch {}
   return { text: parsed?.result ?? out, model: parsed?.modelUsage ? Object.keys(parsed.modelUsage).join(",") : CLAUDE_MODEL, ms: Date.now() - started, isError: parsed?.is_error ?? true };
@@ -190,10 +193,11 @@ function codexAgent({ prompt, system, terminalId, token, label }) {
     "-c", `mcp_servers.tacit.env={ TACIT_TERMINAL_ID = ${q(terminalId)}, TACIT_TERMINAL_TOKEN = ${q(token)}, TACIT_PORT_FILE = ${q(conn.portFile)} }`,
     `${system}\n\n---\n\n${prompt}`];
   const started = Date.now();
-  let out = "";
-  try { out = execFileSync("codex", args, { cwd: workdesk, env: process.env, encoding: "utf8", timeout: 300_000, maxBuffer: 16 << 20, stdio: ["ignore", "pipe", "pipe"] }); }
-  catch (e) { out = String(e.stdout ?? "") || String(e.message); }
+  const run = spawnSync("codex", args, { cwd: workdesk, env: process.env, encoding: "utf8", timeout: 300_000, maxBuffer: 16 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  const out = run.stdout || String(run.error?.message ?? run.stderr ?? "");
   save(`codex-${label}.jsonl`, out);
+  if (run.stderr) save(`codex-${label}.stderr`, run.stderr);
+  guardUsageLimit(`codex ${label}`, run.stdout, run.stderr);
   const items = out.split("\n").flatMap((l) => { try { const e = JSON.parse(l); return e.type === "item.completed" ? [e.item] : []; } catch { return []; } });
   const text = items.filter((i) => i.type === "agent_message").map((i) => i.text).at(-1) ?? "";
   const tools = items.filter((i) => i.type === "mcp_tool_call").map((i) => `${i.server}.${i.tool}${i.error ? " (error)" : ""}`);
@@ -442,15 +446,20 @@ async function main() {
   await shot("05-served");
 }
 
+let ended;
 try {
   await main();
 } catch (e) {
+  ended = e;
   console.error(e);
-  results.push({ id: "run", name: "the run finished", ok: false, detail: String(e?.stack ?? e).slice(0, 1000) });
 } finally {
   await stop();
-  save("results.json", { at: new Date().toISOString(), run: RUN, results, evidence });
-  const failed = results.filter((r) => !r.ok).length;
-  console.log(`\n${results.length - failed} passed, ${failed} failed; written to ${RUN}`);
-  process.exit(failed ? 1 : 0);
+  const v = verdict(results, ended);
+  // A usage-limit stop adds no row: the row that hit it is not scored, and the run is marked invalid.
+  if (ended && v.status !== "invalid") results.push({ id: "run", name: "the run finished", ok: false, detail: String(ended?.stack ?? ended).slice(0, 1000) });
+  save("results.json", { at: new Date().toISOString(), run: RUN, status: v.status, invalid: v.invalid, results, evidence });
+  console.log(v.status === "invalid"
+    ? `\nINVALID: ${v.invalid.row} hit the account's usage limit ("${v.invalid.line}"); the run stopped there and nothing after it was scored. ${v.passed} passed, ${v.failed} failed before it; written to ${RUN}`
+    : `\n${v.passed} passed, ${v.failed} failed; written to ${RUN}`);
+  process.exit(v.exitCode);
 }

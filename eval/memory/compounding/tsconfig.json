@@ -17,7 +17,8 @@
   "include": [
     "./**/*.ts",
     "../../../tests/compounding-memory-eval.test.ts",
-    "../../../tests/curator-selection.test.ts"
+    "../../../tests/curator-selection.test.ts",
+    "../../../tests/live-usage-limit.test.ts"
   ],
   "exclude": [
     "./blind-curator-v3/structure.ts"
