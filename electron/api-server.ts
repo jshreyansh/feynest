@@ -1791,7 +1791,13 @@ export class ApiServer {
       throw Object.assign(new Error("version must be the note's version you read (0 for a new note)"), { status: 400 });
     }
 
+    const keep = typeof body?.keep === "string" && body.keep.trim() ? slugify(body.keep) : null;
     const provenance = this.journalProvenance(terminalId);
+    // "This doesn't replace that": undo the link first, so the write below can't make it again.
+    if (keep && scope === "you") {
+      return { ok: false, reason: "Notes about the person are theirs to change; tell them instead." };
+    }
+    const kept = keep ? this.deps.memoryStore.unsupersede(scope, place, name, keep, { by: provenance.node, reason: "the agent said this note doesn't replace it" }) : null;
     const result = this.deps.memoryStore.write(
       scope,
       place,
@@ -1804,10 +1810,11 @@ export class ApiServer {
         harness: provenance.harness,
         tainted: provenance.tainted,
         sources: provenance.session ? [`session:${provenance.session}`] : [],
-        replaces: typeof body?.replaces === "string" ? body.replaces : null,
+        replaces: typeof body?.replaces === "string" && body.replaces.trim() ? body.replaces : null,
       },
       undefined,
-      expected === undefined ? {} : { expectedVersion: expected },
+      // An agent's new note without `replaces` may correct another: Tacit guesses, and says so below.
+      { ...(expected === undefined ? {} : { expectedVersion: expected }), inferReplaces: !keep },
     );
     if (result.action === "add" || result.action === "update") {
       this.deps.recordDecision(
@@ -1821,6 +1828,17 @@ export class ApiServer {
         ? { note: result.scope === "you" ? "Saved; it waits for the person's approval before agents see it." : "Saved; web content reached you this turn, so it waits for the person's approval." }
         : {}),
       ...(result.reason === "duplicate" ? { note: `Already remembered as "${result.name}"; update that one instead.` } : {}),
+      ...(result.replaced?.inferred
+        ? {
+            replaced_note: `This reads as a correction of "${result.replaced.name}", so that note is now outdated (kept, not served). If it isn't, call remember again with name "${result.name}" and keep: "${result.replaced.name}".`,
+          }
+        : {}),
+      ...(result.possiblyReplaces?.length
+        ? {
+            possibly_replaces: `This may replace ${result.possiblyReplaces.map((p) => `"${p.name}" (${p.description})`).join(" or ")}. Both are live now. If this one makes it wrong, call remember again with the same name and replaces: "<that name>".`,
+          }
+        : {}),
+      ...(kept ? { kept: kept.ok ? `"${keep}" is live again; this note no longer replaces it.` : `Nothing undone: ${"detail" in kept && kept.detail ? kept.detail : kept.reason}` } : {}),
     };
   }
 
@@ -2981,6 +2999,6 @@ function noteRecallDoc(note: MemoryNote): RecallDoc {
     text: `${note.name} ${note.description} ${note.body}`,
     nodes: /^terminal:/.test(note.author) ? [note.author] : [],
     actor: note.author,
-    summary: `[${note.scope}${note.native ? `, from ${note.native}` : ""}] ${note.description}: ${note.body.replace(/\s+/g, " ").slice(0, 300)}`,
+    summary: `[${note.scope}${note.native ? `, from ${note.native}` : ""}] ${note.native ? "" : `\`${note.name}\` `}${note.description}: ${note.body.replace(/\s+/g, " ").slice(0, 300)}`,
   };
 }

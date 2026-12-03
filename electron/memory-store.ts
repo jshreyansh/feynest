@@ -58,6 +58,10 @@ export interface MemoryWriteResult {
   /** The note's version after the write (or, on a conflict, the version on disk; 0 = no such note). */
   version?: number;
   reason?: string;
+  /** The note this write marked outdated; `inferred` when Tacit guessed it (no `replaces` was given). */
+  replaced?: { name: string; inferred: boolean; why?: string[] };
+  /** Notes this one may replace, not linked: pass `replaces` to confirm. */
+  possiblyReplaces?: Array<{ name: string; description: string; why: string[] }>;
 }
 
 /** What a change to one note came to. */
@@ -74,6 +78,8 @@ export interface MemoryWriteOptions {
   reason?: string;
   episode?: string;
   task?: string;
+  /** A new note without `replaces`: guess what it corrects in the same scope (agents' remember). */
+  inferReplaces?: boolean;
 }
 
 export interface MemoryStoreOptions {
@@ -240,7 +246,7 @@ export class MemoryStore {
           reason: `the note is at version ${current?.version ?? 0}, not ${opts.expectedVersion}; read it again and retry`,
         };
       }
-      const plan = planWrite(existing, scope, draft, now);
+      const plan = planWrite(existing, scope, draft, now, { inferReplaces: opts.inferReplaces === true });
       if (plan.action === "invalid") return { action: "invalid", scope, name, status: null, filePath: null, reason: plan.reason };
       if (plan.action === "skip") {
         return {
@@ -259,11 +265,17 @@ export class MemoryStore {
         plan.note.status === "pending" ? "proposed" : prev && (prev.status === "active" || prev.status === "recheck") ? "edited" : "admitted";
       const events: LedgerEvent[] = [this.event(dir, plan.note, type, by, now, opts, plan.note.evidence.length ? plan.note.evidence : undefined)];
       const files = [...this.replaceFiles(prev, plan.note)];
+      const guessed = plan.inferred?.replace ?? null;
       if (plan.outdated) {
         files.push(...this.replaceFiles(existing.find((n) => n.name === plan.outdated!.name) ?? null, plan.outdated));
-        events.push(this.event(dir, plan.outdated, "superseded", by, now, opts, undefined, { replacedBy: plan.note.name }));
+        events.push(
+          guessed
+            ? this.event(dir, plan.outdated, "superseded_inferred", by, now, opts, undefined, { replacedBy: plan.note.name, confidence: guessed.confidence, why: guessed.why })
+            : this.event(dir, plan.outdated, "superseded", by, now, opts, undefined, { replacedBy: plan.note.name }),
+        );
       }
       this.commit(dir, { files, events });
+      const suggested = plan.inferred?.suggest ?? [];
       return {
         action: plan.action,
         scope,
@@ -271,6 +283,8 @@ export class MemoryStore {
         status: plan.note.status,
         filePath: path.join(dir, `${plan.note.name}${NOTE_EXT}`),
         version: plan.note.version,
+        ...(plan.outdated ? { replaced: { name: plan.outdated.name, inferred: !!guessed, ...(guessed ? { why: guessed.why } : {}) } } : {}),
+        ...(suggested.length ? { possiblyReplaces: suggested.map(({ name, description, why }) => ({ name, description, why })) } : {}),
       };
     });
     if (result.action === "add" || result.action === "update") this.changed();
@@ -314,9 +328,28 @@ export class MemoryStore {
     return this.transitionAt(this.target(scope, place), name, ["active"], "recheck", "recheck", opts);
   }
 
-  /** Back to active from outdated, archived or recheck. */
+  /**
+   * Back to active from outdated, archived or recheck. An outdated note
+   * comes back unlinked: the note that replaced it no longer says it does.
+   */
   restore(scope: MemoryScope, place: MemoryPlace, name: string, opts: MemoryWriteOptions & { now?: string } = {}): MemoryChange {
     return this.transitionAt(this.target(scope, place), name, ["outdated", "archived", "recheck"], "active", "restored", opts);
+  }
+
+  /**
+   * Undoes a replacement (one Tacit guessed, or one named with `replaces`):
+   * `older` is live again and `newer` no longer replaces it. Both stay;
+   * the ledger records who undid it.
+   */
+  unsupersede(scope: MemoryScope, place: MemoryPlace, newer: string, older: string, opts: MemoryWriteOptions & { now?: string } = {}): MemoryChange {
+    const t = this.target(scope, place);
+    if (!t) return { ok: false, reason: "no-scope" };
+    const old = readNote(path.join(t.dir, `${slugify(older)}${NOTE_EXT}`), scope, null);
+    if (!old) return { ok: false, reason: "missing", detail: `no ${scope} note named ${slugify(older)}` };
+    if (old.status !== "outdated" || old.replacedBy !== slugify(newer)) {
+      return { ok: false, reason: "state", detail: `${old.name} was not replaced by ${slugify(newer)}` };
+    }
+    return this.transitionAt(t, old.name, ["outdated"], "active", "restored", { ...opts, expectedVersion: opts.expectedVersion ?? old.version });
   }
 
   /** The person's own edit: whatever they write is trusted. */
@@ -728,10 +761,19 @@ export class MemoryStore {
       const conflict = this.checkVersion(note, opts.expectedVersion);
       if (conflict) return conflict;
       if (!from.includes(note.status)) return { ok: false, reason: "state", detail: `${note.name} is ${note.status}` };
-      const next: MemoryNote = { ...note, status: to, pendingReason: to === "pending" ? note.pendingReason : null, updated: now };
+      const unlinking = type === "restored" && note.status === "outdated" && note.replacedBy ? note.replacedBy : null;
+      const next: MemoryNote = {
+        ...note,
+        status: to,
+        pendingReason: to === "pending" ? note.pendingReason : null,
+        ...(unlinking ? { replacedBy: null } : {}),
+        updated: now,
+      };
       const by = opts.by ?? "you";
       const files = [...this.replaceFiles(note, next)];
-      const events = [this.event(dir, next, type, by, now, opts)];
+      const events = [this.event(dir, next, type, by, now, opts, undefined, unlinking ? { undid: "superseded", replacedBy: unlinking } : undefined)];
+      const replacer = unlinking ? existing.find((n) => n.name === unlinking && n.supersedes === note.name) : null;
+      if (replacer) files.push(...this.replaceFiles(replacer, { ...replacer, supersedes: null, updated: now }));
       const outdated = type === "admitted" ? supersession(existing, next, now) : null;
       if (outdated) {
         files.push(...this.replaceFiles(existing.find((n) => n.name === outdated.name) ?? null, outdated));

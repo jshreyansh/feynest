@@ -1,4 +1,5 @@
 import { eligibleProcedure, procedureTitle, type ProcedureEnvironment } from "./procedure-serving.js";
+import { guessReplacement, type ReplacementGuess } from "./memory-supersession.js";
 /**
  * Tacit's memory: what every agent on a workdesk should know, whichever CLI
  * it runs, kept by Tacit rather than by any one agent.
@@ -405,7 +406,22 @@ export function parseNote(
 export type WritePlan =
   | { action: "skip"; reason: "unchanged" | "duplicate"; existing: MemoryNote }
   | { action: "invalid"; reason: string }
-  | { action: "add" | "update"; note: MemoryNote; outdated: MemoryNote | null; previous: MemoryNote | null };
+  | {
+      action: "add" | "update";
+      note: MemoryNote;
+      outdated: MemoryNote | null;
+      previous: MemoryNote | null;
+      /** With `inferReplaces`: what the new note was guessed to replace (linked) or may replace (suggested). */
+      inferred?: ReplacementGuess;
+    };
+
+export interface PlanWriteOptions {
+  /**
+   * A new note written without `replaces`: guess the note in this scope it
+   * corrects, and link them when sure (see memory-supersession.ts).
+   */
+  inferReplaces?: boolean;
+}
 
 const normalize = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -430,6 +446,9 @@ export function supersession(existing: readonly MemoryNote[], admitted: MemoryNo
  * - `replaces` marks the named note outdated, pointing at the new one, once
  *   the new one is admitted: a note that waits for approval leaves the one
  *   it replaces current until it is approved;
+ * - with `inferReplaces`, a new note that clearly corrects another one in
+ *   the same scope replaces it as if `replaces` had named it; one that only
+ *   may is suggested, not linked;
  * - a note shaped by web content, or an agent's note about you, waits for
  *   your approval.
  */
@@ -438,6 +457,7 @@ export function planWrite(
   scope: MemoryScope,
   draft: MemoryDraft,
   now: string,
+  opts: PlanWriteOptions = {},
 ): WritePlan {
   const name = slugify(draft.name);
   const same = existing.find((n) => n.name === name) ?? null;
@@ -468,7 +488,11 @@ export function planWrite(
     return { action: "invalid", reason: "A pending change cannot replace a current note in place. Propose it under a new name with replaces." };
   }
 
-  const replacesName = draft.replaces ? slugify(draft.replaces) : null;
+  // Only a new note is guessed about: an update keeps whatever it replaced (or was told to keep).
+  const inferred = opts.inferReplaces && !same && !draft.replaces ? guessReplacement(existing, scope, { ...draft, name }) : undefined;
+  // A note that waits for approval is never linked by a guess.
+  const guessed = inferred?.replace && !pendingReason ? inferred.replace.name : null;
+  const replacesName = draft.replaces ? slugify(draft.replaces) : guessed;
   const replaced = replacesName && replacesName !== name ? existing.find((n) => n.name === replacesName) ?? null : null;
   const contentChanged = !same || normalize(same.body) !== normalize(body) || same.description !== description;
   const procedure = draft.kind === "procedure";
@@ -498,7 +522,14 @@ export function planWrite(
     appliesTo: procedure ? (draft.appliesTo ?? same?.appliesTo ?? null) : null,
   };
   const outdated = note.status === "active" ? supersession(existing, note, now) : null;
-  return { action: same ? "update" : "add", note, outdated, previous: same };
+  let guess: ReplacementGuess | undefined;
+  if (inferred) {
+    // Linked only if the supersession actually happens; otherwise it is a suggestion.
+    const linked = inferred.replace && outdated?.name === inferred.replace.name ? inferred.replace : null;
+    const suggest = [...(inferred.replace && !linked ? [{ ...inferred.replace, confidence: "medium" as const }] : []), ...inferred.suggest];
+    if (linked || suggest.length) guess = { replace: linked, suggest };
+  }
+  return { action: same ? "update" : "add", note, outdated, previous: same, ...(guess ? { inferred: guess } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +547,8 @@ export const LEDGER_EVENT_TYPES = [
   "archived",
   "restored",
   "superseded",
+  /** Tacit guessed the replacement (no `replaces` was given); detail says why. */
+  "superseded_inferred",
   "forgotten",
   "auto-enabled",
   "auto-disabled",
@@ -638,7 +671,9 @@ function renderNote(note: MemoryNote): string {
   const clipped = body.length > NOTE_BODY_LIMIT ? `${body.slice(0, NOTE_BODY_LIMIT).trimEnd()}… (recall "${note.name}" for the rest)` : body;
   const from = note.native ? ` _(from ${NATIVE_LABEL[note.native] ?? note.native}'s own memory)_` : "";
   const indented = clipped.split("\n").join("\n  ");
-  return `- **${note.description}**${from}${indented ? `\n  ${indented}` : ""}`;
+  // The name, so an agent correcting this note can pass it as `replaces`.
+  const name = note.native ? "" : ` \`${note.name}\``;
+  return `- **${note.description}**${name}${from}${indented ? `\n  ${indented}` : ""}`;
 }
 
 /**
@@ -658,7 +693,7 @@ export const MEMORY_HOW_TO = [
   "  - the person states a decision, a rule or a preference (\"we always…\", \"never…\", \"from now on…\");",
   "  - you find something non-obvious that cost effort to learn (a gotcha, a working command, why something is the way it is).",
   "- Choose the scope: `you` for the person's own preferences (they approve it), `workdesk` for goals, decisions and who's on what, `folder` for facts, rules and how-tos about this repository, `worktree` for notes about this branch only.",
-  "- Same `name` updates a note; pass `replaces` when a note makes another one wrong. Don't save what the code or git history already says, or anything secret.",
+  "- Same `name` updates a note. When you save a correction of something a note here says, pass that note's name (in backticks after it) as `replaces`, so agents stop getting the old one. Don't save what the code or git history already says, or anything secret.",
 ].join("\n");
 
 /**

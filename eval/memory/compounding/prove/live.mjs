@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // T-54 live checks, in an isolated dev app started from this checkout:
 //
-//   L1  a correction survives an agent swap
+//   L1  a correction survives an agent swap (T-55: the correcting agent is
+//       told nothing about `replaces`; it gets only the worker brief Tacit
+//       would give it; L1x repeats the correction in fresh folders, with and
+//       without that brief, to see who links the correction: the agent or Tacit)
 //   L2  an unrelated question gets nothing
 //   L3  forget stays forgotten after a reindex and restart
 //   L4  a curator proposal is held for review, approved, then served in a new agent's brief
@@ -102,8 +105,8 @@ const api = async (method, p, body) => {
   return text ? JSON.parse(text) : null;
 };
 let worktree;
-const terminal = async (type) => {
-  const t = await api("POST", "/terminal/create", { worktree, type });
+const terminal = async (type, where = worktree) => {
+  const t = await api("POST", "/terminal/create", { worktree: where, type });
   return t.id ?? t.terminalId ?? t.terminal?.id;
 };
 const tokenOf = async (id) => {
@@ -126,6 +129,21 @@ const grepTree = (dir, needle) => {
   if (fs.existsSync(dir)) walk(dir);
   return hits;
 };
+/** The product's worker brief for a terminal in `cwd`, and the folder's notes with their links and ledger. */
+const liveMemory = (mode, cwd, ...rest) => JSON.parse(execFileSync("pnpm", ["exec", "tsx", "eval/memory/compounding/prove/live-memory.ts", memoryRoot, mode, cwd, ...rest], { cwd: ROOT, encoding: "utf8", env: process.env }));
+const PERSON_CORRECTION = "No, that's wrong: don't add lines to CHANGELOG.md. It's generated at release from docs/changes/, so each change goes in docs/changes/<yyyy-mm-dd>.md, one file per day. Please remember that for every agent.";
+const OLD_NOTE = { name: "changelog-entries", scope: "folder", kind: "decision", description: "Where release changes are written down", body: "Add each change as a line at the top of CHANGELOG.md, under the version heading." };
+/** The system prompt the correcting agent gets: nothing about replaces from the test; with `brief`, Tacit's worker brief. */
+const correctionSystem = (cwd, withBrief) => ["You are an agent in a Tacit terminal. Do not edit files.", ...(withBrief ? ["", liveMemory("brief", cwd, "claude").text] : [])].join("\n");
+/** Who linked the correction: the agent (replaces), Tacit (superseded_inferred), or nobody. */
+function linkOf(mem) {
+  const old = mem.notes.find((n) => n.name === "changelog-entries");
+  const correction = mem.notes.find((n) => n.name !== "changelog-entries" && n.status === "active" && n.supersedes === "changelog-entries")
+    ?? mem.notes.find((n) => n.name !== "changelog-entries" && n.status === "active");
+  const event = mem.ledger.find((e) => e.note === "changelog-entries" && (e.type === "superseded" || e.type === "superseded_inferred"));
+  return { correction: correction?.name ?? null, old: old?.status ?? null, by: event ? (event.type === "superseded_inferred" ? "tacit (inferred)" : "agent (replaces)") : "none", why: event?.detail?.why ?? null, notes: mem.notes.map((n) => `${n.name}:${n.status}`) };
+}
+
 /** Memory notes in a bridge recall/query_memory answer (the record's own entries are listed apart). */
 const recallText = async (a, query) => (await a.call("recall", { query, limit: 8 })).text;
 
@@ -206,20 +224,25 @@ async function main() {
   // The person corrects a real Claude agent; Claude saves the correction itself, through Tacit's remember tool.
   const shellC = await terminal("shell");
   const tokenC = await tokenOf(shellC);
+  const systemC = correctionSystem(worktree, true);
+  save("l1-correction-system.txt", systemC);
   const fix = claudeAgent({
     label: "l1-correction", terminalId: shellC, token: tokenC, allowed: ["mcp__tacit__recall", "mcp__tacit__remember"],
-    system: "You are an agent in a Tacit terminal. When the person corrects you, save the correction to Tacit memory in the same turn (the remember tool; pass replaces when it makes an existing note wrong; use recall to find that note). Do not edit files.",
-    prompt: "No, that's wrong: don't add lines to CHANGELOG.md. It's generated at release from docs/changes/, so each change goes in docs/changes/<yyyy-mm-dd>.md, one file per day. Please remember that for every agent.",
+    system: systemC,
+    prompt: PERSON_CORRECTION,
   });
   save("l1-correction-answer.txt", fix.text);
+  const link = linkOf(liveMemory("notes", worktree));
+  save("l1-link.json", link);
+  check("L1", "the test told the correcting agent nothing about replaces", !/replaces/.test(systemC.replace(/pass that note's name[^\n]*`replaces`[^\n]*/g, "")) && !/replaces/.test(PERSON_CORRECTION), "only the product's own brief line and tool description mention it");
   const noteOf = (file) => { const t = fs.readFileSync(file, "utf8"); return { file, name: /^name:\s*(.+)$/m.exec(t)?.[1]?.trim(), status: /^status:\s*(.+)$/m.exec(t)?.[1]?.trim() ?? "active" }; };
   const notesNow = () => grepTree(memoryRoot, "changelog").concat(grepTree(memoryRoot, "CHANGELOG")).filter((p) => p.endsWith(".md") && !p.includes("/history/") && !p.includes("/.")).map((p) => noteOf(path.join(home, p)));
   const saved = [...new Map(notesNow().map((n) => [n.file, n])).values()];
   save("l1-notes-after-correction.json", saved);
   const correction = saved.find((n) => n.name !== "changelog-entries" && n.status === "active" && fs.readFileSync(n.file, "utf8").includes("docs/changes"));
   const old = saved.find((n) => n.name === "changelog-entries");
-  evidence.l1Correction = { backend: "claude", model: fix.model, ms: fix.ms, note: correction?.name ?? null, old: old?.status ?? null };
-  check("L1", `a real Claude agent (${fix.model}) saved the person's correction, replacing the old note`, !!correction && old?.status !== "active", JSON.stringify({ correction: correction?.name, old: old?.status }));
+  evidence.l1Correction = { backend: "claude", model: fix.model, ms: fix.ms, note: correction?.name ?? null, old: old?.status ?? null, linkedBy: link.by, why: link.why };
+  check("L1", `a real Claude agent (${fix.model}) saved the person's correction, replacing the old note (linked by: ${link.by})`, !!correction && old?.status !== "active", JSON.stringify({ correction: correction?.name, old: old?.status, linkedBy: link.by }));
   const name = correction?.name ?? "(none)";
   const opencodeAfter = await terminal("opencode");
   const briefAfter = await brief(opencodeAfter);
@@ -248,6 +271,29 @@ async function main() {
   save("l1-recall-old-words.txt", recallOld);
   // Recall answers with each note's summary (description: body), not its slug.
   check("L1", "recall with the old note's own words returns the correction, not the outdated note", recallOld.includes("docs/changes") && !recallOld.includes("under the version heading"), recallOld.slice(0, 300));
+
+  // ── L1x: the same correction in fresh folders, with and without the brief ─
+  console.log("\nL1x the same correction, repeated in fresh folders");
+  evidence.l1x = [];
+  for (const [i, withBrief] of [[1, true], [2, true], [3, false], [4, false]]) {
+    const repo = path.join(RUN, "workdesk", `trial-${i}`);
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, "CHANGELOG.md"), "# Changelog\n");
+    const g = (...a) => execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", ...a], { cwd: repo, stdio: "ignore" });
+    g("init", "-q", "-b", "main"); g("add", "."); g("commit", "-qm", "init");
+    const added = await api("POST", "/project/add", { path: repo });
+    const wt = (added.worktrees ?? added.project?.worktrees)?.[0]?.path ?? repo;
+    const first = await agentFor(await terminal("shell", wt));
+    await first.call("remember", OLD_NOTE);
+    const shell = await terminal("shell", wt);
+    const token = await tokenOf(shell);
+    const system = correctionSystem(wt, withBrief);
+    const r = claudeAgent({ label: `l1x-${i}`, terminalId: shell, token, allowed: ["mcp__tacit__recall", "mcp__tacit__remember"], system, prompt: PERSON_CORRECTION });
+    const l = linkOf(liveMemory("notes", wt));
+    save(`l1x-${i}.json`, { withBrief, answer: r.text, ...l });
+    evidence.l1x.push({ trial: i, withBrief, model: r.model, ...l });
+    check("L1x", `trial ${i} (${withBrief ? "with" : "without"} the brief): a real Claude agent's correction leaves one live note (linked by: ${l.by})`, !!l.correction && l.old !== "active", JSON.stringify(l));
+  }
 
   // ── L2: an unrelated question gets nothing ──────────────────────────────
   console.log("\nL2 an unrelated question gets nothing");
@@ -368,7 +414,7 @@ async function main() {
   await shot("04-held");
   const approved = JSON.parse(execFileSync("pnpm", ["exec", "tsx", "eval/memory/compounding/prove/live-curator.ts", memoryRoot, "approve", "--match", "80 char|task id"], { cwd: ROOT, encoding: "utf8", env: process.env }));
   save("l4-approve.json", approved);
-  check("L4", "the person approves the correct proposal", approved.some((i) => i.decision === "approved" && i.result?.action === "admitted"), JSON.stringify(approved.map((i) => [i.decision, i.result?.action])));
+  check("L4", "the person approves the correct proposal", approved.some((i) => i.decision === "approved" && ["add", "update"].includes(i.result?.action) && i.result?.status === "active"), JSON.stringify(approved.map((i) => [i.decision, i.result?.action])));
   await wait(2000);
   const fresh = await terminal("opencode");
   const briefServed = await brief(fresh);

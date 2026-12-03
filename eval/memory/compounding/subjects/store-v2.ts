@@ -55,7 +55,10 @@ class StoreV2Subject extends TodaySubject {
   }
 
   override async storeState(): Promise<StoreState> {
-    return { ...await super.storeState(), ledger: this.memory.readLedger() };
+    // The frozen contract predates guessed replacements (T-55): it sees them as superseded, marked inferred.
+    const ledger = this.memory.readLedger().map((e) =>
+      e.type === "superseded_inferred" ? { ...e, type: "superseded" as const, detail: { ...e.detail, inferred: true } } : { ...e, type: e.type });
+    return { ...await super.storeState(), ledger };
   }
 }
 

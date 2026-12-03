@@ -865,7 +865,7 @@ export function createTacitBridgeServer(): McpServer {
     {
       title: "Save to Tacit memory",
       description:
-        "Saves a note to Tacit's memory, which every agent on this workdesk gets at start whichever CLI it runs (Claude, Codex, OpenCode…), so the next agent doesn't start cold. Save in the same turn you learn it, without being asked: when the person corrects you or says the repo is out of date, states a decision, rule or preference, or you find a gotcha. Save what someone would otherwise have to re-learn: decisions and why, the person's corrections and preferences, how to run or release things, gotchas. Not transient status, and not what the code or git history already says. The same `name` updates that note instead of adding another; pass `replaces` when this note makes another one wrong. Notes written after reading web content wait for the person's approval.",
+        "Saves a note to Tacit's memory, which every agent on this workdesk gets at start whichever CLI it runs (Claude, Codex, OpenCode…), so the next agent doesn't start cold. Save in the same turn you learn it, without being asked: when the person corrects you or says the repo is out of date, states a decision, rule or preference, or you find a gotcha. Save what someone would otherwise have to re-learn: decisions and why, the person's corrections and preferences, how to run or release things, gotchas. Not transient status, and not what the code or git history already says. The same `name` updates that note instead of adding another. When this note corrects or changes what an earlier note says (the brief and recall show each note's name in backticks), pass that name as `replaces`; otherwise both stay live and every agent gets both. If you leave it out, Tacit may link the correction itself and say so in the result (undo with `keep`). Notes written after reading web content wait for the person's approval.",
       inputSchema: {
         name: z.string().describe("kebab-case slug, e.g. 'release-steps'; the same name updates the note"),
         description: z.string().describe("One line: what this note is"),
@@ -882,7 +882,11 @@ export function createTacitBridgeServer(): McpServer {
         replaces: z
           .string()
           .optional()
-          .describe("Name of a note in the same scope this one makes wrong; it's marked outdated once this one is live (a note waiting for approval leaves it current until approved)"),
+          .describe("Name of the note in the same scope this one corrects or makes wrong (shown in backticks in the brief and recall). It's marked outdated, kept but no longer served, once this one is live; a note waiting for approval leaves it current until approved. Pass it whenever you save a correction."),
+        keep: z
+          .string()
+          .optional()
+          .describe("Name of a note this one does NOT replace: undoes a replacement Tacit guessed (see replaced_note in the result) so both stay live"),
         version: z
           .number()
           .int()
@@ -891,7 +895,7 @@ export function createTacitBridgeServer(): McpServer {
           .describe("To update safely: the note's version as you read it (0 for a new note). If someone changed it since, nothing is saved and you get a conflict with the current version."),
       },
     },
-    async ({ name, description, body, scope, kind, type, replaces, version }) => {
+    async ({ name, description, body, scope, kind, type, replaces, keep, version }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Tacit terminal.");
@@ -899,7 +903,7 @@ export function createTacitBridgeServer(): McpServer {
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/remember`,
-        { name, description, body, scope, kind, type, replaces, version },
+        { name, description, body, scope, kind, type, replaces, keep, version },
       );
       return textResult(JSON.stringify(result, null, 2));
     },
