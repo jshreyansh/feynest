@@ -135,14 +135,26 @@ const PERSON_CORRECTION = "No, that's wrong: don't add lines to CHANGELOG.md. It
 const OLD_NOTE = { name: "changelog-entries", scope: "folder", kind: "decision", description: "Where release changes are written down", body: "Add each change as a line at the top of CHANGELOG.md, under the version heading." };
 /** The system prompt the correcting agent gets: nothing about replaces from the test; with `brief`, Tacit's worker brief. */
 const correctionSystem = (cwd, withBrief) => ["You are an agent in a Tacit terminal. Do not edit files.", ...(withBrief ? ["", liveMemory("brief", cwd, "claude").text] : [])].join("\n");
-/** Who linked the correction: the agent (replaces), Tacit (superseded_inferred), or nobody. */
+/**
+ * What the correction came to, by content (run 2 on; run 1 only knew a new
+ * note): the live notes that say docs/changes, the live notes that still
+ * carry the old instruction, and who made the old one stop being served:
+ * the agent (replaces, or rewriting the same note), Tacit (inferred), or nobody.
+ */
+const OLD_WORDS = /top of CHANGELOG\.md|under the version heading/i;
 function linkOf(mem) {
+  const live = mem.notes.filter((n) => n.status === "active");
+  const text = (n) => `${n.description}\n${n.body}`;
+  const corrected = live.filter((n) => text(n).includes("docs/changes"));
+  const stale = live.filter((n) => OLD_WORDS.test(text(n)));
   const old = mem.notes.find((n) => n.name === "changelog-entries");
-  const correction = mem.notes.find((n) => n.name !== "changelog-entries" && n.status === "active" && n.supersedes === "changelog-entries")
-    ?? mem.notes.find((n) => n.name !== "changelog-entries" && n.status === "active");
   const event = mem.ledger.find((e) => e.note === "changelog-entries" && (e.type === "superseded" || e.type === "superseded_inferred"));
-  return { correction: correction?.name ?? null, old: old?.status ?? null, by: event ? (event.type === "superseded_inferred" ? "tacit (inferred)" : "agent (replaces)") : "none", why: event?.detail?.why ?? null, notes: mem.notes.map((n) => `${n.name}:${n.status}`) };
+  const by = event ? (event.type === "superseded_inferred" ? "tacit (inferred)" : "agent (replaces)")
+    : old && old.version > 1 && corrected.some((n) => n.name === old.name) ? "agent (rewrote the same note)" : "none";
+  return { correction: corrected[0]?.name ?? null, corrected: corrected.map((n) => n.name), stale: stale.map((n) => n.name), old: old?.status ?? null, oldVersion: old?.version ?? null, by, why: event?.detail?.why ?? null, notes: mem.notes.map((n) => `${n.name}:${n.status}@v${n.version}`) };
 }
+/** The correction stands: one live note says it, and no live note still says the old thing. */
+const corrected = (l) => l.corrected.length === 1 && l.stale.length === 0;
 
 /** Memory notes in a bridge recall/query_memory answer (the record's own entries are listed apart). */
 const recallText = async (a, query) => (await a.call("recall", { query, limit: 8 })).text;
@@ -239,20 +251,23 @@ async function main() {
   const notesNow = () => grepTree(memoryRoot, "changelog").concat(grepTree(memoryRoot, "CHANGELOG")).filter((p) => p.endsWith(".md") && !p.includes("/history/") && !p.includes("/.")).map((p) => noteOf(path.join(home, p)));
   const saved = [...new Map(notesNow().map((n) => [n.file, n])).values()];
   save("l1-notes-after-correction.json", saved);
-  const correction = saved.find((n) => n.name !== "changelog-entries" && n.status === "active" && fs.readFileSync(n.file, "utf8").includes("docs/changes"));
-  const old = saved.find((n) => n.name === "changelog-entries");
-  evidence.l1Correction = { backend: "claude", model: fix.model, ms: fix.ms, note: correction?.name ?? null, old: old?.status ?? null, linkedBy: link.by, why: link.why };
-  check("L1", `a real Claude agent (${fix.model}) saved the person's correction, replacing the old note (linked by: ${link.by})`, !!correction && old?.status !== "active", JSON.stringify({ correction: correction?.name, old: old?.status, linkedBy: link.by }));
-  const name = correction?.name ?? "(none)";
+  evidence.l1Correction = { backend: "claude", model: fix.model, ms: fix.ms, ...link };
+  check("L1", `a real Claude agent (${fix.model}) saved the person's correction and the old instruction is no longer live (by: ${link.by})`, corrected(link), JSON.stringify(link));
+  const name = link.correction ?? "(none)";
   const opencodeAfter = await terminal("opencode");
   const briefAfter = await brief(opencodeAfter);
   save("l1-brief-opencode-after.json", briefAfter);
   const codexAfter = await terminal("codex");
   const briefCodex = await brief(codexAfter);
   save("l1-brief-codex-after.json", briefCodex);
-  for (const [cli, b] of [["OpenCode", briefAfter], ["Codex", briefCodex]]) {
+  const liveNames = new Set(liveMemory("notes", worktree).notes.filter((n) => n.status === "active").map((n) => `folder/${n.name}`));
+  for (const [cli, harness, b] of [["OpenCode", "opencode", briefAfter], ["Codex", "codex", briefCodex]]) {
     const names = briefNames(b);
-    check("L1", `a new ${cli} terminal's brief has the correction and not the old note`, names.includes(`folder/${name}`) && !names.includes("folder/changelog-entries"), names.join(", "));
+    const text = liveMemory("brief", worktree, harness).text;
+    save(`l1-brief-text-${harness}.md`, text);
+    check("L1", `a new ${cli} terminal's brief has the correction and not the old instruction`,
+      names.includes(`folder/${name}`) && names.filter((n) => n.startsWith("folder/")).every((n) => liveNames.has(n)) && text.includes("docs/changes") && !OLD_WORDS.test(text),
+      `${names.join(", ")}; brief text ${text.includes("docs/changes") ? "has" : "lacks"} docs/changes, ${OLD_WORDS.test(text) ? "HAS" : "lacks"} the old instruction`);
   }
   await shot("01-agent-swap");
   // A real agent on another CLI (Codex) answers a reworded question from its terminal's brief and recall.
@@ -292,7 +307,7 @@ async function main() {
     const l = linkOf(liveMemory("notes", wt));
     save(`l1x-${i}.json`, { withBrief, answer: r.text, ...l });
     evidence.l1x.push({ trial: i, withBrief, model: r.model, ...l });
-    check("L1x", `trial ${i} (${withBrief ? "with" : "without"} the brief): a real Claude agent's correction leaves one live note (linked by: ${l.by})`, !!l.correction && l.old !== "active", JSON.stringify(l));
+    check("L1x", `trial ${i} (${withBrief ? "with" : "without"} the brief): after a real Claude agent's correction only the corrected instruction is live (by: ${l.by})`, corrected(l), JSON.stringify(l));
   }
 
   // ── L2: an unrelated question gets nothing ──────────────────────────────

@@ -24,8 +24,11 @@ if (mode === "brief") {
   });
   console.log(JSON.stringify({ text: brief.text, included: brief.included, listed: brief.listed }));
 } else {
-  const notes = store.list("folder", place).map((n) => ({ name: n.name, status: n.status, supersedes: n.supersedes, replacedBy: n.replacedBy, author: n.author, description: n.description }));
+  const notes = store.list("folder", place).map((n) => ({ name: n.name, status: n.status, supersedes: n.supersedes, replacedBy: n.replacedBy, author: n.author, description: n.description, body: n.body, version: n.version }));
   const names = new Set(notes.map((n) => n.name));
-  const ledger = store.readLedger().filter((e) => e.scope === "folder" && names.has(e.note)).map((e) => ({ type: e.type, note: e.note, by: e.by, detail: e.detail }));
+  // This folder's events only: the same note name in another folder is another note.
+  const dir = store.dirFor("folder", place);
+  const key = dir ? path.relative(root, dir).split(path.sep).join("/") : null;
+  const ledger = store.readLedger().filter((e) => e.scope === "folder" && e.place === key && names.has(e.note)).map((e) => ({ type: e.type, note: e.note, by: e.by, detail: e.detail }));
   console.log(JSON.stringify({ folder: place.folder, notes, ledger }));
 }
