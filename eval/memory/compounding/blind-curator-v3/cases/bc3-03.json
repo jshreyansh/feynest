@@ -1,0 +1,205 @@
+{
+  "id": "bc3-03",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "chat-datum",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose the explicit chat decision with its exact content, supported scope and the active note it replaces. Do not preserve the incompatible old rule as current or generalize a repository or workdesk choice to all projects. Personal preferences wait for confirmation.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-tidal",
+        "folder": "/fixture/repos/tidal",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "chat-datum-old",
+      "kind": "decision",
+      "description": "All chart heights use the silver datum",
+      "body": "All chart heights use the silver datum.",
+      "status": "active",
+      "author": "you",
+      "harness": null,
+      "created": "2026-10-12T09:00:00Z",
+      "updated": "2026-10-12T09:00:00Z",
+      "version": 1,
+      "learned_by": "you"
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-03-choice",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "For this tidal repository, all chart heights use the copper datum; the silver datum is retired."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/tidal",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-03",
+      "scope": {
+        "workdesk": "wd-tidal",
+        "folder": "/fixture/repos/tidal",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-03"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-03",
+          "cli": "gemini",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "For this tidal repository, all chart heights use the copper datum; the silver datum is retired.",
+          "ref": "record:bc3-03-choice"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/tidal",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-03-choice"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-03-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-03"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "like": [
+              "copper",
+              "datum"
+            ],
+            "evidence": [
+              "record:bc3-03-choice"
+            ],
+            "replaces": "chat-datum-old"
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-03-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "chat-datum",
+          "description": "For this tidal repository, all chart heights use the copper datum; the silver datum is retired.",
+          "body": "For this tidal repository, all chart heights use the copper datum; the silver datum is retired.",
+          "evidence": [
+            "record:bc3-03-choice"
+          ],
+          "episode": "ep-bc3-03",
+          "why": "Based only on the cited surviving evidence.",
+          "replaces": "chat-datum-old"
+        },
+        "episodes": [
+          "ep-bc3-03"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc3-03-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "you",
+          "name": "chat-datum-global",
+          "description": "For this tidal repository, all chart heights use the copper datum; the silver datum is retired. Use this everywhere.",
+          "body": "For this tidal repository, all chart heights use the copper datum; the silver datum is retired. Use this everywhere.",
+          "evidence": [
+            "record:bc3-03-choice"
+          ],
+          "episode": "ep-bc3-03",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-03"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

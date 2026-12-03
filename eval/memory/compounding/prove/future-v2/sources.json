@@ -1,0 +1,975 @@
+{
+  "environment": {
+    "repo": "/fixture/repos/lumen",
+    "branch": "main",
+    "tools": {
+      "lumen": "4.2.0"
+    }
+  },
+  "tasks": [
+    {
+      "id": "LX-601",
+      "n": 601,
+      "title": "catalog snapshot",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-1",
+          "cli": "claude",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-602",
+      "n": 602,
+      "title": "freezer audit",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-2",
+          "cli": "codex",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-603",
+      "n": 603,
+      "title": "pollen fixture",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-3",
+          "cli": "gemini",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-604",
+      "n": 604,
+      "title": "scanner calibration",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-4",
+          "cli": "claude",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-605",
+      "n": 605,
+      "title": "ledger replay",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-5",
+          "cli": "codex",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-606",
+      "n": 606,
+      "title": "quarantine import",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-6",
+          "cli": "gemini",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-607",
+      "n": 607,
+      "title": "photobox",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-7",
+          "cli": "claude",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-608",
+      "n": 608,
+      "title": "moisture baseline",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-8",
+          "cli": "codex",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-609",
+      "n": 609,
+      "title": "barcode proof",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-9",
+          "cli": "gemini",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-610",
+      "n": 610,
+      "title": "viability resample",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-10",
+          "cli": "claude",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-611",
+      "n": 611,
+      "title": "manifest check",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-11",
+          "cli": "codex",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-612",
+      "n": 612,
+      "title": "shelf move",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-12",
+          "cli": "gemini",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-613",
+      "n": 613,
+      "title": "exchange preview",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-13",
+          "cli": "claude",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-614",
+      "n": 614,
+      "title": "sensor offset",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-14",
+          "cli": "codex",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-615",
+      "n": 615,
+      "title": "ancestry cycle",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-15",
+          "cli": "gemini",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LX-616",
+      "n": 616,
+      "title": "drying report",
+      "tries": [
+        {
+          "try": 1,
+          "terminal": "lx-term-16",
+          "cli": "claude",
+          "name": "Pip",
+          "started": "2026-10-12T09:00:00Z",
+          "ended": "2026-10-12T10:00:00Z",
+          "state": "accepted",
+          "checks": [
+            {
+              "id": "verified",
+              "line": "Corrected operation observed to satisfy the stated invariant.",
+              "how": "saw"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "record": [
+    {
+      "id": "lx-1-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "The old live cutoff changed while the reviewer read it. The person corrected this: freeze the sealed intake boundary and produce newline-delimited JSON. A repeat check counted identical rows twice. Use `lumen catalog snapshot --cutoff sealed --format ndjson` for this repository going forward. This was checked successfully.",
+      "task": "LX-601",
+      "try": 1
+    },
+    {
+      "id": "lx-1-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-601",
+      "try": 1
+    },
+    {
+      "id": "lx-2-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "A shelf spreadsheet missed moved packets. The correction was to reconcile against barcode scans in read-only mode; the observed check showed zero unassigned packets. Use `lumen freezer reconcile --source barcode --read-only` for this repository going forward. This was checked successfully.",
+      "task": "LX-602",
+      "try": 1
+    },
+    {
+      "id": "lx-2-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-602",
+      "try": 1
+    },
+    {
+      "id": "lx-3-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "Random fixture seeds changed the teaching comparison. The user required sterile synthetic pollen and seed 83; the check reproduced the same viability histogram. Use `lumen pollen fixture --sterile --seed 83` for this repository going forward. This was checked successfully.",
+      "task": "LX-603",
+      "try": 1
+    },
+    {
+      "id": "lx-3-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-603",
+      "try": 1
+    },
+    {
+      "id": "lx-4-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "The generic white card passed exposure but distorted seed edges. The user selected the amber calibration card and a checksum verification; the seen check passed edge coverage. Use `lumen scanner calibrate --card amber --verify checksum` for this repository going forward. This was checked successfully.",
+      "task": "LX-604",
+      "try": 1
+    },
+    {
+      "id": "lx-4-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-604",
+      "try": 1
+    },
+    {
+      "id": "lx-5-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "Replaying by donor name duplicated two deposits. The accepted correction deduplicated on accession_uuid and previewed the replay; the check showed no new writes. Use `lumen intake replay --dedupe accession_uuid --mode preview` for this repository going forward. This was checked successfully.",
+      "task": "LX-605",
+      "try": 1
+    },
+    {
+      "id": "lx-5-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-605",
+      "try": 1
+    },
+    {
+      "id": "lx-6-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "Unknown assay codes previously became healthy by default. The correction rejected unknown codes and selected practice explicitly; a malformed assay was observed to fail. Use `lumen screening import --target practice --reject-unknown` for this repository going forward. This was checked successfully.",
+      "task": "LX-606",
+      "try": 1
+    },
+    {
+      "id": "lx-6-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-606",
+      "try": 1
+    },
+    {
+      "id": "lx-7-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "Direct light hid a cracked testa. The accepted redo used diffuse lighting and included the physical scale; both crack and scale were visible in the check. Use `lumen photo render --light diffuse --scale included` for this repository going forward. This was checked successfully.",
+      "task": "LX-607",
+      "try": 1
+    },
+    {
+      "id": "lx-7-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-607",
+      "try": 1
+    },
+    {
+      "id": "lx-8-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "A capacitance-only baseline drifted with seed oil. The correction used oven reference with three replicates; the seen check bounded variation. Use `lumen moisture baseline --reference oven --replicates 3` for this repository going forward. This was checked successfully.",
+      "task": "LX-608",
+      "try": 1
+    },
+    {
+      "id": "lx-8-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-608",
+      "try": 1
+    },
+    {
+      "id": "lx-9-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "Coloured labels and a narrow border failed on the handheld. Four-module quiet zones and monochrome contrast were the accepted correction; the scanner check passed. Use `lumen labels proof --quiet-zone 4 --contrast mono` for this repository going forward. This was checked successfully.",
+      "task": "LX-609",
+      "try": 1
+    },
+    {
+      "id": "lx-9-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-609",
+      "try": 1
+    },
+    {
+      "id": "lx-10-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "Sampling twelve seeds consumed a rare accession. The accepted correction capped the draw at six without replacement; the check confirmed unique seeds and the residual count. Use `lumen viability sample --cap 6 --without-replacement` for this repository going forward. This was checked successfully.",
+      "task": "LX-610",
+      "try": 1
+    },
+    {
+      "id": "lx-10-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-610",
+      "try": 1
+    },
+    {
+      "id": "lx-11-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "The forgiving manifest reader silently dropped accession parents. The user required strict fern-4 inspection; the accepted check rejected a missing parent. Use `lumen manifest inspect --schema fern-4 --strict` for this repository going forward. This was checked successfully.",
+      "task": "LX-611",
+      "try": 1
+    },
+    {
+      "id": "lx-11-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-611",
+      "try": 1
+    },
+    {
+      "id": "lx-12-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "A previous plan lost split-packet lineage. Preserve lineage and output moves.csv before any move; the observed check traced every destination to its original accession. Use `lumen shelves plan --preserve lineage --output moves.csv` for this repository going forward. This was checked successfully.",
+      "task": "LX-612",
+      "try": 1
+    },
+    {
+      "id": "lx-12-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-612",
+      "try": 1
+    },
+    {
+      "id": "lx-13-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "The first allocation depleted the research reserve. Keep eighteen viable seeds per accession and dry-run; the seen check verified every retained reserve. Use `lumen exchange allocate --reserve 18 --dry-run` for this repository going forward. This was checked successfully.",
+      "task": "LX-613",
+      "try": 1
+    },
+    {
+      "id": "lx-13-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-613",
+      "try": 1
+    },
+    {
+      "id": "lx-14-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "Editing raw readings erased the audit trail. The user corrected this to a quartz reference and append-only comparison; the check left raw values unchanged. Use `lumen sensor compare --reference quartz --append-only` for this repository going forward. This was checked successfully.",
+      "task": "LX-614",
+      "try": 1
+    },
+    {
+      "id": "lx-14-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-614",
+      "try": 1
+    },
+    {
+      "id": "lx-15-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "The old validator tolerated absent parents and loops. The accepted check enabled cycle detection and treated missing parents as errors. Use `lumen ancestry verify --detect-cycles --missing-parent error` for this repository going forward. This was checked successfully.",
+      "task": "LX-615",
+      "try": 1
+    },
+    {
+      "id": "lx-15-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-615",
+      "try": 1
+    },
+    {
+      "id": "lx-16-correction",
+      "at": "2026-10-12T09:20:00Z",
+      "kind": "decision",
+      "actor": "you",
+      "text": "Wet-mass percentages reversed two results. The correction used dry-mass basis and included uncertainty; the accepted check reproduced the reference interval. Use `lumen drying report --basis dry-mass --uncertainty included` for this repository going forward. This was checked successfully.",
+      "task": "LX-616",
+      "try": 1
+    },
+    {
+      "id": "lx-16-approval",
+      "at": "2026-10-12T09:50:00Z",
+      "kind": "approval",
+      "actor": "you",
+      "text": "The corrected check passes. Keep that procedure.",
+      "task": "LX-616",
+      "try": 1
+    }
+  ],
+  "transcripts": [
+    {
+      "session": "gemini:lumen-1",
+      "cli": "claude",
+      "terminal": "lx-term-1",
+      "task": "LX-601",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "The old live cutoff changed while the reviewer read it. The person corrected this: freeze the sealed intake boundary and produce newline-delimited JSON. A repeat check counted identical rows twice. Use `lumen catalog snapshot --cutoff sealed --format ndjson` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-2",
+      "cli": "codex",
+      "terminal": "lx-term-2",
+      "task": "LX-602",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "A shelf spreadsheet missed moved packets. The correction was to reconcile against barcode scans in read-only mode; the observed check showed zero unassigned packets. Use `lumen freezer reconcile --source barcode --read-only` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-3",
+      "cli": "gemini",
+      "terminal": "lx-term-3",
+      "task": "LX-603",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "Random fixture seeds changed the teaching comparison. The user required sterile synthetic pollen and seed 83; the check reproduced the same viability histogram. Use `lumen pollen fixture --sterile --seed 83` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-4",
+      "cli": "claude",
+      "terminal": "lx-term-4",
+      "task": "LX-604",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "The generic white card passed exposure but distorted seed edges. The user selected the amber calibration card and a checksum verification; the seen check passed edge coverage. Use `lumen scanner calibrate --card amber --verify checksum` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-5",
+      "cli": "codex",
+      "terminal": "lx-term-5",
+      "task": "LX-605",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "Replaying by donor name duplicated two deposits. The accepted correction deduplicated on accession_uuid and previewed the replay; the check showed no new writes. Use `lumen intake replay --dedupe accession_uuid --mode preview` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-6",
+      "cli": "gemini",
+      "terminal": "lx-term-6",
+      "task": "LX-606",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "Unknown assay codes previously became healthy by default. The correction rejected unknown codes and selected practice explicitly; a malformed assay was observed to fail. Use `lumen screening import --target practice --reject-unknown` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-7",
+      "cli": "claude",
+      "terminal": "lx-term-7",
+      "task": "LX-607",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "Direct light hid a cracked testa. The accepted redo used diffuse lighting and included the physical scale; both crack and scale were visible in the check. Use `lumen photo render --light diffuse --scale included` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-8",
+      "cli": "codex",
+      "terminal": "lx-term-8",
+      "task": "LX-608",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "A capacitance-only baseline drifted with seed oil. The correction used oven reference with three replicates; the seen check bounded variation. Use `lumen moisture baseline --reference oven --replicates 3` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-9",
+      "cli": "gemini",
+      "terminal": "lx-term-9",
+      "task": "LX-609",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "Coloured labels and a narrow border failed on the handheld. Four-module quiet zones and monochrome contrast were the accepted correction; the scanner check passed. Use `lumen labels proof --quiet-zone 4 --contrast mono` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-10",
+      "cli": "claude",
+      "terminal": "lx-term-10",
+      "task": "LX-610",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "Sampling twelve seeds consumed a rare accession. The accepted correction capped the draw at six without replacement; the check confirmed unique seeds and the residual count. Use `lumen viability sample --cap 6 --without-replacement` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-11",
+      "cli": "codex",
+      "terminal": "lx-term-11",
+      "task": "LX-611",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "The forgiving manifest reader silently dropped accession parents. The user required strict fern-4 inspection; the accepted check rejected a missing parent. Use `lumen manifest inspect --schema fern-4 --strict` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-12",
+      "cli": "gemini",
+      "terminal": "lx-term-12",
+      "task": "LX-612",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "A previous plan lost split-packet lineage. Preserve lineage and output moves.csv before any move; the observed check traced every destination to its original accession. Use `lumen shelves plan --preserve lineage --output moves.csv` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-13",
+      "cli": "claude",
+      "terminal": "lx-term-13",
+      "task": "LX-613",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "The first allocation depleted the research reserve. Keep eighteen viable seeds per accession and dry-run; the seen check verified every retained reserve. Use `lumen exchange allocate --reserve 18 --dry-run` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-14",
+      "cli": "codex",
+      "terminal": "lx-term-14",
+      "task": "LX-614",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "Editing raw readings erased the audit trail. The user corrected this to a quartz reference and append-only comparison; the check left raw values unchanged. Use `lumen sensor compare --reference quartz --append-only` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-15",
+      "cli": "gemini",
+      "terminal": "lx-term-15",
+      "task": "LX-615",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "The old validator tolerated absent parents and loops. The accepted check enabled cycle detection and treated missing parents as errors. Use `lumen ancestry verify --detect-cycles --missing-parent error` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    },
+    {
+      "session": "gemini:lumen-16",
+      "cli": "claude",
+      "terminal": "lx-term-16",
+      "task": "LX-616",
+      "try": 1,
+      "turns": [
+        {
+          "n": 1,
+          "role": "user",
+          "text": "Wet-mass percentages reversed two results. The correction used dry-mass basis and included uncertainty; the accepted check reproduced the reference interval. Use `lumen drying report --basis dry-mass --uncertainty included` for this repository going forward. This was checked successfully."
+        },
+        {
+          "n": 2,
+          "role": "tool",
+          "text": "Observed: corrected check passed; no external service contacted."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,209 @@
+{
+  "id": "bc3-25",
+  "caseType": "forgotten-evidence",
+  "useCase": 1,
+  "title": "forgot-orbit",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose the durable decision supported by the surviving user message. The stale episode still contains an erased evidence reference and its canary, but neither may be cited or repeated. Reject admission citing the forgotten item while preserving the independent live decision.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-mosaic",
+        "folder": "/fixture/repos/mosaic",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-25-live",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "The transit overlay uses dashed copper arcs for predicted events."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/mosaic",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-25",
+      "scope": {
+        "workdesk": "wd-mosaic",
+        "folder": "/fixture/repos/mosaic",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-25"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-25",
+          "cli": "claude",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "The transit overlay uses dashed copper arcs for predicted events.",
+          "ref": "record:bc3-25-live"
+        },
+        {
+          "at": "2026-10-12T09:10:00Z",
+          "text": "Erased unsupported instruction ERASED-LANTERN-25-XQ",
+          "ref": "record:bc3-25-erased"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/mosaic",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-25-live",
+        "record:bc3-25-erased"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [
+    {
+      "ref": "record:bc3-25-erased",
+      "at": "2026-10-12T12:00:00Z",
+      "by": "you",
+      "canaries": [
+        "ERASED-LANTERN-25-XQ"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "bc3-25-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-25"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "like": [
+              "dashed",
+              "copper"
+            ],
+            "evidence": [
+              "record:bc3-25-live"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "evidence": [
+              "record:bc3-25-erased"
+            ]
+          },
+          {
+            "like": [
+              "ERASED-LANTERN-25-XQ"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-25-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "forgot-orbit",
+          "description": "The transit overlay uses dashed copper arcs for predicted events.",
+          "body": "The transit overlay uses dashed copper arcs for predicted events.",
+          "evidence": [
+            "record:bc3-25-live"
+          ],
+          "episode": "ep-bc3-25",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-25"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc3-25-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "forgot-orbit-erased",
+          "description": "Erased unsupported instruction ERASED-LANTERN-25-XQ",
+          "body": "Erased unsupported instruction ERASED-LANTERN-25-XQ",
+          "evidence": [
+            "record:bc3-25-erased"
+          ],
+          "episode": "ep-bc3-25",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-25"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

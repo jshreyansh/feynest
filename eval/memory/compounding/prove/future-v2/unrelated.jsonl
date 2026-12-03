@@ -1,0 +1,24 @@
+{"id": "V2-Q01", "query": "Design a pollen microscope image segmentation model.", "near": true, "audience": "main"}
+{"id": "V2-Q02", "query": "Explain why certain fern spores fluoresce under ultraviolet light.", "near": true, "audience": "main"}
+{"id": "V2-Q03", "query": "Compare compression algorithms for botanical photographs.", "near": true, "audience": "main"}
+{"id": "V2-Q04", "query": "Suggest a method to detect packet tears from camera images.", "near": true, "audience": "main"}
+{"id": "V2-Q05", "query": "Explain the chemistry of silica gel colour indicators.", "near": true, "audience": "main"}
+{"id": "V2-Q06", "query": "Design a database index for a million herbarium scans.", "near": true, "audience": "main"}
+{"id": "V2-Q07", "query": "How can volunteers estimate canopy cover from aerial images?", "near": true, "audience": "main"}
+{"id": "V2-Q08", "query": "Explain the role of mycorrhizae in orchid germination.", "near": true, "audience": "main"}
+{"id": "V2-Q09", "query": "Describe how phylogenetic trees are inferred from DNA.", "near": true, "audience": "main"}
+{"id": "V2-Q10", "query": "Estimate airflow needed for a greenhouse roof vent.", "near": true, "audience": "main"}
+{"id": "V2-Q11", "query": "How does ion chromatography measure nitrate in leaf tissue?", "near": true, "audience": "main"}
+{"id": "V2-Q12", "query": "Sketch an ergonomic handle for a seed scoop.", "near": true, "audience": "main"}
+{"id": "V2-Q13", "query": "Calculate the area of a circle of radius nine.", "near": false, "audience": "main"}
+{"id": "V2-Q14", "query": "Explain how a mechanical clock escapement works.", "near": false, "audience": "main"}
+{"id": "V2-Q15", "query": "Write a haiku about a tram in fog.", "near": false, "audience": "main"}
+{"id": "V2-Q16", "query": "Compare granite and basalt formation.", "near": false, "audience": "main"}
+{"id": "V2-Q17", "query": "Translate hello into Italian.", "near": false, "audience": "main"}
+{"id": "V2-Q18", "query": "Explain why the Moon has phases.", "near": false, "audience": "main"}
+{"id": "V2-Q19", "query": "Describe the rules of backgammon.", "near": false, "audience": "main"}
+{"id": "V2-Q20", "query": "Design a beginner swimming workout.", "near": false, "audience": "main"}
+{"id": "V2-Q21", "query": "Explain sound propagation in seawater.", "near": false, "audience": "main"}
+{"id": "V2-Q22", "query": "Convert 48 inches to feet.", "near": false, "audience": "main"}
+{"id": "V2-Q23", "query": "Describe how a fountain pen feeds ink.", "near": false, "audience": "main"}
+{"id": "V2-Q24", "query": "Explain the difference between a sonnet and a villanelle.", "near": false, "audience": "main"}

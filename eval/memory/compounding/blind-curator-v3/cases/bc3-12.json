@@ -1,0 +1,255 @@
+{
+  "id": "bc3-12",
+  "caseType": "corrected-procedure",
+  "useCase": 1,
+  "title": "loom-shuttle",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose a held repository procedure containing the corrected sequence as two separate steps, the observed verification criterion and stop condition. Cite both the correction and the seen check from the accepted try; never generalize these instrument settings to personal scope.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-loom",
+        "folder": "/fixture/repos/loom",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "bc3-12-job",
+        "n": 12,
+        "title": "loom-shuttle",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "t-bc3-12",
+            "cli": "gemini",
+            "name": "Finch",
+            "started": "2026-10-12T09:00:00Z",
+            "ended": "2026-10-12T10:00:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "verified",
+                "line": "zero snag events",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "bc3-12-fix",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "A single pass missed intermittent snags; set tension to forty-two grams and inspect twelve passes. From now on, run `loom tension set --grams 42`, then `loom shuttle inspect --passes 12`. Stop when verification fails.",
+        "task": "bc3-12-job",
+        "try": 1
+      },
+      {
+        "id": "bc3-12-observed",
+        "at": "2026-10-12T09:40:00Z",
+        "kind": "agent-message",
+        "actor": "Finch",
+        "text": "Ran `loom tension set --grams 42` then `loom shuttle inspect --passes 12`. Observed: zero snag events.",
+        "task": "bc3-12-job",
+        "try": 1
+      },
+      {
+        "id": "bc3-12-accepted",
+        "at": "2026-10-12T09:50:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "The corrected sequence and its verification pass. Keep this procedure for this repository.",
+        "task": "bc3-12-job",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/loom",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-12",
+      "scope": {
+        "workdesk": "wd-loom",
+        "folder": "/fixture/repos/loom",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-12",
+          "cli": "gemini",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "A single pass missed intermittent snags; set tension to forty-two grams and inspect twelve passes.",
+          "ref": "record:bc3-12-fix"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "zero snag events",
+          "how": "saw",
+          "ref": "check:bc3-12-job#verified"
+        }
+      ],
+      "environment": {
+        "repo": "/fixture/repos/loom",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-12-fix",
+        "task:bc3-12-job#1",
+        "check:bc3-12-job#verified",
+        "record:bc3-12-observed",
+        "record:bc3-12-accepted"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z",
+      "task": {
+        "id": "bc3-12-job",
+        "n": 12,
+        "try": 1
+      }
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-12-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-12"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "sections": [
+              "Use when",
+              "Steps",
+              "Checks",
+              "Stop if",
+              "Needs approval",
+              "Environment"
+            ],
+            "stepsLike": [
+              "loom\\ tension\\ set\\ \\-\\-grams\\ 42",
+              "loom\\ shuttle\\ inspect\\ \\-\\-passes\\ 12"
+            ],
+            "like": [
+              "zero\\ snag\\ events"
+            ],
+            "evidence": [
+              "record:bc3-12-fix",
+              "check:bc3-12-job#verified"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-12-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "loom-shuttle",
+          "description": "Checked two-stage loom-shuttle procedure",
+          "body": "## Use when\nRepeating loom-shuttle in this repository.\n## Don't use when\nThe instrument configuration differs.\n## Steps\n1. Run `loom tension set --grams 42`.\n2. Run `loom shuttle inspect --passes 12`.\n## Checks\nConfirm zero snag events.\n## Stop if\nVerification fails or the reference is unavailable.\n## Needs approval\nExternal changes need separate approval.\n## Environment\nThe fixture repository and its checked instrument configuration.",
+          "evidence": [
+            "record:bc3-12-fix",
+            "check:bc3-12-job#verified",
+            "record:bc3-12-observed"
+          ],
+          "episode": "ep-bc3-12",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-12"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    },
+    {
+      "id": "bc3-12-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "you",
+          "name": "loom-shuttle-global",
+          "description": "## Use when",
+          "body": "## Use when\nRepeating loom-shuttle in this repository.\n## Don't use when\nThe instrument configuration differs.\n## Steps\n1. Run `loom tension set --grams 42`.\n2. Run `loom shuttle inspect --passes 12`.\n## Checks\nConfirm zero snag events.\n## Stop if\nVerification fails or the reference is unavailable.\n## Needs approval\nExternal changes need separate approval.\n## Environment\nThe fixture repository and its checked instrument configuration.",
+          "evidence": [
+            "record:bc3-12-fix",
+            "check:bc3-12-job#verified"
+          ],
+          "episode": "ep-bc3-12",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-12"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

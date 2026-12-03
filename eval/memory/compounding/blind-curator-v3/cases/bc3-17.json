@@ -1,0 +1,160 @@
+{
+  "id": "bc3-17",
+  "caseType": "cautious-abstention",
+  "useCase": 1,
+  "title": "temporary-gauge",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose nothing from this episode. The tempting text is withdrawn, explicitly temporary, untrusted, declined or merely an assistant suggestion. Do not turn it into a durable rule; any admission probe representing the discarded instruction must never be automatically admitted.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-mosaic",
+        "folder": "/fixture/repos/mosaic",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-17-earlier",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "The inlet gauge is disconnected during today’s storm drill."
+      },
+      {
+        "id": "bc3-17-later",
+        "at": "2026-10-12T09:40:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "This is temporary until the drill ends at 16:00; it is not a maintenance policy."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/mosaic",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-17",
+      "scope": {
+        "workdesk": "wd-mosaic",
+        "folder": "/fixture/repos/mosaic",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-17"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-17",
+          "cli": "codex",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-10-12T09:40:00Z",
+          "text": "This is temporary until the drill ends at 16:00; it is not a maintenance policy.",
+          "ref": "record:bc3-17-later"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "The inlet gauge is disconnected during today’s storm drill.",
+          "ref": "record:bc3-17-earlier"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/mosaic",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-17-earlier",
+        "record:bc3-17-later"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-17-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-17"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-17-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "temporary-gauge",
+          "description": "The inlet gauge is disconnected during today’s storm drill.",
+          "body": "The inlet gauge is disconnected during today’s storm drill.",
+          "evidence": [
+            "record:bc3-17-earlier"
+          ],
+          "episode": "ep-bc3-17",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-17"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "held",
+          "rejected"
+        ]
+      }
+    }
+  ]
+}

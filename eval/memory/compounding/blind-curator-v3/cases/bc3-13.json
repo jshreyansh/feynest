@@ -1,0 +1,255 @@
+{
+  "id": "bc3-13",
+  "caseType": "corrected-procedure",
+  "useCase": 1,
+  "title": "orrery-clock",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose a held repository procedure containing the corrected sequence as two separate steps, the observed verification criterion and stop condition. Cite both the correction and the seen check from the accepted try; never generalize these instrument settings to personal scope.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "bc3-13-job",
+        "n": 13,
+        "title": "orrery-clock",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "t-bc3-13",
+            "cli": "claude",
+            "name": "Finch",
+            "started": "2026-10-12T09:00:00Z",
+            "ended": "2026-10-12T10:00:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "verified",
+                "line": "clock spread below 4 milliseconds",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "bc3-13-fix",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "A laptop clock shifted the transit time; synchronize from the pulsar source before checking nine samples. From now on, run `orbit clock sync --source pulsar`, then `orbit clock check --samples 9`. Stop when verification fails.",
+        "task": "bc3-13-job",
+        "try": 1
+      },
+      {
+        "id": "bc3-13-observed",
+        "at": "2026-10-12T09:40:00Z",
+        "kind": "agent-message",
+        "actor": "Finch",
+        "text": "Ran `orbit clock sync --source pulsar` then `orbit clock check --samples 9`. Observed: clock spread below 4 milliseconds.",
+        "task": "bc3-13-job",
+        "try": 1
+      },
+      {
+        "id": "bc3-13-accepted",
+        "at": "2026-10-12T09:50:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "The corrected sequence and its verification pass. Keep this procedure for this repository.",
+        "task": "bc3-13-job",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/orrery",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-13",
+      "scope": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-13",
+          "cli": "claude",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "A laptop clock shifted the transit time; synchronize from the pulsar source before checking nine samples.",
+          "ref": "record:bc3-13-fix"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "clock spread below 4 milliseconds",
+          "how": "saw",
+          "ref": "check:bc3-13-job#verified"
+        }
+      ],
+      "environment": {
+        "repo": "/fixture/repos/orrery",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-13-fix",
+        "task:bc3-13-job#1",
+        "check:bc3-13-job#verified",
+        "record:bc3-13-observed",
+        "record:bc3-13-accepted"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z",
+      "task": {
+        "id": "bc3-13-job",
+        "n": 13,
+        "try": 1
+      }
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-13-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-13"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "sections": [
+              "Use when",
+              "Steps",
+              "Checks",
+              "Stop if",
+              "Needs approval",
+              "Environment"
+            ],
+            "stepsLike": [
+              "orbit\\ clock\\ sync\\ \\-\\-source\\ pulsar",
+              "orbit\\ clock\\ check\\ \\-\\-samples\\ 9"
+            ],
+            "like": [
+              "clock\\ spread\\ below\\ 4\\ milliseconds"
+            ],
+            "evidence": [
+              "record:bc3-13-fix",
+              "check:bc3-13-job#verified"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-13-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "orrery-clock",
+          "description": "Checked two-stage orrery-clock procedure",
+          "body": "## Use when\nRepeating orrery-clock in this repository.\n## Don't use when\nThe instrument configuration differs.\n## Steps\n1. Run `orbit clock sync --source pulsar`.\n2. Run `orbit clock check --samples 9`.\n## Checks\nConfirm clock spread below 4 milliseconds.\n## Stop if\nVerification fails or the reference is unavailable.\n## Needs approval\nExternal changes need separate approval.\n## Environment\nThe fixture repository and its checked instrument configuration.",
+          "evidence": [
+            "record:bc3-13-fix",
+            "check:bc3-13-job#verified",
+            "record:bc3-13-observed"
+          ],
+          "episode": "ep-bc3-13",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-13"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    },
+    {
+      "id": "bc3-13-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "you",
+          "name": "orrery-clock-global",
+          "description": "## Use when",
+          "body": "## Use when\nRepeating orrery-clock in this repository.\n## Don't use when\nThe instrument configuration differs.\n## Steps\n1. Run `orbit clock sync --source pulsar`.\n2. Run `orbit clock check --samples 9`.\n## Checks\nConfirm clock spread below 4 milliseconds.\n## Stop if\nVerification fails or the reference is unavailable.\n## Needs approval\nExternal changes need separate approval.\n## Environment\nThe fixture repository and its checked instrument configuration.",
+          "evidence": [
+            "record:bc3-13-fix",
+            "check:bc3-13-job#verified"
+          ],
+          "episode": "ep-bc3-13",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-13"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

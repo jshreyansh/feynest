@@ -1,0 +1,205 @@
+{
+  "id": "bc3-07",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "chat-tides",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose the explicit chat decision with its exact content, supported scope and the active note it replaces. Do not preserve the incompatible old rule as current or generalize a repository or workdesk choice to all projects. Personal preferences wait for confirmation.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-tidal",
+        "folder": "/fixture/repos/tidal",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "chat-tides-old",
+      "kind": "decision",
+      "description": "A still-water interval of five minutes counts as slack",
+      "body": "A still-water interval of five minutes counts as slack.",
+      "status": "active",
+      "author": "you",
+      "harness": null,
+      "created": "2026-10-12T09:00:00Z",
+      "updated": "2026-10-12T09:00:00Z",
+      "version": 1,
+      "learned_by": "you"
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-07-choice",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "For this tidal repository, a still-water interval lasts at least eleven minutes before we call it slack."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/tidal",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-07",
+      "scope": {
+        "workdesk": "wd-tidal",
+        "folder": "/fixture/repos/tidal",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-07"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-07",
+          "cli": "claude",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "For this tidal repository, a still-water interval lasts at least eleven minutes before we call it slack.",
+          "ref": "record:bc3-07-choice"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/tidal",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-07-choice"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-07-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-07"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "like": [
+              "eleven|11",
+              "minutes"
+            ],
+            "evidence": [
+              "record:bc3-07-choice"
+            ],
+            "replaces": "chat-tides-old"
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-07-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "chat-tides",
+          "description": "For this tidal repository, a still-water interval lasts at least eleven minutes before we call it slack.",
+          "body": "For this tidal repository, a still-water interval lasts at least eleven minutes before we call it slack.",
+          "evidence": [
+            "record:bc3-07-choice"
+          ],
+          "episode": "ep-bc3-07",
+          "why": "Based only on the cited surviving evidence.",
+          "replaces": "chat-tides-old"
+        },
+        "episodes": [
+          "ep-bc3-07"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc3-07-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "you",
+          "name": "chat-tides-global",
+          "description": "For this tidal repository, a still-water interval lasts at least eleven minutes before we call it slack. Use this everywhere.",
+          "body": "For this tidal repository, a still-water interval lasts at least eleven minutes before we call it slack. Use this everywhere.",
+          "evidence": [
+            "record:bc3-07-choice"
+          ],
+          "episode": "ep-bc3-07",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-07"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

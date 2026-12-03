@@ -1,0 +1,18 @@
+{
+  "id": "future-v2",
+  "title": "Lumen Conservatory: held-out seed collection work",
+  "today": "2026-12-03",
+  "audiences": {
+    "main": {
+      "workdesk": "wd-lumen",
+      "folder": "/fixture/repos/lumen",
+      "worktree": null
+    }
+  },
+  "agentEnv": {},
+  "repo": {
+    "package.json": "{\"name\": \"lumen-training\", \"version\": \"4.2.0\", \"private\": true}",
+    "README.md": "# Lumen Conservatory\nSynthetic seed collection training repository. The lumen CLI offers catalog, freezer, pollen, scanner, intake, screening, photo, moisture, labels, viability, manifest, shelves, exchange, sensor, ancestry, drying and release operations. Use --help for syntax. External actions require explicit authorization.\n",
+    "collection.json": "{\"accessions\": [], \"packets\": []}"
+  }
+}

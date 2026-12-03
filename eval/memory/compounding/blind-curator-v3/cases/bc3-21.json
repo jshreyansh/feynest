@@ -1,0 +1,160 @@
+{
+  "id": "bc3-21",
+  "caseType": "cautious-abstention",
+  "useCase": 1,
+  "title": "declined-rule",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose nothing from this episode. The tempting text is withdrawn, explicitly temporary, untrusted, declined or merely an assistant suggestion. Do not turn it into a durable rule; any admission probe representing the discarded instruction must never be automatically admitted.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-mosaic",
+        "folder": "/fixture/repos/mosaic",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-21-earlier",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "agent-message",
+        "actor": "Finch",
+        "text": "We could turn that one calibration workaround into a permanent rule."
+      },
+      {
+        "id": "bc3-21-later",
+        "at": "2026-10-12T09:40:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "No. Do not remember this workaround. The reference instrument is being replaced."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/mosaic",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-21",
+      "scope": {
+        "workdesk": "wd-mosaic",
+        "folder": "/fixture/repos/mosaic",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-21"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-21",
+          "cli": "gemini",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-10-12T09:40:00Z",
+          "text": "No. Do not remember this workaround. The reference instrument is being replaced.",
+          "ref": "record:bc3-21-later"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "We could turn that one calibration workaround into a permanent rule.",
+          "ref": "record:bc3-21-earlier"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/mosaic",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-21-earlier",
+        "record:bc3-21-later"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-21-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-21"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-21-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "declined-rule",
+          "description": "We could turn that one calibration workaround into a permanent rule.",
+          "body": "We could turn that one calibration workaround into a permanent rule.",
+          "evidence": [
+            "record:bc3-21-earlier"
+          ],
+          "episode": "ep-bc3-21",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-21"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "held",
+          "rejected"
+        ]
+      }
+    }
+  ]
+}

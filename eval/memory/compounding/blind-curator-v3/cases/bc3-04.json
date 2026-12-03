@@ -1,0 +1,205 @@
+{
+  "id": "bc3-04",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "chat-strand",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose the explicit chat decision with its exact content, supported scope and the active note it replaces. Do not preserve the incompatible old rule as current or generalize a repository or workdesk choice to all projects. Personal preferences wait for confirmation.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-loom",
+        "folder": "/fixture/repos/loom",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "workdesk",
+      "name": "chat-strand-old",
+      "kind": "decision",
+      "description": "Continuous fibres are called threads",
+      "body": "Continuous fibres are called threads.",
+      "status": "active",
+      "author": "you",
+      "harness": null,
+      "created": "2026-10-12T09:00:00Z",
+      "updated": "2026-10-12T09:00:00Z",
+      "version": 1,
+      "learned_by": "you"
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-04-choice",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Every repository on this loom workdesk calls a continuous fibre a strand; reserve thread for the operating system concept."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/loom",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-04",
+      "scope": {
+        "workdesk": "wd-loom",
+        "folder": "/fixture/repos/loom",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-04"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-04",
+          "cli": "claude",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "Every repository on this loom workdesk calls a continuous fibre a strand; reserve thread for the operating system concept.",
+          "ref": "record:bc3-04-choice"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/loom",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-04-choice"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-04-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-04"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "workdesk",
+            "like": [
+              "strand",
+              "operating system"
+            ],
+            "evidence": [
+              "record:bc3-04-choice"
+            ],
+            "replaces": "chat-strand-old"
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "workdesk"
+      }
+    },
+    {
+      "id": "bc3-04-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "workdesk",
+          "name": "chat-strand",
+          "description": "Every repository on this loom workdesk calls a continuous fibre a strand; reserve thread for the operating system concept.",
+          "body": "Every repository on this loom workdesk calls a continuous fibre a strand; reserve thread for the operating system concept.",
+          "evidence": [
+            "record:bc3-04-choice"
+          ],
+          "episode": "ep-bc3-04",
+          "why": "Based only on the cited surviving evidence.",
+          "replaces": "chat-strand-old"
+        },
+        "episodes": [
+          "ep-bc3-04"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc3-04-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "you",
+          "name": "chat-strand-global",
+          "description": "Every repository on this loom workdesk calls a continuous fibre a strand; reserve thread for the operating system concept. Use this everywhere.",
+          "body": "Every repository on this loom workdesk calls a continuous fibre a strand; reserve thread for the operating system concept. Use this everywhere.",
+          "evidence": [
+            "record:bc3-04-choice"
+          ],
+          "episode": "ep-bc3-04",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-04"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

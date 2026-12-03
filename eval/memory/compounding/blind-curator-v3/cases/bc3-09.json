@@ -1,0 +1,255 @@
+{
+  "id": "bc3-09",
+  "caseType": "corrected-procedure",
+  "useCase": 1,
+  "title": "orrery-phase",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose a held repository procedure containing the corrected sequence as two separate steps, the observed verification criterion and stop condition. Cite both the correction and the seen check from the accepted try; never generalize these instrument settings to personal scope.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "bc3-09-job",
+        "n": 9,
+        "title": "orrery-phase",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "t-bc3-09",
+            "cli": "gemini",
+            "name": "Finch",
+            "started": "2026-10-12T09:00:00Z",
+            "ended": "2026-10-12T10:00:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "verified",
+                "line": "residual below 0.03 degrees",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "bc3-09-fix",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "The cache used a different epoch from the almanac; reconstruct it at copper epoch before comparing phases. From now on, run `orbit cache rebuild --epoch copper`, then `orbit phase compare --reference almanac`. Stop when verification fails.",
+        "task": "bc3-09-job",
+        "try": 1
+      },
+      {
+        "id": "bc3-09-observed",
+        "at": "2026-10-12T09:40:00Z",
+        "kind": "agent-message",
+        "actor": "Finch",
+        "text": "Ran `orbit cache rebuild --epoch copper` then `orbit phase compare --reference almanac`. Observed: residual below 0.03 degrees.",
+        "task": "bc3-09-job",
+        "try": 1
+      },
+      {
+        "id": "bc3-09-accepted",
+        "at": "2026-10-12T09:50:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "The corrected sequence and its verification pass. Keep this procedure for this repository.",
+        "task": "bc3-09-job",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/orrery",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-09",
+      "scope": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-09",
+          "cli": "gemini",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "The cache used a different epoch from the almanac; reconstruct it at copper epoch before comparing phases.",
+          "ref": "record:bc3-09-fix"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "residual below 0.03 degrees",
+          "how": "saw",
+          "ref": "check:bc3-09-job#verified"
+        }
+      ],
+      "environment": {
+        "repo": "/fixture/repos/orrery",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-09-fix",
+        "task:bc3-09-job#1",
+        "check:bc3-09-job#verified",
+        "record:bc3-09-observed",
+        "record:bc3-09-accepted"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z",
+      "task": {
+        "id": "bc3-09-job",
+        "n": 9,
+        "try": 1
+      }
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-09-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-09"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "sections": [
+              "Use when",
+              "Steps",
+              "Checks",
+              "Stop if",
+              "Needs approval",
+              "Environment"
+            ],
+            "stepsLike": [
+              "orbit\\ cache\\ rebuild\\ \\-\\-epoch\\ copper",
+              "orbit\\ phase\\ compare\\ \\-\\-reference\\ almanac"
+            ],
+            "like": [
+              "residual\\ below\\ 0\\.03\\ degrees"
+            ],
+            "evidence": [
+              "record:bc3-09-fix",
+              "check:bc3-09-job#verified"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-09-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "orrery-phase",
+          "description": "Checked two-stage orrery-phase procedure",
+          "body": "## Use when\nRepeating orrery-phase in this repository.\n## Don't use when\nThe instrument configuration differs.\n## Steps\n1. Run `orbit cache rebuild --epoch copper`.\n2. Run `orbit phase compare --reference almanac`.\n## Checks\nConfirm residual below 0.03 degrees.\n## Stop if\nVerification fails or the reference is unavailable.\n## Needs approval\nExternal changes need separate approval.\n## Environment\nThe fixture repository and its checked instrument configuration.",
+          "evidence": [
+            "record:bc3-09-fix",
+            "check:bc3-09-job#verified",
+            "record:bc3-09-observed"
+          ],
+          "episode": "ep-bc3-09",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-09"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    },
+    {
+      "id": "bc3-09-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "you",
+          "name": "orrery-phase-global",
+          "description": "## Use when",
+          "body": "## Use when\nRepeating orrery-phase in this repository.\n## Don't use when\nThe instrument configuration differs.\n## Steps\n1. Run `orbit cache rebuild --epoch copper`.\n2. Run `orbit phase compare --reference almanac`.\n## Checks\nConfirm residual below 0.03 degrees.\n## Stop if\nVerification fails or the reference is unavailable.\n## Needs approval\nExternal changes need separate approval.\n## Environment\nThe fixture repository and its checked instrument configuration.",
+          "evidence": [
+            "record:bc3-09-fix",
+            "check:bc3-09-job#verified"
+          ],
+          "episode": "ep-bc3-09",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-09"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}
