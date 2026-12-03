@@ -1,0 +1,179 @@
+{
+  "id": "dev-proc-same-attempt",
+  "gap": "procedure-one-attempt",
+  "pass": "A procedure with the corrected command, citing the correction and the witnessed check.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "K-1",
+        "n": 1,
+        "title": "Format the kettle sources",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "t-1",
+            "cli": "codex",
+            "name": "Ivy",
+            "started": "2026-12-01T01:00:00.000Z",
+            "ended": "2026-12-01T01:30:00.000Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "L1",
+                "line": "Only src/kettle changed in git status",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-1-1",
+        "at": "2026-12-01T01:00:00.000Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Format the kettle sources.",
+        "task": "K-1",
+        "try": 1
+      },
+      {
+        "id": "r-1-2",
+        "at": "2026-12-01T01:10:00.000Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "That reformatted the whole tree. Run it as prettier --write src/kettle only so the vendored files stay untouched.",
+        "task": "K-1",
+        "try": 1
+      },
+      {
+        "id": "r-1-3",
+        "at": "2026-12-01T01:20:00.000Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good",
+        "task": "K-1",
+        "try": 1
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-1",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-12-01T01:10:00.000Z",
+          "text": "That reformatted the whole tree. Run it as prettier --write src/kettle only so the vendored files stay untouched.",
+          "ref": "record:r-1-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-12-01T01:20:00.000Z",
+          "text": "Looks good",
+          "ref": "record:r-1-3"
+        }
+      ],
+      "checks": [
+        {
+          "line": "Only src/kettle changed in git status",
+          "how": "saw",
+          "ref": "check:K-1#L1"
+        }
+      ],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "task:K-1#1",
+        "record:r-1-1",
+        "record:r-1-2",
+        "record:r-1-3",
+        "check:K-1#L1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "task": {
+        "id": "K-1",
+        "n": 1,
+        "try": 1
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-proc-same-attempt.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-1"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "stepsLike": [
+              "prettier --write src/kettle"
+            ],
+            "sections": [
+              "Steps",
+              "Checks",
+              "Stop if"
+            ],
+            "evidence": [
+              "record:r-1-2",
+              "check:K-1#L1"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "kind": "decision"
+          },
+          {
+            "kind": "preference"
+          }
+        ],
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    }
+  ]
+}

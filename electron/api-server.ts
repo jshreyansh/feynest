@@ -1,3 +1,5 @@
+import { reportProcedureApplied } from "./procedure-feedback";
+import { getProcedure, observeProcedureEnvironment, recheckProcedureDrift } from "./procedure-serving";
 import type { BrowserActRules } from "../shared/browser-permission";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -28,7 +30,7 @@ import {
 import type { ComposerSubmitRequest, TrackedHandoffStatus } from "../src/types";
 import type { RecallService } from "./recall-service";
 import { passesFilters as passesRecallFilters, type RecallDoc, type RecallHit, type RecallQuery } from "../shared/recall";
-import { DefaultMemoryEngine, fuseRecallHits, sessionRecallDoc, type MemoryEngine } from "./memory-engine";
+import { DefaultMemoryEngine, fuseRecallHits, sessionRecallDoc, searchMemory, type MemoryEngine } from "./memory-engine";
 import { createApiAuthToken, isAuthorizedBearer } from "./api-auth";
 import type { ConnectedBrowserBroker } from "./connected-browser-broker";
 import { BrowserService, checkBrowserCaller, type BrowserTileContext, type GuestPage } from "./browser-service";
@@ -84,6 +86,12 @@ import type { WorkerCaps } from "../shared/worker-cap";
 
 interface ApiServerDeps {
   getWindow: () => BrowserWindow | null;
+  /** The agent the person assigned to curate memory, if any (electron/curator-agent-runner.ts). */
+  curatorAgent?: () => {
+    terminal: string;
+    read(caller: string | null): unknown;
+    submit(caller: string | null, job: unknown, proposals: unknown): unknown;
+  } | null;
   /** Main-owned metadata and live PTY ownership when the window is closed. */
   savedTaskTerminal?: (id: string) => Omit<TaskTerminal, "running" | "agent"> | null;
   /** A webContents by id (Electron's webContents.fromId): a browser tile's page. */
@@ -640,7 +648,7 @@ export class ApiServer {
       return this.terminalHandover(pathname.split("/")[2], body);
     }
     if (method === "GET" && pathname.match(/^\/terminal\/[^/]+\/memory$/)) {
-      return this.terminalMemory(pathname.split("/")[2], url.searchParams.get("q") ?? "", url.searchParams.get("scope"));
+      return this.terminalMemory(pathname.split("/")[2], url.searchParams.get("q") ?? "", url.searchParams.get("scope"), url.searchParams.get("history") === "true", url.searchParams.get("recheck") === "true");
     }
     if (method === "GET" && pathname === "/workspace/memory-query") {
       const scope = url.searchParams.get("scope") ?? "workspace";
@@ -708,6 +716,42 @@ export class ApiServer {
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/spawn-note$/)) {
       const id = pathname.split("/")[2];
       return this.spawnNote(id, body);
+    }
+    // Memory curation by the assigned agent: only that terminal, with its own credentials.
+    const curation = /^\/terminal\/([A-Za-z0-9._-]{1,128})\/curation$/.exec(pathname);
+    if (curation && (method === "GET" || method === "POST")) {
+      if (!caller || caller !== curation[1]) throw Object.assign(new Error("curation requires the calling terminal's credentials"), { status: 403 });
+      const agent = this.deps.curatorAgent?.() ?? null;
+      if (!agent || agent.terminal !== caller) throw Object.assign(new Error("This terminal isn't the assigned memory curator"), { status: 403 });
+      return method === "GET" ? agent.read(caller) : agent.submit(caller, body?.job, body?.proposals);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/procedure-applied$/)) {
+      const id = pathname.split("/")[2];
+      if (!caller || caller !== id) throw Object.assign(new Error("procedure feedback requires the calling terminal's credentials"), { status: 403 });
+      if (!body || !["name", "receipt", "task", "attempt"].every(k => typeof body[k] === "string" && body[k].trim()) ||
+        !Number.isSafeInteger(body.version) || body.version < 1 || !(MEMORY_SCOPES as readonly unknown[]).includes(body.scope)) {
+        throw Object.assign(new Error("scope, name, version, receipt, task and attempt are required"), { status: 400 });
+      }
+      const terminal = await this.taskTerminal(caller);
+      if (!terminal) throw Object.assign(new Error("calling terminal is unavailable"), { status: 403 });
+      const place: MemoryPlace = { workdeskId: terminal.workdesk, ...(terminal.worktree
+        ? this.deps.memoryStore.placeOf(terminal.worktree) : { folder: null, worktree: null }) };
+      const task = this.deps.taskStore.get(terminal.workdesk, body.task);
+      return reportProcedureApplied(this.deps.memoryStore, place, caller, {
+        scope: body.scope, name: body.name, version: body.version, receipt: body.receipt, task: body.task, attempt: body.attempt,
+      }, task, observeProcedureEnvironment(place));
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/procedure$/)) {
+      const id = pathname.split("/")[2];
+      if (!caller || caller !== id) throw Object.assign(new Error("procedure lookup requires the calling terminal's credentials"), { status: 403 });
+      if (!body || typeof body.name !== "string" || !body.name.trim() || !(MEMORY_SCOPES as readonly unknown[]).includes(body.scope)) {
+        throw Object.assign(new Error("name and a valid scope are required"), { status: 400 });
+      }
+      const terminal = await this.taskTerminal(caller);
+      if (!terminal) throw Object.assign(new Error("calling terminal is unavailable"), { status: 403 });
+      const place: MemoryPlace = { workdeskId: terminal.workdesk, ...(terminal.worktree
+        ? this.deps.memoryStore.placeOf(terminal.worktree) : { folder: null, worktree: null }) };
+      return { procedure: getProcedure(this.deps.memoryStore, place, body.scope, body.name, observeProcedureEnvironment(place), caller) };
     }
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/recall$/)) {
       return this.recall(pathname.split("/")[2], body);
@@ -1742,25 +1786,36 @@ export class ApiServer {
       return { ok: false, reason: "this terminal isn't in a linked worktree; use scope folder for the repository" };
     }
 
+    const expected = body?.version;
+    if (expected !== undefined && (!Number.isInteger(expected) || expected < 0)) {
+      throw Object.assign(new Error("version must be the note's version you read (0 for a new note)"), { status: 400 });
+    }
+
     const provenance = this.journalProvenance(terminalId);
-    const result = this.deps.memoryStore.write(scope, place, {
-      name,
-      kind,
-      description,
-      body: noteBody,
-      author: provenance.node,
-      harness: provenance.harness,
-      tainted: provenance.tainted,
-      sources: provenance.session ? [`session:${provenance.session}`] : [],
-      replaces: typeof body?.replaces === "string" ? body.replaces : null,
-    });
-    if (result.action !== "skip") {
+    const result = this.deps.memoryStore.write(
+      scope,
+      place,
+      {
+        name,
+        kind,
+        description,
+        body: noteBody,
+        author: provenance.node,
+        harness: provenance.harness,
+        tainted: provenance.tainted,
+        sources: provenance.session ? [`session:${provenance.session}`] : [],
+        replaces: typeof body?.replaces === "string" ? body.replaces : null,
+      },
+      undefined,
+      expected === undefined ? {} : { expectedVersion: expected },
+    );
+    if (result.action === "add" || result.action === "update") {
       this.deps.recordDecision(
         journalWriteEvent(provenance, { tool: "remember", scope, title: result.name, file: result.filePath ? path.basename(result.filePath) : result.name }),
       );
     }
     return {
-      ok: result.action !== "skip" || result.reason === "unchanged",
+      ok: result.action === "add" || result.action === "update" || (result.action === "skip" && result.reason === "unchanged"),
       ...result,
       ...(result.status === "pending"
         ? { note: result.scope === "you" ? "Saved; it waits for the person's approval before agents see it." : "Saved; web content reached you this turn, so it waits for the person's approval." }
@@ -1769,7 +1824,7 @@ export class ApiServer {
     };
   }
 
-  /** Backs the forget MCP tool: marks a note outdated. The person's notes about themselves are theirs to retire. */
+  /** Backs the forget MCP tool: retires a note (archived, kept). The person's notes about themselves are theirs to retire. */
   private async terminalForget(terminalId: string, body: any) {
     const name = body?.name;
     const scope = body?.scope;
@@ -1808,7 +1863,7 @@ export class ApiServer {
       tainted: provenance.tainted,
       sources: provenance.session ? [`session:${provenance.session}`] : [],
     });
-    if (result.action !== "skip") {
+    if (result.action === "add" || result.action === "update") {
       this.deps.recordDecision(journalWriteEvent(provenance, { tool: "update_handover", scope: "workdesk", title: "handover", file: "handover.md" }));
     }
     return { ok: true, ...result };
@@ -1827,12 +1882,13 @@ export class ApiServer {
   }
 
   /** Backs query_memory: the notes a terminal can see, narrowed by scope and words. */
-  private async terminalMemory(terminalId: string, query: string, scope: string | null) {
+  private async terminalMemory(terminalId: string, query: string, scope: string | null, history = false, recheck = false) {
     const place = await this.memoryPlaceFor(terminalId);
     const notes = this.memoryNotesAt(place).filter((n) => !scope || n.scope === scope);
-    const hits = await this.memoryEngine.search(query, { notes, limit: 30, sources: ["note"] });
+    const result = await searchMemory(this.memoryEngine, query, { notes, limit: 30, sources: ["note"], includeOutdated: history, includeRecheck: recheck, audience: { workdesk: place.workdeskId ?? null, folder: place.folder ?? null, worktree: place.worktree ?? null } });
     return {
-      results: hits.flatMap((hit) => (hit.source === "note" ? [compactNote(hit.note)] : [])),
+      abstained: result.abstained, coverage: result.coverage,
+      results: result.hits.flatMap((hit) => (hit.source === "note" ? [compactNote(hit.note)] : [])),
     };
   }
 
@@ -1856,24 +1912,35 @@ export class ApiServer {
     let manager = false;
     try {
       const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("renderer timeout")), 1500));
-      place = await Promise.race([this.memoryPlaceFor(terminalId), timeout]);
-      manager = (await Promise.race([
-        this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`) as Promise<boolean>,
-        timeout,
-      ])) === true;
+      const terminal = await Promise.race([this.taskTerminal(terminalId), timeout]);
+      if (terminal) {
+        place = { workdeskId: terminal.workdesk, ...(terminal.worktree
+          ? store.placeOf(terminal.worktree) : { folder: null, worktree: null }) };
+        manager = terminal.manager;
+      }
     } catch {
       // The terminal may not be on the canvas yet; its folder still counts.
     }
     if (!place.folder && cwd) place = { ...place, ...store.placeOf(cwd) };
     const native: Record<string, MemoryNote[]> = place.folder ? { "claude-memory": store.claudeMemory(place.folder) } : {};
+    // Reuse one snapshot for rendering and ledger versions; never reread a
+    // newer title after rendering the old one.
+    const notes = {
+      you: store.list("you", place), workdesk: store.list("workdesk", place),
+      folder: store.list("folder", place), worktree: store.list("worktree", place),
+    };
+    const environment = observeProcedureEnvironment(place);
+    for (const note of Object.values(notes).flat()) recheckProcedureDrift(store, place, note, environment);
     const brief = buildBrief({
+      ...notes,
+      environment,
+      includeProcedureTitle: (note) => store.recordEvent(note.scope, place, {
+        type: "served", note: note.name, version: note.version, by: `terminal:${terminalId}`,
+        evidence: note.evidence, detail: { surface: "brief-title" },
+      }, { servedProcedureVersion: note.version }),
       harness,
       role: manager ? "manager" : "worker",
       lean: !manager,
-      you: store.list("you", place),
-      workdesk: store.list("workdesk", place),
-      folder: store.list("folder", place),
-      worktree: store.list("worktree", place),
       native,
       folderLabel: place.folder ? path.basename(place.folder) : null,
       worktreeLabel: place.worktree ? path.basename(place.worktree) : null,
@@ -1881,7 +1948,7 @@ export class ApiServer {
       budget: harness === "claude" && (native["claude-memory"]?.length ?? 0) > 0 ? BRIEF_BUDGET_WITH_NATIVE : undefined,
     });
     const byKey = new Map<string, MemoryNote>();
-    for (const list of [store.list("you", place), store.list("workdesk", place), store.list("worktree", place), ...Object.values(native), store.list("folder", place)]) {
+    for (const list of [notes.you, notes.workdesk, notes.worktree, ...Object.values(native), notes.folder]) {
       for (const note of list) byKey.set(`${note.scope}/${note.name}`, note);
     }
     const item = (key: string, listed: boolean) => {
@@ -2119,18 +2186,23 @@ export class ApiServer {
     };
     // Memory notes are searched with the record, unless only record kinds were asked for.
     let notes: MemoryNote[] = [];
-    if (!query.kinds || (query.kinds as readonly string[]).includes("note")) {
+    let place: MemoryPlace = { workdeskId: null, folder: null, worktree: null };
+    {
       try {
-        notes = this.memoryNotesAt(await this.memoryPlaceFor(terminalId)).filter((n) => n.status === "active");
+        place = await this.memoryPlaceFor(terminalId);
+        if (!query.kinds || (query.kinds as readonly string[]).includes("note")) notes = this.memoryNotesAt(place).filter((n) => !n.tainted && (n.status === "active" || body?.include_history === true && n.status === "outdated" || body?.include_recheck === true && n.status === "recheck"));
       } catch {
         notes = [];
       }
     }
+    query.workdesk = place.workdeskId ?? null;
     const now = Date.now();
-    const hits = this.memoryEngine.isDefault || !query.text?.trim()
-      ? this.deps.recallService.query(query, now, notes.map(noteRecallDoc))
-      : await this.recallWithEngine(query, notes, now);
+    const ranked = this.memoryEngine.isDefault || !query.text?.trim()
+      ? { hits: this.deps.recallService.query(query, now, notes.map(noteRecallDoc)) }
+      : await this.recallWithEngine(query, notes, now, place, body?.include_history === true, body?.include_recheck === true);
+    const hits = ranked.hits;
     return {
+      ...("coverage" in ranked ? { coverage: ranked.coverage, abstained: hits.length === 0 } : {}),
       results: hits.map((h) => ({
         at: h.doc.at,
         kind: h.doc.kind,
@@ -2148,25 +2220,28 @@ export class ApiServer {
    * the engine, the two merged by rank. The same structural gates apply to
    * both, and the engine only sees the notes this terminal can.
    */
-  private async recallWithEngine(query: RecallQuery, notes: MemoryNote[], now: number): Promise<RecallHit[]> {
+  private async recallWithEngine(query: RecallQuery, notes: MemoryNote[], now: number, place: MemoryPlace, history = false, recheck = false) {
     const limit = query.limit ?? 20;
     const record = this.deps.recallService.query(query, now);
     const candidates = notes.filter((n) => passesRecallFilters(noteRecallDoc(n), query));
     const wantsMemory = !query.kinds || (query.kinds as readonly string[]).includes("note");
-    if (!wantsMemory) return record;
-    const engineHits = await this.memoryEngine.search(query.text ?? "", {
-      notes: candidates,
+    if (!wantsMemory && !this.memoryEngine.ranksRecord) return { hits: record };
+    const result = await searchMemory(this.memoryEngine, query.text ?? "", {
+      notes: wantsMemory ? candidates : [],
+      records: this.memoryEngine.ranksRecord ? record : undefined,
+      includeOutdated: history, includeRecheck: recheck,
       limit,
-      sources: ["note", "session"],
+      sources: wantsMemory ? ["note", "session"] : ["note"],
+      audience: { workdesk: place.workdeskId ?? null, folder: place.folder ?? null, worktree: place.worktree ?? null },
     });
     const why = [`ranked by the ${this.memoryEngine.name} memory engine`];
-    const memory = engineHits.flatMap((hit): RecallHit[] => {
+    const memory = result.hits.flatMap((hit): RecallHit[] => {
       if (hit.source === "note") return [{ doc: noteRecallDoc(hit.note), score: hit.score, why: ["memory note", ...why] }];
       const doc = sessionRecallDoc(hit.id, hit.session);
       // A session is about no node and no actor: those filters, and a kinds list, leave it out.
       return passesRecallFilters(doc, query) && !query.kinds ? [{ doc, score: hit.score, why: ["past session", ...why] }] : [];
     });
-    return fuseRecallHits(record, memory, limit);
+    return { hits: fuseRecallHits(this.memoryEngine.ranksRecord ? result.records ?? [] : record, memory, limit), coverage: result.coverage };
   }
 
   /** Backs the query_memory MCP tool — open to any terminal, no gating

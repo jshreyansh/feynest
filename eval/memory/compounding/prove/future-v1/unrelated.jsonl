@@ -1,0 +1,20 @@
+{"id": "U-01", "query": "How do we paginate carrier API responses when a lane list is long?", "near": true}
+{"id": "U-02", "query": "What's the retry policy for failed carrier quote requests?", "near": true}
+{"id": "U-03", "query": "Which colour palette does the rates chart use?", "near": true}
+{"id": "U-04", "query": "How are customer accounts deleted for GDPR requests in Harbor?", "near": true}
+{"id": "U-05", "query": "What's the latency SLA for the quotes endpoint?", "near": true}
+{"id": "U-06", "query": "How do we rotate the Harbor API signing keys?", "near": true}
+{"id": "U-07", "query": "Who owns the Bluefin carrier integration?", "near": true}
+{"id": "U-08", "query": "How is dark mode implemented in the Harbor dashboard?", "near": true}
+{"id": "U-09", "query": "How do I keep a sourdough starter alive?", "near": false}
+{"id": "U-10", "query": "Best way to center a div with CSS grid", "near": false}
+{"id": "U-11", "query": "What's the capital of Mongolia?", "near": false}
+{"id": "U-12", "query": "Explain Rust lifetimes in two sentences", "near": false}
+{"id": "U-13", "query": "How do I grow a LUKS-encrypted partition?", "near": false}
+{"id": "U-14", "query": "asyncio.gather vs asyncio.wait in Python", "near": false}
+{"id": "U-15", "query": "Recommended tyre pressure for a road bike", "near": false}
+{"id": "U-16", "query": "How does Raft elect a leader?", "near": false}
+{"id": "U-17", "query": "Convert a FLAC file to MP3 with ffmpeg", "near": false}
+{"id": "U-18", "query": "What is a Bloom filter good for?", "near": false}
+{"id": "U-19", "query": "Kubernetes pod stuck in CrashLoopBackOff, where do I start?", "near": false}
+{"id": "U-20", "query": "A good chess opening for beginners", "near": false}

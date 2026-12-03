@@ -682,7 +682,17 @@ export function createTacitBridgeServer(): McpServer {
         "Reports that you've finished. Ending your turn isn't finishing: this is. Say what you did, and for every Done when line whether you checked it and how (with no lines, how you checked in `checked`); say plainly what you didn't check. Tacit adds what it saw itself (files changed, tests run). A clean report goes straight to Done; otherwise the user looks. Run the tests before this, not piped into another command, so Tacit can see how they ended.",
       inputSchema: {
         id: taskId,
+        take_over: z.boolean().optional().describe("Manager only: report work you completed after a previous worker stopped, without leaving your other task. Requires no active worker or pending decision or approval."),
         summary: z.string().describe("What you did and found, for the user"),
+        lessons: z.array(z.object({
+          kind: z.enum(["decision", "preference", "fact", "procedure"]),
+          scope: z.enum(["you", "workdesk", "folder", "worktree"]),
+          name: z.string().max(120).describe("Kebab-case note name"),
+          description: z.string().max(1000), body: z.string().max(24000),
+          evidence: z.array(z.string()).min(1).max(20).describe("Resolvable task, check, record or transcript refs from your task evidence"),
+          episode: z.string().optional(), replaces: z.string().optional(),
+          why: z.string().max(4000),
+        }).strict()).min(1).max(3).optional().describe("Optional lessons for review. Quote decisions exactly; procedures need witnessed task checks. Tacit supplies your identity. Never grants permission."),
         lines: z
           .array(z.object({ line: z.string().describe("The Done when line's id"), checked: z.boolean(), how: z.string().optional().describe("How you checked, or why you couldn't") }))
           .optional(),
@@ -695,6 +705,49 @@ export function createTacitBridgeServer(): McpServer {
       },
     },
     async ({ id, ...body }) => taskCall("POST", id, "finish", body),
+  );
+
+  // Memory curation, for the one agent the person assigned to curate. Tacit
+  // checks the caller is that terminal; everything submitted waits for review.
+  const curationPath = (terminalId: string) => `/terminal/${encodeURIComponent(terminalId)}/curation`;
+  server.registerTool(
+    "curation_job",
+    {
+      title: "Read the waiting memory curation job",
+      description:
+        "Only for the agent the user assigned to curate Tacit's memory. Returns the waiting job: its id, the rules, and the episodes (what happened in tasks and chats, with refs). Read nothing else to curate. Returns job: null when nothing is waiting.",
+      inputSchema: {},
+    },
+    async () => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      return textResult(JSON.stringify(await apiRequest("GET", curationPath(terminalId)), null, 2));
+    },
+  );
+  server.registerTool(
+    "submit_curation",
+    {
+      title: "Answer a memory curation job",
+      description:
+        "Only for the assigned curator agent. Submit up to three proposals for the job from curation_job, or an empty list when nothing is worth keeping. Quote the person's words exactly and cite refs from the job's episodes. Every proposal waits for the user's review; nothing is saved without them.",
+      inputSchema: {
+        job: z.string().describe("The job id from curation_job"),
+        proposals: z.array(z.object({
+          kind: z.enum(["decision", "preference", "fact", "procedure"]),
+          scope: z.enum(["you", "workdesk", "folder", "worktree"]),
+          name: z.string().max(120).describe("Kebab-case note name"),
+          description: z.string().max(1000), body: z.string().max(24000),
+          evidence: z.array(z.string()).min(1).max(20).describe("Refs from the job's episodes"),
+          episode: z.string().optional(), replaces: z.string().optional(),
+          why: z.string().max(4000),
+        }).strict()).max(3),
+      },
+    },
+    async ({ job, proposals }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      return textResult(JSON.stringify(await apiRequest("POST", curationPath(terminalId), { job, proposals }), null, 2));
+    },
   );
 
   const taskOptions = z
@@ -826,10 +879,19 @@ export function createTacitBridgeServer(): McpServer {
           .enum(["project", "feedback", "reference"])
           .optional()
           .describe("Older name for kind: project = fact, feedback = preference"),
-        replaces: z.string().optional().describe("Name of a note in the same scope this one makes wrong; it's marked outdated"),
+        replaces: z
+          .string()
+          .optional()
+          .describe("Name of a note in the same scope this one makes wrong; it's marked outdated once this one is live (a note waiting for approval leaves it current until approved)"),
+        version: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("To update safely: the note's version as you read it (0 for a new note). If someone changed it since, nothing is saved and you get a conflict with the current version."),
       },
     },
-    async ({ name, description, body, scope, kind, type, replaces }) => {
+    async ({ name, description, body, scope, kind, type, replaces, version }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Tacit terminal.");
@@ -837,7 +899,7 @@ export function createTacitBridgeServer(): McpServer {
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/remember`,
-        { name, description, body, scope, kind, type, replaces },
+        { name, description, body, scope, kind, type, replaces, version },
       );
       return textResult(JSON.stringify(result, null, 2));
     },
@@ -846,9 +908,9 @@ export function createTacitBridgeServer(): McpServer {
   server.registerTool(
     "forget",
     {
-      title: "Mark a memory note outdated",
+      title: "Retire a memory note",
       description:
-        "Marks a note in Tacit's memory outdated, when it's no longer true. It stops reaching agents but is kept, so what changed can still be traced. To correct a note rather than retire it, call remember with the same name.",
+        "Retires a note in Tacit's memory (archived) when it's no longer true. It stops reaching agents but is kept, so what changed can still be traced, and the person can restore it. To correct a note rather than retire it, call remember with the same name; when another note makes it wrong, pass replaces there instead.",
       inputSchema: {
         name: z.string().describe("The note's name"),
         scope: memoryScope,
@@ -1056,6 +1118,8 @@ export function createTacitBridgeServer(): McpServer {
           .optional()
           .describe("Restrict to these kinds of entry"),
         since: z.string().optional().describe("ISO timestamp lower bound"),
+        include_history: z.boolean().optional().describe("Include superseded memory notes, flagged as history"),
+        include_recheck: z.boolean().optional().describe("Include memory notes waiting for revalidation, flagged"),
         include_injected: z
           .boolean()
           .optional()
@@ -1063,7 +1127,7 @@ export function createTacitBridgeServer(): McpServer {
         limit: z.number().optional().describe("Max results, default 12"),
       },
     },
-    async ({ query, node, kinds, since, include_injected, limit }) => {
+    async ({ query, node, kinds, since, include_injected, include_history, include_recheck, limit }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Tacit terminal.");
@@ -1071,8 +1135,44 @@ export function createTacitBridgeServer(): McpServer {
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/recall`,
-        { query, node, kinds, since, include_injected, limit },
+        { query, node, kinds, since, include_injected, include_history, include_recheck, limit },
       );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "report_procedure_applied",
+    {
+      title: "Report applying a learned procedure",
+      description: "Records your claim that you applied the exact procedure version retrieved in this task try. This is not a verified outcome. Tacit independently checks task evidence; claims cannot increase strength or grant permission.",
+      inputSchema: {
+        scope: z.enum(["you", "workdesk", "folder", "worktree"]), name: z.string().min(1),
+        version: z.number().int().positive(), receipt: z.string().min(1).describe("Receipt from get_procedure"),
+        task: z.string().min(1).describe("Task id"), attempt: z.string().min(1).describe("Task try id"),
+      },
+    },
+    async (input) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      return textResult(JSON.stringify(await apiRequest("POST", `/terminal/${encodeURIComponent(terminalId)}/procedure-applied`, input), null, 2));
+    },
+  );
+
+  server.registerTool(
+    "get_procedure",
+    {
+      title: "Read a learned procedure",
+      description: "Returns an eligible procedure's full steps, version and evidence in your current scope and environment. A procedure never grants permission; obtain approvals for the current task.",
+      inputSchema: {
+        scope: z.enum(["you", "workdesk", "folder", "worktree"]),
+        name: z.string().min(1).describe("Procedure name listed in your memory brief"),
+      },
+    },
+    async ({ scope, name }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Tacit terminal.");
+      const result = await apiRequest("POST", `/terminal/${encodeURIComponent(terminalId)}/procedure`, { scope, name });
       return textResult(JSON.stringify(result, null, 2));
     },
   );
@@ -1080,18 +1180,22 @@ export function createTacitBridgeServer(): McpServer {
   server.registerTool(
     "query_memory",
     {
-      title: "List memory notes",
+      title: "Search or list memory notes",
       description:
-        "Lists the notes in Tacit's memory that you can see — about the person, this workdesk, this folder and this worktree — optionally narrowed to one scope and to notes containing every word of `query`. Use recall to search memory and the record together by relevance. Open to any terminal.",
+        "Lists the notes in Tacit's memory that you can see — about the person, this workdesk, this folder and this worktree — optionally narrowed to one scope. Nonempty queries use local keyword and meaning search, with abstention when nothing fits. An empty query lists current eligible notes. Use recall to search memory and the record together by relevance. Open to any terminal.",
       inputSchema: {
-        query: z.string().describe("Words every note must contain; empty lists everything"),
+        query: z.string().describe("What to find; empty lists current eligible notes"),
+        include_history: z.boolean().optional().describe("Include superseded notes, flagged as history"),
+        include_recheck: z.boolean().optional().describe("Include notes waiting for revalidation, flagged"),
         scope: z.enum(["you", "workdesk", "folder", "worktree", "workspace"]).optional().describe("One scope only ('workspace' is the older name for workdesk)"),
       },
     },
-    async ({ query, scope }) => {
+    async ({ query, scope, include_history, include_recheck }) => {
       const terminalId = getTerminalId();
       if (!terminalId) return textResult("Not running inside a Tacit terminal.");
       const params = new URLSearchParams({ q: query });
+      if (include_history) params.set("history", "true");
+      if (include_recheck) params.set("recheck", "true");
       if (scope) params.set("scope", scope === "workspace" ? "workdesk" : scope);
       const result = await apiRequest(
         "GET",

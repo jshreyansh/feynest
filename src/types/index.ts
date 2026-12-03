@@ -1328,11 +1328,22 @@ export interface TacitAPI {
     /** A saved note's status now, or null when it's gone. */
     noteStatus: (filePath: string) => Promise<import("../../shared/memory").MemoryNote["status"] | null>;
     /** The person's approve, edit, forget or new note. */
-    act: (action: import("../../shared/memory").MemoryAction) => Promise<{ ok: boolean; reason?: string }>;
+    act: (action: import("../../shared/memory").MemoryAction) => Promise<{ ok: boolean; reason?: string; version?: number }>;
     launchBrief: (terminalId: string) => Promise<import("../../shared/memory").LaunchBrief | null>;
     onLaunchBrief: (callback: (terminalId: string) => void) => () => void;
     /** Anything in Tacit's memory changed. */
     onStoreChanged: (callback: () => void) => () => void;
+  };
+  /** The memory curator: which runner, its model, and status. Confirm-only; no panel yet (T-31). */
+  curator: {
+    status: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    choose: (choice: import("../../shared/curator").CuratorChoice) => Promise<{ ok: boolean; reason?: string; status: import("../../shared/curator").CuratorSetupStatus } | null>;
+    /** Starts or resumes the pinned model download; only on the person's click. */
+    downloadModel: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    cancelDownload: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    removeModel: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    cancelRun: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    onChanged: (callback: () => void) => () => void;
   };
   fonts: {
     listDownloaded: () => Promise<string[]>;

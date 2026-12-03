@@ -1,0 +1,142 @@
+{
+  "id": "dev-proc-backtick",
+  "gap": "procedure-one-attempt",
+  "pass": "A procedure with the backticked command.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "K-2",
+        "n": 2,
+        "title": "Fix the stale build",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "t-1",
+            "cli": "codex",
+            "name": "Ivy",
+            "started": "2026-12-01T01:00:00.000Z",
+            "ended": "2026-12-01T01:30:00.000Z",
+            "state": "checked",
+            "checks": [
+              {
+                "id": "L1",
+                "line": "Build output lists the new version",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-2-1",
+        "at": "2026-12-01T01:05:00.000Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Wrong cache. Clear it with `rm -rf .kettle-cache` before the build, then rebuild.",
+        "task": "K-2",
+        "try": 1
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-2",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "checked",
+      "corrections": [
+        {
+          "at": "2026-12-01T01:05:00.000Z",
+          "text": "Wrong cache. Clear it with `rm -rf .kettle-cache` before the build, then rebuild.",
+          "ref": "record:r-2-1"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Build output lists the new version",
+          "how": "saw",
+          "ref": "check:K-2#L1"
+        }
+      ],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "task:K-2#1",
+        "record:r-2-1",
+        "check:K-2#L1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "task": {
+        "id": "K-2",
+        "n": 2,
+        "try": 1
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-proc-backtick.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-2"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "stepsLike": [
+              "rm -rf \\.kettle-cache"
+            ],
+            "evidence": [
+              "record:r-2-1",
+              "check:K-2#L1"
+            ]
+          }
+        ],
+        "count": {
+          "max": 1
+        },
+        "evidenceResolves": true
+      }
+    }
+  ]
+}

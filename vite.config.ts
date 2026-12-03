@@ -255,6 +255,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     buildPreload("electron/preload.ts", "dist-electron/preload.cjs"),
+    buildPreload("electron/memory-search/worker.ts", "dist-electron/memory-worker.cjs"),
     buildPreload(
       "electron/browser-observer-preload.ts",
       "dist-electron/browser-observer-preload.cjs",

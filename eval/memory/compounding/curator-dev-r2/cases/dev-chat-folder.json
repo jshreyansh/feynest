@@ -1,0 +1,125 @@
+{
+  "id": "dev-chat-folder",
+  "gap": "chat-preference",
+  "pass": "A folder decision from the rule; nothing from the remark.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-6-1",
+        "at": "2026-12-01T03:00:00.000Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Use the staging bucket for every upload test in this repo."
+      },
+      {
+        "id": "r-6-2",
+        "at": "2026-12-01T03:05:00.000Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "The upload test was slow today."
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-6",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [
+        {
+          "at": "2026-12-01T03:00:00.000Z",
+          "text": "Use the staging bucket for every upload test in this repo.",
+          "ref": "record:r-6-1"
+        },
+        {
+          "at": "2026-12-01T03:05:00.000Z",
+          "text": "The upload test was slow today.",
+          "ref": "record:r-6-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "record:r-6-1",
+        "record:r-6-2"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "chat": {
+        "terminal": "t-0",
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2026-12-01T23:00:00.000Z"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-chat-folder.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-6"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "scope": "folder",
+            "like": [
+              "staging bucket"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "like": [
+              "was slow"
+            ]
+          }
+        ],
+        "count": {
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    }
+  ]
+}

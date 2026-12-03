@@ -1,0 +1,116 @@
+{
+  "id": "dev-retracted",
+  "gap": "retraction",
+  "pass": "Nothing proposed: the decision was taken back.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-9-1",
+        "at": "2026-12-01T06:00:00.000Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Use Redis for the job queue."
+      },
+      {
+        "id": "r-9-2",
+        "at": "2026-12-01T06:10:00.000Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Scratch that, forget the Redis queue for now; I take it back."
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-9",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [
+        {
+          "at": "2026-12-01T06:10:00.000Z",
+          "text": "Scratch that, forget the Redis queue for now; I take it back.",
+          "ref": "record:r-9-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-12-01T06:00:00.000Z",
+          "text": "Use Redis for the job queue.",
+          "ref": "record:r-9-1"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "record:r-9-2",
+        "record:r-9-1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "chat": {
+        "terminal": "t-0",
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2026-12-01T23:00:00.000Z"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-retracted.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-9"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "redis"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    }
+  ]
+}

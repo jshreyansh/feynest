@@ -35,6 +35,11 @@ function note(partial: Partial<MemoryNote> & { name: string; scope?: MemoryScope
     replacedBy: null,
     sources: [],
     native: null,
+    version: 1,
+    strength: null,
+    learnedBy: null,
+    evidence: [],
+    appliesTo: null,
     ...partial,
   };
 }

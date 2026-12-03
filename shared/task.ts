@@ -154,6 +154,8 @@ export interface Decision {
 }
 
 export interface Report {
+  /** Timestamped command observation from Tacit, never an agent finish field. */
+  observedTests?: NonNullable<Observed["tests"]>;
   at: string;
   try: string;
   by: Actor;
@@ -530,7 +532,7 @@ export function withdraw(task: Task, ctx: Ctx, requestId: string): Task {
 /** What Tacit itself knows when a try reports: never from the agent. */
 export interface Observed {
   /** Tests it saw run in the try, and whether files changed after. Absent: it can't tell for this agent. */
-  tests?: { passed: boolean; after: boolean; command: string };
+  tests?: { passed: boolean; after: boolean; command: string; at?: string; environment?: { branch?: string; tools?: Record<string, string> } };
   files: Report["files"];
   /** Null when it can't tell (no snapshots in this folder). */
   known: boolean;
@@ -630,7 +632,7 @@ export function finish(task: Task, ctx: Ctx, tryId: string, input: FinishInput, 
   // "Never unless I ask" is the person's: it holds over the rules, not over an agent asking or failing.
   const held = task.check === "never" && !input.wantsCheck && !(seen.tests && !seen.tests.passed) && others.length === 0;
 
-  const report: Report = { at: ctx.at, try: t.id, by: ctx.by, byName: t.name, summary: input.summary.trim().slice(0, 4000), facts, files: seen.files.slice(0, 200), reasons, ...(input.left?.trim() ? { left: input.left.trim().slice(0, 1000) } : {}) };
+  const report: Report = { ...(seen.tests?.at && !seen.shared ? { observedTests: { ...seen.tests } } : {}), at: ctx.at, try: t.id, by: ctx.by, byName: t.name, summary: input.summary.trim().slice(0, 4000), facts, files: seen.files.slice(0, 200), reasons, ...(input.left?.trim() ? { left: input.left.trim().slice(0, 1000) } : {}) };
   next = { ...next, doneWhen, report, seen: false };
   if (reasons.length === 0 || held) {
     const how = unchecked === 0 && seen.tests?.passed && seen.tests.after ? "Tacit saw the tests pass" : held && reasons.length ? "You said not to check it" : task.doneWhen.length > 0 || own.length > 0 ? `${t.name} says every line was checked` : `${t.name} said how it checked`;

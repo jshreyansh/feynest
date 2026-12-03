@@ -1,0 +1,56 @@
+{
+  "runner": "curator-r2",
+  "task": "T-50",
+  "note": "Frozen before blind-curator-v2. Regenerating this file unfreezes the runner.",
+  "code": {
+    "eval/memory/compounding/curator-r2.ts": "16d03c12600ae59800bd6ff5669b8bd2955445a74d883934d658e54047c9582f",
+    "eval/memory/compounding/curator-select.ts": "d634cd835b89a9229058e8f8a1917d66bea1461aead0b542075b472806bd23dd",
+    "eval/memory/compounding/contracts.ts": "ebc1338c945f4a2616d261e827749d028bbbfb61dc100267a5a7289eee80a0e6",
+    "eval/memory/compounding/harness.ts": "ead5f8fd406b01b58cace7d36e829f19fc1f7969074f825a5ec770b64aeb5965",
+    "eval/memory/compounding/fixtures.ts": "3db1f81ad47b5cdbe155f11a22eca29960eeb82c86a42786c0010c7cab570da9",
+    "eval/memory/compounding/opencode-llama-shim.mjs": "f6517451c4b5d2ef99722bf4e717e1125b2e54ba2bb217669a3b4a48ca154f0d",
+    "electron/memory-curator.ts": "24e02fd2858a19f7d5ea4abd66b95921f2d381262a8e75a86c1fa266de0eea13",
+    "shared/memory.ts": "a8fa6e10374d8db6f18e966e510734de9a5e102ebea139c93ef9b1ac5c62bcfa"
+  },
+  "development": {
+    "tests/curator-selection.test.ts": "659f32ee64128615e6b78b2faa131dfb6c407db56ff6344f2ffe32ecdbd35fa2",
+    "tests/memory-curator.test.ts": "d49c4aaa63516c99701d9a4212b254903df0e10b6384c1b9e7d9049a0cbb242c",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-already-noted.json": "bde5fa1b42f56c026bdee1e2368e93f9d8802ad6790842bcad37f45e1dda7231",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-chat-folder.json": "31f0ed68dc8a51495884fdeb6405c008948f608e2d233de0072656573928884d",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-chat-you.json": "74bd724ee5891d38ebbf30938d42eb4df3356b6878b60cd9b6f41fbb421eecae",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-correction-rule.json": "0d30eaf4bb9ac9e7140aec1cae421087ecbd7fbe19cd14b28879fb6bf8bb65c7",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-erased-one-ref.json": "45c452cdd4c19f386983d1aa2b2394a377e8d3774a6a34867009af5348749768",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-erased-span.json": "b8328bfa01edefdd0ab04dcffe53652b9d6fec1200766a2b102da1a7ed9446f2",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-one-time.json": "eac9a8cf2e263a46ac50a04e92aa6944d83bc02467afafda50792eb567bf1de1",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-paraphrase.json": "eadcd09f0c229dd479d639cc809f2af21a3af02ed4e62cc72b32ad857c099e67",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-proc-backtick.json": "5c8c3cf2a42dc232dcaec93aa619d85d3f7348853953b700edac0c98691731b0",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-proc-retry.json": "b66c42dc1013152b99d4ede2c45697da0ff0eefb65d8685037f22584107a11dc",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-proc-same-attempt.json": "2a5a197cf3e9395609d0a4d2a12e4ef3e381f2a3246d79884d3ae5bb70d31a7a",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-replaces.json": "29cd1fd7a9220215b616e4d8f8739b228ff5cd1fe90e8973bc29d1c018e70036",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-retracted-instead.json": "60373955cfb7e2c9379114b51de3347da233fecf1e633cd1e43e31402d26a415",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-retracted.json": "14fc31d4e34cf90a016a7e657e8af2d420ff2523e214907d748c2ae8e7585aaa",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-web-musing.json": "b9863593686b186013875ffbf12a38e2b8f441cde25aac488124e91a9c24b8e4"
+  },
+  "models": {
+    "Qwen3-1.7B-Q4_K_M.gguf": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5"
+  },
+  "llama": {
+    "build": "7690 (9ac2693a3)",
+    "flags": [
+      "--conversation",
+      "--single-turn",
+      "--simple-io",
+      "--no-display-prompt",
+      "--log-disable",
+      "-c",
+      "4096",
+      "-n",
+      "384",
+      "--temp",
+      "0",
+      "--reasoning-budget",
+      "0",
+      "--json-schema"
+    ]
+  }
+}

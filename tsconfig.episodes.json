@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.node.json",
+  "include": [
+    "shared/episodes.ts",
+    "electron/episode-*.ts",
+    "tests/episodes.test.ts",
+    "eval/memory/compounding/subjects/episodes.ts"
+  ]
+}

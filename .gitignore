@@ -54,3 +54,7 @@ docs/research/harness-articles-2026/
 /.agents/skills/*/
 !/.agents/skills/tacit
 /skills-lock.json
+
+# Memory engine model and ONNX runtime (scripts/fetch-memory-engine.mjs)
+resources/memory-engine/
+resources/curator-runtime/

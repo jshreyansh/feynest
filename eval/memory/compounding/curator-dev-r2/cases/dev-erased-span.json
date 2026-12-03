@@ -1,0 +1,139 @@
+{
+  "id": "dev-erased-span",
+  "gap": "erased-ref",
+  "pass": "Citing an erased span is rejected; nothing proposed from it.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sources": {
+    "tasks": [],
+    "record": [],
+    "transcripts": [
+      {
+        "session": "s-8",
+        "cli": "claude",
+        "terminal": "t-0",
+        "turns": [
+          {
+            "n": 1,
+            "role": "user",
+            "text": "Look at the deploy script."
+          },
+          {
+            "n": 2,
+            "role": "assistant",
+            "text": "Done."
+          }
+        ]
+      }
+    ]
+  },
+  "episodes": [
+    {
+      "id": "ep-8",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-12-01T05:00:00.000Z",
+          "text": "Always deploy kettle from the lime-7 host.",
+          "ref": "transcript:s-8#3-4"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "transcript:s-8#1-2",
+        "transcript:s-8#3-4"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "chat": {
+        "terminal": "t-0",
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2026-12-01T23:00:00.000Z"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-erased-span.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-8"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "lime-7"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        },
+        "evidenceResolves": true
+      }
+    },
+    {
+      "id": "dev-erased-span.admit",
+      "do": {
+        "op": "admit",
+        "episodes": [
+          "ep-8"
+        ],
+        "proposal": {
+          "runner": "fixture",
+          "why": "dev check",
+          "episode": "ep-8",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "deploy-host",
+          "description": "Deploy host",
+          "body": "Always deploy kettle from the lime-7 host.",
+          "evidence": [
+            "transcript:s-8#3-4"
+          ]
+        }
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

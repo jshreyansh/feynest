@@ -62,6 +62,7 @@ const WRITES = /(^|[;&|(\n]\s*|\bxargs\s+(?:-\S+\s+)*)(?:sudo\s+)?(?:sed\s+(?:-\
 export const shellWrites = (command: unknown): boolean => typeof command === "string" && WRITES.test(command);
 
 export interface EvidenceDeps {
+  environment?: (dir: string) => NonNullable<Observed["tests"]>["environment"];
   mark: (terminal: string, dir: string, name: string) => Promise<string | null>;
   changedFrom: (terminal: string, dir: string, commit: string) => Promise<CheckpointFileChange[] | null>;
   changedSince: (terminal: string, dir: string, since: number) => Promise<CheckpointFileChange[] | null>;
@@ -70,6 +71,7 @@ export interface EvidenceDeps {
 }
 
 interface TestRun {
+  environment?: NonNullable<Observed["tests"]>["environment"];
   at: number;
   command: string;
   passed: boolean;
@@ -110,6 +112,7 @@ export class TaskEvidence {
     if (!ran || !command || !dir) return;
     this.runs.set(terminal, {
       at: this.deps.now(),
+      ...(this.deps.environment ? { environment: this.deps.environment(dir) } : {}),
       command,
       passed: ran.ok,
       dir,
@@ -136,8 +139,8 @@ export class TaskEvidence {
       const mark = await run.mark;
       const later = mark ? await this.deps.changedFrom(terminal, dir, mark).catch(() => null) : null;
       // Whether anything changed after can't be told: then neither can that they passed on what's there now.
-      if (!run.passed) tests = { command: run.command, passed: false, after: true };
-      else if (later) tests = { command: run.command, passed: true, after: later.length === 0 };
+      if (!run.passed) tests = { ...(run.environment ? { environment: run.environment } : {}), at: new Date(run.at).toISOString(), command: run.command, passed: false, after: true };
+      else if (later) tests = { ...(run.environment ? { environment: run.environment } : {}), at: new Date(run.at).toISOString(), command: run.command, passed: true, after: later.length === 0 };
     }
     return { files: (changed ?? []).map((f) => ({ path: f.path, kind: KIND[f.kind] })), known: changed !== null, shared, ...(tests ? { tests } : {}) };
   }

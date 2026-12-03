@@ -8,6 +8,7 @@ import { taskTerminalFromSnapshot } from "../electron/task-terminal-snapshot.ts"
 import { QUIET_MS, TaskRunner, briefChanges, type SnapshotView, type TaskTerminal } from "../electron/task-runner.ts";
 import { applyTaskOp, parseNewTask, parseTaskOp } from "../shared/task-ops.ts";
 import { columnOf, type Observed, type Task } from "../shared/task.ts";
+import { buildTray } from "../src/toolbar/chat/taskTrayModel.ts";
 
 function world(t: { after: (fn: () => void) => void; mock: { timers: { enable: (o: object) => void; tick: (ms: number) => void } } }) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -26,6 +27,7 @@ function world(t: { after: (fn: () => void) => void; mock: { timers: { enable: (
   const chats = new Set<string>();
   const reach: Array<{ from: string; what: object }> = [];
   const w = {
+    curated: [] as Array<{ task: string; tryId: string; terminal: string; lessons: unknown }>, curateError: false,
     chats, reach, awaits: false, missing: null as string | null, wired: false, refuse: null as string | null, hold: null as Promise<void> | null,
     store, terminals, sent, interrupted, unsent, busy, mail, snaps, now: Date.now(), result: "delivered" as "delivered" | "queued" | "failed",
     seen: { files: [], known: true, shared: false } as Observed, tokens: 100 as number | null, landed: null as "committed" | null, observedIn: [] as Array<string | null>,
@@ -48,6 +50,11 @@ function world(t: { after: (fn: () => void) => void; mock: { timers: { enable: (
   };
   const runner = new TaskRunner({
     store,
+    curateFinish: async (task, tryId, terminal, lessons) => {
+      w.curated.push({ task: task.id, tryId, terminal, lessons });
+      if (w.curateError) throw new Error("Fixture curation failure");
+      return { state: "review", batch: "fixture-batch", count: 1 };
+    },
     terminal: async (id) => terminals.get(id) ?? null,
     send: async (to, text, tag) => {
       sent.push({ to: to.id, text, tag });
@@ -381,6 +388,55 @@ test("agents: only their own workdesk, only their own try, and never your rules"
   assert.deepEqual([found.allowed, found.check, columnOf(found), x.get(task.id).ledTo], ["", "reason", "later", [found.id]]);
   await x.runner.agentSuggest("b", task.id, { body: "Better words" });
   assert.deepEqual([x.get(task.id).body, x.get(task.id).suggestion?.body], ["", "Better words"]);
+});
+
+test("a manager taking over completed work retires the stopped worker card in the task and tray", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const other = x.make();
+  await x.runner.agentTake("m", other.id, null);
+  const task = x.make({ folder: "/p", doneWhen: ["It works"] });
+  await x.give(task.id);
+  await x.turn("a", { turn_state: "turn_complete", last_hook_error: "You've hit your usage limit" });
+  const stopped = x.get(task.id).tries[0];
+  const tray = () => buildTray({
+    tasks: [x.get(task.id)], chat: "m", workers: new Set(["a"]), names: new Map(), types: new Map(), busy: () => false,
+  });
+  assert.equal(tray().rows[0].first?.kind, "stuck");
+  await assert.rejects(x.runner.agentTake("m", task.id, null), /You're on T-1/);
+  await x.runner.agentFinish("m", task.id, {
+    take_over: true, summary: "I completed the fixes and verified the merge.",
+    lines: [{ line: "It works", checked: true, how: "Checked after the merge" }],
+  });
+  const finished = x.get(task.id);
+  assert.equal(columnOf(finished), "done");
+  assert.deepEqual(finished.tries[0], stopped);
+  assert.deepEqual(finished.requests, []);
+  assert.equal(finished.report?.by, "terminal:m");
+  assert.equal(finished.tries.at(-1)?.worktree, "/p");
+  assert.deepEqual(x.observedIn, [], "does not claim a snapshot observed someone else's work");
+  assert.deepEqual(tray().rows, []);
+  assert.equal(columnOf(x.get(other.id)), "working");
+});
+
+test("takeover reports preserve genuine decisions and replace an old review with a new review", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make();
+  const finish = { take_over: true, summary: "Verified", checked: "Tests passed" };
+  await x.give(task.id);
+  await assert.rejects(x.runner.agentFinish("b", task.id, finish), /Only the workdesk manager/);
+  await assert.rejects(x.runner.agentFinish("m", task.id, finish), /still on this task/);
+  await x.runner.agentAsk("a", task.id, { what: "Publish this?" }, "approve");
+  await x.turn("a", { turn_state: "turn_complete", last_hook_error: "You've hit your usage limit" });
+  await assert.rejects(x.runner.agentFinish("m", task.id, finish), /waiting for a decision or approval/);
+  assert.ok(x.get(task.id).requests.some((request) => request.kind === "approve"));
+
+  const review = x.make();
+  await x.give(review.id, "b");
+  await x.runner.agentFinish("b", review.id, { summary: "Earlier report", wants_check: true });
+  const oldRequest = x.get(review.id).requests[0];
+  await x.runner.agentFinish("m", review.id, finish);
+  assert.deepEqual(x.get(review.id).requests.map(({ kind, text }) => ({ kind, text })), [{ kind: "check", text: "Verified" }]);
+  assert.ok(x.get(review.id).requests.every((request) => request.id !== oldRequest.id));
 });
 
 test("the manager splits a goal: parts, each with its own worker, done when the last is", async (t) => {
@@ -818,4 +874,27 @@ test("closed-window task lookup uses saved names and folders but main's live PTY
   assert.equal(manager.ptyId, null, "persisted PTY ids never become live ownership");
   assert.equal(taskTerminalFromSnapshot(snapshot, "gone", 7), null);
   assert.equal(taskTerminalFromSnapshot(null, "worker", 7), null);
+});
+
+
+test("finish lessons use authenticated saved task context; curation failure preserves the report", async t => {
+  const x = world(t as unknown as Ctx); const task = x.make(); await x.give(task.id);
+  await assert.rejects(() => x.runner.agentFinish("b", task.id, { summary: "impostor", lessons: [] }));
+  assert.equal(x.w.curated.length, 0);
+  const result = await x.runner.agentFinish("a", task.id, { summary: "Finished", checked: "Fixture checks", lessons: [{ name: "fixture" }] }) as { curation: { state: string } };
+  assert.equal(result.curation.state, "review");
+  assert.deepEqual(x.w.curated[0], { task: task.id, tryId: x.get(task.id).report!.try, terminal: "a", lessons: [{ name: "fixture" }] });
+  const next = x.make(); await x.give(next.id); x.w.curateError = true;
+  const failed = await x.runner.agentFinish("a", next.id, { summary: "Still finished", checked: "Fixture checks", lessons: [] }) as { curation: { state: string } };
+  assert.equal(failed.curation.state, "failed"); assert.equal(x.get(next.id).report?.summary, "Still finished");
+});
+
+test("lessons on an intermediate task part wait for a task report", async t => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make({ parts: ["first", "second"] });
+  await x.give(task.id, "a", { part: task.parts[0].id });
+  const result = await x.runner.agentFinish("a", task.id, { summary: "Finished the first part", lessons: [{ name: "fixture" }] }) as { curation: { state: string } };
+  assert.equal(result.curation.state, "deferred");
+  assert.equal(x.get(task.id).parts[0].state, "done");
+  assert.equal(x.w.curated.length, 0);
 });

@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.node.json",
+  "include": [
+    "electron/memory-curator*.ts",
+    "electron/curator-*.ts",
+    "shared/curator.ts",
+    "tests/memory-curator*.test.ts"
+  ]
+}

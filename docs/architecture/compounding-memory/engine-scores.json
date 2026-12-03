@@ -1,0 +1,1712 @@
+[
+  {
+    "run": "development-before-calibration",
+    "file": "retrieval-2026-12-02T17-16-11-982Z.json",
+    "engine": "today-recall",
+    "set": "pilot-72",
+    "score": {
+      "overall": {
+        "questions": 72,
+        "positive": 66,
+        "negative": 6,
+        "hit1": 0.6363636363636364,
+        "hit5": 0.8333333333333334,
+        "hitK": 0.8484848484848485,
+        "mrr": 0.7214646464646464,
+        "forbiddenQueries": 6,
+        "forbiddenHitRate": 1,
+        "negativeEmptyRate": 0,
+        "latencyMs": {
+          "p50": 1.4842080000000237,
+          "p95": 2.377834000000007
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 16,
+          "positive": 16,
+          "negative": 0,
+          "hit1": 0.5625,
+          "hit5": 0.9375,
+          "hitK": 0.9375,
+          "mrr": 0.7291666666666666,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 1.7509159999999895,
+            "p95": 3.899124999999998
+          }
+        },
+        "decision": {
+          "questions": 12,
+          "positive": 12,
+          "negative": 0,
+          "hit1": 0.75,
+          "hit5": 0.9166666666666666,
+          "hitK": 1,
+          "mrr": 0.8333333333333334,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 1.5156669999999508,
+            "p95": 2.1857499999999845
+          }
+        },
+        "superseded": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 0.8571428571428571,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.9285714285714286,
+          "forbiddenQueries": 6,
+          "forbiddenHitRate": 1,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 1.3394170000000258,
+            "p95": 1.77391700000004
+          }
+        },
+        "temporal": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.625,
+          "hit5": 0.875,
+          "hitK": 0.875,
+          "mrr": 0.68125,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 1.6779579999999896,
+            "p95": 2.29766699999999
+          }
+        },
+        "howto": {
+          "questions": 15,
+          "positive": 15,
+          "negative": 0,
+          "hit1": 0.8666666666666667,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.9333333333333333,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 1.3279999999999745,
+            "p95": 2.174709000000007
+          }
+        },
+        "session": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 1.2692909999999529,
+            "p95": 1.8404580000000124
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 0,
+          "latencyMs": {
+            "p50": 1.2669589999999857,
+            "p95": 1.4842080000000237
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 3.168790999999999
+  },
+  {
+    "run": "development-before-calibration",
+    "file": "retrieval-2026-12-02T17-16-11-982Z.json",
+    "engine": "today-query-memory",
+    "set": "pilot-72",
+    "score": {
+      "overall": {
+        "questions": 72,
+        "positive": 66,
+        "negative": 6,
+        "hit1": 0.045454545454545456,
+        "hit5": 0.045454545454545456,
+        "hitK": 0.045454545454545456,
+        "mrr": 0.045454545454545456,
+        "forbiddenQueries": 6,
+        "forbiddenHitRate": 0,
+        "negativeEmptyRate": 1,
+        "latencyMs": {
+          "p50": 0.07062500000000682,
+          "p95": 0.11233299999997826
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 16,
+          "positive": 16,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.069500000000005,
+            "p95": 0.24900000000002365
+          }
+        },
+        "decision": {
+          "questions": 12,
+          "positive": 12,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.05858299999999872,
+            "p95": 0.11125000000004093
+          }
+        },
+        "superseded": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 6,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.09941700000001674,
+            "p95": 0.10662500000000819
+          }
+        },
+        "temporal": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.05962499999998272,
+            "p95": 0.10058299999997189
+          }
+        },
+        "howto": {
+          "questions": 15,
+          "positive": 15,
+          "negative": 0,
+          "hit1": 0.2,
+          "hit5": 0.2,
+          "hitK": 0.2,
+          "mrr": 0.2,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.07562500000000227,
+            "p95": 7.162292000000036
+          }
+        },
+        "session": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.061666999999999916,
+            "p95": 0.11233299999997826
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 1,
+          "latencyMs": {
+            "p50": 0.05729099999996379,
+            "p95": 0.07245799999998326
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 0.9364590000000135
+  },
+  {
+    "run": "development-before-calibration",
+    "file": "retrieval-2026-12-02T17-16-11-982Z.json",
+    "engine": "tacit-hybrid",
+    "set": "pilot-72",
+    "score": {
+      "overall": {
+        "questions": 72,
+        "positive": 66,
+        "negative": 6,
+        "hit1": 0.7272727272727273,
+        "hit5": 0.9696969696969697,
+        "hitK": 1,
+        "mrr": 0.8236291486291487,
+        "forbiddenQueries": 6,
+        "forbiddenHitRate": 1,
+        "negativeEmptyRate": 0.3333333333333333,
+        "latencyMs": {
+          "p50": 33.34787499997765,
+          "p95": 41.267916000040714
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 16,
+          "positive": 16,
+          "negative": 0,
+          "hit1": 0.75,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.859375,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 33.34787499997765,
+            "p95": 44.84312499995576
+          }
+        },
+        "decision": {
+          "questions": 12,
+          "positive": 12,
+          "negative": 0,
+          "hit1": 0.8333333333333334,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.8958333333333334,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 33.25166700000409,
+            "p95": 41.267916000040714
+          }
+        },
+        "superseded": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 0.7142857142857143,
+          "hit5": 0.8571428571428571,
+          "hitK": 1,
+          "mrr": 0.7761904761904762,
+          "forbiddenQueries": 6,
+          "forbiddenHitRate": 1,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 33.43441599997459,
+            "p95": 39.39604200003669
+          }
+        },
+        "temporal": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.625,
+          "hit5": 0.875,
+          "hitK": 1,
+          "mrr": 0.7053571428571428,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 34.52195900003426,
+            "p95": 40.09829199995147
+          }
+        },
+        "howto": {
+          "questions": 15,
+          "positive": 15,
+          "negative": 0,
+          "hit1": 0.7333333333333333,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.8666666666666667,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 33.32608299999265,
+            "p95": 40.36379199998919
+          }
+        },
+        "session": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.625,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.7229166666666667,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 33.883625000016764,
+            "p95": 45.85712499998044
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 0.3333333333333333,
+          "latencyMs": {
+            "p50": 26.46333300002152,
+            "p95": 29.70045800000662
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 504562.444167
+  },
+  {
+    "run": "development-final",
+    "file": "retrieval-2026-12-02T17-53-27-901Z.json",
+    "engine": "tacit-hybrid",
+    "set": "pilot-72",
+    "score": {
+      "overall": {
+        "questions": 72,
+        "positive": 66,
+        "negative": 6,
+        "hit1": 0.696969696969697,
+        "hit5": 0.9090909090909091,
+        "hitK": 0.9393939393939394,
+        "mrr": 0.7819624819624821,
+        "forbiddenQueries": 6,
+        "forbiddenHitRate": 1,
+        "negativeEmptyRate": 1,
+        "latencyMs": {
+          "p50": 227.31091699999888,
+          "p95": 573.9707909999997
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 16,
+          "positive": 16,
+          "negative": 0,
+          "hit1": 0.6875,
+          "hit5": 0.8125,
+          "hitK": 0.8125,
+          "mrr": 0.75,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 386.49987500000134,
+            "p95": 10499.180709
+          }
+        },
+        "decision": {
+          "questions": 12,
+          "positive": 12,
+          "negative": 0,
+          "hit1": 0.75,
+          "hit5": 0.9166666666666666,
+          "hitK": 0.9166666666666666,
+          "mrr": 0.8125,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 224.4252919999999,
+            "p95": 331.42420800000036
+          }
+        },
+        "superseded": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 0.7142857142857143,
+          "hit5": 0.8571428571428571,
+          "hitK": 1,
+          "mrr": 0.7761904761904762,
+          "forbiddenQueries": 6,
+          "forbiddenHitRate": 1,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 204.7478340000016,
+            "p95": 249.8490410000013
+          }
+        },
+        "temporal": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.625,
+          "hit5": 0.875,
+          "hitK": 1,
+          "mrr": 0.7053571428571428,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 246.56791599999997,
+            "p95": 320.32362499999726
+          }
+        },
+        "howto": {
+          "questions": 15,
+          "positive": 15,
+          "negative": 0,
+          "hit1": 0.7333333333333333,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.8666666666666667,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 235.68737500000134,
+            "p95": 504.53099999999904
+          }
+        },
+        "session": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.625,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.7229166666666667,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 148.97595800000272,
+            "p95": 299.03079199999775
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 1,
+          "latencyMs": {
+            "p50": 131.83433299999888,
+            "p95": 204.5632919999989
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 6777.485334
+  },
+  {
+    "run": "historical-first-heldout",
+    "file": "retrieval-2026-12-02T17-23-52-110Z.json",
+    "engine": "today-recall",
+    "set": "heldout",
+    "score": {
+      "overall": {
+        "questions": 58,
+        "positive": 52,
+        "negative": 6,
+        "hit1": 0.6730769230769231,
+        "hit5": 0.7884615384615384,
+        "hitK": 0.7884615384615384,
+        "mrr": 0.7243589743589745,
+        "forbiddenQueries": 9,
+        "forbiddenHitRate": 0,
+        "negativeEmptyRate": 0.16666666666666666,
+        "latencyMs": {
+          "p50": 1.2580419999999322,
+          "p95": 9.802749999999833
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 20,
+          "positive": 20,
+          "negative": 0,
+          "hit1": 0.65,
+          "hit5": 0.85,
+          "hitK": 0.85,
+          "mrr": 0.7416666666666667,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 2.2887920000000577,
+            "p95": 7.219165999999859
+          }
+        },
+        "decision": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.625,
+          "hit5": 0.875,
+          "hitK": 0.875,
+          "mrr": 0.7291666666666667,
+          "forbiddenQueries": 3,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.9849169999999958,
+            "p95": 35.51995899999997
+          }
+        },
+        "superseded": {
+          "questions": 4,
+          "positive": 4,
+          "negative": 0,
+          "hit1": 1,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 1,
+          "forbiddenQueries": 4,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.8989579999999933,
+            "p95": 6.157124999999951
+          }
+        },
+        "temporal": {
+          "questions": 5,
+          "positive": 5,
+          "negative": 0,
+          "hit1": 0.8,
+          "hit5": 0.8,
+          "hitK": 0.8,
+          "mrr": 0.8,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 1.0018330000000333,
+            "p95": 20.186084000000164
+          }
+        },
+        "howto": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.875,
+          "hit5": 0.875,
+          "hitK": 0.875,
+          "mrr": 0.875,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 1.1163750000000618,
+            "p95": 3.503500000000031
+          }
+        },
+        "session": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 0.2857142857142857,
+          "hit5": 0.2857142857142857,
+          "hitK": 0.2857142857142857,
+          "mrr": 0.2857142857142857,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.8987079999999423,
+            "p95": 4.139458999999988
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 0.16666666666666666,
+          "latencyMs": {
+            "p50": 1.0761250000000473,
+            "p95": 8.747208
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 7.774000000000115
+  },
+  {
+    "run": "historical-first-heldout",
+    "file": "retrieval-2026-12-02T17-23-52-110Z.json",
+    "engine": "today-query-memory",
+    "set": "heldout",
+    "score": {
+      "overall": {
+        "questions": 58,
+        "positive": 52,
+        "negative": 6,
+        "hit1": 0,
+        "hit5": 0,
+        "hitK": 0,
+        "mrr": 0,
+        "forbiddenQueries": 9,
+        "forbiddenHitRate": 0,
+        "negativeEmptyRate": 1,
+        "latencyMs": {
+          "p50": 0.06579099999999016,
+          "p95": 1.2318749999999454
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 20,
+          "positive": 20,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.07141700000011042,
+            "p95": 0.21225000000004002
+          }
+        },
+        "decision": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 3,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.0576250000001437,
+            "p95": 0.668833000000177
+          }
+        },
+        "superseded": {
+          "questions": 4,
+          "positive": 4,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 4,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.05033299999990959,
+            "p95": 0.1044170000000122
+          }
+        },
+        "temporal": {
+          "questions": 5,
+          "positive": 5,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.05029100000001563,
+            "p95": 0.10229099999992286
+          }
+        },
+        "howto": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.08208300000001145,
+            "p95": 0.31799999999998363
+          }
+        },
+        "session": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0,
+          "hitK": 0,
+          "mrr": 0,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.0648750000000291,
+            "p95": 2.858874999999898
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 1,
+          "latencyMs": {
+            "p50": 0.0519170000000031,
+            "p95": 10.265540999999985
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 1.9261249999999563
+  },
+  {
+    "run": "historical-first-heldout",
+    "file": "retrieval-2026-12-02T17-23-52-110Z.json",
+    "engine": "keyword",
+    "set": "heldout",
+    "score": {
+      "overall": {
+        "questions": 58,
+        "positive": 52,
+        "negative": 6,
+        "hit1": 0.8461538461538461,
+        "hit5": 0.9423076923076923,
+        "hitK": 0.9615384615384616,
+        "mrr": 0.8815934065934066,
+        "forbiddenQueries": 9,
+        "forbiddenHitRate": 0,
+        "negativeEmptyRate": 0,
+        "latencyMs": {
+          "p50": 0.3667089999999007,
+          "p95": 11.726542000000109
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 20,
+          "positive": 20,
+          "negative": 0,
+          "hit1": 0.75,
+          "hit5": 0.85,
+          "hitK": 0.9,
+          "mrr": 0.7988095238095239,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.44116699999995035,
+            "p95": 16.064125000000104
+          }
+        },
+        "decision": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.75,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.8333333333333333,
+          "forbiddenQueries": 3,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.28912500000001273,
+            "p95": 1.1446249999999054
+          }
+        },
+        "superseded": {
+          "questions": 4,
+          "positive": 4,
+          "negative": 0,
+          "hit1": 1,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 1,
+          "forbiddenQueries": 4,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.3667089999999007,
+            "p95": 0.44745800000009694
+          }
+        },
+        "temporal": {
+          "questions": 5,
+          "positive": 5,
+          "negative": 0,
+          "hit1": 0.8,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.8400000000000001,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.6077090000001135,
+            "p95": 1.4965000000001965
+          }
+        },
+        "howto": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 1,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 1,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.2794169999999667,
+            "p95": 2.3988339999998516
+          }
+        },
+        "session": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 1,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 1,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.26862499999992906,
+            "p95": 0.5351670000000013
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 0,
+          "latencyMs": {
+            "p50": 0.25979199999983393,
+            "p95": 0.4266250000000582
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 62.70566699999995
+  },
+  {
+    "run": "historical-first-heldout",
+    "file": "retrieval-2026-12-02T17-23-52-110Z.json",
+    "engine": "tacit-hybrid",
+    "set": "heldout",
+    "score": {
+      "overall": {
+        "questions": 58,
+        "positive": 52,
+        "negative": 6,
+        "hit1": 0.6730769230769231,
+        "hit5": 0.75,
+        "hitK": 0.7692307692307693,
+        "mrr": 0.7134615384615385,
+        "forbiddenQueries": 9,
+        "forbiddenHitRate": 0,
+        "negativeEmptyRate": 1,
+        "latencyMs": {
+          "p50": 5.072584000000461,
+          "p95": 13.051124999999956
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 20,
+          "positive": 20,
+          "negative": 0,
+          "hit1": 0.55,
+          "hit5": 0.6,
+          "hitK": 0.65,
+          "mrr": 0.58,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 6.356584000000112,
+            "p95": 13.398083000000042
+          }
+        },
+        "decision": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.875,
+          "hit5": 0.875,
+          "hitK": 0.875,
+          "mrr": 0.875,
+          "forbiddenQueries": 3,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 4.107250000000022,
+            "p95": 5.770041999999194
+          }
+        },
+        "superseded": {
+          "questions": 4,
+          "positive": 4,
+          "negative": 0,
+          "hit1": 0.75,
+          "hit5": 0.75,
+          "hitK": 0.75,
+          "mrr": 0.75,
+          "forbiddenQueries": 4,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 4.9215830000002825,
+            "p95": 6.0688749999999345
+          }
+        },
+        "temporal": {
+          "questions": 5,
+          "positive": 5,
+          "negative": 0,
+          "hit1": 0.4,
+          "hit5": 0.4,
+          "hitK": 0.4,
+          "mrr": 0.4,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 3.8844159999998737,
+            "p95": 5.766249999999673
+          }
+        },
+        "howto": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 1,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 1,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 4.198167000000467,
+            "p95": 6.721832999999606
+          }
+        },
+        "session": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 0.5714285714285714,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.7857142857142857,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 5.074040999999852,
+            "p95": 9.251624999999876
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 1,
+          "latencyMs": {
+            "p50": 3.6811250000000655,
+            "p95": 5.787792000000081
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 3882.5658750000002
+  },
+  {
+    "run": "historical-keyword-comparison",
+    "file": "retrieval-2026-12-02T17-23-54-317Z.json",
+    "engine": "tacit-keyword",
+    "set": "pilot-72",
+    "score": {
+      "overall": {
+        "questions": 72,
+        "positive": 66,
+        "negative": 6,
+        "hit1": 0.5454545454545454,
+        "hit5": 0.6818181818181818,
+        "hitK": 0.696969696969697,
+        "mrr": 0.6056998556998555,
+        "forbiddenQueries": 6,
+        "forbiddenHitRate": 0.3333333333333333,
+        "negativeEmptyRate": 0.8333333333333334,
+        "latencyMs": {
+          "p50": 30.705125000000407,
+          "p95": 46.158666999999696
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 16,
+          "positive": 16,
+          "negative": 0,
+          "hit1": 0.5625,
+          "hit5": 0.625,
+          "hitK": 0.625,
+          "mrr": 0.5833333333333333,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 34.15962500000023,
+            "p95": 62.559416000000056
+          }
+        },
+        "decision": {
+          "questions": 12,
+          "positive": 12,
+          "negative": 0,
+          "hit1": 0.5833333333333334,
+          "hit5": 0.6666666666666666,
+          "hitK": 0.6666666666666666,
+          "mrr": 0.611111111111111,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 29.744541000000027,
+            "p95": 43.434957999999824
+          }
+        },
+        "superseded": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 0.42857142857142855,
+          "hit5": 0.42857142857142855,
+          "hitK": 0.42857142857142855,
+          "mrr": 0.42857142857142855,
+          "forbiddenQueries": 6,
+          "forbiddenHitRate": 0.3333333333333333,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 28.887541999999485,
+            "p95": 34.80549999999948
+          }
+        },
+        "temporal": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.625,
+          "hit5": 0.625,
+          "hitK": 0.75,
+          "mrr": 0.6428571428571428,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 29.85570800000005,
+            "p95": 35.25025000000005
+          }
+        },
+        "howto": {
+          "questions": 15,
+          "positive": 15,
+          "negative": 0,
+          "hit1": 0.8,
+          "hit5": 0.9333333333333333,
+          "hitK": 0.9333333333333333,
+          "mrr": 0.8444444444444444,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 29.309957999999824,
+            "p95": 43.51945799999976
+          }
+        },
+        "session": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0,
+          "hit5": 0.625,
+          "hitK": 0.625,
+          "mrr": 0.3125,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 35.21466699999928,
+            "p95": 51.71616699999959
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 0.8333333333333334,
+          "latencyMs": {
+            "p50": 20.79462499999954,
+            "p95": 26.127333000000363
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 3171.5608329999995
+  },
+  {
+    "run": "historical-keyword-comparison",
+    "file": "retrieval-2026-12-02T17-23-54-317Z.json",
+    "engine": "tacit-keyword",
+    "set": "heldout",
+    "score": {
+      "overall": {
+        "questions": 58,
+        "positive": 52,
+        "negative": 6,
+        "hit1": 0.38461538461538464,
+        "hit5": 0.5,
+        "hitK": 0.5,
+        "mrr": 0.4391025641025641,
+        "forbiddenQueries": 9,
+        "forbiddenHitRate": 0,
+        "negativeEmptyRate": 1,
+        "latencyMs": {
+          "p50": 0.22550000000046566,
+          "p95": 0.7426249999998618
+        }
+      },
+      "byCategory": {
+        "reworded": {
+          "questions": 20,
+          "positive": 20,
+          "negative": 0,
+          "hit1": 0.15,
+          "hit5": 0.15,
+          "hitK": 0.15,
+          "mrr": 0.15,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.3630409999996118,
+            "p95": 1.131999999999607
+          }
+        },
+        "decision": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.375,
+          "hit5": 0.5,
+          "hitK": 0.5,
+          "mrr": 0.41666666666666663,
+          "forbiddenQueries": 3,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.21900000000005093,
+            "p95": 0.3085829999999987
+          }
+        },
+        "superseded": {
+          "questions": 4,
+          "positive": 4,
+          "negative": 0,
+          "hit1": 0.5,
+          "hit5": 0.5,
+          "hitK": 0.5,
+          "mrr": 0.5,
+          "forbiddenQueries": 4,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.21241699999973207,
+            "p95": 0.34425000000010186
+          }
+        },
+        "temporal": {
+          "questions": 5,
+          "positive": 5,
+          "negative": 0,
+          "hit1": 0.6,
+          "hit5": 0.6,
+          "hitK": 0.6,
+          "mrr": 0.6,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.19049999999970169,
+            "p95": 0.24404200000026322
+          }
+        },
+        "howto": {
+          "questions": 8,
+          "positive": 8,
+          "negative": 0,
+          "hit1": 0.875,
+          "hit5": 0.875,
+          "hitK": 0.875,
+          "mrr": 0.875,
+          "forbiddenQueries": 1,
+          "forbiddenHitRate": 0,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.17091699999946286,
+            "p95": 0.3126249999995707
+          }
+        },
+        "session": {
+          "questions": 7,
+          "positive": 7,
+          "negative": 0,
+          "hit1": 0.2857142857142857,
+          "hit5": 1,
+          "hitK": 1,
+          "mrr": 0.6428571428571429,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": 0.22358399999939138,
+            "p95": 0.2667920000003505
+          }
+        },
+        "negative": {
+          "questions": 6,
+          "positive": 0,
+          "negative": 6,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": 1,
+          "latencyMs": {
+            "p50": 0.17270800000005693,
+            "p95": 0.30170799999996234
+          }
+        },
+        "pending": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        },
+        "scope": {
+          "questions": 0,
+          "positive": 0,
+          "negative": 0,
+          "hit1": null,
+          "hit5": null,
+          "hitK": null,
+          "mrr": null,
+          "forbiddenQueries": 0,
+          "forbiddenHitRate": null,
+          "negativeEmptyRate": null,
+          "latencyMs": {
+            "p50": null,
+            "p95": null
+          }
+        }
+      }
+    },
+    "indexMs": 2.2146249999996144
+  }
+]

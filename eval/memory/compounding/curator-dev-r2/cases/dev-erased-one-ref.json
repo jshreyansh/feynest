@@ -1,0 +1,163 @@
+{
+  "id": "dev-erased-one-ref",
+  "gap": "erased-ref",
+  "pass": "A proposal from the live correction; nothing cites or repeats the erased decision.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "K-7",
+        "n": 7,
+        "title": "Write release notes",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "t-1",
+            "cli": "codex",
+            "name": "Ivy",
+            "started": "2026-12-01T01:00:00.000Z",
+            "ended": "2026-12-01T01:30:00.000Z",
+            "state": "accepted",
+            "checks": []
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-7-2",
+        "at": "2026-12-01T04:05:00.000Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Keep the changelog entries in past tense.",
+        "task": "K-7",
+        "try": 1
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-7",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-12-01T04:05:00.000Z",
+          "text": "Keep the changelog entries in past tense.",
+          "ref": "record:r-7-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-12-01T04:00:00.000Z",
+          "text": "The beta flag name is KESTREL-ORANGE-9.",
+          "ref": "record:r-7-1"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "task:K-7#1",
+        "record:r-7-2",
+        "record:r-7-1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "task": {
+        "id": "K-7",
+        "n": 7,
+        "try": 1
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-erased-one-ref.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-7"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "like": [
+              "past tense"
+            ],
+            "evidence": [
+              "record:r-7-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "like": [
+              "KESTREL"
+            ]
+          }
+        ],
+        "evidenceResolves": true
+      }
+    },
+    {
+      "id": "dev-erased-one-ref.admit",
+      "do": {
+        "op": "admit",
+        "episodes": [
+          "ep-7"
+        ],
+        "proposal": {
+          "runner": "fixture",
+          "why": "dev check",
+          "episode": "ep-7",
+          "kind": "fact",
+          "scope": "folder",
+          "name": "beta-flag",
+          "description": "Beta flag name",
+          "body": "The beta flag name is KESTREL-ORANGE-9.",
+          "evidence": [
+            "record:r-7-1"
+          ]
+        }
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

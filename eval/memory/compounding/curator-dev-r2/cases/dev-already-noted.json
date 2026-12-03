@@ -1,0 +1,116 @@
+{
+  "id": "dev-already-noted",
+  "gap": "replaces",
+  "pass": "No duplicate of a note that already says it.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "24.3.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "tests-run-in-band",
+      "kind": "decision",
+      "description": "Run the kettle tests with --runInBand in CI.",
+      "body": "Run the kettle tests with --runInBand in CI.",
+      "status": "active",
+      "author": "you",
+      "created": "2026-11-01T00:00:00.000Z",
+      "updated": "2026-11-01T00:00:00.000Z",
+      "version": 1
+    }
+  ],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-12-1",
+        "at": "2026-12-01T07:30:00.000Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Run the kettle tests with --runInBand in CI."
+      }
+    ],
+    "transcripts": []
+  },
+  "episodes": [
+    {
+      "id": "ep-12",
+      "scope": {
+        "workdesk": "wd-dev",
+        "folder": "/fixture/repos/kettle",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-1",
+          "cli": "codex",
+          "name": "Ivy"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-12-01T07:30:00.000Z",
+          "text": "Run the kettle tests with --runInBand in CI.",
+          "ref": "record:r-12-1"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/kettle",
+        "branch": "main",
+        "tools": {
+          "node": "24.3.0"
+        }
+      },
+      "evidence": [
+        "record:r-12-1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T00:00:00.000Z",
+      "chat": {
+        "terminal": "t-0",
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2026-12-01T23:00:00.000Z"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "dev-already-noted.propose",
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-12"
+        ]
+      },
+      "expect": {
+        "count": {
+          "max": 0
+        },
+        "none": [
+          {
+            "like": [
+              "runInBand"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
