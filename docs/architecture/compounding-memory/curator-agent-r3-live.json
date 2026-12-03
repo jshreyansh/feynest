@@ -1,0 +1,157 @@
+{
+  "run": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z",
+  "toolCalls": [
+    "mcp__tacit__curation_job",
+    "mcp__tacit__submit_curation"
+  ],
+  "modelUsage": {
+    "claude-sonnet-5-5": {
+      "inputTokens": 6,
+      "outputTokens": 534,
+      "cacheReadInputTokens": 78408,
+      "cacheCreationInputTokens": 5810,
+      "webSearchRequests": 0,
+      "costUSD": 0.0364328,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "thinkingTokens": 0,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 5810,
+      "canonicalModel": "claude-sonnet-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "durationMs": 5764,
+  "transcriptSha256": "b4c10ec8bdd4bdb675004b2c839fd6a1a80a9a77dc315566a07fd15a2c5ca223",
+  "checks": {
+    "run": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z",
+    "home": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/home",
+    "userdata": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/userdata",
+    "memory": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/home/.tacit-dev/memory",
+    "results": [
+      {
+        "name": "unconfigured off; local unavailable",
+        "ok": true,
+        "detail": {
+          "runner": "none"
+        }
+      },
+      {
+        "name": "Claude terminal assigned",
+        "ok": true,
+        "detail": {
+          "runner": "agent",
+          "terminal": "1796283624026-1",
+          "cli": "claude"
+        }
+      },
+      {
+        "name": "Claude exits successfully",
+        "ok": true,
+        "detail": {
+          "code": 0
+        }
+      },
+      {
+        "name": "proposal held, no automatic admission",
+        "ok": true,
+        "detail": [
+          "held"
+        ]
+      },
+      {
+        "name": "held proposal not served",
+        "ok": true,
+        "detail": []
+      },
+      {
+        "name": "explicit approval admits",
+        "ok": true,
+        "detail": [
+          "add"
+        ]
+      },
+      {
+        "name": "approved proposal served",
+        "ok": true,
+        "detail": [
+          "changelog-line-format-keep-each-changelog-line-under-80-characters-and-e"
+        ]
+      },
+      {
+        "name": "real Claude used both bridge tools",
+        "ok": true,
+        "detail": {
+          "code": 0
+        }
+      }
+    ],
+    "stopped": true
+  },
+  "held": [
+    {
+      "batch": "271e61ca-7740-4710-a906-49a50b01d292",
+      "id": "0aec085e-8403-4a81-8057-3da544aff811",
+      "state": "held",
+      "proposal": {
+        "scope": "workdesk",
+        "kind": "decision",
+        "name": "changelog-line-format-keep-each-changelog-line-under-80-characters-and-e",
+        "description": "Changelog line format: keep each changelog line under 80 characters and end it with the task id in brackets.: That's wrong, those changelog lines are far too long. Instead, keep each changelog line under 80 characters and end it with the task id in brackets.",
+        "body": "That's wrong, those changelog lines are far too long. Instead, keep each changelog line under 80 characters and end it with the task id in brackets.",
+        "evidence": [
+          "record:be97b36e-0b5d-4fcb-baeb-46efe7466648"
+        ]
+      }
+    }
+  ],
+  "approval": [
+    {
+      "batch": "271e61ca-7740-4710-a906-49a50b01d292",
+      "id": "0aec085e-8403-4a81-8057-3da544aff811",
+      "state": "held",
+      "proposal": {
+        "scope": "workdesk",
+        "kind": "decision",
+        "name": "changelog-line-format-keep-each-changelog-line-under-80-characters-and-e",
+        "description": "Changelog line format: keep each changelog line under 80 characters and end it with the task id in brackets.: That's wrong, those changelog lines are far too long. Instead, keep each changelog line under 80 characters and end it with the task id in brackets.",
+        "body": "That's wrong, those changelog lines are far too long. Instead, keep each changelog line under 80 characters and end it with the task id in brackets.",
+        "evidence": [
+          "record:be97b36e-0b5d-4fcb-baeb-46efe7466648"
+        ]
+      },
+      "decision": "approved",
+      "result": {
+        "action": "add",
+        "scope": "workdesk",
+        "name": "changelog-line-format-keep-each-changelog-line-under-80-characters-and-e",
+        "status": "active",
+        "filePath": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/home/.tacit-dev/memory/workdesks/canvas-mx78w105-1/changelog-line-format-keep-each-changelog-line-under-80-characters-and-e.md",
+        "version": 1
+      }
+    }
+  ],
+  "briefBefore": {
+    "at": "2026-12-03T07:40:36.665Z",
+    "harness": "claude",
+    "words": 341,
+    "items": [],
+    "omitted": 0
+  },
+  "briefAfter": {
+    "at": "2026-12-03T07:40:42.490Z",
+    "harness": "claude",
+    "words": 419,
+    "items": [
+      {
+        "scope": "workdesk",
+        "name": "changelog-line-format-keep-each-changelog-line-under-80-characters-and-e",
+        "description": "Changelog line format: keep each changelog line under 80 characters and end it with the task id in brackets.: That's wrong, those changelog lines are far too long. Instead, keep each changelog line under 80 characters and end it with the task id in brackets.",
+        "native": null,
+        "listed": false
+      }
+    ],
+    "omitted": 0
+  }
+}

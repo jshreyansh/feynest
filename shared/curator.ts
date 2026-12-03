@@ -10,7 +10,7 @@ export type ModelState =
 
 export type ModelStatus = ModelState & { file: string; bytes: number; licence: string };
 
-export type AgentCuratorCli = "claude" | "opencode";
+export type AgentCuratorCli = "claude" | "codex" | "opencode";
 
 export type CuratorChoice = { runner: "none" } | { runner: "local" } | { runner: "agent"; terminal: string; cli: AgentCuratorCli };
 
@@ -25,6 +25,7 @@ export interface CuratorRunStatus {
 
 export interface CuratorSetupStatus {
   choice: CuratorChoice;
+  capabilities: { agent: true; local: boolean };
   /** A runner is assigned and can be asked to curate. */
   configured: boolean;
   /** Why the chosen runner can't run yet, when it can't. */

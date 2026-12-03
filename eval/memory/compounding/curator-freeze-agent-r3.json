@@ -1,0 +1,80 @@
+{
+  "runner": "agent-curator-r3",
+  "task": "T-59",
+  "at": "2026-12-03T07:55:42.866Z",
+  "baseCommit": "7d1e7315",
+  "policy": "confirm-only",
+  "note": "Development only; frozen before any blind scoring. No blind scoring or blind data read.",
+  "models": {
+    "claude": "claude-sonnet-5-5",
+    "codex": "gpt-6.1-sol"
+  },
+  "reasoning": {
+    "claude": "default",
+    "codex": "default"
+  },
+  "cliVersions": {
+    "claude": "2.1.335 (Claude Code)",
+    "codex": "codex-cli 0.173.0"
+  },
+  "limits": {
+    "timeoutMs": 180000,
+    "codexMinStartIntervalMs": 15000
+  },
+  "code": {
+    "package.json": "8a452e07bcc7499f9c66d03dc3d47203e9f4e77adfaa1b0f740636ec87610aa6",
+    "scripts/test-bounded.mjs": "a5a2d4e4830434b947ec879513b4fad3b51b7d10e7000f210a33356261633bab",
+    "electron/curator-judgment.ts": "de197746cddfadb2536f645dc3f86e1399321acea9a56c3f7ca2951e7fcd71c1",
+    "electron/curator-agent-runner.ts": "f032bcc84b84298d592deb1fa6109fdb551c9e7435566979c09cee1dec9b2c12",
+    "electron/curator-setup.ts": "070a00abbde042d1b9f40d031e7f7608ae46874c39543cfc2d78cb08ea3bf9bb",
+    "electron/main.ts": "759917cef60f07e9925c16b7ca4668200a9d571cd63fe77c6060cd9126214bb7",
+    "electron/api-server.ts": "0110595033283bf6962c03d9a77049c98a89f948b34cae307a6b7c24a136fd6f",
+    "electron/memory-curator.ts": "24e02fd2858a19f7d5ea4abd66b95921f2d381262a8e75a86c1fa266de0eea13",
+    "electron/memory-curator-service.ts": "b32f448405676c35b2b0894deef94099dc41cac4cfc87caeb30d8021cdd97746",
+    "electron/episode-assembler.ts": "6ac1ffa3503b4a5783fbf7a66a78583a27ce4c42cc9b057d44cb242932ceecd0",
+    "tacit-bridge/src/mcp-server.ts": "2d361ca43380c6f460c2987857141900fda718bc402d16a910b4e0f8fec8242b",
+    "shared/curator.ts": "c1afbf8018d66b6056de78e6ca3c56bba4b49ce9eb65bfbe97ff4149508692e6",
+    "shared/agent-adapters.ts": "76af9b29982a81b6a29ad6945b767473b70000cabe21ed564ba45ba3b139457d",
+    "eval/memory/compounding/curator-select.ts": "d634cd835b89a9229058e8f8a1917d66bea1461aead0b542075b472806bd23dd",
+    "eval/memory/compounding/curator-agent-r3.ts": "a42789818a675590147d15567eb20e211aa49a9c6c3b8d93645f93d6416e3f5d",
+    "eval/memory/compounding/agent-judge.ts": "b599fb05530a1e8ae9b7e7024cae5dac6ced00d2ae5888836cec09ebaff4a458",
+    "eval/memory/compounding/contracts.ts": "ebc1338c945f4a2616d261e827749d028bbbfb61dc100267a5a7289eee80a0e6",
+    "eval/memory/compounding/harness.ts": "ead5f8fd406b01b58cace7d36e829f19fc1f7969074f825a5ec770b64aeb5965",
+    "eval/memory/compounding/subjects/episodes.ts": "a7bf4182e686a5b4ae7b3afc5abdd6c485814dd03e0ee17d98682f8ec12aacc4",
+    "tests/memory-curator-judgment.test.ts": "0b4e5f4aed883214a75e8011684d1747692ec68724b4ee675f24b4e18ccec373",
+    "tests/memory-curator-runners.test.ts": "ee056be1f0a26cfc0ed2cfe853fda03428fb06b98ba190d48017150b9348194b",
+    "tests/agent-adapters.test.ts": "169da6c25bb49c21e1f87f568e72009552f7053e58d5443d11837ff607b99a05",
+    "tests/curator-package-v1.test.ts": "a38b5f5c0b1fe9a3677ebd50deb262dd8d3ce9f0a95365135d53dafb0e86c65d",
+    "eval/memory/compounding/prove/live-agent-curator.mjs": "32dcd9c0c7dfbd34bd46d06ffc3bebff12e79573b13e923a8b4f2362b5ca60fe",
+    "electron-builder.yml": "275e449d494ca87a9127b8a25daeec4dec871878e464f259096f0b3b6ae0f7b6",
+    "scripts/check-curator-runtime.cjs": "7155a73b3e99ba75227d87b9e8ea1a9ed3064a8407e4189f8f4424eef0ea59d0",
+    "scripts/check-curator-runtime-package.cjs": "8112ce616bd015dd18b56be597bd7e69292d4b045f9091efa38cdeea651b7604"
+  },
+  "development": {
+    "eval/memory/compounding/curator-dev-r2/cases/dev-already-noted.json": "bde5fa1b42f56c026bdee1e2368e93f9d8802ad6790842bcad37f45e1dda7231",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-chat-folder.json": "31f0ed68dc8a51495884fdeb6405c008948f608e2d233de0072656573928884d",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-chat-you.json": "74bd724ee5891d38ebbf30938d42eb4df3356b6878b60cd9b6f41fbb421eecae",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-correction-rule.json": "0d30eaf4bb9ac9e7140aec1cae421087ecbd7fbe19cd14b28879fb6bf8bb65c7",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-erased-one-ref.json": "45c452cdd4c19f386983d1aa2b2394a377e8d3774a6a34867009af5348749768",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-erased-span.json": "b8328bfa01edefdd0ab04dcffe53652b9d6fec1200766a2b102da1a7ed9446f2",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-one-time.json": "eac9a8cf2e263a46ac50a04e92aa6944d83bc02467afafda50792eb567bf1de1",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-paraphrase.json": "eadcd09f0c229dd479d639cc809f2af21a3af02ed4e62cc72b32ad857c099e67",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-proc-backtick.json": "5c8c3cf2a42dc232dcaec93aa619d85d3f7348853953b700edac0c98691731b0",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-proc-retry.json": "b66c42dc1013152b99d4ede2c45697da0ff0eefb65d8685037f22584107a11dc",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-proc-same-attempt.json": "2a5a197cf3e9395609d0a4d2a12e4ef3e381f2a3246d79884d3ae5bb70d31a7a",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-replaces.json": "29cd1fd7a9220215b616e4d8f8739b228ff5cd1fe90e8973bc29d1c018e70036",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-retracted-instead.json": "60373955cfb7e2c9379114b51de3347da233fecf1e633cd1e43e31402d26a415",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-retracted.json": "14fc31d4e34cf90a016a7e657e8af2d420ff2523e214907d748c2ae8e7585aaa",
+    "eval/memory/compounding/curator-dev-r2/cases/dev-web-musing.json": "b9863593686b186013875ffbf12a38e2b8f441cde25aac488124e91a9c24b8e4",
+    "eval/memory/compounding/prove/future-v1/PROVENANCE.md": "b7a0baff8f55b7be8132f5775b5690ed5693eb4844b949eac9e0a91f71366c56",
+    "eval/memory/compounding/prove/future-v1/SHA256SUMS": "b048bd6632365f526e9487c5e82bb4693d474fadd27f0d5db9200160a9c6c484",
+    "eval/memory/compounding/prove/future-v1/approve.json": "9bd43e06ee9b45253d7c99943f180783638f00bd05d7284da1904477aa3cb04e",
+    "eval/memory/compounding/prove/future-v1/notes.json": "5457ca596e7bbf2aab7f38543f03c99d46c0c669c7602f34a10a54d729b83100",
+    "eval/memory/compounding/prove/future-v1/sessions.json": "8199f9c265a29f115cd7177a06183211a8ce921bd2c205bebaad9dcce0599837",
+    "eval/memory/compounding/prove/future-v1/shims.json": "55955d24cbce471a3384f59e3cd9ca9b8c683a8738ade87bbf8e797d2bb8ab8a",
+    "eval/memory/compounding/prove/future-v1/sources.json": "bffc889a98720873abb692f0ca1e902cfebd47878cb4bee347910354cdb89123",
+    "eval/memory/compounding/prove/future-v1/tasks.jsonl": "bf2b0dd9962cb32ff721c48a5ae3bf4adcbac5cdd3e6285d5e8a689e084e3002",
+    "eval/memory/compounding/prove/future-v1/unrelated.jsonl": "2b25396dae847106682244aace029d3ae78d85efbcc9a4d2d845924406e60b8f",
+    "eval/memory/compounding/prove/future-v1/world.json": "55d10fa82def54687c88d91adb953c202d51ccedf9ea0e2503fd8c5d0506483e"
+  }
+}

@@ -1070,9 +1070,9 @@ const curatorService = new MemoryCuratorService({
 });
 
 /**
- * Which curator runs: none until the person chooses the local model or an
- * agent they have. The model downloads only on their click, into user data;
- * in development the cached evaluation copy is used and never downloaded.
+ * V1: none until the person assigns an agent. Local inference is retained
+ * behind TACIT_EXPERIMENTAL_LOCAL_CURATOR=1 for a later round; no runtime
+ * ships in the standard package.
  * Confirm-only (v1): the controller has no actor, so nothing is admitted or
  * graduated without the person's review.
  */
@@ -1089,6 +1089,7 @@ const curatorTerminal = async (id: string): Promise<{ workdesk: string; type: st
 };
 const curatorSetup: CuratorSetup = new CuratorSetup({
   file: path.join(CURATOR_DIR, "choice.json"),
+  localEnabled: process.env.TACIT_EXPERIMENTAL_LOCAL_CURATOR === "1",
   service: curatorService,
   model: curatorModel,
   runtime: curatorRuntime,
@@ -1108,6 +1109,15 @@ const curatorSetup: CuratorSetup = new CuratorSetup({
     },
   }),
   agent: (terminal, cli): AgentCuratorRunner => new AgentCuratorRunner(terminal, cli, {
+    input: (episodes) => {
+      const first = episodes[0];
+      const place = { workdeskId: first.scope.workdesk, folder: first.scope.folder, worktree: first.scope.worktree };
+      return { episodes, sources: episodeService.sources(first.scope.workdesk, episodes),
+        notes: (["you", "workdesk", "folder", "worktree"] as const).flatMap(scope => memoryStore.list(scope, place).map(n => ({
+          scope, name: n.name, kind: n.kind, status: n.status, body: n.body, version: n.version,
+          place: scope === "you" ? null : { workdesk: first.scope.workdesk, folder: scope === "workdesk" ? null : first.scope.folder, worktree: scope === "worktree" ? first.scope.worktree : null },
+        }))), context: () => storeContext(memoryStore, place) };
+    },
     terminal: curatorTerminal,
     deliver: async (id, text, tag) => {
       if (chatEngine.isRunning(id)) return chatEngine.send(id, text, []) ? { status: "delivered" } : { status: "failed", detail: "the chat isn't running" };

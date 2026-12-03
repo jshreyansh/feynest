@@ -73,7 +73,7 @@ export function judgmentRequest(input: JudgmentInput, target: Episode, statement
     "Propose up to 3 lessons ONLY from targetStatements, not from history context. A request to perform a specific task today is not a durable lesson. Learn the reusable correction or decision instead. Return items: [] if there is no durable lesson. Read later history before deciding: retracted rules, temporary state, declined lessons, musings, one-time approvals and paraphrases of existing active notes must produce no proposal.",
     "First write basis: a short evidence assessment explaining whether the target is new durable knowledge, a retracted idea, a question or temporary task, a duplicate active note, or a witnessed corrected procedure. Then set the flags and kind consistently with that assessment. For each item judge durable, retracted, temporary, duplicate, permission. Only durable=true and all other flags=false survive. Permission means any grant of authority; protective rules asking before publishing are allowed. Do not turn task requests into standing rules.",
     "Pick a ref from targetStatements only. Keep replaces empty unless the lesson explicitly revises an existing active note by name. Use kind decision for repository rules and facts stated by the person, preference for personal work habits. The default local scope is " + local + ". Select you only when the person explicitly means all their work. Scope reflects explicit intent: you for all their work, workdesk for this workdesk, folder for this repository, worktree for this branch. Otherwise use the narrowest available scope. A replacement names an active note of the same scope/kind, else replaces is empty.",
-    "Prefer a procedure for a reusable failure -> fix -> witnessed check. It needs a successful same-task attempt and a saw check. Extract an ordered sequence of exact substrings from the person's statement into steps; keep all commands, flags, identifiers, prerequisites and stop conditions intact. Never invent steps. Use multiple steps when evidence contains multiple actions. Otherwise choose decision/preference and steps: [].",
+    "Prefer a procedure for a reusable failure -> fix -> witnessed check. It needs a successful same-task attempt and a saw check. Extract an ordered sequence of exact substrings from person statements in this same task into steps; keep all commands, flags, identifiers, prerequisites and stop conditions intact. Never invent steps. Use multiple steps when evidence contains multiple actions. Otherwise choose decision/preference and steps: [].",
     "Description must identify the situation, command and identifiers so a future task can find it. Do not omit the durable lesson because there is no backticked command. For decisions the system copies the full original words.",
     JSON.stringify(payload),
   ].join("\n") };
@@ -96,18 +96,27 @@ export function proposalsFromJudgment(raw: unknown, input: JudgmentInput, target
         e.checks.some(c => c.how === "saw" && e.evidence.includes(c.ref) && input.context(e).resolves?.(c.ref) !== false));
       const taskRef = success?.evidence.find(r => r === `task:${success.task!.id}#${success.task!.try}` && input.context(success).resolves?.(r) !== false);
       const check = success?.checks.find(c => c.how === "saw" && success.evidence.includes(c.ref) && input.context(success).resolves?.(c.ref) !== false);
-      let offset = 0;
-      const exact = j.steps.every(step => { const at = s.text.indexOf(step, offset); if (at < 0) return false; offset = at + step.length; return !/^##/m.test(step); });
+      const offsets = new Map<string, number>();
+      const stepRefs: string[] = [];
+      const allowed = statements.filter(row => row.ref === s.ref || input.episodes.some(e => e.id === row.episode && target.task &&
+        e.task?.id === target.task.id && JSON.stringify(e.scope) === JSON.stringify(target.scope)));
+      const exact = j.steps.every(step => {
+        if (/^##/m.test(step)) return false;
+        const row = allowed.find(row => row.text.indexOf(step, offsets.get(row.ref) ?? 0) >= 0);
+        if (!row) return false;
+        offsets.set(row.ref, row.text.indexOf(step, offsets.get(row.ref) ?? 0) + step.length);
+        stepRefs.push(row.ref); return true;
+      });
       if (!success || !taskRef || !check || !j.steps.length || !exact) { dropped.push("unsupported procedure spans or check"); continue; }
-      evidence = [...new Set([...evidence, taskRef, check.ref])];
-      body = ["## Steps", ...j.steps.map((step, i) => `${i + 1}. ${step}`), "", "## Checks", check.line, "", "## Stop if", "An evidenced step fails or the witnessed check is not observed."].join("\n");
+      evidence = [...new Set([...evidence, ...stepRefs, taskRef, check.ref])];
+      body = ["## Steps", ...j.steps.map((step, i) => `${i + 1}. ${step} [${stepRefs[i]}]`), "", "## Checks", check.line, "", "## Stop if", "An evidenced step fails or the witnessed check is not observed."].join("\n");
     } // Decision steps are unused: the body always copies the original words.
     const name = slug(j.description) || "history-lesson";
     const scope: Scope = j.scope;
     if (j.replaces && !input.notes.some(n => n.name === j.replaces && n.scope === scope && n.kind === j.kind && n.status === "active")) { dropped.push("unsupported replacement"); continue; }
     const description = (j.description === s.text ? s.text : `${j.description}: ${s.text}`).slice(0, 1000);
     const p: Proposal = { kind: j.kind, scope, name: name === j.replaces ? `${name}-new` : name, description,
-      body, evidence, episode: target.id, runner: "local", why: "Model judged durable task history; exact evidence spans; confirm-only review", ...(j.replaces ? { replaces: j.replaces } : {}) };
+      body, evidence, episode: target.id, runner: "local", why: j.basis, ...(j.replaces ? { replaces: j.replaces } : {}) };
     const v = validateProposal(p, input.episodes, { workdeskId: target.scope.workdesk, folder: target.scope.folder, worktree: target.scope.worktree }, input.context(target));
     if (v.outcome === "held") proposals.push(p); else dropped.push(v.reason);
   }

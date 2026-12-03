@@ -14,7 +14,7 @@ test("r3 constructs ordered multi-step evidence with witnessed retry check; rema
   const r = proposalsFromJudgment(judgment({ steps: ["Run pnpm install.", "Then use pnpm exec tsx scripts/seed.ts.", "Stop if seeding fails."] }), i, i.episodes[0]);
   assert.deepEqual(r.dropped, []);
   assert.equal(r.proposals.length, 1);
-  assert.match(r.proposals[0].body, /1\. Run pnpm install\.\n2\. Then use pnpm exec tsx scripts\/seed.ts\.\n3\. Stop if seeding fails\./);
+  assert.match(r.proposals[0].body, /1\. Run pnpm install\. \[record:r-3-1\]\n2\. Then use pnpm exec tsx scripts\/seed.ts\. \[record:r-3-1\]\n3\. Stop if seeding fails\./);
   assert.match(r.proposals[0].body, /## Checks\nSeed rows present\n\n## Stop if/);
   assert.ok(r.proposals[0].evidence.includes("task:K-3#2"));
 });
@@ -86,4 +86,26 @@ test("r3 decoding schema pins refs, replacement names and validator-supported sc
   assert.deepEqual(s.replaces.enum, [""]);
   assert.deepEqual(s.scope.enum, ["folder", "you"]);
   assert.equal(s.steps.items.maxLength, undefined); // b7690 rejects large bounded repetitions.
+});
+
+
+test("agent r3: reconstruct steps across same-task person spans, rejecting foreign or non-person steps", () => {
+  const i = input();
+  const later = "Check the seeded rows. Stop if any row is missing.";
+  i.sources!.record.push({ id: "later-fix", at: "2026-12-02", kind: "user-message", actor: "you", text: later });
+  i.episodes[1].evidence.push("record:later-fix");
+  const raw = judgment({ steps: ["Use pnpm exec tsx scripts/seed.ts", "Check the seeded rows.", "Stop if any row is missing."] });
+  const r = proposalsFromJudgment(raw, i, i.episodes[0]);
+  assert.equal(r.proposals.length, 1);
+  assert.match(r.proposals[0].body, /2\. Check the seeded rows\. \[record:later-fix\]/);
+  assert.ok(r.proposals[0].evidence.includes("record:later-fix"));
+  for (const change of ["foreign-task", "agent", "web", "erased"]) {
+    const other = structuredClone({ episodes: i.episodes, sources: i.sources });
+    const j: JudgmentInput = { ...i, ...other };
+    if (change === "foreign-task") j.episodes[1].task!.id = "foreign";
+    if (change === "agent") j.sources!.record[1].actor = "agent";
+    if (change === "web") j.episodes[1].webTainted = true;
+    if (change === "erased") j.context = () => ({ resolves: r => r !== "record:later-fix" });
+    assert.equal(proposalsFromJudgment(raw, j, j.episodes[0]).proposals.length, 0, change);
+  }
 });

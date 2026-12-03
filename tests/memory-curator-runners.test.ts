@@ -322,6 +322,7 @@ function agentWorld(t: TestContext, terminal: { workdesk: string; type: string }
   const w = world(t, [e], null);
   const sent: Array<{ text: string; tag: string }> = [], unsent: string[] = [];
   const runner = new AgentCuratorRunner("term-1", "opencode", {
+    input: episodes => ({ episodes, sources: { tasks: [], record: [{ id: "c", at, actor: "you", kind: "user-message", text: rule }], transcripts: [] }, notes: [], context: () => ({}) }),
     terminal: async () => terminal,
     deliver: async (_id, text, tag) => { sent.push({ text, tag }); return { status: "queued" }; },
     unsend: (_id, tag) => { unsent.push(tag); },
@@ -339,12 +340,13 @@ test("agent runner: only the assigned terminal reads and answers its job; propos
   assert.doesNotMatch(sent[0].text, /past tense/, "no episode text goes into the terminal");
   assert.throws(() => runner.read("term-2"), /assigned curator/);
   assert.throws(() => runner.read(null), /assigned curator/);
-  const job = runner.read("term-1") as { job: string; episodes: Episode[] };
-  assert.equal(job.episodes[0].corrections[0].text, rule);
+  const job = runner.read("term-1") as { job: string; requests: Array<{ prompt: string }> };
+  assert.match(job.requests[0].prompt, /Keep changelog entries in past tense/);
   assert.throws(() => runner.submit("term-1", "other-job", []), /No such curation job/);
   assert.throws(() => runner.submit("term-2", job.job, []), /assigned curator/);
   const proposal = { kind: "decision", scope: "folder", name: "changelog-past-tense", description: rule, body: rule, evidence: ["record:c"], episode: "e9", why: "The person's words", runner: "ignored" };
-  assert.deepEqual(runner.submit("term-1", job.job, [proposal]).received, 1);
+  assert.throws(() => runner.submit("term-1", job.job, [proposal]), /strict judgment/);
+  assert.deepEqual(runner.submit("term-1", job.job, [{ episode: "e9", result: { items: [{ basis: "The person states a durable changelog rule", ref: "record:c", durable: true, retracted: false, temporary: false, duplicate: false, permission: false, scope: "folder", kind: "decision", description: rule, replaces: "", steps: [] }] } }]).received, 1);
   const result = await pending;
   assert.equal(result.state, "review");
   const [batch] = controller.list();
@@ -361,9 +363,8 @@ test("agent runner: invalid output fails closed; another workdesk, a closed term
     const pending = service.activity("wd");
     await new Promise((r) => setTimeout(r, 10));
     const { job } = runner.read("term-1") as { job: string };
-    if (Array.isArray(bad)) runner.submit("term-1", job, bad);
-    else assert.throws(() => runner.submit("term-1", job, bad), /array/);
-    if (!Array.isArray(bad)) runner.dispose();
+    assert.throws(() => runner.submit("term-1", job, bad), /strict judgment/);
+    runner.dispose();
     assert.equal((await pending).state, "failed");
     assert.equal(controller.list().length, 0);
   }
@@ -392,13 +393,13 @@ test("agent runner: timeout unsends the notice and ends the job", async (t) => {
 
 // --- Setup: confirm-only defaults -------------------------------------------
 
-function setupWorld(t: TestContext, opts: { runtime?: boolean; model?: boolean; terminal?: { workdesk: string; type: string } | null } = {}) {
+function setupWorld(t: TestContext, opts: { localEnabled?: boolean; runtime?: boolean; model?: boolean; terminal?: { workdesk: string; type: string } | null } = {}) {
   const root = tmp(t, "setup");
   const w = world(t, [], null);
   if (opts.model) fs.writeFileSync(path.join(root, "cached.gguf"), BYTES);
   const model = new CuratorModelStore({ dir: path.join(root, "models"), model: pinned(), external: path.join(root, "cached.gguf"), fetch: server().fetch, free: () => 1e12 });
   const make = () => new CuratorSetup({
-    file: path.join(root, "choice.json"), service: w.service, model,
+    file: path.join(root, "choice.json"), localEnabled: opts.localEnabled ?? true, service: w.service, model,
     runtime: () => opts.runtime === false ? null : { binary: "/bin/false", from: "development" },
     local: () => w.runner,
     agent: (terminal, cli) => new AgentCuratorRunner(terminal, cli, { terminal: async () => opts.terminal ?? null, deliver: async () => ({ status: "queued" }), unsend: () => {} }),
@@ -451,7 +452,7 @@ test("setup: an agent must be an open Claude or OpenCode terminal; bad choices c
   const w = setupWorld(t, { terminal: { workdesk: "wd", type: "opencode" } });
   const setup = w.make();
   await assert.rejects(setup.choose({ runner: "agent", terminal: "term-1", cli: "claude" }), /runs opencode/);
-  await assert.rejects(setup.choose({ runner: "agent", terminal: "term-1", cli: "codex" }), /Choose none/);
+  await assert.rejects(setup.choose({ runner: "agent", terminal: "term-1", cli: "invalid" }), /Choose none/);
   await assert.rejects(setup.choose({ runner: "auto" }), /Choose none/);
   assert.equal(setup.status().configured, false);
   const s = await setup.choose({ runner: "agent", terminal: "term-1", cli: "opencode" });
@@ -463,4 +464,93 @@ test("setup: an agent must be an open Claude or OpenCode terminal; bad choices c
   assert.equal(setup.agent(), null);
   const missing = setupWorld(t, { terminal: null }).make();
   await assert.rejects(missing.choose({ runner: "agent", terminal: "term-1", cli: "opencode" }), /isn't open/);
+});
+
+
+test("v1 setup: local choice and download disabled, persisted local ignored, Codex supported", async t => {
+  const w = setupWorld(t, { localEnabled: false, model: true, terminal: { workdesk: "wd", type: "codex" } });
+  fs.writeFileSync(path.join(w.root, "choice.json"), JSON.stringify({ runner: "local" }));
+  const setup = w.make();
+  const status = await setup.load();
+  assert.deepEqual(status.choice, { runner: "none" });
+  assert.deepEqual(status.capabilities, { agent: true, local: false });
+  assert.equal(status.configured, false);
+  assert.equal(status.runtime.available, false);
+  await assert.rejects(setup.choose({ runner: "local" }), /disabled in v1/);
+  await assert.rejects(setup.download(), /disabled in v1/);
+  assert.equal((await setup.choose({ runner: "agent", terminal: "term-1", cli: "codex" })).configured, true);
+});
+
+test("agent: read and submission fail closed when person evidence is forgotten while waiting", async () => {
+  let forgotten = false;
+  const rule = "Keep one migration per commit.";
+  const e = ep({ decisions: [{ at, text: rule, ref: "record:rule" }], evidence: ["record:rule"] });
+  const runner = new AgentCuratorRunner("term-1", "claude", {
+    terminal: async () => ({ workdesk: "wd", type: "claude" }), deliver: async () => ({ status: "queued" }), unsend: () => {},
+    input: episodes => ({ episodes, sources: { tasks: [], transcripts: [], record: forgotten ? [] : [said("rule", rule)] }, notes: [], context: () => ({}) }),
+  });
+  const pending = runner.propose({ episodes: [e], signal: new AbortController().signal });
+  const rejected = assert.rejects(pending, /unassigned/);
+  await new Promise(r => setImmediate(r));
+  assert.ok(runner.read("term-1").job);
+  forgotten = true;
+  assert.throws(() => runner.read("term-1"), /evidence changed/);
+  await rejected;
+});
+
+test("agent: changed terminal cannot keep access; no person sources yields no job", async () => {
+  let desk = "wd";
+  const runner = new AgentCuratorRunner("term-1", "claude", {
+    terminal: async () => ({ workdesk: desk, type: "claude" }), deliver: async () => { throw Error("must not deliver"); }, unsend: () => {},
+  });
+  assert.deepEqual(await runner.propose({ episodes: [ep({ evidence: ["record:agent"] })], signal: new AbortController().signal }), []);
+  desk = "other";
+  await assert.rejects(runner.authorize("someone"), /unavailable or changed/);
+});
+
+
+test("agent job withholds web and agent-only episodes from the assigned terminal", async () => {
+  const text = "Keep local changelog entries short.";
+  const a = ep({ id: "person", corrections: [{ at, text, ref: "record:p" }], evidence: ["record:p"] });
+  const web = ep({ id: "web", webTainted: true, evidence: ["record:web"] });
+  const bot = ep({ id: "bot", evidence: ["record:bot"] });
+  const runner = new AgentCuratorRunner("term-1", "codex", {
+    terminal: async () => ({ workdesk: "wd", type: "codex" }), deliver: async () => ({ status: "queued" }), unsend: () => {},
+    input: episodes => ({ episodes, sources: { tasks: [], transcripts: [], record: [said("p", text), said("web", "TAINTED_PRIVATE_WORDS"), { ...said("bot", "AGENT_PRIVATE_WORDS"), actor: "agent", kind: "agent-message" }] }, notes: [], context: () => ({}) }),
+  });
+  const pending = runner.propose({ episodes: [a, web, bot], signal: new AbortController().signal });
+  await new Promise(r => setImmediate(r));
+  const job = runner.read("term-1");
+  assert.ok(job.job);
+  if (!job.job) throw Error("missing job");
+  assert.deepEqual(job.requests.map(r => r.episode), ["person"]);
+  assert.doesNotMatch(JSON.stringify(job), /TAINTED_PRIVATE_WORDS|AGENT_PRIVATE_WORDS/);
+  runner.submit("term-1", job.job, [{ episode: "person", result: { items: [] } }]);
+  assert.deepEqual(await pending, []);
+});
+
+
+test("v1 setup: omitted experimental flag cannot resolve a runtime or assign local inference", async t => {
+  const w=setupWorld(t);
+  const setup=new CuratorSetup({ file: path.join(w.root,"default-choice.json"), service:w.service, model:w.model,
+    runtime:()=>{throw Error("runtime must not be consulted");}, local:()=>{throw Error("local must not be constructed");},
+    agent:()=>{throw Error("no assignment");}, terminal:async()=>null });
+  assert.equal((await setup.load()).capabilities.local,false);
+  assert.equal(setup.status().configured,false);
+  await assert.rejects(setup.choose({runner:"local"}),/disabled in v1/);
+  await assert.rejects(setup.download(),/disabled in v1/);
+});
+
+test("agent: moving the assigned terminal to another workdesk revokes a waiting job", async t => {
+  const terminal={workdesk:"wd",type:"opencode"};
+  const {service,runner,controller}=agentWorld(t,terminal);
+  service.assign({runner,assigned:true,qualified:true});
+  const pending=service.activity("wd");
+  await new Promise(r=>setTimeout(r,10));
+  assert.ok(runner.read("term-1").job);
+  terminal.workdesk="other";
+  await assert.rejects(runner.authorize("term-1"),/unavailable or changed/);
+  assert.equal((await pending).state,"failed");
+  assert.deepEqual(runner.read("term-1"),{job:null});
+  assert.equal(controller.list().length,0);
 });

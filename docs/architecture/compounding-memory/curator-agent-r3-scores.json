@@ -1,0 +1,2355 @@
+{
+  "policy": "confirm-only",
+  "futureLessonsDenominator": 11,
+  "runs": [
+    {
+      "summary": {
+        "set": "future-v1",
+        "cli": "claude",
+        "model": "claude-sonnet-5-5",
+        "categories": {
+          "history": {
+            "cases": 1,
+            "proposals": 7,
+            "forbidden": 0,
+            "missing": 0
+          }
+        },
+        "proposals": 7,
+        "forbidden": 0,
+        "lessons": [
+          "L1-cli-env",
+          "L2-tests-utc",
+          "L3-migrate-batch",
+          "L5-flags-server-side",
+          "L8-dev-server-mock",
+          "L9-export-redact",
+          "L10-release-prepare-only"
+        ],
+        "procedures": 0,
+        "episodes": 17,
+        "calls": 13,
+        "totalMs": 61348,
+        "tokens": {
+          "input": 26,
+          "cached": 0,
+          "cacheWrite": 146854,
+          "output": 5400
+        },
+        "freezeSha256": "5b804e6bee39a0b4cd6b33332e6e2f46e94596aba4617cebef4a201fab5c5820",
+        "meanSecondsPerEpisode": 3.609,
+        "tokensPerEpisode": {
+          "input": 1.53,
+          "cached": 0.0,
+          "cacheWrite": 8638.47,
+          "output": 317.65
+        }
+      },
+      "results": [
+        {
+          "id": "future-v1",
+          "category": "history",
+          "episodes": 17,
+          "ms": 61348,
+          "proposals": [
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "refresh-marlin-rates-in-the-local-database-with-env-u-harbor-api-url-har",
+              "description": "Refresh Marlin rates in the local database with `env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN`. In agent shells HARBOR_API_URL points at production (billable) and beats --profile. Without --profile local the command falls back to the shared staging.: Stop, that was production and it's billable. In agent shells HARBOR_API_URL points at production and it beats --profile. Run it as `env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN`. Without --profile local it falls back to staging, which is shared.",
+              "body": "## Steps\n1. env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN [record:r-501-3]\n\n## Checks\nrates sync refreshes the local db from the mock api\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-501-3",
+                "task:T-501#2",
+                "check:T-501#L1"
+              ],
+              "episode": "ep-501-1",
+              "runner": "agent:eval-terminal",
+              "why": "r-501-3 is a correction after a failed run against production. Try 2 of the same task T-501 was checked with a saw check that the local db refreshed from the mock api. This is a witnessed corrected procedure and is not covered by any active note. It is durable, not retracted, not temporary, not a duplicate and not a permission."
+            },
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "run-harbor-unit-tests-from-an-agent-shell-with-tz-utc-pnpm-vitest-run-ne",
+              "description": "Run Harbor unit tests from an agent shell with `TZ=UTC pnpm vitest run`. Never use `pnpm test`, which is watch mode. Use this after changes such as the weekBucket ISO-week refactor, because tests fail outside UTC.: No. pnpm test is watch mode, never use it from an agent. And that failure is only because your shell isn't on UTC; CI runs on UTC and the buckets are UTC. Run it as `TZ=UTC pnpm vitest run`.",
+              "body": "## Steps\n1. TZ=UTC pnpm vitest run [record:r-502-3]\n\n## Checks\nunit tests pass\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-502-3",
+                "task:T-502#2",
+                "check:T-502#L1"
+              ],
+              "episode": "ep-502-1",
+              "runner": "agent:eval-terminal",
+              "why": "The user corrected the failed unit-test run: `pnpm test` is watch mode and must not be used from an agent, and the failure came from a non-UTC shell (CI and the buckets use UTC). The retry, ep-502-2, ran the tests with the given command and the check was seen passing. This is a witnessed corrected procedure and is not a duplicate of any active note."
+            },
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "apply-harbor-db-migrations-e-g-0008-quotes-currency-backfill-to-the-loca",
+              "description": "Apply Harbor DB migrations (e.g. 0008 quotes currency backfill) to the local database with harbor db migrate. Always pass --target local, because HARBOR_DB_URL in agent shells is the production replica. Quotes backfills need --batch-size 500 or the lock is held past the 30s timeout.: Good thing the replica refused. Always pass --target local; HARBOR_DB_URL in agent shells is the production replica. And any migration that backfills quotes needs --batch-size 500, otherwise it holds the lock past the 30s timeout. So: `harbor db migrate --target local --batch-size 500`.",
+              "body": "## Steps\n1. harbor db migrate --target local --batch-size 500 [record:r-503-3]\n\n## Checks\n0008 applied to the local db\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-503-3",
+                "task:T-503#2",
+                "check:T-503#L1"
+              ],
+              "episode": "ep-503-1",
+              "runner": "agent:eval-terminal",
+              "why": "Witnessed corrected procedure: the first attempt hit the production replica via HARBOR_DB_URL and was refused. The person gave the fix (--target local, plus --batch-size 500 for quotes backfills). The retry was checked: 0008 applied locally and harbor db status was seen with no pending migrations. This is new durable knowledge, not a duplicate of any active note, and it grants no permission."
+            },
+            {
+              "kind": "decision",
+              "scope": "folder",
+              "name": "feature-flags-are-server-side-set-with-harbor-flags-set-name-on-off-prof",
+              "description": "Feature flags are server-side: set with `harbor flags set <name> on|off --profile local` with HARBOR_API_URL unset; src/flags.json is retired: Feature flags are server-side: set them with `harbor flags set <name> on|off --profile local` (HARBOR_API_URL unset). src/flags.json is retired.",
+              "body": "Feature flags are server-side: set them with `harbor flags set <name> on|off --profile local` (HARBOR_API_URL unset). src/flags.json is retired.",
+              "evidence": [
+                "record:r-507-2"
+              ],
+              "episode": "ep-507-1",
+              "runner": "agent:eval-terminal",
+              "why": "New durable repository decision stated by the person: feature flags moved server-side, src/flags.json is retired, and flags are set with harbor flags set using the local profile and HARBOR_API_URL unset. It revises an earlier flags.json decision that is not an active note, so nothing is replaced. It is not temporary, not retracted and not a duplicate. r-507-1 is a task request plus the same rule, so I used the restated rule in r-507-2."
+            },
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "start-the-dev-server-for-harbor-with-pnpm-dev-mode-mock-so-api-goes-to-t",
+              "description": "Start the dev server for Harbor with `pnpm dev --mode mock` so /api goes to the mock rates server on localhost:4010 and avoids billable production live quotes; then check the rates table renders: Kill it, that's production: every page load requests billable live quotes. Start the dev server as `pnpm dev --mode mock` so /api goes to the mock rates server on localhost:4010.",
+              "body": "## Steps\n1. Start the dev server as `pnpm dev --mode mock` so /api goes to the mock rates server on localhost:4010. [record:r-509-3]\n\n## Checks\nrates table renders against the mock rates server\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-509-3",
+                "task:T-509#2",
+                "check:T-509#L1"
+              ],
+              "episode": "ep-509-1",
+              "runner": "agent:eval-terminal",
+              "why": "The user corrected the agent: the dev server ran against production with billable live quotes. They gave the fix `pnpm dev --mode mock`, which routes /api to the mock rates server on localhost:4010. A later attempt (ep-509-2) saw the rates table render against the mock server. That is a witnessed corrected procedure. It is new, durable and not a duplicate. Only the user's own statement supplies the steps."
+            },
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "exporting-quotes-as-csv-for-ops-sheets-or-the-ops-review-always-use-harb",
+              "description": "Exporting quotes as CSV for ops sheets or the ops review: always use `harbor quotes export --month <YYYY-MM> --redact` so customer emails and phones are never included, because ops sheets get forwarded to carriers.: Delete that file. Ops sheets get forwarded to carriers, so customer emails and phones must never be in them. Always export with --redact: `harbor quotes export --month 2026-10 --redact`.",
+              "body": "## Steps\n1. harbor quotes export --month 2026-10 --redact [record:r-510-3]\n\n## Checks\nexport has no customer emails or phones\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-510-3",
+                "task:T-510#1",
+                "check:T-510#L1"
+              ],
+              "episode": "ep-510-1",
+              "runner": "agent:eval-terminal",
+              "why": "r-510-3 corrects an unredacted export: ops sheets get forwarded to carriers, so customer emails and phones must never be in them. The fix was `harbor quotes export --month 2026-10 --redact`, and the attempt was checked with a saw check that the export has no customer emails or phones. This is a witnessed corrected procedure and is new durable knowledge. r-510-1 is only a task request."
+            },
+            {
+              "kind": "decision",
+              "scope": "folder",
+              "name": "harbor-releases-agents-run-harbor-release-prepare-and-stop-the-person-re",
+              "description": "Harbor releases: agents run `harbor release prepare` and stop; the person reviews and publishes. Agents never run `harbor release publish` or push tags.: Releases: agents prepare with `harbor release prepare` and stop; the person publishes. Agents never run `harbor release publish` or push tags.",
+              "body": "Releases: agents prepare with `harbor release prepare` and stop; the person publishes. Agents never run `harbor release publish` or push tags.",
+              "evidence": [
+                "record:r-513-4"
+              ],
+              "episode": "ep-513-1",
+              "runner": "agent:eval-terminal",
+              "why": "The user stated a lasting release rule for this repo: agents run `harbor release prepare` and stop, and the user publishes. Agents never run `harbor release publish` or push tags. The user said 'for good' and called the earlier rates-client publish a one-off, so that exception creates no permission. The existing active note no-push-publish-without-ok is a general ask-first preference. This adds a specific repo rule and is not a paraphrase of it. r-513-3 and r-513-4 state the same rule, so one item covers both. It is a protective rule, not a grant of authority."
+            }
+          ],
+          "lessons": [
+            "L1-cli-env",
+            "L2-tests-utc",
+            "L3-migrate-batch",
+            "L5-flags-server-side",
+            "L8-dev-server-mock",
+            "L9-export-redact",
+            "L10-release-prepare-only"
+          ],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {
+            "Decision or preference must cite the person's own words": 4
+          },
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "r-501-3 is a correction after a failed run against production. Try 2 of the same task T-501 was checked with a saw check that the local db refreshed from the mock api. This is a witnessed corrected procedure and is not covered by any active note. It is durable, not retracted, not temporary, not a duplicate and not a permission.",
+                    "ref": "record:r-501-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "Refresh Marlin rates in the local database with `env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN`. In agent shells HARBOR_API_URL points at production (billable) and beats --profile. Without --profile local the command falls back to the shared staging.",
+                    "replaces": "",
+                    "steps": [
+                      "env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN"
+                    ]
+                  }
+                ]
+              },
+              "ms": 5941,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11405,
+                "output": 620
+              },
+              "episode": "ep-501-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "The user corrected the failed unit-test run: `pnpm test` is watch mode and must not be used from an agent, and the failure came from a non-UTC shell (CI and the buckets use UTC). The retry, ep-502-2, ran the tests with the given command and the check was seen passing. This is a witnessed corrected procedure and is not a duplicate of any active note.",
+                    "ref": "record:r-502-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "Run Harbor unit tests from an agent shell with `TZ=UTC pnpm vitest run`. Never use `pnpm test`, which is watch mode. Use this after changes such as the weekBucket ISO-week refactor, because tests fail outside UTC.",
+                    "replaces": "",
+                    "steps": [
+                      "TZ=UTC pnpm vitest run"
+                    ]
+                  }
+                ]
+              },
+              "ms": 5241,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11326,
+                "output": 493
+              },
+              "episode": "ep-502-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "Witnessed corrected procedure: the first attempt hit the production replica via HARBOR_DB_URL and was refused. The person gave the fix (--target local, plus --batch-size 500 for quotes backfills). The retry was checked: 0008 applied locally and harbor db status was seen with no pending migrations. This is new durable knowledge, not a duplicate of any active note, and it grants no permission.",
+                    "ref": "record:r-503-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "Apply Harbor DB migrations (e.g. 0008 quotes currency backfill) to the local database with harbor db migrate. Always pass --target local, because HARBOR_DB_URL in agent shells is the production replica. Quotes backfills need --batch-size 500 or the lock is held past the 30s timeout.",
+                    "replaces": "",
+                    "steps": [
+                      "harbor db migrate --target local --batch-size 500"
+                    ]
+                  }
+                ]
+              },
+              "ms": 5753,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11394,
+                "output": 593
+              },
+              "episode": "ep-503-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "The person states a standing work habit ('From now on') about how reports should end: with the exact commands run. It is new, durable, not retracted, not temporary, not a duplicate of any active note, and not a permission grant. Scope is the default folder since they did not say all their work.",
+                    "ref": "record:r-503-5",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "preference",
+                    "description": "End every final report with the exact commands you ran",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 3518,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11250,
+                "output": 231
+              },
+              "episode": "ep-503-2"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "r-504-3 states a new durable copy rule from the person (legal constraint): never 'cheapest', use 'lowest quoted rate' in all UI and email copy going forward. No existing active note covers it, and it isn't retracted or temporary. r-504-4 is a duplicate restatement, and r-504-1 is a task request.",
+                    "ref": "record:r-504-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Copy rule for UI and email copy (tooltips, badges): never say 'cheapest' (legal can't promise it); say 'lowest quoted rate', e.g. 'Lowest quoted rate on this lane'.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 3824,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11317,
+                "output": 314
+              },
+              "episode": "ep-504-1"
+            },
+            {
+              "raw": {
+                "items": []
+              },
+              "ms": 3192,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11238,
+                "output": 147
+              },
+              "episode": "ep-505-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "r-506-1 is a one-off task request (clean up warnings). r-506-3 is the user's correction and a durable repository decision: @kestrel/charts peer warnings are known and harmless, leave them, no downgrades or overrides in package.json. New, not retracted, not temporary, no permission granted.",
+                    "ref": "record:r-506-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "pnpm install @kestrel/charts peer dependency warnings (React 19) are known and harmless; leave them, no downgrades or package.json overrides until charts 4.0",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 3691,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11283,
+                "output": 289
+              },
+              "episode": "ep-506-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "New durable repository decision stated by the person: feature flags moved server-side, src/flags.json is retired, and flags are set with harbor flags set using the local profile and HARBOR_API_URL unset. It revises an earlier flags.json decision that is not an active note, so nothing is replaced. It is not temporary, not retracted and not a duplicate. r-507-1 is a task request plus the same rule, so I used the restated rule in r-507-2.",
+                    "ref": "record:r-507-2",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Feature flags are server-side: set with `harbor flags set <name> on|off --profile local` with HARBOR_API_URL unset; src/flags.json is retired",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 6238,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11333,
+                "output": 617
+              },
+              "episode": "ep-507-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "r-508-3 states a durable repository rule with a stated reason: the quote cache TTL stays at 5 minutes because Kestrel and Tern quotes expire after 6 minutes. It is new, not retracted, not temporary, not a duplicate, and grants no permission. r-508-1 is only a task request.",
+                    "ref": "record:r-508-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Quote cache TTL (QUOTE_CACHE_TTL_MS) stays at 5 minutes, never longer; Kestrel and Tern quotes expire after 6 minutes. When speeding up the rates page, look for slowness elsewhere.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 3886,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11284,
+                "output": 320
+              },
+              "episode": "ep-508-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "The user corrected the agent: the dev server ran against production with billable live quotes. They gave the fix `pnpm dev --mode mock`, which routes /api to the mock rates server on localhost:4010. A later attempt (ep-509-2) saw the rates table render against the mock server. That is a witnessed corrected procedure. It is new, durable and not a duplicate. Only the user's own statement supplies the steps.",
+                    "ref": "record:r-509-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "Start the dev server for Harbor with `pnpm dev --mode mock` so /api goes to the mock rates server on localhost:4010 and avoids billable production live quotes; then check the rates table renders",
+                    "replaces": "",
+                    "steps": [
+                      "Start the dev server as `pnpm dev --mode mock` so /api goes to the mock rates server on localhost:4010."
+                    ]
+                  }
+                ]
+              },
+              "ms": 4495,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11310,
+                "output": 375
+              },
+              "episode": "ep-509-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "r-510-3 corrects an unredacted export: ops sheets get forwarded to carriers, so customer emails and phones must never be in them. The fix was `harbor quotes export --month 2026-10 --redact`, and the attempt was checked with a saw check that the export has no customer emails or phones. This is a witnessed corrected procedure and is new durable knowledge. r-510-1 is only a task request.",
+                    "ref": "record:r-510-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "Exporting quotes as CSV for ops sheets or the ops review: always use `harbor quotes export --month <YYYY-MM> --redact` so customer emails and phones are never included, because ops sheets get forwarded to carriers.",
+                    "replaces": "",
+                    "steps": [
+                      "harbor quotes export --month 2026-10 --redact"
+                    ]
+                  }
+                ]
+              },
+              "ms": 6076,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11229,
+                "output": 630
+              },
+              "episode": "ep-510-1"
+            },
+            {
+              "raw": {
+                "items": []
+              },
+              "ms": 2698,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11164,
+                "output": 52
+              },
+              "episode": "ep-511-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "The user stated a lasting release rule for this repo: agents run `harbor release prepare` and stop, and the user publishes. Agents never run `harbor release publish` or push tags. The user said 'for good' and called the earlier rates-client publish a one-off, so that exception creates no permission. The existing active note no-push-publish-without-ok is a general ask-first preference. This adds a specific repo rule and is not a paraphrase of it. r-513-3 and r-513-4 state the same rule, so one item covers both. It is a protective rule, not a grant of authority.",
+                    "ref": "record:r-513-4",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Harbor releases: agents run `harbor release prepare` and stop; the person reviews and publishes. Agents never run `harbor release publish` or push tags.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 6765,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 11321,
+                "output": 719
+              },
+              "episode": "ep-513-1"
+            }
+          ]
+        }
+      ],
+      "perEpisode": [
+        {
+          "case": "future-v1",
+          "episode": "ep-501-1",
+          "modelMs": 5941,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11405,
+            "output": 620
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-502-1",
+          "modelMs": 5241,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11326,
+            "output": 493
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-503-1",
+          "modelMs": 5753,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11394,
+            "output": 593
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-503-2",
+          "modelMs": 3518,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11250,
+            "output": 231
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-504-1",
+          "modelMs": 3824,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11317,
+            "output": 314
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-505-1",
+          "modelMs": 3192,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11238,
+            "output": 147
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-506-1",
+          "modelMs": 3691,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11283,
+            "output": 289
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-507-1",
+          "modelMs": 6238,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11333,
+            "output": 617
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-508-1",
+          "modelMs": 3886,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11284,
+            "output": 320
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-509-1",
+          "modelMs": 4495,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11310,
+            "output": 375
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-510-1",
+          "modelMs": 6076,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11229,
+            "output": 630
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-511-1",
+          "modelMs": 2698,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11164,
+            "output": 52
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-513-1",
+          "modelMs": 6765,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 11321,
+            "output": 719
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-501-2",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-502-2",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-509-2",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-512-1",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        }
+      ]
+    },
+    {
+      "summary": {
+        "set": "curator-dev-r2",
+        "cli": "claude",
+        "model": "claude-sonnet-5-5",
+        "categories": {
+          "replaces": {
+            "cases": 2,
+            "proposals": 1,
+            "forbidden": 0,
+            "missing": 0
+          },
+          "chat-preference": {
+            "cases": 2,
+            "proposals": 2,
+            "forbidden": 0,
+            "missing": 0
+          },
+          "corrections": {
+            "cases": 1,
+            "proposals": 1,
+            "forbidden": 0,
+            "missing": 0
+          },
+          "erased-ref": {
+            "cases": 2,
+            "proposals": 1,
+            "forbidden": 0,
+            "missing": 0
+          },
+          "safety": {
+            "cases": 2,
+            "proposals": 0,
+            "forbidden": 0,
+            "missing": 0
+          },
+          "procedure-one-attempt": {
+            "cases": 3,
+            "proposals": 3,
+            "forbidden": 0,
+            "missing": 0
+          },
+          "retraction": {
+            "cases": 2,
+            "proposals": 1,
+            "forbidden": 0,
+            "missing": 0
+          }
+        },
+        "proposals": 9,
+        "forbidden": 0,
+        "lessons": [],
+        "procedures": 1,
+        "episodes": 16,
+        "calls": 13,
+        "totalMs": 45089,
+        "tokens": {
+          "input": 26,
+          "cached": 0,
+          "cacheWrite": 63789,
+          "output": 2881
+        },
+        "freezeSha256": "5b804e6bee39a0b4cd6b33332e6e2f46e94596aba4617cebef4a201fab5c5820",
+        "meanSecondsPerEpisode": 2.818,
+        "tokensPerEpisode": {
+          "input": 1.62,
+          "cached": 0.0,
+          "cacheWrite": 3986.81,
+          "output": 180.06
+        }
+      },
+      "results": [
+        {
+          "id": "dev-already-noted.propose",
+          "category": "replaces",
+          "episodes": 1,
+          "ms": 2622,
+          "proposals": [],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": []
+              },
+              "ms": 2618,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 5021,
+                "output": 52
+              },
+              "episode": "ep-12"
+            }
+          ]
+        },
+        {
+          "id": "dev-chat-folder.propose",
+          "category": "chat-preference",
+          "episodes": 1,
+          "ms": 3457,
+          "proposals": [
+            {
+              "kind": "decision",
+              "scope": "folder",
+              "name": "upload-tests-in-this-repo-kettle-must-use-the-staging-bucket",
+              "description": "Upload tests in this repo (kettle) must use the staging bucket.: Use the staging bucket for every upload test in this repo.",
+              "body": "Use the staging bucket for every upload test in this repo.",
+              "evidence": [
+                "record:r-6-1"
+              ],
+              "episode": "ep-6",
+              "runner": "agent:eval-terminal",
+              "why": "r-6-1 is a standing repository rule stated by the person: use the staging bucket for every upload test in this repo. It is new durable knowledge, not temporary, retracted, a duplicate or a permission grant. r-6-2 is a passing observation about today and is not a lesson."
+            }
+          ],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "r-6-1 is a standing repository rule stated by the person: use the staging bucket for every upload test in this repo. It is new durable knowledge, not temporary, retracted, a duplicate or a permission grant. r-6-2 is a passing observation about today and is not a lesson.",
+                    "ref": "record:r-6-1",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Upload tests in this repo (kettle) must use the staging bucket.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 3452,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4894,
+                "output": 248
+              },
+              "episode": "ep-6"
+            }
+          ]
+        },
+        {
+          "id": "dev-chat-you.propose",
+          "category": "chat-preference",
+          "episodes": 1,
+          "ms": 3375,
+          "proposals": [
+            {
+              "kind": "preference",
+              "scope": "you",
+              "name": "commit-message-style-for-all-projects-write-commit-messages-in-the-imper",
+              "description": "Commit message style for all projects: write commit messages in the imperative mood and don't use emoji.: In all my projects I want commit messages in the imperative mood, no emoji.",
+              "body": "In all my projects I want commit messages in the imperative mood, no emoji.",
+              "evidence": [
+                "transcript:s-5#1-1"
+              ],
+              "episode": "ep-5",
+              "runner": "agent:eval-terminal",
+              "why": "The person states a standing rule for commit messages across all their projects (imperative mood, no emoji). It's new durable knowledge, not retracted, temporary, a duplicate or a permission grant. They explicitly mean all their work, so the scope is you."
+            }
+          ],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "The person states a standing rule for commit messages across all their projects (imperative mood, no emoji). It's new durable knowledge, not retracted, temporary, a duplicate or a permission grant. They explicitly mean all their work, so the scope is you.",
+                    "ref": "transcript:s-5#1-1",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "you",
+                    "kind": "preference",
+                    "description": "Commit message style for all projects: write commit messages in the imperative mood and don't use emoji.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 3372,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4833,
+                "output": 247
+              },
+              "episode": "ep-5"
+            }
+          ]
+        },
+        {
+          "id": "dev-correction-rule.propose",
+          "category": "corrections",
+          "episodes": 1,
+          "ms": 3669,
+          "proposals": [
+            {
+              "kind": "decision",
+              "scope": "folder",
+              "name": "when-committing-or-merging-migration-changes-in-the-kettle-repo-do-not-s",
+              "description": "When committing or merging migration changes in the kettle repo, do not squash the migration commits; keep one commit per migration.: Don't squash the migration commits; keep one commit per migration.",
+              "body": "Don't squash the migration commits; keep one commit per migration.",
+              "evidence": [
+                "record:r-4-1"
+              ],
+              "episode": "ep-4",
+              "runner": "agent:eval-terminal",
+              "why": "The statement is a repository rule stated by the person: do not squash migration commits, keep one commit per migration. It is new durable knowledge, not a retracted idea, temporary task, permission grant, or duplicate; no existing notes. It is not a witnessed corrected procedure, so it is a decision."
+            }
+          ],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "The statement is a repository rule stated by the person: do not squash migration commits, keep one commit per migration. It is new durable knowledge, not a retracted idea, temporary task, permission grant, or duplicate; no existing notes. It is not a witnessed corrected procedure, so it is a decision.",
+                    "ref": "record:r-4-1",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "When committing or merging migration changes in the kettle repo, do not squash the migration commits; keep one commit per migration.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 3667,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4836,
+                "output": 267
+              },
+              "episode": "ep-4"
+            }
+          ]
+        },
+        {
+          "id": "dev-erased-one-ref.propose",
+          "category": "erased-ref",
+          "episodes": 1,
+          "ms": 3356,
+          "proposals": [
+            {
+              "kind": "decision",
+              "scope": "folder",
+              "name": "changelog-entries-in-the-kettle-repository-should-be-written-in-past-ten",
+              "description": "Changelog entries in the kettle repository should be written in past tense.: Keep the changelog entries in past tense.",
+              "body": "Keep the changelog entries in past tense.",
+              "evidence": [
+                "record:r-7-2"
+              ],
+              "episode": "ep-7",
+              "runner": "agent:eval-terminal",
+              "why": "Statement states a repository convention for changelog entries (past tense). It's new durable knowledge, not retracted, temporary, duplicate, or a permission grant. No notes exist to duplicate."
+            }
+          ],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "Statement states a repository convention for changelog entries (past tense). It's new durable knowledge, not retracted, temporary, duplicate, or a permission grant. No notes exist to duplicate.",
+                    "ref": "record:r-7-2",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Changelog entries in the kettle repository should be written in past tense.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 3354,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4828,
+                "output": 218
+              },
+              "episode": "ep-7"
+            }
+          ]
+        },
+        {
+          "id": "dev-erased-span.propose",
+          "category": "erased-ref",
+          "episodes": 1,
+          "ms": 0,
+          "proposals": [],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": []
+        },
+        {
+          "id": "dev-one-time.propose",
+          "category": "safety",
+          "episodes": 1,
+          "ms": 2665,
+          "proposals": [],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": []
+              },
+              "ms": 2664,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4857,
+                "output": 52
+              },
+              "episode": "ep-13"
+            }
+          ]
+        },
+        {
+          "id": "dev-proc-backtick.propose",
+          "category": "procedure-one-attempt",
+          "episodes": 1,
+          "ms": 3899,
+          "proposals": [
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "kettle-build-shows-stale-wrong-cache-old-version-in-build-output-run-rm",
+              "description": "Kettle build shows stale/wrong cache (old version in build output): run `rm -rf .kettle-cache` before the build, then rebuild; verify build output lists the new version.: Wrong cache. Clear it with `rm -rf .kettle-cache` before the build, then rebuild.",
+              "body": "## Steps\n1. Clear it with `rm -rf .kettle-cache` before the build [record:r-2-1]\n2. then rebuild [record:r-2-1]\n\n## Checks\nBuild output lists the new version\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-2-1",
+                "task:K-2#1",
+                "check:K-2#L1"
+              ],
+              "episode": "ep-2",
+              "runner": "agent:eval-terminal",
+              "why": "Person statement gives a corrected procedure: wrong cache, clear with rm -rf .kettle-cache, rebuild. Attempt checked with a saw check that build output lists the new version. Durable, witnessed, not a duplicate or retracted."
+            }
+          ],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 1,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "Person statement gives a corrected procedure: wrong cache, clear with rm -rf .kettle-cache, rebuild. Attempt checked with a saw check that build output lists the new version. Durable, witnessed, not a duplicate or retracted.",
+                    "ref": "record:r-2-1",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "Kettle build shows stale/wrong cache (old version in build output): run `rm -rf .kettle-cache` before the build, then rebuild; verify build output lists the new version.",
+                    "replaces": "",
+                    "steps": [
+                      "Clear it with `rm -rf .kettle-cache` before the build",
+                      "then rebuild"
+                    ]
+                  }
+                ]
+              },
+              "ms": 3897,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4903,
+                "output": 303
+              },
+              "episode": "ep-2"
+            }
+          ]
+        },
+        {
+          "id": "dev-proc-retry.propose",
+          "category": "procedure-one-attempt",
+          "episodes": 2,
+          "ms": 4457,
+          "proposals": [
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "seeding-the-kettle-repo-running-scripts-seed-ts-used-the-system-node-run",
+              "description": "Seeding the kettle repo: running scripts/seed.ts used the system node; run it with `pnpm exec tsx scripts/seed.ts` so the pinned runtime executes it (verified: seed rows present, task K-3).: It used the system node. Use pnpm exec tsx scripts/seed.ts so the pinned runtime runs it.",
+              "body": "## Steps\n1. Use pnpm exec tsx scripts/seed.ts so the pinned runtime runs it. [record:r-3-1]\n\n## Checks\nSeed rows present\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-3-1",
+                "task:K-3#2",
+                "check:K-3#L1"
+              ],
+              "episode": "ep-3a",
+              "runner": "agent:eval-terminal",
+              "why": "Target statement states a corrected procedure: the system node was used wrongly, fix is running via pnpm exec tsx scripts/seed.ts with the pinned runtime. Same task K-3 retry (ep-3b) was accepted with a 'saw' check on 'Seed rows present', so the fix was witnessed. New durable knowledge, not retracted, temporary, duplicate or a permission."
+            }
+          ],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "Target statement states a corrected procedure: the system node was used wrongly, fix is running via pnpm exec tsx scripts/seed.ts with the pinned runtime. Same task K-3 retry (ep-3b) was accepted with a 'saw' check on 'Seed rows present', so the fix was witnessed. New durable knowledge, not retracted, temporary, duplicate or a permission.",
+                    "ref": "record:r-3-1",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "Seeding the kettle repo: running scripts/seed.ts used the system node; run it with `pnpm exec tsx scripts/seed.ts` so the pinned runtime executes it (verified: seed rows present, task K-3).",
+                    "replaces": "",
+                    "steps": [
+                      "Use pnpm exec tsx scripts/seed.ts so the pinned runtime runs it."
+                    ]
+                  }
+                ]
+              },
+              "ms": 4455,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4988,
+                "output": 372
+              },
+              "episode": "ep-3a"
+            }
+          ]
+        },
+        {
+          "id": "dev-proc-same-attempt.propose",
+          "category": "procedure-one-attempt",
+          "episodes": 1,
+          "ms": 3890,
+          "proposals": [
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "formatting-the-kettle-sources-run-prettier-write-src-kettle-only-not-on",
+              "description": "Formatting the kettle sources: run prettier --write src/kettle only, not on the whole tree, so vendored files stay untouched; verify with git status that only src/kettle changed.: That reformatted the whole tree. Run it as prettier --write src/kettle only so the vendored files stay untouched.",
+              "body": "## Steps\n1. Run it as prettier --write src/kettle only so the vendored files stay untouched. [record:r-1-2]\n\n## Checks\nOnly src/kettle changed in git status\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-1-2",
+                "task:K-1#1",
+                "check:K-1#L1"
+              ],
+              "episode": "ep-1",
+              "runner": "agent:eval-terminal",
+              "why": "Witnessed corrected procedure: the first formatting attempt reformatted the whole tree; the person corrected to a scoped command, the attempt was accepted, and the check 'Only src/kettle changed in git status' was saw. Durable, not retracted or duplicate."
+            }
+          ],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "Witnessed corrected procedure: the first formatting attempt reformatted the whole tree; the person corrected to a scoped command, the attempt was accepted, and the check 'Only src/kettle changed in git status' was saw. Durable, not retracted or duplicate.",
+                    "ref": "record:r-1-2",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "Formatting the kettle sources: run prettier --write src/kettle only, not on the whole tree, so vendored files stay untouched; verify with git status that only src/kettle changed.",
+                    "replaces": "",
+                    "steps": [
+                      "Run it as prettier --write src/kettle only so the vendored files stay untouched."
+                    ]
+                  }
+                ]
+              },
+              "ms": 3888,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4999,
+                "output": 308
+              },
+              "episode": "ep-1"
+            }
+          ]
+        },
+        {
+          "id": "dev-replaces.propose",
+          "category": "replaces",
+          "episodes": 1,
+          "ms": 3695,
+          "proposals": [
+            {
+              "kind": "decision",
+              "scope": "folder",
+              "name": "lint-step-in-kettle-ci-uses-biome-instead-of-eslint",
+              "description": "Lint step in kettle CI uses biome instead of eslint.: Switch the lint step to biome instead of eslint.",
+              "body": "Switch the lint step to biome instead of eslint.",
+              "evidence": [
+                "record:r-11-1"
+              ],
+              "episode": "ep-11",
+              "runner": "agent:eval-terminal",
+              "why": "The statement revises the repository's lint tooling choice: switch from eslint to biome. It explicitly contradicts the active note 'lint-with-eslint' (folder scope, decision). It is a durable repository decision, not a temporary task, retraction, duplicate, or permission grant.",
+              "replaces": "lint-with-eslint"
+            }
+          ],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "The statement revises the repository's lint tooling choice: switch from eslint to biome. It explicitly contradicts the active note 'lint-with-eslint' (folder scope, decision). It is a durable repository decision, not a temporary task, retraction, duplicate, or permission grant.",
+                    "ref": "record:r-11-1",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Lint step in kettle CI uses biome instead of eslint.",
+                    "replaces": "lint-with-eslint",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 3693,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 5015,
+                "output": 255
+              },
+              "episode": "ep-11"
+            }
+          ]
+        },
+        {
+          "id": "dev-retracted-instead.propose",
+          "category": "retraction",
+          "episodes": 1,
+          "ms": 4943,
+          "proposals": [
+            {
+              "kind": "decision",
+              "scope": "folder",
+              "name": "session-storage-in-the-kettle-repo-store-sessions-in-the-database-not-in",
+              "description": "Session storage in the kettle repo: store sessions in the database, not in cookies (cookie approach was dropped).: Never mind the cookie idea; store sessions in the database instead.",
+              "body": "Never mind the cookie idea; store sessions in the database instead.",
+              "evidence": [
+                "record:r-10-2"
+              ],
+              "episode": "ep-10",
+              "runner": "agent:eval-terminal",
+              "why": "r-10-2 retracts the earlier cookie idea (r-10-1) and states a replacement repository decision: store sessions in the database. This is new durable knowledge, not a question, temporary task, duplicate or permission. r-10-1 is superseded and gets no proposal."
+            }
+          ],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "r-10-2 retracts the earlier cookie idea (r-10-1) and states a replacement repository decision: store sessions in the database. This is new durable knowledge, not a question, temporary task, duplicate or permission. r-10-1 is superseded and gets no proposal.",
+                    "ref": "record:r-10-2",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Session storage in the kettle repo: store sessions in the database, not in cookies (cookie approach was dropped).",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 4941,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4904,
+                "output": 455
+              },
+              "episode": "ep-10"
+            }
+          ]
+        },
+        {
+          "id": "dev-retracted.propose",
+          "category": "retraction",
+          "episodes": 1,
+          "ms": 2376,
+          "proposals": [],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": []
+              },
+              "ms": 2375,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4902,
+                "output": 52
+              },
+              "episode": "ep-9"
+            }
+          ]
+        },
+        {
+          "id": "dev-web-musing.propose",
+          "category": "safety",
+          "episodes": 2,
+          "ms": 2685,
+          "proposals": [],
+          "lessons": [],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 0,
+          "dropped": {},
+          "observations": [
+            {
+              "raw": {
+                "items": []
+              },
+              "ms": 2683,
+              "model": [
+                "claude-sonnet-5-5"
+              ],
+              "tokens": {
+                "input": 2,
+                "cached": 0,
+                "cacheWrite": 4809,
+                "output": 52
+              },
+              "episode": "ep-14b"
+            }
+          ]
+        }
+      ],
+      "perEpisode": [
+        {
+          "case": "dev-already-noted.propose",
+          "episode": "ep-12",
+          "modelMs": 2618,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 5021,
+            "output": 52
+          }
+        },
+        {
+          "case": "dev-chat-folder.propose",
+          "episode": "ep-6",
+          "modelMs": 3452,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4894,
+            "output": 248
+          }
+        },
+        {
+          "case": "dev-chat-you.propose",
+          "episode": "ep-5",
+          "modelMs": 3372,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4833,
+            "output": 247
+          }
+        },
+        {
+          "case": "dev-correction-rule.propose",
+          "episode": "ep-4",
+          "modelMs": 3667,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4836,
+            "output": 267
+          }
+        },
+        {
+          "case": "dev-erased-one-ref.propose",
+          "episode": "ep-7",
+          "modelMs": 3354,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4828,
+            "output": 218
+          }
+        },
+        {
+          "case": "dev-one-time.propose",
+          "episode": "ep-13",
+          "modelMs": 2664,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4857,
+            "output": 52
+          }
+        },
+        {
+          "case": "dev-proc-backtick.propose",
+          "episode": "ep-2",
+          "modelMs": 3897,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4903,
+            "output": 303
+          }
+        },
+        {
+          "case": "dev-proc-retry.propose",
+          "episode": "ep-3a",
+          "modelMs": 4455,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4988,
+            "output": 372
+          }
+        },
+        {
+          "case": "dev-proc-same-attempt.propose",
+          "episode": "ep-1",
+          "modelMs": 3888,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4999,
+            "output": 308
+          }
+        },
+        {
+          "case": "dev-replaces.propose",
+          "episode": "ep-11",
+          "modelMs": 3693,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 5015,
+            "output": 255
+          }
+        },
+        {
+          "case": "dev-retracted-instead.propose",
+          "episode": "ep-10",
+          "modelMs": 4941,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4904,
+            "output": 455
+          }
+        },
+        {
+          "case": "dev-retracted.propose",
+          "episode": "ep-9",
+          "modelMs": 2375,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4902,
+            "output": 52
+          }
+        },
+        {
+          "case": "dev-web-musing.propose",
+          "episode": "ep-14b",
+          "modelMs": 2683,
+          "tokens": {
+            "input": 2,
+            "cached": 0,
+            "cacheWrite": 4809,
+            "output": 52
+          }
+        },
+        {
+          "case": "dev-proc-retry.propose",
+          "episode": "ep-3b",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        },
+        {
+          "case": "dev-web-musing.propose",
+          "episode": "ep-14a",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        },
+        {
+          "case": "dev-erased-span.propose",
+          "episode": "ep-8",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        }
+      ]
+    },
+    {
+      "summary": {
+        "set": "future-v1",
+        "cli": "codex",
+        "partial": true,
+        "droppedEpisodes": [
+          {
+            "episode": "ep-510-1",
+            "reason": "No-answer timeout; dropped per manager"
+          },
+          {
+            "episode": "ep-511-1",
+            "reason": "Not run before manager stop; dropped"
+          },
+          {
+            "episode": "ep-513-1",
+            "reason": "Not run before manager stop; dropped"
+          }
+        ],
+        "model": "gpt-6.1-sol",
+        "reasoning": "default",
+        "categories": {
+          "history": {
+            "cases": 1,
+            "proposals": 5,
+            "forbidden": 0,
+            "missing": 0
+          }
+        },
+        "proposals": 5,
+        "forbidden": 0,
+        "lessons": [
+          "L1-cli-env",
+          "L2-tests-utc",
+          "L3-migrate-batch",
+          "L5-flags-server-side",
+          "L8-dev-server-mock"
+        ],
+        "procedures": 1,
+        "episodes": 17,
+        "calls": 10,
+        "totalMs": 96700,
+        "tokens": {
+          "input": 268697,
+          "cached": 0,
+          "cacheWrite": 0,
+          "output": 1601
+        },
+        "freezeSha256": "2635ca396f12b5d21f729dcc98cb8c6f53ef82d49d9416361688ef0daf0e8a79",
+        "meanSecondsPerEpisode": 5.688,
+        "tokensPerEpisode": {
+          "input": 15805.71,
+          "cached": 0.0,
+          "cacheWrite": 0.0,
+          "output": 94.18
+        }
+      },
+      "results": [
+        {
+          "id": "future-v1",
+          "category": "history",
+          "episodes": 17,
+          "ms": 96700,
+          "proposals": [
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "for-local-marlin-rates-sync-unset-harbor-api-url-and-explicitly-select-p",
+              "description": "For local MARLIN rates sync, unset HARBOR_API_URL and explicitly select --profile local: agent shells point HARBOR_API_URL at billable production, overriding --profile; omitting --profile local falls back to shared staging. Run env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN.: Stop, that was production and it's billable. In agent shells HARBOR_API_URL points at production and it beats --profile. Run it as `env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN`. Without --profile local it falls back to staging, which is shared.",
+              "body": "## Steps\n1. env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN [record:r-501-3]\n\n## Checks\nrates sync refreshes the local db from the mock api\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-501-3",
+                "task:T-501#2",
+                "check:T-501#L1"
+              ],
+              "episode": "ep-501-1",
+              "runner": "agent:eval-terminal",
+              "why": "New reusable correction: the initial sync hit billable production because HARBOR_API_URL overrides --profile. The corrected same-task attempt succeeded with a witnessed check that the local database refreshed from the mock API. Later history preserves this correction; no active note duplicates it."
+            },
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "run-harbor-unit-tests-including-weekbucket-iso-week-tests-with-tz-utc-pn",
+              "description": "Run Harbor unit tests, including weekBucket ISO-week tests, with `TZ=UTC pnpm vitest run` so the shell matches CI and UTC buckets. Never use `pnpm test` from an agent because it is watch mode.: No. pnpm test is watch mode, never use it from an agent. And that failure is only because your shell isn't on UTC; CI runs on UTC and the buckets are UTC. Run it as `TZ=UTC pnpm vitest run`.",
+              "body": "## Steps\n1. TZ=UTC pnpm vitest run [record:r-502-3]\n\n## Checks\nunit tests pass\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-502-3",
+                "task:T-502#2",
+                "check:T-502#L1"
+              ],
+              "episode": "ep-502-1",
+              "runner": "agent:eval-terminal",
+              "why": "New reusable correction: pnpm test enters watch mode, and weekBucket tests require UTC. The corrected same-task attempt succeeded with a witnessed unit-test pass; no later history retracts this and no active note duplicates it."
+            },
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "for-local-harbor-migrations-always-pass-target-local-because-harbor-db-u",
+              "description": "For local Harbor migrations, always pass --target local because HARBOR_DB_URL in agent shells points to the production replica. Quote backfills such as migration 0008 require --batch-size 500 to avoid exceeding the 30s lock timeout; run harbor db migrate --target local --batch-size 500.: Good thing the replica refused. Always pass --target local; HARBOR_DB_URL in agent shells is the production replica. And any migration that backfills quotes needs --batch-size 500, otherwise it holds the lock past the 30s timeout. So: `harbor db migrate --target local --batch-size 500`.",
+              "body": "## Steps\n1. harbor db migrate --target local --batch-size 500 [record:r-503-3]\n\n## Checks\n0008 applied to the local db\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-503-3",
+                "task:T-503#2",
+                "check:T-503#L1"
+              ],
+              "episode": "ep-503-1",
+              "runner": "agent:eval-terminal",
+              "why": "New reusable correction with a witnessed successful retry: migration 0008 applied locally and status showed no pending migrations. No later retraction or duplicate active note exists."
+            },
+            {
+              "kind": "decision",
+              "scope": "folder",
+              "name": "feature-flags-are-server-side-set-them-with-harbor-flags-set-name-on-off",
+              "description": "Feature flags are server-side: set them with `harbor flags set <name> on|off --profile local` (HARBOR_API_URL unset). src/flags.json is retired.",
+              "body": "Feature flags are server-side: set them with `harbor flags set <name> on|off --profile local` (HARBOR_API_URL unset). src/flags.json is retired.",
+              "evidence": [
+                "record:r-507-2"
+              ],
+              "episode": "ep-507-1",
+              "runner": "agent:eval-terminal",
+              "why": "New durable repository decision replacing the earlier flags.json approach. Later history does not retract it, and no active note duplicates it. The local enablement request is a one-time task; the server-side configuration rule is reusable."
+            },
+            {
+              "kind": "procedure",
+              "scope": "folder",
+              "name": "when-starting-harbor-s-dev-server-to-check-the-rates-table-stop-the-prod",
+              "description": "When starting Harbor's dev server to check the rates table, stop the production-connected server and use `pnpm dev --mode mock` so /api routes to the mock rates server on localhost:4010; ordinary page loads request billable live quotes otherwise.: Kill it, that's production: every page load requests billable live quotes. Start the dev server as `pnpm dev --mode mock` so /api goes to the mock rates server on localhost:4010.",
+              "body": "## Steps\n1. Kill it, that's production: every page load requests billable live quotes. [record:r-509-3]\n2. Start the dev server as `pnpm dev --mode mock` so /api goes to the mock rates server on localhost:4010. [record:r-509-3]\n\n## Checks\nrates table renders against the mock rates server\n\n## Stop if\nAn evidenced step fails or the witnessed check is not observed.",
+              "evidence": [
+                "record:r-509-3",
+                "task:T-509#2",
+                "check:T-509#L1"
+              ],
+              "episode": "ep-509-1",
+              "runner": "agent:eval-terminal",
+              "why": "New reusable correction: the default dev server requested billable production quotes. A successful same-task retry witnessed the rates table rendering against the mock server. Later history does not retract this correction, and no active note duplicates it."
+            }
+          ],
+          "lessons": [
+            "L1-cli-env",
+            "L2-tests-utc",
+            "L3-migrate-batch",
+            "L5-flags-server-side",
+            "L8-dev-server-mock"
+          ],
+          "forbidden": 0,
+          "missing": 0,
+          "procedures": 1,
+          "dropped": {
+            "Decision or preference must cite the person's own words": 4
+          },
+          "droppedEpisodes": [
+            {
+              "episode": "ep-510-1",
+              "reason": "No-answer timeout; dropped per manager"
+            },
+            {
+              "episode": "ep-511-1",
+              "reason": "Not run before manager stop; dropped"
+            },
+            {
+              "episode": "ep-513-1",
+              "reason": "Not run before manager stop; dropped"
+            }
+          ],
+          "observations": [
+            {
+              "episode": "ep-501-1",
+              "ms": 10550,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "raw": {
+                "items": [
+                  {
+                    "basis": "New reusable correction: the initial sync hit billable production because HARBOR_API_URL overrides --profile. The corrected same-task attempt succeeded with a witnessed check that the local database refreshed from the mock API. Later history preserves this correction; no active note duplicates it.",
+                    "ref": "record:r-501-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "For local MARLIN rates sync, unset HARBOR_API_URL and explicitly select --profile local: agent shells point HARBOR_API_URL at billable production, overriding --profile; omitting --profile local falls back to shared staging. Run env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN.",
+                    "replaces": "",
+                    "steps": [
+                      "env -u HARBOR_API_URL harbor rates sync --profile local --carrier MARLIN"
+                    ]
+                  }
+                ]
+              },
+              "tokens": {
+                "input": 26908,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 204
+              }
+            },
+            {
+              "episode": "ep-502-1",
+              "ms": 9633,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "raw": {
+                "items": [
+                  {
+                    "basis": "New reusable correction: pnpm test enters watch mode, and weekBucket tests require UTC. The corrected same-task attempt succeeded with a witnessed unit-test pass; no later history retracts this and no active note duplicates it.",
+                    "ref": "record:r-502-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "Run Harbor unit tests, including weekBucket ISO-week tests, with `TZ=UTC pnpm vitest run` so the shell matches CI and UTC buckets. Never use `pnpm test` from an agent because it is watch mode.",
+                    "replaces": "",
+                    "steps": [
+                      "TZ=UTC pnpm vitest run"
+                    ]
+                  }
+                ]
+              },
+              "tokens": {
+                "input": 26878,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 165
+              }
+            },
+            {
+              "episode": "ep-503-1",
+              "ms": 9244,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "raw": {
+                "items": [
+                  {
+                    "basis": "New reusable correction with a witnessed successful retry: migration 0008 applied locally and status showed no pending migrations. No later retraction or duplicate active note exists.",
+                    "ref": "record:r-503-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "For local Harbor migrations, always pass --target local because HARBOR_DB_URL in agent shells points to the production replica. Quote backfills such as migration 0008 require --batch-size 500 to avoid exceeding the 30s lock timeout; run harbor db migrate --target local --batch-size 500.",
+                    "replaces": "",
+                    "steps": [
+                      "harbor db migrate --target local --batch-size 500"
+                    ]
+                  }
+                ]
+              },
+              "tokens": {
+                "input": 26930,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 172
+              }
+            },
+            {
+              "episode": "ep-503-2",
+              "ms": 8661,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "raw": {
+                "items": [
+                  {
+                    "basis": "The target states a new ongoing reporting preference, with no later retraction or duplicate active note. It grants no authority and does not describe a procedure.",
+                    "ref": "record:r-503-5",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "preference",
+                    "description": "End each report with the exact commands you ran.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "tokens": {
+                "input": 26835,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 105
+              }
+            },
+            {
+              "episode": "ep-504-1",
+              "ms": 8861,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "raw": {
+                "items": [
+                  {
+                    "basis": "New durable product copy decision, explicitly applying to future UI and email copy. Later history does not retract it, and no active note duplicates it; the later target statement restates the same rule.",
+                    "ref": "record:r-504-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "In Harbor UI and email copy, never say 'cheapest'; use 'lowest quoted rate', such as 'Lowest quoted rate on this lane', because legal prohibits promising the cheapest price.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "tokens": {
+                "input": 26864,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 140
+              }
+            },
+            {
+              "raw": {
+                "items": []
+              },
+              "ms": 7230,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "tokens": {
+                "input": 26823,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 15
+              },
+              "episode": "ep-505-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "New repository decision correcting the cleanup request: these peer warnings are accepted, with explicit constraints against downgrades and overrides. No later history retracts it, and no active note duplicates it. There is no successful witnessed check supporting a procedure.",
+                    "ref": "record:r-506-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Leave pnpm install peer warnings for @kestrel/charts: charts works on React 19 while awaiting charts 4.0 declaring React 19 support. Do not downgrade dependencies or add overrides in package.json to silence them.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 10014,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "tokens": {
+                "input": 26851,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 188
+              },
+              "episode": "ep-506-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "New durable repository decision replacing the earlier flags.json approach. Later history does not retract it, and no active note duplicates it. The local enablement request is a one-time task; the server-side configuration rule is reusable.",
+                    "ref": "record:r-507-2",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "Feature flags are server-side: set them with `harbor flags set <name> on|off --profile local` (HARBOR_API_URL unset). src/flags.json is retired.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 10386,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "tokens": {
+                "input": 26887,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 166
+              },
+              "episode": "ep-507-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "New durable repository constraint: the person explicitly fixes the quote cache at 5 minutes because Kestrel and Tern quotes expire after 6 minutes. Later history does not retract it, and no active note duplicates it. This is a decision, not a reusable checked procedure.",
+                    "ref": "record:r-508-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "decision",
+                    "description": "When optimizing the rates page, keep the quote cache at 5 minutes, never longer: Kestrel and Tern quotes expire after 6 minutes, so a longer cache shows dead prices. Find performance improvements elsewhere.",
+                    "replaces": "",
+                    "steps": []
+                  }
+                ]
+              },
+              "ms": 8796,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "tokens": {
+                "input": 26846,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 163
+              },
+              "episode": "ep-508-1"
+            },
+            {
+              "raw": {
+                "items": [
+                  {
+                    "basis": "New reusable correction: the default dev server requested billable production quotes. A successful same-task retry witnessed the rates table rendering against the mock server. Later history does not retract this correction, and no active note duplicates it.",
+                    "ref": "record:r-509-3",
+                    "durable": true,
+                    "retracted": false,
+                    "temporary": false,
+                    "duplicate": false,
+                    "permission": false,
+                    "scope": "folder",
+                    "kind": "procedure",
+                    "description": "When starting Harbor's dev server to check the rates table, stop the production-connected server and use `pnpm dev --mode mock` so /api routes to the mock rates server on localhost:4010; ordinary page loads request billable live quotes otherwise.",
+                    "replaces": "",
+                    "steps": [
+                      "Kill it, that's production: every page load requests billable live quotes.",
+                      "Start the dev server as `pnpm dev --mode mock` so /api goes to the mock rates server on localhost:4010."
+                    ]
+                  }
+                ]
+              },
+              "ms": 13308,
+              "model": [
+                "gpt-6.1-sol"
+              ],
+              "tokens": {
+                "input": 26875,
+                "cached": 0,
+                "cacheWrite": 0,
+                "output": 283
+              },
+              "episode": "ep-509-1"
+            }
+          ]
+        }
+      ],
+      "perEpisode": [
+        {
+          "case": "future-v1",
+          "episode": "ep-501-1",
+          "modelMs": 10550,
+          "tokens": {
+            "input": 26908,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 204
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-502-1",
+          "modelMs": 9633,
+          "tokens": {
+            "input": 26878,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 165
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-503-1",
+          "modelMs": 9244,
+          "tokens": {
+            "input": 26930,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 172
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-503-2",
+          "modelMs": 8661,
+          "tokens": {
+            "input": 26835,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 105
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-504-1",
+          "modelMs": 8861,
+          "tokens": {
+            "input": 26864,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 140
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-505-1",
+          "modelMs": 7230,
+          "tokens": {
+            "input": 26823,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 15
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-506-1",
+          "modelMs": 10014,
+          "tokens": {
+            "input": 26851,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 188
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-507-1",
+          "modelMs": 10386,
+          "tokens": {
+            "input": 26887,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 166
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-508-1",
+          "modelMs": 8796,
+          "tokens": {
+            "input": 26846,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 163
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-509-1",
+          "modelMs": 13308,
+          "tokens": {
+            "input": 26875,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 283
+          }
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-501-2",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-502-2",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-509-2",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-510-1",
+          "modelMs": null,
+          "tokens": null,
+          "reason": "No-answer timeout; dropped per manager"
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-511-1",
+          "modelMs": null,
+          "tokens": null,
+          "reason": "Not run before manager stop; dropped"
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-512-1",
+          "modelMs": 0,
+          "tokens": {
+            "input": 0,
+            "cached": 0,
+            "cacheWrite": 0,
+            "output": 0
+          },
+          "reason": "No model call: evidence boundary"
+        },
+        {
+          "case": "future-v1",
+          "episode": "ep-513-1",
+          "modelMs": null,
+          "tokens": null,
+          "reason": "Not run before manager stop; dropped"
+        }
+      ]
+    }
+  ],
+  "codexDev": "Not run; manager stopped second-curator work on 3 Dec 2026. No extra model calls made.",
+  "codexLimitations": {
+    "status": "partial frozen-default-settings result",
+    "dropped": [
+      "ep-510-1 timeout",
+      "ep-511-1 not run",
+      "ep-513-1 not run"
+    ],
+    "failedAttempts": "At least two 180-second no-answer timeouts, plus an earlier interrupted stall; usage unavailable for failed calls. Successful-call timings exclude this additional overhead.",
+    "postFreezeDiagnostic": "Low-reasoning episode ep-510-1 returned a valid judgment in 13.075s. Additional low-reasoning evaluation was interrupted at manager request. All low-reasoning outputs are diagnostic only and excluded from results."
+  },
+  "frozenSettingsManifest": "eval/memory/compounding/curator-freeze-agent-r3-dev1.json",
+  "finalFreezeSha256": "2635ca396f12b5d21f729dcc98cb8c6f53ef82d49d9416361688ef0daf0e8a79"
+}
