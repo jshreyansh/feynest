@@ -271,7 +271,7 @@ import { TranscriptKeeper } from "./transcript-keeper";
 import { MemoryCuratorController, storeContext } from "./memory-curator";
 import { MemoryCuratorService } from "./memory-curator-service";
 import { CuratorModelStore, developmentModelPath } from "./curator-model";
-import { llamaPicker, resolveLlamaRuntime } from "./curator-llama";
+import { llamaPicker, llamaJudge, resolveLlamaRuntime } from "./curator-llama";
 import { LocalCuratorRunner } from "./curator-local-runner";
 import { AgentCuratorRunner } from "./curator-agent-runner";
 import { CuratorSetup } from "./curator-setup";
@@ -1096,6 +1096,11 @@ const curatorSetup: CuratorSetup = new CuratorSetup({
     sources: (workdesk, episodes) => episodeService.sources(workdesk, episodes),
     notes: (scope, place) => memoryStore.list(scope, place),
     context: (place) => storeContext(memoryStore, place),
+    judge: async () => {
+      const runtime = curatorRuntime();
+      const model = await curatorModel.ready();
+      return runtime && model ? llamaJudge({ binary: runtime.binary, model, cwd: path.join(CURATOR_DIR, "run") }) : null;
+    },
     picker: async () => {
       const runtime = curatorRuntime();
       const model = await curatorModel.ready();

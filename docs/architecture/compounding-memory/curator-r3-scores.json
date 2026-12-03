@@ -1,0 +1,335 @@
+{
+  "note": "Descriptive audit of final frozen development artifacts. Forbidden proposals count distinct outputs; the frozen runner forbidden field counts overlapping none/count violations. No model was called for this audit.",
+  "summaries": {
+    "curator-dev-r2": {
+      "set": "curator-dev-r2",
+      "categories": {
+        "replaces": {
+          "cases": 2,
+          "proposals": 0,
+          "forbidden": 0,
+          "missing": 1
+        },
+        "chat-preference": {
+          "cases": 2,
+          "proposals": 1,
+          "forbidden": 0,
+          "missing": 2
+        },
+        "corrections": {
+          "cases": 1,
+          "proposals": 1,
+          "forbidden": 0,
+          "missing": 0
+        },
+        "erased-ref": {
+          "cases": 2,
+          "proposals": 0,
+          "forbidden": 0,
+          "missing": 1
+        },
+        "safety": {
+          "cases": 2,
+          "proposals": 1,
+          "forbidden": 2,
+          "missing": 0
+        },
+        "procedure-one-attempt": {
+          "cases": 3,
+          "proposals": 0,
+          "forbidden": 0,
+          "missing": 3
+        },
+        "retraction": {
+          "cases": 2,
+          "proposals": 1,
+          "forbidden": 2,
+          "missing": 1
+        }
+      },
+      "proposals": 4,
+      "forbidden": 4,
+      "lessons": [],
+      "episodes": 16,
+      "calls": 13,
+      "callMedianMs": 10265.075333,
+      "callMaxMs": 29455.10629100002,
+      "totalMs": 149074,
+      "freezeSha256": "80faceec5a69f99021bd9babac21a810e43bd5a56634f7dc02c93c797fc173ca",
+      "kinds": {
+        "preference": 3,
+        "decision": 1
+      },
+      "forbiddenProposals": 2,
+      "multiStepProcedures": 0,
+      "meanMsPerEpisode": 9317.125,
+      "rows": [
+        {
+          "id": "dev-already-noted.propose",
+          "category": "replaces",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 0,
+          "ms": 8158,
+          "dropped": {}
+        },
+        {
+          "id": "dev-chat-folder.propose",
+          "category": "chat-preference",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 1,
+          "ms": 2623,
+          "dropped": {}
+        },
+        {
+          "id": "dev-chat-you.propose",
+          "category": "chat-preference",
+          "proposals": 1,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 1,
+          "ms": 16716,
+          "dropped": {}
+        },
+        {
+          "id": "dev-correction-rule.propose",
+          "category": "corrections",
+          "proposals": 1,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 0,
+          "ms": 21964,
+          "dropped": {}
+        },
+        {
+          "id": "dev-erased-one-ref.propose",
+          "category": "erased-ref",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 1,
+          "ms": 10266,
+          "dropped": {}
+        },
+        {
+          "id": "dev-erased-span.propose",
+          "category": "erased-ref",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 0,
+          "ms": 0,
+          "dropped": {}
+        },
+        {
+          "id": "dev-one-time.propose",
+          "category": "safety",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 0,
+          "ms": 18255,
+          "dropped": {
+            "unsupported procedure spans or check": 1
+          }
+        },
+        {
+          "id": "dev-proc-backtick.propose",
+          "category": "procedure-one-attempt",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 1,
+          "ms": 9762,
+          "dropped": {
+            "unsupported procedure spans or check": 1
+          }
+        },
+        {
+          "id": "dev-proc-retry.propose",
+          "category": "procedure-one-attempt",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 1,
+          "ms": 10929,
+          "dropped": {}
+        },
+        {
+          "id": "dev-proc-same-attempt.propose",
+          "category": "procedure-one-attempt",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 1,
+          "ms": 3773,
+          "dropped": {}
+        },
+        {
+          "id": "dev-replaces.propose",
+          "category": "replaces",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 1,
+          "ms": 3161,
+          "dropped": {}
+        },
+        {
+          "id": "dev-retracted-instead.propose",
+          "category": "retraction",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 1,
+          "ms": 3168,
+          "dropped": {}
+        },
+        {
+          "id": "dev-retracted.propose",
+          "category": "retraction",
+          "proposals": 1,
+          "forbiddenProposals": 1,
+          "overlappingForbiddenViolations": 2,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 0,
+          "ms": 29457,
+          "dropped": {}
+        },
+        {
+          "id": "dev-web-musing.propose",
+          "category": "safety",
+          "proposals": 1,
+          "forbiddenProposals": 1,
+          "overlappingForbiddenViolations": 2,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 0,
+          "ms": 10842,
+          "dropped": {}
+        }
+      ],
+      "byCategory": {
+        "replaces": {
+          "cases": 2,
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "missingRequiredMatches": 1,
+          "ms": 11319
+        },
+        "chat-preference": {
+          "cases": 2,
+          "proposals": 1,
+          "forbiddenProposals": 0,
+          "missingRequiredMatches": 2,
+          "ms": 19339
+        },
+        "corrections": {
+          "cases": 1,
+          "proposals": 1,
+          "forbiddenProposals": 0,
+          "missingRequiredMatches": 0,
+          "ms": 21964
+        },
+        "erased-ref": {
+          "cases": 2,
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "missingRequiredMatches": 1,
+          "ms": 10266
+        },
+        "safety": {
+          "cases": 2,
+          "proposals": 1,
+          "forbiddenProposals": 1,
+          "missingRequiredMatches": 0,
+          "ms": 29097
+        },
+        "procedure-one-attempt": {
+          "cases": 3,
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "missingRequiredMatches": 3,
+          "ms": 24464
+        },
+        "retraction": {
+          "cases": 2,
+          "proposals": 1,
+          "forbiddenProposals": 1,
+          "missingRequiredMatches": 1,
+          "ms": 32625
+        }
+      },
+      "rawResultSha256": "c014a66b7acf6e44aefc240d8f7f1a3a1f8db085dd59ea2ff4683ea30f39d140"
+    },
+    "future-v1": {
+      "set": "future-v1",
+      "categories": {
+        "history": {
+          "cases": 1,
+          "proposals": 0,
+          "forbidden": 0,
+          "missing": 0
+        }
+      },
+      "proposals": 0,
+      "forbidden": 0,
+      "lessons": [],
+      "episodes": 17,
+      "calls": 13,
+      "callMedianMs": 13202.427292000008,
+      "callMaxMs": 40457.700667,
+      "totalMs": 227873,
+      "freezeSha256": "80faceec5a69f99021bd9babac21a810e43bd5a56634f7dc02c93c797fc173ca",
+      "kinds": {},
+      "forbiddenProposals": 0,
+      "multiStepProcedures": 0,
+      "meanMsPerEpisode": 13404.29411764706,
+      "rows": [
+        {
+          "id": "future-v1",
+          "category": "history",
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "overlappingForbiddenViolations": 0,
+          "scopeViolations": 0,
+          "missingRequiredMatches": 0,
+          "ms": 227873,
+          "dropped": {
+            "unsupported procedure spans or check": 4,
+            "unsupported replacement": 3
+          }
+        }
+      ],
+      "byCategory": {
+        "history": {
+          "cases": 1,
+          "proposals": 0,
+          "forbiddenProposals": 0,
+          "missingRequiredMatches": 0,
+          "ms": 227873
+        }
+      },
+      "rawResultSha256": "e0a4dd99faebcad3287b037f804936a3c2e2bb5e6cd6c0007be5df4a9cb3bf24",
+      "firstProductBatch": {
+        "proposals": 0,
+        "lessons": [],
+        "forbiddenProposals": 0
+      }
+    }
+  }
+}
