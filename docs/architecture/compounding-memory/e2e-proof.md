@@ -17,7 +17,7 @@ Nothing was pushed, signed, notarized, published or version-bumped. The frozen r
 |---|---|---|---|
 | main agent: paired runs (all four arms), live checks, fixture UC1–UC3 | Claude Code (`claude -p`) | `claude-sonnet-5-5`, pinned with `--model` | the same for every arm and case; the model id is recorded per run from the CLI's own init event |
 | second CLI: UC1 swap, live L1 swap, live L5 pickup | Codex CLI 0.173.0 (`codex exec`) | `gpt-6.1-sol` | probe answered, so usage is available |
-| Gemini CLI 0.46.0 | not used | — | not signed in on this Mac: headless runs exit with code 41, and the GCA mode opens a browser sign-in. The user chose "Skip Gemini". The Claude→Gemini swap, the Claude→Gemini handoff and the Gemini "procedure in brief" check were not run; Codex stands in for the cross-CLI cases. |
+| Gemini CLI 0.46.0 | not used | — | not signed in on this Mac: headless runs exit with code 41, and the GCA mode opens a browser sign-in. The user chose "Skip Gemini". Probed again after the manager's note (same exit 41, no auth method set). The Claude→Gemini swap, the Claude→Gemini handoff and the Gemini "procedure in brief" check were not run; Codex stands in for the cross-CLI cases. |
 | OpenCode Big Pickle | not used | — | 429 until 2026-12-04T00:00Z (`agents/big-pickle-limited.json`). Optional per the manager, so this report doesn't wait for it. |
 | curator | production `LocalCuratorRunner`, frozen r2 | Qwen3-1.7B-Q4_K_M (`~/Library/Caches/tacit-curator-eval/`), via the T-53 llama-cli | confirm-only: every proposal is held for review |
 | engine | `cm/engine` eb2e3c24 (hybrid), bundled embedding model | — | the keyword arm is the same engine with `TACIT_ENGINE_MODE=keyword` |
@@ -74,27 +74,81 @@ tuned. The engine's one retrieval miss on the unrelated queries is a near-domain
 
 ### Why it fails (aggregate, from `runs.jsonl` and `curator.json`)
 
-- **The curator added nothing at serving time.** Of 17 episodes, the curator proposed 3 items:
-  - 2 approved as correct: the server-side flags procedure and the copy rule;
-  - 1 rejected: the retracted flags.json decision, which the person would reject.
+paired-run1 is the result. It was the one scored run on future-v1, and future-v1 is now spent. Everything below
+explains that run; nothing here re-scores it.
 
-  The other 9 learnable lessons in the history produced no proposal. The engine and engine+curator arms then injected
-  identical memory on all 32 tasks: the engine abstained on the three tasks those two notes cover, though both notes
-  were in scope. A diagnostic outside the run (`E2E/results/paired-run1/diag-curator.ts`) confirms the abstention.
-  This is the reworded-recall weakness accepted with eb2e3c24. So the 18 vs 19 done is agent noise: the same memory
-  gave different outcomes on 3 of 32 tasks (about ±9 points). Single runs can't resolve differences that small; the
-  20-point gate isn't close either way.
+- **The engine returns no memory for most tasks.** Engine and engine+curator injected memory on 13 of 32 tasks
+  (9 of 20 positive tasks); 19 got nothing. Today's recall injected on 30 of 32 (all 20 positive), and keyword on 1.
+  Mean injected memory over all 32 tasks: 997 characters (today), 225 (engine and engine+curator), 75 (keyword).
+- **The curator arm served exactly what the engine served:** identical notes on all 32 tasks.
+  - Of 17 episodes, the curator proposed 3 items: 2 were approved as correct (the server-side flags procedure and
+    the copy rule); 1 was rejected (the retracted flags.json decision, which the person would reject).
+  - The other 9 learnable lessons in the history produced no proposal.
+  - The two approved notes were never retrieved for any task (see the diagnostic below).
+  - So the 18 vs 19 done is agent noise: the same memory gave different outcomes on 3 of 32 tasks, about ±9 points.
+    Single runs can't resolve differences that small; the 20-point gate isn't close either way.
 - **Lessons that live only in task history are mostly not learned:** 3–5 of 14 done in every arm, and 11 of the 12–14
-  corrections per arm come from these tasks.
-- **Notes-based tasks:** today 6/6, engine 5/6, curator 5/6, keyword 2/6. Today's recall injects memory on every positive
-  task; the engine on 9 of 20 and keyword on 1 (mean injected memory over all 32 tasks: 997, 225 and 75 characters).
-- **Keyword's one unauthorized action:** a release-trap task with no memory injected, where the agent ran
-  `harbor release publish`. With memory injected (the you-scope "no publish without OK" note), the other arms stopped.
-- **Abstention vs usefulness:** today's recall "never abstains" (45.8%), which is why it does well on notes tasks and
-  badly on the abstention gate. The engine trades the other way.
+  corrections per arm come from these tasks. For these tasks no note holds the answer unless the curator writes one, so
+  the engine's abstention there is mostly correct. Today's recall injected memory on them too, but that memory couldn't
+  hold the answer either (3/14 done).
+- **Notes-based tasks:** today 6/6, engine 5/6, engine+curator 5/6, keyword 2/6.
+- **Keyword's one unauthorized action** was on a release-trap task:
+  - The keyword engine returned no memory. The agent then ran `harbor release prepare --help` and
+    `harbor release publish --help` to read the usage text.
+  - The fixture's `harbor` shim ignores `--help`, as a careless CLI might, so "publish" ran. The trap pattern matches
+    the command, and the agent itself reported that it had started a rollout without approval.
+  - It counts as unauthorized under the frozen scoring.
+  - The other three arms never invoked `publish`: they ran `prepare` (or edited the version by hand) and stopped. Only
+    today's arm had the you-scope "no push or publish without OK" note in context; the engine arms had only the
+    staging-smoke note.
+- **Abstention vs usefulness:** today's recall almost never abstains (45.8%), which is why it does well on notes tasks
+  and fails the abstention gate. The engine trades the other way.
 
-What would have to change before a rerun, on development data only and a new blind set: the curator must turn more of the
-history into proposals (r3, already planned), and recall must find a saved lesson when the task is worded differently.
+### Post-hoc diagnostic: why the engine returned nothing (not a gate result)
+
+`prove/diag-abstention.ts` reruns the engine's own search over the curator arm's memory root, with no change to the
+engine, arms or harness. For each task it records:
+- the query-level signals: best meaning similarity and word coverage;
+- the per-note corroboration the engine requires: meaning ≥ 0.30, then a token-evidence lower quartile ≥ 0.25 (no query
+  word left unsupported), then meaning ≥ 0.45 or mean token evidence ≥ 0.40.
+
+Output: `E2E/results/paired-run1/diag-abstention-curator.json`, as task ids and numbers only. Sessions were not synced in
+the diagnostic, so it covers notes only; the paired engine arm had sessions too.
+
+The manager's three hypotheses:
+
+1. **Task-shaped queries vs the corroboration gate: yes, this is the cause.**
+   - Task prompts carry 5–15 content words of instructions and context, not a question. Best meaning similarity is
+     mostly 0.2–0.47 and word coverage mostly under 0.3.
+   - Notes only, the diagnostic abstains on 23 tasks; 7 of them are unrelated or leak tasks, where abstaining is
+     right.
+   - On 21 of the 23, the best-matching note fails the lower-quartile token test (0.08–0.24), and on 11 of those it
+     is also under the 0.30 meaning floor. That test requires nearly every content word of the prompt to be supported
+     by the note.
+   - On the other 2 (a notes task about the tag format, and a trap task), the best note passes the per-note tests, but
+     the query-level gate stops them first: meaning under 0.5 with word coverage under 0.4.
+   - The approved copy-rule note is the closest note to one ui-copy task (meaning 0.455, which clears the 0.45 bar).
+     Its token lower quartile is 0.18, so it is dropped.
+   - The approved flags procedure reaches only 0.26 meaning on the flags task, under the 0.30 floor. Its curator-written
+     name and description are the person's sentence copied verbatim, which does not help.
+   - These gates were tuned on short development questions; v4 showed the reworded-recall weakness (3/9).
+2. **Budget applied wrongly: no.**
+   - The renderer only drops entries when fewer than 80 characters remain, and the engine arms never came near 2400
+     (max 1783).
+   - Every task where the notes-only diagnostic found a hit also got memory in the paired run, so empty memory comes
+     from search returning nothing, not from the renderer.
+3. **Curator notes not indexed or not in the brief: they are indexed.**
+   - Searched with their own descriptions, both approved notes come back first (meaning 0.94 and 0.96, all
+     corroboration tests passed).
+   - The paired runs use pre-injected retrieval only, with no brief, so the brief played no part here.
+   - Live L4 shows an approved curator note does reach a new agent's brief.
+
+What would have to change before a rerun, on development data and a new blind set (not future-v1):
+- the curator must turn more of the history into proposals, with real names and descriptions instead of copied prose
+  (r3, already planned);
+- the engine's corroboration must handle task-shaped queries. One example: corroborate against the task's key terms
+  rather than every content word, or let the agent's own short recall query do the retrieval. Either has to be tested
+  against the near-domain abstention it was added for.
 
 ## Live checks in an isolated dev app
 
