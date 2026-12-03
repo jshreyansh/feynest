@@ -3,6 +3,29 @@ type SelectAllInputLike = Pick<
   "type" | "key" | "meta" | "control" | "alt" | "shift"
 >;
 
+type SelectAllContents = Pick<
+  Electron.WebContents,
+  "id" | "getType" | "hostWebContents" | "selectAll" | "send"
+>;
+
+/** The menu accelerator also fires inside guests, outside the host DOM. */
+export function routeSelectAll(
+  host: SelectAllContents,
+  focused: SelectAllContents | null,
+): "browser" | "host" | "ignored" {
+  if (focused && focused.id !== host.id) {
+    if (focused.getType() !== "webview" || focused.hostWebContents?.id !== host.id) {
+      return "ignored";
+    }
+    focused.selectAll();
+    return "browser";
+  }
+
+  // Keep the renderer's input/contenteditable and xterm selection semantics.
+  host.send("menu:select-all");
+  return "host";
+}
+
 export function isSelectAllShortcutInput(
   input: SelectAllInputLike,
   platform: NodeJS.Platform = process.platform,

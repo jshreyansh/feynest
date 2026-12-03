@@ -253,7 +253,7 @@ import { parseNulSeparatedGitPaths } from "./git-paths";
 import { HIDDEN_DIRS, describeFsError, listDirectory, listWorktreeFiles } from "./file-listing";
 import { createMenu } from "./menu";
 import { taskTerminalFromSnapshot } from "./task-terminal-snapshot";
-import { isSelectAllShortcutInput } from "./select-all-shortcut";
+import { isSelectAllShortcutInput, routeSelectAll } from "./select-all-shortcut";
 import { isReloadShortcutInput } from "./reload-shortcut";
 import {
   createReloadLimiter,
@@ -1712,7 +1712,9 @@ const TITLE_STRIP_HEIGHT = 28;
     }
 
     event.preventDefault();
-    mainWindow?.webContents.send("menu:select-all");
+    if (mainWindow) {
+      routeSelectAll(mainWindow.webContents, webContents.getFocusedWebContents());
+    }
   });
 
   mainWindow.once("ready-to-show", () => {

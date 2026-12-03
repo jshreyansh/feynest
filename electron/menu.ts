@@ -1,4 +1,5 @@
-import { app, Menu, BrowserWindow, dialog } from "electron";
+import { app, Menu, BrowserWindow, dialog, webContents } from "electron";
+import { routeSelectAll } from "./select-all-shortcut";
 
 export interface MenuActions {
   /** Loads the window's page again; agents keep running (main.ts reloadWindow). */
@@ -58,7 +59,7 @@ export function createMenu(mainWindow: BrowserWindow, actions: MenuActions) {
           label: "Select All",
           accelerator: "CmdOrCtrl+A",
           click: () => {
-            mainWindow.webContents.send("menu:select-all");
+            routeSelectAll(mainWindow.webContents, webContents.getFocusedWebContents());
           },
         },
       ],
