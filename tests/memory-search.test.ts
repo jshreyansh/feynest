@@ -374,3 +374,47 @@ test('incomplete record scan fails closed instead of treating partial provenance
     const r=await readRecordedSessions(root,{maxRecordBytes:1});assert.deepEqual(r.chunks,[]);assert.match(r.problem!,/provenance is incomplete/);
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
+
+// r3 (T-57): a task prompt's instruction sentence ("Just the tag name.")
+// dilutes its meaning below the gate; each sentence is also searched, through
+// every gate and test, and the results merged.
+test('a prompt of several sentences is also searched sentence by sentence, through the same gates',async()=>{
+  const whole='What is the release tag format? Just the tag name.';
+  const embedder={
+    embed:async(text:string)=>new Float32Array(text===whole?[0.2,Math.sqrt(1-0.04)]:text==='Just the tag name.'?[0,1]:[1,0]),
+    evidence:async(_q:string,p:string[])=>p.map(()=>({mean:0.8,lowerQuartile:0.6})),
+  };
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'sentences'});
+  try {
+    e.syncNotes([note('release-tag-format',{description:'release tag format',body:'Tags are harbor-x.y.z.'}),note('private',{dir:'/secret',description:'release tag format',body:'secret'})]);
+    await e.embedPending();
+    const r=await e.search(whole,options);
+    assert.equal(r.abstained,false);
+    assert.deepEqual(r.hits.map(h=>h.doc),['note:release-tag-format']);
+    assert.ok(r.hits[0].why.includes('matched one sentence of the prompt'));
+    assert.ok((r.signals.topMeaning??1)<0.25,'signals describe the whole prompt');
+    // Turned off, the whole prompt alone abstains.
+    const off=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'sentences',tuning:{sentences:0}});
+    try {off.syncNotes([note('release-tag-format',{description:'release tag format',body:'Tags are harbor-x.y.z.'})]);await off.embedPending();assert.equal((await off.search(whole,options)).abstained,true);}
+    finally {off.close();}
+  } finally {e.close();}
+});
+
+test('of two returned notes in one place on the same topic, the newer goes first',async()=>{
+  const old=note('changelog-entries',{description:'changelog old',body:'changelog old',updated:'2026-12-01T00:00:00Z'});
+  const newer=note('changelog-docs',{description:'changelog new',body:'changelog new',updated:'2026-12-03T00:00:00Z'});
+  const other=note('changelog-other',{dir:'/memory/other',description:'changelog other new',body:'changelog other new',updated:'2026-12-04T00:00:00Z'});
+  const embedder={
+    embed:async(text:string)=>new Float32Array(text.includes('new')?[0.8,0.6]:[1,0]),
+    evidence:async(_q:string,p:string[])=>p.map(()=>({mean:0.9,lowerQuartile:0.9})),
+  };
+  const o={...options,audience:{...options.audience,noteDirs:['/memory/folder','/memory/other']}};
+  const run=async(tuning:Record<string,number>)=>{
+    const e=new MemorySearchEngine({dbPath:':memory:',embedder:embedder as any,modelId:'same-topic',tuning});
+    try {e.syncNotes([old,newer,other]);await e.embedPending();return (await e.search('changelog old',o)).hits;} finally {e.close();}
+  };
+  const hits=await run({sameTopic:0.75});
+  assert.deepEqual(hits.map(h=>h.doc),['note:changelog-docs','note:changelog-entries','note:changelog-other'],'a note in another place is not grouped');
+  assert.ok(hits[0].why.includes('newer note on the same topic'));
+  assert.deepEqual((await run({sameTopic:0.9})).map(h=>h.doc),['note:changelog-entries','note:changelog-docs','note:changelog-other']);
+});
