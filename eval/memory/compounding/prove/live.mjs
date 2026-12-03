@@ -24,6 +24,9 @@
 // real Claude (sonnet) started outside the app, given that terminal's launch
 // brief and Tacit's recall tool through the bridge with a shell terminal's
 // credential. The curator runs inside the app (local model, Qwen3 via llama-cli).
+// T-55: v1 ships the agent curator only (llama.cpp is out of the package), so
+// L4 here needs LIVE_L4_LOCAL=1 and a dev build with the runtime. Without it L4
+// is run by live-agent-curator.mjs: a real Claude curator in an app terminal.
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -393,6 +396,7 @@ async function main() {
   check("L5", `after the restart, a Codex agent (${pick.model}) picks up the decision and the open question (tools: ${pick.tools.join(", ") || "none"})`, !pick.isError && /CSV/.test(pick.text) && /ISO|YYYY-MM-DD/i.test(pick.text) && /currenc/i.test(pick.text), pick.text);
 
   // ── L4: curator proposal held → approved → served in a new agent's brief ─
+  if (process.env.LIVE_L4_LOCAL !== "1") { console.log("\nL4 skipped here: the agent curator's L4 is live-agent-curator.mjs"); return; }
   console.log("\nL4 curator held → approve → served");
   const chosen = await ui(`window.tacit.curator.choose({ runner: "local" })`);
   save("l4-curator-choose.json", chosen);
