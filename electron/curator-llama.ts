@@ -76,3 +76,35 @@ export function llamaPicker(opts: { binary: string; model: string; cwd: string; 
     });
   });
 }
+
+export const JUDGMENT_FLAGS = ["--no-escape", "--conversation", "--single-turn", "--simple-io", "--no-display-prompt", "--log-disable", "-c", "8192", "-n", "1536", "--temp", "0", "--reasoning-budget", "0"] as const;
+
+/** r3 local semantic judgment. Strict decoding plus an independent runtime parser. */
+export function parseJudgment(raw: string): unknown {
+  const output = raw.split(/\n\s*\[ Prompt:/)[0].trim();
+  // The CLI echoes multiline prompts despite no-display-prompt. The response
+  // is the final complete JSON object, never the first blank line in a prompt.
+  for (let at = output.lastIndexOf("{"); at >= 0; at = output.lastIndexOf("{", at - 1)) {
+    try { return JSON.parse(output.slice(at)); } catch { /* Try the enclosing object. */ }
+    if (at === 0) break;
+  }
+  throw new Error("Judgment output isn't JSON");
+}
+
+export function llamaJudge(opts: { binary: string; model: string; cwd: string; timeoutMs?: number }): import("./curator-judgment").HistoryJudge {
+  return (request, signal) => new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error("Curator run cancelled"));
+    if (request.prompt.length > 24000) return reject(new Error("History exceeds model context budget"));
+    fs.mkdirSync(opts.cwd, { recursive: true, mode: 0o700 });
+    execFile(opts.binary, ["-m", opts.model, ...JUDGMENT_FLAGS,
+      "--json-schema", request.schema, "-p", request.prompt], {
+      cwd: opts.cwd, encoding: "utf8", timeout: opts.timeoutMs ?? 180_000, maxBuffer: 512 * 1024, signal,
+      env: { PATH: "/usr/bin:/bin", HOME: opts.cwd, LANG: "C.UTF-8" }, windowsHide: true,
+    }, (error, stdout, stderr) => {
+      if (signal.aborted) return reject(new Error("Curator run cancelled"));
+      if (/failed to parse grammar|error parsing grammar/i.test(stderr)) return reject(new Error("Local JSON grammar rejected by runtime"));
+      if (error) return reject(new Error(`Local judgment failed: ${error.message}`));
+      try { resolve(parseJudgment(stdout)); } catch (error) { reject(error); }
+    });
+  });
+}

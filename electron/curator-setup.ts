@@ -16,6 +16,8 @@ export type { CuratorChoice, CuratorSetupStatus };
 
 export interface CuratorSetupDeps {
   file: string;
+  /** Experimental only; v1 defaults off. */
+  localEnabled?: boolean;
   service: MemoryCuratorService;
   model: CuratorModelStore;
   runtime: () => LlamaRuntime | null;
@@ -47,15 +49,16 @@ export class CuratorSetup {
   async load(): Promise<CuratorSetupStatus> {
     let saved: CuratorChoice = NONE;
     try { saved = parseChoice(JSON.parse(fs.readFileSync(this.deps.file, "utf8"))); } catch { /* none yet */ }
-    this.choice = saved;
+    this.choice = saved.runner === "local" && !this.deps.localEnabled ? NONE : saved;
     await this.apply(false);
     return this.status();
   }
 
   status(): CuratorSetupStatus {
-    const runtime = this.deps.runtime();
+    const runtime = this.deps.localEnabled ? this.deps.runtime() : null;
     return {
       choice: { ...this.choice },
+      capabilities: { agent: true, local: this.deps.localEnabled === true },
       configured: this.deps.service.status().configured,
       blocked: this.blocked,
       model: this.deps.model.status(),
@@ -70,7 +73,8 @@ export class CuratorSetup {
 
   async choose(input: unknown): Promise<CuratorSetupStatus> {
     const next = parseChoice(input);
-    if ((input as { runner?: unknown } | null)?.runner !== next.runner) throw new Error("Choose none, local, or an agent terminal running Claude or OpenCode");
+    if (next.runner === "local" && !this.deps.localEnabled) throw new Error("Local curator is disabled in v1; assign an agent");
+    if ((input as { runner?: unknown } | null)?.runner !== next.runner) throw new Error("Choose none or an agent terminal running Claude, Codex or OpenCode");
     if (next.runner === "agent") {
       const t = await this.deps.terminal(next.terminal);
       if (!t) throw new Error("That terminal isn't open");
@@ -83,6 +87,7 @@ export class CuratorSetup {
   }
 
   async download(): Promise<CuratorSetupStatus> {
+    if (!this.deps.localEnabled) throw new Error("Local curator is disabled in v1");
     await this.deps.model.download();
     if (this.choice.runner === "local") await this.apply(false);
     return this.status();
@@ -115,7 +120,8 @@ export class CuratorSetup {
     this.blocked = null;
     try {
       if (this.choice.runner === "local") {
-        if (!this.deps.runtime()) this.blocked = "The llama.cpp runtime isn't available in this build";
+        if (!this.deps.localEnabled) this.blocked = "Local curator is disabled in v1";
+        else if (!this.deps.runtime()) this.blocked = "The llama.cpp runtime isn't available in this build";
         else if (!(await this.deps.model.ready())) this.blocked = "Download the model to use the local curator";
         else this.deps.service.assign({ runner: this.deps.local(), assigned: true, qualified: true });
       } else if (this.choice.runner === "agent") {

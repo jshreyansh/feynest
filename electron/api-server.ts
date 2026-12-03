@@ -89,8 +89,9 @@ interface ApiServerDeps {
   /** The agent the person assigned to curate memory, if any (electron/curator-agent-runner.ts). */
   curatorAgent?: () => {
     terminal: string;
+    authorize(caller: string | null): Promise<void>;
     read(caller: string | null): unknown;
-    submit(caller: string | null, job: unknown, proposals: unknown): unknown;
+    submit(caller: string | null, job: unknown, judgments: unknown): unknown;
   } | null;
   /** Main-owned metadata and live PTY ownership when the window is closed. */
   savedTaskTerminal?: (id: string) => Omit<TaskTerminal, "running" | "agent"> | null;
@@ -723,7 +724,8 @@ export class ApiServer {
       if (!caller || caller !== curation[1]) throw Object.assign(new Error("curation requires the calling terminal's credentials"), { status: 403 });
       const agent = this.deps.curatorAgent?.() ?? null;
       if (!agent || agent.terminal !== caller) throw Object.assign(new Error("This terminal isn't the assigned memory curator"), { status: 403 });
-      return method === "GET" ? agent.read(caller) : agent.submit(caller, body?.job, body?.proposals);
+      await agent.authorize(caller);
+      return method === "GET" ? agent.read(caller) : agent.submit(caller, body?.job, body?.judgments);
     }
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/procedure-applied$/)) {
       const id = pathname.split("/")[2];

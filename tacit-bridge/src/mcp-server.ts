@@ -715,7 +715,7 @@ export function createTacitBridgeServer(): McpServer {
     {
       title: "Read the waiting memory curation job",
       description:
-        "Only for the agent the user assigned to curate Tacit's memory. Returns the waiting job: its id, the rules, and the episodes (what happened in tasks and chats, with refs). Read nothing else to curate. Returns job: null when nothing is waiting.",
+        "Only for the agent the user assigned to curate Tacit's memory. Returns the waiting job: its id, the rules, and r3 prompt/schema requests containing filtered person-attributable evidence. Read nothing else to curate. Returns job: null when nothing is waiting.",
       inputSchema: {},
     },
     async () => {
@@ -729,24 +729,24 @@ export function createTacitBridgeServer(): McpServer {
     {
       title: "Answer a memory curation job",
       description:
-        "Only for the assigned curator agent. Submit up to three proposals for the job from curation_job, or an empty list when nothing is worth keeping. Quote the person's words exactly and cite refs from the job's episodes. Every proposal waits for the user's review; nothing is saved without them.",
+        "Only for the assigned curator agent. Submit one r3 judgment per request from curation_job, using each request's strict JSON schema. Use result.items: [] to abstain. Tacit grounds procedure spans and constructs the proposals. Every proposal waits for the user's review; nothing is saved without them.",
       inputSchema: {
         job: z.string().describe("The job id from curation_job"),
-        proposals: z.array(z.object({
-          kind: z.enum(["decision", "preference", "fact", "procedure"]),
-          scope: z.enum(["you", "workdesk", "folder", "worktree"]),
-          name: z.string().max(120).describe("Kebab-case note name"),
-          description: z.string().max(1000), body: z.string().max(24000),
-          evidence: z.array(z.string()).min(1).max(20).describe("Refs from the job's episodes"),
-          episode: z.string().optional(), replaces: z.string().optional(),
-          why: z.string().max(4000),
-        }).strict()).max(3),
+        judgments: z.array(z.object({
+          episode: z.string(),
+          result: z.object({ items: z.array(z.object({
+            basis: z.string().min(1).max(2000), ref: z.string(), durable: z.boolean(), retracted: z.boolean(), temporary: z.boolean(),
+            duplicate: z.boolean(), permission: z.boolean(), scope: z.enum(["you", "workdesk", "folder", "worktree"]),
+            kind: z.enum(["decision", "preference", "procedure"]), description: z.string().min(1).max(1000), replaces: z.string(),
+            steps: z.array(z.string().min(1).max(3000)).max(12),
+          }).strict()).max(3) }).strict(),
+        }).strict()).max(20),
       },
     },
-    async ({ job, proposals }) => {
+    async ({ job, judgments }) => {
       const terminalId = getTerminalId();
       if (!terminalId) return textResult("Not running inside a Tacit terminal.");
-      return textResult(JSON.stringify(await apiRequest("POST", curationPath(terminalId), { job, proposals }), null, 2));
+      return textResult(JSON.stringify(await apiRequest("POST", curationPath(terminalId), { job, judgments }), null, 2));
     },
   );
 

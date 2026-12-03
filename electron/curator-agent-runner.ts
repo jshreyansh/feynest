@@ -1,4 +1,4 @@
-// The assigned-agent curator runner: an OpenCode or Claude terminal the person
+// The assigned-agent curator runner: a Claude, Codex or OpenCode terminal the person
 // already has curates through Tacit tools only. Tacit tells the terminal that a
 // job is waiting; the agent reads it with `curation_job` and answers with
 // `submit_curation`. Both calls are authenticated as that terminal, and only
@@ -7,13 +7,18 @@
 // Contract 5 and hold every item for the person's review.
 import { randomUUID } from "node:crypto";
 import type { Episode } from "../shared/episodes";
+import { judgmentRequest, judgmentSchema, historyStatements, proposalsFromJudgment, type JudgmentInput, type JudgmentRequest } from "./curator-judgment";
+import type { Proposal } from "../eval/memory/compounding/contracts.ts";
 import type { CuratorRunner } from "./memory-curator-service";
 
 import type { AgentCuratorCli } from "../shared/curator";
 export type { AgentCuratorCli };
-export const AGENT_CURATOR_CLIS: readonly AgentCuratorCli[] = ["claude", "opencode"];
+export const AGENT_CURATOR_CLIS: readonly AgentCuratorCli[] = ["claude", "codex", "opencode"];
 
 export interface AgentRunnerDeps {
+  input?: (episodes: readonly Episode[]) => JudgmentInput;
+  /** Diagnostic limit; the product service still allows at most three. */
+  max?: number;
   /** The terminal as Tacit knows it now, or null when it isn't open. */
   terminal: (id: string) => Promise<{ workdesk: string; type: string } | null>;
   /** Types the words in when its turn is over. */
@@ -22,21 +27,21 @@ export interface AgentRunnerDeps {
   unsend: (terminal: string, tag: string) => void;
 }
 
-interface Job { id: string; tag: string; episodes: Episode[]; resolve: (value: unknown) => void; reject: (error: Error) => void }
+interface Job { id: string; tag: string; input: JudgmentInput; requests: Array<JudgmentRequest & { episode: string }>; resolve: (value: unknown) => void; reject: (error: Error) => void }
 
 export const CURATION_RULES = [
-  "Propose at most three notes worth keeping from these episodes, or none.",
-  "Use only the episodes in this job. Don't read files, run commands or browse to curate.",
-  "Decisions and preferences: quote the person's own words exactly from a decision or correction, and cite its ref.",
-  "Procedures: only a fix whose task check was witnessed (how: saw); cite the correction, the check and the task ref.",
-  "Never propose a permission, an approval or anything from a web-tainted episode.",
-  "Every proposal waits for the person's review; nothing you submit is saved without them.",
+  "Answer the r3 judgment requests, using only their evidence payloads. Do not read files, browse or execute commands.",
+  "Submit judgments: [{episode, result: {items: [...]}}], one result for every request, including empty items when abstaining.",
+  "Each result must obey its request's strict JSON schema. Do not submit Contract 5 proposals directly.",
+  "For procedures extract ordered exact evidence spans, preserving commands, flags and prerequisites. Steps may cite the initiating statement or other person statements in the same task history. Invented actions are rejected.",
+  "Tacit constructs and validates the notes. Every proposal waits for the person's approval; no automatic admission.",
 ];
 
 export class AgentCuratorRunner implements CuratorRunner {
   readonly id: string;
   readonly timeoutMs = 10 * 60_000;
   private job: Job | null = null;
+  lastDropped: Record<string, number> = {};
   constructor(readonly terminal: string, readonly cli: AgentCuratorCli, private deps: AgentRunnerDeps) {
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(terminal)) throw new Error("Invalid terminal id");
     this.id = `agent:${terminal}`;
@@ -52,13 +57,20 @@ export class AgentCuratorRunner implements CuratorRunner {
     // Scope gate: an agent never sees another workdesk's episodes.
     if (found.workdesk !== workdesk || episodes.some((e) => e.scope.workdesk !== workdesk)) throw new Error("The assigned agent is on another workdesk");
     if (signal.aborted) throw new Error("Curator run cancelled");
+    this.lastDropped = {};
+    const input = this.deps.input?.(episodes) ?? { episodes, sources: null, notes: [], context: () => ({}) };
+    const statements = historyStatements(input);
+    const requests = episodes.filter(e => !e.webTainted && statements.some(s => s.episode === e.id))
+      .map(e => ({ episode: e.id, ...judgmentRequest(input, e, statements) }));
+    if (!requests.length) return [];
+    if (requests.length > 20 || JSON.stringify(requests).length > 512_000) throw new Error("Curation job exceeds evidence budget");
     const id = randomUUID();
     const tag = `curation:${id}`;
-    const result = new Promise<unknown>((resolve, reject) => { this.job = { id, tag, episodes: structuredClone([...episodes]), resolve, reject }; });
+    const result = new Promise<unknown>((resolve, reject) => { this.job = { id, tag, input, requests, resolve, reject }; });
     const end = () => { if (this.current()?.id === id) { this.deps.unsend(this.terminal, tag); this.job!.reject(new Error("Curator run cancelled")); this.job = null; } };
     signal.addEventListener("abort", end, { once: true });
     try {
-      const sent = await this.deps.deliver(this.terminal, `Tacit has a memory curation job (${id}). Call the curation_job tool to read it, then submit_curation with up to three proposals or an empty list. Use only Tacit tools for this.`, tag);
+      const sent = await this.deps.deliver(this.terminal, `Tacit has a memory curation job (${id}). Call the curation_job tool to read it, then submit_curation with the schema-checked judgments for its requests. Use only Tacit tools for this.`, tag);
       if (sent.status === "failed") throw new Error(`Couldn't reach the assigned agent${sent.detail ? `: ${sent.detail}` : ""}`);
       return await result;
     } catch (error) {
@@ -69,21 +81,58 @@ export class AgentCuratorRunner implements CuratorRunner {
 
   private current(): Job | null { return this.job; }
 
+  /** Recheck assignment on each authenticated bridge call, not only at job creation. */
+  async authorize(caller: string | null) {
+    const terminal = caller === this.terminal ? await this.deps.terminal(this.terminal) : null;
+    if (!terminal || terminal.type !== this.cli || (this.job && this.job.input.episodes.some(e => e.scope.workdesk !== terminal.workdesk))) {
+      this.dispose();
+      throw Object.assign(new Error("The assigned curator terminal is unavailable or changed"), { status: 403 });
+    }
+  }
+
+  private fresh() {
+    if (!this.job || !this.deps.input) return;
+    const input = this.deps.input(this.job.input.episodes);
+    const statements = historyStatements(input);
+    const requests = input.episodes.filter(e => !e.webTainted && statements.some(s => s.episode === e.id))
+      .map(e => ({ episode: e.id, ...judgmentRequest(input, e, statements) }));
+    if (JSON.stringify(requests) !== JSON.stringify(this.job.requests)) {
+      this.dispose();
+      throw Object.assign(new Error("Curation evidence changed; request a fresh job"), { status: 409 });
+    }
+    this.job.input = input;
+  }
+
   /** `curation_job`: only the assigned terminal, authenticated by the API server. */
-  read(caller: string | null): { job: string; rules: string[]; episodes: Episode[] } | { job: null } {
+  read(caller: string | null): { job: string; rules: string[]; requests: Array<JudgmentRequest & { episode: string }> } | { job: null } {
     if (caller !== this.terminal) throw Object.assign(new Error("Only the assigned curator agent can read curation jobs"), { status: 403 });
-    return this.job ? { job: this.job.id, rules: CURATION_RULES, episodes: structuredClone(this.job.episodes) } : { job: null };
+    this.fresh();
+    return this.job ? { job: this.job.id, rules: CURATION_RULES, requests: structuredClone(this.job.requests) } : { job: null };
   }
 
   /** `submit_curation`: hands the untrusted answer to the service for validation. */
-  submit(caller: string | null, job: unknown, proposals: unknown): { received: number; review: string } {
+  submit(caller: string | null, job: unknown, judgments: unknown): { received: number; review: string } {
     if (caller !== this.terminal) throw Object.assign(new Error("Only the assigned curator agent can submit curation"), { status: 403 });
     if (!this.job || job !== this.job.id) throw Object.assign(new Error("No such curation job; it may have timed out or been cancelled"), { status: 409 });
-    if (!Array.isArray(proposals)) throw Object.assign(new Error("proposals must be an array"), { status: 400 });
-    const current = this.job;
+    this.fresh();
+    const current = this.job!;
+    const invalid = () => Object.assign(new Error("Submit one strict judgment result per requested episode"), { status: 400 });
+    if (!Array.isArray(judgments) || judgments.length !== current.requests.length) throw invalid();
+    const seen = new Set<string>();
+    const out: Proposal[] = [];
+    for (const row of judgments) {
+      if (!row || typeof row !== "object" || Object.keys(row).sort().join(",") !== "episode,result" ||
+        typeof row.episode !== "string" || seen.has(row.episode) || !current.requests.some(r => r.episode === row.episode) || !judgmentSchema.safeParse(row.result).success) throw invalid();
+      seen.add(row.episode);
+      const e = current.input.episodes.find(e => e.id === row.episode)!;
+      const result = proposalsFromJudgment(row.result, current.input, e);
+      for (const reason of result.dropped) this.lastDropped[reason] = (this.lastDropped[reason] ?? 0) + 1;
+      for (const p of result.proposals) if (!out.some(q => q.kind === p.kind && q.scope === p.scope && q.body === p.body)) out.push({ ...p, runner: this.id });
+    }
     this.job = null;
-    current.resolve(proposals);
-    return { received: proposals.length, review: "Tacit validates each proposal and holds it for the person's review." };
+    this.deps.unsend(this.terminal, current.tag);
+    current.resolve(out.slice(0, this.deps.max ?? 3));
+    return { received: Math.min(out.length, this.deps.max ?? 3), review: "Tacit grounds and validates each proposal and holds it for the person's review." };
   }
 
   /** Assignment changed or the app is closing: the waiting job ends. */

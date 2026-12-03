@@ -45,7 +45,7 @@ extraResources:
 asarUnpack:
   - node_modules/node-pty/**/*
 
-# Each chains the memory-engine check, then the curator runtime's.
+# v1 is agent-only. These chain the engine checks and reject curator payloads.
 beforePack: scripts/check-curator-runtime.cjs
 afterPack: scripts/check-curator-runtime-package.cjs
 
@@ -61,12 +61,6 @@ mac:
       to: memory-engine/runtime/onnxruntime-node-LICENSE.txt
     - from: resources/memory-engine/runtime/onnxruntime-common-LICENSE.txt
       to: memory-engine/runtime/onnxruntime-common-LICENSE.txt
-    # The local curator's llama.cpp (MIT), this architecture only; signed with the app.
-    # Its model is never bundled (scripts/build-curator-runtime.mjs).
-    - from: resources/curator-runtime/darwin-${arch}
-      to: curator-runtime/darwin-${arch}
-    - from: resources/curator-runtime/llama.cpp-LICENSE.txt
-      to: curator-runtime/llama.cpp-LICENSE.txt
   category: public.app-category.developer-tools
   icon: build/icon.icns
   # Notarization requires the hardened runtime; the hardened runtime requires
