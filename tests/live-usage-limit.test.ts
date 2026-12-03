@@ -53,7 +53,8 @@ test("a limit stop makes the run invalid, not failed, and keeps the checks befor
   assert.equal(v.exitCode, 3);
   assert.equal(v.passed, 2);
   assert.equal(v.failed, 0, "the limit-hit row is never scored as not done");
-  assert.deepEqual(v.invalid?.row, "codex l1-swap");
+  assert.deepEqual(v.invalid, { reason: "usage-limit", row: "codex l1-swap", line: v.invalid?.line });
+  assert.match(v.invalid?.line ?? "", /hit your usage limit/);
 
   assert.deepEqual(verdict(before), { status: "passed", passed: 2, failed: 0, invalid: null, exitCode: 0 });
   assert.equal(verdict([...before, { ok: false }]).status, "failed");

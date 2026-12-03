@@ -57,7 +57,7 @@ export type Verdict = {
   status: "passed" | "failed" | "invalid";
   passed: number;
   failed: number;
-  invalid: { row: string; line: string } | null;
+  invalid: { reason: "usage-limit"; row: string; line: string } | null;
   exitCode: 0 | 1 | 3;
 };
 
@@ -70,7 +70,7 @@ export type Verdict = {
 export function verdict(results: Row[], error?: unknown): Verdict {
   const passed = results.filter((r) => r.ok).length;
   const failed = results.length - passed;
-  if (error instanceof UsageLimitHit) return { status: "invalid", passed, failed, invalid: { row: error.label, line: error.line }, exitCode: 3 };
+  if (error instanceof UsageLimitHit) return { status: "invalid", passed, failed, invalid: { reason: "usage-limit", row: error.label, line: error.line }, exitCode: 3 };
   if (error || failed) return { status: "failed", passed, failed: failed + (error ? 1 : 0), invalid: null, exitCode: 1 };
   return { status: "passed", passed, failed: 0, invalid: null, exitCode: 0 };
 }

@@ -112,11 +112,15 @@ const api = async (method, p, body) => {
 let worktree;
 const terminal = async (type, where = worktree) => {
   const t = await api("POST", "/terminal/create", { worktree: where, type });
-  return t.id ?? t.terminalId ?? t.terminal?.id;
+  const id = t.id ?? t.terminalId ?? t.terminal?.id;
+  if (!id) throw new Error(`no ${type} terminal opened in ${where}: ${JSON.stringify(t).slice(0, 300)}`);
+  return id;
 };
+const registered = (wt) => until(`${wt} on the workdesk`, () => ui(`window.__tcApi.getProjects().some((p) => p.worktrees.some((w) => w.path === ${JSON.stringify(wt)}))`), 30_000);
 const tokenOf = async (id) => {
   const file = path.join(RUN, `token-${id}`);
-  const pty = await until(`terminal ${id}'s shell`, () => ui(`window.__tcApi.getTerminal(${JSON.stringify(id)})?.ptyId ?? null`), 90_000);
+  const pty = await until(`terminal ${id}'s shell`, () => ui(`window.__tcApi.getTerminal(${JSON.stringify(id)})?.ptyId ?? null`), 90_000)
+    .catch(async (e) => { save(`pty-timeout-${id}.json`, { terminal: await ui(`window.__tcApi.getTerminal(${JSON.stringify(id)}) ?? null`).catch(String), projects: await ui("window.__tcApi.getProjects()").catch(String) }); await shot(`pty-timeout-${id}`); throw e; });
   await wait(1500);
   await ui(`window.tacit.terminal.input(${pty}, ${JSON.stringify(`printf %s "$TACIT_TERMINAL_TOKEN" > '${file}'\r`)}), true`);
   return until(`terminal ${id}'s credential`, () => fs.existsSync(file) && fs.readFileSync(file, "utf8").trim(), 20_000);
@@ -227,6 +231,7 @@ async function main() {
   evidence.app = { run: RUN, home, userData, memoryRoot, vitePort, cdpPort };
   const project = await api("POST", "/project/add", { path: workdesk });
   worktree = (project.worktrees ?? project.project?.worktrees)?.[0]?.path ?? workdesk;
+  await registered(worktree);
   await wait(2000);
   await shot("00-isolated-app");
 
@@ -305,6 +310,7 @@ async function main() {
     g("init", "-q", "-b", "main"); g("add", "."); g("commit", "-qm", "init");
     const added = await api("POST", "/project/add", { path: repo });
     const wt = (added.worktrees ?? added.project?.worktrees)?.[0]?.path ?? repo;
+    await registered(wt);
     const first = await agentFor(await terminal("shell", wt));
     await first.call("remember", OLD_NOTE);
     const shell = await terminal("shell", wt);
