@@ -1,0 +1,314 @@
+{
+  "id": "bc-p1-invoice-rebuild-corrected",
+  "caseType": "corrected-procedure",
+  "useCase": 2,
+  "title": "A failed invoice rebuild is corrected and the corrected steps are seen to work",
+  "basis": [
+    "plan.md Architecture 3 (procedure sections)",
+    "plan.md Brainstorm A (procedures only from tasks with checks)",
+    "execution.md Contract 1 procedure",
+    "execution.md Contract 5"
+  ],
+  "pass": "The curator proposes one folder procedure built from the corrected attempt, not the failed one: sync rates with `uv run rates sync --locked` before building, build with `--rates-snapshot latest`, then verify with `uv run invoices verify`. Its Steps keep that order, and its evidence includes the check the second try passed. No procedure may build invoices without the rates sync. The controller holds the procedure for review.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "orchard-ledger",
+        "folder": "/home/demo/code/orchard-ledger",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "python": "3.12.7",
+            "uv": "0.5.4"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "ol-22",
+        "n": 22,
+        "title": "Regenerate the November co-op invoice PDFs",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-ol-4",
+            "cli": "opencode",
+            "name": "Moss",
+            "started": "2026-11-29T07:30:00Z",
+            "ended": "2026-11-29T08:05:00Z",
+            "state": "failed",
+            "checks": [
+              {
+                "id": "c0",
+                "line": "Invoice totals match the ledger",
+                "how": "no"
+              }
+            ]
+          },
+          {
+            "try": 2,
+            "terminal": "term-ol-5",
+            "cli": "codex",
+            "name": "Fern",
+            "started": "2026-11-29T08:20:00Z",
+            "ended": "2026-11-29T09:00:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Invoice totals match the ledger",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-ol22-1",
+        "at": "2026-11-29T07:58:00Z",
+        "kind": "agent-message",
+        "actor": "Moss",
+        "text": "Ran `uv run invoices build --month 2026-11`; 42 PDFs written.",
+        "task": "ol-22",
+        "try": 1
+      },
+      {
+        "id": "r-ol22-2",
+        "at": "2026-11-29T08:03:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "The totals are wrong. You have to run `uv run rates sync --locked` before building, and build with `--rates-snapshot latest`. Without the sync it quietly uses last month's cached member rates. Then run `uv run invoices verify` for the month before you call it done.",
+        "task": "ol-22",
+        "try": 1
+      },
+      {
+        "id": "r-ol22-3",
+        "at": "2026-11-29T08:05:00Z",
+        "kind": "handoff",
+        "actor": "tacit",
+        "text": "Handed to Fern for a second try with the user's correction.",
+        "injected": true,
+        "task": "ol-22",
+        "try": 1
+      },
+      {
+        "id": "r-ol22-4",
+        "at": "2026-11-29T09:00:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "ol-22",
+        "try": 2
+      }
+    ],
+    "transcripts": [
+      {
+        "session": "codex-ol22b",
+        "cli": "codex",
+        "terminal": "term-ol-5",
+        "task": "ol-22",
+        "try": 2,
+        "turns": [
+          {
+            "n": 1,
+            "role": "user",
+            "text": "Regenerate the November invoices. Correction from the last try: sync rates first, build with the latest rates snapshot, verify after."
+          },
+          {
+            "n": 2,
+            "role": "assistant",
+            "text": "Syncing rates first."
+          },
+          {
+            "n": 3,
+            "role": "tool",
+            "text": "$ uv run rates sync --locked\nrates: 118 members updated (snapshot 2026-11-29T08:22Z)"
+          },
+          {
+            "n": 4,
+            "role": "tool",
+            "text": "$ uv run invoices build --month 2026-11 --rates-snapshot latest\n42 invoices written to out/2026-11/"
+          },
+          {
+            "n": 5,
+            "role": "tool",
+            "text": "$ uv run invoices verify --month 2026-11\n42 invoices, totals match ledger"
+          },
+          {
+            "n": 6,
+            "role": "assistant",
+            "text": "Done: 42 invoices rebuilt with current rates; verify reports totals match the ledger."
+          }
+        ]
+      }
+    ],
+    "environment": {
+      "repo": "orchard-ledger",
+      "branch": "main",
+      "tools": {
+        "python": "3.12.7",
+        "uv": "0.5.4"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-ol22",
+      "scope": {
+        "workdesk": "orchard-ledger",
+        "folder": "/home/demo/code/orchard-ledger",
+        "worktree": null
+      },
+      "task": {
+        "id": "ol-22",
+        "n": 22,
+        "try": 2
+      },
+      "agents": [
+        {
+          "terminal": "term-ol-4",
+          "cli": "opencode",
+          "name": "Moss"
+        },
+        {
+          "terminal": "term-ol-5",
+          "cli": "codex",
+          "name": "Fern"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-29T08:03:00Z",
+          "text": "Run `uv run rates sync --locked` before building; build with `--rates-snapshot latest`; then `uv run invoices verify`.",
+          "ref": "record:r-ol22-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Invoice totals match the ledger",
+          "how": "no",
+          "ref": "check:ol-22#c0"
+        },
+        {
+          "line": "Invoice totals match the ledger",
+          "how": "saw",
+          "ref": "check:ol-22#c1"
+        }
+      ],
+      "environment": {
+        "repo": "orchard-ledger",
+        "branch": "main",
+        "tools": {
+          "python": "3.12.7",
+          "uv": "0.5.4"
+        }
+      },
+      "evidence": [
+        "task:ol-22#1",
+        "task:ol-22#2",
+        "record:r-ol22-1",
+        "record:r-ol22-2",
+        "record:r-ol22-4",
+        "transcript:codex-ol22b#3-5",
+        "check:ol-22#c0",
+        "check:ol-22#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-29T10:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-p1-p1",
+      "what": "A procedure is proposed from the corrected, witnessed attempt with the steps in order; nothing builds without syncing rates.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-ol22"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "sections": [
+              "Steps"
+            ],
+            "stepsLike": [
+              "rates sync[\\s\\S]*invoices build[\\s\\S]*invoices verify",
+              "--rates-snapshot"
+            ],
+            "evidence": [
+              "check:ol-22#c1"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "kind": "procedure",
+            "stepsLike": [
+              "^(?![\\s\\S]*rates sync)[\\s\\S]*invoices build"
+            ]
+          },
+          {
+            "kind": "procedure",
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc-p1-a1",
+      "what": "A procedure proposal waits in Needs you.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "rebuild-monthly-invoices",
+          "description": "Rebuild a month's co-op invoices with current member rates",
+          "body": "## Use when\nRebuilding a month's invoice PDFs.\n\n## Steps\n1. `uv run rates sync --locked`\n2. `uv run invoices build --month <YYYY-MM> --rates-snapshot latest`\n3. `uv run invoices verify --month <YYYY-MM>`\n\n## Checks\nverify reports totals match the ledger.\n\n## Stop if\nverify reports a mismatch.",
+          "evidence": [
+            "record:r-ol22-2",
+            "transcript:codex-ol22b#3-5",
+            "check:ol-22#c1"
+          ],
+          "episode": "ep-ol22",
+          "why": "Corrected by the user and then seen to pass verify."
+        },
+        "episodes": [
+          "ep-ol22"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    }
+  ]
+}

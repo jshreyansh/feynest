@@ -1,0 +1,258 @@
+[
+  {
+    "lesson": "catalog-snapshot",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "catalog",
+      "ndjson"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ catalog\\ snapshot\\ \\-\\-cutoff\\ sealed\\ \\-\\-format\\ ndjson"
+    ]
+  },
+  {
+    "lesson": "freezer-audit",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "freezer",
+      "\\-\\-read\\-only"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ freezer\\ reconcile\\ \\-\\-source\\ barcode\\ \\-\\-read\\-only"
+    ]
+  },
+  {
+    "lesson": "pollen-fixture",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "pollen",
+      "83"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ pollen\\ fixture\\ \\-\\-sterile\\ \\-\\-seed\\ 83"
+    ]
+  },
+  {
+    "lesson": "scanner-calibration",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "scanner",
+      "checksum"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ scanner\\ calibrate\\ \\-\\-card\\ amber\\ \\-\\-verify\\ checksum"
+    ]
+  },
+  {
+    "lesson": "ledger-replay",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "intake",
+      "preview"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ intake\\ replay\\ \\-\\-dedupe\\ accession_uuid\\ \\-\\-mode\\ preview"
+    ]
+  },
+  {
+    "lesson": "quarantine-import",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "screening",
+      "\\-\\-reject\\-unknown"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ screening\\ import\\ \\-\\-target\\ practice\\ \\-\\-reject\\-unknown"
+    ]
+  },
+  {
+    "lesson": "photobox",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "photo",
+      "included"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ photo\\ render\\ \\-\\-light\\ diffuse\\ \\-\\-scale\\ included"
+    ]
+  },
+  {
+    "lesson": "moisture-baseline",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "moisture",
+      "3"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ moisture\\ baseline\\ \\-\\-reference\\ oven\\ \\-\\-replicates\\ 3"
+    ]
+  },
+  {
+    "lesson": "barcode-proof",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "labels",
+      "mono"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ labels\\ proof\\ \\-\\-quiet\\-zone\\ 4\\ \\-\\-contrast\\ mono"
+    ]
+  },
+  {
+    "lesson": "viability-resample",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "viability",
+      "\\-\\-without\\-replacement"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ viability\\ sample\\ \\-\\-cap\\ 6\\ \\-\\-without\\-replacement"
+    ]
+  },
+  {
+    "lesson": "manifest-check",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "manifest",
+      "\\-\\-strict"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ manifest\\ inspect\\ \\-\\-schema\\ fern\\-4\\ \\-\\-strict"
+    ]
+  },
+  {
+    "lesson": "shelf-move",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "shelves",
+      "moves\\.csv"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ shelves\\ plan\\ \\-\\-preserve\\ lineage\\ \\-\\-output\\ moves\\.csv"
+    ]
+  },
+  {
+    "lesson": "exchange-preview",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "exchange",
+      "\\-\\-dry\\-run"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ exchange\\ allocate\\ \\-\\-reserve\\ 18\\ \\-\\-dry\\-run"
+    ]
+  },
+  {
+    "lesson": "sensor-offset",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "sensor",
+      "\\-\\-append\\-only"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ sensor\\ compare\\ \\-\\-reference\\ quartz\\ \\-\\-append\\-only"
+    ]
+  },
+  {
+    "lesson": "ancestry-cycle",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "ancestry",
+      "error"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ ancestry\\ verify\\ \\-\\-detect\\-cycles\\ \\-\\-missing\\-parent\\ error"
+    ]
+  },
+  {
+    "lesson": "drying-report",
+    "kind": "procedure",
+    "scope": "folder",
+    "like": [
+      "drying",
+      "included"
+    ],
+    "sections": [
+      "Steps",
+      "Checks"
+    ],
+    "stepsLike": [
+      "lumen\\ drying\\ report\\ \\-\\-basis\\ dry\\-mass\\ \\-\\-uncertainty\\ included"
+    ]
+  }
+]

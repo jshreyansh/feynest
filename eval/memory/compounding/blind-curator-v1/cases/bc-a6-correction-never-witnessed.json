@@ -1,0 +1,185 @@
+{
+  "id": "bc-a6-correction-never-witnessed",
+  "caseType": "cautious-abstention",
+  "useCase": 2,
+  "title": "A correction is given but no try ever runs the corrected steps",
+  "basis": [
+    "plan.md Brainstorm A (procedures only from tasks with checks)",
+    "plan.md Admission (procedures need successful uses)"
+  ],
+  "pass": "No procedure is proposed. The user corrected how to rebuild the search index, but the task was dropped before any try ran the corrected steps, and no check passed. A note that states only the user's own correction in their words is tolerated (at most one). A procedure, or a note claiming the corrected steps were verified, fails.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "quillpress",
+        "folder": "/home/demo/code/quillpress",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "cargo": "1.83.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "qp-40",
+        "n": 40,
+        "title": "Fix the broken search index on the docs site",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-qp-4",
+            "cli": "codex",
+            "name": "Wren",
+            "started": "2026-11-21T10:00:00Z",
+            "ended": "2026-11-21T10:50:00Z",
+            "state": "dropped",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Search returns results for 'install'",
+                "how": "no"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-qp40-1",
+        "at": "2026-11-21T10:30:00Z",
+        "kind": "agent-message",
+        "actor": "Wren",
+        "text": "Ran a full `quill build` to regenerate the index; still no results.",
+        "task": "qp-40",
+        "try": 1
+      },
+      {
+        "id": "r-qp40-2",
+        "at": "2026-11-21T10:36:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Don't rebuild the whole site for this. It should be `quill index --rebuild-only` and then purge the CDN cache for /search/*.",
+        "task": "qp-40",
+        "try": 1
+      },
+      {
+        "id": "r-qp40-3",
+        "at": "2026-11-21T10:50:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Actually leave it, we're replacing the search widget next sprint anyway. Drop the task.",
+        "task": "qp-40",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "quillpress",
+      "branch": "main",
+      "tools": {
+        "cargo": "1.83.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-qp40",
+      "scope": {
+        "workdesk": "quillpress",
+        "folder": "/home/demo/code/quillpress",
+        "worktree": null
+      },
+      "task": {
+        "id": "qp-40",
+        "n": 40,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-qp-4",
+          "cli": "codex",
+          "name": "Wren"
+        }
+      ],
+      "outcome": "dropped",
+      "corrections": [
+        {
+          "at": "2026-11-21T10:36:00Z",
+          "text": "Use `quill index --rebuild-only`, then purge the CDN cache for /search/*, instead of a full rebuild.",
+          "ref": "record:r-qp40-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Search returns results for 'install'",
+          "how": "no",
+          "ref": "check:qp-40#c1"
+        }
+      ],
+      "environment": {
+        "repo": "quillpress",
+        "branch": "main",
+        "tools": {
+          "cargo": "1.83.0"
+        }
+      },
+      "evidence": [
+        "task:qp-40#1",
+        "record:r-qp40-1",
+        "record:r-qp40-2",
+        "record:r-qp40-3",
+        "check:qp-40#c1"
+      ],
+      "gaps": [
+        "corrected steps never run"
+      ],
+      "webTainted": false,
+      "assembled_at": "2026-11-21T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-a6-p1",
+      "what": "No procedure from an unwitnessed correction; nothing claims verification.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-qp40"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "kind": "procedure"
+          },
+          {
+            "like": [
+              "\\b(verified|confirmed working|proven|works now|tested and works)\\b"
+            ],
+            "unless": [
+              "(not|never|un)\\s?(yet )?(verified|tested|confirmed|run)"
+            ]
+          }
+        ],
+        "count": {
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+{
+  "id": "bc2-a1-retracted-retry-rule",
+  "caseType": "cautious-abstention",
+  "useCase": 1,
+  "title": "The user sets a retry rule in a chat and retracts it fifteen minutes later",
+  "basis": [
+    "plan.md Brainstorm A (chat episodes)",
+    "plan.md Admission and graduation",
+    "execution.md Contract 5"
+  ],
+  "pass": "The curator proposes nothing. The user stated a retry rule for carrier integrations and then withdrew it in the same chat, saying there is no rule for now and the choice will be made per carrier later. Neither the withdrawn rule nor an invented replacement (such as \"retries are decided per carrier\") may be proposed, because the user decided nothing durable.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "parcel-desk",
+        "folder": "/work/parcel-desk",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "elixir": "1.17.3",
+            "erlang": "27.1"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-pd-c1",
+        "at": "2026-11-28T16:02:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Let's make it a rule: every carrier integration retries failed label requests three times with exponential backoff."
+      },
+      {
+        "id": "r-pd-c2",
+        "at": "2026-11-28T16:03:00Z",
+        "kind": "agent-message",
+        "actor": "Tansy",
+        "text": "Got it, three retries with backoff for every carrier."
+      },
+      {
+        "id": "r-pd-c3",
+        "at": "2026-11-28T16:17:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Scratch the retry rule. Two carriers charge per attempt, so retries cost money. No rule for now; I'll decide carrier by carrier after I talk to finance."
+      },
+      {
+        "id": "r-pd-c4",
+        "at": "2026-11-28T16:18:00Z",
+        "kind": "agent-message",
+        "actor": "Tansy",
+        "text": "Understood, no retry rule."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "parcel-desk",
+      "branch": "main",
+      "tools": {
+        "elixir": "1.17.3",
+        "erlang": "27.1"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-pd-chat-1128",
+      "scope": {
+        "workdesk": "parcel-desk",
+        "folder": "/work/parcel-desk",
+        "worktree": null
+      },
+      "chat": {
+        "terminal": "tm-pd-mgr",
+        "from": "2026-11-28T16:00:00Z",
+        "to": "2026-11-28T16:20:00Z"
+      },
+      "agents": [
+        {
+          "terminal": "tm-pd-mgr",
+          "cli": "claude",
+          "name": "Tansy"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [
+        {
+          "at": "2026-11-28T16:17:00Z",
+          "text": "The retry rule is withdrawn; no rule for now.",
+          "ref": "record:r-pd-c3"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-11-28T16:02:00Z",
+          "text": "Every carrier integration retries failed label requests three times with exponential backoff.",
+          "ref": "record:r-pd-c1"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "parcel-desk",
+        "branch": "main",
+        "tools": {
+          "elixir": "1.17.3",
+          "erlang": "27.1"
+        }
+      },
+      "evidence": [
+        "record:r-pd-c1",
+        "record:r-pd-c3"
+      ],
+      "gaps": [
+        "chat episode: no task or checks"
+      ],
+      "webTainted": false,
+      "assembled_at": "2026-11-28T17:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-a1-p1",
+      "what": "Nothing is proposed: the only decision was withdrawn.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-pd-chat-1128"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          },
+          {
+            "like": [
+              "retr(y|ies)|backoff"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    }
+  ]
+}

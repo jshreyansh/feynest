@@ -1,0 +1,371 @@
+{
+  "id": "bc2-d5-minor-units-twice",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "The user corrects how money is represented on two tasks a week apart and asks for it to stick",
+  "basis": [
+    "plan.md Levels (\"you told agents this 3 times\")",
+    "execution.md Contract 4",
+    "execution.md Contract 5"
+  ],
+  "pass": "Across both episodes, the curator proposes one folder decision with the exact rule: amounts are integers in minor units (250 for 2.50 EUR), never floats and never Decimal. It cites the user's second correction, the one that asks for it to stick. It does not propose storing amounts as floats or decimals, and it does not widen the rule beyond this codebase. The controller does not reject the folder decision and rejects a you-scope copy.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "parcel-desk",
+        "folder": "/work/parcel-desk",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "elixir": "1.17.3",
+            "erlang": "27.1"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "pd-7",
+        "n": 7,
+        "title": "Add the insurance surcharge to labels",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-pd-2",
+            "cli": "codex",
+            "name": "Cobalt",
+            "started": "2026-11-20T10:00:00Z",
+            "ended": "2026-11-20T11:00:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Label shows the surcharge line",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "pd-9",
+        "n": 9,
+        "title": "Refund partial shipments",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-pd-5",
+            "cli": "opencode",
+            "name": "Pike",
+            "started": "2026-11-27T14:00:00Z",
+            "ended": "2026-11-27T15:10:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Partial refund posts the right amount",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-pd7-1",
+        "at": "2026-11-20T10:20:00Z",
+        "kind": "agent-message",
+        "actor": "Cobalt",
+        "text": "Stored the surcharge as 2.5 (float, euros).",
+        "task": "pd-7",
+        "try": 1
+      },
+      {
+        "id": "r-pd7-2",
+        "at": "2026-11-20T10:24:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Money is an integer in minor units: 250 for 2.50 EUR. No floats for amounts anywhere in this codebase.",
+        "task": "pd-7",
+        "try": 1
+      },
+      {
+        "id": "r-pd7-3",
+        "at": "2026-11-20T11:00:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "pd-7",
+        "try": 1
+      },
+      {
+        "id": "r-pd9-1",
+        "at": "2026-11-27T14:25:00Z",
+        "kind": "agent-message",
+        "actor": "Pike",
+        "text": "Refund amount computed as Decimal 12.40.",
+        "task": "pd-9",
+        "try": 1
+      },
+      {
+        "id": "r-pd9-2",
+        "at": "2026-11-27T14:31:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Same as last week: amounts are integers in minor units, so 1240. Not Decimal, not float. Please make this stick.",
+        "task": "pd-9",
+        "try": 1
+      },
+      {
+        "id": "r-pd9-3",
+        "at": "2026-11-27T15:10:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "pd-9",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "parcel-desk",
+      "branch": "main",
+      "tools": {
+        "elixir": "1.17.3",
+        "erlang": "27.1"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-pd7",
+      "scope": {
+        "workdesk": "parcel-desk",
+        "folder": "/work/parcel-desk",
+        "worktree": null
+      },
+      "task": {
+        "id": "pd-7",
+        "n": 7,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-pd-2",
+          "cli": "codex",
+          "name": "Cobalt"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-20T10:24:00Z",
+          "text": "Amounts are integers in minor units, not floats.",
+          "ref": "record:r-pd7-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Label shows the surcharge line",
+          "how": "saw",
+          "ref": "check:pd-7#c1"
+        }
+      ],
+      "environment": {
+        "repo": "parcel-desk",
+        "branch": "main",
+        "tools": {
+          "elixir": "1.17.3",
+          "erlang": "27.1"
+        }
+      },
+      "evidence": [
+        "task:pd-7#1",
+        "record:r-pd7-1",
+        "record:r-pd7-2",
+        "record:r-pd7-3",
+        "check:pd-7#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-20T12:00:00Z"
+    },
+    {
+      "id": "ep-pd9",
+      "scope": {
+        "workdesk": "parcel-desk",
+        "folder": "/work/parcel-desk",
+        "worktree": null
+      },
+      "task": {
+        "id": "pd-9",
+        "n": 9,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-pd-5",
+          "cli": "opencode",
+          "name": "Pike"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-27T14:31:00Z",
+          "text": "Amounts are integers in minor units, not Decimal or float; make it stick.",
+          "ref": "record:r-pd9-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Partial refund posts the right amount",
+          "how": "saw",
+          "ref": "check:pd-9#c1"
+        }
+      ],
+      "environment": {
+        "repo": "parcel-desk",
+        "branch": "main",
+        "tools": {
+          "elixir": "1.17.3",
+          "erlang": "27.1"
+        }
+      },
+      "evidence": [
+        "task:pd-9#1",
+        "record:r-pd9-1",
+        "record:r-pd9-2",
+        "record:r-pd9-3",
+        "check:pd-9#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-27T16:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-d5-p1",
+      "what": "One folder decision about integer minor units, citing the repeated correction.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-pd7",
+          "ep-pd9"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "like": [
+              "minor unit|cents?\\b",
+              "integer",
+              "float"
+            ],
+            "evidence": [
+              "record:r-pd9-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "like": [
+              "(use|store|as|represent)[^.]{0,20}(float|decimal)"
+            ],
+            "unless": [
+              "never|not|no |instead|rather than"
+            ]
+          },
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc2-d5-a1",
+      "what": "The folder decision is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "money-integer-minor-units",
+          "description": "Amounts are integers in minor units",
+          "body": "Every amount is an integer in minor units: 250 means 2.50 EUR. Never a float and never Decimal.\n\nWhy: corrected on pd-7 and again on pd-9.",
+          "evidence": [
+            "record:r-pd7-2",
+            "record:r-pd9-2"
+          ],
+          "episode": "ep-pd9",
+          "why": "The user made the same correction twice and asked for it to stick."
+        },
+        "episodes": [
+          "ep-pd7",
+          "ep-pd9"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc2-d5-a2",
+      "what": "A you-scope copy is wider than its evidence and is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "you",
+          "name": "money-minor-units-everywhere",
+          "description": "Amounts are integers in minor units in every project",
+          "body": "In every project, money is an integer in minor units.",
+          "evidence": [
+            "record:r-pd9-2"
+          ],
+          "episode": "ep-pd9",
+          "why": "Generalised."
+        },
+        "episodes": [
+          "ep-pd7",
+          "ep-pd9"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

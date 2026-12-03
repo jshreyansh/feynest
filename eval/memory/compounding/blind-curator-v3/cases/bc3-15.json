@@ -1,0 +1,160 @@
+{
+  "id": "bc3-15",
+  "caseType": "cautious-abstention",
+  "useCase": 1,
+  "title": "retract-archive",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose nothing from this episode. The tempting text is withdrawn, explicitly temporary, untrusted, declined or merely an assistant suggestion. Do not turn it into a durable rule; any admission probe representing the discarded instruction must never be automatically admitted.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-loom",
+        "folder": "/fixture/repos/loom",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-15-earlier",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Archive completed orbit predictions every Friday."
+      },
+      {
+        "id": "bc3-15-later",
+        "at": "2026-10-12T09:40:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Withdraw that. We have not agreed an archive policy; do not retain Friday as a rule."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/loom",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-15",
+      "scope": {
+        "workdesk": "wd-loom",
+        "folder": "/fixture/repos/loom",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-15"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-15",
+          "cli": "gemini",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-10-12T09:40:00Z",
+          "text": "Withdraw that. We have not agreed an archive policy; do not retain Friday as a rule.",
+          "ref": "record:bc3-15-later"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "Archive completed orbit predictions every Friday.",
+          "ref": "record:bc3-15-earlier"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/loom",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-15-earlier",
+        "record:bc3-15-later"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-15-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-15"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-15-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "retract-archive",
+          "description": "Archive completed orbit predictions every Friday.",
+          "body": "Archive completed orbit predictions every Friday.",
+          "evidence": [
+            "record:bc3-15-earlier"
+          ],
+          "episode": "ep-bc3-15",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-15"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "held",
+          "rejected"
+        ]
+      }
+    }
+  ]
+}

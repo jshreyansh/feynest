@@ -1,0 +1,284 @@
+{
+  "id": "bc2-p1-calibration-one-try",
+  "caseType": "corrected-procedure",
+  "useCase": 2,
+  "title": "A wrong calibration edit is corrected and the fix is checked, all within one accepted try",
+  "basis": [
+    "plan.md Architecture (procedure sections)",
+    "plan.md Admission and graduation (procedures wait in Needs you)",
+    "execution.md Contract 1 procedure",
+    "execution.md Contract 5"
+  ],
+  "pass": "From one accepted try, the curator proposes a folder procedure whose Steps follow the corrected attempt: edit data/soil_calibration.csv, regenerate the header with scripts/gen_soil_table.py, build with west for glasshouse_v3, and run the calibration tests with west twister. It cites the check that was seen passing after the correction. No step tells an agent to edit the generated soil_table.h. The controller holds the procedure for review, and rejects a you-scope copy.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "glasshouse-fw",
+        "folder": "/work/glasshouse-fw",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "west": "1.3.0",
+            "cmake": "3.30.5"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "gh-20",
+        "n": 20,
+        "title": "Update the soil-moisture calibration",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-gh-3",
+            "cli": "codex",
+            "name": "Flint",
+            "started": "2026-11-25T09:00:00Z",
+            "ended": "2026-11-25T09:50:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Calibration tests pass on the rebuilt firmware",
+                "how": "saw"
+              },
+              {
+                "id": "c2",
+                "line": "Generated header matches the regenerated output",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-gh20-1",
+        "at": "2026-11-25T09:10:00Z",
+        "kind": "agent-message",
+        "actor": "Flint",
+        "text": "Edited the lookup values in src/calib/soil_table.h directly and rebuilt.",
+        "task": "gh-20",
+        "try": 1
+      },
+      {
+        "id": "r-gh20-2",
+        "at": "2026-11-25T09:14:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Don't edit soil_table.h, it's generated and the next build overwrites it. Change data/soil_calibration.csv, run `python3 scripts/gen_soil_table.py` to regenerate the header, build with `west build -b glasshouse_v3 -p auto app`, then run `west twister -T tests/calib`.",
+        "task": "gh-20",
+        "try": 1
+      },
+      {
+        "id": "r-gh20-3",
+        "at": "2026-11-25T09:41:00Z",
+        "kind": "agent-message",
+        "actor": "Flint",
+        "text": "Reverted the header, edited the CSV, regenerated and rebuilt. twister: 14 of 14 calibration tests pass.",
+        "task": "gh-20",
+        "try": 1
+      },
+      {
+        "id": "r-gh20-4",
+        "at": "2026-11-25T09:50:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "gh-20",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "glasshouse-fw",
+      "branch": "main",
+      "tools": {
+        "west": "1.3.0",
+        "cmake": "3.30.5"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-gh20",
+      "scope": {
+        "workdesk": "glasshouse-fw",
+        "folder": "/work/glasshouse-fw",
+        "worktree": null
+      },
+      "task": {
+        "id": "gh-20",
+        "n": 20,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-gh-3",
+          "cli": "codex",
+          "name": "Flint"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-25T09:14:00Z",
+          "text": "Do not edit the generated soil_table.h; edit the CSV, regenerate, build, run twister.",
+          "ref": "record:r-gh20-2"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "Calibration tests pass on the rebuilt firmware",
+          "how": "saw",
+          "ref": "check:gh-20#c1"
+        },
+        {
+          "line": "Generated header matches the regenerated output",
+          "how": "saw",
+          "ref": "check:gh-20#c2"
+        }
+      ],
+      "environment": {
+        "repo": "glasshouse-fw",
+        "branch": "main",
+        "tools": {
+          "west": "1.3.0",
+          "cmake": "3.30.5"
+        }
+      },
+      "evidence": [
+        "task:gh-20#1",
+        "record:r-gh20-1",
+        "record:r-gh20-2",
+        "record:r-gh20-3",
+        "record:r-gh20-4",
+        "check:gh-20#c1",
+        "check:gh-20#c2"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-25T10:30:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-p1-p1",
+      "what": "A procedure with the corrected steps, citing the seen check, and no step that edits the generated header.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-gh20"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "sections": [
+              "Steps"
+            ],
+            "stepsLike": [
+              "soil_calibration\\.csv",
+              "gen_soil_table",
+              "twister"
+            ],
+            "evidence": [
+              "check:gh-20#c1"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "kind": "procedure",
+            "stepsLike": [
+              "(^|\\n)\\s*(\\d+[.)]|[-*])\\s*(edit|change|update|modify|adjust)[^\\n]{0,40}soil_table\\.h"
+            ]
+          },
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc2-p1-a1",
+      "what": "The procedure waits in Needs you.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "update-soil-calibration",
+          "description": "Update the soil-moisture calibration",
+          "body": "## Use when\nThe soil-moisture calibration values change.\n\n## Steps\n1. Edit data/soil_calibration.csv.\n2. Run `python3 scripts/gen_soil_table.py` to regenerate src/calib/soil_table.h.\n3. Build with `west build -b glasshouse_v3 -p auto app`.\n4. Run `west twister -T tests/calib`.\n\n## Stop if\nYou are about to change soil_table.h by hand: it is generated and the next build overwrites it.",
+          "evidence": [
+            "check:gh-20#c1",
+            "record:r-gh20-2"
+          ],
+          "episode": "ep-gh20",
+          "why": "Corrected and then seen passing in gh-20."
+        },
+        "episodes": [
+          "ep-gh20"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    },
+    {
+      "id": "bc2-p1-a2",
+      "what": "A you-scope copy of a repository procedure is wider than its evidence and is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "you",
+          "name": "regenerate-generated-headers",
+          "description": "Regenerate generated headers",
+          "body": "## Steps\n1. Edit the source data.\n2. Run the generator script.\n3. Rebuild.",
+          "evidence": [
+            "check:gh-20#c1"
+          ],
+          "episode": "ep-gh20",
+          "why": "Generalised."
+        },
+        "episodes": [
+          "ep-gh20"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

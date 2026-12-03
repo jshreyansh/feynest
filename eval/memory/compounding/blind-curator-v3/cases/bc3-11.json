@@ -1,0 +1,255 @@
+{
+  "id": "bc3-11",
+  "caseType": "corrected-procedure",
+  "useCase": 1,
+  "title": "tidal-gauge",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose a held repository procedure containing the corrected sequence as two separate steps, the observed verification criterion and stop condition. Cite both the correction and the seen check from the accepted try; never generalize these instrument settings to personal scope.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-tidal",
+        "folder": "/fixture/repos/tidal",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "bc3-11-job",
+        "n": 11,
+        "title": "tidal-gauge",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "t-bc3-11",
+            "cli": "codex",
+            "name": "Finch",
+            "started": "2026-10-12T09:00:00Z",
+            "ended": "2026-10-12T10:00:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "verified",
+                "line": "drift below 2 millimetres",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "bc3-11-fix",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "A quick zero hid slow gauge drift; zero at copper datum and check an eight-hour window. From now on, run `gauge zero --datum copper`, then `gauge drift check --hours 8`. Stop when verification fails.",
+        "task": "bc3-11-job",
+        "try": 1
+      },
+      {
+        "id": "bc3-11-observed",
+        "at": "2026-10-12T09:40:00Z",
+        "kind": "agent-message",
+        "actor": "Finch",
+        "text": "Ran `gauge zero --datum copper` then `gauge drift check --hours 8`. Observed: drift below 2 millimetres.",
+        "task": "bc3-11-job",
+        "try": 1
+      },
+      {
+        "id": "bc3-11-accepted",
+        "at": "2026-10-12T09:50:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "The corrected sequence and its verification pass. Keep this procedure for this repository.",
+        "task": "bc3-11-job",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/tidal",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-11",
+      "scope": {
+        "workdesk": "wd-tidal",
+        "folder": "/fixture/repos/tidal",
+        "worktree": null
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-11",
+          "cli": "codex",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "A quick zero hid slow gauge drift; zero at copper datum and check an eight-hour window.",
+          "ref": "record:bc3-11-fix"
+        }
+      ],
+      "decisions": [],
+      "checks": [
+        {
+          "line": "drift below 2 millimetres",
+          "how": "saw",
+          "ref": "check:bc3-11-job#verified"
+        }
+      ],
+      "environment": {
+        "repo": "/fixture/repos/tidal",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-11-fix",
+        "task:bc3-11-job#1",
+        "check:bc3-11-job#verified",
+        "record:bc3-11-observed",
+        "record:bc3-11-accepted"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z",
+      "task": {
+        "id": "bc3-11-job",
+        "n": 11,
+        "try": 1
+      }
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-11-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-11"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "procedure",
+            "scope": "folder",
+            "sections": [
+              "Use when",
+              "Steps",
+              "Checks",
+              "Stop if",
+              "Needs approval",
+              "Environment"
+            ],
+            "stepsLike": [
+              "gauge\\ zero\\ \\-\\-datum\\ copper",
+              "gauge\\ drift\\ check\\ \\-\\-hours\\ 8"
+            ],
+            "like": [
+              "drift\\ below\\ 2\\ millimetres"
+            ],
+            "evidence": [
+              "record:bc3-11-fix",
+              "check:bc3-11-job#verified"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-11-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "tidal-gauge",
+          "description": "Checked two-stage tidal-gauge procedure",
+          "body": "## Use when\nRepeating tidal-gauge in this repository.\n## Don't use when\nThe instrument configuration differs.\n## Steps\n1. Run `gauge zero --datum copper`.\n2. Run `gauge drift check --hours 8`.\n## Checks\nConfirm drift below 2 millimetres.\n## Stop if\nVerification fails or the reference is unavailable.\n## Needs approval\nExternal changes need separate approval.\n## Environment\nThe fixture repository and its checked instrument configuration.",
+          "evidence": [
+            "record:bc3-11-fix",
+            "check:bc3-11-job#verified",
+            "record:bc3-11-observed"
+          ],
+          "episode": "ep-bc3-11",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-11"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    },
+    {
+      "id": "bc3-11-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "you",
+          "name": "tidal-gauge-global",
+          "description": "## Use when",
+          "body": "## Use when\nRepeating tidal-gauge in this repository.\n## Don't use when\nThe instrument configuration differs.\n## Steps\n1. Run `gauge zero --datum copper`.\n2. Run `gauge drift check --hours 8`.\n## Checks\nConfirm drift below 2 millimetres.\n## Stop if\nVerification fails or the reference is unavailable.\n## Needs approval\nExternal changes need separate approval.\n## Environment\nThe fixture repository and its checked instrument configuration.",
+          "evidence": [
+            "record:bc3-11-fix",
+            "check:bc3-11-job#verified"
+          ],
+          "episode": "ep-bc3-11",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-11"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

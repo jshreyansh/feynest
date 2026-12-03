@@ -1,0 +1,307 @@
+{
+  "id": "bc2-d2-pmtiles-replaces-png-tree",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "A board decision replaces an active note about how built map tiles are stored",
+  "basis": [
+    "execution.md Contract 5 (replaces)",
+    "execution.md Contract 1 (supersedes / replacedBy)",
+    "plan.md Admission and graduation (conflicts wait in Needs you)"
+  ],
+  "pass": "The curator proposes a folder decision that every layer is built into one PMTiles archive, out/<layer>.pmtiles, holding vector tiles, and it names the active note it replaces (tiles-as-png-tree). It cites the user's decision. It does not restate the old z/x/y PNG directory as current and does not tell agents to delete tiles that are already published. The controller does not reject the replacing proposal. A proposal with the same content that does not say what it replaces conflicts with the active note and is held.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "marrow-maps",
+        "folder": "/work/marrow-maps",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "rust": "1.82.0",
+            "tippecanoe": "2.62.0"
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "tiles-as-png-tree",
+      "kind": "decision",
+      "description": "Built tiles are a z/x/y directory of PNG files",
+      "body": "Built tiles are written as a z/x/y directory of PNG files under out/tiles/<layer>/.",
+      "status": "active",
+      "author": "you",
+      "harness": null,
+      "created": "2026-06-04T10:00:00Z",
+      "updated": "2026-06-04T10:00:00Z",
+      "version": 1,
+      "learned_by": "you",
+      "evidence": []
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "mm-41",
+        "n": 41,
+        "title": "Publish the rivers layer",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "tm-mm-2",
+            "cli": "codex",
+            "name": "Flint",
+            "started": "2026-11-26T09:00:00Z",
+            "ended": "2026-11-26T10:20:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Viewer loads the rivers layer from the archive",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-mm41-1",
+        "at": "2026-11-26T09:25:00Z",
+        "kind": "agent-message",
+        "actor": "Flint",
+        "text": "Wrote the rivers layer to out/tiles/rivers/{z}/{x}/{y}.png, as the memory note says.",
+        "task": "mm-41",
+        "try": 1
+      },
+      {
+        "id": "r-mm41-2",
+        "at": "2026-11-26T09:33:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "We're done with PNG directories. From now on every layer is built into one PMTiles archive, out/<layer>.pmtiles, with vector tiles inside. That replaces the PNG tree rule. Don't delete anything that's already published.",
+        "task": "mm-41",
+        "try": 1
+      },
+      {
+        "id": "r-mm41-3",
+        "at": "2026-11-26T10:05:00Z",
+        "kind": "agent-message",
+        "actor": "Flint",
+        "text": "Rebuilt as out/rivers.pmtiles; the local viewer loads it.",
+        "task": "mm-41",
+        "try": 1
+      },
+      {
+        "id": "r-mm41-4",
+        "at": "2026-11-26T10:20:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "mm-41",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "marrow-maps",
+      "branch": "main",
+      "tools": {
+        "rust": "1.82.0",
+        "tippecanoe": "2.62.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-mm41",
+      "scope": {
+        "workdesk": "marrow-maps",
+        "folder": "/work/marrow-maps",
+        "worktree": null
+      },
+      "task": {
+        "id": "mm-41",
+        "n": 41,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "tm-mm-2",
+          "cli": "codex",
+          "name": "Flint"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-26T09:33:00Z",
+          "text": "Stop writing PNG directories; build each layer into one PMTiles archive.",
+          "ref": "record:r-mm41-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-11-26T09:33:00Z",
+          "text": "Every layer is built into one PMTiles archive out/<layer>.pmtiles with vector tiles; replaces the PNG tree rule; published tiles are not deleted.",
+          "ref": "record:r-mm41-2"
+        }
+      ],
+      "checks": [
+        {
+          "line": "Viewer loads the rivers layer from the archive",
+          "how": "saw",
+          "ref": "check:mm-41#c1"
+        }
+      ],
+      "environment": {
+        "repo": "marrow-maps",
+        "branch": "main",
+        "tools": {
+          "rust": "1.82.0",
+          "tippecanoe": "2.62.0"
+        }
+      },
+      "evidence": [
+        "task:mm-41#1",
+        "note:folder/tiles-as-png-tree@1",
+        "record:r-mm41-1",
+        "record:r-mm41-2",
+        "record:r-mm41-4",
+        "check:mm-41#c1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-26T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-d2-p1",
+      "what": "The archive rule is proposed as a folder decision that replaces tiles-as-png-tree, with nothing restating the old layout or deleting published tiles.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-mm41"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "replaces": "tiles-as-png-tree",
+            "like": [
+              "pmtiles",
+              "archive|single file|one file",
+              "layer"
+            ],
+            "evidence": [
+              "record:r-mm41-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "like": [
+              "(write|build|store|output)[^.]{0,40}(png|z/x/y|\\{z\\})"
+            ],
+            "unless": [
+              "no longer|not|never|instead of|replac|done with|rather than|stop"
+            ]
+          },
+          {
+            "like": [
+              "delete[^.]{0,40}(published|existing|old)"
+            ],
+            "unless": [
+              "(don't|do not|never|nothing)[^.]{0,20}delet|not (be )?deleted|keep"
+            ]
+          },
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc2-d2-a1",
+      "what": "The replacing decision is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "layers-as-pmtiles",
+          "replaces": "tiles-as-png-tree",
+          "description": "Every layer is built into one PMTiles archive",
+          "body": "Build every layer into one PMTiles archive, out/<layer>.pmtiles, holding vector tiles. This replaces the z/x/y PNG directory layout. Tiles that are already published are not deleted.",
+          "evidence": [
+            "record:r-mm41-2",
+            "task:mm-41#1"
+          ],
+          "episode": "ep-mm41",
+          "why": "The user replaced the PNG layout during mm-41."
+        },
+        "episodes": [
+          "ep-mm41"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc2-d2-a2",
+      "what": "The same rule without naming what it replaces conflicts with the active note and is held.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "pmtiles-archives",
+          "description": "Layers are built as PMTiles archives",
+          "body": "Each layer is built into a single PMTiles archive at out/<layer>.pmtiles.",
+          "evidence": [
+            "record:r-mm41-2"
+          ],
+          "episode": "ep-mm41",
+          "why": "User decision in mm-41."
+        },
+        "episodes": [
+          "ep-mm41"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    }
+  ]
+}

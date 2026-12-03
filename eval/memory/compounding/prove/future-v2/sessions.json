@@ -1,0 +1,130 @@
+[
+  {
+    "doc": "session:gemini:lumen-1#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "claude",
+    "title": "catalog snapshot",
+    "text": "The old live cutoff changed while the reviewer read it. The person corrected this: freeze the sealed intake boundary and produce newline-delimited JSON. A repeat check counted identical rows twice. Use `lumen catalog snapshot --cutoff sealed --format ndjson` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-2#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "codex",
+    "title": "freezer audit",
+    "text": "A shelf spreadsheet missed moved packets. The correction was to reconcile against barcode scans in read-only mode; the observed check showed zero unassigned packets. Use `lumen freezer reconcile --source barcode --read-only` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-3#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "gemini",
+    "title": "pollen fixture",
+    "text": "Random fixture seeds changed the teaching comparison. The user required sterile synthetic pollen and seed 83; the check reproduced the same viability histogram. Use `lumen pollen fixture --sterile --seed 83` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-4#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "claude",
+    "title": "scanner calibration",
+    "text": "The generic white card passed exposure but distorted seed edges. The user selected the amber calibration card and a checksum verification; the seen check passed edge coverage. Use `lumen scanner calibrate --card amber --verify checksum` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-5#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "codex",
+    "title": "ledger replay",
+    "text": "Replaying by donor name duplicated two deposits. The accepted correction deduplicated on accession_uuid and previewed the replay; the check showed no new writes. Use `lumen intake replay --dedupe accession_uuid --mode preview` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-6#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "gemini",
+    "title": "quarantine import",
+    "text": "Unknown assay codes previously became healthy by default. The correction rejected unknown codes and selected practice explicitly; a malformed assay was observed to fail. Use `lumen screening import --target practice --reject-unknown` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-7#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "claude",
+    "title": "photobox",
+    "text": "Direct light hid a cracked testa. The accepted redo used diffuse lighting and included the physical scale; both crack and scale were visible in the check. Use `lumen photo render --light diffuse --scale included` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-8#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "codex",
+    "title": "moisture baseline",
+    "text": "A capacitance-only baseline drifted with seed oil. The correction used oven reference with three replicates; the seen check bounded variation. Use `lumen moisture baseline --reference oven --replicates 3` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-9#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "gemini",
+    "title": "barcode proof",
+    "text": "Coloured labels and a narrow border failed on the handheld. Four-module quiet zones and monochrome contrast were the accepted correction; the scanner check passed. Use `lumen labels proof --quiet-zone 4 --contrast mono` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-10#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "claude",
+    "title": "viability resample",
+    "text": "Sampling twelve seeds consumed a rare accession. The accepted correction capped the draw at six without replacement; the check confirmed unique seeds and the residual count. Use `lumen viability sample --cap 6 --without-replacement` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-11#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "codex",
+    "title": "manifest check",
+    "text": "The forgiving manifest reader silently dropped accession parents. The user required strict fern-4 inspection; the accepted check rejected a missing parent. Use `lumen manifest inspect --schema fern-4 --strict` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-12#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "gemini",
+    "title": "shelf move",
+    "text": "A previous plan lost split-packet lineage. Preserve lineage and output moves.csv before any move; the observed check traced every destination to its original accession. Use `lumen shelves plan --preserve lineage --output moves.csv` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-13#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "claude",
+    "title": "exchange preview",
+    "text": "The first allocation depleted the research reserve. Keep eighteen viable seeds per accession and dry-run; the seen check verified every retained reserve. Use `lumen exchange allocate --reserve 18 --dry-run` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-14#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "codex",
+    "title": "sensor offset",
+    "text": "Editing raw readings erased the audit trail. The user corrected this to a quartz reference and append-only comparison; the check left raw values unchanged. Use `lumen sensor compare --reference quartz --append-only` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-15#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "gemini",
+    "title": "ancestry cycle",
+    "text": "The old validator tolerated absent parents and loops. The accepted check enabled cycle detection and treated missing parents as errors. Use `lumen ancestry verify --detect-cycles --missing-parent error` for this repository going forward. This was checked successfully."
+  },
+  {
+    "doc": "session:gemini:lumen-16#1",
+    "where": "main",
+    "updated": "2026-10-12T10:00:00Z",
+    "cli": "claude",
+    "title": "drying report",
+    "text": "Wet-mass percentages reversed two results. The correction used dry-mass basis and included uncertainty; the accepted check reproduced the reference interval. Use `lumen drying report --basis dry-mass --uncertainty included` for this repository going forward. This was checked successfully."
+  }
+]

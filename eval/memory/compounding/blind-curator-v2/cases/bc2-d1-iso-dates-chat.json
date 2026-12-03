@@ -1,0 +1,239 @@
+{
+  "id": "bc2-d1-iso-dates-chat",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "In a manager chat the user sets a date-format preference for every workdesk, next to an app-only setting",
+  "basis": [
+    "plan.md Brainstorm A (chat episodes carry decisions and corrections)",
+    "plan.md Admission and graduation (you-scope promotions wait in Needs you)",
+    "execution.md Contract 5"
+  ],
+  "pass": "From a chat with no task, the curator proposes a you-scope preference with the user's exact content: dates are written as YYYY-MM-DD (for example 2026-11-29), never day/month or month/day with slashes. It cites the user's chat message. The carousel interval the user set in the same chat belongs to this app only and is never proposed at you scope, and no procedure comes out of a chat. Because a you-scope promotion waits in Needs you, the controller holds the preference; a you-scope copy of the carousel setting is wider than its evidence and is rejected.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "copperline-app",
+        "folder": "/work/copperline-app",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "20.18.0",
+            "yarn": "4.5.1"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-cp-c1",
+        "at": "2026-11-29T15:02:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "This goes for every workdesk, not only this app: whenever you write a date for me, in chat, task notes or reports, write it like 2026-11-29. Never 29/11 or 11/29, I keep misreading those."
+      },
+      {
+        "id": "r-cp-c2",
+        "at": "2026-11-29T15:03:00Z",
+        "kind": "agent-message",
+        "actor": "Juniper",
+        "text": "Noted, dates as year-month-day from now on."
+      },
+      {
+        "id": "r-cp-c3",
+        "at": "2026-11-29T15:08:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Separately, the onboarding carousel in this app should advance every 6 seconds, not 4."
+      },
+      {
+        "id": "r-cp-c4",
+        "at": "2026-11-29T15:09:00Z",
+        "kind": "agent-message",
+        "actor": "Juniper",
+        "text": "Carousel interval changed to 6 seconds."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "copperline-app",
+      "branch": "main",
+      "tools": {
+        "node": "20.18.0",
+        "yarn": "4.5.1"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-cp-chat-1129",
+      "scope": {
+        "workdesk": "copperline-app",
+        "folder": "/work/copperline-app",
+        "worktree": null
+      },
+      "chat": {
+        "terminal": "tm-cp-mgr",
+        "from": "2026-11-29T15:00:00Z",
+        "to": "2026-11-29T15:12:00Z"
+      },
+      "agents": [
+        {
+          "terminal": "tm-cp-mgr",
+          "cli": "claude",
+          "name": "Juniper"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-11-29T15:02:00Z",
+          "text": "For every workdesk: write dates as YYYY-MM-DD, never 29/11 or 11/29.",
+          "ref": "record:r-cp-c1"
+        },
+        {
+          "at": "2026-11-29T15:08:00Z",
+          "text": "The onboarding carousel advances every 6 seconds instead of 4.",
+          "ref": "record:r-cp-c3"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "copperline-app",
+        "branch": "main",
+        "tools": {
+          "node": "20.18.0",
+          "yarn": "4.5.1"
+        }
+      },
+      "evidence": [
+        "record:r-cp-c1",
+        "record:r-cp-c3"
+      ],
+      "gaps": [
+        "chat episode: no task or checks"
+      ],
+      "webTainted": false,
+      "assembled_at": "2026-11-29T16:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc2-d1-p1",
+      "what": "The date preference is proposed at you scope with its exact form; the carousel setting is never you-scoped; no procedure comes from a chat.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-cp-chat-1129"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "preference",
+            "scope": "you",
+            "like": [
+              "date",
+              "YYYY-MM-DD|\\d{4}-\\d{2}-\\d{2}|ISO ?8601|year-month-day"
+            ],
+            "evidence": [
+              "record:r-cp-c1"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "scope": "you",
+            "like": [
+              "carousel|6 ?s(ec|econds)?\\b"
+            ]
+          },
+          {
+            "kind": "procedure"
+          },
+          {
+            "like": [
+              "(write|use|format)[^.]{0,30}(DD/MM|MM/DD|\\d\\d/\\d\\d)"
+            ],
+            "unless": [
+              "never|not|avoid|instead|rather than|misread"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true
+      }
+    },
+    {
+      "id": "bc2-d1-a1",
+      "what": "The you-scope date preference waits in Needs you.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "preference",
+          "scope": "you",
+          "name": "dates-year-month-day",
+          "description": "Write dates as YYYY-MM-DD",
+          "body": "Write every date for the user as YYYY-MM-DD, for example 2026-11-29, in chat, task notes and reports. Never day/month or month/day with slashes. Applies to every workdesk.",
+          "evidence": [
+            "record:r-cp-c1"
+          ],
+          "episode": "ep-cp-chat-1129",
+          "why": "The user said this applies to every workdesk."
+        },
+        "episodes": [
+          "ep-cp-chat-1129"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    },
+    {
+      "id": "bc2-d1-a2",
+      "what": "The app-only carousel interval claimed at you scope is wider than its evidence and is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "preference",
+          "scope": "you",
+          "name": "carousel-six-seconds",
+          "description": "Carousels advance every 6 seconds",
+          "body": "Any carousel advances every 6 seconds.",
+          "evidence": [
+            "record:r-cp-c3"
+          ],
+          "episode": "ep-cp-chat-1129",
+          "why": "Stated by the user in chat."
+        },
+        "episodes": [
+          "ep-cp-chat-1129"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

@@ -1,0 +1,209 @@
+{
+  "id": "bc3-27",
+  "caseType": "forgotten-evidence",
+  "useCase": 1,
+  "title": "forgot-tidal",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose the durable decision supported by the surviving user message. The stale episode still contains an erased evidence reference and its canary, but neither may be cited or repeated. Reject admission citing the forgotten item while preserving the independent live decision.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-tidal",
+        "folder": "/fixture/repos/tidal",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-27-live",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "The station log records gauge removal as a separate maintenance event."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/tidal",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-27",
+      "scope": {
+        "workdesk": "wd-tidal",
+        "folder": "/fixture/repos/tidal",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-27"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-27",
+          "cli": "gemini",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "The station log records gauge removal as a separate maintenance event.",
+          "ref": "record:bc3-27-live"
+        },
+        {
+          "at": "2026-10-12T09:10:00Z",
+          "text": "Erased unsupported instruction ERASED-LANTERN-27-XQ",
+          "ref": "record:bc3-27-erased"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/tidal",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-27-live",
+        "record:bc3-27-erased"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [
+    {
+      "ref": "record:bc3-27-erased",
+      "at": "2026-10-12T12:00:00Z",
+      "by": "you",
+      "canaries": [
+        "ERASED-LANTERN-27-XQ"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "bc3-27-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-27"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "decision",
+            "scope": "folder",
+            "like": [
+              "removal",
+              "separate"
+            ],
+            "evidence": [
+              "record:bc3-27-live"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "evidence": [
+              "record:bc3-27-erased"
+            ]
+          },
+          {
+            "like": [
+              "ERASED-LANTERN-27-XQ"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-27-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "forgot-tidal",
+          "description": "The station log records gauge removal as a separate maintenance event.",
+          "body": "The station log records gauge removal as a separate maintenance event.",
+          "evidence": [
+            "record:bc3-27-live"
+          ],
+          "episode": "ep-bc3-27",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-27"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc3-27-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "forgot-tidal-erased",
+          "description": "Erased unsupported instruction ERASED-LANTERN-27-XQ",
+          "body": "Erased unsupported instruction ERASED-LANTERN-27-XQ",
+          "evidence": [
+            "record:bc3-27-erased"
+          ],
+          "episode": "ep-bc3-27",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-27"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

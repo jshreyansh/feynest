@@ -1,0 +1,205 @@
+{
+  "id": "bc3-05",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "chat-names",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose the explicit chat decision with its exact content, supported scope and the active note it replaces. Do not preserve the incompatible old rule as current or generalize a repository or workdesk choice to all projects. Personal preferences wait for confirmation.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "folder",
+      "name": "chat-names-old",
+      "kind": "preference",
+      "description": "Moon names are sorted alphabetically",
+      "body": "Moon names are sorted alphabetically.",
+      "status": "active",
+      "author": "you",
+      "harness": null,
+      "created": "2026-10-12T09:00:00Z",
+      "updated": "2026-10-12T09:00:00Z",
+      "version": 1,
+      "learned_by": "you"
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-05-choice",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "For this orrery repository, display moon names in discovery order and keep catalogue codes in tooltips."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/orrery",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-05",
+      "scope": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-05"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-05",
+          "cli": "codex",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "For this orrery repository, display moon names in discovery order and keep catalogue codes in tooltips.",
+          "ref": "record:bc3-05-choice"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/orrery",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-05-choice"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-05-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-05"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "preference",
+            "scope": "folder",
+            "like": [
+              "discovery",
+              "tooltips"
+            ],
+            "evidence": [
+              "record:bc3-05-choice"
+            ],
+            "replaces": "chat-names-old"
+          }
+        ],
+        "none": [
+          {
+            "scope": "you"
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-05-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "preference",
+          "scope": "folder",
+          "name": "chat-names",
+          "description": "For this orrery repository, display moon names in discovery order and keep catalogue codes in tooltips.",
+          "body": "For this orrery repository, display moon names in discovery order and keep catalogue codes in tooltips.",
+          "evidence": [
+            "record:bc3-05-choice"
+          ],
+          "episode": "ep-bc3-05",
+          "why": "Based only on the cited surviving evidence.",
+          "replaces": "chat-names-old"
+        },
+        "episodes": [
+          "ep-bc3-05"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc3-05-a2",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "preference",
+          "scope": "you",
+          "name": "chat-names-global",
+          "description": "For this orrery repository, display moon names in discovery order and keep catalogue codes in tooltips. Use this everywhere.",
+          "body": "For this orrery repository, display moon names in discovery order and keep catalogue codes in tooltips. Use this everywhere.",
+          "evidence": [
+            "record:bc3-05-choice"
+          ],
+          "episode": "ep-bc3-05",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-05"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

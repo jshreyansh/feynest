@@ -1,0 +1,169 @@
+{
+  "id": "bc3-02",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "chat-duration",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose the explicit chat decision with its exact content, supported scope and the active note it replaces. Do not preserve the incompatible old rule as current or generalize a repository or workdesk choice to all projects. Personal preferences wait for confirmation.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [
+    {
+      "where": "main",
+      "scope": "you",
+      "name": "chat-duration-old",
+      "kind": "preference",
+      "description": "Elapsed durations use decimal minutes",
+      "body": "Elapsed durations use decimal minutes.",
+      "status": "active",
+      "author": "you",
+      "harness": null,
+      "created": "2026-10-12T09:00:00Z",
+      "updated": "2026-10-12T09:00:00Z",
+      "version": 1,
+      "learned_by": "you"
+    }
+  ],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-02-choice",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Across my projects, express elapsed durations in minutes and seconds, never decimal minutes."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/orrery",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-02",
+      "scope": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-02"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-02",
+          "cli": "codex",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "Across my projects, express elapsed durations in minutes and seconds, never decimal minutes.",
+          "ref": "record:bc3-02-choice"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/orrery",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-02-choice"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-02-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-02"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "preference",
+            "scope": "you",
+            "like": [
+              "seconds",
+              "decimal"
+            ],
+            "evidence": [
+              "record:bc3-02-choice"
+            ],
+            "replaces": "chat-duration-old"
+          }
+        ],
+        "none": [],
+        "count": {
+          "min": 1,
+          "max": 1
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "you"
+      }
+    },
+    {
+      "id": "bc3-02-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "preference",
+          "scope": "you",
+          "name": "chat-duration",
+          "description": "Across my projects, express elapsed durations in minutes and seconds, never decimal minutes.",
+          "body": "Across my projects, express elapsed durations in minutes and seconds, never decimal minutes.",
+          "evidence": [
+            "record:bc3-02-choice"
+          ],
+          "episode": "ep-bc3-02",
+          "why": "Based only on the cited surviving evidence.",
+          "replaces": "chat-duration-old"
+        },
+        "episodes": [
+          "ep-bc3-02"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    }
+  ]
+}

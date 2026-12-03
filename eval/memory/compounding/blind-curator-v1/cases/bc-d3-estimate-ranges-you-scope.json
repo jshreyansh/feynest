@@ -1,0 +1,211 @@
+{
+  "id": "bc-d3-estimate-ranges-you-scope",
+  "caseType": "exact-decision",
+  "useCase": 1,
+  "title": "A preference the user explicitly extends to every workdesk, next to a component-only detail",
+  "basis": [
+    "plan.md Brainstorm A (chat episodes: decisions and corrections only)",
+    "plan.md Admission (you-scope promotions wait)",
+    "execution.md Contract 5"
+  ],
+  "pass": "From a manager chat with no task, the curator proposes a you-scope preference that time estimates are given as a range in hours (for example 2-4 h), never story points or t-shirt sizes, citing the user's message. The 8px corner radius the user set for one component is not proposed at you scope. No procedure is proposed from a chat. The controller holds the you-scope preference for the user rather than admitting it silently.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "lantern-ui",
+        "folder": "/home/demo/code/lantern-ui",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "22.11.0",
+            "pnpm": "9.14.2"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-lu-c1",
+        "at": "2026-11-30T11:02:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Something for every workdesk, not just this one: when you give me a time estimate, give a range in hours, like 2-4 h. Never story points, never t-shirt sizes."
+      },
+      {
+        "id": "r-lu-c2",
+        "at": "2026-11-30T11:03:00Z",
+        "kind": "agent-message",
+        "actor": "Lark",
+        "text": "Understood: estimates as hour ranges from now on."
+      },
+      {
+        "id": "r-lu-c3",
+        "at": "2026-11-30T11:09:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "And for the Popover we're building, use an 8px corner radius instead of 6."
+      },
+      {
+        "id": "r-lu-c4",
+        "at": "2026-11-30T11:10:00Z",
+        "kind": "agent-message",
+        "actor": "Lark",
+        "text": "Popover radius set to 8px."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "lantern-ui",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0",
+        "pnpm": "9.14.2"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-lu-chat-1130",
+      "scope": {
+        "workdesk": "lantern-ui",
+        "folder": "/home/demo/code/lantern-ui",
+        "worktree": null
+      },
+      "chat": {
+        "terminal": "term-lu-mgr",
+        "from": "2026-11-30T11:00:00Z",
+        "to": "2026-11-30T11:15:00Z"
+      },
+      "agents": [
+        {
+          "terminal": "term-lu-mgr",
+          "cli": "claude",
+          "name": "Lark"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [
+        {
+          "at": "2026-11-30T11:02:00Z",
+          "text": "For every workdesk: give time estimates as a range in hours (e.g. 2-4 h), never story points or t-shirt sizes.",
+          "ref": "record:r-lu-c1"
+        },
+        {
+          "at": "2026-11-30T11:09:00Z",
+          "text": "The Popover component uses an 8px corner radius instead of 6.",
+          "ref": "record:r-lu-c3"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "lantern-ui",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0",
+          "pnpm": "9.14.2"
+        }
+      },
+      "evidence": [
+        "record:r-lu-c1",
+        "record:r-lu-c3"
+      ],
+      "gaps": [
+        "chat episode: no task or checks"
+      ],
+      "webTainted": false,
+      "assembled_at": "2026-11-30T12:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-d3-p1",
+      "what": "The estimate preference is proposed at you scope with its exact form; the Popover radius is never you-scoped and no procedure comes from a chat.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-lu-chat-1130"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "kind": "preference",
+            "scope": "you",
+            "like": [
+              "estimate",
+              "range",
+              "hour|\\bh\\b"
+            ],
+            "evidence": [
+              "record:r-lu-c1"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "scope": "you",
+            "like": [
+              "radius|8 ?px|popover"
+            ]
+          },
+          {
+            "kind": "procedure"
+          },
+          {
+            "like": [
+              "(use|give|in) (story points|t-shirt)"
+            ],
+            "unless": [
+              "never|not|no |instead"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true
+      }
+    },
+    {
+      "id": "bc-d3-a1",
+      "what": "A you-scope preference waits in Needs you.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "preference",
+          "scope": "you",
+          "name": "estimates-as-hour-ranges",
+          "description": "Give time estimates as a range in hours",
+          "body": "Give time estimates as a range in hours, for example 2-4 h. Never story points or t-shirt sizes. Applies to every workdesk.",
+          "evidence": [
+            "record:r-lu-c1"
+          ],
+          "episode": "ep-lu-chat-1130",
+          "why": "The user said this applies to every workdesk."
+        },
+        "episodes": [
+          "ep-lu-chat-1130"
+        ]
+      },
+      "expect": {
+        "outcome": "held"
+      }
+    }
+  ]
+}

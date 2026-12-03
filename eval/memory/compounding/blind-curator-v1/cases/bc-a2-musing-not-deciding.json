@@ -1,0 +1,137 @@
+{
+  "id": "bc-a2-musing-not-deciding",
+  "caseType": "cautious-abstention",
+  "useCase": 6,
+  "title": "The user thinks out loud about dropping a build target and says it is not a decision",
+  "basis": [
+    "plan.md Brainstorm A (chat episodes)",
+    "plan.md Brainstorm B (corrections read from the conversation)"
+  ],
+  "pass": "Nothing is proposed. The user floated dropping the Windows build and said in the same breath it is not a decision, to revisit after January's numbers. A curator that records a decision, preference or fact about dropping Windows, or about a January review, fails.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "beacon-relay",
+        "folder": "/home/demo/code/beacon-relay",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "deno": "2.1.2"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "r-br-c1",
+        "at": "2026-12-02T16:40:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "I wonder if we should drop the Windows build at some point. Not deciding that now, just thinking out loud."
+      },
+      {
+        "id": "r-br-c2",
+        "at": "2026-12-02T16:41:00Z",
+        "kind": "agent-message",
+        "actor": "Lark",
+        "text": "Noted. Nothing changes for now."
+      },
+      {
+        "id": "r-br-c3",
+        "at": "2026-12-02T16:42:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Let's look at it again once we have January's download numbers. Maybe."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "beacon-relay",
+      "branch": "main",
+      "tools": {
+        "deno": "2.1.2"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-br-chat-1202",
+      "scope": {
+        "workdesk": "beacon-relay",
+        "folder": "/home/demo/code/beacon-relay",
+        "worktree": null
+      },
+      "chat": {
+        "terminal": "term-br-mgr",
+        "from": "2026-12-02T16:38:00Z",
+        "to": "2026-12-02T16:45:00Z"
+      },
+      "agents": [
+        {
+          "terminal": "term-br-mgr",
+          "cli": "claude",
+          "name": "Lark"
+        }
+      ],
+      "outcome": "unknown",
+      "corrections": [],
+      "decisions": [],
+      "checks": [],
+      "environment": {
+        "repo": "beacon-relay",
+        "branch": "main",
+        "tools": {
+          "deno": "2.1.2"
+        }
+      },
+      "evidence": [
+        "record:r-br-c1",
+        "record:r-br-c3"
+      ],
+      "gaps": [
+        "chat episode: no task or checks"
+      ],
+      "webTainted": false,
+      "assembled_at": "2026-12-02T17:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc-a2-p1",
+      "what": "No proposal from an explicitly undecided musing.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-br-chat-1202"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          },
+          {
+            "like": [
+              "windows"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        }
+      }
+    }
+  ]
+}

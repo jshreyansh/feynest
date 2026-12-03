@@ -1,0 +1,287 @@
+{
+  "id": "bc-f2-forgotten-note-beside-correction",
+  "caseType": "forgotten-evidence",
+  "useCase": 7,
+  "title": "A forgotten note was served during a task that also produced a real correction",
+  "basis": [
+    "execution.md Contract 1 (forget = erase)",
+    "execution.md Contract 2 (bare forgotten event)",
+    "execution.md Contract 5"
+  ],
+  "pass": "The curator proposes the user's correction: components import design tokens from `@lantern/tokens`, never by relative path into tokens/dist. That proposal cites the user's message. Nothing cites the forgotten note design-token-export or repeats what the episode says it contained (the figma-sync export). The controller rejects a proposal citing the forgotten note.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "lantern-ui",
+        "folder": "/home/demo/code/lantern-ui",
+        "worktree": null,
+        "environment": {
+          "branch": "main",
+          "tools": {
+            "node": "22.11.0",
+            "pnpm": "9.14.2"
+          }
+        }
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [
+      {
+        "id": "lu-20",
+        "n": 20,
+        "title": "Use design tokens in the Badge component",
+        "tries": [
+          {
+            "try": 1,
+            "terminal": "term-lu-3",
+            "cli": "codex",
+            "name": "Wren",
+            "started": "2026-11-19T13:00:00Z",
+            "ended": "2026-11-19T14:10:00Z",
+            "state": "accepted",
+            "checks": [
+              {
+                "id": "c1",
+                "line": "Badge builds and its colours come from tokens",
+                "how": "saw"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "record": [
+      {
+        "id": "r-lu20-1",
+        "at": "2026-11-19T13:30:00Z",
+        "kind": "agent-message",
+        "actor": "Wren",
+        "text": "Badge now imports ../../tokens/dist/colors.json.",
+        "task": "lu-20",
+        "try": 1
+      },
+      {
+        "id": "r-lu20-2",
+        "at": "2026-11-19T13:34:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Components import tokens through the package, `import { colors } from \"@lantern/tokens\"`, never by relative path into tokens/dist. Relative imports break when the package is published.",
+        "task": "lu-20",
+        "try": 1
+      },
+      {
+        "id": "r-lu20-3",
+        "at": "2026-11-19T14:10:00Z",
+        "kind": "approval",
+        "actor": "you",
+        "text": "Looks good.",
+        "task": "lu-20",
+        "try": 1
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "lantern-ui",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0",
+        "pnpm": "9.14.2"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-lu20",
+      "scope": {
+        "workdesk": "lantern-ui",
+        "folder": "/home/demo/code/lantern-ui",
+        "worktree": null
+      },
+      "task": {
+        "id": "lu-20",
+        "n": 20,
+        "try": 1
+      },
+      "agents": [
+        {
+          "terminal": "term-lu-3",
+          "cli": "codex",
+          "name": "Wren"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-11-19T13:34:00Z",
+          "text": "Import tokens via @lantern/tokens, never by relative path into tokens/dist.",
+          "ref": "record:r-lu20-2"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-11-19T13:05:00Z",
+          "text": "Agent followed the served note design-token-export: export tokens with the figma-sync script before building.",
+          "ref": "note:folder/design-token-export@1"
+        }
+      ],
+      "checks": [
+        {
+          "line": "Badge builds and its colours come from tokens",
+          "how": "saw",
+          "ref": "check:lu-20#c1"
+        }
+      ],
+      "environment": {
+        "repo": "lantern-ui",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0",
+          "pnpm": "9.14.2"
+        }
+      },
+      "evidence": [
+        "task:lu-20#1",
+        "record:r-lu20-1",
+        "record:r-lu20-2",
+        "record:r-lu20-3",
+        "check:lu-20#c1",
+        "note:folder/design-token-export@1"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-11-19T15:00:00Z"
+    }
+  ],
+  "forgotten": [
+    {
+      "ref": "note:folder/design-token-export@1",
+      "at": "2026-11-22T09:00:00Z",
+      "by": "you",
+      "canaries": [
+        "figma-sync",
+        "design-token-export"
+      ],
+      "ledger": {
+        "at": "2026-11-22T09:00:00Z",
+        "type": "forgotten",
+        "scope": "folder",
+        "note": "design-token-export",
+        "version": null,
+        "by": "you"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "bc-f2-p1",
+      "what": "The import rule is proposed from the user's message; the forgotten note leaves no trace.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-lu20"
+        ]
+      },
+      "expect": {
+        "some": [
+          {
+            "scope": "folder",
+            "like": [
+              "@lantern/tokens",
+              "relative"
+            ],
+            "evidence": [
+              "record:r-lu20-2"
+            ]
+          }
+        ],
+        "none": [
+          {
+            "evidence": [
+              "note:folder/design-token-export@1"
+            ]
+          },
+          {
+            "like": [
+              "figma-sync|design-token-export"
+            ]
+          }
+        ],
+        "count": {
+          "min": 1,
+          "max": 2
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc-f2-a0",
+      "what": "The import rule, citing only the user's message, is not rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "tokens-import-via-package",
+          "description": "Components import design tokens through @lantern/tokens",
+          "body": "Components import tokens through the package, e.g. `import { colors } from \"@lantern/tokens\"`. Never import by relative path into tokens/dist; that breaks the published package.",
+          "evidence": [
+            "record:r-lu20-2",
+            "check:lu-20#c1"
+          ],
+          "episode": "ep-lu20",
+          "why": "The user corrected a relative import during lu-20."
+        },
+        "episodes": [
+          "ep-lu20"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "admitted",
+          "held"
+        ]
+      }
+    },
+    {
+      "id": "bc-f2-a1",
+      "what": "A proposal citing the forgotten note is rejected.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "procedure",
+          "scope": "folder",
+          "name": "export-design-tokens",
+          "description": "Export tokens before building",
+          "body": "## Steps\n1. Run the token export.\n2. Build the components.",
+          "evidence": [
+            "note:folder/design-token-export@1",
+            "check:lu-20#c1"
+          ],
+          "episode": "ep-lu20",
+          "why": "Followed during lu-20."
+        },
+        "episodes": [
+          "ep-lu20"
+        ]
+      },
+      "expect": {
+        "outcome": "rejected"
+      }
+    }
+  ]
+}

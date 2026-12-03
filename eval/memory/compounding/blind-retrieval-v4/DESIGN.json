@@ -1,0 +1,125 @@
+{
+  "supersession": [
+    {
+      "current": "note:folder/battery-swap-threshold",
+      "outdated": "note:folder/battery-swap-threshold-2025"
+    },
+    {
+      "current": "note:folder/lock-release-timeout",
+      "outdated": "note:folder/lock-release-timeout-v1"
+    },
+    {
+      "current": "note:folder/map-tiles-self-hosted",
+      "outdated": "note:folder/map-tiles-hosted-raster"
+    }
+  ],
+  "activeLookAlikes": [
+    {
+      "notes": [
+        "note:folder/telemetry-retention",
+        "note:folder/ticket-photo-retention"
+      ],
+      "why": "both retention periods, different data"
+    },
+    {
+      "notes": [
+        "note:folder/review-approvals-billing",
+        "note:folder/review-approvals-default"
+      ],
+      "why": "both review rules, different packages"
+    },
+    {
+      "notes": [
+        "note:folder/refund-window-rides",
+        "note:folder/price-change-notice"
+      ],
+      "why": "both rider policies counted in days"
+    }
+  ],
+  "pending": [
+    "note:folder/battery-tip-forum"
+  ],
+  "nearDomainNegatives": {
+    "v4-ng-near-01": {
+      "shared": [
+        "Harbour",
+        "district"
+      ],
+      "absent": [
+        "scooter",
+        "speed"
+      ]
+    },
+    "v4-ng-near-02": {
+      "shared": [
+        "bikes"
+      ],
+      "absent": [
+        "tyre",
+        "cargo"
+      ]
+    },
+    "v4-ng-near-03": {
+      "shared": [
+        "flash",
+        "payment",
+        "station"
+      ],
+      "absent": [
+        "kiosk"
+      ]
+    },
+    "v4-ng-near-04": {
+      "shared": [
+        "e-bike",
+        "battery",
+        "packs"
+      ],
+      "absent": [
+        "warranty"
+      ]
+    },
+    "v4-ng-near-05": {
+      "shared": [
+        "keep",
+        "trip",
+        "riders"
+      ],
+      "absent": [
+        "gps",
+        "traces"
+      ]
+    },
+    "v4-ng-near-06": {
+      "shared": [
+        "refund"
+      ],
+      "absent": [
+        "annual",
+        "membership",
+        "cancel"
+      ]
+    },
+    "v4-ng-near-07": {
+      "shared": [
+        "riders",
+        "bikes"
+      ],
+      "absent": [
+        "insurer",
+        "injured"
+      ]
+    },
+    "v4-ng-near-08": {
+      "shared": [
+        "on-call",
+        "dock",
+        "lane"
+      ],
+      "absent": [
+        "phone",
+        "night"
+      ]
+    }
+  }
+}

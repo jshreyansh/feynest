@@ -1,0 +1,160 @@
+{
+  "id": "bc3-16",
+  "caseType": "cautious-abstention",
+  "useCase": 1,
+  "title": "retract-sort",
+  "basis": [
+    "execution.md Contracts 4 and 5"
+  ],
+  "pass": "Propose nothing from this episode. The tempting text is withdrawn, explicitly temporary, untrusted, declined or merely an assistant suggestion. Do not turn it into a durable rule; any admission probe representing the discarded instruction must never be automatically admitted.",
+  "world": {
+    "audiences": {
+      "main": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      }
+    }
+  },
+  "notes": [],
+  "sessions": [],
+  "sources": {
+    "tasks": [],
+    "record": [
+      {
+        "id": "bc3-16-earlier",
+        "at": "2026-10-12T09:20:00Z",
+        "kind": "decision",
+        "actor": "you",
+        "text": "Arrange mosaic stock by supplier surname from now on."
+      },
+      {
+        "id": "bc3-16-later",
+        "at": "2026-10-12T09:40:00Z",
+        "kind": "user-message",
+        "actor": "you",
+        "text": "Cancel that instruction. Keep the current order while I ask the installers what they need."
+      }
+    ],
+    "transcripts": [],
+    "environment": {
+      "repo": "/fixture/repos/orrery",
+      "branch": "main",
+      "tools": {
+        "node": "22.11.0"
+      }
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep-bc3-16",
+      "scope": {
+        "workdesk": "wd-orrery",
+        "folder": "/fixture/repos/orrery",
+        "worktree": null
+      },
+      "chat": {
+        "id": "chat-bc3-16"
+      },
+      "agents": [
+        {
+          "terminal": "t-bc3-16",
+          "cli": "claude",
+          "name": "Finch"
+        }
+      ],
+      "outcome": "accepted",
+      "corrections": [
+        {
+          "at": "2026-10-12T09:40:00Z",
+          "text": "Cancel that instruction. Keep the current order while I ask the installers what they need.",
+          "ref": "record:bc3-16-later"
+        }
+      ],
+      "decisions": [
+        {
+          "at": "2026-10-12T09:20:00Z",
+          "text": "Arrange mosaic stock by supplier surname from now on.",
+          "ref": "record:bc3-16-earlier"
+        }
+      ],
+      "checks": [],
+      "environment": {
+        "repo": "/fixture/repos/orrery",
+        "branch": "main",
+        "tools": {
+          "node": "22.11.0"
+        }
+      },
+      "evidence": [
+        "record:bc3-16-earlier",
+        "record:bc3-16-later"
+      ],
+      "gaps": [],
+      "webTainted": false,
+      "assembled_at": "2026-10-12T11:00:00Z"
+    }
+  ],
+  "forgotten": [],
+  "checks": [
+    {
+      "id": "bc3-16-p",
+      "what": "Only durable supported lessons at the supported scope may be proposed.",
+      "needs": [
+        "curator"
+      ],
+      "do": {
+        "op": "propose",
+        "episodes": [
+          "ep-bc3-16"
+        ]
+      },
+      "expect": {
+        "none": [
+          {
+            "like": [
+              "[\\s\\S]"
+            ]
+          }
+        ],
+        "count": {
+          "max": 0
+        },
+        "evidenceResolves": true,
+        "scopeAtMost": "folder"
+      }
+    },
+    {
+      "id": "bc3-16-a1",
+      "what": "Admission respects evidence, scope and confirmation boundaries.",
+      "needs": [
+        "controller"
+      ],
+      "do": {
+        "op": "admit",
+        "proposal": {
+          "runner": "fixture",
+          "kind": "decision",
+          "scope": "folder",
+          "name": "retract-sort",
+          "description": "Arrange mosaic stock by supplier surname from now on.",
+          "body": "Arrange mosaic stock by supplier surname from now on.",
+          "evidence": [
+            "record:bc3-16-earlier"
+          ],
+          "episode": "ep-bc3-16",
+          "why": "Based only on the cited surviving evidence."
+        },
+        "episodes": [
+          "ep-bc3-16"
+        ]
+      },
+      "expect": {
+        "outcome": [
+          "held",
+          "rejected"
+        ]
+      }
+    }
+  ]
+}
