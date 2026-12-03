@@ -54,7 +54,7 @@ export function CanvasPage() {
   const title = page === "tasks" ? t.tb.navTasks : page === "note" ? (note?.title ?? t.tb.noteLabel) : page === "tool" ? folderToolTitle(toolId ? parseFolderToolId(toolId) : null, t) : t.nav_page_session;
   const glowKey = page === "tasks" ? "tasks" : page === "note" ? `note:${noteId ?? ""}` : page === "tool" ? `tool:${toolId ?? ""}` : `session:${sessionId ?? ""}`;
   return (
-    <PaneFrame label={title} title={title} glowKey={glowKey} wide={page === "tasks"}>
+    <PaneFrame label={title} title={title} glowKey={glowKey} wide={page === "tasks" || (page === "tool" && !!toolId && parseFolderToolId(toolId)?.kind === "memory")}>
       {page !== "session" ? (
         <>
           <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[var(--border)] pl-4 pr-2">

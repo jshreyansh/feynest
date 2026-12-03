@@ -36,3 +36,43 @@ export interface CuratorSetupStatus {
   /** v1 policy, fixed: every proposal is held for review; no automatic admission or graduation. */
   policy: { confirmOnly: true; automatic: false; graduation: false };
 }
+
+/**
+ * A curator proposal as the Memory view shows it (window.tacit.curator.reviews):
+ * what it would save, where, why the curator thinks so, and its state.
+ */
+export interface CuratorReviewItem {
+  batch: string;
+  item: string;
+  state: "held" | "rejected" | "admitted" | "undone" | "conflict" | "applying" | "undoing" | "skipped";
+  kind: "decision" | "preference" | "fact" | "procedure";
+  scope: "you" | "workdesk" | "folder" | "worktree";
+  place: { workdeskId: string | null; folder: string | null; worktree: string | null };
+  name: string;
+  description: string;
+  body: string;
+  /** The curator's own reason. */
+  why: string;
+  /** The person's words it cites, verbatim from the episode. */
+  quotes: Array<{ text: string; at: string }>;
+  /** Board tasks it learned from: id and try number. */
+  tasks: Array<{ id: string; n: number; try: number }>;
+  /** What only the person may decide here (you scope, a paraphrase, a replacement). */
+  review: string | null;
+  tainted: boolean;
+  replaces: string | null;
+  runner: string;
+  /** When the run proposed it. */
+  at: string | null;
+  error: string | null;
+}
+
+export interface CuratorReviews {
+  items: CuratorReviewItem[];
+  /** Today's counts, from the review audit. */
+  today: { proposed: number; saved: number; rejected: number };
+  /** The latest review events, newest first. */
+  log: Array<{ at: string; type: string; by: string }>;
+}
+
+export type CuratorReviewAct = { batch: string; item: string; act: "approve" | "reject" | "undo"; taintedReviewed?: boolean };

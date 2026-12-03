@@ -1327,16 +1327,22 @@ export interface TacitAPI {
     view: (request: import("../../shared/memory").MemoryViewRequest) => Promise<import("../../shared/memory").MemoryViewData | null>;
     /** A saved note's status now, or null when it's gone. */
     noteStatus: (filePath: string) => Promise<import("../../shared/memory").MemoryNote["status"] | null>;
-    /** The person's approve, edit, forget or new note. */
+    /** The person's approve, edit, forget, keep, restore or new note. */
     act: (action: import("../../shared/memory").MemoryAction) => Promise<{ ok: boolean; reason?: string; version?: number }>;
+    /** One note in full: earlier versions, what happened to it, and the curator's reason. */
+    detail: (filePath: string) => Promise<import("../../shared/memory").MemoryNoteDetail | null>;
     launchBrief: (terminalId: string) => Promise<import("../../shared/memory").LaunchBrief | null>;
     onLaunchBrief: (callback: (terminalId: string) => void) => () => void;
     /** Anything in Tacit's memory changed. */
     onStoreChanged: (callback: () => void) => () => void;
   };
-  /** The memory curator: which runner, its model, and status. Confirm-only; no panel yet (T-31). */
+  /** The memory curator: which runner, its model, status, and its proposals. Confirm-only. */
   curator: {
     status: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    /** Its proposals for a workdesk, for the Memory view. */
+    reviews: (workdeskId: string) => Promise<import("../../shared/curator").CuratorReviews | null>;
+    /** The person's Save, Reject or Undo on a proposal. */
+    review: (act: import("../../shared/curator").CuratorReviewAct) => Promise<{ ok: boolean; reason?: string }>;
     choose: (choice: import("../../shared/curator").CuratorChoice) => Promise<{ ok: boolean; reason?: string; status: import("../../shared/curator").CuratorSetupStatus } | null>;
     /** Starts or resumes the pinned model download; only on the person's click. */
     downloadModel: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;

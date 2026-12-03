@@ -6,6 +6,7 @@ import {
   MEMORY_SCOPES,
   type MemoryAction,
   type MemoryKind,
+  type MemoryNoteDetail,
   type MemoryScope,
   type MemoryViewData,
   type MemoryViewRequest,
@@ -42,7 +43,7 @@ export function readMemoryView(store: MemoryStore, request: MemoryViewRequest): 
     .map((p) => store.placeOf(p))
     .filter((p) => p.folder === folder && p.worktree)
     .map((p) => ({ path: p.worktree!, notes: store.list("worktree", p) }));
-  return {
+  const data: MemoryViewData = {
     you: workdeskId ? store.list("you", place) : [],
     workdesk: workdeskId ? store.list("workdesk", place) : [],
     pending: workdeskId ? store.pending() : [],
@@ -51,6 +52,31 @@ export function readMemoryView(store: MemoryStore, request: MemoryViewRequest): 
     worktrees,
     native: folder ? [{ cli: "claude", dir: store.claudeMemoryDir(folder), notes: store.claudeMemory(folder) }] : [],
   };
+  data.usage = store.usageOf([...data.you, ...data.workdesk, ...data.folder, ...worktrees.flatMap((w) => w.notes)]);
+  return data;
+}
+
+/**
+ * One note for the reader: versions and ledger, and (when the curator
+ * proposed it) the curator's reason and the words it cited, looked up by the
+ * admission's ledger marker.
+ */
+export function readNoteDetail(
+  store: MemoryStore,
+  filePath: unknown,
+  curatorFor?: (reviewItem: string) => MemoryNoteDetail["curator"],
+): MemoryNoteDetail | null {
+  if (typeof filePath !== "string" || filePath.length > 4096) return null;
+  const detail = store.detailAt(filePath);
+  if (!detail) return null;
+  let curator: MemoryNoteDetail["curator"] = null;
+  if (curatorFor) {
+    for (const e of detail.events) {
+      const marker = e.reason?.match(/^curator:([^:]+):applying$/);
+      if (marker) curator = curatorFor(marker[1]) ?? curator;
+    }
+  }
+  return { ...detail, curator };
 }
 
 function answer(change: MemoryChange): { ok: boolean; reason?: string; version?: number } {
@@ -79,6 +105,13 @@ export function applyMemoryAction(store: MemoryStore, raw: unknown): { ok: boole
     case "delete":
       if (typeof action.filePath !== "string") return { ok: false, reason: "no such note" };
       return answer(store.actOnNote(action.filePath, action.action, opts));
+    case "keep":
+      if (typeof action.filePath !== "string") return { ok: false, reason: "no such note" };
+      return answer(store.keepAt(action.filePath, opts));
+    case "restore-version":
+      if (typeof action.filePath !== "string") return { ok: false, reason: "no such note" };
+      if (!Number.isInteger(action.from) || action.from < 1) return { ok: false, reason: "invalid version" };
+      return answer(store.restoreVersionAtFile(action.filePath, action.from, opts));
     case "edit": {
       if (typeof action.filePath !== "string") return { ok: false, reason: "no such note" };
       const change: { description?: string; body?: string } = {};
@@ -122,8 +155,14 @@ export function registerMemoryIpc(options: {
   store: MemoryStore;
   isAppSender: (event: IpcMainInvokeEvent) => boolean;
   notifyChanged: () => void;
+  /** The curator's reason and cited words for a review item, if it has one. */
+  curatorFor?: (reviewItem: string) => MemoryNoteDetail["curator"];
 }): () => void {
-  const { ipcMain, store, isAppSender, notifyChanged } = options;
+  const { ipcMain, store, isAppSender, notifyChanged, curatorFor } = options;
+  ipcMain.handle("memory:detail", (event, filePath: unknown) => {
+    if (!isAppSender(event)) return null;
+    return readNoteDetail(store, filePath, curatorFor);
+  });
   ipcMain.handle("memory:view", (event, request: unknown) => {
     if (!isAppSender(event)) return null;
     return readMemoryView(store, (request ?? {}) as MemoryViewRequest);

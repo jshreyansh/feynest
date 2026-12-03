@@ -6,6 +6,7 @@ import { useT } from "../i18n/useT";
 import { findTerminal } from "../actions/terminalLookup";
 import { openFolderTool, workdeskMemoryTool } from "../actions/folderTools";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import { useMemoryFocus } from "./memory/memoryFocus";
 
 /**
  * "Started with memory": what an agent was told from Tacit's memory when it
@@ -167,6 +168,7 @@ function BriefPopover({ brief, anchor, terminalId, onClose }: { brief: LaunchBri
   const natives = [...new Set(brief.items.filter((i) => i.native).map((i) => i.native!))];
   for (const native of natives) groups.push({ title: t.mem_native(NATIVE_LABEL[native] ?? native), items: brief.items.filter((i) => i.native === native) });
   const openMemory = () => {
+    useMemoryFocus.getState().setAgent(terminalId);
     const found = findTerminal(terminalId);
     const workdesk = useCanvasRegistryStore.getState().activeCanvasId;
     if (found) openFolderTool({ kind: "memory", path: found.worktree.path });

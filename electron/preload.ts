@@ -981,6 +981,9 @@ contextBridge.exposeInMainWorld("tacit", {
     /** The person's approve, edit, forget or new note. */
     act: (action: import("../shared/memory").MemoryAction) =>
       ipcRenderer.invoke("memory:act", action) as Promise<{ ok: boolean; reason?: string; version?: number }>,
+    /** One note in full: earlier versions, what happened to it, and the curator's reason. */
+    detail: (filePath: string) =>
+      ipcRenderer.invoke("memory:detail", filePath) as Promise<import("../shared/memory").MemoryNoteDetail | null>,
     /** What an agent was told at its latest launch. */
     launchBrief: (terminalId: string) =>
       ipcRenderer.invoke("memory:launch-brief", terminalId) as Promise<import("../shared/memory").LaunchBrief | null>,
@@ -996,9 +999,13 @@ contextBridge.exposeInMainWorld("tacit", {
       return () => ipcRenderer.removeListener("memory:store-changed", listener);
     },
   },
-  /** The memory curator: which runner, its model, and status. Confirm-only; no panel yet (T-31). */
+  /** The memory curator: which runner, its model, status, and its proposals. Confirm-only. */
   curator: {
     status: () => ipcRenderer.invoke("curator:status") as Promise<import("../shared/curator").CuratorSetupStatus | null>,
+    /** Its proposals for a workdesk, for the Memory view. */
+    reviews: (workdeskId: string) => ipcRenderer.invoke("curator:reviews", workdeskId) as Promise<import("../shared/curator").CuratorReviews | null>,
+    /** The person's Save, Reject or Undo on a proposal. */
+    review: (act: import("../shared/curator").CuratorReviewAct) => ipcRenderer.invoke("curator:review", act) as Promise<{ ok: boolean; reason?: string }>,
     /** none, local, or { runner: "agent", terminal, cli: "claude" | "opencode" }. */
     choose: (choice: import("../shared/curator").CuratorChoice) =>
       ipcRenderer.invoke("curator:choose", choice) as Promise<{ ok: boolean; reason?: string; status: import("../shared/curator").CuratorSetupStatus } | null>,

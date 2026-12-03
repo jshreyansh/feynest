@@ -342,8 +342,12 @@ export class MemoryStore {
    * the ledger records who undid it.
    */
   unsupersede(scope: MemoryScope, place: MemoryPlace, newer: string, older: string, opts: MemoryWriteOptions & { now?: string } = {}): MemoryChange {
-    const t = this.target(scope, place);
+    return this.unsupersedeAt(this.target(scope, place), newer, older, opts);
+  }
+
+  private unsupersedeAt(t: Target | null, newer: string, older: string, opts: MemoryWriteOptions & { now?: string }): MemoryChange {
     if (!t) return { ok: false, reason: "no-scope" };
+    const { scope } = t;
     const old = readNote(path.join(t.dir, `${slugify(older)}${NOTE_EXT}`), scope, null);
     if (!old) return { ok: false, reason: "missing", detail: `no ${scope} note named ${slugify(older)}` };
     if (old.status !== "outdated" || old.replacedBy !== slugify(newer)) {
@@ -451,8 +455,12 @@ export class MemoryStore {
    * (the current one goes to history like any overwrite). Status is kept.
    */
   restoreVersion(scope: MemoryScope, place: MemoryPlace, name: string, version: number, opts: MemoryWriteOptions & { now?: string } = {}): MemoryChange {
-    const dir = this.dirFor(scope, place);
-    if (!dir) return { ok: false, reason: "no-scope" };
+    return this.restoreVersionAt(this.target(scope, place), name, version, opts);
+  }
+
+  private restoreVersionAt(t: Target | null, name: string, version: number, opts: MemoryWriteOptions & { now?: string }): MemoryChange {
+    if (!t) return { ok: false, reason: "no-scope" };
+    const { dir, scope } = t;
     const now = opts.now ?? new Date().toISOString();
     const result = this.withLock(dir, (): MemoryChange => {
       const note = readNote(path.join(dir, `${slugify(name)}${NOTE_EXT}`), scope, null);
@@ -692,6 +700,73 @@ export class MemoryStore {
       default:
         return this.editAt(t, note.name, action, { ...o, approve: true });
     }
+  }
+
+  /**
+   * The person's Keep on an outdated note (the Memory view): the note that
+   * replaced it no longer does, and both are current. Only for a note that
+   * was superseded; the same path as `unsupersede`.
+   */
+  keepAt(filePath: string, opts: { now?: string; expectedVersion?: number } = {}): MemoryChange {
+    const located = this.locate(filePath);
+    const note = located ? readNote(located.file, located.scope, null) : null;
+    if (!located || !note) return { ok: false, reason: "missing" };
+    if (note.status !== "outdated" || !note.replacedBy) return { ok: false, reason: "state", detail: `${note.name} was not replaced` };
+    return this.unsupersedeAt({ dir: located.dir, scope: located.scope }, note.replacedBy, note.name, { now: opts.now, by: "you", expectedVersion: opts.expectedVersion });
+  }
+
+  /** The person's restore of an earlier version, by the note's file: a new version, nothing deleted. */
+  restoreVersionAtFile(filePath: string, version: number, opts: { now?: string; expectedVersion?: number } = {}): MemoryChange {
+    const located = this.locate(filePath);
+    const note = located ? readNote(located.file, located.scope, null) : null;
+    if (!located || !note) return { ok: false, reason: "missing" };
+    return this.restoreVersionAt({ dir: located.dir, scope: located.scope }, note.name, version, { now: opts.now, by: "you", expectedVersion: opts.expectedVersion });
+  }
+
+  /**
+   * What the Memory view shows about one note, read-only: its earlier
+   * versions (newest first) and what the ledger says happened to it.
+   */
+  detailAt(filePath: string): { note: MemoryNote; versions: Array<{ version: number; description: string; body: string; updated: string; author: string }>; events: LedgerEvent[] } | null {
+    const located = this.locate(filePath);
+    const note = located ? readNote(located.file, located.scope, null) : null;
+    if (!located || !note) return null;
+    const place = this.placeKey(located.dir);
+    const versions = this.historyIn(located.dir, located.scope, note.name)
+      .filter((v) => v.version < note.version)
+      .reverse()
+      .map((v) => ({ version: v.version, description: v.note.description, body: v.note.body, updated: v.note.updated, author: v.note.author }));
+    const events = this.readLedger().filter((e) => e.scope === located.scope && e.note === note.name && (e.place === undefined || e.place === place));
+    return { note, versions, events };
+  }
+
+  /**
+   * How often each note was given to an agent or verified, from the ledger,
+   * keyed by its file. One read of the ledger for the whole list.
+   */
+  usageOf(notes: readonly MemoryNote[]): Record<string, { served: number; lastServed: string | null; verified: number; worked: number }> {
+    const wanted = new Map<string, string>();
+    for (const n of notes) {
+      if (!n.filePath) continue;
+      const located = this.locate(n.filePath);
+      if (located) wanted.set(`${located.scope}|${this.placeKey(located.dir)}|${n.name}`, n.filePath);
+    }
+    const out: Record<string, { served: number; lastServed: string | null; verified: number; worked: number }> = {};
+    if (wanted.size === 0) return out;
+    for (const e of this.readLedger()) {
+      if (e.type !== "served" && e.type !== "outcome") continue;
+      const file = wanted.get(`${e.scope}|${e.place ?? ""}|${e.note}`);
+      if (!file) continue;
+      const u = (out[file] ??= { served: 0, lastServed: null, verified: 0, worked: 0 });
+      if (e.type === "served") {
+        u.served += 1;
+        if (!u.lastServed || e.at > u.lastServed) u.lastServed = e.at;
+      } else if (e.detail?.verified === true) {
+        u.verified += 1;
+        if (e.detail.ok === true) u.worked += 1;
+      }
+    }
+    return out;
   }
 
   /**

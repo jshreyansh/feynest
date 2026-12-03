@@ -839,15 +839,39 @@ export interface MemoryViewData {
   worktrees: Array<{ path: string; notes: MemoryNote[] }>;
   /** Each CLI's own memory for the folder, read-only. */
   native: Array<{ cli: string; dir: string; notes: MemoryNote[] }>;
+  /** From the ledger, by note file: how often it was given to an agent, and verified uses. */
+  usage?: Record<string, NoteUsage>;
+}
+
+export interface NoteUsage {
+  served: number;
+  lastServed: string | null;
+  /** Verified outcomes (procedures), and how many of them worked. */
+  verified: number;
+  worked: number;
+}
+
+/** One note in full, for the Memory view's reader. */
+export interface MemoryNoteDetail {
+  note: MemoryNote;
+  /** Earlier versions, newest first; the current one is `note`. */
+  versions: Array<{ version: number; description: string; body: string; updated: string; author: string }>;
+  /** What happened to it, oldest first. */
+  events: LedgerEvent[];
+  /** When the curator proposed it: its reason and the person's words it cited. */
+  curator: { why: string; quotes: Array<{ text: string; at: string }>; runner: string } | null;
 }
 
 /**
  * The person's actions in the Memory view. `version` is the note's version
  * as shown; when it has changed since, nothing happens and the answer is a
- * conflict. forget retires (archived); delete erases.
+ * conflict. forget retires (archived); delete erases. keep undoes a
+ * supersession (the outdated note is current again, unlinked);
+ * restore-version brings back version `from` as a new version.
  */
 export type MemoryAction =
-  | { action: "approve" | "reject" | "restore" | "forget" | "delete"; filePath: string; version?: number }
+  | { action: "approve" | "reject" | "restore" | "forget" | "delete" | "keep"; filePath: string; version?: number }
+  | { action: "restore-version"; filePath: string; from: number; version?: number }
   | { action: "edit"; filePath: string; description?: string; body?: string; version?: number }
   | {
       action: "add";

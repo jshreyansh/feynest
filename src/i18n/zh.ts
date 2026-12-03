@@ -1,7 +1,9 @@
 import { taskWords } from "./tasks.zh";
+import { memoryWords } from "./memory.zh";
 
 export const zh = {
   tb: taskWords,
+  mp: memoryWords,
   chat_compact: "压缩上下文",
   chat_compacting: "正在压缩…",
   chat_compact_failed: "上下文压缩未完成",

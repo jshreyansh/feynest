@@ -269,6 +269,8 @@ import { HookReceiver } from "./hook-receiver";
 import { CaptureService, getCaptureDir, makeRecordPrivate } from "./capture-service";
 import { TranscriptKeeper } from "./transcript-keeper";
 import { MemoryCuratorController, storeContext } from "./memory-curator";
+import { curatorWhy, reviewItems } from "./curator-review";
+import type { CuratorReviewAct } from "../shared/curator";
 import { MemoryCuratorService } from "./memory-curator-service";
 import { CuratorModelStore, developmentModelPath } from "./curator-model";
 import { llamaPicker, llamaJudge, resolveLlamaRuntime } from "./curator-llama";
@@ -1061,8 +1063,20 @@ process.env.HYDRA_BUILTIN_ROLES_DIR = path.join(getCliDir(), "roles", "builtin")
 const memoryStore = new MemoryStore(path.join(TACIT_DIR, "memory"));
 // Unconfigured until the person chooses a runner (curatorSetup below).
 let curatorController: MemoryCuratorController | undefined;
+/**
+ * The controller's trusted actor: "you" only while the main window's own
+ * Save, Reject or Undo on a proposal runs (curator:review below, which is
+ * synchronous). Runners and agents never reach it, and nothing here can
+ * turn on automatic saving (setAutomatic has no IPC): confirm-only v1.
+ */
+let curatorUserAct = false;
+const curator = () => curatorController ??= new MemoryCuratorController(memoryStore, { actor: () => (curatorUserAct ? "you" : null) });
+const asYou = <T>(fn: () => T): T => {
+  curatorUserAct = true;
+  try { return fn(); } finally { curatorUserAct = false; }
+};
 const curatorService = new MemoryCuratorService({
-  get controller() { return curatorController ??= new MemoryCuratorController(memoryStore); },
+  get controller() { return curator(); },
   episodes: episodeService.store, assembler: episodeService,
   idle: () => !telemetryService.anyTerminalRunning(),
   whenEvidenceIdle: () => transcriptKeeper.whenIdle(),
@@ -1073,7 +1087,8 @@ const curatorService = new MemoryCuratorService({
  * V1: none until the person assigns an agent. Local inference is retained
  * behind TACIT_EXPERIMENTAL_LOCAL_CURATOR=1 for a later round; no runtime
  * ships in the standard package.
- * Confirm-only (v1): the controller has no actor, so nothing is admitted or
+ * Confirm-only (v1): the controller's actor is "you" only inside the
+ * person's own review actions (curator:review), so nothing is admitted or
  * graduated without the person's review.
  */
 const CURATOR_DIR = path.join(app.getPath("userData"), "curator");
@@ -3649,6 +3664,43 @@ function setupIpc() {
     store: memoryStore,
     isAppSender: isMainWindowSender,
     notifyChanged: () => sendToWindow(mainWindow, "memory:store-changed", null),
+    curatorFor: (item) => {
+      try { return curatorWhy(curator().snapshot(), item); } catch { return null; }
+    },
+  });
+
+  // The curator's proposals, for the Memory view's "Waiting to join" shelves,
+  // and the person's Save, Reject and Undo on them (the controller's confirm path).
+  ipcMain.handle("curator:reviews", (event, workdeskId: unknown) => {
+    if (!isMainWindowSender(event)) return null;
+    const id = typeof workdeskId === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(workdeskId) ? workdeskId : null;
+    try { return reviewItems(curator().snapshot(), id); }
+    catch (error) { console.warn("[curator] reading reviews failed", error); return null; }
+  });
+  ipcMain.handle("curator:review", (event, raw: unknown) => {
+    if (!isMainWindowSender(event)) return { ok: false, reason: "not allowed" };
+    const a = raw as CuratorReviewAct | null;
+    if (!a || typeof a.batch !== "string" || typeof a.item !== "string" || !["approve", "reject", "undo"].includes(a.act)) return { ok: false, reason: "invalid" };
+    try {
+      const c = curator();
+      let ok = false;
+      let reason: string | undefined;
+      if (a.act === "approve") {
+        const result = asYou(() => c.approve(a.batch, a.item, { taintedReviewed: a.taintedReviewed === true }));
+        ok = result.action === "add" || result.action === "update";
+        if (!ok) reason = "reason" in result && typeof result.reason === "string" ? result.reason : result.action;
+      } else if (a.act === "reject") {
+        ok = asYou(() => c.reject(a.batch, a.item));
+        if (!ok) reason = "It isn't waiting any more";
+      } else {
+        ok = asYou(() => c.undo(a.batch, a.item));
+        if (!ok) reason = "The note changed since it was saved";
+      }
+      sendToWindow(mainWindow, "memory:store-changed", null);
+      return { ok, reason };
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : "Couldn't do that" };
+    }
   });
 
   // The curator's runner, model and status (electron/curator-setup.ts). No

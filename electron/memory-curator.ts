@@ -235,6 +235,10 @@ export class MemoryCuratorController {
   }
   private context(place: MemoryPlace): ValidationContext { return storeContext(this.store, place, this.options.resolveEvidence); }
   list(): ReviewBatch[] { return this.locked(() => Object.values(this.state.batches).map(s => s.batch)); }
+  /** Read-only, for the person's review in the Memory view: each batch with its audience and episodes, and the audit. */
+  snapshot(): { batches: Array<{ batch: ReviewBatch; place: MemoryPlace; episodes: readonly CuratorEpisode[] }>; audit: CuratorState["audit"] } {
+    return this.locked(() => ({ batches: Object.values(this.state.batches).map(s => ({ batch: s.batch, place: s.place, episodes: s.episodes })), audit: this.state.audit }));
+  }
 
   propose(inputs: readonly unknown[], episodes: readonly CuratorEpisode[], place: MemoryPlace): ReviewBatch {
     if (inputs.length > 100) throw new Error("Review batch exceeds 100 items");
