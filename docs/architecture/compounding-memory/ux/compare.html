@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Memory: pick a direction</title>
+<link rel="stylesheet" href="shared/fonts.css">
+<link rel="stylesheet" href="shared/tacit.css">
+<style>
+body { overflow: auto; }
+.wrap { padding: 22px 28px 24px; max-width: 1440px; margin: 0 auto; }
+header { display: flex; align-items: baseline; gap: 16px; margin-bottom: 16px; }
+header h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: var(--tracking-display); }
+header p { margin: 0; color: var(--text-secondary); font-size: var(--text-base); }
+.dirs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.dir { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 16px; corner-shape: squircle; background: var(--surface); overflow: clip; }
+.dir.rec { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.dir a.shot { display: block; aspect-ratio: 1440 / 900; background: #111 center top / cover no-repeat; border-bottom: 1px solid var(--border); }
+.dir a.shot:hover { filter: brightness(1.08); }
+.dir .b { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.dir h2 { margin: 0; font-size: 15px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.dir h2 .tag { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 9px; background: var(--accent); color: var(--accent-foreground); }
+.dir .idea { margin: 0; font-size: 13px; line-height: 1.5; }
+.dir dl { margin: 0; display: grid; grid-template-columns: 74px 1fr; gap: 4px 10px; font-size: 12px; line-height: 1.45; }
+.dir dt { color: var(--text-muted); }
+.dir dd { margin: 0; color: var(--text-secondary); }
+.dir .open { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
+.dir .open a { font-size: 12px; color: var(--link); }
+.diff { margin-top: 16px; display: grid; grid-template-columns: 1fr 340px; gap: 18px; align-items: start; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.45; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--text-muted); font-weight: 500; }
+td:first-child { color: var(--text-primary); white-space: nowrap; }
+td { color: var(--text-secondary); }
+.rec-box { border-radius: 14px; corner-shape: squircle; border: 1px solid var(--border); padding: 12px 14px; font-size: 12.5px; line-height: 1.55; color: var(--text-secondary); }
+.rec-box b { color: var(--text-primary); font-weight: 600; }
+.rec-box p { margin: 0 0 8px; }
+.rec-box p:last-child { margin: 0; color: var(--text-muted); font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>Memory: pick a direction</h1><p>Three ways to show what agents know. All use the same sample notes. Each covers find, read with scope and why, approve, undo a replacement, and what an agent started with.</p></header>
+  <div class="dirs">
+    <article class="dir rec">
+      <a class="shot" href="a-layers.html" style="background-image:url(screenshots/a-1-layers.png)" aria-label="Open direction A"></a>
+      <div class="b">
+        <h2>A. Layers <span class="tag">Recommended</span></h2>
+        <p class="idea">The four scopes are a stack you can see, broadest at the top. Pick a layer to read it. Proposals wait on the layer they'd join.</p>
+        <dl><dt>Best at</dt><dd>Showing where a note lives and what an agent gets. Pick an agent and the notes it didn't get fade out.</dd>
+            <dt>Costs</dt><dd>Approving many notes means visiting each layer.</dd></dl>
+        <div class="open"><a href="a-layers.html">Open</a><a href="a-layers.html?agent=claude7&layer=workdesk">Started with</a><a href="a-layers.html?q=dev%20app">Search</a></div>
+      </div>
+    </article>
+    <article class="dir">
+      <a class="shot" href="b-review-desk.html" style="background-image:url(screenshots/b-1-review.png)" aria-label="Open direction B"></a>
+      <div class="b">
+        <h2>B. Review desk</h2>
+        <p class="idea">A queue for deciding, one card per proposal with its evidence and its effect. A Notes table and a Started with tab sit beside it.</p>
+        <dl><dt>Best at</dt><dd>Fast approve, reject and undo from the keyboard. Each decision shows its evidence.</dd>
+            <dt>Costs</dt><dd>Scope is a column, not the shape of the page.</dd></dl>
+        <div class="open"><a href="b-review-desk.html">Open</a><a href="b-review-desk.html?view=library&sel=w-v1">Notes</a><a href="b-review-desk.html?view=agents&agent=claude7">Started with</a></div>
+      </div>
+    </article>
+    <article class="dir">
+      <a class="shot" href="c-journal.html?at=journal" style="background-image:url(screenshots/c-2-journal-river.png)" aria-label="Open direction C"></a>
+      <div class="b">
+        <h2>C. Journal</h2>
+        <p class="idea">A dated record of what this workdesk learned and who got it, with an index of every note beside it. Each note shows how it got here.</p>
+        <dl><dt>Best at</dt><dd>What changed today, and undoing things saved without asking.</dd>
+            <dt>Costs</dt><dd>It isn't a reference view; finding a note goes through the index or ⌘K.</dd></dl>
+        <div class="open"><a href="c-journal.html">Open</a><a href="c-journal.html?page=w-v1">A note</a><a href="c-journal.html?find=dev%20app">Find</a></div>
+      </div>
+    </article>
+  </div>
+  <section class="diff">
+    <table>
+      <thead><tr><th>Canvas question</th><th>A. Layers</th><th>B. Review desk</th><th>C. Journal</th></tr></thead>
+      <tbody>
+        <tr><td>D. Curator agent</td><td>Hidden; a header pill opens its status and log</td><td>A tile on the canvas while it runs, plus a status strip</td><td>Hidden; each run is an entry in the journal</td></tr>
+        <tr><td>E. Proposals</td><td>No Needs-you card; the rail dot; they wait in their layer</td><td>One compact Needs-you card per run, then Review</td><td>One compact Needs-you card per run, and at the top of the journal</td></tr>
+        <tr><td>F. Graduation</td><td>"Ask me / On its own" for each kind in the curator popover</td><td>"Save decisions without asking" on the card, offered after 10 unchanged saves</td><td>Opt in for each kind in Settings; automatic saves listed with Undo</td></tr>
+        <tr><td>B. Corrections</td><td colspan="3">The curator reads them from the chat. "Remember this" adds the note straight to where proposals wait in each direction.</td></tr>
+        <tr><td>A, C, G, H</td><td colspan="3">Same in all three:
+          <br>A: a chat without a task gives decisions and corrections only.
+          <br>C: meaning search is built in; only the local model is a download.
+          <br>G: no SKILL.md in v1.
+          <br>H: four of the five seeds appear as sample notes for you to pick from.</td></tr>
+      </tbody>
+    </table>
+    <div class="rec-box">
+      <p><b>My pick: A, with B's proposal card.</b> It is the only one where scope is the structure, which is what "designed structure, meaningful hierarchy" asked for. B's card (why it thinks so, what saving it changes) would sit on A's waiting shelf.</p>
+      <p>Pick A, B or C, or a mix. Each mockup has an "A–H answers" button. The details are in audit.md.</p>
+    </div>
+  </section>
+</div>
+</body>
+</html>

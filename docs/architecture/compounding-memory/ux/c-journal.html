@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Memory, direction C: Journal</title>
+<link rel="stylesheet" href="shared/fonts.css">
+<link rel="stylesheet" href="shared/tacit.css">
+<style>
+/* Direction C: memory reads as a dated record of what this workdesk learned, with an index of every
+   current note beside it. Each note opens as a page that shows its thread: where it came from, who
+   saved it, who got it, what replaced what. */
+.top { display: flex; align-items: center; gap: 16px; height: 56px; padding: 0 20px 0 24px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.top h1 { margin: 0; font-size: 15px; font-weight: 600; }
+.finder { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; width: 380px; border-radius: 10px; corner-shape: squircle; background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); font-size: var(--text-base); margin-left: 18px; }
+.finder:hover { border-color: var(--border-hover); }
+.finder span.l { flex: 1; text-align: left; }
+.top .spacer { flex: 1; }
+.curline { font-size: var(--text-sm); color: var(--text-secondary); display: flex; align-items: center; gap: 8px; }
+.curline .led { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); }
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; }
+.main { overflow-y: auto; }
+.col { max-width: 760px; margin: 0 auto; padding: 26px 32px 80px; }
+
+/* waiting */
+.waiting { border-radius: 18px; corner-shape: squircle; background: linear-gradient(180deg, var(--need-soft), transparent 140%); border: 1px solid color-mix(in srgb, var(--need) 30%, transparent); padding: 16px 18px 6px; margin-bottom: 30px; }
+.waiting > h2 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
+.waiting > p { margin: 0 0 14px; color: var(--text-secondary); font-size: var(--text-sm); }
+.run { border-top: 1px solid color-mix(in srgb, var(--need) 18%, var(--border)); padding: 12px 0 10px; }
+.run-h { display: flex; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--text-secondary); margin-bottom: 8px; }
+.run-h b { color: var(--text-primary); font-weight: 600; }
+.run-h .spacer { flex: 1; }
+.lesson { display: grid; grid-template-columns: 14px 1fr auto; gap: 4px 12px; padding: 9px 0; align-items: start; }
+.lesson + .lesson { border-top: 1px dashed var(--border); }
+.lesson .scope-dot { margin-top: 6px; }
+.lesson .t { font-weight: 500; font-size: 13.5px; line-height: 1.4; }
+.lesson .r { grid-column: 2; color: var(--text-secondary); line-height: 1.5; }
+.lesson .s { grid-column: 2; font-size: var(--text-xs); color: var(--text-muted); display: flex; gap: 10px; flex-wrap: wrap; }
+.lesson .s q { font-style: italic; color: var(--text-metadata); }
+.lesson .a { grid-column: 3; grid-row: 1 / span 3; display: flex; gap: 6px; }
+.lesson.done { opacity: .5; }
+.lesson .res { font-size: var(--text-xs); padding-top: 4px; }
+
+/* the journal */
+.day { position: sticky; top: 0; z-index: 2; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); padding: 10px 0 8px; margin: 0 0 4px; display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--border); }
+.day h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.day span { font-size: var(--text-sm); color: var(--text-muted); }
+.ents { list-style: none; margin: 0 0 26px; padding: 0; position: relative; }
+.ents::before { content: ""; position: absolute; left: 63px; top: 0; bottom: 0; width: 1px; background: var(--border); }
+.ent { display: grid; grid-template-columns: 52px 24px 1fr; gap: 0 12px; padding: 12px 0; position: relative; }
+.ent time { font-size: var(--text-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; text-align: right; padding-top: 2px; }
+.ent .glyph { width: 24px; height: 24px; border-radius: 8px; corner-shape: squircle; display: grid; place-items: center; background: var(--surface-hover); color: var(--text-secondary); position: relative; z-index: 1; box-shadow: 0 0 0 4px var(--bg); }
+.ent .glyph svg { width: 13px; height: 13px; }
+.ent .glyph.save { background: rgba(74,222,128,.12); color: var(--green); }
+.ent .glyph.repl { background: var(--need-soft); color: var(--need); }
+.ent .glyph.start { background: rgba(147,180,230,.13); color: var(--link); }
+.ent .glyph.auto { background: rgba(169,139,224,.14); color: var(--s-you); }
+.ent .what { font-size: var(--text-base); line-height: 1.5; color: var(--text-secondary); min-width: 0; }
+.ent .what b { color: var(--text-primary); font-weight: 500; }
+.notechip { display: flex; align-items: flex-start; gap: 10px; text-align: left; width: 100%; margin-top: 8px; padding: 10px 12px; border-radius: 12px; corner-shape: squircle; background: var(--surface); border: 1px solid var(--border); }
+.notechip:hover { border-color: var(--border-hover); }
+.notechip .scope-dot { margin-top: 6px; }
+.notechip .nt { font-weight: 500; color: var(--text-primary); line-height: 1.4; }
+.notechip .nr { font-size: var(--text-sm); color: var(--text-secondary); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.notechip .nm { font-size: var(--text-xs); color: var(--text-muted); margin-top: 6px; display: flex; gap: 10px; }
+.notechip.old .nt { text-decoration: line-through; text-decoration-color: var(--text-muted); color: var(--text-secondary); }
+.noteref { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; padding: 3px 10px 3px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); color: var(--text-primary); font-size: var(--text-sm); }
+.noteref:hover { border-color: var(--border-hover); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ent .acts { display: flex; gap: 6px; margin-top: 8px; align-items: center; font-size: var(--text-xs); color: var(--text-muted); }
+.receipt { margin-top: 8px; border-radius: 12px; corner-shape: squircle; border: 1px solid var(--border); background: var(--surface); padding: 10px 12px; }
+.receipt .bar { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; margin: 2px 0 8px; }
+.receipt .rows { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 16px; font-size: var(--text-sm); }
+.receipt .rows div { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.receipt .rows div span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.receipt .rows .stale { color: var(--need); }
+.receipt .rows .ttl { color: var(--text-muted); }
+.receipt .more { font-size: var(--text-xs); color: var(--text-muted); margin-top: 8px; }
+
+/* index */
+.index { border-left: 1px solid var(--border); overflow-y: auto; padding: 22px 18px 40px; background: #1c1b1a; }
+.index h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.index > p { margin: 0 0 16px; font-size: var(--text-sm); color: var(--text-muted); line-height: 1.45; }
+.ix-s { margin-bottom: 16px; }
+.ix-h { display: flex; gap: 8px; align-items: center; font-size: var(--text-sm); font-weight: 600; margin-bottom: 4px; }
+.ix-h small { font-weight: 400; color: var(--text-muted); }
+.ix-k { font-size: var(--text-xs); color: var(--text-muted); margin: 8px 0 2px 16px; }
+.ix-i { display: block; width: 100%; text-align: left; padding: 4px 8px 4px 16px; border-radius: 7px; font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.4; position: relative; }
+.ix-i:hover { background: var(--surface); color: var(--text-primary); }
+.ix-i.on { background: var(--surface-hover); color: var(--text-primary); }
+.ix-i.on::before { content: ""; position: absolute; left: 6px; top: 9px; width: 4px; height: 4px; border-radius: 50%; background: var(--c); }
+
+/* the note page */
+.np .back { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); font-size: var(--text-sm); margin-bottom: 18px; }
+.np .back svg { transform: rotate(180deg); width: 14px; height: 14px; }
+.np .kind { display: flex; gap: 10px; align-items: center; font-size: var(--text-sm); color: var(--text-secondary); }
+.np h2 { font-size: 24px; line-height: 1.25; margin: 10px 0 12px; font-weight: 600; letter-spacing: var(--tracking-display); }
+.np .rule { font-size: 15px; line-height: 1.65; max-width: 64ch; margin: 0 0 8px; }
+.np .why { font-size: 14px; line-height: 1.6; color: var(--text-secondary); max-width: 64ch; margin: 0; }
+.np h3 { font-size: 14px; font-weight: 600; margin: 34px 0 14px; }
+.thread { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); position: relative; }
+.thread::before { content: ""; position: absolute; left: 12px; right: 12px; top: 11px; height: 2px; background: linear-gradient(90deg, var(--s-desk), var(--green) 40%, var(--text-faint)); opacity: .6; }
+.knot { position: relative; padding-right: 14px; }
+.knot .dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--bg); box-shadow: inset 0 0 0 2px var(--c, var(--text-muted)); color: var(--c, var(--text-muted)); position: relative; z-index: 1; }
+.knot .dot svg { width: 12px; height: 12px; }
+.knot b { display: block; margin-top: 10px; font-size: var(--text-sm); font-weight: 600; }
+.knot time { display: block; font-size: var(--text-xs); color: var(--text-muted); margin-top: 2px; }
+.knot p { margin: 6px 0 0; font-size: var(--text-sm); line-height: 1.45; color: var(--text-secondary); }
+.knot q { display: block; margin-top: 6px; font-size: var(--text-sm); font-style: italic; color: var(--text-primary); quotes: "“" "”"; }
+.vgrid { display: grid; grid-template-columns: 180px 1fr; border: 1px solid var(--border); border-radius: 14px; corner-shape: squircle; overflow: clip; }
+.vlist { border-right: 1px solid var(--border); }
+.vlist button { display: block; width: 100%; text-align: left; padding: 10px 12px; border-top: 1px solid var(--border); font-size: var(--text-sm); }
+.vlist button:first-child { border-top: 0; }
+.vlist button.on { background: var(--surface); }
+.vlist small { display: block; color: var(--text-muted); font-size: var(--text-xs); margin-top: 2px; }
+.vbody { padding: 14px 16px; font-size: 13.5px; line-height: 1.6; }
+.vbody ins { text-decoration: none; background: rgba(74,222,128,.14); border-radius: 3px; padding: 0 2px; }
+.vbody .vh { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: var(--text-xs); color: var(--text-muted); }
+.np .foot { display: flex; gap: 8px; margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--border); }
+.oldbanner { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 12px; corner-shape: squircle; background: var(--need-soft); border: 1px solid color-mix(in srgb, var(--need) 30%, transparent); margin: 0 0 18px; font-size: var(--text-sm); line-height: 1.5; }
+
+/* finder overlay */
+.scrim { position: fixed; inset: 0; background: var(--scrim); display: none; align-items: flex-start; justify-content: center; padding-top: 90px; z-index: 30; }
+.scrim.open { display: flex; }
+.palette { width: 640px; background: #252422; border: 1px solid var(--chrome-edge); border-radius: 16px; corner-shape: squircle; box-shadow: var(--chrome-shadow); overflow: clip; }
+.palette .in { display: flex; gap: 10px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--border); color: var(--text-muted); }
+.palette input { flex: 1; background: none; border: 0; outline: 0; font-size: 15px; color: var(--text-primary); }
+.palette .res { max-height: 420px; overflow-y: auto; padding: 6px; }
+.palette .hit { display: grid; grid-template-columns: 12px 1fr auto; gap: 10px; width: 100%; text-align: left; padding: 9px 10px; border-radius: 10px; align-items: start; }
+.palette .hit:hover, .palette .hit.on { background: var(--surface-hover); }
+.palette .hit .scope-dot { margin-top: 6px; }
+.palette .hit small { display: block; color: var(--text-muted); font-size: var(--text-xs); margin-top: 2px; }
+.palette .hit .k { font-size: var(--text-xs); color: var(--text-metadata); }
+.palette .hint { padding: 8px 16px; border-top: 1px solid var(--border); font-size: var(--text-xs); color: var(--text-muted); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="rail"></div>
+  <main class="page">
+    <header class="top">
+      <h1>Memory</h1>
+      <button class="finder" id="finder"><span id="fi"></span><span class="l">Find a note</span><span class="kbd">⌘K</span></button>
+      <span class="spacer"></span>
+      <div class="curline" id="curline"></div>
+    </header>
+    <div class="body">
+      <section class="main" id="main"><div class="col" id="col"></div></section>
+      <aside class="index" id="index" aria-label="Every current note"></aside>
+    </div>
+  </main>
+</div>
+<div class="scrim" id="scrim"><div class="palette" role="dialog" aria-label="Find a note"><div class="in"><span id="pi"></span><input id="pq" placeholder="Find by meaning or words, in every layer"></div><div class="res" id="pres"></div><div class="hint">Results come from You, this workdesk, tacit and this branch. Outdated notes show last.</div></div></div>
+<script src="shared/data.js"></script>
+<script src="shared/ui.js"></script>
+<script>
+const { SCOPES, SCOPE_ORDER, KINDS, notes, byId, batches, agents, curator, ledger } = MEM;
+const { icon, esc, toast, SCOPE_ICON } = UI;
+document.getElementById("rail").outerHTML = UI.rail(true);
+document.getElementById("fi").innerHTML = icon("search");
+document.getElementById("pi").innerHTML = icon("search");
+document.getElementById("curline").innerHTML = `<span class="led"></span>Curator (${esc(curator.runner)}) is idle. It reads next ${esc(curator.next)}. <button class="btn small quiet">Settings</button>`;
+
+const S = { page: null, ver: null };
+const lessons = batches.flatMap((b) => b.items.map((p) => ({ ...p, b })));
+const dot = (s) => `<span class="scope-dot" style="background:${SCOPES[s].color}"></span>`;
+const chip = (id, old) => { const n = byId[id]; return `<button class="notechip ${old ? "old" : ""}" data-open="${id}">${dot(n.scope)}<span><div class="nt">${esc(n.title)}</div><div class="nr">${esc(n.rule || (n.steps || []).join(", "))}</div><div class="nm"><span>${KINDS[n.kind].one}, ${SCOPES[n.scope].label}</span><span>v${n.version}</span><span>given ${n.used} times</span></div></span></button>`; };
+const receipt = (a) => {
+  const per = SCOPE_ORDER.map((s) => [s, a.got.filter((id) => byId[id]?.scope === s)]);
+  const stale = a.got.filter((id) => byId[id]?.status === "outdated");
+  const show = [...stale, ...a.got.filter((id) => !stale.includes(id) && byId[id].kind !== "handover").slice(0, 7 - stale.length)];
+  return `<div class="receipt"><div class="bar">${per.map(([s, l]) => `<span style="flex:${l.length};background:${SCOPES[s].color}"></span>`).join("")}<span style="flex:${a.listed.length};background:#3a3836"></span></div>
+    <div class="rows">${show.map((id) => `<div class="${byId[id].status === "outdated" ? "stale" : ""}">${dot(byId[id].scope)}<span>${esc(byId[id].title)}${byId[id].status === "outdated" ? " (outdated since)" : ""}</span></div>`).join("")}</div>
+    <div class="more">${a.got.length} in full, ${a.listed.length} by title only${a.omitted ? `, ${a.omitted} left out for room` : ""}. ${a.words.toLocaleString()} words. <a href="#" style="color:var(--link)" data-receipt="${a.id}">See all</a></div></div>`;
+};
+
+// The journal. Newest first; each entry is something that happened to memory.
+const days = [
+  { day: "Today", date: "Wednesday 3 December", ents: [
+    { at: "13:52", g: "eye", what: `Recall gave <b>Memory closer</b> a note when it asked “what ships in v1?”`, notes: ["w-v1"] },
+    { at: "13:20", g: "edit", what: `<b>You</b> edited a decision. Version 2 adds the known gap.`, notes: ["w-v1"] },
+    { at: "12:06", g: "play", cls: "start", what: `<b>Memory designer</b> (Claude) started with 16 notes.`, receipt: "designer" },
+    { at: "12:06", g: "check", cls: "save", what: `<b>You</b> saved a decision Claude 7 proposed from T-55. It replaced an older one.`, pair: ["w-v1", "w-gate"] },
+    { at: "11:05", g: "sparkle", cls: "save", what: `<b>Curator</b> read T-57. You saved both notes it proposed.`, notes: ["t-r3", "t-local"] },
+    { at: "10:02", g: "play", cls: "start", what: `<b>Claude 7</b> started with 14 notes. One has gone outdated since.`, receipt: "claude7" },
+    { at: "09:48", g: "sparkle", what: `<b>Curator</b> read the manager chat since 08:00. You saved 1 and rejected 1: “Run retests overnight”.`, notes: ["w-t31"] },
+    { at: "08:30", g: "history", cls: "repl", what: `<b>Curator</b> read T-56. Tacit guessed the new decision replaces an older one. Check it's right.`, pair: ["w-curator", "w-qwen"], guess: true },
+  ]},
+  { day: "Yesterday", date: "Tuesday 2 December", ents: [
+    { at: "21:00", g: "sparkle", cls: "auto", what: `<b>Saved without asking</b>, from the evening summary. Procedures you made automatic update themselves after a verified use.`, notes: ["f-release"], auto: true },
+    { at: "16:48", g: "check", cls: "save", what: `<b>You</b> saved a decision Alex proposed from the manager chat.`, notes: ["w-open"] },
+    { at: "15:02", g: "history", cls: "repl", what: `<b>Claude 6</b> saved a fact on T-40 that replaces an older one.`, pair: ["f-port", "f-port-old"] },
+    { at: "06:26", g: "check", cls: "save", what: `<b>You</b> chose the memory engine on T-34.`, notes: ["w-engine"] },
+    { at: "05:46", g: "check", cls: "save", what: `<b>Codex 4</b> saved a preference from what you said in the manager chat.`, notes: ["y-structure"] },
+  ]},
+  { day: "Monday", date: "1 December", ents: [
+    { at: "20:41", g: "check", cls: "save", what: `<b>Codex 4</b> saved a preference after a check request blocked the manager chat.`, notes: ["y-compact"] },
+    { at: "14:10", g: "flask", what: `<b>Claude 6</b> used a procedure on T-50. Its check passed: 4 of 4 so far.`, notes: ["f-release"] },
+  ]},
+];
+
+function waitingBlock() {
+  const open = lessons.filter((l) => !l.done);
+  const groups = batches.map((b) => [b, lessons.filter((l) => l.b === b)]);
+  return `<section class="waiting"><h2>${open.length ? `${open.length} notes waiting for you` : "Nothing waiting"}</h2><p>Agents don't get these until you save them. Each run also shows as one card in Needs you.</p>${groups.map(([b, ls]) => `<div class="run"><div class="run-h">${icon(b.runner ? "sparkle" : "terminal")}<span><b>${b.runner ? `Curator read ${b.from}` : `${esc(b.by)} finished ${b.from}`}</b>, ${esc(b.fromTitle.toLowerCase())}, ${esc(b.ago)}</span><span class="spacer"></span>${ls.length > 1 && ls.some((l) => !l.done) ? `<button class="btn small quiet" data-saveall="${b.id}">Save all ${ls.filter((l) => !l.done).length}</button>` : ""}</div>${ls.map((l) => `<div class="lesson ${l.done ? "done" : ""}">${dot(l.scope)}<div class="t">${esc(l.title)}</div><div class="r">${esc(l.rule || l.steps.join("; "))}</div><div class="s"><span>${KINDS[l.kind].one}${l.strength ? ", provisional" : ""} for ${SCOPES[l.scope].label}</span>${l.quote ? `<q>${esc(l.quote)}</q>` : `<span>${esc(l.why)}</span>`}</div><div class="a">${l.done ? `<span class="res" style="color:${l.done === "saved" ? "var(--green)" : "var(--red)"}">${l.done === "saved" ? "Saved" : "Rejected"}</span>` : `<button class="btn small primary" data-save="${l.id}">Save</button><button class="btn small quiet" data-rej="${l.id}">Reject</button>`}</div></div>`).join("")}</div>`).join("")}</section>`;
+}
+function journal() {
+  const seen = new Set();
+  const ref = (id) => { if (seen.has(id)) { const n = byId[id]; return `<button class="noteref" data-open="${id}">${dot(n.scope)}${esc(n.title)}</button>`; } seen.add(id); return chip(id); };
+  return waitingBlock() + days.map((d) => `<div class="day"><h3>${d.day}</h3><span>${d.date}</span></div><ol class="ents">${d.ents.map((e) => {
+    let extra = "";
+    if (e.notes) extra = e.notes.map(ref).join("");
+    if (e.pair) { const [nw, old] = e.pair; const o = byId[old]; seen.add(nw); seen.add(old); extra = `<div class="pair">${chip(nw)}${chip(old, o.status === "outdated")}</div><div class="acts">${o.status === "outdated" ? `<span>${e.guess ? "Wrong guess?" : "Still true?"}</span><button class="btn small" data-keep="${old}">${icon("undo")}Keep the old one current</button>` : `<span style="color:var(--link)">You kept both current.</span>`}</div>`; }
+    if (e.receipt) extra = receipt(agents.find((a) => a.id === e.receipt));
+    if (e.auto) extra += `<div class="acts"><span>Step 3 now says “Open the installed app and check the change”.</span><button class="btn small" data-undoauto>${icon("undo")}Undo</button></div>`;
+    return `<li class="ent"><time>${e.at}</time><span class="glyph ${e.cls || ""}">${icon(e.g)}</span><div class="what">${e.what}${extra}</div></li>`;
+  }).join("")}</ol>`).join("") + `<p style="text-align:center;color:var(--text-muted);font-size:12px">Older days load as you scroll.</p>`;
+}
+function notePage(id) {
+  const n = byId[id];
+  const c = SCOPES[n.scope].color;
+  const led = ledger[id];
+  const knots = led ? [
+    { c: "var(--s-desk)", g: "quote", b: "Said", at: "3 Dec, 12:04", p: "You, in the T-55 manager chat", q: n.quote },
+    { c: "var(--s-desk)", g: "terminal", b: "Proposed", at: "3 Dec, 12:04", p: "Claude 7 wrote it up as a workdesk decision." },
+    { c: "var(--green)", g: "check", b: "Saved", at: "3 Dec, 12:06", p: "You approved it. It replaced “T-54 gate failed”." },
+    { c: "var(--green)", g: "eye", b: "Given 4 times", at: "Last 13:52", p: "Memory designer and Memory closer at launch; recall twice." },
+    { c: "var(--link)", g: "edit", b: "Edited", at: "3 Dec, 13:20", p: "You added the known gap. Now v2." },
+  ] : [
+    { c: c, g: n.quote ? "quote" : "terminal", b: n.quote ? "Said" : "Learned", at: n.fromWhen, p: `${n.learnedBy === "you" ? "You" : n.learnedBy}, from ${n.from}`, q: n.quote },
+    { c: "var(--green)", g: "check", b: "Saved", at: n.fromWhen, p: n.learnedBy === "you" ? "You wrote it." : "You approved it." },
+    { c: "var(--green)", g: "eye", b: `Given ${n.used} times`, at: `Last ${n.lastUsed}`, p: "At agents' launch and through recall." },
+    ...(n.status === "outdated" ? [{ c: "var(--need)", g: "history", b: "Replaced", at: n.replacedAt, p: `By “${byId[n.replacedBy].title}”.` }] : []),
+  ];
+  const vers = n.versions || [{ v: n.version, at: n.updated, by: n.learnedBy, change: "First saved." }];
+  const cur = S.ver ?? vers[0].v;
+  const vsel = vers.find((v) => v.v === cur);
+  const proc = n.steps ? `<ol style="font-size:15px;line-height:1.8;padding-left:22px;margin:0 0 10px">${n.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol><p class="why"><b style="color:var(--text-primary);font-weight:500">Use when</b> ${esc(n.useWhen)} <b style="color:var(--text-primary);font-weight:500">Not when</b> ${esc(n.dontUse)}</p><p class="why" style="margin-top:8px">${n.strength === "proven" ? `Proven: ${n.verified} verified uses, worked ${esc(n.worked)}.` : `Provisional: ${n.verified} of 2 verified uses on different tasks.`}</p>` : "";
+  return `<div class="np"><button class="back" data-back>${icon("chevron")}Journal</button>
+    ${n.status === "outdated" ? `<div class="oldbanner">${icon("history")}<span><b>Outdated since ${esc(n.replacedAt)}.</b> ${esc(n.replacedHow)}</span><span style="flex:1"></span><button class="btn small primary" data-keep="${id}">Keep it current</button></div>` : ""}
+    <div class="kind">${dot(n.scope)}<span>${SCOPES[n.scope].label}, ${esc(SCOPES[n.scope].place)}</span><span class="kbd" style="font-family:inherit;font-size:11px;padding:0 6px">${KINDS[n.kind].one}</span><span>v${n.version}</span></div>
+    <h2>${esc(n.title)}</h2>
+    ${proc || `<p class="rule">${esc(n.rule)}</p>`}
+    <p class="why">${esc(n.why)}</p>
+    <h3>How it got here</h3>
+    <div class="thread">${knots.map((k) => `<div class="knot" style="--c:${k.c}"><span class="dot">${icon(k.g)}</span><b>${esc(k.b)}</b><time>${esc(k.at)}</time><p>${esc(k.p)}</p>${k.q ? `<q>${esc(k.q)}</q>` : ""}</div>`).join("")}</div>
+    <h3>Versions</h3>
+    <div class="vgrid"><div class="vlist">${vers.map((v, i) => `<button class="${v.v === cur ? "on" : ""}" data-ver="${v.v}">Version ${v.v}${i === 0 ? " (current)" : ""}<small>${v.by === "you" ? "You" : esc(v.by)}, ${esc(v.at)}</small></button>`).join("")}</div>
+      <div class="vbody"><div class="vh"><span>${esc(vsel.change)}</span><span style="flex:1"></span>${vsel.v !== vers[0].v ? `<button class="btn small" data-restore="${vsel.v}">Restore this version</button>` : ""}</div>${id === "w-v1" ? (vsel.v === 2 ? `${esc(n.rule)} <ins>Known gap: it finds fewer reworded notes than today's recall (5 of 16 vs 8 of 16).</ins>` : esc(n.rule)) : esc(n.rule || (n.steps || []).join(". "))}</div></div>
+    <div class="foot"><button class="btn">${icon("edit")}Edit</button><button class="btn">Move to another layer</button><span style="flex:1"></span><button class="btn danger" data-forget="${id}">${icon("trash")}Forget</button></div></div>`;
+}
+function index() {
+  const groupsK = [["Rules", ["preference", "decision"]], ["Procedures", ["procedure"]], ["Facts and how-tos", ["fact", "howto", "reference"]]];
+  document.getElementById("index").innerHTML = `<h2>Every current note</h2><p>${notes.filter((n) => n.status === "active" && n.kind !== "handover").length} notes agents can get, by layer.</p>` +
+    SCOPE_ORDER.map((s) => { const ns = notes.filter((n) => n.scope === s && n.status === "active" && n.kind !== "handover"); return `<div class="ix-s"><div class="ix-h">${dot(s)}${SCOPES[s].label}<small>${esc(SCOPES[s].place)}</small></div>${groupsK.map(([l, ks]) => { const g = ns.filter((n) => ks.includes(n.kind)); return g.length ? `<div class="ix-k">${l}</div>${g.map((n) => `<button class="ix-i ${S.page === n.id ? "on" : ""}" style="--c:${SCOPES[s].color}" data-open="${n.id}">${esc(n.title)}</button>`).join("")}` : ""; }).join("")}</div>`; }).join("") +
+    `<div class="ix-s"><div class="ix-h" style="color:var(--text-secondary)">${icon("lock")}Claude's own memory<small>17 files, read-only</small></div></div>`;
+}
+function render() {
+  document.getElementById("col").innerHTML = S.page ? notePage(S.page) : journal();
+  index();
+  bind();
+}
+function bind() {
+  document.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => { S.page = b.dataset.open; S.ver = null; render(); document.getElementById("main").scrollTop = 0; }));
+  document.querySelectorAll("[data-back]").forEach((b) => (b.onclick = () => { S.page = null; render(); }));
+  document.querySelectorAll("[data-ver]").forEach((b) => (b.onclick = () => { S.ver = +b.dataset.ver; render(); }));
+  document.querySelectorAll("[data-restore]").forEach((b) => (b.onclick = () => toast(`Restored version ${b.dataset.restore} as a new version. Nothing was deleted.`, () => {})));
+  document.querySelectorAll("[data-keep]").forEach((b) => (b.onclick = () => { const o = byId[b.dataset.keep]; o.status = "active"; render(); toast(`Kept “${o.title}”. Both notes are current again.`, () => { o.status = "outdated"; render(); }); }));
+  document.querySelectorAll("[data-save],[data-rej]").forEach((b) => (b.onclick = () => { const id = b.dataset.save || b.dataset.rej; const l = lessons.find((x) => x.id === id); l.done = b.dataset.save ? "saved" : "rejected"; render(); toast(l.done === "saved" ? `Saved to ${SCOPES[l.scope].label}. It's in today's journal.` : "Rejected. The curator won't propose it again.", () => { l.done = null; render(); }); }));
+  document.querySelectorAll("[data-saveall]").forEach((b) => (b.onclick = () => { const ls = lessons.filter((l) => l.b.id === b.dataset.saveall && !l.done); ls.forEach((l) => (l.done = "saved")); render(); toast(`Saved ${ls.length} notes.`, () => { ls.forEach((l) => (l.done = null)); render(); }); }));
+  document.querySelectorAll("[data-undoauto]").forEach((b) => (b.onclick = () => toast("Undone: step 3 is back to the previous wording, and this procedure asks you again.", () => {})));
+  document.querySelectorAll("[data-forget]").forEach((b) => (b.onclick = () => { const n = byId[b.dataset.forget]; const prev = n.status; n.status = "archived"; S.page = null; render(); toast("Forgotten. Agents won't get it; the journal keeps only that it existed.", () => { n.status = prev; S.page = n.id; render(); }); }));
+  document.querySelectorAll("[data-receipt]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); toast("Opens the agent's full launch list, the same one its Started with memory chip shows."); }));
+}
+
+/* finder */
+const scrim = document.getElementById("scrim"), pq = document.getElementById("pq");
+function find() {
+  const q = pq.value.trim().toLowerCase();
+  const pool = notes.filter((n) => n.kind !== "handover" && n.status !== "archived");
+  const re = new RegExp("\\b" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  const hits = (q ? pool.filter((n) => re.test([n.title, n.rule, n.why, (n.steps || []).join(" ")].join(" "))) : pool.slice(0, 8)).sort((a, b) => (a.status === "outdated") - (b.status === "outdated"));
+  document.getElementById("pres").innerHTML = hits.length ? hits.map((n, i) => `<button class="hit ${i === 0 ? "on" : ""}" data-open="${n.id}">${dot(n.scope)}<span>${esc(n.title)}<small>${SCOPES[n.scope].label}, ${esc(SCOPES[n.scope].place)}. Learned by ${n.learnedBy === "you" ? "you" : esc(n.learnedBy)} from ${esc(n.from)}</small></span><span class="k">${n.status === "outdated" ? "Outdated" : KINDS[n.kind].one}</span></button>`).join("") : `<div style="padding:14px;color:var(--text-secondary)">Nothing matches. Try other words; search also matches meaning.</div>`;
+  document.querySelectorAll("#pres [data-open]").forEach((b) => (b.onclick = () => { scrim.classList.remove("open"); S.page = b.dataset.open; S.ver = null; render(); }));
+}
+function openFinder(q = "") { scrim.classList.add("open"); pq.value = q; find(); pq.focus(); }
+document.getElementById("finder").onclick = () => openFinder();
+pq.oninput = find;
+scrim.onclick = (e) => { if (e.target === scrim) scrim.classList.remove("open"); };
+document.addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); openFinder(); } if (e.key === "Escape") scrim.classList.remove("open"); });
+
+const params = new URLSearchParams(location.search);
+if (params.get("page")) S.page = params.get("page");
+if (params.get("ver")) S.ver = +params.get("ver");
+render();
+if (params.get("at") === "journal") document.getElementById("main").scrollTop = document.querySelector(".day").offsetTop - 12;
+if (params.get("find") !== null) openFinder(params.get("find") || "");
+UI.positions("Journal", {"A": "A chat counts as an episode for decisions and corrections only. Procedures come only from tasks with checks.", "B": "The curator reads corrections from the conversation. \"Remember this\" in a chat shows up in the journal at once, as waiting.", "C": "⌘K finds notes by meaning in every layer. A replacement is a journal entry showing both notes side by side, with Keep the old one current. The local model is offered in Settings.", "D": "Hidden. A status line in the header; each run is a journal entry; Settings picks its agent and model.", "E": "One compact card per run in Needs you, and \"Waiting for you\" at the top of the journal.", "F": "Opt in per kind in Settings. Everything saved without asking is a journal entry with Undo, collected in an evening summary. Procedures become proven after 2 verified uses.", "G": "No SKILL.md in v1. Agents get memory through Tacit's tools; Tacit never writes into a CLI's own memory folder (shown read-only).", "H": "Four of the five seeds appear here as sample notes and proposals. You'd pick 2 or 3 to start with."});
+</script>
+</body>
+</html>

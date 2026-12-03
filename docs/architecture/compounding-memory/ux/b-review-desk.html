@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Memory, direction B: Review desk</title>
+<link rel="stylesheet" href="shared/fonts.css">
+<link rel="stylesheet" href="shared/tacit.css">
+<style>
+/* Direction B: Memory is a work surface. A review queue for what changed, a table for what's kept,
+   and a page for what each agent started with. */
+.top { display: flex; align-items: center; gap: 18px; height: 56px; padding: 0 20px 0 24px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.top h1 { margin: 0; font-size: 15px; font-weight: 600; }
+.tabs { display: flex; gap: 2px; background: var(--surface); padding: 3px; border-radius: 10px; corner-shape: squircle; }
+.tabs button { height: 26px; padding: 0 12px; border-radius: 7px; font-size: var(--text-sm); color: var(--text-secondary); display: inline-flex; gap: 7px; align-items: center; }
+.tabs button.on { background: var(--surface-hover); color: var(--text-primary); }
+.tabs .n { font-variant-numeric: tabular-nums; color: var(--text-muted); font-size: var(--text-xs); }
+.tabs .n.need { color: var(--accent-foreground); background: var(--need); border-radius: 8px; padding: 0 6px; line-height: 16px; }
+.top .spacer { flex: 1; }
+.curstrip { display: flex; align-items: center; gap: 10px; font-size: var(--text-sm); color: var(--text-secondary); padding: 0 4px 0 12px; height: 32px; border: 1px solid var(--border); border-radius: 10px; corner-shape: squircle; }
+.curstrip .led { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); }
+.curstrip b { color: var(--text-primary); font-weight: 500; }
+.view { flex: 1; min-height: 0; display: none; }
+.view.on { display: grid; }
+
+/* ── Review ───────────────────────────────────────────────────────────── */
+#review { grid-template-columns: 380px minmax(0, 1fr); }
+.queue { border-right: 1px solid var(--border); overflow-y: auto; padding: 14px 12px 24px; }
+.qh { display: flex; align-items: baseline; gap: 8px; padding: 0 8px 10px; }
+.qh h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.qh span { color: var(--text-muted); font-size: var(--text-sm); }
+.grp { margin-bottom: 14px; }
+.grp-h { display: grid; grid-template-columns: 22px 1fr auto; gap: 6px; align-items: center; padding: 8px 8px 6px; font-size: var(--text-sm); }
+.grp-h .ic { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; background: var(--surface-hover); color: var(--text-secondary); }
+.grp-h .ic svg { width: 13px; height: 13px; }
+.grp-h b { font-weight: 600; }
+.grp-h small { grid-column: 2 / span 2; color: var(--text-muted); font-size: var(--text-xs); }
+.grp-h .all { font-size: var(--text-xs); color: var(--text-secondary); }
+.qi { width: 100%; display: grid; grid-template-columns: 10px 1fr; gap: 10px; align-items: start; padding: 9px 10px; border-radius: 10px; corner-shape: squircle; text-align: left; }
+.qi:hover { background: var(--surface); }
+.qi.on { background: var(--surface-hover); box-shadow: inset 2px 0 0 var(--need); }
+.qi.done { opacity: .45; }
+.qi .t { font-size: var(--text-base); line-height: 1.35; }
+.qi .m { display: flex; gap: 8px; align-items: center; font-size: var(--text-xs); color: var(--text-muted); margin-top: 3px; }
+.qi .scope-dot { margin-top: 5px; }
+.qi .res { font-size: var(--text-xs); }
+.qi .res.saved { color: var(--green); } .qi .res.rejected { color: var(--red); } .qi .res.kept { color: var(--link); }
+.keys { padding: 12px 10px 0; font-size: var(--text-xs); color: var(--text-muted); display: flex; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--border); margin-top: 6px; }
+
+.desk { overflow-y: auto; padding: 26px 40px 60px; display: flex; justify-content: center; }
+.sheet { width: 100%; max-width: 820px; }
+.crumbs { display: flex; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--text-secondary); margin-bottom: 14px; flex-wrap: wrap; }
+.crumbs .sep { color: var(--text-faint); }
+.big { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; corner-shape: squircle; overflow: clip; }
+.big .head { padding: 20px 22px 16px; border-bottom: 1px solid var(--border); }
+.big .kind { display: flex; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--text-secondary); margin-bottom: 8px; }
+.big h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: var(--tracking-display); line-height: 1.3; }
+.big .rule { margin: 10px 0 0; font-size: 14px; line-height: 1.6; color: var(--text-primary); max-width: 68ch; }
+.big ol { margin: 10px 0 0; padding-left: 20px; line-height: 1.7; font-size: 14px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; }
+.cols > div { padding: 16px 22px; min-width: 0; }
+.cols > div + div { border-left: 1px solid var(--border); }
+.cols h3 { margin: 0 0 10px; font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); display: flex; gap: 8px; align-items: center; }
+.quote { margin: 0; padding: 10px 12px; border-radius: 10px; corner-shape: squircle; background: var(--bg); font-size: 13.5px; line-height: 1.55; font-style: italic; }
+.quote cite { display: block; font-style: normal; font-size: var(--text-xs); color: var(--text-muted); margin-top: 6px; }
+.proofline { margin-top: 10px; font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.5; display: flex; gap: 8px; }
+.proofline svg { color: var(--green); margin-top: 2px; }
+.effect { font-size: var(--text-sm); line-height: 1.55; color: var(--text-secondary); }
+.effect .lane { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--border); }
+.effect .lane:first-of-type { border-top: 0; }
+.effect .lane span:first-child { color: var(--text-muted); }
+.effect b { color: var(--text-primary); font-weight: 500; }
+.diff { font-size: 13px; line-height: 1.55; border-radius: 10px; corner-shape: squircle; overflow: clip; border: 1px solid var(--border); }
+.diff div { padding: 8px 12px; }
+.diff .del { background: rgba(232,114,114,.08); color: var(--text-secondary); }
+.diff .del s { text-decoration-color: rgba(232,114,114,.6); }
+.diff .add { background: rgba(74,222,128,.07); }
+.diff small { display: block; font-size: var(--text-xs); color: var(--text-muted); margin-bottom: 2px; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--border); background: #1f1e1d; }
+.bar .spacer { flex: 1; }
+.bar label { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); color: var(--text-secondary); }
+.bar label input { accent-color: var(--accent); }
+.bar .hint { font-size: var(--text-xs); color: var(--text-muted); }
+.after { margin-top: 14px; display: flex; gap: 10px; font-size: var(--text-sm); color: var(--text-secondary); align-items: center; }
+.empty-desk { text-align: center; padding-top: 120px; color: var(--text-secondary); }
+.empty-desk h2 { color: var(--text-primary); font-size: 18px; margin: 12px 0 6px; }
+
+/* ── Library ──────────────────────────────────────────────────────────── */
+#library { grid-template-columns: minmax(0, 1fr) 0; transition: grid-template-columns var(--duration-natural); }
+#library.reading { grid-template-columns: minmax(0, 1fr) 420px; }
+.lib { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.toolbar { display: flex; align-items: center; gap: 10px; padding: 14px 24px; border-bottom: 1px solid var(--border); }
+.search { flex: 1 1 200px; min-width: 150px; max-width: 360px; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 9px; corner-shape: squircle; background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); }
+.search input { flex: 1; background: none; border: 0; outline: 0; color: var(--text-primary); font-size: var(--text-base); }
+.segs { display: inline-flex; background: var(--surface); border-radius: 9px; corner-shape: squircle; padding: 2px; border: 1px solid var(--border); }
+.segs button { white-space: nowrap; height: 24px; padding: 0 10px; border-radius: 7px; font-size: var(--text-sm); color: var(--text-secondary); display: inline-flex; align-items: center; gap: 6px; }
+.segs button.on { background: var(--surface-hover); color: var(--text-primary); }
+.toolbar select { max-width: 150px; height: 30px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 0 8px; font-size: var(--text-sm); color: var(--text-primary); }
+.toolbar .spacer { flex: 1; }
+.toolbar .lab { font-size: var(--text-xs); color: var(--text-muted); }
+.tablewrap { overflow: auto; flex: 1; padding: 0 12px 40px; }
+table.lt { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-base); }
+.lt th { position: sticky; top: 0; background: var(--bg); text-align: left; font-weight: 500; font-size: var(--text-xs); color: var(--text-muted); padding: 12px 12px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; z-index: 1; }
+.lt td { padding: 10px 12px; border-bottom: 1px solid #252423; vertical-align: top; }
+.lt tbody tr { cursor: pointer; }
+.lt tbody tr:hover td { background: #1f1e1d; }
+.lt tbody tr.on td { background: #262523; }
+.lt .note b { font-weight: 500; display: block; }
+.lt .note span { color: var(--text-muted); font-size: var(--text-sm); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+.lt .num { font-variant-numeric: tabular-nums; color: var(--text-metadata); white-space: nowrap; text-align: right; }
+.lt .meta { color: var(--text-metadata); white-space: nowrap; font-size: var(--text-sm); }
+.lt tr.out .note b { color: var(--text-secondary); text-decoration: line-through; text-decoration-color: var(--text-muted); }
+.lt .grouprow td { background: transparent !important; cursor: default; padding: 18px 12px 6px; border-bottom: 1px solid var(--border); font-size: var(--text-sm); font-weight: 600; }
+.lt .grouprow td span { color: var(--text-muted); font-weight: 400; margin-left: 6px; }
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-xs); padding: 1px 7px; border-radius: 6px; background: var(--surface-hover); color: var(--text-metadata); white-space: nowrap; }
+.pill.proven { color: var(--green); background: rgba(74,222,128,.1); }
+.pill.out { color: var(--text-muted); background: transparent; box-shadow: inset 0 0 0 1px var(--border); }
+.usebar { display: inline-block; width: 44px; height: 4px; border-radius: 2px; background: #2f2d2b; vertical-align: middle; margin-left: 6px; overflow: hidden; }
+.usebar i { display: block; height: 100%; background: var(--text-secondary); }
+
+.drawer { border-left: 1px solid var(--border); overflow-y: auto; background: #1c1b1a; min-width: 0; }
+.dr { padding: 18px 22px 40px; }
+.dr .x { float: right; color: var(--text-muted); }
+.dr h2 { font-size: 17px; line-height: 1.35; margin: 8px 0 6px; font-weight: 600; }
+.dr .sub { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: var(--text-xs); color: var(--text-muted); margin-bottom: 14px; }
+.dtabs { display: flex; gap: 16px; border-bottom: 1px solid var(--border); margin: 0 0 14px; }
+.dtabs button { padding: 8px 0; font-size: var(--text-sm); color: var(--text-secondary); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.dtabs button.on { color: var(--text-primary); border-color: var(--text-primary); }
+.dr .rule { font-size: 14px; line-height: 1.6; margin: 0 0 14px; }
+.dr dl { display: grid; grid-template-columns: 104px 1fr; gap: 8px 12px; font-size: var(--text-sm); margin: 0; }
+.dr dt { color: var(--text-muted); }
+.dr dd { margin: 0; line-height: 1.45; }
+.ev { display: grid; grid-template-columns: 84px 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid #252423; font-size: var(--text-sm); line-height: 1.45; }
+.ev:first-child { border-top: 0; }
+.ev time { color: var(--text-muted); font-size: var(--text-xs); padding-top: 1px; }
+.ev .ty { display: inline-block; min-width: 72px; color: var(--text-metadata); }
+.dr .acts { display: flex; gap: 8px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.warn { padding: 10px 12px; border-radius: 10px; corner-shape: squircle; background: var(--need-soft); font-size: var(--text-sm); line-height: 1.5; margin-bottom: 14px; }
+
+#library.reading .search .kbd, #library.reading .toolbar .btn { display: none; }
+/* ── Agents ───────────────────────────────────────────────────────────── */
+#agents { grid-template-columns: 300px minmax(0, 1fr); }
+.alist { border-right: 1px solid var(--border); padding: 14px 12px; overflow-y: auto; }
+.ag { width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px; corner-shape: squircle; display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: center; }
+.ag:hover { background: var(--surface); }
+.ag.on { background: var(--surface-hover); }
+.ag .av { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--surface-hover); color: var(--text-secondary); }
+.ag small { display: block; color: var(--text-muted); font-size: var(--text-xs); }
+.brief { overflow-y: auto; padding: 22px 32px 60px; }
+.brief h2 { font-size: 18px; margin: 0 0 4px; font-weight: 600; }
+.brief .sub { color: var(--text-secondary); font-size: var(--text-sm); margin-bottom: 18px; }
+.budget { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; margin: 8px 0 6px; max-width: 640px; }
+.budget span { height: 100%; }
+.blegend { display: flex; gap: 16px; font-size: var(--text-xs); color: var(--text-muted); margin-bottom: 20px; }
+.blegend span { display: inline-flex; gap: 6px; align-items: center; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="rail"></div>
+  <main class="page">
+    <header class="top">
+      <h1>Memory</h1>
+      <nav class="tabs" id="tabs" role="tablist"></nav>
+      <span class="spacer"></span>
+      <div class="curstrip" id="curstrip"></div>
+    </header>
+    <section class="view" id="review"><div class="queue" id="queue"></div><div class="desk" id="desk"></div></section>
+    <section class="view" id="library"><div class="lib"><div class="toolbar" id="toolbar"></div><div class="tablewrap" id="table"></div></div><aside class="drawer" id="drawer"></aside></section>
+    <section class="view" id="agents"><div class="alist" id="alist"></div><div class="brief" id="brief"></div></section>
+  </main>
+</div>
+<script src="shared/data.js"></script>
+<script src="shared/ui.js"></script>
+<script>
+const { SCOPES, SCOPE_ORDER, KINDS, notes, byId, batches, agents, curator, ledger } = MEM;
+const { icon, esc, toast, SCOPE_ICON } = UI;
+document.getElementById("rail").outerHTML = UI.rail(true);
+const S = { view: "review", cur: "p-opencode", lib: { q: "", scope: "all", kind: "all", status: "current", group: "scope" }, sel: null, dtab: "note", agent: "claude7", autoKind: {} };
+
+/* The review queue: proposals by run, replacements to check, and offers to stop asking. */
+const items = [];
+batches.forEach((b) => b.items.forEach((p, i) => items.push({ id: p.id, type: "proposal", group: b.id, p, b, i })));
+notes.filter((n) => n.status === "outdated").forEach((n) => items.push({ id: "r-" + n.id, type: "replaced", group: "replaced", n }));
+items.push({ id: "g-facts", type: "graduate", group: "graduate", kind: "fact" });
+const groups = [
+  ...batches.map((b) => ({ id: b.id, icon: b.runner ? "sparkle" : "terminal", title: b.runner ? `Curator read ${b.from}` : `${b.by} finished ${b.from}`, sub: `${b.fromTitle}, ${b.ago}. ${b.items.length} ${b.items.length === 1 ? "note" : "notes"}${b.runner ? ", at most 3 per run" : ""}.` })),
+  { id: "replaced", icon: "history", title: "Replaced since you last looked", sub: "Newer notes marked these outdated. Keep one if it's still true." },
+  { id: "graduate", icon: "arrowUp", title: "Ask less often", sub: "Kinds you keep saving unchanged." },
+];
+const scopeLine = (s) => `<span class="scope-tag"><span class="scope-dot" style="background:${SCOPES[s].color}"></span>${SCOPES[s].label}, ${esc(SCOPES[s].place)}</span>`;
+const itemTitle = (it) => it.type === "proposal" ? it.p.title : it.type === "replaced" ? it.n.title : "Let facts save without asking";
+const itemScope = (it) => it.type === "proposal" ? it.p.scope : it.type === "replaced" ? it.n.scope : "folder";
+
+function tabs() {
+  const open = items.filter((i) => !i.done).length;
+  const T = [["review", "Review", open, true], ["library", "Notes", notes.filter((n) => n.status === "active").length], ["agents", "Started with", agents.length]];
+  document.getElementById("tabs").innerHTML = T.map(([k, l, n, need]) => `<button role="tab" class="${S.view === k ? "on" : ""}" data-view="${k}" aria-selected="${S.view === k}">${l}<span class="n ${need && n ? "need" : ""}">${n}</span></button>`).join("");
+  document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => { S.view = b.dataset.view; render(); }));
+  document.getElementById("curstrip").innerHTML = `<span class="led"></span><span>Curator <b>${esc(curator.runner)}</b> idle. Last read ${curator.last.task} at ${curator.last.at}; next ${esc(curator.next)}.</span><button class="btn small quiet">${icon("terminal")}Open its terminal</button>`;
+}
+
+/* ── Review ── */
+function queue() {
+  const open = items.filter((i) => !i.done).length;
+  document.getElementById("queue").innerHTML = `<div class="qh"><h2>To review</h2><span>${open ? `${open} left` : "All done"}</span></div>` +
+    groups.map((g) => {
+      const its = items.filter((i) => i.group === g.id);
+      if (!its.length) return "";
+      return `<div class="grp"><div class="grp-h"><span class="ic">${icon(g.icon)}</span><b>${esc(g.title)}</b>${g.id.startsWith("run") && its.some((i) => !i.done) ? `<button class="all" data-saveall="${g.id}">Save all</button>` : "<span></span>"}<small>${esc(g.sub)}</small></div>` +
+        its.map((it) => `<button class="qi ${S.cur === it.id ? "on" : ""} ${it.done ? "done" : ""}" data-cur="${it.id}"><span class="scope-dot" style="background:${SCOPES[itemScope(it)].color}"></span><span><div class="t">${esc(itemTitle(it))}</div><div class="m">${it.type === "proposal" ? `<span>${KINDS[it.p.kind].one}</span><span>to ${SCOPES[it.p.scope].label}</span>` : it.type === "replaced" ? `<span>${it.n.inferred ? "Tacit guessed the replacement" : "Replaced"}</span><span>${esc(it.n.replacedAt)}</span>` : `<span>10 saved unchanged in a row</span>`}${it.done ? `<span class="res ${it.done}">${{ saved: "Saved", rejected: "Rejected", kept: "Kept", ok: "Left outdated", auto: "Switched on", no: "Still asking" }[it.done]}</span>` : ""}</div></span></button>`).join("") + "</div>";
+    }).join("") +
+    `<div class="keys"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">S</span> save</span><span><span class="kbd">E</span> edit</span><span><span class="kbd">R</span> reject</span></div>`;
+  document.querySelectorAll("[data-cur]").forEach((b) => (b.onclick = () => { S.cur = b.dataset.cur; queue(); desk(); }));
+  document.querySelectorAll("[data-saveall]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const its = items.filter((i) => i.group === b.dataset.saveall && !i.done); its.forEach((i) => (i.done = "saved")); next(); toast(`Saved ${its.length} notes. Agents get them from their next start.`, () => { its.forEach((i) => (i.done = null)); render(); }); }));
+}
+function desk() {
+  const it = items.find((i) => i.id === S.cur);
+  const el = document.getElementById("desk");
+  if (!it) { el.innerHTML = `<div class="empty-desk">${icon("check")}<h2>Nothing left to review</h2><p>New proposals appear here and as one card per run in Needs you.</p></div>`; return; }
+  if (it.type === "proposal") {
+    const p = it.p, b = it.b;
+    const same = p.kind === "decision" ? notes.filter((n) => n.scope === p.scope && n.kind === "decision" && n.status === "active").length : 0;
+    el.innerHTML = `<div class="sheet">
+      <div class="crumbs">${icon(b.runner ? "sparkle" : "terminal")}<span>${esc(b.by)}</span><span class="sep">/</span><span>${esc(b.from)} ${esc(b.fromTitle)}</span><span class="sep">/</span><span>${it.i + 1} of ${b.items.length}</span></div>
+      <article class="big">
+        <div class="head">
+          <div class="kind"><span class="pill">${KINDS[p.kind].one}${p.strength ? ", provisional" : ""}</span>${scopeLine(p.scope)}${p.reason === "you-scope" ? `<span class="pill" style="color:var(--need);background:var(--need-soft)">Applies to every workdesk</span>` : ""}</div>
+          <h2>${esc(p.title)}</h2>
+          ${p.steps ? `<ol>${p.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : `<p class="rule">${esc(p.rule)}</p>`}
+        </div>
+        <div class="cols">
+          <div><h3>${icon("quote")}Why the curator thinks so</h3>
+            ${p.quote ? `<blockquote class="quote">“${esc(p.quote)}”<cite>You, ${esc(p.source)}</cite></blockquote>` : `<p class="effect" style="margin:0">${esc(p.why)}<br><span style="color:var(--text-muted)">${esc(p.source)}</span></p>`}
+            <div class="proofline">${icon("check")}<span>${esc(p.proof)}</span></div>
+          </div>
+          <div><h3>${icon("layers")}What saving it changes</h3>
+            <div class="effect">
+              <div class="lane"><span>Joins</span><span><b>${SCOPES[p.scope].label}</b>, ${p.scope === "you" ? "every workdesk" : esc(SCOPES[p.scope].place)}. ${same ? `Sits with ${same} other decisions.` : ""}</span></div>
+              <div class="lane"><span>Who gets it</span><span>${p.scope === "worktree" ? "Agents on the compounding-memory branch" : p.scope === "folder" ? "Every agent working in tacit" : p.scope === "you" ? "Every agent, on every workdesk" : "Every agent on this workdesk"}, from their next start.</span></div>
+              <div class="lane"><span>Replaces</span><span>${p.replaces ? esc(byId[p.replaces].title) : "Nothing. No current note says otherwise."}</span></div>
+              ${p.kind === "procedure" ? `<div class="lane"><span>Strength</span><span>Provisional. Proven after 2 verified uses on different tasks; then it can update on its own if you allow it.</span></div>` : ""}
+            </div>
+          </div>
+        </div>
+        <div class="bar">
+          <button class="btn primary" data-act="saved">${icon("check")}Save</button>
+          <button class="btn" data-act="edit">${icon("edit")}Edit, then save</button>
+          <button class="btn quiet" data-act="rejected">Reject</button>
+          <span class="spacer"></span>
+          ${p.kind !== "procedure" && p.reason !== "you-scope" ? `<label title="Rejecting or undoing one sends this kind back to asking"><input type="checkbox" data-autokind="${p.kind}" ${S.autoKind[p.kind] ? "checked" : ""}>Save ${KINDS[p.kind].many.toLowerCase()} without asking</label>` : `<span class="hint">${p.reason === "you-scope" ? "Notes about you always wait for you." : "Procedures wait until proven."}</span>`}
+        </div>
+      </article>
+      ${p.confirmations ? `<div class="after">${icon("history")}<span>You've saved ${p.confirmations} decisions unchanged in a row. At 10, Tacit will offer to stop asking.</span></div>` : ""}
+    </div>`;
+  } else if (it.type === "replaced") {
+    const o = it.n, n = byId[o.replacedBy];
+    el.innerHTML = `<div class="sheet">
+      <div class="crumbs">${icon("history")}<span>Replaced ${esc(o.replacedAt)}</span><span class="sep">/</span>${scopeLine(o.scope)}</div>
+      <article class="big">
+        <div class="head"><div class="kind"><span class="pill out">Outdated</span><span class="pill">${KINDS[o.kind].one}</span>${o.inferred ? `<span class="pill" style="color:var(--need);background:var(--need-soft)">Tacit guessed this</span>` : ""}</div>
+          <h2>Is “${esc(o.title)}” still true?</h2>
+          <p class="rule" style="color:var(--text-secondary)">${esc(o.replacedHow)} New agents stop getting the old note. Nothing is deleted.</p>
+        </div>
+        <div style="padding:16px 22px"><div class="diff">
+          <div class="del"><small>Old, v${o.version}, learned by ${esc(o.learnedBy)} from ${esc(o.from)}, used ${o.used} times</small><s>${esc(o.rule)}</s></div>
+          <div class="add"><small>New, v${n.version}, learned by ${esc(n.learnedBy)} from ${esc(n.from)}</small>${esc(n.rule)}</div>
+        </div></div>
+        <div class="bar"><button class="btn primary" data-act="ok">${icon("check")}Leave it outdated</button><button class="btn" data-act="kept">${icon("undo")}Keep both current</button><span class="spacer"></span><span class="hint">Keep undoes the replacement.</span></div>
+      </article></div>`;
+  } else {
+    const k = curator.kinds.find((x) => x.kind === "fact");
+    el.innerHTML = `<div class="sheet"><div class="crumbs">${icon("arrowUp")}<span>Ask less often</span></div>
+      <article class="big"><div class="head"><div class="kind"><span class="pill">Facts</span>${scopeLine("folder")}</div>
+        <h2>Let facts save without asking?</h2>
+        <p class="rule" style="color:var(--text-secondary)">You saved the last ${k.streak} facts the curator proposed without changing them. If you switch this on, new facts save on their own and show up in the evening summary with Undo. One reject or undo turns it off again.</p></div>
+        <div class="cols"><div><h3>Still always waits</h3><div class="effect">Anything about you, anything shaped by a web page, procedures until proven, and anything that replaces a note.</div></div><div><h3>Last 3 facts you saved</h3><div class="effect">${["The dev app's DevTools port is 9339", "Engine r3 (f4b36590) is frozen in t57-freeze-r3.json", "All compounding-memory work is committed locally"].map((t) => `<div class="lane"><span>Saved</span><span>${esc(t)}</span></div>`).join("")}</div></div></div>
+        <div class="bar"><button class="btn primary" data-act="auto">Save facts without asking</button><button class="btn quiet" data-act="no">Keep asking</button></div></article></div>`;
+  }
+  el.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => decide(it, b.dataset.act)));
+  el.querySelectorAll("[data-autokind]").forEach((b) => (b.onchange = () => { S.autoKind[b.dataset.autokind] = b.checked; toast(b.checked ? `${KINDS[b.dataset.autokind].many} now save on their own. One reject sends them back to asking.` : "Back to asking."); }));
+}
+function decide(it, act) {
+  if (act === "edit") { toast("Opens the editor in place; Save keeps your wording."); return; }
+  it.done = act;
+  let undo = () => { it.done = null; S.cur = it.id; render(); };
+  let msg = { saved: `Saved to ${SCOPES[itemScope(it)].label}. Agents get it from their next start.`, rejected: "Rejected. The curator won't propose it again.", ok: "Left outdated.", kept: "Kept. Both notes are current again.", auto: "Facts now save on their own.", no: "Tacit will keep asking." }[act];
+  if (act === "kept") { it.n.status = "active"; const u = undo; undo = () => { it.n.status = "outdated"; u(); }; }
+  next(); toast(msg, undo);
+}
+function next() { const n = items.find((i) => !i.done); S.cur = n ? n.id : null; render(); }
+
+/* ── Library ── */
+function libRows() {
+  const L = S.lib;
+  return notes.filter((n) => n.kind !== "handover")
+    .filter((n) => (L.status === "all" ? n.status !== "archived" : L.status === "current" ? n.status === "active" : n.status === "outdated"))
+    .filter((n) => L.scope === "all" || n.scope === L.scope)
+    .filter((n) => L.kind === "all" || n.kind === L.kind || (L.kind === "rules" && ["decision", "preference"].includes(n.kind)))
+    .filter((n) => !L.q || [n.title, n.rule, n.why].join(" ").toLowerCase().includes(L.q.toLowerCase()));
+}
+function toolbar() {
+  const L = S.lib;
+  document.getElementById("toolbar").innerHTML = `
+    <label class="search">${icon("search")}<input id="q" value="${esc(L.q)}" placeholder="Find by meaning or words" aria-label="Find a note"><span class="kbd">⌘K</span></label>
+    <div class="segs" role="group" aria-label="Layer">${["all", ...SCOPE_ORDER].map((s) => `<button class="${L.scope === s ? "on" : ""}" data-scope="${s}">${s === "all" ? "All" : `<span class="scope-dot" style="background:${SCOPES[s].color}"></span>${SCOPES[s].label}`}</button>`).join("")}</div>
+    <select id="kind" aria-label="Kind"><option value="all">Any kind</option>${["rules", "procedure", "howto", "fact"].map((k) => `<option value="${k}" ${L.kind === k ? "selected" : ""}>${k === "rules" ? "Decisions and preferences" : KINDS[k].many}</option>`).join("")}</select>
+    <span class="spacer"></span>
+    <div class="segs" role="group" aria-label="Status">${[["current", "Current"], ["outdated", "Outdated"], ["all", "All"]].map(([k, l]) => `<button class="${L.status === k ? "on" : ""}" data-status="${k}">${l}</button>`).join("")}</div>
+    <button class="btn">${icon("plus")}Add</button>`;
+  const q = document.getElementById("q");
+  q.oninput = () => { L.q = q.value; table(); };
+  document.querySelectorAll("[data-scope]").forEach((b) => (b.onclick = () => { L.scope = b.dataset.scope; toolbar(); table(); }));
+  document.querySelectorAll("[data-status]").forEach((b) => (b.onclick = () => { L.status = b.dataset.status; toolbar(); table(); }));
+  document.getElementById("kind").onchange = (e) => { L.kind = e.target.value; table(); };
+}
+function table() {
+  const rows = libRows();
+  const max = Math.max(...notes.map((n) => n.used));
+  const tr = (n) => `<tr class="${S.sel === n.id ? "on" : ""} ${n.status === "outdated" ? "out" : ""}" data-sel="${n.id}" tabindex="0">
+    <td class="note"><b>${esc(n.title)}</b><span>${esc(n.rule || (n.steps || []).join(", "))}</span></td>
+    <td>${n.status === "outdated" ? `<span class="pill out">Outdated</span>` : n.strength ? `<span class="pill ${n.strength === "proven" ? "proven" : ""}">${n.strength === "proven" ? "Proven" : "Provisional"} procedure</span>` : `<span class="pill">${KINDS[n.kind].one}</span>`}</td>
+    <td class="meta">${S.lib.scope === "all" && S.lib.group !== "scope" ? scopeLine(n.scope) : ""}${n.learnedBy === "you" ? "You" : esc(n.learnedBy)}<br><span style="color:var(--text-muted)">${esc(n.from)}</span></td>
+    <td class="num">${n.used}<span class="usebar"><i style="width:${Math.round((n.used / max) * 100)}%"></i></span></td>
+    <td class="meta">${esc(n.lastUsed)}</td>
+    <td class="num">v${n.version}</td></tr>`;
+  const head = `<thead><tr><th style="width:46%">Note</th><th>Kind</th><th>Learned by</th><th style="text-align:right">Given to agents</th><th>Last given</th><th style="text-align:right">Version</th></tr></thead>`;
+  let body;
+  if (S.lib.scope === "all") body = SCOPE_ORDER.map((s) => { const r = rows.filter((n) => n.scope === s); return r.length ? `<tr class="grouprow"><td colspan="6"><span class="scope-dot" style="background:${SCOPES[s].color};margin:0 8px 0 0"></span>${SCOPES[s].label}<span>${esc(SCOPES[s].place)}, ${r.length}</span></td></tr>` + r.map(tr).join("") : ""; }).join("");
+  else body = rows.map(tr).join("");
+  document.getElementById("table").innerHTML = rows.length ? `<table class="lt">${head}<tbody>${body}</tbody></table>` : `<p style="padding:40px 12px;color:var(--text-secondary)">No notes match. Clear the search or pick Every layer.</p>`;
+  document.querySelectorAll("[data-sel]").forEach((r) => (r.onclick = () => { S.sel = r.dataset.sel; S.dtab = "note"; table(); drawer(); }));
+}
+function drawer() {
+  const lib = document.getElementById("library");
+  const n = byId[S.sel];
+  lib.classList.toggle("reading", !!n);
+  const el = document.getElementById("drawer");
+  if (!n) { el.innerHTML = ""; return; }
+  const led = ledger[n.id] || [
+    { at: n.fromWhen, type: "proposed", by: n.learnedBy, text: `${n.learnedBy === "you" ? "You wrote it" : `${n.learnedBy} proposed it`} from ${n.from}.` },
+    ...(n.learnedBy !== "you" ? [{ at: n.fromWhen, type: "admitted", by: "you", text: "You approved it." }] : []),
+    ...(n.status === "outdated" ? [{ at: n.replacedAt, type: "superseded", by: "Tacit", text: `Replaced by “${byId[n.replacedBy].title}”.` }] : []),
+    { at: n.lastUsed, type: "served", by: "Tacit", text: `Given to agents ${n.used} times.` },
+  ];
+  const T = { note: "Note", why: "Why it exists", history: `History (${n.version})` };
+  el.innerHTML = `<div class="dr"><button class="x" data-close aria-label="Close">${icon("x")}</button>
+    ${scopeLine(n.scope)}
+    <h2>${esc(n.title)}</h2>
+    <div class="sub"><span class="pill">${KINDS[n.kind].one}</span><span>v${n.version}, updated ${esc(n.updated)}</span><span>given ${n.used} times</span></div>
+    ${n.status === "outdated" ? `<div class="warn"><b>Outdated.</b> ${esc(n.replacedHow)} <a href="#" data-go="${n.replacedBy}" style="color:var(--link)">Read the newer note</a><div style="margin-top:8px"><button class="btn small primary" data-keep="${n.id}">Keep it current</button></div></div>` : ""}
+    <div class="dtabs">${Object.entries(T).map(([k, l]) => `<button class="${S.dtab === k ? "on" : ""}" data-dtab="${k}">${l}</button>`).join("")}</div>
+    ${S.dtab === "note" ? (n.steps ? `<ol style="margin:0 0 14px;padding-left:20px;line-height:1.7">${n.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol><dl><dt>Use when</dt><dd>${esc(n.useWhen)}</dd><dt>Don't use when</dt><dd>${esc(n.dontUse)}</dd><dt>Proof</dt><dd>${n.verified} verified ${n.verified === 1 ? "use" : "uses"}, worked ${esc(n.worked)}</dd></dl>` : `<p class="rule">${esc(n.rule)}</p><dl><dt>Applies to</dt><dd>${n.scope === "you" ? "Every agent, every workdesk" : `Every agent in ${esc(SCOPES[n.scope].place)}`}</dd><dt>Agents got it</dt><dd>${n.used} times, last ${esc(n.lastUsed)}</dd></dl>`)
+    : S.dtab === "why" ? `<p class="rule" style="color:var(--text-secondary)">${esc(n.why)}</p>${n.quote ? `<blockquote class="quote">“${esc(n.quote)}”<cite>You, ${esc(n.from)}, ${esc(n.fromWhen)}</cite></blockquote>` : ""}<dl style="margin-top:14px"><dt>Learned by</dt><dd>${n.learnedBy === "you" ? "You" : esc(n.learnedBy)}</dd><dt>From</dt><dd><a href="#" style="color:var(--link)">${esc(n.from)}</a>, ${esc(n.fromWhen)}</dd></dl>`
+    : `<div>${led.map((e) => `<div class="ev"><time>${esc(e.at)}</time><span><span class="ty">${esc({ proposed: "Proposed", admitted: "Saved", superseded: "Replaced", served: "Given", edited: "Edited", outcome: "Used", "auto-enabled": "Automatic" }[e.type] || e.type)}</span>${esc(e.text)}</span></div>`).join("")}</div>
+       ${(n.versions || []).length ? `<h4 style="font-size:12px;color:var(--text-secondary);margin:18px 0 6px">Versions</h4>${n.versions.map((v, i) => `<div class="ev"><time>v${v.v}, ${esc(v.at)}</time><span>${esc(v.change)} ${i ? `<button class="btn small" data-restore="${v.v}">Restore</button>` : ""}</span></div>`).join("")}` : ""}`}
+    <div class="acts"><button class="btn">${icon("edit")}Edit</button><button class="btn">Move to…</button><span style="flex:1"></span><button class="btn danger" data-forget>${icon("trash")}Forget</button></div></div>`;
+  el.querySelector("[data-close]").onclick = () => { S.sel = null; table(); drawer(); };
+  el.querySelectorAll("[data-dtab]").forEach((b) => (b.onclick = () => { S.dtab = b.dataset.dtab; drawer(); }));
+  el.querySelectorAll("[data-go]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.sel = b.dataset.go; table(); drawer(); }));
+  el.querySelectorAll("[data-keep]").forEach((b) => (b.onclick = () => { n.status = "active"; table(); drawer(); toast("Kept. Both notes are current again.", () => { n.status = "outdated"; table(); drawer(); }); }));
+  el.querySelectorAll("[data-restore]").forEach((b) => (b.onclick = () => toast(`Restored v${b.dataset.restore} as a new version. Nothing was deleted.`, () => {})));
+  el.querySelector("[data-forget]").onclick = () => { const prev = n.status; n.status = "archived"; S.sel = null; table(); drawer(); toast("Forgotten. Agents won't get it, and recall won't find it.", () => { n.status = prev; S.sel = n.id; table(); drawer(); }); };
+}
+
+/* ── Started with ── */
+function agentsView() {
+  document.getElementById("alist").innerHTML = `<div class="qh"><h2>Agents on this workdesk</h2></div>` + agents.map((a) => `<button class="ag ${S.agent === a.id ? "on" : ""}" data-ag="${a.id}"><span class="av">${icon("terminal")}</span><span>${esc(a.name)}<small>${a.cli}, started ${esc(a.started)}</small></span></button>`).join("");
+  const a = agents.find((x) => x.id === S.agent);
+  const ids = [...a.got, ...a.listed];
+  const stale = a.got.filter((id) => byId[id]?.status === "outdated");
+  const per = SCOPE_ORDER.map((s) => [s, a.got.filter((id) => byId[id]?.scope === s).length]);
+  document.getElementById("brief").innerHTML = `<h2>What ${esc(a.name)} started with</h2>
+    <div class="sub">${a.cli}, started ${esc(a.started)}. ${a.words.toLocaleString()} words from Tacit's memory${a.native ? `, plus ${a.native} files of Claude's own memory that it loads itself` : ""}.</div>
+    ${stale.length ? `<div class="warn">${stale.map((id) => `<b>“${esc(byId[id].title)}”</b> went outdated after it started.`).join(" ")} It may still act on it. <a href="#" style="color:var(--link)">Tell it in its chat</a></div>` : ""}
+    <div class="budget">${per.map(([s, c]) => `<span style="flex:${c};background:${SCOPES[s].color}"></span>`).join("")}<span style="flex:${a.listed.length};background:#3a3836"></span></div>
+    <div class="blegend">${per.map(([s, c]) => `<span><span class="scope-dot" style="background:${SCOPES[s].color}"></span>${SCOPES[s].label} ${c}</span>`).join("")}<span><span class="scope-dot" style="background:#3a3836"></span>Title only ${a.listed.length}</span>${a.omitted ? `<span>Left out for room ${a.omitted}</span>` : ""}</div>
+    <table class="lt"><thead><tr><th style="width:52%">Note</th><th>Layer</th><th>Given</th><th>Now</th></tr></thead><tbody>${ids.map((id) => { const n = byId[id]; return `<tr data-open="${id}"><td class="note"><b>${esc(n.title)}</b></td><td>${scopeLine(n.scope)}</td><td class="meta">${a.listed.includes(id) ? "Title only" : "In full"}</td><td class="meta">${n.status === "outdated" ? '<span class="pill" style="color:var(--need);background:var(--need-soft)">Outdated since</span>' : "Current"}</td></tr>`; }).join("")}</tbody></table>`;
+  document.querySelectorAll("[data-ag]").forEach((b) => (b.onclick = () => { S.agent = b.dataset.ag; agentsView(); }));
+  document.querySelectorAll("[data-open]").forEach((r) => (r.onclick = () => { S.view = "library"; S.sel = r.dataset.open; S.lib.status = "all"; render(); }));
+}
+
+function render() {
+  tabs();
+  ["review", "library", "agents"].forEach((v) => document.getElementById(v).classList.toggle("on", S.view === v));
+  if (S.view === "review") { queue(); desk(); }
+  if (S.view === "library") { toolbar(); table(); drawer(); }
+  if (S.view === "agents") agentsView();
+}
+document.addEventListener("keydown", (e) => {
+  if (S.view !== "review" || e.target.matches("input,select,textarea")) return;
+  const open = items; const i = open.findIndex((x) => x.id === S.cur);
+  if (e.key === "j" && i < open.length - 1) { S.cur = open[i + 1].id; render(); }
+  if (e.key === "k" && i > 0) { S.cur = open[i - 1].id; render(); }
+  const it = open[i]; if (!it || it.done) return;
+  if (e.key === "s" && it.type === "proposal") decide(it, "saved");
+  if (e.key === "r" && it.type === "proposal") decide(it, "rejected");
+});
+const params = new URLSearchParams(location.search);
+if (params.get("view")) S.view = params.get("view");
+if (params.get("sel")) S.sel = params.get("sel");
+if (params.get("cur")) S.cur = params.get("cur");
+if (params.get("agent")) S.agent = params.get("agent");
+if (params.get("dtab")) S.dtab = params.get("dtab");
+render();
+UI.positions("Review desk", {"A": "A chat counts as an episode for decisions and corrections only. Procedures come only from tasks with checks.", "B": "The curator reads corrections from the conversation. \"Remember this\" in a chat adds a card to Review straight away.", "C": "Search lives in Notes with layer, kind and status filters, by meaning. Each replacement arrives in Review as an old/new diff to accept or undo. The local model is offered in curator settings.", "D": "Visible while it runs: a tile on the canvas, like any agent. Memory shows its status strip, its history and Open its terminal.", "E": "One compact card per run in Needs you; it opens the Review tab, where every proposal gets a full card with its evidence.", "F": "Each card has \"Save decisions without asking\". After ten unchanged saves an \"Ask less often\" item offers it. A reject or undo turns it off again. Procedures become proven after 2 verified uses.", "G": "No SKILL.md in v1. Agents get memory through Tacit's tools; Tacit never writes into a CLI's own memory folder (shown read-only).", "H": "Four of the five seeds appear here as sample notes and proposals. You'd pick 2 or 3 to start with."});
+</script>
+</body>
+</html>
