@@ -139,7 +139,20 @@ export interface EngineTuning {
   /** and either this much meaning or this mean token coverage. */
   evidenceMeaning: number;
   evidenceTokenMean: number;
+  /** A prompt of several sentences is also searched sentence by sentence, at most this many (0: off). */
+  sentences: number;
+  /** Two returned notes in one place this similar are on the same topic: the newer goes first (above 1: off). */
+  sameTopic: number;
 }
+
+/**
+ * Note-to-note meaning at which two returned notes in one place restate one
+ * topic. Measured restatements and corrections: 0.73 to 0.88 (0.59 for a live
+ * correction saved without `replaces`). On the pilot corpus related but
+ * different notes in one folder reach 0.58 and more, and putting the newer
+ * first there cost hit@1, so only near restatements count.
+ */
+const SAME_TOPIC = 0.75;
 
 export const DEFAULT_TUNING: EngineTuning = {
   abstainBelow: 0.25,
@@ -155,6 +168,8 @@ export const DEFAULT_TUNING: EngineTuning = {
   evidenceTokenQuartile: 0.25,
   evidenceMeaning: 0.45,
   evidenceTokenMean: 0.4,
+  sentences: 6,
+  sameTopic: SAME_TOPIC,
 };
 
 const RRF_K = 60;
@@ -237,6 +252,18 @@ function hashOf(parts: unknown[]): string {
 export function contentWords(query: string): string[] {
   const words = (query.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).filter((w) => w.length > 1 && !STOPWORDS.has(w));
   return [...new Set(words)];
+}
+
+/**
+ * A task prompt's sentences, when it has more than one: "What should the git
+ * tag for the next patch release be called? Just the tag name." The second
+ * sentence tells the agent how to answer and says nothing about which note
+ * holds the answer, yet it dilutes the whole prompt's meaning below the gate.
+ */
+export function promptSentences(query: string, max: number): string[] {
+  if (max < 1) return [];
+  const parts = query.split(/\n+|(?<=[.!?;])\s+/).map((s) => s.trim()).filter((s) => contentWords(s).length > 0);
+  return parts.length > 1 ? parts.slice(0, max) : [];
 }
 
 function ftsPhrase(word: string): string {
@@ -570,7 +597,76 @@ export class MemorySearchEngine {
     return null;
   }
 
+  /**
+   * Searches the query; a prompt of several sentences is searched whole and
+   * sentence by sentence, each through every gate and test below, and the
+   * results merged: the whole prompt's first, then the sentences' by rank.
+   * A one-sentence query is searched exactly as before.
+   */
   async search(query: string, given: EngineSearchOptions): Promise<EngineSearchResult> {
+    const limit = Math.max(1, Math.min(given.limit ?? 10, 50));
+    const sentences = promptSentences(query, this.tuning.sentences);
+    const whole = await this.searchOne(query, given);
+    if (!sentences.length) return { ...whole, hits: this.newerFirst(whole.hits) };
+    const lists = [whole.hits];
+    let coverage = whole.coverage;
+    for (const sentence of sentences) {
+      const r = await this.searchOne(sentence, given);
+      lists.push(r.hits.map((h) => ({ ...h, why: [...h.why, "matched one sentence of the prompt"] })));
+      coverage = r.coverage;
+    }
+    const hits: EngineHit[] = [];
+    const seen = new Set<string>();
+    for (const hit of whole.hits) { seen.add(hit.doc); hits.push(hit); }
+    for (let rank = 0; lists.some((l) => rank < l.length); rank++) {
+      for (const list of lists.slice(1)) {
+        const hit = list[rank];
+        if (!hit || seen.has(hit.doc)) continue;
+        seen.add(hit.doc);
+        hits.push(hit);
+      }
+    }
+    const merged = this.newerFirst(hits).slice(0, limit);
+    return { hits: merged, abstained: merged.length === 0, coverage, signals: whole.signals };
+  }
+
+  /**
+   * Two returned notes in one place on the same topic, neither naming the
+   * other as replaced (a correction saved as a new note): the newer goes
+   * first, where the first of them ranked. Explicit replacement is the
+   * status gate's job, above.
+   */
+  private newerFirst(hits: EngineHit[]): EngineHit[] {
+    if (this.tuning.sameTopic > 1) return hits;
+    const noteOf = (hit: EngineHit) => {
+      const row = hit.source === "note" && hit.status === "active" ? this.byId.get(hit.doc) : undefined;
+      return row && row.meta.source === "note" && row.vec && !row.meta.replacedBy ? { vec: row.vec, meta: row.meta } : null;
+    };
+    const out: EngineHit[] = [];
+    const placed = new Set<number>();
+    hits.forEach((hit, i) => {
+      if (placed.has(i)) return;
+      const first = noteOf(hit);
+      const group = [i];
+      if (first) {
+        for (let j = i + 1; j < hits.length; j++) {
+          const other = noteOf(hits[j]);
+          if (other && !placed.has(j) && other.meta.dir === first.meta.dir && dot(first.vec, other.vec) >= this.tuning.sameTopic) group.push(j);
+        }
+      }
+      const updated = (k: number) => (noteOf(hits[k])?.meta.updated ?? "");
+      // Newest first; a tie keeps rank order.
+      if (group.length > 1) group.sort((a, b) => updated(b).localeCompare(updated(a)) || a - b);
+      for (const k of group) {
+        placed.add(k);
+        // Say so when a newer note moved above the one that ranked first.
+        out.push(k === group[0] && k !== i ? { ...hits[k], why: [...hits[k].why, "newer note on the same topic"] } : hits[k]);
+      }
+    });
+    return out;
+  }
+
+  private async searchOne(query: string, given: EngineSearchOptions): Promise<EngineSearchResult> {
     // History is always an explicit caller choice.
     const options = { ...given, includeHistory: given.includeHistory === true };
     const sources = options.sources ?? ["notes", "sessions"];
