@@ -48,3 +48,16 @@ export function isSelectAllShortcutInput(
 
   return input.control && !input.meta;
 }
+
+/** Guest key events never reach the host renderer's contextual handler. */
+export function handleGuestSelectAll(
+  event: { preventDefault(): void },
+  input: SelectAllInputLike,
+  guest: Pick<Electron.WebContents, "selectAll">,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!isSelectAllShortcutInput(input, platform)) return false;
+  event.preventDefault();
+  guest.selectAll();
+  return true;
+}

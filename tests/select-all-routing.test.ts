@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { routeSelectAll } from "../electron/select-all-shortcut.ts";
+import { handleGuestSelectAll, routeSelectAll } from "../electron/select-all-shortcut.ts";
 import { performContextualSelectAll } from "../src/utils/contextualSelectAll.ts";
 
 function contents(id: number, type = "window", hostId?: number) {
@@ -45,4 +45,23 @@ test("focus in another window, its guest or devtools never selects this host", (
     assert.deepEqual(other.calls, []);
   }
   assert.deepEqual(host.calls, []);
+});
+
+test("guest primary+A selects its own contents and suppresses the host menu accelerator", () => {
+  for (const platform of ["darwin", "win32", "linux"] as const) {
+    const guest = contents(2, "webview", 1);
+    let prevented = 0;
+    const event = { preventDefault() { prevented++; } };
+    const input = { type: "keyDown" as const, key: "a", meta: platform === "darwin",
+      control: platform !== "darwin", alt: false, shift: false };
+    assert.equal(handleGuestSelectAll(event, input, guest, platform), true);
+    assert.equal(prevented, 1);
+    assert.deepEqual(guest.calls, ["native"]);
+    for (const other of [{ ...input, type: "keyUp" as const }, { ...input, shift: true },
+      { ...input, alt: true }, { ...input, meta: true, control: true }, { ...input, key: "c" }]) {
+      assert.equal(handleGuestSelectAll(event, other, guest, platform), false);
+    }
+    assert.equal(prevented, 1);
+    assert.deepEqual(guest.calls, ["native"]);
+  }
 });

@@ -22,17 +22,25 @@ try {
   app = await electron.launch({ timeout: 20000, executablePath: createRequire(import.meta.url)("electron"),
     args: [main], env: { ...env, QA_USER_DATA: userData, QA_PRELOAD: preload } });
   const page = await app.firstWindow();
+  page.on("console", message => { if (message.type() === "error") console.error(message.text()); });
   page.setDefaultTimeout(8000);
-  const chord = process.platform === "darwin" ? "Meta+a" : "Control+a";
   const menu = () => page.evaluate(() => window.dispatchEvent(new Event("qa:menu-select-all")));
+  const hostChord = () => app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.focus();
+    win.webContents.focus();
+    for (const type of ["keyDown", "keyUp"]) win.webContents.sendInputEvent({
+      type, keyCode: "A", modifiers: [process.platform === "darwin" ? "meta" : "control"],
+    });
+  });
   for (const id of ["address", "composer"]) {
     await page.locator(`#${id}`).click();
-    await page.keyboard.press(chord);
+    await hostChord();
     await page.waitForFunction(id => { const el = document.getElementById(id); return el.selectionStart === 0 && el.selectionEnd === el.value.length; }, id);
   }
-  await page.locator("#editor").click(); await page.keyboard.press(chord);
+  await page.locator("#editor").click(); await hostChord();
   await page.waitForFunction(() => getSelection().toString() === "Editable selection");
-  await page.locator("#terminal").click(); await page.keyboard.press(chord);
+  await page.locator("#terminal").click(); await hostChord();
   await page.waitForFunction(() => document.documentElement.dataset.terminalSelected === "yes");
   console.log("PASS host address/composer/contenteditable and terminal routing");
 

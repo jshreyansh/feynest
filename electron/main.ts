@@ -253,7 +253,7 @@ import { parseNulSeparatedGitPaths } from "./git-paths";
 import { HIDDEN_DIRS, describeFsError, listDirectory, listWorktreeFiles } from "./file-listing";
 import { createMenu } from "./menu";
 import { taskTerminalFromSnapshot } from "./task-terminal-snapshot";
-import { isSelectAllShortcutInput, routeSelectAll } from "./select-all-shortcut";
+import { handleGuestSelectAll, isSelectAllShortcutInput } from "./select-all-shortcut";
 import { isReloadShortcutInput } from "./reload-shortcut";
 import {
   createReloadLimiter,
@@ -1712,9 +1712,7 @@ const TITLE_STRIP_HEIGHT = 28;
     }
 
     event.preventDefault();
-    if (mainWindow) {
-      routeSelectAll(mainWindow.webContents, webContents.getFocusedWebContents());
-    }
+    mainWindow?.webContents.send("menu:select-all");
   });
 
   mainWindow.once("ready-to-show", () => {
@@ -5260,6 +5258,7 @@ app.whenReady().then(async () => {
       // tight. The renderer matches the webContents id back to a tile the same
       // way it does for popups.
       contents.on("before-input-event", (inputEvent, input) => {
+        if (handleGuestSelectAll(inputEvent, input, contents)) return;
         // A copy in the page, for handoffs: only that it happened crosses,
         // after the page has had time to write the clipboard.
         if (isGuestCopyChord(input, process.platform)) reportGuestCopy();
