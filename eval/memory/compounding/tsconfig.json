@@ -10,7 +10,16 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "noUnusedLocals": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["./**/*.ts", "../../../tests/compounding-memory-eval.test.ts", "../../../tests/curator-selection.test.ts"]
+  "include": [
+    "./**/*.ts",
+    "../../../tests/compounding-memory-eval.test.ts",
+    "../../../tests/curator-selection.test.ts"
+  ],
+  "exclude": [
+    "./blind-curator-v3/structure.ts"
+  ]
 }
