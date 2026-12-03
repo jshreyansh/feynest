@@ -294,3 +294,76 @@ version-bumped. The T-54 sections above are unchanged.
   curator).
 - The usage-limit guard was not added. If this work resumes, add it first: mark such rows `invalid: "usage-limit"` and
   stop the run, never score them as not done. Then rerun only the invalid rows.
+
+## v1 ship decision (T-60)
+
+3 Dec 2026, branch `compounding-memory`. The user stopped the evaluation rounds and asked to close the backend at "good
+enough". **v1 ships the parts below as they are. The gate in the T-55 section is still not met, and no more blind
+evaluation was run:** future-v2 was not rerun, and blind-curator-v3 is still unspent. Nothing was pushed, signed,
+version-bumped or published.
+
+**What ships:**
+- **Engine r3** (f4b36590) as the built-in recall: hybrid search, one sentence of the task prompt at a time, newer
+  same-topic note first.
+- **Write-time supersession** (`shared/memory-supersession.ts`). A correction replaces the note it contradicts, even
+  when the agent doesn't pass `replaces`.
+- **Agent curator r3**, confirm-only: an assigned Claude or Codex terminal judges episodes, and every proposal is held
+  for the person to review. The local curator is off unless `TACIT_EXPERIMENTAL_LOCAL_CURATOR=1`. The package contains
+  no llama.cpp runtime and no GGUF.
+
+**Checks for this decision**:
+- **Usage-limit guard** (a27098b9, `prove/usage-limit.ts`, `tests/live-usage-limit.test.ts`).
+  - `live.mjs` and `live-agent-curator.mjs` pass every agent's raw output through the guard before scoring it.
+  - If the output says the account hit its limit, the run stops and is recorded as `status: "invalid"` with
+    `reason: "usage-limit"`. It exits with code 3. That row is never scored as not done, and the checks before it
+    keep their results.
+- **Live checks, rerun once with the guard.** Evidence is under `E2E/live/` and `E2E/live-agent-curator/`. The
+  account limit didn't trigger in either harness.
+
+  | run | result |
+  |---|---|
+  | `live.mjs` run 1 (12:09Z) | **fail, 0 checks**: the first shell terminal never got a PTY within 90 s. The harness now waits for the folder to be registered on the workdesk and keeps the terminal's state on a timeout (5fd888de). No check changed. |
+  | `live.mjs` run 2 (12:16Z) | **22/22 pass**: L1 7/7, L1x 4/4, L2 3/3, L3 6/6, L5 Claude→Codex 2/2 |
+  | `live-agent-curator.mjs` (12:20Z) | **8/8 pass**: a real Claude curator in an app terminal used `curation_job` and `submit_curation`. One proposal was held and not served. Explicit approval admitted it, and a new brief then served it. |
+
+  Notes on run 2:
+  - L1 without `replaces` now passes. With the brief, Claude rewrote the same note in all three runs (L1 and trials 1–2).
+    Without the brief, it saved a new note and Tacit's inferred supersession marked the old one outdated (trials 3–4).
+  - After the reindex, recall reported `notes: "degraded"` ("1 notes still being read for meaning") and still had no
+    trace of the forgotten note.
+- **Typecheck:** `typecheck`, `typecheck:electron`, `typecheck:curator` and `typecheck:memory-eval` all pass.
+- **`pnpm test:bounded`:** 2,423 tests, 2,388 pass, 0 fail, 35 todo.
+- **Unsigned arm64 package.** Built with `electron-builder --mac --dir --arm64`, signing and notarization off, output to
+  `E2E/t60/pack/`.
+  - beforePack reported "curator v1: agent-only; no llama.cpp runtime required".
+  - afterPack verified the packaged memory engine and reported "agent-only, no llama.cpp or GGUF".
+  - A scan of the `.app` and of `app.asar` found no `.gguf`, no `llama*` and no `curator-runtime`. That holds even
+    though `resources/curator-runtime/` is present on this Mac.
+- **Packaged app smoke** (`E2E/t60/pkg-smoke-1/`): 6/6 pass.
+  - The packaged app started with its own `HOME` and `--user-data-dir`, and its API came up in 3.5 s.
+  - `remember` saved a note, and `recall` with a reworded query returned it from the packaged engine. An unrelated
+    query abstained.
+  - The installed app's data was not written: its `Local State` mtime is unchanged.
+  - Side effect: like any Tacit launch, the app registered itself for `tacit://` links. That handler now resolves to
+    `/Applications/Tacit.app` instead of the dev Electron; the dev app sets it back when it starts.
+
+**Known gaps that ship:**
+- **Reworded notes.** On future-v2's notes tasks, the engine got 5/16 against 8/16 for today's recall. These are tasks
+  worded unlike the note they need. The user accepted this gap earlier ("fix rewording later").
+- **One run only.** The paired results are round 1 of future-v2, one run per task per arm. T-54 measured the noise at
+  about ±9 points, so the done and corrections differences are within it.
+- **blind-curator-v3 is unspent.** The agent curator has no blind score. Its only evidence is the development set,
+  future-v2 round 1 (history-only tasks 7 → 12), and the live check above.
+- **Partly simulated paths.**
+  - Approval goes through the controller, because the T-31 review panel doesn't exist yet.
+  - The curator's chat turns are simulated hook events.
+  - Gemini and Big Pickle were never run; Codex is the only second CLI.
+
+**What the next memory round should fix first:**
+1. **Recall of reworded notes.** Close the 5/16 vs 8/16 gap without giving back abstention (100% against 75%).
+   - For example, rewrite or expand the query, or fuse today's keyword recall into the engine's candidate set.
+   - Measure it on a fresh blind set, not on future-v2.
+2. **Measure with spread.** Run at least 3 runs per task per arm with the usage-limit guard. Rerun only rows marked
+   invalid. Then spend blind-curator-v3 once.
+3. **The review panel (T-31).** Proposals are held, but the person has no UI to approve them yet. The panel should also
+   say that an assigned agent sends the workdesk's episodes to that agent's provider.
