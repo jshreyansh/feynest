@@ -9,20 +9,24 @@
  *   llama.cpp-LICENSE.txt    MIT
  *   manifest.json            tag, commit and SHA-256 of every file
  *
- * Static (no dylibs), no libcurl (the binary cannot download anything), no
- * -march=native (it runs on any Mac of its architecture). Each Mac build of
+ * At this tag llama-cli is the server-based CLI (tools/cli), the binary the r2
+ * freeze was measured with, so the server code is built but only the llama-cli
+ * target is. Static (no dylibs), no libcurl and no TLS: cpp-httplib is compiled
+ * in without OpenSSL, so the binary cannot fetch anything from an https URL.
+ * No -march=native (it runs on any Mac of its architecture). Each Mac build of
  * Tacit ships its own architecture's binary, signed and notarized with the app
  * (electron-builder.yml, extraResources). The curator's model is never bundled:
  * it downloads on the person's click (electron/curator-model.ts).
  *
  *   node scripts/build-curator-runtime.mjs [--check] [--arch arm64|x64]
  *
- * Building clones llama.cpp at the pinned tag and needs git, cmake and Xcode's
- * command line tools. --check only verifies what is already there (exit 1 if
+ * Building clones llama.cpp at the pinned tag into a scratch folder (outside
+ * /tmp; TACIT_LLAMA_WORK overrides) and needs git, cmake and Xcode's command
+ * line tools. --check only verifies what is already there (exit 1 if
  * anything is missing or differs), so a release can refuse to build without it.
  */
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -41,10 +45,22 @@ const MIN_MACOS = "12.0";
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", ...opts });
 
-/** Only system libraries: nothing from Homebrew, no @rpath dylibs to ship beside it. */
+/** Only system libraries: nothing from Homebrew, no @rpath dylibs, and nothing that can download (curl, TLS). */
 function linkProblems(binary) {
   const libs = run("otool", ["-L", binary]).split("\n").slice(1).map((l) => l.trim().split(" ")[0]).filter(Boolean);
-  return libs.filter((l) => !l.startsWith("/usr/lib/") && !l.startsWith("/System/Library/")).map((l) => `${binary}: links ${l}`);
+  return libs.filter((l) => (!l.startsWith("/usr/lib/") && !l.startsWith("/System/Library/")) || /curl|ssl|crypto/i.test(l)).map((l) => `${binary}: links ${l}`);
+}
+
+/**
+ * The binary runs on this Mac (Intel builds through Rosetta) and reports the
+ * pinned commit. The depth-1 clone stamps build number 1 (llama.cpp counts
+ * commits), so the commit, verified at clone time, is what identifies it.
+ */
+function versionProblems(binary, arch) {
+  const want = `(${COMMIT_PREFIX.slice(0, 7)})`;
+  const r = spawnSync("arch", [`-${ARCHS[arch].cmake}`, binary, "--version"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" }, timeout: 30_000 });
+  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`; // llama.cpp prints its version on stderr
+  return /^version: \d+ /m.test(out) && out.includes(want) ? [] : [`${binary}: --version doesn't report ${want}`];
 }
 
 function check(archs) {
@@ -62,14 +78,16 @@ function check(archs) {
     if (arch) {
       const got = run("lipo", ["-archs", file]).trim();
       if (got !== ARCHS[arch].cmake) problems.push(`${rel} is ${got}, not ${ARCHS[arch].cmake}`);
-      problems.push(...linkProblems(file));
+      problems.push(...linkProblems(file), ...versionProblems(file, arch));
     }
   }
   return problems;
 }
 
 function build(archs) {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-llama-"));
+  const base = process.env.TACIT_LLAMA_WORK || path.join(os.homedir(), "Library", "Caches", "tacit-llama-build");
+  fs.mkdirSync(base, { recursive: true });
+  const work = fs.mkdtempSync(path.join(base, "build-"));
   try {
     const src = path.join(work, "llama.cpp");
     run("git", ["clone", "--depth", "1", "--branch", TAG, REPO, src], { stdio: "inherit" });
@@ -81,8 +99,9 @@ function build(archs) {
     for (const arch of archs) {
       const dir = path.join(work, `build-${arch}`);
       run("cmake", ["-S", src, "-B", dir, "-DCMAKE_BUILD_TYPE=Release", `-DCMAKE_OSX_ARCHITECTURES=${ARCHS[arch].cmake}`, `-DCMAKE_OSX_DEPLOYMENT_TARGET=${MIN_MACOS}`,
-        "-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_CURL=OFF", "-DGGML_NATIVE=OFF", `-DGGML_METAL=${ARCHS[arch].metal}`, "-DGGML_METAL_EMBED_LIBRARY=ON",
-        "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_SERVER=OFF"], { stdio: "inherit" });
+        "-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_CURL=OFF", "-DLLAMA_OPENSSL=OFF", "-DLLAMA_BUILD_BORINGSSL=OFF", "-DLLAMA_BUILD_LIBRESSL=OFF",
+        "-DGGML_NATIVE=OFF", "-DGGML_OPENMP=OFF", `-DGGML_METAL=${ARCHS[arch].metal}`, "-DGGML_METAL_EMBED_LIBRARY=ON",
+        "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_SERVER=ON", "-DLLAMA_BUILD_TOOLS=ON"], { stdio: "inherit" });
       run("cmake", ["--build", dir, "--config", "Release", "--target", "llama-cli", "-j", String(os.cpus().length)], { stdio: "inherit" });
       const rel = `darwin-${arch}/llama-cli`;
       fs.mkdirSync(path.join(OUT, `darwin-${arch}`), { recursive: true });

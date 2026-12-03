@@ -2,6 +2,7 @@
 // asks, pinned by SHA-256 and size, resumable, kept under the app's user-data
 // folder (never in the app bundle) and removable. Nothing here runs the model.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 
@@ -23,6 +24,14 @@ export const QWEN3_CURATOR: PinnedModel = {
   licence: "Apache-2.0",
   source: "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/blob/daeb8e2/Qwen3-1.7B-Q4_K_M.gguf",
 };
+
+/**
+ * Development only: where the evaluation copy of the model is cached, outside
+ * /tmp (a restart wipes /tmp). TACIT_CURATOR_MODEL overrides it.
+ */
+export function developmentModelPath(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  return env.TACIT_CURATOR_MODEL || path.join(home, "Library", "Caches", "tacit-curator-eval", QWEN3_CURATOR.file);
+}
 
 import type { ModelState, ModelStatus } from "../shared/curator";
 export type { ModelState, ModelStatus };

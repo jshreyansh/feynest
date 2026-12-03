@@ -14,7 +14,7 @@ import { EpisodeStore } from "../electron/episode-store";
 import { EpisodeService } from "../electron/episode-service";
 import { CaptureService } from "../electron/capture-service";
 import { LocalCuratorRunner } from "../electron/curator-local-runner";
-import { CuratorModelStore, type PinnedModel } from "../electron/curator-model";
+import { CuratorModelStore, developmentModelPath, type PinnedModel } from "../electron/curator-model";
 import { llamaPicker, parseExcerpt, excerptRequest, resolveLlamaRuntime, type CommandPicker } from "../electron/curator-llama";
 import { AgentCuratorRunner } from "../electron/curator-agent-runner";
 import { CuratorSetup } from "../electron/curator-setup";
@@ -293,6 +293,11 @@ test("model: a development copy is used in place and never removed", async (t) =
   assert.equal(calls.length, 0);
   model.remove();
   assert.equal(fs.existsSync(external), true);
+});
+
+test("model: the development copy lives in the user's Caches, never /tmp; TACIT_CURATOR_MODEL overrides it", () => {
+  assert.equal(developmentModelPath({}, "/Users/x"), "/Users/x/Library/Caches/tacit-curator-eval/Qwen3-1.7B-Q4_K_M.gguf");
+  assert.equal(developmentModelPath({ TACIT_CURATOR_MODEL: "/elsewhere/m.gguf" }, "/Users/x"), "/elsewhere/m.gguf");
 });
 
 // --- Runtime ----------------------------------------------------------------

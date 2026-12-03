@@ -270,7 +270,7 @@ import { CaptureService, getCaptureDir, makeRecordPrivate } from "./capture-serv
 import { TranscriptKeeper } from "./transcript-keeper";
 import { MemoryCuratorController, storeContext } from "./memory-curator";
 import { MemoryCuratorService } from "./memory-curator-service";
-import { CuratorModelStore } from "./curator-model";
+import { CuratorModelStore, developmentModelPath } from "./curator-model";
 import { llamaPicker, resolveLlamaRuntime } from "./curator-llama";
 import { LocalCuratorRunner } from "./curator-local-runner";
 import { AgentCuratorRunner } from "./curator-agent-runner";
@@ -1079,7 +1079,7 @@ const curatorService = new MemoryCuratorService({
 const CURATOR_DIR = path.join(app.getPath("userData"), "curator");
 const curatorModel = new CuratorModelStore({
   dir: path.join(CURATOR_DIR, "models"),
-  external: app.isPackaged ? null : (process.env.TACIT_CURATOR_MODEL ?? "/private/tmp/tacit-curator-eval/Qwen3-1.7B-Q4_K_M.gguf"),
+  external: app.isPackaged ? null : developmentModelPath(),
   onChange: () => sendToWindow(mainWindow, "curator:changed", null),
 });
 const curatorRuntime = () => resolveLlamaRuntime({ packaged: app.isPackaged, resourcesPath: process.resourcesPath });
