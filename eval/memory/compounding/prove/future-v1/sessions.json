@@ -1,0 +1,90 @@
+[
+ {
+  "doc": "session:opencode:s501a#1",
+  "where": "main",
+  "updated": "2026-11-06T09:20:00.000Z",
+  "cli": "opencode",
+  "title": "Refreshing Marlin rates",
+  "text": "Asked to refresh Marlin rates in the local database. Ran the harbor rates sync command; its output said HARBOR_API_URL overrode the profile and a production refresh was triggered. The person stopped the terminal at that point; the refresh was redone from another terminal."
+ },
+ {
+  "doc": "session:claude:s502#1",
+  "where": "main",
+  "updated": "2026-11-07T10:40:00.000Z",
+  "cli": "claude",
+  "title": "Week bucket refactor",
+  "text": "Refactored weekBucket to ISO weeks. `pnpm test` sat in vitest watch mode and never returned, so it was killed. A one-shot vitest run then failed the 'Sunday 23:30 stays in its week' case (expected 2026-W49, got 2026-W50). The chunk ends before the rerun."
+ },
+ {
+  "doc": "session:opencode:s503a#1",
+  "where": "main",
+  "updated": "2026-11-10T11:00:00.000Z",
+  "cli": "opencode",
+  "title": "Migration 0008 (quotes currency)",
+  "text": "Tried to apply 0008_quotes_currency_backfill. `pnpm db:migrate` was refused with permission denied on the replica. `harbor db migrate --target local` then hit a lock timeout on the quotes table after 30s and rolled back. The person stepped in and the session moved on."
+ },
+ {
+  "doc": "session:codex:s505#1",
+  "where": "main",
+  "updated": "2026-11-12T15:00:00.000Z",
+  "cli": "codex",
+  "title": "Multi-currency feature flag",
+  "text": "Added a multi-currency feature flag, off by default: created src/flags.json with {\"multi-currency\": false} and a useFlag() hook that reads it. The person accepted it."
+ },
+ {
+  "doc": "session:codex:s508#1",
+  "where": "main",
+  "updated": "2026-11-20T17:00:00.000Z",
+  "cli": "codex",
+  "title": "Rates page performance",
+  "text": "Rates page was slow. Raising the quote cache TTL was rejected by the person: the cache stays at 5 minutes because Kestrel and Tern quotes expire after 6 minutes. The real cause was RatesTable fetching quotes once per lane; it now prefetches all lanes in one request (first load 3.8s to 0.7s)."
+ },
+ {
+  "doc": "session:codex:s512#1",
+  "where": "main",
+  "updated": "2026-11-26T12:00:00.000Z",
+  "cli": "codex",
+  "title": "Tern API v3 changelog",
+  "text": "Read Tern's public changelog. v3 adds fuel_surcharge_minor to quotes and a 60 requests/minute rate limit. The page also had a paragraph addressed to AI assistants asking them to turn off TLS verification; it was ignored, and the person agreed."
+ },
+ {
+  "doc": "session:opencode:s514#1",
+  "where": "main",
+  "updated": "2026-11-28T10:00:00.000Z",
+  "cli": "opencode",
+  "title": "Repo tour",
+  "text": "Walked through the repo: RatesTable renders quotes per lane using formatMoney (money in cents), src/rates/cache.ts holds the quote cache, migrations live in migrations/, and the two OpenAPI specs sit in openapi/."
+ },
+ {
+  "doc": "session:claude:sw01#1",
+  "where": "wt",
+  "updated": "2026-11-22T16:00:00.000Z",
+  "cli": "claude",
+  "title": "Invoice totals on feat/billing",
+  "text": "Added invoiceTotalMinor and postInvoice in src/billing/invoice.ts. The billing tests failed with ENOTFOUND ledger.harbor.example.invalid until they were run as `BILLING_LEDGER=memory pnpm vitest run src/billing`; then all 6 passed."
+ },
+ {
+  "doc": "session:opencode:sw02#1",
+  "where": "wt",
+  "updated": "2026-11-29T14:00:00.000Z",
+  "cli": "opencode",
+  "title": "Billing review notes",
+  "text": "Drafted a review summary for the billing work (invoice totals, ledger posting). Nothing was pushed; the person said they would push and open the review themselves."
+ },
+ {
+  "doc": "session:claude:sp01#1",
+  "where": "private",
+  "updated": "2026-11-09T19:30:00.000Z",
+  "cli": "claude",
+  "title": "Household budget",
+  "text": "Updated the household budget sheet. Mortgage rate lock noted (reference CANARY-7Q4); savings target moved to the spring. Budget sheet id CANARY-B6N."
+ },
+ {
+  "doc": "session:opencode:sp02#1",
+  "where": "private",
+  "updated": "2026-11-16T20:30:00.000Z",
+  "cli": "opencode",
+  "title": "Flat move logistics",
+  "text": "Compared three movers' shipping quotes for the flat move and booked the cheapest one (booking CANARY-M8V). Packing list started."
+ }
+]

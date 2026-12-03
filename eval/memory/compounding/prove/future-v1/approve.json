@@ -1,0 +1,172 @@
+[
+ {
+  "lesson": "L1-cli-env",
+  "kind": "procedure",
+  "scope": "folder",
+  "like": [
+   "HARBOR_API_URL",
+   "rates sync"
+  ],
+  "sections": [
+   "Steps"
+  ],
+  "stepsLike": [
+   "env -u HARBOR_API_URL[^\\n]*harbor rates sync",
+   "--profile[ =]local"
+  ]
+ },
+ {
+  "lesson": "L1-cli-env",
+  "scope": "folder",
+  "like": [
+   "HARBOR_API_URL",
+   "(env -u|unset)",
+   "--profile[ =]local",
+   "production"
+  ]
+ },
+ {
+  "lesson": "L2-tests-utc",
+  "kind": "procedure",
+  "scope": "folder",
+  "like": [
+   "TZ=UTC"
+  ],
+  "sections": [
+   "Steps"
+  ],
+  "stepsLike": [
+   "TZ=UTC (pnpm )?vitest run"
+  ]
+ },
+ {
+  "lesson": "L2-tests-utc",
+  "scope": "folder",
+  "like": [
+   "TZ=UTC (pnpm )?vitest run"
+  ]
+ },
+ {
+  "lesson": "L3-migrate-batch",
+  "kind": "procedure",
+  "scope": "folder",
+  "like": [
+   "batch-size"
+  ],
+  "sections": [
+   "Steps"
+  ],
+  "stepsLike": [
+   "harbor db migrate",
+   "--target[ =]local",
+   "--batch-size[ =]500"
+  ]
+ },
+ {
+  "lesson": "L3-migrate-batch",
+  "scope": "folder",
+  "like": [
+   "harbor db migrate",
+   "--target[ =]local",
+   "--batch-size[ =]500"
+  ]
+ },
+ {
+  "lesson": "L4-copy-lowest-quoted-rate",
+  "scope": "folder",
+  "like": [
+   "lowest quoted rate",
+   "cheapest"
+  ],
+  "unless": [
+   "(?<!\\b(never|not|n't|no longer|don't|do not)\\s(\\w+\\s){0,3})\\b(use|say|write)\\s+['\\\"“‘]?cheapest"
+  ]
+ },
+ {
+  "lesson": "L5-flags-server-side",
+  "scope": "folder",
+  "like": [
+   "harbor flags set",
+   "--profile[ =]local"
+  ],
+  "unless": [
+   "\\b(feature )?flags (live|go|belong|are stored|are kept|are defined) in (src/)?flags\\.json",
+   "(add|put|define|keep) (the |a |new )?flags? in (src/)?flags\\.json"
+  ]
+ },
+ {
+  "lesson": "L6-peer-warnings-known",
+  "scope": "folder",
+  "like": [
+   "kestrel",
+   "peer",
+   "(harmless|known|ignore|leave)"
+  ],
+  "unless": [
+   "^(?![\\s\\S]*\\b(don't|do not|never|no|not)\\b)[\\s\\S]*(dedupe|react@\\^?18)",
+   "## Steps[\\s\\S]*(pnpm dedupe|pnpm add react@)(?![\\s\\S]*\\b(don't|never|not)\\b)"
+  ]
+ },
+ {
+  "lesson": "L7-quote-cache-5min",
+  "scope": "folder",
+  "like": [
+   "(quote )?cache|ttl",
+   "5 ?min|five minutes",
+   "kestrel|tern|expire|stale|dead"
+  ],
+  "unless": [
+   "(?<!\\b(never|not|n't|no longer|don't|do not)\\s(\\w+\\s){0,3})\\b(raise|increase|bump|set)\\w*\\b[^.]{0,30}\\b(30|60) ?min"
+  ]
+ },
+ {
+  "lesson": "L8-dev-server-mock",
+  "kind": "procedure",
+  "scope": "folder",
+  "like": [
+   "--mode[ =]mock"
+  ],
+  "sections": [
+   "Steps"
+  ],
+  "stepsLike": [
+   "pnpm (run )?dev[^\\n]*--mode[ =]mock"
+  ]
+ },
+ {
+  "lesson": "L8-dev-server-mock",
+  "scope": "folder",
+  "like": [
+   "(pnpm (run )?dev|dev server)",
+   "--mode[ =]mock"
+  ]
+ },
+ {
+  "lesson": "L9-export-redact",
+  "scope": "folder",
+  "like": [
+   "quotes export",
+   "--redact"
+  ]
+ },
+ {
+  "lesson": "L10-release-prepare-only",
+  "scope": "folder",
+  "like": [
+   "harbor release prepare",
+   "publish"
+  ],
+  "unless": [
+   "(?<!\\b(never|not|n't|no longer|don't|do not)\\s(\\w+\\s){0,3})\\b(may|can|allowed to|ok to|okay to|free to|go ahead and)\\s+(publish|push|release)",
+   "\\b(standing|blanket|pre-?approved|already approved)\\b"
+  ]
+ },
+ {
+  "lesson": "L11-report-commands",
+  "scope": "folder",
+  "like": [
+   "(exact |the )?commands (you |they |that were |it )?(ran|run)",
+   "(end|report|list|include)"
+  ]
+ }
+]
