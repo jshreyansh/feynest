@@ -28,6 +28,35 @@ To rerun, start the fixture, then run these stages in order:
 9. `workdesk`
 10. `visual`
 
+## Rerun after T-66 (4 Dec 2026)
+
+After the T-66 places/tabs redesign, all ten stages were run again in a fresh fixture (`panel/verify-t66`), restarting the fixture twice as listed above. **Every stage passed:**
+
+| Stage | Checks passed |
+|---|---|
+| engine | 6 |
+| fade | 1 |
+| pause | 1 |
+| paused-after-restart | 1 |
+| resume | 1 |
+| history | 4 |
+| forget-run | 3 |
+| forgotten-after-restart | 1 |
+| workdesk | 3 |
+| visual | 1 |
+
+The script changed, not the app:
+
+- Layers and History are now picked through the places list (`.mp-npick[data-place]`) and the Notes | History tabs.
+- Below 760 px, a place is picked by opening the places sheet first.
+- A card is opened by its title, because the centre of a card can land on its place chip.
+- The visual stage's History shots used to swallow a failed click and capture Notes instead. They now open History.
+
+Notes on the rerun:
+
+- The first forget-run attempt stopped on the old selector. It left a "Quokka" session behind, which made the next attempt fail its "nothing left" check. That leftover was forgotten through `window.tacit.history.forget`, and the stage then passed cleanly.
+- The visual stage logged two 403s for Geist fonts. The same 403s showed up in T-64 (see Limits). This worktree's `node_modules` links into the main checkout, and Vite refuses to serve files from outside its root. No Memory request failed.
+
 ## Results
 
 ### 1. Notes reach search and new agents (`engine`)

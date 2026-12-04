@@ -63,7 +63,7 @@ The run also caught an older bug: two siblings on the task page shared a React k
 
 Screenshots: `ux/proof/t66-*.png` (wide workdesk notes and history, folder history in light, search with a place chip, the reader in dark, the small sheet). The full set is in the run’s `history/` directory.
 
-`verify-v1.mjs` (T-64) now uses the places list and tabs, but it has not been run again for T-66.
+`verify-v1.mjs` (T-64) now uses the places list and tabs. All ten of its stages were run again for T-66; see `verify-v1.md`.
 
 ## Earlier navigation (T-63)
 

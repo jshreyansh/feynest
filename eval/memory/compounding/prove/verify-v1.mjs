@@ -54,11 +54,27 @@ async function openMemory() {
   await page.evaluate(async (w) => { const t = await import("/src/actions/folderTools.ts"); t.openFolderTool(t.workdeskMemoryTool(w)); }, workdesk);
   await page.locator(".mp-body").waitFor();
 }
+/** Below 760 px the places list is a sheet under a bar naming the place; open it before picking. */
+async function placeRow(selector) {
+  const row = page.locator(selector).first();
+  const bar = page.locator(".mp-navbar");
+  // Re-check until the row shows: right after a resize the layout may still be switching.
+  for (let i = 0; i < 20 && !(await row.isVisible()); i++) {
+    if (await bar.isVisible() && (await bar.getAttribute("aria-expanded")) !== "true") await bar.click({ timeout: 2000 }).catch(() => {});
+    await page.waitForTimeout(250);
+  }
+  return row;
+}
+/** T-66: History is a tab of the place on the right; by default, of the workdesk. */
+async function openHistoryTab(workdeskPlace = true) {
+  if (workdeskPlace) await (await placeRow('.mp-npick[data-place="workdesk"]')).click();
+  await page.locator('.mp-vtabs [role=tab][data-tab="history"]').click();
+  await page.locator('.mp-vtabs [role=tab][data-tab="history"][aria-selected="true"]').waitFor();
+}
 async function pickLayer(name) {
   // T-66: the left list holds places; a layer is the place of the same name.
   const key = { You: "you", Workdesk: "workdesk" }[name];
-  if (key) await page.locator(`.mp-npick[data-place="${key}"]`).click();
-  else await page.locator(`.mp-npick[data-place^="${name.toLowerCase()}:"]`).first().click();
+  await (await placeRow(key ? `.mp-npick[data-place="${key}"]` : `.mp-npick[data-place^="${name.toLowerCase()}:"]`)).click();
   await page.locator('.mp-vtabs [role=tab][data-tab="notes"]').click();
   await page.waitForTimeout(400);
 }
@@ -279,10 +295,10 @@ try {
     await page.waitForTimeout(2500);
     const hit = async () => (await recall(agentMain, goal.split(" ").slice(0, 3).join(" "), { limit: 20 })).results.filter((r) => JSON.stringify(r).includes("Quokka"));
     await openMemory();
-    await page.locator(".mp-body").getByRole("button", { name: /^History/ }).first().click();
+    await openHistoryTab();
     const row = page.locator(".mh-row").filter({ hasText: goal });
     await row.waitFor({ timeout: 20000 });
-    await row.click();
+    await row.locator(".mh-row-title").click();
     // Active recording cannot be forgotten.
     await page.getByRole("button", { name: "Forget session", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Forget this recorded session?", exact: true });
@@ -298,7 +314,7 @@ try {
     const before = await hit();
     assert.ok(before.length > 0, "recall does not find the recorded session");
     pass("recall finds the recorded session", { hits: before.map((r) => [r.kind, r.summary?.slice(0, 80)]) });
-    await row.click();
+    await row.locator(".mh-row-title").click();
     await page.getByRole("button", { name: "Forget session", exact: true }).click();
     await dialog.getByRole("button", { name: "Forget session", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -341,9 +357,9 @@ try {
     if (visible) assert.ok(!stillOld, "Memory pane still shows the old workdesk");
     // History follows too.
     if (visible) {
-      await page.locator(".mp-body").getByRole("button", { name: /^History/ }).first().click();
+      await openHistoryTab();
       await page.waitForTimeout(1200);
-      const h = await page.locator(".mh-content").innerText().catch(() => "");
+      const h = await page.locator(".mh-tab").innerText().catch(() => "");
       await shot("02-history-after-switch");
       assert.ok(!h.includes("CSV export"), "History still lists the old workdesk's tasks");
       pass("History follows the switch", { history: h.slice(0, 200) });
@@ -364,7 +380,7 @@ try {
         for (const [w, h] of sizes) {
           await page.setViewportSize({ width: w, height: h });
           await page.waitForTimeout(300);
-          if (view === "History") await page.locator(".mp-body").getByRole("button", { name: /^History/ }).first().click().catch(() => {});
+          if (view === "History") await openHistoryTab();
           else await pickLayer("Workdesk").catch(() => {});
           await page.waitForTimeout(400);
           const overflow = await page.evaluate(() => { const b = document.querySelector(".mp-body"); return b ? { sw: b.scrollWidth, cw: b.clientWidth, doc: document.documentElement.scrollWidth, vw: innerWidth } : null; });
