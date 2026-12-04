@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { clearTaskToasts } from "../attention/attentionToasts";
+import { useAgentLabel } from "./ManagerMark";
 import { useT } from "../i18n/useT";
 import { Dropdown, Segmented } from "../components/ui/parts";
 import type { Task } from "../types";
@@ -393,7 +394,8 @@ function ListRow({ task, onDrag }: { task: Task; onDrag: (id: string | null) => 
   const t = useT();
   const folder = useFolderName(task.folder);
   const runs = runLines(task);
-  const note = sortRequests(task)[0]?.text ?? (runs.length ? `${runs[0].name}, ${(runs[0].waits ? t.tb.waitsForYou : t.tb.runs[runs[0].state])}${runs.length > 1 ? ` +${runs.length - 1}` : ""}` : (task.closed?.how ?? ""));
+  const label = useAgentLabel();
+  const note = sortRequests(task)[0]?.text ?? (runs.length ? `${label(runs[0].terminal, runs[0].name)}, ${(runs[0].waits ? t.tb.waitsForYou : t.tb.runs[runs[0].state])}${runs.length > 1 ? ` +${runs.length - 1}` : ""}` : (task.closed?.how ?? ""));
   return (
     <button
       type="button"

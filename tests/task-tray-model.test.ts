@@ -118,6 +118,24 @@ test("a task only waiting its turn says who for", () => {
   assert.deepEqual([row.tone, row.queuedFor, row.agents.length], ["queued", "Release fixer", 1]);
 });
 
+test("a part queued behind the same agent says which part it runs after (T-35)", () => {
+  const task = make(34, {
+    parts: [
+      { id: "a", text: "MemPalace candidate", state: "doing" },
+      { id: "b", text: "In-process control", state: "todo" },
+    ],
+    tries: [run("r1", "w1", "a", "working"), run("r2", "w1", "b", "queued")],
+  });
+  const row = trayRow(task, input([task]));
+  assert.deepEqual(row.parts.map((p) => [p.agent?.tone, p.agent?.after]), [["working", null], ["queued", "MemPalace candidate"]]);
+  // Busy on another task: it names that task.
+  const elsewhere = make(40, { tries: [run("x", "w2", null, "working")] });
+  const waits = make(41, { tries: [run("q", "w2", null, "queued")] });
+  assert.equal(trayRow(waits, input([elsewhere, waits])).agents[0].after, "T-40");
+  // Nothing ahead that Tacit knows of: no claim.
+  assert.equal(trayRow(waits, input([waits])).agents[0].after, null);
+});
+
 test("rows: needs you first, then checks, then working, then queued; quiet tasks stay on the board", () => {
   const needs = { ...make(30, { tries: [run("a", "w1", null, "working")] }), requests: [ask("x", "decide", "a")] };
   const check = { ...make(31, { tries: [run("b", "w1", null, "reported")] }), requests: [ask("y", "check", "b")] };

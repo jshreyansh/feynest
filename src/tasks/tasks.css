@@ -49,7 +49,8 @@ article.tc-tk-card:hover { border-color: var(--border-hover); }
 .tc-tk-progress > span[data-state="doing"] { background: var(--cyan); opacity: 0.6; }
 .tc-tk-progress > span[data-state="done"] { background: var(--green); }
 .tc-tk-runline { display: flex; align-items: center; gap: 6px; border-radius: 10px; corner-shape: squircle; background: color-mix(in srgb, var(--text-primary) 4%, transparent); padding-right: 6px; }
-.tc-tk-runline .tc-tk-run { background: none; }
+/* Who keeps room for its mark and name; the part's words take what's left and truncate, never overlap. */
+.tc-tk-runline .tc-tk-run { flex: 0 1 auto; min-width: 136px; max-width: 50%; background: none; }
 .tc-tk-parts { display: flex; flex-direction: column; gap: 5px; }
 .tc-tk-parts li { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-primary); }
 .tc-tk-card-foot { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -132,7 +133,7 @@ textarea.tc-tk-input[data-short="true"] { min-height: 42px; }
 .tc-tk-field { display: flex; flex-direction: column; gap: 5px; }
 .tc-tk-field > span { font-size: 12.5px; font-weight: 600; color: var(--text-metadata); }
 .tc-tk-line { display: flex; min-height: 38px; align-items: center; gap: 10px; padding: 3px 0; font-size: 13.5px; }
-.tc-tk-line-input { width: 100%; border: 0; border-radius: 8px; corner-shape: squircle; background: none; padding: 3px 5px; margin-left: -5px; font-size: 13.5px; outline: none; color: inherit; }
+.tc-tk-line-input { width: 100%; text-overflow: ellipsis; border: 0; border-radius: 8px; corner-shape: squircle; background: none; padding: 3px 5px; margin-left: -5px; font-size: 13.5px; outline: none; color: inherit; }
 .tc-tk-line-input:focus { background: color-mix(in srgb, var(--text-primary) 5%, transparent); }
 .tc-tk-line-tools { display: inline-flex; flex: none; opacity: 0; }
 .tc-tk-line:hover .tc-tk-line-tools, .tc-tk-line:focus-within .tc-tk-line-tools { opacity: 1; }
@@ -165,3 +166,7 @@ textarea.tc-tk-input[data-short="true"] { min-height: 42px; }
 .tc-tk-tile-title { flex: none; padding: 12px 12px 11px; text-align: left; }
 .tc-tk-tile-title:hover .tc-tk-card-title { text-decoration: underline; text-underline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .tc-tk-columns-frame::before, .tc-tk-columns-frame::after, .tc-tk-card { transition: none; } }
+
+/* The manager, wherever tasks name agents (T-35): its crown beside "Manager · name". */
+.tc-manager-label { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-manager-crown { flex: none; color: var(--amber); }

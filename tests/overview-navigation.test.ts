@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { overviewInventory, groupOverview, queryOverview, navigationWidths, TAB_MIN_WIDTH, type OverviewCard } from "../src/workdesk/overviewModel";
 import { buildWorkdeskSections } from "../src/workdesk/workdeskModel";
-import { loadNavigation, useWorkdeskViewStore } from "../src/stores/workdeskViewStore";
+import { fitToPanel, loadNavigation, useWorkdeskViewStore } from "../src/stores/workdeskViewStore";
 
 const cards: OverviewCard[] = [
   { kind: "terminal", id: "a", title: "Claude", label: "Fix auth", subtitle: "api branch", type: "claude", state: "active", isAgent: true } as OverviewCard,
@@ -107,4 +107,17 @@ test("activity excerpts remove markdown presentation without losing useful text"
   assert.equal(overviewPlainText("```ts\nconst file_name = 'a_b';\n```"), "const file_name = 'a_b';");
   assert.equal(overviewPlainText("*Working* on __auth__ ~~old~~"), "Working on auth old");
   assert.equal(overviewPlainText("\n \t"), "");
+});
+
+test("a browser laid under a grid tab takes the panel's curve in the corners it sits in, and no border along the panel's edges", () => {
+  const inner = { left: 0, top: 0, right: 1000, bottom: 800 };
+  // Tabs down the left: the page fills the rest, flush top, right and bottom.
+  const side = fitToPanel({ left: 48, top: 0, right: 1000, bottom: 800 }, inner, 25);
+  assert.deepEqual(side.radii, [0, 25, 25, 0]);
+  assert.deepEqual(side.edges, { top: true, right: true, bottom: true, left: false });
+  // Tabs across the top: flush left, right and bottom.
+  const top = fitToPanel({ left: 0, top: 48, right: 1000, bottom: 800 }, inner, 25);
+  assert.deepEqual(top.radii, [0, 0, 25, 25]);
+  // Sub-pixel layout still counts as flush; a real gap doesn't.
+  assert.deepEqual(fitToPanel({ left: 0.6, top: 0.4, right: 999.5, bottom: 790 }, inner, 25).radii, [25, 25, 0, 0]);
 });

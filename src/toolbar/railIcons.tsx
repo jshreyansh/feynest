@@ -69,7 +69,7 @@ export function NavigatorIcon({ open = false }: { open?: boolean }) {
 }
 
 const BUBBLE = "M3 6a2.5 2.5 0 0 1 2.5-2.5h13A2.5 2.5 0 0 1 21 6v8.5a2.5 2.5 0 0 1-2.5 2.5H10.5L6 20.5V17h-.5A2.5 2.5 0 0 1 3 14.5z";
-const CROWN = "M7.6 13.2 7 8.4l2.9 2L12 6.9l2.1 3.5 2.9-2-.6 4.8z";
+export const CROWN = "M7.6 13.2 7 8.4l2.9 2L12 6.9l2.1 3.5 2.9-2-.6 4.8z";
 
 /**
  * A speech bubble wearing the manager's crown. Open, the bubble fills and the

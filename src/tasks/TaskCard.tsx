@@ -13,6 +13,7 @@ import { BoardAskCard } from "../board/CanvasAskCard";
 import { useShownColumn, useTaskCanvasRequests } from "../attention/waiting";
 import { COLUMN_COLOR, PRIORITY_COLOR, ago, partTry, runLines, sortRequests, waitsForYou } from "./taskWords";
 import { useNow } from "./useNow";
+import { AgentLabel } from "./ManagerMark";
 
 export const TASK_DRAG = "application/x-tacit-task";
 
@@ -104,7 +105,7 @@ export function RunRow({ run }: { run: ReturnType<typeof runLines>[number] }) {
         {working && <span className="tc-live-pip tc-tk-runpip" aria-hidden="true" />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[12.5px] text-[var(--text-primary)]">{run.name}</span>
+        <span className="truncate text-[12.5px] text-[var(--text-primary)]"><AgentLabel terminal={run.terminal} name={run.name} /></span>
         <span className="truncate text-[12px]">
           {run.waits ? t.tb.waitsForYou : t.tb.runs[run.state]}
           {working && tool && `, ${t.tb.using(toolVerb(tool))}`}
@@ -132,7 +133,7 @@ export function TaskParts({ task }: { task: Task }) {
             <li key={p.id}>
               <Dot column={p.state === "done" ? "done" : p.state === "doing" ? "working" : "later"} hollow={p.state === "todo"} />
               <span className={`min-w-0 flex-1 truncate ${p.state === "done" ? "text-[var(--text-metadata)]" : ""}`}>{p.text}</span>
-              {on && p.state === "doing" && <span className="max-w-[45%] truncate text-[var(--text-metadata)]">{waitsForYou(task, on) ? t.tb.waitsForYou : on.name}</span>}
+              {on && p.state === "doing" && <span className="max-w-[45%] truncate text-[var(--text-metadata)]">{waitsForYou(task, on) ? t.tb.waitsForYou : <AgentLabel terminal={on.terminal} name={on.name} />}</span>}
             </li>
           );
         })}

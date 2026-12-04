@@ -37,6 +37,7 @@ export interface SnapshotView {
   derived_status?: string;
   pty_alive?: boolean;
   foreground_tool?: string;
+  foreground_tool_detail?: string;
   last_hook_error?: string;
   last_reply?: string;
   last_output_at?: string;
@@ -90,6 +91,16 @@ export const TELL_MS = 5_000;
 const ENDED = new Set(["turn_complete", "turn_aborted"]);
 const BUSY = new Set(["thinking", "in_turn", "tool_running", "tool_pending"]);
 const LIMIT = /limit|quota|usage|credit|billing|429|overloaded|exhausted/i;
+/** What a terminal's permission card says: the command it wants, so each new request reads as new (T-35). */
+export function permissionText(snap: Pick<SnapshotView, "foreground_tool" | "foreground_tool_detail">): string | undefined {
+  if (snap.foreground_tool === "AskUserQuestion") return "Asked you a question in its terminal";
+  if (!snap.foreground_tool) return undefined;
+  const tool = one(snap.foreground_tool, 60);
+  const detail = snap.foreground_tool_detail ? one(snap.foreground_tool_detail, 140) : null;
+  if (!detail) return `Wants your permission to use ${tool}`;
+  return /^(bash|shell|exec|exec_command|local_shell)$/i.test(snap.foreground_tool) ? `Wants to run: ${detail}` : `Wants to use ${tool}: ${detail}`;
+}
+
 const one = (s: string, max = 200) => s.replace(/\s+/g, " ").trim().slice(0, max);
 /** What an agent said, as plain words: whole ones, and marked when there was more. */
 const words = (s: string, max = 400) => {
@@ -508,7 +519,7 @@ export class TaskRunner {
     } else if (turn === "awaiting_input") {
       this.unsettle(terminal);
       const x = this.at(terminal);
-      if (x && T.isLive(x.try.state)) this.signal(x.task, x.try.id, { saw: "permission", text: snap.foreground_tool === "AskUserQuestion" ? "Asked you a question in its terminal" : snap.foreground_tool ? `Wants your permission to use ${one(snap.foreground_tool, 60)}` : undefined });
+      if (x && T.isLive(x.try.state)) this.signal(x.task, x.try.id, { saw: "permission", text: permissionText(snap) });
     } else if (ENDED.has(turn)) {
       this.unsettle(terminal);
       this.elsewhere.delete(terminal);
@@ -634,7 +645,12 @@ export class TaskRunner {
         const active = Math.max(since, ...[snap?.last_output_at, snap?.last_input_at, snap?.last_meaningful_progress_at, snap?.last_session_event_at].map((x) => Date.parse(x ?? "") || 0));
         // Waiting for your answer is what it should be doing.
         if (task.requests.some((r) => r.try === t.id)) continue;
-        if (now - active > QUIET_MS) this.signal(task, t.id, { saw: "still-quiet", minutes: Math.floor((now - active) / 60_000) });
+        if (now - active <= QUIET_MS) continue;
+        // The manager waiting on its workers is coordinating, not stuck (T-35): it isn't flagged
+        // while another agent is still on the task. Once they've all ended, its quiet counts again.
+        const othersOn = T.activeTries(task).some((o) => o.terminal !== t.terminal);
+        if (othersOn && (await this.deps.terminal(t.terminal))?.manager) continue;
+        this.signal(task, t.id, { saw: "still-quiet", minutes: Math.floor((now - active) / 60_000) });
       }
     }
   }

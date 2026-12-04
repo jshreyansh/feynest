@@ -318,6 +318,27 @@ test("quiet for ten minutes is stuck; waiting for you isn't quiet", async (t) =>
   assert.deepEqual(x.get(task.id).requests.map((r) => r.kind), ["decide"]);
 });
 
+test("the manager waiting on its workers isn't stuck; once they've ended, its quiet counts (T-35)", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make({ parts: ["Engine candidates", "Report"] });
+  const [work, report] = task.parts.map((p) => p.id);
+  await x.give(task.id, "a", { part: work });
+  await x.runner.agentTake("m", task.id, report);
+  x.snap("a", { turn_state: "in_turn" });
+  x.snap("m", { turn_state: "in_turn" });
+  x.w.now += QUIET_MS + 60_000;
+  x.snaps.set("a", { turn_state: "in_turn", last_output_at: new Date(x.w.now - 1_000).toISOString() });
+  await x.runner.sweep();
+  assert.deepEqual(x.get(task.id).requests.filter((r) => r.kind === "stuck").map((r) => r.byName), [], "not the manager, not the busy worker");
+  // The worker is done: now nobody else is on it, and the manager's silence is real.
+  x.op(task.id, { op: "part-state", id: work, state: "done" });
+  x.snap("a", { turn_state: "turn_complete" });
+  x.tick(4_000);
+  await settle();
+  await x.runner.sweep();
+  assert.deepEqual(x.get(task.id).requests.filter((r) => r.kind === "stuck").map((r) => r.byName), ["M"]);
+});
+
 test("a restart: nothing shows as working until its agent is back, and nothing is typed into it before", async (t) => {
   const x = world(t as unknown as Ctx);
   const one = x.make();

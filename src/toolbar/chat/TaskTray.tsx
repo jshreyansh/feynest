@@ -16,6 +16,7 @@ import { agentIcon } from "../agentIcons";
 import { JobBar } from "./JobBar";
 import { useTerminalStates } from "./useJobBar";
 import { ROWS_SHOWN, buildTray, since, type TrayAgent, type TrayPart, type TrayRow, type TrayView } from "./taskTrayModel";
+import { AgentLabel, useAgentLabel } from "../../tasks/ManagerMark";
 import "../../tasks/tasks.css";
 import "./taskTray.css";
 
@@ -213,6 +214,9 @@ function PartLine({ part, task, t }: { part: TrayPart; task: Task; t: Dict }) {
   );
 }
 
+/** A part's words, short enough for a chip. */
+const clip = (text: string) => (text.length > 28 ? `${text.slice(0, 27).trimEnd()}…` : text);
+
 /**
  * Who's on it: its own logo, with Tacit's tiles revolving around it while it
  * works (as at the foot of the manager chat), held still while it waits.
@@ -223,14 +227,15 @@ function AgentChip({ agent, t }: { agent: TrayAgent; t: Dict }) {
   const icon = agentIcon(agent.type) ?? null;
   const ring = agent.tone === "working" || agent.tone === "waiting" || agent.tone === "quiet";
   const took = agent.tone === "working" ? since(agent.since, now) : null;
-  const word = t.tb.tray.tones[agent.tone];
+  // Queued says what it runs after, so it doesn't read as stuck beside the same agent's working row.
+  const word = agent.tone === "queued" && agent.after ? t.tb.tray.after(clip(agent.after)) : t.tb.tray.tones[agent.tone];
   return (
     <button
       type="button"
       className="tc-tray-agent"
       data-tone={agent.tone}
       disabled={!agent.here}
-      title={agent.here ? t.tb.tray.goToAgent(agent.name) : t.tb.tray.gone}
+      title={[agent.here ? t.tb.tray.goToAgent(agent.name) : t.tb.tray.gone, agent.tone === "queued" && agent.after ? t.tb.tray.after(agent.after) : null].filter(Boolean).join("\n")}
       onClick={() => goToTerminal(agent.terminal)}
     >
       <span className="tc-tray-logo" data-spinning={agent.spinning || undefined}>
@@ -242,7 +247,7 @@ function AgentChip({ agent, t }: { agent: TrayAgent; t: Dict }) {
           <Bot size={13} aria-hidden="true" />
         )}
       </span>
-      <span className="tc-tray-agent-name">{agent.name}</span>
+      <span className="tc-tray-agent-name"><AgentLabel terminal={agent.terminal} name={agent.name} /></span>
       <span className="tc-tray-agent-st">{took ? `${word} · ${took}` : word}</span>
     </button>
   );
@@ -255,6 +260,7 @@ function AgentChip({ agent, t }: { agent: TrayAgent; t: Dict }) {
 function TrayAsk({ task, request, t }: { task: Task; request: TaskRequest; t: Dict }) {
   const now = useNow();
   const [more, setMore] = useState(false);
+  const nameAs = useAgentLabel();
   const w = t.tb.tray;
   const at = tryOf(task, request.try);
   const terminal = at && findTerminal(at.terminal) ? at.terminal : null;
@@ -269,7 +275,8 @@ function TrayAsk({ task, request, t }: { task: Task; request: TaskRequest; t: Di
         </button>
       </div>
     );
-  const label = request.answer?.failed ? t.tb.notDelivered(request.answer.failed) : request.kind === "stuck" ? t.tb.stuckWith(request.byName) : request.kind === "check" ? t.tb.checkFrom(request.byName) : t.tb.reasons[request.kind];
+  const by = nameAs(tryOf(task, request.try)?.terminal, request.byName);
+  const label = request.answer?.failed ? t.tb.notDelivered(request.answer.failed) : request.kind === "stuck" ? t.tb.stuckWith(by) : request.kind === "check" ? t.tb.checkFrom(by) : t.tb.reasons[request.kind];
   const primary = ((): { label: string; run: () => void } | null => {
     if (request.answer?.failed) return { label: w.review, run: () => setMore(true) };
     switch (request.kind) {

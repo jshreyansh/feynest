@@ -35,6 +35,10 @@ export function CanvasCardLayer() {
     if (!projection || projection.cardId !== cardId || !origin) return undefined;
     const { x, y, w, h } = projection.rect;
     const s = viewport.scale;
+    // Shaped like the panel where it meets it: its curve in the panel's
+    // corners, and no border of its own along the panel's edges.
+    const fit = projection.fit;
+    const line = (flush: boolean | undefined) => (flush ? 0 : 1);
     return {
       left: (x - origin.x - viewport.x) / s,
       top: (y - origin.y - viewport.y) / s,
@@ -42,8 +46,13 @@ export function CanvasCardLayer() {
       height: h,
       transform: `scale(${1 / s})`,
       transformOrigin: "0 0",
-      borderRadius: 0,
-    };
+      borderRadius: fit ? fit.radii.map((r) => `${r}px`).join(" ") : 0,
+      cornerShape: "squircle",
+      borderTopWidth: line(fit?.edges.top),
+      borderRightWidth: line(fit?.edges.right),
+      borderBottomWidth: line(fit?.edges.bottom),
+      borderLeftWidth: line(fit?.edges.left),
+    } as CSSProperties;
   };
 
   if (browserCards.length === 0) {

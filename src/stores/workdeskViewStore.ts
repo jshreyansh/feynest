@@ -70,6 +70,44 @@ export interface SessionTab {
 export interface BrowserProjection {
   cardId: string;
   rect: { x: number; y: number; w: number; h: number };
+  /** How it meets the panel it's laid under: see fitToPanel. */
+  fit?: PanelFit;
+}
+
+/**
+ * Where a projected browser touches its panel's edges, and the curve it takes
+ * at a panel corner it sits in. The tile is laid under the panel, not inside
+ * it, so the panel's rounded corner can't clip it: without this its square
+ * corner shows past the curve, and its own border doubles the panel's.
+ */
+export interface PanelFit {
+  /** Edges flush with the panel's inside: no border of its own there. */
+  edges: { top: boolean; right: boolean; bottom: boolean; left: boolean };
+  /** Corner radii, px: top-left, top-right, bottom-right, bottom-left. */
+  radii: [number, number, number, number];
+}
+
+type Box = { left: number; top: number; right: number; bottom: number };
+
+/** How a hole meets the inside of its panel (the panel's box less its border), with the panel's inner corner radius. */
+export function fitToPanel(hole: Box, inner: Box, radius: number, slack = 1.5): PanelFit {
+  const near = (a: number, b: number) => Math.abs(a - b) <= slack;
+  const edges = {
+    top: near(hole.top, inner.top),
+    right: near(hole.right, inner.right),
+    bottom: near(hole.bottom, inner.bottom),
+    left: near(hole.left, inner.left),
+  };
+  const r = Math.max(0, radius);
+  return {
+    edges,
+    radii: [
+      edges.top && edges.left ? r : 0,
+      edges.top && edges.right ? r : 0,
+      edges.bottom && edges.right ? r : 0,
+      edges.bottom && edges.left ? r : 0,
+    ],
+  };
 }
 
 export type TabOrientation = "horizontal" | "vertical";

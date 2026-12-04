@@ -203,6 +203,7 @@ export const en = {
   dock_add_task: "Add Task",
   chat_task_made: "Made a task",
   chat_task_asked: "Asked you",
+  chat_task_ask_failed: "Couldn't ask you",
   chat_task_updated: "Updated the task",
   chat_task_read: "Read the task list",
   chat_task_open: "Open",

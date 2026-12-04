@@ -17,6 +17,7 @@ import {
   CODEX_PRE_TOOL_USE_AWAITING_INPUT_MS,
 } from "../shared/lifecycleThresholds.ts";
 import { WORKBENCH_STATE_SCHEMA_VERSION } from "../hydra/src/workflow-store.ts";
+import { permissionText } from "../electron/task-runner.ts";
 
 function createRepoFixture() {
   const repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "telemetry-repo-"));
@@ -1397,6 +1398,39 @@ test("Codex's PermissionRequest hook marks awaiting_input at once, and the tool 
   service.recordHookEvent("codex-1", { hook_event_name: "PostToolUse", session_id: "s", tool_name: "Bash" });
   assert.equal(service.getTerminalSnapshot("codex-1")?.turn_state, "in_turn");
   service.dispose();
+});
+
+test("a Codex that sends PermissionRequest: a long approved command isn't a second approval, and each request names its command (T-35)", () => {
+  mock.timers.enable(["setTimeout"]);
+  try {
+    const service = new TelemetryService({ processPollIntervalMs: 0 });
+    service.registerTerminal({ terminalId: "codex-2", worktreePath: "/repo", provider: "codex" });
+    service.recordHookEvent("codex-2", { hook_event_name: "SessionStart", session_id: "s" });
+    service.recordHookEvent("codex-2", { hook_event_name: "UserPromptSubmit", session_id: "s", prompt: "go" });
+    service.recordHookEvent("codex-2", { hook_event_name: "PreToolUse", session_id: "s", tool_name: "Bash", tool_input: { command: "curl -fsSL https://pypi.org/pypi/mempalace/json" } });
+    service.recordHookEvent("codex-2", { hook_event_name: "PermissionRequest", session_id: "s", tool_name: "Bash", tool_input: { command: "curl -fsSL https://pypi.org/pypi/mempalace/json" } });
+    const asked = service.getTerminalSnapshot("codex-2");
+    assert.equal(asked?.turn_state, "awaiting_input");
+    assert.equal(asked?.foreground_tool_detail, "curl -fsSL https://pypi.org/pypi/mempalace/json");
+    service.recordHookEvent("codex-2", { hook_event_name: "PostToolUse", session_id: "s", tool_name: "Bash" });
+    // Approved, then a long install: no hook says it waits, so it doesn't.
+    service.recordHookEvent("codex-2", { hook_event_name: "PreToolUse", session_id: "s", tool_name: "Bash", tool_input: { command: ["npm", "install", "--prefix", "/tmp/x"] } });
+    mock.timers.tick(CODEX_PRE_TOOL_USE_AWAITING_INPUT_MS + 1_000);
+    const running = service.getTerminalSnapshot("codex-2");
+    assert.equal(running?.turn_state, "tool_running");
+    assert.equal(running?.foreground_tool_detail, "npm install --prefix /tmp/x");
+    service.dispose();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("permission cards say the command, so a new request reads as new (T-35)", () => {
+  assert.equal(permissionText({ foreground_tool: "Bash", foreground_tool_detail: "npm install x" }), "Wants to run: npm install x");
+  assert.equal(permissionText({ foreground_tool: "Edit", foreground_tool_detail: "/repo/a.ts" }), "Wants to use Edit: /repo/a.ts");
+  assert.equal(permissionText({ foreground_tool: "Bash" }), "Wants your permission to use Bash");
+  assert.equal(permissionText({ foreground_tool: "AskUserQuestion", foreground_tool_detail: "x" }), "Asked you a question in its terminal");
+  assert.equal(permissionText({}), undefined);
 });
 
 test("Claude's AskUserQuestion is awaiting_input at once; other tools aren't", () => {
