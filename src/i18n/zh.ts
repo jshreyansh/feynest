@@ -204,6 +204,7 @@ export const zh = {
   dock_add_task: "添加任务",
   chat_task_made: "建了一个任务",
   chat_task_asked: "问了你",
+  chat_task_ask_failed: "没能问你",
   chat_task_updated: "更新了任务",
   chat_task_read: "读了任务列表",
   chat_task_open: "打开",

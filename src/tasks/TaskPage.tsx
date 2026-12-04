@@ -26,6 +26,7 @@ import { useAttachments } from "../toolbar/chat/Composer";
 import { AttachmentTray, PaperclipIcon } from "../toolbar/chat/Attachments";
 import { TaskHistory } from "../components/memory/TaskHistory";
 import "./tasks.css";
+import { AgentLabel } from "./ManagerMark";
 
 /** One task: the brief an agent works from, then what came of it, then a line to say something. */
 export function TaskPage({ task, onBack }: { task: Task; onBack?: () => void }) {
@@ -574,7 +575,10 @@ function PartRow({ task, part, first, last, change }: { task: Task; part: Part; 
       {active && (
         <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-metadata)]">
           <Dot column={active.state === "working" ? "working" : "next"} />
-          {active.name}, {waitsForYou(task, active) ? t.tb.waitsForYou : t.tb.runs[active.state]}
+          {/* One item, so the comma sits against the name rather than a gap away. */}
+          <span className="inline-flex items-center">
+            <AgentLabel terminal={active.terminal} name={active.name} />, {waitsForYou(task, active) ? t.tb.waitsForYou : t.tb.runs[active.state]}
+          </span>
         </span>
       )}
       {!task.closed && part.state !== "done" && <HandOverButton task={task} part={part.id} className="tc-tk-btn tc-tk-quiet" />}
@@ -602,8 +606,7 @@ function Runs({ task }: { task: Task }) {
         return (
           <div key={x.id} className="tc-tk-runline">
             {run && <RunRow run={run} />}
-            {run?.part && <span className="min-w-0 truncate text-[12.5px] text-[var(--text-metadata)]">{run.part}</span>}
-            <span className="flex-1" />
+            <span className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--text-metadata)]">{run?.part}</span>
             {x.state === "queued" && (
               <button type="button" className="tc-tk-btn" data-quiet="true" onClick={() => void sendTaskNow(task, x.id)}>
                 {t.tb.sendNow}

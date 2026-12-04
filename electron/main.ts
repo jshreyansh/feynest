@@ -1020,8 +1020,10 @@ const taskRunner: TaskRunner = new TaskRunner({
     if (chatEngine.isRunning(to.id)) {
       // A chat takes pictures as pictures; a terminal gets their paths in the words.
       const pictures = images.filter((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile()).map((p) => ({ name: baseName(p), path: p, kind: "image" as const }));
+      // While it compacts the chat holds the message and sends it after: queued, not refused.
+      const held = chatEngine.compacting(to.id);
       const ok = chatEngine.send(to.id, text, pictures);
-      return ok ? { status: "delivered" } : { status: "failed", detail: `${to.name} isn't running` };
+      return ok ? { status: held ? "queued" : "delivered" } : { status: "failed", detail: `${to.name} isn't running` };
     }
     return apiServer.deliverForTask(to, text, tag);
   },

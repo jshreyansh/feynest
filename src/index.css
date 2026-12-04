@@ -1815,6 +1815,8 @@ a.tc-kbd[data-dragover="true"] {
   scroll-padding-block: 8px;
 }
 .tc-composer-sheets > * { flex-shrink: 0; }
+/* The tray stops scrolling on its own here, but still clips to its rounded
+   corners (.tc-behind), or its rows' square backgrounds poke past the curve. */
 .tc-composer-sheets .tc-tray { max-height: none; overflow: clip; }
 .tc-composer-sheets .tc-jobs-list,
 .tc-composer-sheets .tc-sheet-content,
@@ -1846,6 +1848,10 @@ a.tc-kbd[data-dragover="true"] {
   border-bottom: 0;
   border-radius: 20px 20px 0 0;
   corner-shape: squircle;
+  /* Clip what's inside to the curve: a row's square background otherwise
+     paints over the rounded corner. clip, not hidden, so it isn't a scroll
+     container and sticky rows still stick to the sheets' scroll. */
+  overflow: clip;
   background: color-mix(in srgb, var(--surface) 88%, var(--text-primary) 4%);
   box-shadow: 0 -12px 30px rgba(0, 0, 0, 0.22);
 }

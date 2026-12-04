@@ -51,6 +51,7 @@ export const taskWords: TaskWords = {
   send: "发送",
   sending: "正在送达",
   notDelivered: (why) => `未送达：${why}`,
+  managerNamed: (name) => `管理者 · ${name}`,
   sendAgain: "重新发送",
   openTerminal: "打开它的终端",
   allowHint: "请在它的终端里回答。看板不能代你授权。",

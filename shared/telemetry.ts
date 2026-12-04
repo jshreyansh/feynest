@@ -108,6 +108,8 @@ export interface TerminalTelemetrySnapshot {
   process_snapshot_at?: string;
   descendant_processes: TelemetryProcessInfo[];
   foreground_tool?: string;
+  /** The latest tool call's command or file, as hooks gave it: what an approval is for. */
+  foreground_tool_detail?: string;
   active_tool_calls: number;
   pending_tool_use_at?: string;
   last_tool_event_at?: string;

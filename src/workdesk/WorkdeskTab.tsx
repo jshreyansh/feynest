@@ -11,7 +11,7 @@ import { borrowTerminalView, fitTerminalRuntime, useTerminalRuntimeStore, useTer
 import { AgentModeSwitch, PendingSwitchLine, usePendingSwitch } from "../components/AgentModeSwitch";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useChatDockStore } from "../stores/chatDockStore";
-import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { fitToPanel, useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { hasChatMode } from "../actions/managerChatMode";
 import type { BrowserCard, TabCard, TerminalCard } from "./workdeskModel";
 import { PastSessionTab } from "../toolbar/SessionReader";
@@ -200,7 +200,17 @@ function BrowserTab({ card, t }: { card: BrowserCard; t: Dict }) {
     if (!hole) return;
     const publish = () => {
       const box = hole.getBoundingClientRect();
-      setProjection({ cardId: card.id, rect: { x: box.left, y: box.top, w: box.width, h: box.height } });
+      // The panel's inside, and its corner less its border, for the corners the tile sits in.
+      const pane = hole.closest<HTMLElement>(".tc-float");
+      let fit;
+      if (pane) {
+        const p = pane.getBoundingClientRect();
+        const cs = getComputedStyle(pane);
+        const bw = parseFloat(cs.borderTopWidth) || 0;
+        const inner = { left: p.left + bw, top: p.top + bw, right: p.right - bw, bottom: p.bottom - bw };
+        fit = fitToPanel(box, inner, (parseFloat(cs.borderTopRightRadius) || 0) - bw);
+      }
+      setProjection({ cardId: card.id, rect: { x: box.left, y: box.top, w: box.width, h: box.height }, fit });
     };
     publish();
     const observer = new ResizeObserver(publish);

@@ -237,13 +237,26 @@ function AskedCard({ props, view, t }: { props: ToolCardProps; view: AskedView; 
   );
 }
 
+/** A task by id, or as agents name it (T-12) on the open workdesk. */
+function findTaskById(tasks: ReturnType<typeof useTaskStore.getState>["tasks"], id: string) {
+  const n = /^t-?(\d+)$/i.exec(id);
+  return tasks[id] ?? (n ? Object.values(tasks).find((t) => t.workdesk === useCanvasRegistryStore.getState().activeCanvasId && t.n === Number(n[1])) : undefined);
+}
+
 /** Opens a task by id, wherever it is. */
 function openTaskById(id: string): void {
-  // Named by its id, or as agents do: T-12.
-  const n = /^t-?(\d+)$/i.exec(id);
-  const { tasks } = useTaskStore.getState();
-  const task = tasks[id] ?? (n ? Object.values(tasks).find((t) => t.workdesk === useCanvasRegistryStore.getState().activeCanvasId && t.n === Number(n[1])) : undefined);
+  const task = findTaskById(useTaskStore.getState().tasks, id);
   if (task) openTask(task.id);
+}
+
+/** What the person answered to a question asked on a task: the latest decision on those words. */
+function useAnswerTo(taskId: string | null, question: string | null): string | null {
+  return useTaskStore((s) => {
+    if (!taskId || !question) return null;
+    const decisions = findTaskById(s.tasks, taskId)?.decisions ?? [];
+    for (let i = decisions.length - 1; i >= 0; i--) if (decisions[i].text === question) return decisions[i].answer;
+    return null;
+  });
 }
 
 /**
@@ -257,9 +270,26 @@ function TaskToolCard({ props, view, t }: { props: ToolCardProps; view: TaskTool
       <path d="M2.5 4l1.2 1.2L6 3M2.5 8l1.2 1.2L6 7M2.5 12h0.01M8 4h5.5M8 8h5.5M8 12h5.5" />
     </svg>
   );
+  const asked = view.kind === "ask" ? view : null;
+  const answer = useAnswerTo(asked?.taskId ?? null, asked?.question ?? null);
   if (view.kind === "create" || view.kind === "ask") {
     const id = view.kind === "create" ? createdTaskId(typeof props.result === "string" ? props.result : undefined) : view.taskId;
     const ask = view.kind === "ask";
+    // A refused ask never reached you: say so, rather than draw it as a question (T-35).
+    if (ask && status === "error") {
+      const why = typeof props.result === "string" ? props.result.split("\n", 1)[0].slice(0, 160) : "";
+      return (
+        <div className="my-0.5 flex flex-col gap-0.5 py-0.5 text-[12px]">
+          <span className="flex items-center gap-1.5">
+            <span className="text-[var(--text-muted)]">{taskIcon}</span>
+            <span className="text-[var(--text-secondary)]">{t.chat_task_ask_failed}</span>
+            {view.question && <span className="min-w-0 truncate text-[var(--text-muted)]">{view.question}</span>}
+            <span className="ml-auto shrink-0 pl-2"><StatusMark status={status} /></span>
+          </span>
+          {why && <span className="pl-[22px] text-[var(--text-muted)]">{why}</span>}
+        </div>
+      );
+    }
     return (
       <div
         className="my-1 flex flex-col gap-1.5 tc-sq-card border px-3 py-2.5"
@@ -286,12 +316,22 @@ function TaskToolCard({ props, view, t }: { props: ToolCardProps; view: TaskTool
         {ask && view.question && <span className="pl-[22px] text-[13px] leading-snug" style={{ color: "var(--amber)" }}>{view.question}</span>}
         {ask && view.choices.length > 0 && (
           <span className="flex flex-wrap gap-1 pl-[22px]">
-            {view.choices.map((c) => (
-              <span key={c} className="rounded-full border border-[var(--border)] px-2 text-[11px] text-[var(--text-muted)]">
-                {c}
-              </span>
-            ))}
+            {view.choices.map((c) => {
+              const picked = answer?.trim() === c.trim();
+              return (
+                <span
+                  key={c}
+                  className={`rounded-full border px-2 text-[11px] ${picked ? "border-[var(--text-secondary)] text-[var(--text-primary)]" : "border-[var(--border)] text-[var(--text-muted)]"}`}
+                >
+                  {picked ? "✓ " : ""}
+                  {c}
+                </span>
+              );
+            })}
           </span>
+        )}
+        {ask && answer && !view.choices.some((c) => c.trim() === answer.trim()) && (
+          <span className="pl-[22px] text-[12.5px] text-[var(--text-primary)]">→ {answer}</span>
         )}
       </div>
     );

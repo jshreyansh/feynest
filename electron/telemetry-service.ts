@@ -65,6 +65,8 @@ interface TerminalState {
   pendingPreToolUseAt: number;
   /** The pending PreToolUse came after the turn had ended: no prompt started it. */
   pendingPreToolUseAfterTurn: boolean;
+  /** This Codex sends PermissionRequest: a long tool is just long, not a missed approval (T-35). */
+  permissionHook: boolean;
   awaitingInputTimer: NodeJS.Timeout | null;
   lastTokenTotal: number | null;
   openCodeEventKeys: Set<string>;
@@ -1639,6 +1641,7 @@ export class TelemetryService {
         state.snapshot.turn_state = "tool_running";
         state.snapshot.last_meaningful_progress_at = at;
         state.snapshot.foreground_tool = event.tool_name as string | undefined;
+        state.snapshot.foreground_tool_detail = toolDetail(event.tool_input);
         state.lastHookToolAt = this.now();
         if (typeof event.tool_name === "string" && event.tool_name) this.onToolUse?.(terminalId, event.tool_name, at);
         // Provider-specific fallback timer. The primary signals are Claude's
@@ -1648,7 +1651,9 @@ export class TelemetryService {
           state.snapshot.provider === "codex"
             ? CODEX_PRE_TOOL_USE_AWAITING_INPUT_MS
             : CLAUDE_PRE_TOOL_USE_FALLBACK_MS;
-        state.awaitingInputTimer = setTimeout(() => {
+        // A Codex that sends PermissionRequest says when it waits; the timer would only
+        // mistake a long approved command for a second approval.
+        state.awaitingInputTimer = state.snapshot.provider === "codex" && state.permissionHook ? null : setTimeout(() => {
           state.awaitingInputTimer = null;
           if (state.pendingPreToolUse) {
             state.snapshot.turn_state = "awaiting_input";
@@ -1660,7 +1665,7 @@ export class TelemetryService {
         });
         // Claude's question tool only ever waits for the person's answer.
         if (event.tool_name === "AskUserQuestion") {
-          clearTimeout(state.awaitingInputTimer);
+          if (state.awaitingInputTimer) clearTimeout(state.awaitingInputTimer);
           state.awaitingInputTimer = null;
           state.snapshot.turn_state = "awaiting_input";
           this.updateDerivedStatus(state, { force: true });
@@ -1674,8 +1679,11 @@ export class TelemetryService {
           clearTimeout(state.awaitingInputTimer);
           state.awaitingInputTimer = null;
         }
+        state.permissionHook = true;
         state.snapshot.turn_state = "awaiting_input";
         state.snapshot.last_meaningful_progress_at = at;
+        if (typeof event.tool_name === "string" && event.tool_name) state.snapshot.foreground_tool = event.tool_name;
+        state.snapshot.foreground_tool_detail = toolDetail(event.tool_input) ?? state.snapshot.foreground_tool_detail;
         this.appendEvent(state, at, "session", "hook_permission_request", {
           tool_name: event.tool_name ?? null,
         });
@@ -1877,6 +1885,7 @@ export class TelemetryService {
       pendingPreToolUse: false,
       pendingPreToolUseAt: 0,
       pendingPreToolUseAfterTurn: false,
+      permissionHook: false,
       awaitingInputTimer: null,
       lastTokenTotal: null,
       openCodeEventKeys: new Set<string>(),
@@ -2429,4 +2438,15 @@ export class TelemetryService {
     if (turn === "turn_complete") return "turn_complete";
     return "idle";
   }
+}
+
+/** What a tool call is about, in one line: its command or file, so one approval reads apart from the next. */
+export function toolDetail(input: unknown): string | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const o = input as Record<string, unknown>;
+  const raw = Array.isArray(o.command) ? o.command.filter((x) => typeof x === "string").join(" ") : o.command ?? o.cmd ?? o.file_path ?? o.path ?? o.url;
+  if (typeof raw !== "string") return undefined;
+  const line = raw.replace(/\s+/g, " ").trim();
+  if (!line) return undefined;
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }

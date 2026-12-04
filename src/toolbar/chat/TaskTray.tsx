@@ -16,6 +16,7 @@ import { agentIcon } from "../agentIcons";
 import { JobBar } from "./JobBar";
 import { useTerminalStates } from "./useJobBar";
 import { ROWS_SHOWN, buildTray, since, type TrayAgent, type TrayPart, type TrayRow, type TrayView } from "./taskTrayModel";
+import { AgentLabel, useAgentLabel } from "../../tasks/ManagerMark";
 import "../../tasks/tasks.css";
 import "./taskTray.css";
 
@@ -246,7 +247,7 @@ function AgentChip({ agent, t }: { agent: TrayAgent; t: Dict }) {
           <Bot size={13} aria-hidden="true" />
         )}
       </span>
-      <span className="tc-tray-agent-name">{agent.name}</span>
+      <span className="tc-tray-agent-name"><AgentLabel terminal={agent.terminal} name={agent.name} /></span>
       <span className="tc-tray-agent-st">{took ? `${word} · ${took}` : word}</span>
     </button>
   );
@@ -259,6 +260,7 @@ function AgentChip({ agent, t }: { agent: TrayAgent; t: Dict }) {
 function TrayAsk({ task, request, t }: { task: Task; request: TaskRequest; t: Dict }) {
   const now = useNow();
   const [more, setMore] = useState(false);
+  const nameAs = useAgentLabel();
   const w = t.tb.tray;
   const at = tryOf(task, request.try);
   const terminal = at && findTerminal(at.terminal) ? at.terminal : null;
@@ -273,7 +275,8 @@ function TrayAsk({ task, request, t }: { task: Task; request: TaskRequest; t: Di
         </button>
       </div>
     );
-  const label = request.answer?.failed ? t.tb.notDelivered(request.answer.failed) : request.kind === "stuck" ? t.tb.stuckWith(request.byName) : request.kind === "check" ? t.tb.checkFrom(request.byName) : t.tb.reasons[request.kind];
+  const by = nameAs(tryOf(task, request.try)?.terminal, request.byName);
+  const label = request.answer?.failed ? t.tb.notDelivered(request.answer.failed) : request.kind === "stuck" ? t.tb.stuckWith(by) : request.kind === "check" ? t.tb.checkFrom(by) : t.tb.reasons[request.kind];
   const primary = ((): { label: string; run: () => void } | null => {
     if (request.answer?.failed) return { label: w.review, run: () => setMore(true) };
     switch (request.kind) {
