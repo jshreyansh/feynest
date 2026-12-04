@@ -932,14 +932,45 @@ test("native compaction is capability-gated, serial, and never sends an ordinary
   assert.equal(engine.compact("missing").ok, false);
   assert.equal(engine.compact("t1").ok, true);
   assert.equal(engine.compact("t1").ok, false);
-  assert.equal(engine.send("t1", "wait"), false);
+  // Sent while it compacts: held, not refused, and not sent as a turn yet.
+  assert.equal(engine.send("t1", "wait"), true);
+  assert.equal(engine.compacting("t1"), true);
   assert.equal(requests.filter((r) => r.method === "thread/compact/start").length, 1);
   assert.equal(requests.filter((r) => r.method === "turn/start").length, 0);
+  assert.equal(events.filter((e) => e.kind === "user_message").length, 0);
   child.print({ method: "item/completed", params: { item: { id: "c1", type: "contextCompaction" } } });
   child.print({ method: "turn/completed", params: { turn: { status: "completed" } } });
   await tick();
   assert.equal(events.filter((e) => e.kind === "compacted").length, 1);
-  assert.equal(engine.send("t1", "continue"), true);
+  assert.equal(engine.compacting("t1"), false);
+  // Compaction over: the held message goes, once.
+  assert.deepEqual(events.filter((e) => e.kind === "user_message").map((e) => (e as { text: string }).text), ["wait"]);
+  assert.equal(requests.filter((r) => r.method === "turn/start").length, 1);
+  engine.stop("t1");
+});
+
+test("a message sent while the manager compacts is held, and goes when the agent starts again", async () => {
+  // Each launch is a new process, as it is for real.
+  const children = [new FakeChild(), new FakeChild()];
+  let launches = 0;
+  const { engine, started, events } = setup("claude", null, undefined, { spawn: () => children[launches++] as unknown as ChildProcessWithoutNullStreams });
+  await started;
+  const [child, next] = children;
+  child.print({ type: "system", subtype: "init", session_id: "s", slash_commands: ["compact"] });
+  await tick();
+  assert.equal(engine.compact("t1").ok, true);
+  const sent = (text: string, to = child) => sentToClaude(to).filter((m) => m.type === "user" && JSON.stringify(m.message.content).includes(text)).length;
+  // An answer arriving mid-compaction is accepted, not reported as "isn't running".
+  assert.equal(engine.send("t1", "Node hybrid"), true);
+  assert.equal(sent("Node hybrid"), 0);
+  // The agent ends without compacting: the answer waits for the next driver.
+  engine.stop("t1");
+  assert.equal(engine.send("t1", "nobody"), false);
+  await engine.start({ terminalId: "t1", agent: "claude", cwd: "/repo", sessionId: "s" });
+  await tick();
+  assert.equal(launches, 2);
+  assert.equal(sent("Node hybrid", next), 1);
+  assert.equal(events.filter((e) => e.kind === "user_message" && e.text === "Node hybrid").length, 1);
   engine.stop("t1");
 });
 

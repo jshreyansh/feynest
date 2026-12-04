@@ -148,6 +148,8 @@ interface ChatSession {
   /** Only this launch may emit into the session. Null once stopped or exited. */
   generation: symbol | null;
   requestedCompaction?: boolean;
+  /** Sent while it compacted: they go, in order, once compaction ends or a new driver starts. */
+  held?: { text: string; attachments: readonly ChatAttachment[] }[];
   autoCompactFailed?: boolean;
   lastCompactionAt?: number;
   postCompactionContext?: number;
@@ -285,6 +287,7 @@ export class ChatEngine {
     const startMode = chatMode(this.deps.modes?.getChat?.(request.terminalId)) ?? keptMode(this.deps.modes?.get(request.agent));
     const chosen = { ...(startMode ? { mode: startMode } : {}), ...session.chosen };
     if (Object.keys(chosen).length > 0) driver.configure(chosen);
+    this.releaseHeld(request.terminalId, session);
   }
 
   private record(terminalId: string, event: ChatEvent, disconnectReason: "agent" | "restart" = "agent"): void {
@@ -331,6 +334,7 @@ export class ChatEngine {
     session.control = reduceControl(session.control, event);
     appendEvent(session.events, event);
     this.deps.onEvent(terminalId, event);
+    this.releaseHeld(terminalId, session);
     if (event.kind === "turn_ended" && !event.housekeeping) this.deps.onTurnEnded?.(terminalId, session.sessionId);
     if (event.kind === "turn_ended" && event.outcome === "success") {
       // Let native queues and the renderer's queued messages settle first. Recheck
@@ -382,13 +386,33 @@ export class ChatEngine {
     return { ok: true };
   }
 
-  /** Sends the person's message and its files. False when no agent is running for this manager. */
+  /** True while it compacts: what's sent now waits until compaction ends. */
+  compacting(terminalId: string): boolean {
+    return this.sessions.get(terminalId)?.control.compaction?.status === "running";
+  }
+
+  /** Messages held during a compaction go once it and its turn have ended and an agent is running. */
+  private releaseHeld(terminalId: string, session: ChatSession): void {
+    if (!session.held?.length || !session.driver || session.control.compaction?.status === "running" || session.control.running) return;
+    const held = session.held;
+    session.held = [];
+    for (const message of held) this.send(terminalId, message.text, message.attachments);
+  }
+
+  /**
+   * Sends the person's message and its files. False when no agent is running
+   * for this manager. While it compacts the message is held, not refused, and
+   * goes when compaction ends (or with the next driver if the agent exits).
+   */
   send(terminalId: string, text: string, attachments: readonly ChatAttachment[] = []): boolean {
     const session = this.sessions.get(terminalId);
     if (!session?.driver) return false;
     if (text.trim() === "/compact" && attachments.length === 0) return this.compact(terminalId).ok;
     const view = session.control;
-    if (view.compaction?.status === "running") return false;
+    if (view.compaction?.status === "running") {
+      (session.held ??= []).push({ text, attachments: [...attachments] });
+      return true;
+    }
     this.record(terminalId, {
       kind: "user_message",
       id: randomUUID(),
