@@ -789,7 +789,7 @@ const runTracker = new RunTracker({
         // A session found before its file was: the terminal may know it now.
         const live = s.file ? null : telemetryService.getTerminalSnapshot(s.node.slice("terminal:".length));
         const file = s.file ?? (live?.session_id === s.session_id ? live.session_file ?? null : null);
-        return { provider: s.provider, sessionId: s.session_id, sessionFile: file };
+        return { provider: s.provider, sessionId: s.session_id, sessionFile: file, workdesk: captureCanvasId ?? undefined };
       }),
     );
   },
@@ -1094,6 +1094,7 @@ const historyService = new HistoryService({
   recordDir: getCaptureDir(TACIT_DIR), episodes: episodeService.store,
   tasks: w => taskStore.list(w), curator, memory: memoryStore,
   cancel: w => { curatorService.cancel(w); }, whenIdle: () => transcriptKeeper.whenIdle(),
+  currentRun: w => w === captureCanvasId ? runTracker.current()?.run_id ?? null : null,
 });
 
 /**

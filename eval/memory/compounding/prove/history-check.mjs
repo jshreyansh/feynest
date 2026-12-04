@@ -46,6 +46,14 @@ try {
    await page.getByRole('button',{name:'View source history',exact:true}).click();
    await page.getByRole('heading',{name:'The work behind your memory',exact:true}).waitFor();
    await page.locator('.mh-reader').getByRole('heading',{name:made.title,exact:true}).waitFor();
+   const cited = await page.locator('.mh-reader [data-ref^="task-message:"]').first().getAttribute('data-ref');
+   assert.ok(cited,'Task message has an exact source reference');
+   await page.evaluate(async ([id,ref])=>{const {useMemoryFocus}=await import('/src/components/memory/memoryFocus.ts');useMemoryFocus.getState().showHistory(`task:${id}`,ref);},[made.id,cited]);
+   await page.locator('.mh-reader [data-source="true"]').waitFor();
+   assert.equal(await page.locator('.mh-reader [data-source="true"]').getAttribute('data-ref'),cited);
+   await page.locator('.mh-reader .mh-raw summary').click();
+   assert.ok(await page.locator('.mh-reader .mh-raw pre').isVisible());
+   await page.locator('.mh-reader .mh-raw summary').click();
    await page.getByRole('button',{name:'Forget session',exact:true}).click();
    await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).waitFor();
    await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).getByRole('button',{name:'Cancel',exact:true}).click();
@@ -59,12 +67,20 @@ try {
    await page.setViewportSize({width:1000,height:760});
    await page.locator('.mh-row').first().click();
    await page.locator('.mh-reader[data-open]').waitFor();
+   assert.equal(await page.getByRole('button',{name:'Close history',exact:true}).evaluate(el=>el===document.activeElement),true);
    await page.screenshot({path:path.join(out,'07-narrow-reader.png')});
-   await page.getByRole('button',{name:'Close history',exact:true}).click();
+   await page.keyboard.press('Escape');
+   assert.equal(await page.locator('.mh-reader[data-open]').count(),0);
+   assert.equal(await page.locator('.mh-row').first().evaluate(el=>el===document.activeElement),true);
    await page.setViewportSize({width:760,height:680});
    await page.screenshot({path:path.join(out,'08-small.png')});
    await page.setViewportSize({width:1600,height:1000});
-   console.log(JSON.stringify({passed:['pause','resume','recording disclosure','task live update','timeline words','task page timeline','source history link','forget cancel','forget confirm','narrow reader'],errors}));
+   const oldTheme=await page.evaluate(()=>document.documentElement.getAttribute('data-theme'));
+   await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));
+   await page.screenshot({path:path.join(out,'09-light.png')});
+   await page.evaluate(theme=>theme===null?document.documentElement.removeAttribute('data-theme'):document.documentElement.setAttribute('data-theme',theme),oldTheme);
+   assert.deepEqual(errors,[],'No renderer errors');
+   console.log(JSON.stringify({passed:['pause','resume','recording disclosure','task live update','timeline words','task page timeline','source history link','exact source highlight','raw details','forget cancel','forget confirm','narrow reader keyboard focus and Escape return','light render'],errors}));
  }
  fs.writeFileSync(path.join(out,`result-${mode}.json`),JSON.stringify({errors,at:new Date().toISOString()},null,2));
 } finally { await browser.close(); }

@@ -22,6 +22,7 @@ import { endStream, watchFailure, writeChunk } from "./stream-safety";
  */
 
 export interface TranscriptSource {
+  workdesk?: string;
   provider: string;
   sessionId: string;
   /** Claude's and Codex's transcript file; OpenCode's database. */
@@ -60,20 +61,21 @@ export class TranscriptKeeper {
     const policy = new HistoryPolicy(this.recordDir);
     if (!relative || !source.sessionFile || !policy.sessionAllowed(source.provider, source.sessionId)) return;
     const target = path.join(this.recordDir, relative);
+    const allowed = (line: string) => policy.transcriptLineAllowed(source.workdesk,line);
     if (source.provider === "opencode") {
       const lines = exportOpenCodeSession(source.sessionFile, source.sessionId);
       if (!lines) throw new Error("OpenCode's database couldn't be read");
-      writeMasked(target, lines);
+      writeMasked(target, lines.filter(allowed));
       return;
     }
-    await copyMasked(source.sessionFile, target);
+    await copyMasked(source.sessionFile, target, allowed);
     if (!policy.sessionAllowed(source.provider, source.sessionId)) { fs.rmSync(target, { force: true }); return; }
-    if (source.provider === "claude") await this.keepClaudeSubagents(source.sessionFile, target);
+    if (source.provider === "claude") await this.keepClaudeSubagents(source.sessionFile, target, allowed);
     if (!policy.sessionAllowed(source.provider, source.sessionId)) { fs.rmSync(target, { force: true }); fs.rmSync(target.replace(/\.jsonl$/, ""), { recursive: true, force: true }); }
   }
 
   /** `<session>/subagents/*` beside the session file, to `<copy>/subagents/`. */
-  private async keepClaudeSubagents(sessionFile: string, target: string): Promise<void> {
+  private async keepClaudeSubagents(sessionFile: string, target: string, allowed: (line:string) => boolean): Promise<void> {
     const from = path.join(sessionFile.replace(/\.jsonl$/, ""), "subagents");
     let names: string[];
     try {
@@ -84,13 +86,13 @@ export class TranscriptKeeper {
     const to = path.join(target.replace(/\.jsonl$/, ""), "subagents");
     for (const name of names) {
       if (!/^[A-Za-z0-9._-]+\.(jsonl|json)$/.test(name)) continue;
-      await copyMasked(path.join(from, name), path.join(to, name));
+      await copyMasked(path.join(from, name), path.join(to, name), allowed);
     }
   }
 }
 
 /** Copies a text file line by line, masked, replacing the target at the end. */
-async function copyMasked(from: string, to: string): Promise<void> {
+async function copyMasked(from: string, to: string, allowed: (line:string) => boolean): Promise<void> {
   fs.mkdirSync(path.dirname(to), { recursive: true, mode: RECORD_DIR_MODE });
   const temp = `${to}.${process.pid}.tmp`;
   const out = fs.createWriteStream(temp, { encoding: "utf-8", mode: RECORD_FILE_MODE });
@@ -102,7 +104,7 @@ async function copyMasked(from: string, to: string): Promise<void> {
   const closed = finished(out).catch(() => {});
   try {
     const lines = readline.createInterface({ input: fs.createReadStream(from, { encoding: "utf-8" }), crlfDelay: Infinity });
-    for await (const line of lines) await writeChunk(out, `${maskSecrets(line)}\n`, failure);
+    for await (const line of lines) if (allowed(line)) await writeChunk(out, `${maskSecrets(line)}\n`, failure);
     await endStream(out, failure);
     fs.renameSync(temp, to);
   } catch (error) {

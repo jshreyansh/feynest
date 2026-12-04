@@ -13,7 +13,7 @@ export interface HistoryItem {
   gaps: string[];
   summary?: string;
 }
-export interface HistorySnapshot { paused: boolean; items: HistoryItem[] }
+export interface HistorySnapshot { paused: boolean; items: HistoryItem[]; total?: number; truncated?: boolean }
 export interface HistoryDetail extends HistoryItem {
   timeline: Array<{ at: string; text: string; actor?: string; ref?: string }>;
   notes: Array<{ filePath: string; scope: MemoryScope; name: string; title: string; place?: { folder: string | null; worktree: string | null }; state: 'saved' | 'waiting' }>;

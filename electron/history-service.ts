@@ -26,6 +26,7 @@ export class HistoryService {
     recordDir: string; episodes: EpisodeStore; tasks: (workdesk: string) => Task[];
     curator: () => MemoryCuratorController; memory: MemoryStore;
     cancel: (workdesk: string) => void; whenIdle: () => Promise<void>;
+    currentRun?: (workdesk: string) => string | null;
   }) { this.policy = new HistoryPolicy(deps.recordDir); this.recover(); }
   private record(): CaptureEntry[] {
     if (!fs.existsSync(this.deps.recordDir)) return [];
@@ -77,15 +78,14 @@ export class HistoryService {
   }
   list(workdesk: string): HistorySnapshot { return this.withRequest(workdesk, () => this.listRequest(workdesk)); }
   private listRequest(workdesk: string): HistorySnapshot {
-    const entries = this.record().filter(e => e.canvas === workdesk);
+    const entries = this.record().filter(e => e.canvas === workdesk && e.privacy_scope === 'workspace');
     const episodes = this.deps.episodes.list(workdesk).filter(e => this.policy.episodeAllowed(e));
     const ids = [...this.tasks(workdesk).map(t => `task:${t.id}`), ...new Set(entries.flatMap(e => e.task_id ? [`run:${e.task_id}`] : 'run_id' in e ? [`run:${e.run_id}`] : []))];
     const times = new Map(entries.filter(e => e.task_id).map(e => [`run:${e.task_id}`,e.at]));
     for (const t of this.tasks(workdesk)) times.set(`task:${t.id}`,t.tries[0]?.at ?? t.created);
     const candidates = ids.filter(id => !this.policy.sourceDenied(workdesk,id)).sort((a,b) => (times.get(b) ?? '').localeCompare(times.get(a) ?? ''));
     const items = candidates.slice(0,200).map(id => this.item(workdesk,id,entries,episodes)).filter((i): i is HistoryItem => !!i);
-    if (candidates.length > 200) for (const item of items) item.gaps.push('History list limited to the latest 200 sources; detail and forget use complete source evidence');
-    return { paused: this.policy.paused(workdesk), items };
+    return { paused: this.policy.paused(workdesk), items, total:candidates.length, truncated:candidates.length > 200 };
   }
   private item(workdesk: string, id: string, entries: CaptureEntry[], allEpisodes: Episode[]): HistoryItem | null {
     const selected = this.selected(workdesk,id,entries,allEpisodes);
@@ -204,7 +204,7 @@ export class HistoryService {
     const task = id.startsWith('task:') ? this.tasks(workdesk).find(t => t.id === id.slice(5)) : null;
     if (task && !task.closed && task.tries.some(t => !t.ended)) return {ok:false,reason:'End the active task before forgetting its history'};
     const selected = this.selected(workdesk,id,entries,episodes);
-    if (id.startsWith('run:') && !selected.some(e => e.kind === 'run_ended')) return {ok:false,reason:'End the active recording before forgetting its history'};
+    if (id.startsWith('run:') && this.deps.currentRun?.(workdesk) === id.slice(4)) return {ok:false,reason:'End the active recording before forgetting its history'};
     const affected = this.episodesFor(id,selected,episodes);
     const refs = selected.map(e => `record:${e.event_id}`);
     const sessions = new Map<string,{provider:string;id:string}>();

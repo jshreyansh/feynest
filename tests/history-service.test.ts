@@ -37,8 +37,9 @@ function setup(t: TestContext) {
   episodes.save(ep);
   const keeper=new TranscriptKeeper(recordDir);
   const assembler=new EpisodeService(recordDir,episodes);
-  const service=new HistoryService({recordDir,episodes,tasks:w=>w==='wd'?[task]:[],curator:()=>curator,memory,cancel:()=>{},whenIdle:()=>keeper.whenIdle()});
-  return {root,recordDir,policy,memory,curator,episodes,task,ep,capture,write,keeper,assembler,service};
+  let activeRun: string|null=null;
+  const service=new HistoryService({recordDir,episodes,tasks:w=>w==='wd'?[task]:[],curator:()=>curator,memory,cancel:()=>{},whenIdle:()=>keeper.whenIdle(),currentRun:()=>activeRun});
+  return {setCurrentRun:(id:string|null)=>{activeRun=id;},root,recordDir,policy,memory,curator,episodes,task,ep,capture,write,keeper,assembler,service};
 }
 test('real board/run namespaces, exact workdesk scope and task timeline/messages',t=>{
   const f=setup(t);
@@ -108,6 +109,7 @@ test('in-flight runner result is refused after forgetting, and unrelated pause d
 test('active recordings/tasks cannot be forgotten',async t=>{
   const f=setup(t);
   f.write({kind:'run_started',run_id:'active',goal:'Still running',started_by:'user'},'active',end,'wd','active');
+  f.setCurrentRun('active');
   assert.equal((await f.service.forget('wd','run:active')).ok,false);
   delete f.task.tries[0].ended;assert.equal((await f.service.forget('wd','task:same-id')).ok,false);
 });
@@ -130,7 +132,8 @@ test('long record uses one curator snapshot, bounded output and no silent comple
   let snapshots=0;const snapshot=f.curator.snapshot.bind(f.curator);f.curator.snapshot=()=>{snapshots++;return snapshot();};
   const before=performance.now();const result=f.service.list('wd');const elapsed=performance.now()-before;
   assert.equal(snapshots,1);assert.equal(result.items.length,200);
-  assert.ok(result.items[0].gaps.some(g=>g.includes('latest 200')));
+  assert.equal(result.truncated,true);assert.equal(result.total,302);
+  assert.ok(!result.items.some(i=>i.gaps.some(g=>g.includes('latest 200'))));
   console.log(`History long-record check: 12000 events, 302 sources, ${elapsed.toFixed(1)} ms, ${snapshots} curator snapshot`);
   assert.ok(elapsed<10000,'representative History read must finish within 10s');
 });
@@ -155,4 +158,27 @@ test('later evidence refresh does not inherit an older episode review',t=>{
   assert.equal(f.service.detail('wd','task:same-id')!.learning.state,'reviewed');
   f.episodes.save({...f.ep,evidence:[...f.ep.evidence,'record:later']});
   assert.equal(f.service.detail('wd','task:same-id')!.learning.state,'unreviewed');
+});
+
+test('missing historical run end is a data gap, not proof of a live recording',async t=>{
+  const f=setup(t);
+  f.write({kind:'run_started',run_id:'crashed',goal:'Old missing end',started_by:'user'},'crashed',start,'wd','crashed');
+  f.setCurrentRun('different-live-run');
+  assert.deepEqual(await f.service.forget('wd','run:crashed'),{ok:true});
+  assert.equal(f.service.detail('wd','run:crashed'),null);
+  assert.equal(f.policy.sourceDenied('wd','run:different-live-run'),false);
+});
+test('whole-session refresh after resume excludes paused turns and unknown timestamps, scoped by workdesk',async t=>{
+  const f=setup(t);
+  f.policy.setPaused('wd',true,new Date('2026-12-02T10:02:00Z'));
+  f.policy.setPaused('wd',false,new Date('2026-12-02T10:08:00Z'));
+  const source=path.join(f.root,'native-paused.jsonl');
+  const rows=[{timestamp:start,text:'BEFORE'}, {timestamp:'2026-12-02T10:05:00Z',text:'PAUSED CANARY'}, {timestamp:end,text:'AFTER'}, {text:'UNKNOWN CANARY'}];
+  fs.writeFileSync(source,rows.map(r=>JSON.stringify({...r,message:{role:'user',content:r.text}})).join('\n')+'\n');
+  await new TranscriptKeeper(f.recordDir).keep([{provider:'claude',sessionId:'paused',sessionFile:source,workdesk:'wd'}]);
+  const copy=fs.readFileSync(path.join(f.recordDir,'transcripts/claude/paused.jsonl'),'utf8');
+  assert.match(copy,/BEFORE/);assert.match(copy,/AFTER/);assert.doesNotMatch(copy,/CANARY/);
+  await new TranscriptKeeper(f.recordDir).keep([{provider:'claude',sessionId:'other',sessionFile:source,workdesk:'other'}]);
+  assert.match(fs.readFileSync(path.join(f.recordDir,'transcripts/claude/other.jsonl'),'utf8'),/PAUSED CANARY/);
+  assert.match(fs.readFileSync(source,'utf8'),/PAUSED CANARY/);
 });
