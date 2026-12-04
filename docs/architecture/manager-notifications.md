@@ -170,3 +170,12 @@ one notice is lost; the task itself is saved and shows on the board.
 - `tests/wire-message.test.ts` covers `send_to_connected`, `ask` and
   `hand_off` reaching a chat end, and a stopped chat still reported as not
   running.
+- `eval/manager-notices/e2e.mjs` runs an isolated app from this checkout with
+  a manager in chat mode. It checks:
+  - one notice per task;
+  - no duplicate notices;
+  - wire delivery to the chat;
+  - a pending notice delivered once after a restart.
+
+  Only the `claude` binary is stubbed. Results are in
+  `eval/manager-notices/RESULTS.md`.
