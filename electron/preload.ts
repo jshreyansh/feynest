@@ -45,7 +45,26 @@ contextBridge.exposeInMainWorld("tacit", {
       assignmentId?: string;
       repoPath?: string;
       autoCompactAt?: number | null;
+      /** Restore an agent asleep: it starts when something is sent to it, or on wake. */
+      asleep?: boolean;
     }) => ipcRenderer.invoke("terminal:create", options),
+    /** Starts a sleeping agent now (its tile was focused); false when it isn't asleep. */
+    wake: (ptyId: number) => ipcRenderer.invoke("terminal:wake", ptyId) as Promise<boolean>,
+    onWoke: (callback: (ptyId: number, pid: number) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, ptyId: number, pid: number) => callback(ptyId, pid);
+      ipcRenderer.on("terminal:woke", listener);
+      return () => ipcRenderer.removeListener("terminal:woke", listener);
+    },
+    onSlept: (callback: (ptyId: number) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, ptyId: number) => callback(ptyId);
+      ipcRenderer.on("terminal:slept", listener);
+      return () => ipcRenderer.removeListener("terminal:slept", listener);
+    },
+    onWakeFailed: (callback: (ptyId: number, error: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, ptyId: number, error: string) => callback(ptyId, error);
+      ipcRenderer.on("terminal:wake-failed", listener);
+      return () => ipcRenderer.removeListener("terminal:wake-failed", listener);
+    },
     attach: (terminalId: string) =>
       ipcRenderer.invoke("terminal:attach", terminalId) as Promise<TerminalAttachment | null>,
     destroy: (ptyId: number) => ipcRenderer.invoke("terminal:destroy", ptyId),

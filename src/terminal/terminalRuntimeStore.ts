@@ -29,6 +29,7 @@ import {
   recordTerminalActivity,
 } from "./terminalActivityTracker";
 import { useCanvasStore } from "../stores/canvasStore";
+import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import {
   usePreferencesStore,
@@ -103,6 +104,12 @@ interface TerminalRuntimeSnapshot {
   mode: TerminalMountMode;
   previewText: string;
   telemetry: TerminalTelemetrySnapshot | null;
+  /**
+   * The agent has no process right now (electron/pty-manager.ts sleepers):
+   * restored asleep, or put to sleep while idle. Anything sent to it, or
+   * focusing its tile, starts it again.
+   */
+  asleep?: boolean;
 }
 
 interface TerminalRuntimeStoreState {
@@ -129,6 +136,8 @@ interface TerminalLifecycleCause {
 }
 
 interface ManagedTerminalRuntime {
+  /** No process of its own right now; see TerminalRuntimeSnapshot.asleep. */
+  asleep: boolean;
   activityPending: boolean;
   activityTimer: ReturnType<typeof setTimeout> | null;
   activityThrottled: boolean;
@@ -255,6 +264,7 @@ function updateRuntimeSnapshot(
       next.epoch === current.epoch &&
       next.mode === current.mode &&
       next.previewText === current.previewText &&
+      !!next.asleep === !!current.asleep &&
       sameTelemetrySnapshot(next.telemetry, current.telemetry)
     ) {
       return state;
@@ -632,6 +642,67 @@ function setPtyId(runtime: ManagedTerminalRuntime, ptyId: number | null) {
     .getState()
     .setPtyId(runtime.meta.terminal.id, ptyId);
   updateTerminalInStore(runtime, (terminal) => ({ ...terminal, ptyId }));
+}
+
+function setAsleep(runtime: ManagedTerminalRuntime, asleep: boolean) {
+  if (runtime.asleep === asleep) return;
+  runtime.asleep = asleep;
+  updateRuntimeSnapshot(runtime.meta.terminal.id, { asleep });
+  recordRuntimeDiagnostic(runtime, asleep ? "terminal_asleep" : "terminal_awake", { pty_id: runtime.ptyId });
+}
+
+/** Is this terminal any workdesk's manager? A manager is never restored asleep or put to sleep. */
+function isAnyWorkdeskManager(terminalId: string): boolean {
+  return useCanvasRegistryStore.getState().canvases.some((canvas) => canvas.workspaceManagerTerminalId === terminalId);
+}
+
+/**
+ * Agents seen to take a message written while they wake, resuming a real
+ * session (eval/perf/real-cli-wake.ts). Others always run until checked the
+ * same way: a dialog shown at start would take the message as its answer.
+ */
+const SLEEPS: ReadonlySet<string> = new Set(["claude", "codex"]);
+
+/**
+ * Restore this agent asleep instead of starting it? Only an agent resuming a
+ * session it has (nothing is lost: it picks up where it was), not the
+ * manager, not the tile in focus, not one with a first prompt still to send,
+ * and only when the person lets idle agents sleep.
+ */
+function startsAsleep(runtime: ManagedTerminalRuntime): boolean {
+  const terminal = runtime.meta.terminal;
+  if (!SLEEPS.has(terminal.type)) return false;
+  if (usePreferencesStore.getState().agentSleep === null) return false;
+  if (typeof window.tacit.terminal.wake !== "function") return false;
+  if (!terminal.sessionId || terminal.focused) return false;
+  if (terminal.initialPrompt && !terminal.initialPromptSent) return false;
+  if (!getTerminalLaunchOptions(terminal.type, terminal.sessionId, terminal.autoApprove, runtime.cliOverride)) return false;
+  return !isAnyWorkdeskManager(terminal.id);
+}
+
+/**
+ * What a sleeping agent starts again with: the launch that resumes its
+ * session now. Null when it can't sleep without losing anything (see
+ * startsAsleep; asked by main before it puts an idle agent to sleep).
+ */
+export function sleepLaunchFor(terminalId: string): Record<string, unknown> | null {
+  const runtime = runtimeRegistry.get(terminalId);
+  if (!runtime || runtime.disposed || runtime.asleep || runtime.ptyId === null) return null;
+  if (!startsAsleep(runtime)) return null;
+  const terminal = runtime.meta.terminal;
+  const launch = getTerminalLaunchOptions(terminal.type, terminal.sessionId, terminal.autoApprove, runtime.cliOverride);
+  if (!launch) return null;
+  return {
+    cwd: runtime.meta.worktreePath,
+    terminalId: terminal.id,
+    terminalType: terminal.type,
+    origin: terminal.origin ?? "user",
+    theme: useThemeStore.getState().theme,
+    autoCompactAt: usePreferencesStore.getState().agentAutoCompactAt,
+    ...(terminal.hydra ?? {}),
+    shell: launch.shell,
+    args: launch.args,
+  };
 }
 
 function setStatus(runtime: ManagedTerminalRuntime, status: TerminalStatus) {
@@ -1785,6 +1856,7 @@ function buildTerminalRuntime(
     fitAddon: null,
     globalDisposers: [],
     hasRespawned: false,
+    asleep: false,
     hostElement: null,
     viewFontSize: null,
     inputDisposable: null,
@@ -1847,6 +1919,7 @@ function buildTerminalRuntime(
 async function spawnPty(
   runtime: ManagedTerminalRuntime,
   resumeSessionId?: string,
+  start: { asleep?: boolean } = {},
 ) {
   // A folder that's gone gets one notice for all its agents, not an error each.
   if (!(await folderIsThere(runtime.meta.worktreePath))) {
@@ -1875,6 +1948,7 @@ async function spawnPty(
     assignmentId?: string;
     repoPath?: string;
     autoCompactAt?: number | null;
+    asleep?: boolean;
   } = {
     cwd: runtime.meta.worktreePath,
     terminalId: runtime.meta.terminal.id,
@@ -1885,6 +1959,7 @@ async function spawnPty(
     // A Hydra worker says so each time it starts, restarts included, so its
     // wire keeps its role and status (electron/hydra-wire-status.ts).
     ...(runtime.meta.terminal.hydra ?? {}),
+    ...(start.asleep && resumeSessionId ? { asleep: true } : {}),
   };
 
   let sendInitialPrompt = false;
@@ -1978,7 +2053,12 @@ async function spawnPty(
     setPtyId(runtime, ptyId);
     startPtyResizer(runtime, ptyId, startSize?.size ?? DEFAULT_PTY_SIZE);
     if (startSize?.source === "measured") rememberPtySize(runtime, startSize.size);
-    setStatus(runtime, "running");
+    if (options.asleep) {
+      setAsleep(runtime, true);
+      setStatus(runtime, "idle");
+    } else {
+      setStatus(runtime, "running");
+    }
     if (sendInitialPrompt) {
       updateTerminalInStore(runtime, (terminal) => ({ ...terminal, initialPromptSent: true }));
       useProjectStore
@@ -2091,8 +2171,9 @@ async function reattachPty(runtime: ManagedTerminalRuntime): Promise<boolean> {
   startPtyResizer(runtime, found.ptyId, found.size ?? null);
   // It's the process that was running, not a resume: if it exits, that's an
   // exit, not a session that couldn't be resumed.
-  runtime.wasResumeAttempt = false;
-  setStatus(runtime, "running");
+  runtime.wasResumeAttempt = !!found.asleep;
+  setAsleep(runtime, !!found.asleep);
+  setStatus(runtime, found.asleep ? "idle" : "running");
 
   const type = runtime.meta.terminal.type;
   if (!runtime.meta.terminal.sessionId && found.sessionId) {
@@ -2212,6 +2293,30 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
       handleRuntimeOutput(runtime, data);
     },
   );
+
+  // Sleep and wake happen in main (electron/pty-manager.ts); the tile follows.
+  const sleepUnsubscribers = [
+    window.tacit.terminal.onSlept?.((ptyId) => {
+      if (ptyId !== runtime.ptyId) return;
+      setAsleep(runtime, true);
+      setStatus(runtime, "idle");
+    }),
+    window.tacit.terminal.onWoke?.((ptyId) => {
+      if (ptyId !== runtime.ptyId) return;
+      setAsleep(runtime, false);
+      // It resumed its session: an early exit is a session that couldn't be.
+      runtime.wasResumeAttempt = true;
+      runtime.hasRespawned = false;
+      setStatus(runtime, "running");
+    }),
+    window.tacit.terminal.onWakeFailed?.((ptyId, error) => {
+      if (ptyId !== runtime.ptyId) return;
+      const notice = `\r\n\x1b[31m[${getT().agent_wake_failed(error)}]\x1b[0m\r\n`;
+      appendPreview(runtime, notice);
+      runtime.xterm?.write(notice);
+    }),
+  ];
+  for (const unsubscribe of sleepUnsubscribers) if (unsubscribe) runtime.globalDisposers.push(unsubscribe);
 
   const exitUnsubscribe = window.tacit.terminal.onExit(
     (ptyId, exitCode) => {
@@ -2387,6 +2492,18 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
 
   const startProcess = () => {
     if (runtime.disposed) return;
+    // Restoring the workdesk: an agent with a session to resume waits asleep
+    // until something is sent to it, rather than every agent starting at once.
+    if (startsAsleep(runtime)) {
+      const startAsleep = () => {
+        runtime.ptyPromise = spawnPty(runtime, runtime.meta.terminal.sessionId, { asleep: true }).finally(() => {
+          runtime.ptyPromise = null;
+        });
+      };
+      if (needsPermissionSync) void syncPermissionMode(runtime, runtime.meta.terminal.sessionId!).then(startAsleep);
+      else startAsleep();
+      return;
+    }
     if (needsPermissionSync) {
       void syncPermissionMode(runtime, runtime.meta.terminal.sessionId!).then(
         () => scheduleSpawn(doSpawn),
@@ -2697,6 +2814,13 @@ export function selectAllTerminalRuntime(terminalId: string): boolean {
 
   runtime.xterm.selectAll();
   return true;
+}
+
+/** Starts a sleeping agent now (its tile was focused or its chip clicked). */
+export function wakeTerminalRuntime(terminalId: string) {
+  const runtime = runtimeRegistry.get(terminalId);
+  if (!runtime || !runtime.asleep || runtime.ptyId === null) return;
+  void window.tacit.terminal.wake?.(runtime.ptyId);
 }
 
 export function touchTerminalRuntime(terminalId: string) {

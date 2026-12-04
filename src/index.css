@@ -1469,6 +1469,24 @@ a.tc-kbd[data-dragover="true"] {
   }
 }
 
+/* A sleeping agent's tile (electron/pty-manager.ts sleepers): quiet, still. */
+.tc-asleep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.tc-asleep-chip:hover {
+  color: var(--text-primary);
+}
 
 .tc-live-pip {
   animation: tc-live-pip-pulse 1.4s steps(6, jump-none) infinite; /* loop-frame-rate */

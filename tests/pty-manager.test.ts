@@ -61,7 +61,7 @@ test(
         if (attempts === 1) {
           throw new Error("posix_spawnp failed.");
         }
-        return { pid: 9876 };
+        return { pid: 9876, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }) };
       }) as typeof import("node-pty").spawn,
     });
     const id = await manager.create({
@@ -82,7 +82,7 @@ async function managerRecordingSpawns(tag: string) {
     buildLaunchSpec: async () => ({ cwd: process.cwd(), file: "/bin/sh", args: [], env: {} }),
     spawn: ((_file: string, _args: string[], opts: { cols?: number; rows?: number }) => {
       spawned.push({ cols: opts.cols, rows: opts.rows });
-      return { pid: 4242, resize: (c: number, r: number) => resized.push([c, r]) };
+      return { pid: 4242, resize: (c: number, r: number) => resized.push([c, r]), onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }) };
     }) as unknown as typeof import("node-pty").spawn,
   });
   return { manager, spawned, resized };

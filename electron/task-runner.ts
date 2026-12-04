@@ -182,6 +182,10 @@ export class TaskRunner {
   private triesAt(terminal: string, test: (t: Try) => boolean): Array<{ task: Task; try: Try }> {
     return this.open().flatMap((task) => T.currentTries(task).filter((t) => t.terminal === terminal && test(t)).map((t) => ({ task, try: t })));
   }
+  /** It has a task try under way (queued, sent, working, or waiting on someone): it stays awake (electron/agent-sleep.ts). */
+  hasActiveTry(terminal: string): boolean {
+    return this.triesAt(terminal, (t) => T.isActive(t.state)).length > 0;
+  }
   /** What a terminal is on now: what it's doing, else what it last was and may pick up again. */
   private at(terminal: string): { task: Task; try: Try } | null {
     const newest = (xs: Array<{ task: Task; try: Try }>) => xs.sort((a, b) => b.try.at.localeCompare(a.try.at))[0] ?? null;

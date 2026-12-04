@@ -11,7 +11,7 @@ import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { Dropdown, Switch } from "./ui/parts";
 import { useLocaleStore } from "../stores/localeStore";
 import { useThemeStore } from "../stores/themeStore";
-import { usePreferencesStore } from "../stores/preferencesStore";
+import { AGENT_SLEEP_CHOICES, usePreferencesStore } from "../stores/preferencesStore";
 import { checkForUpdates } from "../stores/updaterStore";
 import { WALLPAPER_LIMITS, type WallpaperLook } from "../canvas/wallpaper";
 import { WallpaperLayers } from "../canvas/WallpaperLayers";
@@ -852,6 +852,8 @@ export function SettingsModal({ onClose }: Props) {
     setNewAgentMode,
     agentAutoCompactAt,
     setAgentAutoCompactAt,
+    agentSleep,
+    setAgentSleep,
   } = usePreferencesStore();
   const [fontSizeDraft, setFontSizeDraft] = useState(terminalFontSize);
   const { shortcuts, setShortcut, resetAll } = useShortcutStore();
@@ -1720,6 +1722,17 @@ export function SettingsModal({ onClose }: Props) {
                           ...AUTO_COMPACT_CHOICES.map((n) => ({ value: String(n), label: `${n / 1000}k` })),
                         ]}
                         onChange={(v) => setAgentAutoCompactAt(v === "off" ? null : Number(v))}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label={t.settings_agent_sleep} description={t.settings_agent_sleep_desc} stacked>
+                      <Dropdown
+                        label={t.settings_agent_sleep}
+                        value={agentSleep === null ? "off" : String(agentSleep)}
+                        options={[
+                          { value: "off", label: t.settings_agent_sleep_off },
+                          ...AGENT_SLEEP_CHOICES.map((n) => ({ value: String(n), label: t.settings_agent_sleep_after(n) })),
+                        ]}
+                        onChange={(v) => setAgentSleep(v === "off" ? null : Number(v))}
                       />
                     </SettingsRow>
                   </div>

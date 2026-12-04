@@ -617,7 +617,17 @@ export interface TacitAPI {
       rows?: number;
       /** Agents compact themselves at this many tokens; null leaves the agent's own default. */
       autoCompactAt?: number | null;
+      /** Restore an agent asleep: it starts when something is sent to it, or on wake. */
+      asleep?: boolean;
     }) => Promise<number>;
+    /** Starts a sleeping agent now; false when it isn't asleep. */
+    wake?: (ptyId: number) => Promise<boolean>;
+    /** A sleeping agent's process started (electron/pty-manager.ts). */
+    onWoke?: (callback: (ptyId: number, pid: number) => void) => () => void;
+    /** An idle agent's process was stopped; it starts again when needed. */
+    onSlept?: (callback: (ptyId: number) => void) => () => void;
+    /** A sleeping agent couldn't be started again. */
+    onWakeFailed?: (callback: (ptyId: number, error: string) => void) => () => void;
     /**
      * The process this tile already has, still running after the window
      * closed, reloaded or crashed; null when there's none to reattach to.

@@ -12,7 +12,37 @@ export type PtyCreateOptions = PtyLaunchOptions & {
    */
   cols?: number;
   rows?: number;
+  /**
+   * Runs when this process exits, for any reason: put to sleep included,
+   * which the terminal's own exit listeners never hear about. For what one
+   * launch leaves behind (its temp files).
+   */
+  onProcessExit?: () => void;
 };
+
+/**
+ * How a sleeping terminal starts again: its launch, prepared when it wakes
+ * (fresh tool config, memory brief, resume of its current session).
+ */
+export type PtyWakeLaunch = () => Promise<PtyCreateOptions>;
+
+/** A terminal with no process: what it was sent while asleep, kept for when it's up. */
+interface Sleeper {
+  launch: PtyWakeLaunch;
+  pending: string[];
+  waking: Promise<void> | null;
+}
+
+/**
+ * A woken agent is taken to be ready for input once its output has been
+ * quiet this long after it started printing (its screen is drawn)...
+ */
+export const WAKE_QUIET_MS = 800;
+/** ...or after this long at most, so input is never held forever. */
+export const WAKE_READY_MAX_MS = 25_000;
+/** Between a waiting message and the Enter that sends it, as the composer gates it. */
+const FLUSH_SETTLE_MS = 150;
+const FLUSH_SETTLE_MAX_MS = 2000;
 type PtySpawnFn = typeof pty.spawn;
 type BuildLaunchSpecFn = typeof buildLaunchSpec;
 
@@ -61,6 +91,23 @@ const REDRAW_NUDGE_MS = 150;
 
 export class PtyManager {
   private instances = new Map<number, pty.IPty>();
+  /**
+   * Terminals put to sleep (or restored asleep): no process, the same id.
+   * Everything that writes to one (a prompt, a wire, the composer, typing)
+   * wakes it, and gets its input delivered once it's up. So nothing that
+   * talks to a terminal has to know about sleep.
+   */
+  private sleepers = new Map<number, Sleeper>();
+  private dataListeners = new Map<number, Set<(data: string) => void>>();
+  private exitListeners = new Map<number, Set<(exitCode: number) => void>>();
+  /** Processes stopped to sleep: their exit is not the terminal's. */
+  private quietExits = new WeakSet<pty.IPty>();
+  private wakeListeners = new Set<(id: number, pid: number) => void>();
+  private sleepListeners = new Set<(id: number) => void>();
+  private wakeFailedListeners = new Set<(id: number, error: string) => void>();
+  /** Latest input or output per terminal, and when its current process started: for idle sleep. */
+  private activity = new Map<number, number>();
+  private startedAt = new Map<number, number>();
   private outputBuffers = new Map<number, string[]>();
   private readonly MAX_OUTPUT_LINES = 1000;
   private nextId = 1;
@@ -87,14 +134,33 @@ export class PtyManager {
   }
 
   create(options: PtyCreateOptions): Promise<number> {
-    const owner = options.terminalId;
-    if (!owner) return this.createProcess(options);
+    return this.replacing(options.terminalId, () => this.createProcess(options));
+  }
+
+  /**
+   * A terminal with no process yet: it starts when something is written to
+   * it, or on {@link wake}. For restoring a workdesk without starting every
+   * agent in it.
+   */
+  createAsleep(options: { terminalId: string; cols?: number; rows?: number }, launch: PtyWakeLaunch): Promise<number> {
+    return this.replacing(options.terminalId, async () => {
+      const id = this.nextId++;
+      this.sleepers.set(id, { launch, pending: [], waking: null });
+      this.sizes.set(id, validPtySize(options.cols, options.rows) ?? DEFAULT_PTY_SIZE);
+      this.replays.set(id, new PtyReplay());
+      this.owners.set(id, options.terminalId);
+      return id;
+    });
+  }
+
+  private replacing(owner: string | undefined, start: () => Promise<number>): Promise<number> {
+    if (!owner) return start();
     // IPC requests can overlap while launch setup or an old process's exit
     // is awaited. Keep replacement atomic for each tile, across all callers.
     const replace = async () => {
       const previous = this.findByTerminal(owner);
       if (previous !== undefined) await this.destroy(previous);
-      return this.createProcess(options);
+      return start();
     };
     const pending = (this.creates.get(owner) ?? Promise.resolve()).then(replace, replace);
     this.creates.set(owner, pending);
@@ -104,6 +170,42 @@ export class PtyManager {
   }
 
   private async createProcess(options: PtyCreateOptions): Promise<number> {
+    const ptyProcess = await this.spawnProcess(options);
+    const id = this.nextId++;
+    this.sizes.set(id, validPtySize(options.cols, options.rows) ?? DEFAULT_PTY_SIZE);
+    this.replays.set(id, new PtyReplay());
+    if (options.terminalId) this.owners.set(id, options.terminalId);
+    this.adopt(id, ptyProcess, options.onProcessExit);
+    return id;
+  }
+
+  /**
+   * Makes `proc` the terminal's process: its output and its exit reach the
+   * terminal's listeners, however many processes the terminal has had.
+   */
+  private adopt(id: number, proc: pty.IPty, onProcessExit?: () => void): void {
+    this.instances.set(id, proc);
+    this.startedAt.set(id, Date.now());
+    proc.onData((data) => {
+      this.activity.set(id, Date.now());
+      for (const listener of this.dataListeners.get(id) ?? []) listener(data);
+    });
+    proc.onExit(({ exitCode }) => {
+      try {
+        onProcessExit?.();
+      } catch (error) {
+        console.warn(`[PtyManager] cleanup after pty ${id} failed: ${String(error)}`);
+      }
+      if (this.quietExits.has(proc)) return;
+      const listeners = [...(this.exitListeners.get(id) ?? [])];
+      this.forget(id);
+      this.dataListeners.delete(id);
+      this.exitListeners.delete(id);
+      for (const listener of listeners) listener(exitCode);
+    });
+  }
+
+  private async spawnProcess(options: PtyCreateOptions): Promise<pty.IPty> {
     if (!fs.existsSync(options.cwd)) {
       throw new Error(`Directory does not exist: ${options.cwd}`);
     }
@@ -146,26 +248,30 @@ export class PtyManager {
         `Failed to spawn "${launch.file}" in "${launch.cwd}": ${String(lastError)}`,
       );
     }
-
-    const id = this.nextId++;
-    this.instances.set(id, ptyProcess);
-    this.sizes.set(id, size);
-    this.replays.set(id, new PtyReplay());
-    if (options.terminalId) this.owners.set(id, options.terminalId);
-    return id;
+    return ptyProcess;
   }
 
-  /** The running terminal that belongs to this tile, if there is one. */
+  /** A terminal that exists: running, or asleep. */
+  isAlive(id: number): boolean {
+    return this.instances.has(id) || this.sleepers.has(id);
+  }
+
+  /** True while the terminal has no process of its own (asleep, or still waking). */
+  isAsleep(id: number): boolean {
+    return this.sleepers.has(id);
+  }
+
+  /** The terminal that belongs to this tile, running or asleep, if there is one. */
   findByTerminal(terminalId: string): number | undefined {
     for (const [id, owner] of this.owners) {
-      if (owner === terminalId && this.instances.has(id)) return id;
+      if (owner === terminalId && this.isAlive(id)) return id;
     }
     return undefined;
   }
 
   /** Marks a terminal as shown by the window load `generation`. */
   claim(id: number, generation: number): void {
-    if (this.instances.has(id)) this.claims.set(id, generation);
+    if (this.isAlive(id)) this.claims.set(id, generation);
   }
 
   /**
@@ -173,12 +279,114 @@ export class PtyManager {
    * their tiles are gone, so nobody sees them.
    */
   unclaimedSince(generation: number): number[] {
-    return [...this.instances.keys()].filter((id) => (this.claims.get(id) ?? -1) < generation);
+    return this.runningIds().filter((id) => (this.claims.get(id) ?? -1) < generation);
   }
 
-  /** Every terminal still running. */
+  /** Every terminal still there, asleep ones included. */
   runningIds(): number[] {
-    return [...this.instances.keys()];
+    return [...new Set([...this.instances.keys(), ...this.sleepers.keys()])];
+  }
+
+  /** Terminals with a process of their own. */
+  awakeIds(): number[] {
+    return [...this.instances.keys()].filter((id) => !this.sleepers.has(id));
+  }
+
+  /** Its latest input or output (ms since epoch), or null when none since it started. */
+  lastActivityAt(id: number): number | null {
+    return this.activity.get(id) ?? null;
+  }
+
+  /** When its current process started (ms since epoch). */
+  processStartedAt(id: number): number | null {
+    return this.startedAt.get(id) ?? null;
+  }
+
+  onWake(listener: (id: number, pid: number) => void): () => void {
+    this.wakeListeners.add(listener);
+    return () => this.wakeListeners.delete(listener);
+  }
+
+  onSleep(listener: (id: number) => void): () => void {
+    this.sleepListeners.add(listener);
+    return () => this.sleepListeners.delete(listener);
+  }
+
+  onWakeFailed(listener: (id: number, error: string) => void): () => void {
+    this.wakeFailedListeners.add(listener);
+    return () => this.wakeFailedListeners.delete(listener);
+  }
+
+  /**
+   * Stops the terminal's process but keeps the terminal: same id, screen
+   * and listeners. It starts again from `launch` when written to or woken.
+   * False when there's no process to stop (already asleep, or gone).
+   */
+  async sleep(id: number, launch: PtyWakeLaunch, unlessActiveSince?: number): Promise<boolean> {
+    const proc = this.instances.get(id);
+    if (!proc || this.sleepers.has(id)) return false;
+    // Something was sent to it, or it printed, after it was judged idle.
+    if (unlessActiveSince !== undefined && (this.activity.get(id) ?? 0) > unlessActiveSince) return false;
+    this.quietExits.add(proc);
+    this.sleepers.set(id, { launch, pending: [], waking: null });
+    this.instances.delete(id);
+    const reported = new Promise<void>((resolve) => {
+      const listener = proc.onExit(() => {
+        listener.dispose();
+        resolve();
+      });
+    });
+    await this.stopProcess(proc, reported);
+    for (const listener of this.sleepListeners) listener(id);
+    return true;
+  }
+
+  /**
+   * Starts a sleeping terminal's process, then delivers what was written to
+   * it meanwhile, once the program is ready for it. Resolves when it has.
+   */
+  wake(id: number): Promise<void> {
+    const sleeper = this.sleepers.get(id);
+    if (!sleeper) return Promise.resolve();
+    if (!sleeper.waking) {
+      sleeper.waking = this.startAgain(id, sleeper).catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(`[PtyManager] pty ${id} could not wake: ${message}`);
+        sleeper.waking = null;
+        // What it was sent can't be delivered; a later write tries again.
+        sleeper.pending = [];
+        for (const listener of this.wakeFailedListeners) listener(id, message);
+      });
+    }
+    return sleeper.waking;
+  }
+
+  private async startAgain(id: number, sleeper: Sleeper): Promise<void> {
+    const options = await sleeper.launch();
+    const size = this.sizes.get(id) ?? DEFAULT_PTY_SIZE;
+    const proc = await this.spawnProcess({ ...options, cols: size.cols, rows: size.rows });
+    if (this.sleepers.get(id) !== sleeper) {
+      // Closed while it was starting.
+      this.quietExits.add(proc);
+      await this.stopProcess(proc, new Promise((resolve) => proc.onExit(() => resolve())));
+      options.onProcessExit?.();
+      return;
+    }
+    const ready = readyForInput(proc);
+    this.adopt(id, proc, options.onProcessExit);
+    for (const listener of this.wakeListeners) listener(id, proc.pid);
+    await ready;
+    // In order, each message settled before the Enter after it, as the
+    // composer would have sent them; the terminal is awake once all are in.
+    while (sleeper.pending.length && this.instances.get(id) === proc) {
+      const units = flushUnits(sleeper.pending.splice(0));
+      for (const [index, unit] of units.entries()) {
+        if (index > 0) await this.waitForOutput(id, FLUSH_SETTLE_MAX_MS, FLUSH_SETTLE_MS);
+        if (this.instances.get(id) !== proc) break;
+        proc.write(unit);
+      }
+    }
+    if (this.sleepers.get(id) === sleeper) this.sleepers.delete(id);
   }
 
   /** The tile a terminal belongs to. */
@@ -192,7 +400,7 @@ export class PtyManager {
   }
 
   getSize(id: number): { cols: number; rows: number } | undefined {
-    return this.instances.has(id) ? this.sizes.get(id) : undefined;
+    return this.isAlive(id) ? this.sizes.get(id) : undefined;
   }
 
   /**
@@ -228,6 +436,17 @@ export class PtyManager {
   }
 
   write(id: number, data: string) {
+    this.activity.set(id, Date.now());
+    const sleeper = this.sleepers.get(id);
+    if (sleeper) {
+      // A window's terminal answering a query from the screen it replayed,
+      // or a focus report, isn't anyone talking to the agent: it would wake
+      // every restored agent at once.
+      if (isTerminalChatter(data)) return;
+      sleeper.pending.push(data);
+      void this.wake(id);
+      return;
+    }
     this.instances.get(id)?.write(data);
   }
 
@@ -263,6 +482,11 @@ export class PtyManager {
 
   resize(id: number, cols: number, rows: number) {
     if (!validPtySize(cols, rows)) return;
+    if (this.sleepers.has(id) && !this.instances.has(id)) {
+      // It starts at this size when it wakes.
+      this.sizes.set(id, { cols, rows });
+      return;
+    }
     try {
       const inst = this.instances.get(id);
       if (!inst) return;
@@ -296,14 +520,18 @@ export class PtyManager {
   }
 
   onData(id: number, callback: (data: string) => void) {
-    this.instances.get(id)?.onData(callback);
+    if (!this.isAlive(id)) return;
+    const set = this.dataListeners.get(id) ?? new Set();
+    set.add(callback);
+    this.dataListeners.set(id, set);
   }
 
+  /** The terminal's end: its process exiting, not being put to sleep. */
   onExit(id: number, callback: (exitCode: number) => void) {
-    this.instances.get(id)?.onExit(({ exitCode }) => {
-      this.forget(id);
-      callback(exitCode);
-    });
+    if (!this.isAlive(id)) return;
+    const set = this.exitListeners.get(id) ?? new Set();
+    set.add(callback);
+    this.exitListeners.set(id, set);
   }
 
   captureOutput(id: number, data: string) {
@@ -331,10 +559,11 @@ export class PtyManager {
     const instance = this.instances.get(id);
     if (!instance) {
       this.forget(id);
+      this.dataListeners.delete(id);
+      this.exitListeners.delete(id);
       return;
     }
 
-    const pid = instance.pid;
     this.forget(id);
 
     // Done means node-pty has reported the exit, not just that the process is
@@ -348,6 +577,12 @@ export class PtyManager {
         resolve();
       });
     });
+    await this.stopProcess(instance, reported);
+  }
+
+  /** Hangs up the process group, then kills it if it won't go; done when its exit is reported. */
+  private async stopProcess(instance: pty.IPty, reported: Promise<void>): Promise<void> {
+    const pid = instance.pid;
 
     // Send SIGHUP to the entire process group (shell + CLI + MCP servers).
     // the master PTY FD close triggers SIGHUP to the session, giving
@@ -372,12 +607,15 @@ export class PtyManager {
       }
     }
     if (!(await settles(reported, EXIT_REPORT_GRACE_MS))) {
-      console.warn(`[PtyManager] pty ${id} (pid ${pid}) never reported its exit`);
+      console.warn(`[PtyManager] pid ${pid} never reported its exit`);
     }
   }
 
   private forget(id: number): void {
     this.instances.delete(id);
+    this.sleepers.delete(id);
+    this.activity.delete(id);
+    this.startedAt.delete(id);
     this.outputBuffers.delete(id);
     this.owners.delete(id);
     this.replays.delete(id);
@@ -386,9 +624,70 @@ export class PtyManager {
   }
 
   async destroyAll(): Promise<void> {
-    const ids = [...this.instances.keys()];
+    const ids = this.runningIds();
     await Promise.all(ids.map((id) => this.destroy(id)));
   }
+}
+
+/**
+ * Resolves once a freshly started program looks ready for input: it has
+ * printed, then been quiet for {@link WAKE_QUIET_MS}. An agent resuming a
+ * session draws its history and its input box, then waits.
+ */
+function readyForInput(proc: pty.IPty, quietMs = WAKE_QUIET_MS, maxMs = WAKE_READY_MAX_MS): Promise<void> {
+  return new Promise((resolve) => {
+    let quiet: ReturnType<typeof setTimeout> | null = null;
+    const done = () => {
+      if (quiet) clearTimeout(quiet);
+      clearTimeout(max);
+      data.dispose();
+      exit.dispose();
+      resolve();
+    };
+    const max = setTimeout(done, maxMs);
+    const data = proc.onData(() => {
+      if (quiet) clearTimeout(quiet);
+      quiet = setTimeout(done, quietMs);
+    });
+    const exit = proc.onExit(done);
+  });
+}
+
+/** CSI and OSC sequences, SS3 keys, and ESC with one character. */
+const ESCAPE_SEQUENCE = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\][^\x07\x1b]*(?:\x07|\x1b\\)|O.|[\s\S])?/g;
+
+/**
+ * True when what's written holds nothing a person or agent said: only escape
+ * sequences (a terminal's reports, focus events, arrow keys) and control
+ * characters other than Enter and Tab. Such input to a sleeping agent is
+ * dropped rather than waking it; there's nothing yet for it to act on.
+ */
+export function isTerminalChatter(data: string): boolean {
+  const rest = data.replace(ESCAPE_SEQUENCE, "");
+  // eslint-disable-next-line no-control-regex
+  return !/[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(rest);
+}
+
+/**
+ * What was written to a sleeping terminal, as it will be written once it's
+ * up: runs of text joined, and each Enter that sends one on its own, so
+ * it's written after the text before it has settled, and the next text
+ * after the Enter has.
+ */
+export function flushUnits(chunks: string[]): string[] {
+  const units: string[] = [];
+  let current = "";
+  for (const chunk of chunks) {
+    if (chunk === "\r" || chunk === "\n") {
+      if (current) units.push(current);
+      units.push(chunk);
+      current = "";
+      continue;
+    }
+    current += chunk;
+  }
+  if (current) units.push(current);
+  return units;
 }
 
 export class OutputBatcher {

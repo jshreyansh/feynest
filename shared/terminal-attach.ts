@@ -12,4 +12,6 @@ export interface TerminalAttachment {
   size: { cols: number; rows: number } | null;
   /** The agent session main saw it start, if the tile hasn't kept one. */
   sessionId: string | null;
+  /** Asleep: no process until something is sent to it (electron/pty-manager.ts). */
+  asleep?: boolean;
 }

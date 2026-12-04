@@ -134,7 +134,7 @@ import { AgentProfilePromptModal } from "./components/AgentProfilePromptModal";
 import { updateWindowTitle } from "./titleHelper";
 import { resolveTerminalWithRuntimeState } from "./stores/terminalRuntimeStateStore";
 import { logSlowRendererPath } from "./utils/devPerf";
-import { selectAllTerminalRuntime } from "./terminal/terminalRuntimeStore";
+import { selectAllTerminalRuntime, sleepLaunchFor } from "./terminal/terminalRuntimeStore";
 import { performContextualSelectAll } from "./utils/contextualSelectAll";
 import { terminalStartedBy } from "../shared/worker-cap";
 import { notAFolderHere, pickFolder } from "../shared/workdesk-folders";
@@ -1113,6 +1113,11 @@ export function App() {
       },
 
       getActiveCanvasId: () => getActiveCanvas().id,
+
+      // Idle agents' sleep (electron/agent-sleep.ts): the person's setting,
+      // and the launch that resumes an agent, or null when it shouldn't sleep.
+      agentSleepMinutes: () => usePreferencesStore.getState().agentSleep,
+      sleepLaunchFor: (terminalId: string) => sleepLaunchFor(terminalId),
 
       // Who a task that comes back is told about, when whoever handed it out is gone
       // (electron/manager-notices.ts).

@@ -103,6 +103,13 @@ interface PreferencesStore {
   /** Claude and Codex tiles compact themselves at this many tokens; null leaves the agent's own default (shared/auto-compact.ts). */
   agentAutoCompactAt: number | null;
   setAgentAutoCompactAt: (value: number | null) => void;
+  /**
+   * Minutes an agent may sit idle before its process is stopped, to free
+   * memory; it resumes its session when it's needed. Restored agents wait
+   * asleep too. Null: agents always run (electron/agent-sleep.ts).
+   */
+  agentSleep: number | null;
+  setAgentSleep: (minutes: number | null) => void;
   setManagerBackgroundImage: (url: string | null) => void;
   setManagerWallpaperLook: (change: Partial<WallpaperLook>) => void;
   setWallpaperLook: (change: Partial<WallpaperLook>) => void;
@@ -175,6 +182,17 @@ interface SavedPrefs {
   lastManagerAgent: string | null;
   newAgentMode: NewAgentMode;
   agentAutoCompactAt: number | null;
+  agentSleep: number | null;
+}
+
+/** The idle times an agent may be let sleep after, in minutes (Settings → Agent). */
+export const AGENT_SLEEP_CHOICES = [10, 20, 60] as const;
+export const AGENT_SLEEP_DEFAULT = 20;
+
+/** A valid sleep setting (null is off), or undefined for anything else. */
+export function agentSleepSetting(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  return typeof value === "number" && (AGENT_SLEEP_CHOICES as readonly number[]).includes(value) ? value : undefined;
 }
 
 function sanitizeAgentApprovals(value: unknown): Record<string, AgentApprovalChoice> {
@@ -384,6 +402,7 @@ function loadPreferences(): SavedPrefs {
         newAgentMode: parsed.newAgentMode === "chat" ? "chat" : "terminal",
         agentAutoCompactAt: autoCompactSetting(parsed.agentAutoCompactAt) === undefined
           ? AUTO_COMPACT_DEFAULT : parsed.agentAutoCompactAt,
+        agentSleep: agentSleepSetting(parsed.agentSleep) === undefined ? AGENT_SLEEP_DEFAULT : agentSleepSetting(parsed.agentSleep)!,
       };
     }
   } catch {
@@ -422,6 +441,7 @@ function loadPreferences(): SavedPrefs {
     lastManagerAgent: null,
     newAgentMode: "terminal",
     agentAutoCompactAt: AUTO_COMPACT_DEFAULT,
+    agentSleep: AGENT_SLEEP_DEFAULT,
   };
 }
 
@@ -540,6 +560,7 @@ function getSaveState(state: PreferencesStore): SavedPrefs {
     lastManagerAgent: state.lastManagerAgent,
     newAgentMode: state.newAgentMode,
     agentAutoCompactAt: state.agentAutoCompactAt,
+    agentSleep: state.agentSleep,
   };
 }
 
@@ -585,6 +606,13 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
   },
   newAgentMode: initialPrefs.newAgentMode,
   agentAutoCompactAt: initialPrefs.agentAutoCompactAt,
+  agentSleep: initialPrefs.agentSleep,
+  setAgentSleep: (value) => {
+    const agentSleep = agentSleepSetting(value);
+    if (agentSleep === undefined) return;
+    set({ agentSleep });
+    savePreferences(getSaveState({ ...get(), agentSleep }));
+  },
   setAgentAutoCompactAt: (value) => {
     const agentAutoCompactAt = autoCompactSetting(value);
     if (agentAutoCompactAt === undefined) return;

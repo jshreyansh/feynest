@@ -30,7 +30,8 @@ import { saveWorkdeskMedia } from "./workdesk-media";
 import AdmZip from "adm-zip";
 import os from "os";
 import { fileURLToPath, pathToFileURL } from "url";
-import { PtyManager, OutputBatcher } from "./pty-manager";
+import { PtyManager, OutputBatcher, type PtyCreateOptions } from "./pty-manager";
+import { AgentSleeper } from "./agent-sleep";
 import { ProjectScanner } from "./project-scanner";
 import { StatePersistence, TACIT_DIR } from "./state-persistence";
 import { SnapshotHistory } from "./snapshot-history";
@@ -1902,6 +1903,7 @@ const TITLE_STRIP_HEIGHT = 28;
     }
     taskRunner.start();
     managerNotices.start();
+    agentSleeper.start(Number(process.env.TACIT_AGENT_SLEEP_CHECK_MS) || undefined);
     scheduleOrphanSweep(rendererGeneration);
     try {
       apiServerStarted ??= apiServer.start().then((port) => {
@@ -2048,12 +2050,146 @@ function dbg(msg: string) {
   }
 }
 
-function setupIpc() {
-  ipcMain.handle(
-    "terminal:create",
-    async (
-      _event,
-      options: {
+/**
+ * Something is waiting on this agent, so it runs rather than sleeps: mail
+ * held for it, a question it owes an answer to, or a task try under way.
+ */
+function keepsAwake(terminalId: string): boolean {
+  return apiServer.wireMailbox.waiting(terminalId).length > 0 || apiServer.awaitsAnswer(terminalId) || taskRunner.hasActiveTry(terminalId);
+}
+
+/** Puts idle agents to sleep, as the person set in Settings → Agent (electron/agent-sleep.ts). */
+const agentSleeper = new AgentSleeper({
+  candidates: () => ptyManager.awakeIds().flatMap((ptyId) => {
+    const terminalId = ptyManager.ownerOf(ptyId);
+    if (!terminalId) return [];
+    return [{
+      ptyId,
+      terminalId,
+      lastActivityAt: ptyManager.lastActivityAt(ptyId),
+      startedAt: ptyManager.processStartedAt(ptyId) ?? Date.now(),
+      snapshot: telemetryService.getTerminalSnapshot(terminalId) ?? null,
+      mailWaiting: apiServer.wireMailbox.waiting(terminalId).length,
+      awaitsAnswer: apiServer.awaitsAnswer(terminalId),
+      activeTask: taskRunner.hasActiveTry(terminalId),
+    }];
+  }),
+  afterMs: async () => {
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return null;
+    const minutes = await win.webContents.executeJavaScript("window.__tcApi?.agentSleepMinutes?.() ?? null");
+    if (!(typeof minutes === "number" && minutes > 0)) return null;
+    // End-to-end tests (eval/perf/sleep-e2e.mjs) shorten the wait.
+    const override = Number(process.env.TACIT_AGENT_SLEEP_AFTER_MS);
+    return override > 0 ? override : minutes * 60_000;
+  },
+  launchFor: async (terminalId) => {
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return null;
+    return (await win.webContents.executeJavaScript(`window.__tcApi?.sleepLaunchFor?.(${JSON.stringify(terminalId)}) ?? null`)) as Record<string, unknown> | null;
+  },
+  sleep: (ptyId, launch, quietSince) =>
+    ptyManager.sleep(ptyId, () => prepareTerminalLaunch({ ...(launch as unknown as TerminalCreateRequest) }), quietSince),
+  log: dbg,
+});
+
+/**
+ * What one start of a terminal's process needs: the agent's tools
+ * (bridge), its compaction limit and Tacit's own environment, added to
+ * what the window asked for. Run again each time a sleeping agent wakes.
+ * The launch's own temp files go when its process does.
+ */
+async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<PtyCreateOptions> {
+    const cliDir = getCliDir();
+
+    // Every agent terminal — manager, canvas worker, spawned worker — gets
+    // the workspace tools through its adapter (shared/agent-adapters.ts).
+    let bridgeEnv: Record<string, string> = {};
+    let bridgeFiles: string[] = [];
+    if (options.terminalId) {
+      try {
+        const plan = prepareBridgeLaunch({
+          terminalType: options.terminalType,
+          terminalId: options.terminalId,
+          terminalToken: terminalCredentials.tokenFor(options.terminalId),
+          serverPath: getTacitBridgeCliPath(),
+          portFile: PORT_FILE,
+          inheritedEnv: await getLoginShellEnv(),
+          command: options.shell,
+          memoryBrief: findAgentAdapter(options.terminalType)
+            ? await memoryBriefText(options.terminalId, options.terminalType, options.cwd)
+            : null,
+        });
+        if (plan) {
+          const launch = applyLaunchPlan(options.args ?? [], plan);
+          options.args = launch.args;
+          bridgeEnv = launch.env;
+          // Shared configs an agent owns (`keep`) outlive the terminal.
+          bridgeFiles = plan.files.filter((file) => !file.keep).map((file) => file.path);
+        }
+      } catch (error) {
+        // The terminal still opens — an agent without workspace tools is
+        // still a usable agent — but never silently: the person is told
+        // why, and the debug log keeps it.
+        const reason = error instanceof Error ? error.message : String(error);
+        dbg(
+          `terminal:create tools-unavailable terminalId=${options.terminalId} type=${options.terminalType} reason=${reason}`,
+        );
+        sendToWindow(mainWindow, "terminal:tools-unavailable", {
+          terminalId: options.terminalId,
+          terminalType: options.terminalType,
+          reason,
+        });
+      }
+    }
+
+    // The agent compacts itself earlier (shared/auto-compact.ts), unless
+    // the person set their own limit or turned it off.
+    let compactEnv: Record<string, string> = {};
+    const compactAt = autoCompactSetting(options.autoCompactAt);
+    if (options.terminalId && compactAt !== undefined) {
+      try {
+        const compact = await autoCompactLaunch(options.terminalType, compactAt, options.cwd, await getLoginShellEnv(), options.args);
+        if (compact.applied) {
+          options.args = [...compact.args, ...(options.args ?? [])];
+          compactEnv = compact.env;
+        }
+        if (!compact.applied && compact.why === "config-unavailable") {
+          dbg(`terminal:create auto-compact-skipped terminalId=${options.terminalId} reason=${compact.reason}`);
+          sendToWindow(mainWindow, "terminal:compaction-unavailable", {
+            terminalId: options.terminalId, reason: compact.reason,
+          });
+        }
+        if (compact.applied || compact.why !== "unsupported") dbg(`terminal:create auto-compact terminalId=${options.terminalId} ${compact.applied ? `at=${compactAt}` : `skipped=${compact.why}`}`);
+      } catch (error) {
+        dbg(`terminal:create auto-compact-failed terminalId=${options.terminalId} reason=${error instanceof Error ? error.message : String(error)}`);
+        throw error;
+      }
+    }
+    delete options.autoCompactAt;
+
+    return {
+      ...options,
+      extraPathEntries: getTerminalExtraPathEntries(
+        cliDir,
+        options.terminalType,
+      ),
+      shellIntegrationDir: SHELL_INTEGRATION_DIR,
+      envOverrides: {
+        ...bridgeEnv,
+        ...compactEnv,
+        ...(hookSocketPath ? { TACIT_SOCKET: hookSocketPath } : {}),
+      },
+      // The agent has read its per-launch config by now; don't let one
+      // file per launch accumulate in the temp folder.
+      onProcessExit: () => {
+        for (const file of bridgeFiles) fs.rmSync(file, { force: true });
+      },
+    };
+}
+
+/** What the window asks for when it starts a terminal (preload terminal.create). */
+interface TerminalCreateRequest {
         cwd: string;
         shell?: string;
         args?: string[];
@@ -2070,7 +2206,16 @@ function setupIpc() {
         repoPath?: string;
         /** The agent's own auto-compact limit (Settings); validated here. */
         autoCompactAt?: unknown;
-      },
+        /** Restore it asleep: an agent resuming a session starts when it's needed. */
+        asleep?: boolean;
+}
+
+function setupIpc() {
+  ipcMain.handle(
+    "terminal:create",
+    async (
+      _event,
+      options: TerminalCreateRequest,
     ) => {
       if (!mainWindow || mainWindow.isDestroyed() || _event.sender !== mainWindow.webContents || _event.senderFrame !== mainWindow.webContents.mainFrame) {
         throw new Error("Terminal creation requires the app window");
@@ -2079,75 +2224,8 @@ function setupIpc() {
         throw new Error("Invalid terminal compaction setting");
       }
       dbg(
-        `terminal:create shell=${options.shell ?? "(default)"} args=${JSON.stringify(options.args)} cwd=${options.cwd}`,
+        `terminal:create shell=${options.shell ?? "(default)"} args=${JSON.stringify(options.args)} cwd=${options.cwd}${options.asleep ? " asleep" : ""}`,
       );
-      const cliDir = getCliDir();
-
-      // Every agent terminal — manager, canvas worker, spawned worker — gets
-      // the workspace tools through its adapter (shared/agent-adapters.ts).
-      let bridgeEnv: Record<string, string> = {};
-      let bridgeFiles: string[] = [];
-      if (options.terminalId) {
-        try {
-          const plan = prepareBridgeLaunch({
-            terminalType: options.terminalType,
-            terminalId: options.terminalId,
-            terminalToken: terminalCredentials.tokenFor(options.terminalId),
-            serverPath: getTacitBridgeCliPath(),
-            portFile: PORT_FILE,
-            inheritedEnv: await getLoginShellEnv(),
-            command: options.shell,
-            memoryBrief: findAgentAdapter(options.terminalType)
-              ? await memoryBriefText(options.terminalId, options.terminalType, options.cwd)
-              : null,
-          });
-          if (plan) {
-            const launch = applyLaunchPlan(options.args ?? [], plan);
-            options.args = launch.args;
-            bridgeEnv = launch.env;
-            // Shared configs an agent owns (`keep`) outlive the terminal.
-            bridgeFiles = plan.files.filter((file) => !file.keep).map((file) => file.path);
-          }
-        } catch (error) {
-          // The terminal still opens — an agent without workspace tools is
-          // still a usable agent — but never silently: the person is told
-          // why, and the debug log keeps it.
-          const reason = error instanceof Error ? error.message : String(error);
-          dbg(
-            `terminal:create tools-unavailable terminalId=${options.terminalId} type=${options.terminalType} reason=${reason}`,
-          );
-          sendToWindow(mainWindow, "terminal:tools-unavailable", {
-            terminalId: options.terminalId,
-            terminalType: options.terminalType,
-            reason,
-          });
-        }
-      }
-
-      // The agent compacts itself earlier (shared/auto-compact.ts), unless
-      // the person set their own limit or turned it off.
-      let compactEnv: Record<string, string> = {};
-      const compactAt = autoCompactSetting(options.autoCompactAt);
-      if (options.terminalId && compactAt !== undefined) {
-        try {
-          const compact = await autoCompactLaunch(options.terminalType, compactAt, options.cwd, await getLoginShellEnv(), options.args);
-          if (compact.applied) {
-            options.args = [...compact.args, ...(options.args ?? [])];
-            compactEnv = compact.env;
-          }
-          if (!compact.applied && compact.why === "config-unavailable") {
-            dbg(`terminal:create auto-compact-skipped terminalId=${options.terminalId} reason=${compact.reason}`);
-            sendToWindow(mainWindow, "terminal:compaction-unavailable", {
-              terminalId: options.terminalId, reason: compact.reason,
-            });
-          }
-          if (compact.applied || compact.why !== "unsupported") dbg(`terminal:create auto-compact terminalId=${options.terminalId} ${compact.applied ? `at=${compactAt}` : `skipped=${compact.why}`}`);
-        } catch (error) {
-          dbg(`terminal:create auto-compact-failed terminalId=${options.terminalId} reason=${error instanceof Error ? error.message : String(error)}`);
-          throw error;
-        }
-      }
-      delete options.autoCompactAt;
 
       // One process per terminal: if this tile's last one is still running
       // (it couldn't be reattached), it's stopped before the new one starts.
@@ -2157,22 +2235,20 @@ function setupIpc() {
         // PtyManager serializes replacement, including concurrent creates.
       }
 
-      const ptyId = await ptyManager.create({
-        ...options,
-        extraPathEntries: getTerminalExtraPathEntries(
-          cliDir,
-          options.terminalType,
-        ),
-        shellIntegrationDir: SHELL_INTEGRATION_DIR,
-        envOverrides: {
-          ...bridgeEnv,
-          ...compactEnv,
-          ...(hookSocketPath ? { TACIT_SOCKET: hookSocketPath } : {}),
-        },
-      });
+      // An agent restored asleep starts when something is sent to it, or
+      // it's woken (electron/pty-manager.ts sleepers): its launch is
+      // prepared then, with the tools, memory brief and size of that moment.
+      const asleep = options.asleep === true && !!options.terminalId && !!findAgentAdapter(options.terminalType) && !keepsAwake(options.terminalId);
+      const { asleep: _asleep, ...launchOptions } = options;
+      const ptyId = asleep
+        ? await ptyManager.createAsleep(
+            { terminalId: options.terminalId!, cols: options.cols, rows: options.rows },
+            () => prepareTerminalLaunch({ ...launchOptions }),
+          )
+        : await ptyManager.create(await prepareTerminalLaunch(launchOptions));
       const pid = ptyManager.getPid(ptyId);
       ptyManager.claim(ptyId, rendererGeneration);
-      dbg(`terminal:create => ptyId=${ptyId} pid=${pid ?? "null"}`);
+      dbg(`terminal:create => ptyId=${ptyId} pid=${pid ?? "null"}${asleep ? " (asleep)" : ""}`);
       const terminalId = options.terminalId ?? `pty-${ptyId}`;
       recordNodes.created(terminalId, options.terminalType, options.origin);
       nodeEvents.append(`terminal:${terminalId}`, "spawned", {
@@ -2204,11 +2280,8 @@ function setupIpc() {
         outputBatcher.push(ptyId, data);
       });
       ptyManager.onExit(ptyId, (exitCode: number) => {
-        // The agent has read its per-terminal config by now; don't let one
-        // file per terminal ever opened accumulate in the temp folder.
-        for (const file of bridgeFiles) fs.rmSync(file, { force: true });
         dbg(
-          `terminal:exit ptyId=${ptyId} pid=${pid ?? "null"} exitCode=${exitCode}`,
+          `terminal:exit ptyId=${ptyId} pid=${ptyManager.getPid(ptyId) ?? pid ?? "null"} exitCode=${exitCode}`,
         );
         telemetryService.recordPtyExitByPtyId(ptyId, exitCode);
         sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
@@ -2216,6 +2289,7 @@ function setupIpc() {
       return ptyId;
     },
   );
+
 
   // A tile in a new page (reopened window, reload, crash) finds the process
   // it already has instead of starting another (T-22). Only by its own tile
@@ -2236,10 +2310,41 @@ function setupIpc() {
     const pid = ptyManager.getPid(ptyId) ?? null;
     ptyManager.claim(ptyId, rendererGeneration);
     const sessionId = telemetryService.getTerminalSnapshot(terminalId)?.session_id ?? null;
-    dbg(`terminal:attach terminalId=${terminalId} => ptyId=${ptyId} pid=${pid ?? "null"} replayChars=${replay.length}`);
+    const asleep = ptyManager.isAsleep(ptyId);
+    dbg(`terminal:attach terminalId=${terminalId} => ptyId=${ptyId} pid=${pid ?? "null"} replayChars=${replay.length}${asleep ? " (asleep)" : ""}`);
     // After the reply, so the page is listening when the program redraws.
     setTimeout(() => ptyManager.redraw(ptyId), 50);
-    return { ptyId, pid, replay, size: ptyManager.getSize(ptyId) ?? null, sessionId };
+    return { ptyId, pid, replay, size: ptyManager.getSize(ptyId) ?? null, sessionId, asleep };
+  });
+
+  // Wakes a sleeping agent before anything is typed: when its tile is
+  // focused, so it's up by the time the person writes.
+  ipcMain.handle("terminal:wake", (event, ptyId: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return false;
+    if (typeof ptyId !== "number" || !ptyManager.isAsleep(ptyId)) return false;
+    void ptyManager.wake(ptyId);
+    return true;
+  });
+
+  ptyManager.onWake((ptyId, pid) => {
+    const terminalId = ptyManager.ownerOf(ptyId);
+    dbg(`terminal:woke ptyId=${ptyId} pid=${pid} terminalId=${terminalId ?? "(none)"}`);
+    if (terminalId) {
+      telemetryService.recordPtyCreated({ terminalId, ptyId, shellPid: pid });
+    }
+    sendToWindow(mainWindow, "terminal:woke", ptyId, pid);
+  });
+  ptyManager.onSleep((ptyId) => {
+    const terminalId = ptyManager.ownerOf(ptyId);
+    dbg(`terminal:slept ptyId=${ptyId} terminalId=${terminalId ?? "(none)"}`);
+    if (terminalId) {
+      telemetryService.recordPtySlept(ptyId);
+    }
+    sendToWindow(mainWindow, "terminal:slept", ptyId);
+  });
+  ptyManager.onWakeFailed((ptyId, error) => {
+    dbg(`terminal:wake-failed ptyId=${ptyId} error=${error}`);
+    sendToWindow(mainWindow, "terminal:wake-failed", ptyId, error);
   });
 
   ipcMain.on("terminal:input", (_event, ptyId: number, data: string) => {
@@ -3569,7 +3674,7 @@ function setupIpc() {
       },
       message: string,
     ) => {
-      if (!ptyManager.getPid(target.ptyId)) {
+      if (!ptyManager.isAlive(target.ptyId)) {
         return {
           ok: false,
           code: "target-not-running" as const,
@@ -4446,7 +4551,7 @@ function setupIpc() {
   ipcMain.handle(
     "composer:submit",
     async (_event, request: ComposerSubmitRequest) => {
-      if (!ptyManager.getPid(request.ptyId)) {
+      if (!ptyManager.isAlive(request.ptyId)) {
         return {
           ok: false,
           code: "target-not-running",
@@ -4909,7 +5014,8 @@ function setupIpc() {
     const parsed = parseWireSendRequest(request);
     if (!parsed.ok) return { ok: false, detail: parsed.detail };
     const { target, envelope } = parsed;
-    if (!ptyManager.getPid(target.ptyId)) return { ok: false, detail: "That terminal isn't running." };
+    // A sleeping agent counts: what's written to it wakes it.
+    if (!ptyManager.isAlive(target.ptyId)) return { ok: false, detail: "That terminal isn't running." };
     const role = findAgentAdapter(target.terminalType) ? "agent" : "shell";
     const text = deliveredText(envelope, role);
     if (text === null) {
@@ -4934,7 +5040,7 @@ function setupIpc() {
       },
       message: string,
     ) => {
-      if (!ptyManager.getPid(target.ptyId)) {
+      if (!ptyManager.isAlive(target.ptyId)) {
         return {
           ok: false,
           code: "target-not-running" as const,

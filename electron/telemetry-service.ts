@@ -883,6 +883,26 @@ export class TelemetryService {
     this.recordPtyExit(terminalId, exitCode, at);
   }
 
+  /**
+   * The terminal's agent was put to sleep (electron/pty-manager.ts): no
+   * process to watch until it wakes, which records a new one. The terminal
+   * is still there, so it hasn't exited.
+   */
+  recordPtySlept(ptyId: number): void {
+    const terminalId = this.ptyToTerminal.get(ptyId);
+    if (!terminalId) return;
+    const state = this.terminals.get(terminalId);
+    if (!state || state.ptyId !== ptyId) return;
+    this.stopProcessPolling(state);
+    state.shellPid = null;
+    state.snapshot.shell_pid = null;
+    state.snapshot.descendant_processes = [];
+    state.snapshot.foreground_tool = undefined;
+    state.activeToolCalls.clear();
+    state.snapshot.active_tool_calls = 0;
+    this.updateDerivedStatus(state);
+  }
+
   recordSessionAttached(input: SessionAttachInput): void {
     const state = this.ensureState(input.terminalId);
     const timestamp = input.at ?? isoNow(this.now);

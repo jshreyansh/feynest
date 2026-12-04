@@ -43,6 +43,7 @@ import {
   getTerminalPtyId,
   getTerminalRuntime,
   touchTerminalRuntime,
+  wakeTerminalRuntime,
   useTerminalRuntimeStore,
 } from "./terminalRuntimeStore";
 import type { TerminalMountMode } from "./terminalRuntimePolicy";
@@ -267,6 +268,9 @@ export function TerminalTile({
   const mountNonceRef = useRef(copiedNonce);
   const previewText = useTerminalRuntimeStore(
     (s) => s.terminals[terminal.id]?.previewText ?? "",
+  );
+  const asleep = useTerminalRuntimeStore(
+    (s) => !!s.terminals[terminal.id]?.asleep,
   );
   const [dragOver, setDragOver] = useState(false);
   const agentBodyRef = useRef<HTMLDivElement>(null);
@@ -620,6 +624,9 @@ export function TerminalTile({
     if (terminal.focused && lodMode === "live") {
       touchTerminalRuntime(terminal.id);
     }
+    // A sleeping agent starts as its tile is focused, so it's up by the time
+    // the person types (what they type meanwhile is kept for it).
+    if (terminal.focused && asleep) wakeTerminalRuntime(terminal.id);
 
     if (shouldFocusXterm) {
       scheduleXtermFocus();
@@ -628,6 +635,7 @@ export function TerminalTile({
       blurTerminalRuntime(terminal.id);
     }
   }, [
+    asleep,
     composerEnabled,
     lodMode,
     scheduleXtermFocus,
@@ -1361,6 +1369,24 @@ export function TerminalTile({
             }}
           />
           <TerminalFindOverlay terminalId={terminal.id} />
+          {asleep && !terminal.minimized && (
+            <button
+              type="button"
+              className="tc-asleep-chip nodrag absolute right-2 bottom-2 z-[5]"
+              title={t.terminal_asleep_hint}
+              aria-label={`${t.terminal_asleep}. ${t.terminal_asleep_hint}`}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                wakeTerminalRuntime(terminal.id);
+              }}
+            >
+              <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M13.5 10.2A5.8 5.8 0 0 1 5.8 2.5a5.8 5.8 0 1 0 7.7 7.7Z" fill="currentColor" />
+              </svg>
+              {t.terminal_asleep}
+            </button>
+          )}
           {viewHolder === "panel" && !terminal.minimized && (
             // Its live terminal is in the manager panel; one place draws it at a time.
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-[var(--bg)] px-6 text-center">
