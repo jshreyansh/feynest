@@ -1095,6 +1095,7 @@ const historyService = new HistoryService({
   tasks: w => taskStore.list(w), curator, memory: memoryStore,
   cancel: w => { curatorService.cancel(w); }, whenIdle: () => transcriptKeeper.whenIdle(),
   currentRun: w => w === captureCanvasId ? runTracker.current()?.run_id ?? null : null,
+  workdesks: () => taskStore.workdesks(),
 });
 
 /**

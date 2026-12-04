@@ -15,6 +15,10 @@ export function registerHistoryIpc(options: {
     if (!isAppSender(event) || !workdeskId(w) || !sourceId(id)) return null;
     return service.detail(w,id);
   });
+  ipcMain.handle('history:you',(event) => {
+    if (!isAppSender(event)) throw new Error('Invalid History audience');
+    return service.you();
+  });
   ipcMain.handle('history:set-paused',(event,w:unknown,paused:unknown) => {
     if (!isAppSender(event) || !workdeskId(w) || typeof paused !== 'boolean') throw new Error('Invalid recording control');
     const result = service.setPaused(w,paused); notifyChanged(); return result;

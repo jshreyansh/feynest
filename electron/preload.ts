@@ -1002,6 +1002,7 @@ contextBridge.exposeInMainWorld("tacit", {
   history: {
     list: (workdeskId: string) => ipcRenderer.invoke('history:list', workdeskId),
     detail: (workdeskId: string, id: string) => ipcRenderer.invoke('history:detail', workdeskId, id),
+    you: () => ipcRenderer.invoke('history:you'),
     setPaused: (workdeskId: string, paused: boolean) => ipcRenderer.invoke('history:set-paused', workdeskId, paused),
     forget: (workdeskId: string, id: string) => ipcRenderer.invoke('history:forget', workdeskId, id),
     onChanged: (callback: () => void) => {

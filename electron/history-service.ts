@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeCaptureEntry, transcriptPath, type CaptureEntry, type CaptureEntryView } from '../shared/capture';
 import type { Episode } from '../shared/episodes';
-import type { HistoryDetail, HistoryItem, HistorySnapshot } from '../shared/history';
-import type { Task } from '../shared/task';
+import type { HistoryDetail, HistoryItem, HistoryParticipant, HistoryPlace, HistorySnapshot, HistoryStatus, HistoryStep, HistoryYouSnapshot } from '../shared/history';
+import { columnOf, currentTries, type Task } from '../shared/task';
+import type { MemoryScope } from '../shared/memory';
 import type { EpisodeStore } from './episode-store';
 import type { MemoryCuratorController } from './memory-curator';
 import type { MemoryNote } from '../shared/memory';
@@ -27,17 +28,23 @@ export class HistoryService {
     curator: () => MemoryCuratorController; memory: MemoryStore;
     cancel: (workdesk: string) => void; whenIdle: () => Promise<void>;
     currentRun?: (workdesk: string) => string | null;
+    /** Every workdesk with tasks, for the You history; workdesks the record names are added. */
+    workdesks?: () => string[];
   }) { this.policy = new HistoryPolicy(deps.recordDir); this.recover(); }
+  /** Set while one call reads several workdesks, so the record is parsed once. */
+  private recordCache: CaptureEntry[] | null = null;
   private record(): CaptureEntry[] {
     if (!fs.existsSync(this.deps.recordDir)) return [];
-    const entries: CaptureEntry[] = [];
-    for (const file of fs.readdirSync(this.deps.recordDir).filter(f => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f))) {
-      for (const line of fs.readFileSync(path.join(this.deps.recordDir, file), 'utf8').split('\n')) {
-        if (!line.trim()) continue;
-        try { const e = normalizeCaptureEntry(JSON.parse(line)); if (this.policy.entryAllowed(e)) entries.push(e); } catch { /* incomplete tail */ }
+    const entries: CaptureEntry[] = this.recordCache ? [...this.recordCache] : [];
+    if (!this.recordCache) {
+      for (const file of fs.readdirSync(this.deps.recordDir).filter(f => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f))) {
+        for (const line of fs.readFileSync(path.join(this.deps.recordDir, file), 'utf8').split('\n')) {
+          if (!line.trim()) continue;
+          try { const e = normalizeCaptureEntry(JSON.parse(line)); if (this.policy.entryAllowed(e)) entries.push(e); } catch { /* incomplete tail */ }
+        }
       }
+      entries.sort((a,b) => a.at.localeCompare(b.at));
     }
-    entries.sort((a,b) => a.at.localeCompare(b.at));
     if (this.request) for (const e of entries) {
       if (e.privacy_scope !== 'workspace') continue;
       this.request.records.set(`record:${e.event_id}`,e);
@@ -105,13 +112,72 @@ export class HistoryService {
     const ordinary = this.ordinaryNotes(workdesk,id,selected,episodes);
     const curatorKeys = new Set(related.flatMap(i => i.validation.proposal ? [`${i.validation.proposal.scope}:${i.validation.proposal.name}`] : []));
     const extra = ordinary.filter(n => !curatorKeys.has(`${n.scope}:${n.name}`));
+    const steps = this.steps(selected, episodes, task ?? null);
     const reviewed = episodes.length > 0 && episodes.every(e => this.policy.reviewed(e) || snapshot.batches.some(s => s.place.workdeskId === workdesk && s.episodes.some(x => x.id === e.id && historyEpisodeFingerprint(x) === historyEpisodeFingerprint(e))));
     return { id, kind: task ? 'task' : 'run', title: task?.title ?? (heading && 'goal' in heading ? heading.goal : null) ?? 'Recorded session',
       startedAt: task?.tries[0]?.at ?? task?.created ?? selected[0]?.at ?? '', endedAt: task?.closed?.at ?? ended?.at ?? null,
       ...(task ? { task: { id: task.id, n: task.n } } : {}), agents: [...new Set(episodes.flatMap(e => e.agents.map(a => a.name)))],
       learning: { state: reviewed ? 'reviewed' : episodes.length ? 'unreviewed' : 'unknown', waiting: waiting + extra.filter(n => n.state === 'waiting').length, saved: saved + extra.filter(n => n.state === 'saved').length },
       gaps: [...new Set(episodes.flatMap(e => e.gaps))],
+      workdesk, place: this.placeOf(task ?? null, episodes), status: this.statusOf(workdesk, id, task ?? null, ended),
+      participants: this.participants(selected, episodes, task ?? null),
+      steps: { recent: steps.slice(-3), total: steps.length },
+      learnedScopes: [...new Set<MemoryScope>([...related.filter(i => ['held','conflict','admitted'].includes(i.state)).flatMap(i => i.validation.proposal ? [i.validation.proposal.scope] : []), ...ordinary.map(n => n.scope)])],
+      corrections: episodes.reduce((n,e) => n + e.corrections.length, 0),
     };
+  }
+  /** Where it ran, only from what is recorded: the task's folder, the worktree a try worked in, then the episodes' scope. */
+  private placeOf(task: Task | null, episodes: Episode[]): HistoryPlace | null {
+    const where = task?.folder ?? [...(task?.tries ?? [])].reverse().find(t => t.worktree)?.worktree ?? null;
+    if (where) { const p = this.deps.memory.placeOf(where); return {folder:p.folder,worktree:p.worktree}; }
+    const scoped = [...episodes].reverse().find(e => e.scope.folder);
+    return scoped?.scope.folder ? {folder:scoped.scope.folder,worktree:scoped.scope.worktree} : null;
+  }
+  /** The board's column for a task; for a run, its end entry, or open while it is the current one. */
+  private statusOf(workdesk: string, id: string, task: Task | null, ended: CaptureEntry | undefined): HistoryStatus {
+    if (task) {
+      const column = columnOf(task);
+      if (column === 'done' || column === 'dropped') return column;
+      if (column === 'needs') return 'waiting';
+      if (column === 'working') return 'live';
+      return currentTries(task).some(t => t.state === 'failed' || t.state === 'limit') ? 'failed' : 'open';
+    }
+    if (ended) return 'ended';
+    return this.deps.currentRun?.(workdesk) === id.slice(4) ? 'live' : 'unfinished';
+  }
+  /** Who the record shows taking part: actors and nodes of its entries, the episodes' agents, the task's tries, and you. */
+  private participants(selected: CaptureEntry[], episodes: Episode[], task: Task | null): HistoryParticipant[] {
+    const out = new Map<string,HistoryParticipant>();
+    const add = (key: string, p: Omit<HistoryParticipant,'acted'|'asked'>, acted = 0, asked = false) => {
+      const was = out.get(key);
+      if (!was) { out.set(key,{...p,acted,asked}); return; }
+      was.acted += acted; was.asked ||= asked; was.name ??= p.name; was.cli ??= p.cli;
+    };
+    // The episodes' and tries' names and CLIs first: the record's stamps fill what they leave out.
+    for (const ep of episodes) for (const a of ep.agents) add(`terminal:${a.terminal}`,{kind:'agent',ref:`terminal:${a.terminal}`,name:a.name,cli:a.cli || null});
+    for (const t of task?.tries ?? []) add(`terminal:${t.terminal}`,{kind:'agent',ref:`terminal:${t.terminal}`,name:t.name,cli:null});
+    for (const e of selected) {
+      const actor = e.actor_identity.ref, prompt = e.kind === 'prompt';
+      if (e.actor_identity.kind === 'user' || actor === 'user') add('you',{kind:'you',ref:null,name:null,cli:null},1,prompt);
+      else if (actor.startsWith('terminal:')) add(actor,{kind:'agent',ref:actor,name:null,cli:e.actor_harness ?? null},1,prompt);
+      else if (actor === 'system' || e.actor_identity.kind === 'app' || e.actor_identity.kind === 'system') add('tacit',{kind:'tacit',ref:null,name:null,cli:null},1);
+      if (e.node_ref?.startsWith('terminal:')) add(e.node_ref,{kind:'agent',ref:e.node_ref,name:null,cli:(e.kind === 'spawn' ? e.node_type : null) ?? e.harness ?? null});
+    }
+    if (task && (task.madeFrom?.kind === 'you' || task.history.some(h => h.by === 'user' || h.by === 'you'))) add('you',{kind:'you',ref:null,name:null,cli:null},0,task.madeFrom?.kind === 'you');
+    // Shells and agents that only appear as a target keep their place; agents that acted come first.
+    return [...out.values()].sort((a,b) => (a.kind === 'you' ? -1 : 0) - (b.kind === 'you' ? -1 : 0) || b.acted - a.acted);
+  }
+  /** Every step, oldest first: the record's entries, the episodes' decisions and corrections, and the task's own history and messages. */
+  private steps(selected: CaptureEntry[], episodes: Episode[], task: Task | null): HistoryStep[] {
+    const out: HistoryStep[] = selected.map(e => ({id:`record:${e.event_id}`,at:e.at,kind:e.kind,text:summarize(e),actor:e.actor_identity.ref,actorKind:e.actor_identity.kind,harness:e.actor_harness ?? e.harness ?? null,nodes:e.node_ref ? [e.node_ref] : [],intent:e.intent}));
+    for (const ep of episodes) {
+      for (const d of ep.decisions) out.push({id:d.ref,at:d.at,kind:'decision',text:d.text,actor:null,actorKind:null,harness:null,nodes:[],intent:'decision'});
+      for (const c of ep.corrections) out.push({id:c.ref,at:c.at,kind:'correction',text:c.text,actor:'user',actorKind:'user',harness:null,nodes:[],intent:'correction'});
+    }
+    for (const h of task?.history ?? []) out.push({id:`task-history:${task!.id}:${h.at}`,at:h.at,kind:'task',text:h.text,actor:h.by,actorKind:h.by === 'user' || h.by === 'you' ? 'user' : null,harness:null,nodes:[],intent:null});
+    for (const m of task?.messages ?? []) out.push({id:`task-message:${task!.id}:${m.id}`,at:m.at,kind:'message',text:m.text,actor:m.by,actorKind:m.by === 'user' || m.by === 'you' ? 'user' : null,harness:null,nodes:[],intent:null});
+    const seen = new Set<string>();
+    return out.filter(s => { const key = `${s.at}:${s.text}`; if (seen.has(key)) return false; seen.add(key); return true; }).sort((a,b) => a.at.localeCompare(b.at));
   }
   private ordinaryNotes(workdesk: string, id: string, selected: CaptureEntry[], episodes: Episode[]): HistoryDetail['notes'] {
     const refs = new Set([...selected.map(e => `record:${e.event_id}`), ...episodes.flatMap(e => e.evidence)]);
@@ -165,7 +231,28 @@ export class HistoryService {
     const unique = timeline.filter(e => { const key = `${e.at}:${e.text}`; if(seen.has(key)) return false; seen.add(key); return true; });
     unique.sort((a,b) => a.at.localeCompare(b.at));
     if (unique.length > 1000 || raw.length > 1000) item.gaps.push('Timeline and raw details limited to the latest 1000 entries; forget uses complete source evidence');
-    return {...item,timeline:unique.slice(-1000),notes,raw:raw.slice(-1000)};
+    const task = id.startsWith('task:') ? this.tasks(workdesk).find(t => t.id === id.slice(5)) ?? null : null;
+    return {...item,timeline:unique.slice(-1000),notes,raw:raw.slice(-1000),allSteps:this.steps(selected,episodes,task).slice(-1000)};
+  }
+  /**
+   * Where Memory learned about you, on every workdesk: work that saved, or
+   * waits to save, a You note, and work that carries your corrections.
+   */
+  you(): HistoryYouSnapshot {
+    this.recordCache = null;
+    this.policy.refresh();
+    this.recordCache = this.record();
+    try {
+      const desks = new Set(this.deps.workdesks?.() ?? []);
+      for (const e of this.recordCache) if (e.canvas && /^[A-Za-z0-9._-]{1,128}$/.test(e.canvas)) desks.add(e.canvas);
+      const items: HistoryItem[] = [];
+      for (const desk of desks) {
+        const snapshot = this.list(desk);
+        items.push(...snapshot.items.filter(i => i.learnedScopes.includes('you') || i.corrections > 0));
+      }
+      items.sort((a,b) => b.startedAt.localeCompare(a.startedAt));
+      return { items: items.slice(0,200), workdesks: [...desks] };
+    } finally { this.recordCache = null; }
   }
   setPaused(workdesk: string, paused: boolean): HistorySnapshot {
     this.policy.setPaused(workdesk,paused); if (paused) this.deps.cancel(workdesk); return this.list(workdesk);

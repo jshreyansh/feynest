@@ -182,3 +182,44 @@ test('whole-session refresh after resume excludes paused turns and unknown times
   assert.match(fs.readFileSync(path.join(f.recordDir,'transcripts/claude/other.jsonl'),'utf8'),/PAUSED CANARY/);
   assert.match(fs.readFileSync(source,'utf8'),/PAUSED CANARY/);
 });
+test('T-66: place, status, participants and recent steps come only from what is recorded',t=>{
+  const f=setup(t);
+  const task=f.service.list('wd').items.find(i=>i.id==='task:same-id')!;
+  assert.deepEqual(task.place,{folder:'/fixture/repo',worktree:null});
+  assert.equal(task.workdesk,'wd');
+  assert.equal(task.status,'open');
+  const ada=task.participants.find(p=>p.ref==='terminal:agent')!;
+  assert.equal(ada.name,'Ada'); assert.equal(ada.cli,'codex');
+  assert.ok(task.participants.some(p=>p.kind==='you'&&p.asked),'your prompt to Ada puts you in it, as asking');
+  assert.ok(task.steps.total>=task.steps.recent.length && task.steps.recent.length<=3);
+  assert.deepEqual(task.steps.recent.map(s=>s.at),[...task.steps.recent.map(s=>s.at)].sort());
+  assert.equal(task.steps.recent.at(-1)?.text,'Board message CANARY');
+  assert.equal(task.steps.recent.at(-1)?.kind,'message');
+  const run=f.service.list('wd').items.find(i=>i.id==='run:same-id')!;
+  assert.equal(run.status,'ended');
+  assert.deepEqual(run.place,{folder:'/fixture/repo',worktree:null},'a run takes its episode scope');
+  // Nothing invented: no file or check counts on an item.
+  assert.ok(!('files' in run) && !('checks' in run));
+  f.task.closed={as:'done',at:end,by:'user',how:'said'};
+  assert.equal(f.service.list('wd').items.find(i=>i.id==='task:same-id')!.status,'done');
+  const detail=f.service.detail('wd','task:same-id')!;
+  assert.ok(detail.allSteps.some(s=>s.id==='record:r1'&&s.kind==='prompt'));
+  assert.ok(detail.allSteps.some(s=>s.kind==='task'&&s.text==='Board history CANARY'));
+});
+test('T-66: a run with no end is live only while it is the current one',t=>{
+  const f=setup(t);
+  f.write({kind:'run_started',run_id:'open-run',goal:'Still going',started_by:'user'},'os',start,'wd','open-run');
+  assert.equal(f.service.list('wd').items.find(i=>i.id==='run:open-run')!.status,'unfinished');
+  f.setCurrentRun('open-run');
+  assert.equal(f.service.list('wd').items.find(i=>i.id==='run:open-run')!.status,'live');
+});
+test('T-66: You history lists work on any workdesk that taught a You note',t=>{
+  const f=setup(t);
+  assert.deepEqual(f.service.you().items.map(i=>i.id),[]);
+  f.memory.write('you',{workdeskId:'wd',folder:null},{name:'reads-diff',kind:'preference',description:'Reads the diff first',body:'Pref',author:'you',evidence:['task:same-id#try-1']});
+  const you=f.service.you();
+  assert.deepEqual(new Set(you.items.map(i=>i.id)),new Set(['task:same-id','run:same-id']),'the run cites the same evidence');
+  assert.ok(you.items[0].learnedScopes.includes('you'));
+  assert.equal(you.items[0].workdesk,'wd');
+  assert.ok(you.workdesks.includes('wd'));
+});

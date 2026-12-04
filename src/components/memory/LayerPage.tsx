@@ -1,11 +1,10 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { Eye, FolderOpen, GitBranch, History, Inbox, Plus, Search, Sparkles } from "lucide-react";
+import { Eye, FolderOpen, GitBranch, History, Inbox, Plus, Sparkles } from "lucide-react";
 import type { LaunchBrief, MemoryKind, MemoryNote, MemoryScope } from "../../../shared/memory";
 import { confirmAsync } from "../ui/confirmAsync";
 import {
   eyeSummary,
   LAYERS,
-  noteMatches,
   notesOfLayer,
   parseHandover,
   preview,
@@ -17,7 +16,7 @@ import {
   type HandoverColumn,
 } from "./memoryModel";
 import { usePanel } from "./panelContext";
-import { Btn, Empty, KindChip, LearnedLine, Mark, NoteEditor, ScopeDot } from "./parts";
+import { Btn, Empty, KindChip, LearnedLine, Mark, NoteEditor } from "./parts";
 import { CuratorSuggestion, PendingNote } from "./SuggestionCard";
 
 export interface PickedAgent {
@@ -25,11 +24,6 @@ export interface PickedAgent {
   name: string;
   cli: string;
   brief: LaunchBrief | null;
-}
-
-export interface PlaceChoice {
-  value: string;
-  label: string;
 }
 
 const ADD_KINDS: Record<MemoryScope, readonly MemoryKind[]> = {
@@ -435,26 +429,8 @@ function Forgotten({ notes }: { notes: MemoryNote[] }) {
 const LayerIcon = ({ scope }: { scope: MemoryScope }) =>
   scope === "folder" ? <FolderOpen size={22} strokeWidth={1.5} /> : scope === "worktree" ? <GitBranch size={22} strokeWidth={1.5} /> : <Sparkles size={22} strokeWidth={1.5} />;
 
-export function LayerPage({
-  layer,
-  agent,
-  folders,
-  folderValue,
-  onFolder,
-  branches,
-  branchValue,
-  onBranch,
-}: {
-  layer: MemoryScope;
-  agent: PickedAgent | null;
-  folders: PlaceChoice[];
-  folderValue: string | null;
-  onFolder: (value: string) => void;
-  branches: PlaceChoice[];
-  branchValue: string | null;
-  onBranch: (value: string) => void;
-}) {
-  const { w, data, place, placeName, act } = usePanel();
+export function LayerPage({ layer, agent, lead }: { layer: MemoryScope; agent: PickedAgent | null; lead: ReactNode }) {
+  const { w, data, place, act } = usePanel();
   const [adding, setAdding] = useState(false);
   const all = notesOfLayer(data, layer, place.worktree);
   const split = splitByStatus(all);
@@ -480,50 +456,15 @@ export function LayerPage({
 
   return (
     <>
-      <div className="mp-lhead">
-        <div className="mp-lhead-text">
-          <div className="mp-crumb">
-            <ScopeDot scope={layer} />
-            {w.layerOf(w.layer[layer])}
-          </div>
-          <h2>{placeName[layer]}</h2>
-          <p>{w.hint[layer]}</p>
-        </div>
-        <span className="mp-spacer" />
-        <div className="mp-lhead-acts">
-          {(layer === "folder" || layer === "worktree") && folders.length > 1 && (
-            <label className="mp-pick">
-              <span className="mp-sr">{w.folderPick}</span>
-              <FolderOpen size={13} strokeWidth={1.7} aria-hidden="true" />
-              <select value={folderValue ?? ""} onChange={(e) => onFolder(e.target.value)} aria-label={w.folderPick}>
-                {folders.map((f) => (
-                  <option key={f.value} value={f.value}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {layer === "worktree" && branches.length > 1 && (
-            <label className="mp-pick">
-              <GitBranch size={13} strokeWidth={1.7} aria-hidden="true" />
-              <select value={branchValue ?? ""} onChange={(e) => onBranch(e.target.value)} aria-label={w.branchPick}>
-                {branches.map((b) => (
-                  <option key={b.value} value={b.value}>
-                    {b.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {/* An empty layer offers Add a note in its own empty state. */}
-          {!missing && !adding && split.live.length > 0 && (
-            <Btn onClick={() => setAdding(true)}>
-              <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
-              {w.addNote}
-            </Btn>
-          )}
-        </div>
+      <div className="mp-lead">
+        <div className="mp-lead-text">{lead}</div>
+        {/* An empty layer offers Add a note in its own empty state. */}
+        {!missing && !adding && split.live.length > 0 && (
+          <Btn onClick={() => setAdding(true)}>
+            <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
+            {w.addNote}
+          </Btn>
+        )}
       </div>
       {agent && <EyeBanner agent={agent} all={everything} />}
       {adding && (
@@ -554,45 +495,6 @@ export function LayerPage({
           )}
           <Forgotten notes={split.archived} />
         </>
-      )}
-    </>
-  );
-}
-
-/** Search: every layer's matching notes, grouped by layer. */
-export function SearchResults({ query, agent }: { query: string; agent: PickedAgent | null }) {
-  const { w, data, place, placeName } = usePanel();
-  const groups = LAYERS.map((scope) => {
-    const all = notesOfLayer(data, scope, place.worktree);
-    return { scope, all, live: splitByStatus(all).live.filter((n) => noteMatches(n, query)) };
-  }).filter((g) => g.live.length > 0);
-  const total = groups.reduce((n, g) => n + g.live.length, 0);
-  const everything = LAYERS.flatMap((s) => notesOfLayer(data, s, place.worktree));
-  return (
-    <>
-      <div className="mp-lhead">
-        <div className="mp-lhead-text">
-          <div className="mp-crumb">
-            <Search size={12} strokeWidth={1.8} aria-hidden="true" />
-            {w.everyLayer}
-          </div>
-          <h2>{w.matchTitle(total, query)}</h2>
-        </div>
-      </div>
-      {agent && <EyeBanner agent={agent} all={everything} />}
-      {groups.length === 0 ? (
-        <Empty icon={<Search size={22} strokeWidth={1.5} />} title={w.matchTitle(0, query)} body={w.noMatch} />
-      ) : (
-        groups.map((g) => (
-          <div key={g.scope} className="mp-results-layer">
-            <div className="mp-results-h">
-              <ScopeDot scope={g.scope} />
-              {w.layer[g.scope]}
-              <span>{placeName[g.scope]}</span>
-            </div>
-            <Shelves scope={g.scope} live={g.live} all={g.all} />
-          </div>
-        ))
       )}
     </>
   );

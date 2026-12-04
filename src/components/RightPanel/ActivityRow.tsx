@@ -44,10 +44,15 @@ export const KIND_COLOR: Record<string, string> = {
   run_ended: "var(--green)",
   worker_state: "var(--amber)",
   spawn_refused: "var(--red)",
+  // Steps Memory's History adds from a task's own record and its episodes.
+  task: "var(--green)",
+  message: "var(--accent)",
+  decision: "var(--purple)",
+  correction: "var(--amber)",
 };
 
 /** A small line icon per kind, on the 16-unit grid the rail's icons use. */
-function KindGlyph({ kind }: { kind: string }) {
+export function KindGlyph({ kind }: { kind: string }) {
   const p = (d: string) => <path d={d} />;
   let body: ReactNode;
   switch (kind) {
@@ -124,7 +129,17 @@ function KindGlyph({ kind }: { kind: string }) {
     case "run_started":
     case "run_named":
     case "run_ended":
+    case "task":
       body = p("M4 13.5V2.5M4 3h7.5l-1.5 2.5L11.5 8H4");
+      break;
+    case "message":
+      body = p("M3 3.5h10a1.2 1.2 0 0 1 1.2 1.2v5.1a1.2 1.2 0 0 1-1.2 1.2H7.6L5 13v-2H3a1.2 1.2 0 0 1-1.2-1.2V4.7A1.2 1.2 0 0 1 3 3.5z");
+      break;
+    case "decision":
+      body = p("M3.5 8.5l3 3 6-7");
+      break;
+    case "correction":
+      body = p("M3 8a5 5 0 1 0 1.5-3.6M3 2.5v2.5h2.5");
       break;
     case "worker_state":
       body = p("M1.5 8h3l2-4.5 3 9 2-4.5h3");
@@ -150,7 +165,7 @@ function KindGlyph({ kind }: { kind: string }) {
 const NODE_REF = /\b((?:terminal|browser|note|pin|task):[A-Za-z0-9_-]+)/g;
 
 /** Text with node refs as chips, and long URLs as their host. */
-function withChips(text: string): ReactNode[] {
+export function withChips(text: string): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(NODE_REF)) {
@@ -186,7 +201,7 @@ function withHosts(text: string, offset: number): ReactNode[] {
  * The record's sentence, reworded where it reads like a log: "used navigate
  * on browser:x via managed — https://…" becomes "went to google.com in x".
  */
-function sentence(entry: CaptureEntryView): string {
+export function sentence(entry: Pick<CaptureEntryView, "kind" | "summary">): string {
   if (entry.kind === "browser_action") {
     const m = /^(used|failed) (\S+) on (\S+) via \S+(?: — (\S+))?(?: — (.*))?$/.exec(entry.summary);
     if (m) {
@@ -279,7 +294,7 @@ export function kindLabel(kind: string, t: Dict): string {
 }
 
 /** A node the record names: its icon and name, and a click that flies to it. */
-function NodeChip({ nodeRef }: { nodeRef: string }) {
+export function NodeChip({ nodeRef }: { nodeRef: string }) {
   const t = useT();
   const [kind, id] = [nodeRef.slice(0, nodeRef.indexOf(":")), nodeRef.slice(nodeRef.indexOf(":") + 1)];
   const terminal = useProjectStore((s) => {

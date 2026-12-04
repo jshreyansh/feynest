@@ -55,7 +55,11 @@ async function openMemory() {
   await page.locator(".mp-body").waitFor();
 }
 async function pickLayer(name) {
-  await page.locator(".mp-body").getByRole("button", { name: new RegExp(`^${name}`) }).first().click();
+  // T-66: the left list holds places; a layer is the place of the same name.
+  const key = { You: "you", Workdesk: "workdesk" }[name];
+  if (key) await page.locator(`.mp-npick[data-place="${key}"]`).click();
+  else await page.locator(`.mp-npick[data-place^="${name.toLowerCase()}:"]`).first().click();
+  await page.locator('.mp-vtabs [role=tab][data-tab="notes"]').click();
   await page.waitForTimeout(400);
 }
 const view = () => page.evaluate((w) => window.tacit.memory.view({ workdeskId: w, worktrees: [] }), workdesk);
@@ -192,8 +196,10 @@ try {
 
   if (stage === "pause" || stage === "paused-after-restart" || stage === "resume") {
     await openMemory();
-    await page.locator(".mp-body").getByRole("button", { name: /^History/ }).first().click();
-    await page.getByRole("heading", { name: "The work behind your memory", exact: true }).waitFor();
+    // T-66: History is a tab of the workdesk place; the recording control lives there.
+    await page.locator('.mp-npick[data-place="workdesk"]').click();
+    await page.locator('.mp-vtabs [role=tab][data-tab="history"]').click();
+    await page.locator(".mh-record").waitFor();
     const recordDir = path.join(tacitDir, "record");
     const lines = () => fs.readdirSync(recordDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).flatMap((f) => fs.readFileSync(path.join(recordDir, f), "utf8").split("\n").filter(Boolean));
     const mention = (id) => lines().filter((l) => l.includes(id)).length;
@@ -242,7 +248,7 @@ try {
     pass("no Activity rail entry", { activityButtons, railText: rail.slice(0, 200) });
     // Old Activity link opens Memory history.
     await page.evaluate(async (w) => { const t = await import("/src/actions/folderTools.ts"); t.openFolderTool(t.workdeskActivityTool(w)); }, workdesk);
-    await page.getByRole("heading", { name: "The work behind your memory", exact: true }).waitFor();
+    await page.locator('.mp-vtabs [role=tab][data-tab="history"][aria-selected="true"]').waitFor();
     pass("old Activity link redirects to Memory history");
     // A note's why link opens its task's history moment.
     await pickLayer("Folder");
@@ -250,7 +256,7 @@ try {
     const link = page.locator(".mp-reader, aside").getByRole("button", { name: /^T-\d+/ }).first();
     const label = await link.innerText();
     await link.click();
-    await page.getByRole("heading", { name: "The work behind your memory", exact: true }).waitFor();
+    await page.locator('.mp-vtabs [role=tab][data-tab="history"][aria-selected="true"]').waitFor();
     const heading = await page.locator(".mh-reader h2, .mh-reader h3").first().innerText();
     await shot("01-why-link");
     assert.match(heading, /CSV export/, `why link opened ${heading}`);

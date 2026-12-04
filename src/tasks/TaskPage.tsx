@@ -79,7 +79,7 @@ export function TaskPage({ task, onBack }: { task: Task; onBack?: () => void }) 
           <Fields key={task.id} task={task} />
           {(!task.closed || task.files.length > 0) && <FilesSection task={task} />}
           <Decisions task={task} />
-          <TaskHistory key={task.id} workdeskId={task.workdesk} taskId={task.id} taskRevision={task.rev} task={task} />
+          <TaskHistory key={`history:${task.id}`} workdeskId={task.workdesk} taskId={task.id} taskRevision={task.rev} task={task} />
         </div>
       </div>
       <TaskComposer task={task} />
