@@ -1,0 +1,80 @@
+[
+  {
+    "path": "/Users/openclaw/Desktop/Screen Recording 2026-12-02 at 10.59.06 PM.mov",
+    "duration": 61.42,
+    "streams": [
+      {
+        "width": 1420,
+        "height": 1480
+      }
+    ],
+    "inspected": "Full-duration contact sheet r1-1.png and r1-2.png"
+  },
+  {
+    "path": "/Users/openclaw/Desktop/Screen Recording 2026-12-03 at 1.04.45 AM.mov",
+    "duration": 10.39,
+    "streams": [
+      {
+        "width": 472,
+        "height": 592
+      }
+    ],
+    "inspected": "Full-duration contact sheet r2-1.png"
+  },
+  {
+    "path": "/Users/openclaw/Desktop/Screen Recording 2026-12-03 at 12.38.20 AM.mov",
+    "duration": 14.18,
+    "streams": [
+      {
+        "width": 472,
+        "height": 592
+      }
+    ],
+    "inspected": "Full-duration contact sheet r3-1.png"
+  },
+  {
+    "path": "/Users/openclaw/Desktop/Screen Recording 2026-12-03 at 12.41.02 AM.mov",
+    "duration": 22.96,
+    "streams": [
+      {
+        "width": 472,
+        "height": 592
+      }
+    ],
+    "inspected": "Full-duration contact sheet r4-1.png"
+  },
+  {
+    "path": "/Users/openclaw/Downloads/Screen Recording 2026-12-03 at 10.03.17 AM.mov",
+    "duration": 7.16,
+    "streams": [
+      {
+        "width": 2558,
+        "height": 1604
+      }
+    ],
+    "inspected": "Full-duration contact sheet r5-1.png; wide-detail crop"
+  },
+  {
+    "path": "/Users/openclaw/Downloads/Screen Recording 2026-12-03 at 10.07.32 AM.mov",
+    "duration": 4.11,
+    "streams": [
+      {
+        "width": 2558,
+        "height": 1604
+      }
+    ],
+    "inspected": "Full-duration contact sheet r6-1.png; wide-detail crop"
+  },
+  {
+    "path": "/Users/openclaw/Downloads/Screenshot 2026-12-02 at 2.03.41 PM.png",
+    "width": 567,
+    "height": 515,
+    "inspected": "source screenshot"
+  },
+  {
+    "path": "/Users/openclaw/Downloads/Screenshot 2026-12-02 at 2.04.16 PM.png",
+    "width": 580,
+    "height": 485,
+    "inspected": "source screenshot"
+  }
+]

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useT } from "../../i18n/useT";
 import type { ChatAttachResult, ChatAttachmentInfo } from "../../../shared/chat-events";
 import { attachChatFiles, attachChatScreenshot, pickChatAttachments } from "../../actions/managerChatMode";
@@ -120,6 +120,26 @@ export function ComposerBox({
   const [dragging, setDragging] = useState(false);
   const ownRef = useRef<HTMLTextAreaElement | null>(null);
   const textRef = inputRef ?? ownRef;
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Size to this chat, including a short floating window or a session pane,
+  // rather than to the desktop viewport. The input and conversation keep room.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const box = root?.querySelector<HTMLElement>("[data-composer-box]");
+    const host = root?.closest<HTMLElement>("[data-chat-body], .tc-manager-panel");
+    if (!root || !box) return;
+    const measure = () => {
+      const height = host?.clientHeight ?? window.innerHeight;
+      const available = Math.max(0, Math.min(height * 0.58, height - box.offsetHeight - 140));
+      root.style.setProperty("--composer-sheets-height", `${available}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    if (host) observer.observe(host);
+    window.addEventListener("resize", measure);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+  }, []);
   useAutoGrow(textRef, value);
   const takesDrop = (e: React.DragEvent) => e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes("application/x-tacit-file");
   // Running with nothing typed: the send button stops the turn instead.
@@ -172,7 +192,7 @@ export function ComposerBox({
   };
   const pickCommand = (command: SlashCommand) => insertAtTrigger(`${command.command} `);
   return (
-    <div className="flex min-w-0 flex-col" data-composer="">
+    <div ref={rootRef} className="flex min-w-0 shrink-0 flex-col" data-composer="">
     {behind && <div className="tc-composer-sheets">{behind}</div>}
     <div
       data-composer-box=""

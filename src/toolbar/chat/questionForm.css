@@ -1,0 +1,19 @@
+.tc-question-form { min-width: 0; }
+.tc-question-nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 12px 0; }
+.tc-question-nav button {
+  display: inline-flex; align-items: baseline; gap: 6px; min-width: 0;
+  padding: 4px 8px; border-radius: 8px; font-size: 11.5px;
+  color: var(--text-muted); overflow-wrap: anywhere; text-align: left;
+}
+.tc-question-nav button[aria-current] { background: var(--accent-soft); color: var(--text-primary); }
+.tc-question-nav button:hover { background: var(--surface-hover); }
+.tc-question-review {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px; padding: 10px; overflow-wrap: anywhere;
+}
+.tc-question-review-question { grid-column: 1; color: var(--text-muted); font-size: 12px; }
+.tc-question-review-answer { grid-column: 1 / -1; min-width: 0; white-space: pre-wrap; line-height: 1.5; }
+.tc-question-change { grid-column: 2; grid-row: 1; }
+.tc-question-actions { row-gap: 6px; }
+.tc-question-form textarea { resize: vertical; max-height: 10em; }
+.tc-question-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

@@ -223,6 +223,9 @@
 /* Narrow: the tags give way to the buttons. */
 @container (max-width: 330px) {
   .tc-job-tag[data-tone="waiting"] { display: none; }
+  .tc-job { grid-template-columns: minmax(0, 1fr); }
+  .tc-job-acts { flex-wrap: wrap; padding: 0 6px 6px 36px; }
+  .tc-job-name { white-space: normal; overflow-wrap: anywhere; }
 }
 
 .tc-job-peek {

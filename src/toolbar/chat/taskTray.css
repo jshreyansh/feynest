@@ -102,8 +102,12 @@
   font-size: 12.5px;
 }
 .tc-tray-ptext { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
+.tc-tray-task[data-open] > .tc-tray-row .tc-tray-title,
+.tc-tray-task[data-open] .tc-tray-ptext { white-space: normal; overflow-wrap: anywhere; }
+.tc-tray-task[data-open] > .tc-tray-row { padding-block: 8px; }
+.tc-tray-task[data-open] .tc-tray-part { padding-block: 5px; }
 .tc-tray-part[data-state="done"] .tc-tray-ptext { color: var(--text-muted); }
-.tc-tray-agents { display: inline-flex; gap: 4px; min-width: 0; }
+.tc-tray-agents { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .tc-tray-unassigned { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 
 .tc-tray-agent {
@@ -152,11 +156,11 @@
 }
 .tc-tray-ask[data-kind="check"] { background: color-mix(in srgb, var(--green) 7%, transparent); border-color: color-mix(in srgb, var(--green) 30%, transparent); }
 .tc-tray-ask[data-more] { padding: 4px; gap: 4px; background: transparent; }
-.tc-tray-ask-what { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; }
-.tc-tray-ask-what b { flex-shrink: 0; color: var(--tray-needs); font-weight: 600; }
+.tc-tray-ask-what { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 8px; min-width: 0; font-size: 12.5px; }
+.tc-tray-ask-what b { color: var(--tray-needs); font-weight: 600; overflow-wrap: anywhere; }
 .tc-tray-ask[data-kind="check"] .tc-tray-ask-what b { color: var(--tray-working); }
-.tc-tray-ask-text { flex: 1; min-width: 0; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tc-tray-ask-when { flex-shrink: 0; font-size: 11.5px; color: var(--text-muted); }
+.tc-tray-ask-text { grid-column: 1 / -1; grid-row: 2; min-width: 0; color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tc-tray-ask-when { grid-column: 2; grid-row: 1; font-size: 11.5px; color: var(--text-muted); }
 .tc-tray-ask-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .tc-tray-btn {
   display: inline-flex;
@@ -232,13 +236,17 @@
 .tc-tray .tc-tray-jobs { border-top: 1px solid var(--border); }
 
 /* Narrow chats: the counts keep their numbers; names give way before titles. */
-@container (max-width: 380px) {
+@container (max-width: 480px) {
+  /* A wrapped heading can consume most of a short window. Let it scroll
+     with its task instead of covering the request or job underneath it. */
+  .tc-tray-row { position: relative; }
   .tc-tray-wide { display: none; }
   .tc-tray-segs { display: none; }
   .tc-tray-body { padding-left: 14px; }
-  .tc-tray-part { grid-template-columns: 7px minmax(0, 1fr) auto; }
-  .tc-tray-agent-name { max-width: 9em; }
+  .tc-tray-part { grid-template-columns: 7px minmax(0, 1fr); row-gap: 4px; }
+  .tc-tray-part > :nth-child(3) { grid-column: 2; justify-self: start; max-width: 100%; }
+  .tc-tray-agent { display: grid; grid-template-columns: 16px minmax(0, 1fr); height: auto; min-height: 24px; padding-block: 3px; row-gap: 1px; white-space: normal; }
+  .tc-tray-agent-name { overflow-wrap: anywhere; }
   .tc-tray-agent-st::before { display: none; }
-  .tc-tray-agent-st { display: none; }
-  .tc-tray-agent[data-tone="waiting"] .tc-tray-agent-st, .tc-tray-agent[data-tone="stopped"] .tc-tray-agent-st { display: inline; }
+  .tc-tray-agent-st { grid-column: 2; overflow-wrap: anywhere; }
 }

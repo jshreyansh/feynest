@@ -1806,23 +1806,32 @@ a.tc-kbd[data-dragover="true"] {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-height: min(35vh, var(--task-tray-height, 320px));
+  max-height: var(--composer-sheets-height, min(58vh, 560px));
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  /* Preserve the cards' tuck beneath the composer without clipping their
-     last action row at the end of the scroll range. */
-  padding-bottom: 22px;
-  margin-bottom: -22px;
+  /* Cards stop above the input: no negative margin may hide their actions. */
+  padding-bottom: 8px;
+  scroll-padding-block: 8px;
 }
 .tc-composer-sheets > * { flex-shrink: 0; }
-.tc-composer-sheets .tc-tray,
+.tc-composer-sheets .tc-tray { max-height: none; overflow: clip; }
 .tc-composer-sheets .tc-jobs-list,
 .tc-composer-sheets .tc-sheet-content,
+.tc-composer-sheets .tc-question-answers,
+.tc-composer-sheets .tc-ask-words,
 .tc-composer-sheets .tc-job-peek {
   max-height: none;
   overflow: visible;
 }
+.tc-composer-sheets .tc-behind {
+  margin-bottom: 8px;
+  padding-bottom: 0;
+  border-bottom: 1px solid var(--border-hover);
+  border-radius: 20px;
+  overflow: clip;
+}
+.tc-composer-sheets .tc-behind:last-child { margin-bottom: 0; }
 .tc-composer-sheets .tc-job-peek {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

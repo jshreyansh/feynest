@@ -979,9 +979,6 @@ export function WorkspaceManagerPill() {
         {
           ...frameStyle,
           isolation: "isolate",
-          // A short floating chat still reserves room for its input and
-          // status line; viewport height alone can exceed the panel.
-          "--task-tray-height": placement === "float" ? `${Math.min(320, floatRect.h * 0.25)}px` : undefined,
           // Reading a predecessor shows their colour on the lit top edge.
           "--seat-hue": speakingHue,
         } as React.CSSProperties

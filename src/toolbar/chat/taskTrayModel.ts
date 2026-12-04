@@ -25,6 +25,8 @@ export interface TrayAgent {
   since: string;
   /** Its terminal is still there to go to. */
   here: boolean;
+  /** Queued: what that agent is busy with now, which this runs after (a part's words, or "T-n"). */
+  after: string | null;
 }
 
 export interface TrayPart {
@@ -103,6 +105,18 @@ function partOf(task: Task, request: TaskRequest): string | null {
   return tryOf(task, request.try)?.part ?? null;
 }
 
+/** What a queued try waits for: the live work its agent is on now, here or on another task. */
+function aheadOf(t: Try, task: Task, input: TrayInput): string | null {
+  if (t.state !== "queued") return null;
+  for (const other of [task, ...input.tasks.filter((x) => x.id !== task.id)]) {
+    const busy = currentTries(other).find((x) => x.id !== t.id && x.terminal === t.terminal && isLive(x.state));
+    if (!busy) continue;
+    const part = busy.part ? other.parts.find((p) => p.id === busy.part) : null;
+    return part ? part.text : `T-${other.n}`;
+  }
+  return null;
+}
+
 function agentOf(t: Try, partState: PartState | null, task: Task, input: TrayInput): TrayAgent {
   const busy = input.busy(t.terminal);
   const asks = task.requests.some((r) => r.try === t.id && !r.answer && r.kind !== "check" && r.kind !== "stuck");
@@ -125,6 +139,7 @@ function agentOf(t: Try, partState: PartState | null, task: Task, input: TrayInp
     spinning: tone === "working" && busy !== false,
     since: t.at,
     here: input.types.has(t.terminal),
+    after: tone === "queued" ? aheadOf(t, task, input) : null,
   };
 }
 

@@ -1,0 +1,71 @@
+{
+  "checks": [
+    {
+      "mode": "dock",
+      "theme": "dark",
+      "noOverlap": true,
+      "inputInside": true,
+      "nested": 0,
+      "answerFits": true,
+      "complete": true,
+      "maxHeight": "439.64px"
+    },
+    {
+      "mode": "full",
+      "theme": "dark",
+      "noOverlap": true,
+      "inputInside": true,
+      "nested": 0,
+      "answerFits": true,
+      "complete": true,
+      "maxHeight": "439.64px"
+    },
+    {
+      "mode": "float",
+      "theme": "dark",
+      "noOverlap": true,
+      "inputInside": true,
+      "nested": 0,
+      "answerFits": true,
+      "complete": true,
+      "maxHeight": "187px"
+    },
+    {
+      "mode": "narrow",
+      "theme": "light",
+      "noOverlap": true,
+      "inputInside": true,
+      "nested": 0,
+      "answerFits": true,
+      "complete": true,
+      "maxHeight": "439.64px"
+    },
+    {
+      "mode": "narrow-float",
+      "theme": "light",
+      "noOverlap": true,
+      "inputInside": true,
+      "nested": 0,
+      "answerFits": true,
+      "complete": true,
+      "maxHeight": "187px"
+    },
+    {
+      "mode": "session",
+      "theme": "light",
+      "noOverlap": true,
+      "inputInside": true,
+      "nested": 0,
+      "answerFits": true,
+      "complete": true,
+      "maxHeight": "317px"
+    }
+  ],
+  "callbackCounts": {
+    "answers": 6,
+    "answerTask": 6,
+    "stopJob": 6,
+    "openJobTile": 6
+  },
+  "errors": []
+}

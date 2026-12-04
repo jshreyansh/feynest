@@ -65,7 +65,7 @@ export function AskFoot({ children }: { children: ReactNode }) {
 export function AskWords({ children, mono = true }: { children: ReactNode; mono?: boolean }) {
   return (
     <pre
-      className={`${mono ? "tc-mono text-[12px]" : "font-[inherit] text-[12.5px] leading-relaxed"} tc-sq-ctl mx-3 mb-1.5 max-h-28 overflow-auto whitespace-pre-wrap bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] px-2.5 py-2 text-[var(--text-primary)] [overflow-wrap:anywhere]`}
+      className={`${mono ? "tc-mono text-[12px]" : "font-[inherit] text-[12.5px] leading-relaxed"} tc-ask-words tc-sq-ctl mx-3 mb-1.5 max-h-28 overflow-auto whitespace-pre-wrap bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] px-2.5 py-2 text-[var(--text-primary)] [overflow-wrap:anywhere]`}
       style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}
     >
       {children}

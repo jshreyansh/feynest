@@ -213,6 +213,9 @@ function PartLine({ part, task, t }: { part: TrayPart; task: Task; t: Dict }) {
   );
 }
 
+/** A part's words, short enough for a chip. */
+const clip = (text: string) => (text.length > 28 ? `${text.slice(0, 27).trimEnd()}…` : text);
+
 /**
  * Who's on it: its own logo, with Tacit's tiles revolving around it while it
  * works (as at the foot of the manager chat), held still while it waits.
@@ -223,14 +226,15 @@ function AgentChip({ agent, t }: { agent: TrayAgent; t: Dict }) {
   const icon = agentIcon(agent.type) ?? null;
   const ring = agent.tone === "working" || agent.tone === "waiting" || agent.tone === "quiet";
   const took = agent.tone === "working" ? since(agent.since, now) : null;
-  const word = t.tb.tray.tones[agent.tone];
+  // Queued says what it runs after, so it doesn't read as stuck beside the same agent's working row.
+  const word = agent.tone === "queued" && agent.after ? t.tb.tray.after(clip(agent.after)) : t.tb.tray.tones[agent.tone];
   return (
     <button
       type="button"
       className="tc-tray-agent"
       data-tone={agent.tone}
       disabled={!agent.here}
-      title={agent.here ? t.tb.tray.goToAgent(agent.name) : t.tb.tray.gone}
+      title={[agent.here ? t.tb.tray.goToAgent(agent.name) : t.tb.tray.gone, agent.tone === "queued" && agent.after ? t.tb.tray.after(agent.after) : null].filter(Boolean).join("\n")}
       onClick={() => goToTerminal(agent.terminal)}
     >
       <span className="tc-tray-logo" data-spinning={agent.spinning || undefined}>

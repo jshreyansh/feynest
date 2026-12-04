@@ -230,6 +230,7 @@ export const taskWords = {
     more: (n: number) => `+${n} more`,
     fewer: "Show fewer",
     tones: { working: "working", waiting: "waiting for you", quiet: "quiet", queued: "waiting its turn", done: "done", stopped: "stopped" },
+    after: (what: string) => `next, after “${what}”`,
     unassigned: "Not handed out",
     meantFor: (name: string) => `for ${name}`,
     coordinating: (name: string) => `${name} is coordinating`,

@@ -229,6 +229,7 @@ export const taskWords: TaskWords = {
     more: (n) => `还有 ${n} 个`,
     fewer: "收起",
     tones: { working: "工作中", waiting: "在等你", quiet: "没有动静", queued: "排队中", done: "完成", stopped: "已停下" },
+    after: (what) => `等“${what}”完成后开始`,
     unassigned: "尚未分派",
     meantFor: (name) => `给 ${name}`,
     coordinating: (name) => `${name} 在协调`,

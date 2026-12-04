@@ -133,7 +133,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
   };
   useQueueSender(terminalId, transcript, sendNow);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col" data-chat-body="">
       <div className="flex shrink-0 justify-end px-3 pt-1.5 empty:hidden">
         <StartedWithMemory terminalId={terminalId} variant="chat" />
       </div>

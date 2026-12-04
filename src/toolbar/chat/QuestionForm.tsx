@@ -1,19 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "../../i18n/useT";
 import type { ChatQuestion } from "../../../shared/chat-events";
 import type { PendingQuestion } from "../../../shared/chat-transcript";
 import { AskBadge, AskHead, AskOption, askButtonClass, askButtonStyle } from "../../components/ask/AskCard";
-import { answerOf, answersFor, canGoOn, decideDraft, receiptsFor, stepAfter, type QuestionDraft } from "./questionModel";
+import { answerOf, answersFor, canGoOn, decideDraft, stepAfter, type QuestionDraft } from "./questionModel";
+import "./questionForm.css";
 
 /**
  * The agent's questions (Claude's AskUserQuestion, Codex's
- * request_user_input), as a stack of cards behind the message box: the
- * question open now in front, the ones to come peeking out above it, and
- * every answer given so far as a receipt chip you can tap to change it.
+ * request_user_input), one readable card above the message box with step
+ * navigation. The review shows each full question and answer once.
  * Several questions end on a review with one Send, the way the agent's own
  * terminal takes them.
  *
- * Keys: 1–9 pick an option, Enter goes on, ⌘Enter sends from anywhere.
+ * Keys: 1–9 pick an option, Enter goes on outside prose inputs,
+ * ⌘Enter sends from anywhere. Prose inputs keep Enter for a new line.
  * Picking a single choice moves to the next question by itself.
  */
 
@@ -35,15 +36,17 @@ function QuestionStep({ question, draft, onChange, onPicked }: { question: ChatQ
     return (
       <label className="flex">
         <span className="sr-only">{question.question}</span>
-        <input
+        {question.secret ? <input
           autoFocus
-          type={question.secret ? "password" : "text"}
+          type="password"
           value={draft.other}
           placeholder={t.chat_question_type_answer}
           onChange={(e) => onChange({ ...draft, other: e.target.value, otherOn: true })}
           className={input}
           style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}
-        />
+        /> : <textarea autoFocus rows={3} value={draft.other} placeholder={t.chat_question_type_answer}
+          onChange={(e) => onChange({ ...draft, other: e.target.value, otherOn: true })}
+          className={input} style={{ boxShadow: "inset 0 0 0 1px var(--border)", resize: "vertical" }} />}
       </label>
     );
   }
@@ -67,14 +70,17 @@ function QuestionStep({ question, draft, onChange, onPicked }: { question: ChatQ
             <path d="M3 13h3l7-7-3-3-7 7z" />
           </svg>
           <span className="sr-only">{t.chat_question_other}</span>
-          <input
-            type={question.secret ? "password" : "text"}
+          {question.secret ? <input
+            type="password"
             value={draft.other}
             placeholder={t.chat_question_other}
             onFocus={() => onChange({ ...draft, otherOn: true, picked: question.multiSelect ? draft.picked : [] })}
             onChange={(e) => onChange({ ...draft, other: e.target.value, otherOn: true, picked: question.multiSelect ? draft.picked : [] })}
             className="min-w-0 flex-1 bg-transparent py-2 text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
-          />
+          /> : <textarea rows={2} value={draft.other} placeholder={t.chat_question_other}
+            onFocus={() => onChange({ ...draft, otherOn: true, picked: question.multiSelect ? draft.picked : [] })}
+            onChange={(e) => onChange({ ...draft, other: e.target.value, otherOn: true, picked: question.multiSelect ? draft.picked : [] })}
+            className="min-w-0 flex-1 bg-transparent py-2 text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]" />}
         </label>
       )}
     </div>
@@ -114,12 +120,18 @@ export function QuestionForm({
   const question = reviewing ? undefined : questions[index];
   const draft = drafts[index] ?? EMPTY;
   const ready = useMemo(() => canGoOn(question, draft), [question, draft]);
-  const receipts = receiptsFor(questions, drafts, reviewing ? -1 : index);
   const frontRef = useRef<HTMLDivElement>(null);
   const advanceTimer = useRef<number | null>(null);
+  // Each step starts at its question, within the single composer scroll owner.
+  // Never scroll the surrounding conversation or the window.
+  useLayoutEffect(() => {
+    const front = frontRef.current;
+    const owner = front?.closest<HTMLElement>(".tc-composer-sheets");
+    if (front && owner) owner.scrollTop += front.getBoundingClientRect().top - owner.getBoundingClientRect().top;
+  }, [index]);
   useEffect(() => () => {
     if (advanceTimer.current !== null) window.clearTimeout(advanceTimer.current);
-  }, []);
+  }, [index]);
 
   if (total === 0) return null;
 
@@ -160,6 +172,7 @@ export function QuestionForm({
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // The canvas listens globally for single-key shortcuts.
     e.stopPropagation();
+    if (busy) return;
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
@@ -167,6 +180,7 @@ export function QuestionForm({
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      if (e.target instanceof HTMLTextAreaElement) return;
       if (reviewing) {
         e.preventDefault();
         sendAll();
@@ -190,62 +204,22 @@ export function QuestionForm({
     }
   };
 
-  // What's still to come, nearest first: the next questions, then the review.
-  const upcoming: { key: string; number?: number; label: string; detail?: string }[] = [];
-  if (!reviewing) {
-    for (let j = index + 1; j < total; j += 1) upcoming.push({ key: questions[j].id, number: j + 1, label: questions[j].header || "", detail: questions[j].question });
-    if (total > 1) upcoming.push({ key: "review", label: t.chat_question_review_back });
-  }
-  const backs = floating || inline ? [] : upcoming.slice(0, 2).reverse();
   const button = "tc-sq-ctl inline-flex h-8 items-center gap-1.5 px-3 text-[12.5px]";
   const answeredCount = Object.keys(answersFor(questions, drafts)).length;
 
   return (
-    <div className={`flex flex-col ${inline ? "tc-ask-inline" : ""}`} onKeyDown={onKeyDown} role="form" aria-label={t.chat_question_title(agentName)}>
-      {receipts.length > 0 && (
-        <div className={`flex flex-wrap gap-1.5 pb-2 ${floating || inline ? "px-3" : "px-[18px]"} ${inline ? "pt-3 !pb-0" : ""}`}>
-          {receipts.map((r) => (
-            <button
-              key={r.index}
-              type="button"
-              className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full pl-1.5 pr-2.5 text-[12px] text-[var(--text-primary)] hover:brightness-125"
-              style={{ background: "var(--accent-soft)" }}
-              title={t.chat_question_change}
-              onClick={() => setIndex(r.index)}
-            >
-              <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: "var(--accent)", color: "var(--accent-foreground)" }}>
-                <svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" aria-hidden="true">
-                  <path d="M3.5 8.5l3 3 6-7" />
-                </svg>
-              </span>
-              <span className="max-w-[9rem] shrink-0 truncate text-[var(--text-muted)]">{r.label}</span>
-              <span className="min-w-0 truncate">{r.answer}</span>
+    <div ref={frontRef} className={`tc-question-form flex flex-col ${inline ? "tc-ask-inline" : floating ? "" : "tc-behind"}`} onKeyDown={onKeyDown} role="form" aria-label={t.chat_question_title(agentName)}>
+      {total > 1 && !reviewing && (
+        <div className="tc-question-nav" aria-label={t.chat_question_review_title}>
+          {questions.map((q, i) => (
+            <button key={q.id} type="button" aria-current={i === index ? "step" : undefined} onClick={() => setIndex(i)}>
+              <span>{answerOf(q, drafts[i] ?? EMPTY).length ? "✓" : i + 1}</span>
+              <span>{q.header || `${i + 1}`}</span>
             </button>
           ))}
         </div>
       )}
-      {backs.map((b, i) => (
-        <button
-          key={b.key}
-          type="button"
-          className="tc-behind-back"
-          style={{ margin: `0 ${14 + (backs.length - i) * 20}px -10px`, zIndex: 0 }}
-          onClick={() => setIndex(b.key === "review" ? total : (b.number ?? 1) - 1)}
-        >
-          {b.number ? (
-            <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[10px] font-semibold" style={{ boxShadow: "inset 0 0 0 1.5px color-mix(in srgb, var(--text-primary) 20%, transparent)" }}>
-              {b.number}
-            </span>
-          ) : (
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true" className="shrink-0">
-              <path d="M2.5 4h11M2.5 8h11M2.5 12h7" />
-            </svg>
-          )}
-          {b.label && <span className="shrink-0 font-semibold text-[var(--text-secondary)]">{b.label}</span>}
-          {b.detail && <span className="min-w-0 truncate">{b.detail}</span>}
-        </button>
-      ))}
-      <div ref={frontRef} className={floating || inline ? "" : "tc-behind"} style={{ zIndex: 0 }}>
+      <div>
         {reviewing ? (
           <>
             <div className="flex items-center gap-2.5 px-3 pb-2 pt-3">
@@ -262,20 +236,21 @@ export function QuestionForm({
                   <button
                     key={q.id}
                     type="button"
-                    className="tc-sq-ctl flex items-center gap-2.5 px-2.5 py-2 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                    className="tc-question-review tc-sq-ctl text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
                     style={{ background: "color-mix(in srgb, var(--text-primary) 3.5%, transparent)" }}
                     onClick={() => setIndex(i)}
                   >
-                    <span className="w-20 shrink-0 truncate font-semibold text-[var(--text-secondary)]">{q.header || `${i + 1}`}</span>
-                    <span className={`min-w-0 flex-1 truncate ${answer.length ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}>
+                    <span className="min-w-0 font-semibold text-[var(--text-secondary)]">{q.header || `${i + 1}`}</span>
+                    <span className="tc-question-review-question">{q.question}</span>
+                    <span className={`tc-question-review-answer ${answer.length ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}>
                       {answer.length ? (q.secret ? "••••••" : answer.join(", ")) : t.chat_question_skipped}
                     </span>
-                    <span className="shrink-0 text-[11.5px] text-[var(--text-muted)]">{t.chat_question_change}</span>
+                    <span className="tc-question-change text-[11.5px] text-[var(--text-muted)]">{t.chat_question_change}</span>
                   </button>
                 );
               })}
             </div>
-            <div className="flex items-center gap-1.5 border-t border-[var(--border)] px-3 py-2.5">
+            <div className="tc-question-actions flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] px-3 py-2.5">
               {skippable && (
                 <button type="button" className={`${button} text-[var(--text-muted)] hover:text-[var(--text-primary)]`} onClick={onSkip}>
                   {t.chat_question_skip_all}
@@ -299,12 +274,11 @@ export function QuestionForm({
                   {draft.picked.length > 0 && ` · ${t.chat_question_chosen(draft.picked.length)}`}
                 </div>
               )}
-              {/* The answers scroll on their own past a third of the window,
-                  so a long question never pushes the conversation out of reach. */}
+              {/* In the composer, the entire sheet scrolls together. */}
               <div className="tc-question-answers max-h-[34vh] min-h-0 overflow-y-auto px-3 pb-2">
                 <QuestionStep key={question.id} question={question} draft={draft} onChange={(d) => setDraft(index, d)} onPicked={autoAdvance} />
               </div>
-              <div className="flex items-center gap-1 border-t border-[var(--border)] px-2.5 py-2">
+              <div className="tc-question-actions flex flex-wrap items-center gap-1 border-t border-[var(--border)] px-2.5 py-2">
                 {index > 0 && (
                   <button type="button" className={`${button} px-2 text-[var(--text-muted)] hover:text-[var(--text-primary)]`} onClick={() => setIndex((i) => i - 1)}>
                     {t.back}
