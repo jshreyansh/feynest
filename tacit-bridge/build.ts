@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { buildConnector } from "./native/build.mjs";
 
 await build({
   entryPoints: ["src/cli.ts"],
@@ -17,3 +18,6 @@ await build({
   // immediately, silently costing them every tacit-bridge tool.
   // Self-contained is the only shape that behaves the same in both.
 });
+
+// The native connector agents run in the script's place (native/tacit-mcp.c).
+buildConnector("dist/tacit-mcp");

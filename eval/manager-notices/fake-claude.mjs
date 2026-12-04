@@ -10,7 +10,13 @@
 //                        (system init, one assistant text, a success result).
 //                        While hold-<terminal> exists, a turn stays open until
 //                        the file is removed, like an agent still working.
-//   anything else (PTY)  says so and waits.
+//   anything else (PTY)  says so, then logs each line typed to in-<terminal>.jsonl.
+//   --mcp-config FILE    starts each MCP server in it, as Claude Code does, and
+//                        keeps it running while this runs. Writes
+//                        mcp-<terminal>.json: the command, the handshake, the
+//                        tools listed and the server's pid. A message (or a
+//                        typed line) `mcp:<tool> <json args>` calls that tool
+//                        and logs the result (event "mcp").
 //
 // Every start writes env-<terminal>.json: the terminal id and credential Tacit
 // gave it, so e2e.mjs can call Tacit's API as that terminal, as its tools do.
@@ -18,6 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 
 const dir = process.env.FAKE_CLAUDE_DIR;
 const args = process.argv.slice(2);
@@ -34,13 +41,91 @@ if (dir) {
     mode: chat ? "chat" : "terminal", pid: process.pid, startedAt: new Date().toISOString(), args,
   }, null, 2));
 }
+const log = (o) => dir && fs.appendFileSync(path.join(dir, `in-${id}.jsonl`), `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, ...o })}\n`);
+
+// The MCP servers from --mcp-config, started as Claude Code starts them.
+const mcp = (() => {
+  const at = args.indexOf("--mcp-config");
+  if (at < 0 || !args[at + 1]) return null;
+  let config;
+  try {
+    const value = args[at + 1];
+    config = JSON.parse(value.trim().startsWith("{") ? value : fs.readFileSync(value, "utf8"));
+  } catch (error) {
+    log({ event: "mcp-config-unreadable", error: String(error) });
+    return null;
+  }
+  const [name, server] = Object.entries(config.mcpServers ?? {})[0] ?? [];
+  if (!server) return null;
+  const child = spawn(server.command, server.args ?? [], { env: { ...process.env, ...(server.env ?? {}) }, stdio: ["pipe", "pipe", "inherit"] });
+  const pending = new Map();
+  let next = 1;
+  let buffered = "";
+  child.stdout.on("data", (chunk) => {
+    buffered += chunk;
+    let nl;
+    while ((nl = buffered.indexOf("\n")) >= 0) {
+      const line = buffered.slice(0, nl);
+      buffered = buffered.slice(nl + 1);
+      try {
+        const msg = JSON.parse(line);
+        pending.get(msg.id)?.(msg);
+        pending.delete(msg.id);
+      } catch {}
+    }
+  });
+  const request = (method, params) => new Promise((resolve) => {
+    const rid = next++;
+    pending.set(rid, resolve);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: rid, method, params })}\n`);
+  });
+  const ready = (async () => {
+    const init = await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "0" } });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+    const listed = await request("tools/list", {});
+    const report = {
+      name, command: server.command, args: server.args ?? [], serverPid: child.pid,
+      serverInfo: init.result?.serverInfo ?? null, initError: init.error ?? null,
+      instructions: init.result?.instructions?.slice(0, 200) ?? null,
+      tools: (listed.result?.tools ?? []).map((t) => t.name),
+    };
+    if (dir) fs.writeFileSync(path.join(dir, `mcp-${id}.json`), JSON.stringify(report, null, 2));
+    return report;
+  })();
+  const call = async (text) => {
+    const m = /^mcp:(\S+)\s*(.*)$/s.exec(text.trim());
+    if (!m) return null;
+    await ready;
+    let argsObj = {};
+    try { argsObj = m[2] ? JSON.parse(m[2]) : {}; } catch {}
+    const answer = await request("tools/call", { name: m[1], arguments: argsObj });
+    const result = { tool: m[1], isError: !!answer.result?.isError || !!answer.error, text: answer.result?.content?.map((c) => c.text).join("\n") ?? answer.error?.message ?? "" };
+    log({ event: "mcp", ...result });
+    return result;
+  };
+  return { call, child };
+})();
+
 if (!chat) {
   process.stdout.write("fake claude (terminal mode)\r\n");
+  // What's typed into the terminal, line by line: a prompt Tacit delivers lands here.
+  let typed = "";
+  process.stdin.on("data", (chunk) => {
+    typed += chunk.toString("utf8").replace(/\x1b\[20[01]~/g, "");
+    let end;
+    while ((end = typed.search(/[\r\n]/)) >= 0) {
+      const line = typed.slice(0, end);
+      typed = typed.slice(end + 1);
+      if (!line.trim()) continue;
+      log({ event: "typed", text: line });
+      process.stdout.write(`got: ${line.slice(0, 60)}\r\n`);
+      void mcp?.call(line);
+    }
+  });
   process.stdin.resume();
   setInterval(() => {}, 1 << 30);
 } else {
   const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
-  const log = (o) => dir && fs.appendFileSync(path.join(dir, `in-${id}.jsonl`), `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, ...o })}\n`);
   const session = randomUUID();
   let n = 0;
   // One turn at a time, like Claude Code: what arrives mid-turn is its own next turn.
@@ -60,7 +145,9 @@ if (!chat) {
       while (fs.existsSync(hold)) await new Promise((r) => setTimeout(r, 150));
       log({ event: "released" });
     }
-    out({ type: "result", subtype: "success", is_error: false, result: `Noted: ${text.slice(0, 40)}`, duration_ms: 5, session_id: session });
+    const called = await mcp?.call(text);
+    const reply = called ? `${called.isError ? "Tool error" : "Tool result"}: ${called.text.slice(0, 400)}` : `Noted: ${text.slice(0, 40)}`;
+    out({ type: "result", subtype: "success", is_error: false, result: reply, duration_ms: 5, session_id: session });
   };
   const pump = async () => {
     if (busy) return;

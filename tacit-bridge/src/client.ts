@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { resolveTacitPortFile } from "../../shared/tacit-instance.ts";
+import { MEMORY_BRIEF_ENV, MEMORY_DELIVERED_ENV } from "../../shared/agent-adapters.ts";
 
 /**
  * Every spawned terminal already gets TACIT_TERMINAL_ID and (usually)
@@ -61,4 +62,34 @@ function terminalHeaders(): Record<string, string> {
 
 export function getTerminalId(): string | null {
   return process.env.TACIT_TERMINAL_ID?.trim() || null;
+}
+
+/** Which terminal the tools act for, and how their calls reach Tacit. */
+export interface BridgeContext {
+  terminalId: string | null;
+  /** Throws `Tacit API <method> <path> failed: <status> <body>` on a refusal, as apiRequest does. */
+  api: <T = unknown>(method: string, path: string, body?: unknown) => Promise<T>;
+  /** "1" when the memory brief already reached the agent at launch. */
+  memoryDelivered?: string;
+  /** The memory brief to give as the server's instructions, or null for none. */
+  memoryBrief?: () => string | null;
+}
+
+/** The context of an agent's own stdio server: all from its environment. */
+export function contextFromEnv(env: NodeJS.ProcessEnv = process.env): BridgeContext {
+  return {
+    terminalId: getTerminalId(),
+    api: apiRequest,
+    memoryDelivered: env[MEMORY_DELIVERED_ENV],
+    memoryBrief: () => {
+      const file = env[MEMORY_BRIEF_ENV];
+      if (!file) return null;
+      try {
+        return fs.readFileSync(file, "utf-8");
+      } catch {
+        // The file went with its terminal; the how-to still helps.
+        return null;
+      }
+    },
+  };
 }

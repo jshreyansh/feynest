@@ -38,6 +38,7 @@ import { READ_ONLY_BROWSER_ACTIONS } from "../shared/browser-controller";
 import { TERMINAL_ID_HEADER, TERMINAL_TOKEN_HEADER, terminalCredentials } from "./terminal-credentials";
 import { CONNECTED_BROWSER_PROTOCOL_VERSION } from "../shared/browser-connection";
 import { NodePromptSender, type PromptTargetNode } from "./node-prompt";
+import { BridgeEndpoint, bridgeCallerFrom } from "../tacit-bridge/src/endpoint";
 import {
   askAlongWire,
   handOffAlongWire,
@@ -176,6 +177,8 @@ const API_IDLE_TIMEOUT_MS = 30_000;
 const CANVAS_PICTURE_FAR = 0.4;
 /** How many picture files are drawn into one picture of the canvas. */
 const CANVAS_PICTURES_MAX = 24;
+/** A tool call's arguments (a drawing, a long note) may be larger than an API body. */
+const BRIDGE_BODY_MAX = 16 * 1024 * 1024;
 const WAIT_NODES_ROUTE = /^\/terminal\/[^/]+\/wait-nodes$/;
 const CANVAS_READ_ROUTE = /^\/terminal\/[A-Za-z0-9._-]{1,128}\/canvas\/read$/;
 const CANVAS_DO_ROUTE = /^\/terminal\/([A-Za-z0-9._-]{1,128})\/canvas\/(draw|change|delete)$/;
@@ -448,6 +451,7 @@ export class ApiServer {
 
   stop() {
     clearInterval(this.mailboxSweep);
+    this.bridge?.close();
     this.server?.close();
   }
 
@@ -466,6 +470,10 @@ export class ApiServer {
         res.setHeader("WWW-Authenticate", "Bearer");
         res.writeHead(401);
         res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+      if (method === "POST" && pathname === "/mcp") {
+        await this.serveBridge(req, res);
         return;
       }
       if (method === "POST" && WAIT_NODES_ROUTE.test(pathname)) {
@@ -488,6 +496,42 @@ export class ApiServer {
       const code = err.status && typeof err.code === "string" ? err.code : undefined;
       res.end(JSON.stringify({ error: err.message ?? "Internal error", ...(code ? { code } : {}) }));
     }
+  }
+
+  /**
+   * The tools an agent's native connector asks for (tacit-bridge/src/endpoint.ts).
+   * A tool's call to Tacit is routed in-process, as the terminal the
+   * connector proved it is: the same routes, refusals and errors the Node
+   * bridge met over HTTP.
+   */
+  private readonly bridge = new BridgeEndpoint({
+    api: (caller) => async <T,>(method: string, apiPath: string, body?: unknown): Promise<T> => {
+      const url = new URL(apiPath, "http://127.0.0.1");
+      const sendsBody = method === "POST" || method === "PUT" || method === "DELETE";
+      try {
+        // Through JSON both ways, as over HTTP: routes and tools see plain data.
+        const input = sendsBody ? (body === undefined ? {} : JSON.parse(JSON.stringify(body))) : null;
+        const result = await this.route(method, url.pathname, url, input, caller.verified);
+        return (result === undefined ? null : JSON.parse(JSON.stringify(result))) as T;
+      } catch (err: any) {
+        const status = err?.status ?? 500;
+        const code = err?.status && typeof err.code === "string" ? err.code : undefined;
+        const text = JSON.stringify({ error: err?.message ?? "Internal error", ...(code ? { code } : {}) });
+        throw new Error(`Tacit API ${method} ${apiPath} failed: ${status} ${text}`);
+      }
+    },
+  });
+
+  private async serveBridge(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    // A tool call may run for minutes (wait_for_nodes, browser_wait).
+    holdConnectionOpen(req.socket, res, 0, API_IDLE_TIMEOUT_MS);
+    const body = await this.readBody(req, BRIDGE_BODY_MAX);
+    const verified = terminalCredentials.verify(req.headers[TERMINAL_ID_HEADER], req.headers[TERMINAL_TOKEN_HEADER]);
+    const caller = bridgeCallerFrom(req.headers, verified);
+    const answer = await this.bridge.handle(caller, body);
+    const text = answer.body === null ? "" : JSON.stringify(answer.body);
+    res.writeHead(answer.status, { "Content-Length": Buffer.byteLength(text) });
+    res.end(text);
   }
 
   private isAuthorized(req: http.IncomingMessage): boolean {
@@ -799,12 +843,12 @@ export class ApiServer {
     return result;
   }
 
-  private readBody(req: http.IncomingMessage): Promise<any> {
+  private readBody(req: http.IncomingMessage, max = 1024 * 1024): Promise<any> {
     return new Promise((resolve, reject) => {
       let data = "";
       req.on("data", (chunk: string) => {
         data += chunk;
-        if (Buffer.byteLength(data, "utf8") > 1024 * 1024) {
+        if (Buffer.byteLength(data, "utf8") > max) {
           reject(
             Object.assign(new Error("Request body too large"), { status: 413 }),
           );

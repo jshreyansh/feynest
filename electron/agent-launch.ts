@@ -44,6 +44,8 @@ export interface BridgeLaunchOptions {
   terminalToken?: string;
   /** The built tacit-bridge.js, or null when none could be found. */
   serverPath: string | null;
+  /** The native connector to run instead; found beside serverPath when absent, null for none. */
+  connectorPath?: string | null;
   portFile: string;
   execPath?: string;
   tempFile?: (name: string) => string;
@@ -62,6 +64,31 @@ export interface BridgeLaunchOptions {
 }
 
 const VERSION_TIMEOUT_MS = 5_000;
+
+/** Set to 1 to give agents the Node bridge even where the native connector is. */
+export const BRIDGE_NODE_ENV = "TACIT_BRIDGE_NODE";
+
+/**
+ * The native connector built beside the bridge script (tacit-mcp, from
+ * tacit-bridge/native/tacit-mcp.c), or null when it isn't there or can't
+ * run: then the agent gets the Node bridge, as before.
+ */
+export function findBridgeConnector(
+  serverPath: string,
+  env: Record<string, string | undefined> = process.env,
+  isRunnable: (file: string) => boolean = (file) => {
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  },
+): string | null {
+  if (env[BRIDGE_NODE_ENV] === "1") return null;
+  const connector = path.join(path.dirname(serverPath), "tacit-mcp");
+  return isRunnable(connector) ? connector : null;
+}
 
 function runVersionSync(command: string, args: readonly string[], env: Record<string, string | undefined>): string {
   return execFileSync(command, [...args], { env, timeout: VERSION_TIMEOUT_MS, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -146,6 +173,9 @@ export function prepareBridgeLaunch(
   const bridge = makeBridgeDescriptor({
     execPath: options.execPath ?? process.execPath,
     serverPath: options.serverPath,
+    connectorPath: options.connectorPath !== undefined
+      ? options.connectorPath
+      : findBridgeConnector(options.serverPath, { ...process.env, ...options.inheritedEnv }),
     terminalId: options.terminalId,
     portFile: options.portFile,
     ...(options.terminalToken ? { terminalToken: options.terminalToken } : {}),

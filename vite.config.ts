@@ -7,6 +7,7 @@ import fs from "fs";
 import path from "path";
 import { build as esbuild, context as esbuildCtx, type Plugin as EsbuildPlugin } from "esbuild";
 import { ensureCliLauncher } from "./electron/cli-launchers";
+import { buildConnector } from "./tacit-bridge/native/build.mjs";
 
 /**
  * `entry` is the app's own preload; `guest` is the observer injected into pages
@@ -209,6 +210,8 @@ function buildTacitBridge(): Plugin {
   return {
     name: "build-tacit-bridge",
     async buildStart() {
+      // The native connector agents run in its place (tacit-bridge/native/tacit-mcp.c).
+      buildConnector("tacit-bridge/dist/tacit-mcp");
       if (this.meta.watchMode) {
         const ctx = await esbuildCtx(opts);
         await ctx.watch();

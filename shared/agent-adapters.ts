@@ -71,14 +71,20 @@ export function makeBridgeDescriptor(options: {
   execPath: string;
   /** Absolute path to the built tacit-bridge.js. */
   serverPath: string;
+  /**
+   * The native connector (tacit-bridge/native/tacit-mcp.c), when there is
+   * one: run in place of the script, it passes each message to Tacit, which
+   * serves the tools in its own process. ~1 MB a terminal instead of ~75 MB.
+   */
+  connectorPath?: string | null;
   terminalId: string;
   portFile: string;
   /** The terminal's own credential, so its calls to Tacit are believed (electron/terminal-credentials.ts). */
   terminalToken?: string;
 }): BridgeDescriptor {
   return {
-    command: options.execPath,
-    args: [options.serverPath],
+    command: options.connectorPath ?? options.execPath,
+    args: options.connectorPath ? [] : [options.serverPath],
     env: {
       TACIT_TERMINAL_ID: options.terminalId,
       TACIT_PORT_FILE: options.portFile,
