@@ -75,9 +75,6 @@ body{background:var(--frame)}
 .nrow:focus-visible{border-color:var(--border-hover)}
 .nrow.on{background:var(--sel);border-color:var(--border-hover);box-shadow:0 6px 16px -12px rgba(0,0,0,.6)}
 .nrow.on .nm{font-weight:650}
-/* History is open and filtered to this place: a quiet tag, not the selected state */
-.scoped{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:5px;background:color-mix(in srgb,var(--cyan) 10%,transparent);border:1px solid color-mix(in srgb,var(--cyan) 40%,transparent);color:var(--cyan);font-size:9.5px;font-weight:600;letter-spacing:.02em;flex-shrink:0}
-.scoped svg.i{width:11px;height:11px}
 .inc{width:16px;height:16px;display:grid;place-items:center;flex-shrink:0;border-radius:50%}
 .inc svg{width:11px;height:11px;stroke-width:3}
 .nrow.in .inc{background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c)}
@@ -110,8 +107,6 @@ body{background:var(--frame)}
 .nsec{display:flex;align-items:center;gap:8px;margin:16px 8px 4px 4px;font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:var(--text-muted);font-weight:600}
 .nsec .rt{text-transform:none;letter-spacing:0;font-weight:400;margin-left:auto;font-size:var(--text-xs)}
 .nsep{height:1px;background:var(--border);margin:12px 4px}
-.nrow.hist{--c:var(--cyan)}
-.nrow.hist .ti{background:color-mix(in srgb,var(--cyan) 15%,transparent);color:var(--cyan)}
 .legend{margin-top:auto;padding:14px 6px 0;display:flex;flex-wrap:wrap;gap:6px 12px;font-size:10.5px;color:var(--text-muted)}
 .legend span{display:inline-flex;align-items:center;gap:5px}
 .legend .inc{width:14px;height:14px;background:color-mix(in srgb,var(--s-folder) 22%,transparent);color:var(--s-folder)}
@@ -230,7 +225,6 @@ body{background:var(--frame)}
 .reader .summary{font-size:var(--text-base);line-height:1.55;color:var(--text-secondary);margin:0}
 .reader h3{display:flex;align-items:baseline;gap:8px;margin:22px 0 10px;font-size:var(--text-base);font-weight:600}
 .reader h3 small{font-size:var(--text-xs);color:var(--text-muted);font-weight:400}
-.reader-close{display:none}
 .rtop{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .people{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .person{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;corner-shape:squircle;background:var(--surface);min-width:0}
@@ -315,19 +309,46 @@ body{background:var(--frame)}
 mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 1px}
 .no-hits{padding:30px 10px;color:var(--text-secondary)}
 
-/* ── Place chip at the top of History: the left-bar selection, × clears it ── */
-.crumb .pchip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 3px 0 8px;border-radius:8px;border:1px solid var(--border-hover);background:var(--surface);color:var(--text-primary);font-size:var(--text-sm);white-space:nowrap;max-width:100%;min-width:0}
-.pchip svg.i{width:13px;height:13px;flex-shrink:0}
-.pchip .f{color:var(--s-folder)}.pchip .t{color:var(--s-tree)}.pchip .d{color:var(--s-desk)}
-.pchip .sep{color:var(--text-muted)}
-.pchip .nmx{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.pchip button{width:20px;height:20px;display:grid;place-items:center;border-radius:6px;color:var(--text-secondary);flex-shrink:0}
-.pchip button:hover{background:var(--btn-hover);color:var(--text-primary)}
-.pchip.whole{padding-right:9px;border-color:var(--border)}
-.crumb .hint{color:var(--text-muted)}
-.crumb .notes-here{margin-left:auto}
-.crumb .notes-here svg.i{width:12px;height:12px}
 .toolbar .of{margin-left:auto;font-size:var(--text-xs);color:var(--text-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ── Place header: the place, then its two views (Notes | History) ── */
+.content h2 .vw{color:var(--text-muted);font-weight:500}
+.vtabs{display:flex;gap:2px;margin:16px 0 0;border-bottom:1px solid var(--border);padding:0 2px}
+.vtabs button{display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 14px 0 12px;margin-bottom:-1px;border:1px solid transparent;border-bottom:0;border-radius:10px 10px 0 0;font-size:var(--text-sm);font-weight:550;color:var(--text-secondary)}
+.vtabs button svg.i{width:15px;height:15px;color:var(--text-muted)}
+.vtabs button:hover{color:var(--text-primary);background:color-mix(in srgb,var(--surface-hover) 45%,transparent)}
+.vtabs button[aria-selected="true"]{background:var(--surface);border-color:var(--border);box-shadow:0 1px 0 var(--surface);color:var(--text-primary)}
+.vtabs button[aria-selected="true"] svg.i{color:var(--text-primary)}
+.vtabs .n{font-size:var(--text-xs);font-weight:500;color:var(--text-muted);font-variant-numeric:tabular-nums;background:var(--surface-hover);border-radius:6px;padding:0 6px;line-height:18px}
+.scopeline{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:16px 0 0;font-size:var(--text-base);color:var(--text-primary);font-weight:550}
+.scopeline svg.i{width:16px;height:16px;color:var(--c)}
+.scopeline b{font-weight:650}
+.scopeline small{flex-basis:100%;padding-left:24px;font-size:var(--text-sm);font-weight:400;color:var(--text-secondary)}
+.wtchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:14px 0 14px}
+.wtc{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 9px;border-radius:8px;corner-shape:squircle;border:1px solid var(--border);background:var(--surface);font-size:var(--text-sm);color:var(--text-secondary);white-space:nowrap}
+.wtc svg.i{width:13px;height:13px;color:var(--s-tree)}
+.wtc .n{font-size:var(--text-xs);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.wtc:hover:not(:disabled){border-color:var(--border-hover);color:var(--text-primary)}
+.wtc[aria-pressed="true"]{background:var(--sel);border-color:var(--border-hover);color:var(--text-primary);font-weight:600}
+.wtl{font-size:var(--text-xs);color:var(--text-muted);margin-right:2px;align-self:center}
+.wtq{font-size:var(--text-xs);color:var(--text-muted);align-self:center;margin-left:4px;white-space:nowrap}
+.scopeline+.toolbar{margin-top:14px}
+.wh.pick{padding:0;gap:3px;background:transparent;border:0;height:auto;overflow:visible}
+.wh.pick .sep{color:var(--text-muted)}
+.whb{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px 0 5px;border-radius:6px;background:var(--bg);border:1px solid var(--line);font-size:var(--text-xs);color:var(--text-metadata);white-space:nowrap;max-width:100%}
+.whb svg.i{width:12px;height:12px}
+.whb .f{color:var(--s-folder);display:grid}.whb .t{color:var(--s-tree);display:grid}
+.whb:hover{border-color:var(--border-hover);color:var(--text-primary);background:var(--surface)}
+.whb.ws svg.i,.wh.ws svg.i{color:var(--s-desk)}
+.seeall span{margin-left:2px}
+.lnk{color:var(--text-primary);text-decoration:underline;text-decoration-color:var(--border-hover);text-underline-offset:3px;font:inherit}
+.lnk:hover{text-decoration-color:currentColor}
+.empty-layer.big{display:flex;flex-direction:column;align-items:center;gap:6px;padding:34px 22px;margin-top:16px}
+.empty-layer.big>svg.i{width:22px;height:22px;color:var(--text-muted)}
+.empty-layer.big b{color:var(--text-primary);font-size:var(--text-base)}
+.empty-layer.big span{max-width:440px;line-height:1.5}
+.empty-layer.big .btn{margin-top:8px}
+.reader-close{display:inline-flex;float:right;margin:-4px -6px 0 8px}
 
 /* ── Place pages ── */
 .gets{display:flex;align-items:stretch;gap:6px;flex-wrap:wrap;margin:16px 0 0}
@@ -383,7 +404,6 @@ mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 1px}
   .body{grid-template-columns:300px minmax(0,1fr);--cols-noreader:300px minmax(0,1fr)}
   .reader{position:fixed;right:0;top:0;bottom:0;width:min(412px,100vw);box-shadow:-18px 0 50px rgba(0,0,0,.35);z-index:20;border-left:1px solid var(--border)}
   .reader:not(.opened){display:none}
-  .reader-close{display:inline-flex;float:right;margin:-4px -6px 0 8px}
   .hrow{grid-template-columns:48px minmax(0,1fr) 164px}
 }
 @media (max-width:1000px){
@@ -436,6 +456,10 @@ mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 1px}
   .lp-plus,.gets-l{display:none}
   .gets{gap:5px}
   .sg-sub .btn .lbl{display:none}
+  .wtchips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-14px;padding-right:14px}
+  .wtc{flex-shrink:0}
+  .vtabs button{flex:1;justify-content:center;padding:0 8px}
+  .scopeline small{padding-left:0}
 }
 @media (max-width:440px){.people{grid-template-columns:1fr}}
 </style></head><body>
@@ -449,21 +473,22 @@ mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 1px}
     <button class="theme-btn" id="theme" title="Switch theme (mockup control)" aria-label="Switch theme"></button>
   </header>
   <div class="body">
-    <aside class="nav" id="nav" aria-label="Memory layers, places and History"></aside>
+    <aside class="nav" id="nav" aria-label="Memory places"></aside>
     <div class="navbar" id="navbar"></div>
     <section class="content" id="content"></section>
     <aside class="reader" id="reader" aria-label="Selected work"></aside>
   </div>
 </main></div>
 <button class="dn-btn" id="dn-btn">Design notes</button>
-<aside class="dn" id="dn" aria-label="Design notes"><h2>T-65 · what this mockup proposes (revision 2)</h2><ol>
-<li><b>One left list.</b> You, Workdesk, then every folder, each opening inline to its worktrees, then History. It is the layer stack and the place tree at once. No separate “Switch” control, no dropdown.</li>
-<li><b>What an agent gets, shown plainly.</b> Click a folder or worktree and it becomes the Folder and Worktree layer. The layers an agent there starts with get a check and a tinted icon; the box at the top sums them up.</li>
-<li><b>Predictable left list.</b> A layer or place row always opens its notes. The History row opens History scoped to the picked place: History is highlighted, the place gets a quiet “scoped” tag, and the chip at the top (“tacit › compounding-memory ×”) widens it to the whole workdesk. Escape returns to the last notes view.</li>
-<li><b>Search everywhere by default.</b> Results are grouped by place, the place you picked first. “Only search here” puts a removable chip inside the field.</li>
-<li><b>History rows carry the story.</b> Who took part (real agent logos, and you), where it ran, its last actions with Activity's glyphs and sentences, how it ended, and what Memory learned.</li>
-<li><b>No colour stripes.</b> Selection is a raised fill and border; the place in use is a soft tint; layers are told apart by their icon and its colour.</li>
-<li><b>Narrow panes</b> show one bar with the current view and place; it opens the same list as a sheet.</li>
+<aside class="dn" id="dn" aria-label="Design notes"><h2>T-65 · what this mockup proposes (revision 4)</h2><ol>
+<li><b>The left list holds places only.</b> You, Workdesk, then every folder, each opening inline to its worktrees. The highlighted row is always the place on the right. No History row, no hidden mode.</li>
+<li><b>Notes and History are two views of that place.</b> Every page reads “place · view” (“tacit · History”) with a Notes | History tab bar under it. Pick another place and the tab you were on stays. Notes is the default.</li>
+<li><b>Each level says what its History covers.</b> Workdesk: all work, in every folder, with the recording control; each session shows folder › worktree and clicking either goes there. Folder: work across its worktrees, with chips to narrow to one. Worktree: this branch only. You: where Memory learned about you, across all workdesks. Each level has an honest empty state.</li>
+<li><b>Notes keeps a short look back.</b> “Recent work here” shows the latest three; “See all in History” switches the tab.</li>
+<li><b>What an agent gets, shown plainly.</b> The layers an agent in the picked place starts with get a check; the box at the top sums them up.</li>
+<li><b>Search everywhere by default.</b> Results are grouped by place, the picked place first. “Only search here” puts a removable chip inside the field.</li>
+<li><b>History rows carry the story</b>: who took part (real agent logos, and you), its last actions with Activity's glyphs, how it ended and what Memory learned. The reader works the same at every level; Escape closes it.</li>
+<li><b>No colour stripes.</b> Selection is a raised fill and border; layers are told apart by icon and colour.</li>
 </ol><p>Site icons are drawn as letter tiles here; the app would use the page's favicon like Activity does. All data is sample data.</p></aside>
 <script src="shared/ui.js"></script>
 <script>
@@ -592,86 +617,88 @@ const H=[
   files:{n:3,add:61,del:12},checks:[4,5],learned:{state:'gap'},
   tl:[['16:40','run_started','you','You started {task:T-58}'],['16:41','spawn','tacit','opened {@c3} in {place:tacit/main}'],['17:02','worker_state','c3','Qwen3 run took 11 min on this Mac; 4 of 5 checks pass'],['17:18','run_ended','you','You ended it: “one local job at a time”']]},
 ];
-const DAYS={today:['Today','Thu 4 Dec'],yesterday:['Yesterday','Wed 3 Dec']};
+H.find(h=>h.id==='t63').you=true;   /* suggested a You note */
+H.push(
+ {id:'w8',n:'T-8',day:'yesterday',start:'11:20',end:'11:52',dur:'32m',status:'done',place:null,other:true,ws:'Harbor ops',you:true,people:['you','x1'],
+  roles:{you:'Corrected the agent',x1:'Triaged 14 tickets · 30 min'},
+  title:'Triage weekend support tickets',summary:'Codex 1 sorted 14 tickets. When it asked an open question, you asked it to give options and a recommendation instead. The curator suggested keeping that.',
+  files:null,checks:null,learned:{state:'waiting',n:1,scope:'you',notes:[['you','Ask with options and a recommendation',1]]},
+  tl:[['11:20','run_started','you','You started {task:T-8}'],['11:21','spawn','tacit','opened {@x1}'],['11:34','worker_state','x1','asked “How should I group these?”'],['11:36','prompt','you','Give me two or three options and say which one you’d pick.',{to:'x1',decision:true}],['11:52','run_ended','you','ended it: “good, 14 sorted”']]},
+ {id:'w3',n:null,day:'mon',start:'21:05',end:'21:09',dur:'4m',status:'talk',place:null,other:true,ws:'Personal site',you:true,people:['you','c3'],
+  roles:{you:'Set the rule',c3:'Moved the build cache'},
+  title:'Where build caches go',summary:'Claude 3 put a build cache in /tmp. You asked for ~/Library/Caches instead, every time. The curator suggested a You note.',
+  files:null,checks:null,learned:{state:'waiting',n:1,scope:'you',notes:[['you','Put caches in ~/Library/Caches, not /tmp',1]]},
+  tl:[['21:05','worker_state','c3','cached the image builds in /tmp/site-cache'],['21:06','prompt','you','Put caches in ~/Library/Caches, not /tmp. Always.',{to:'c3',decision:true}],['21:09','worker_state','c3','moved the cache to ~/Library/Caches/site']]},
+);
+const DAYS={today:['Today','Thu 4 Dec'],yesterday:['Yesterday','Wed 3 Dec'],mon:['Monday','Mon 1 Dec']};
 
 /* ── State (URL params let the screenshots pick one) ──
-   place: null = whole workdesk, {f} = a folder, {f,t} = a worktree. It is the only "where" on the page. */
-const S={theme:P.get('theme')||'dark',view:P.get('view')||'history',place:null,expanded:new Set(['tacit']),
-  sheet:P.get('sheet')==='1',sel:P.get('sel')||'t64',reader:P.get('reader')==='1',q:P.get('q')||'',qIn:null,
+   place: 'you' | 'workdesk' | '<folder>' | '<folder>/<worktree>'. It is the one highlighted row on the left.
+   tab:   'notes' | 'history'. Two views of that place. The tab stays when you pick another place. */
+const S={theme:P.get('theme')||'dark',place:P.get('place')||'workdesk',tab:P.get('tab')||'notes',wt:P.get('wt')||null,
+  expanded:new Set(['tacit']),sheet:P.get('sheet')==='1',sel:P.get('sel')||null,
+  reader:P.get('reader')?P.get('reader')==='1':innerWidth>1240,q:P.get('q')||'',qIn:null,
   filter:P.get('filter')||'all',paused:false,help:false};
 const parsePlace=s=>{if(!s)return null;const [f,t]=s.split('/');return t?{f,t}:{f};};
-S.place=parsePlace(P.get('place'));if(S.place)S.expanded.add(S.place.f);
+const kindOf=k=>k==='you'||k==='workdesk'?k:k.includes('/')?'worktree':'folder';
+const pf=k=>kindOf(k)==='folder'||kindOf(k)==='worktree'?parsePlace(k):null;
+if(pf(S.place))S.expanded.add(pf(S.place).f);
 S.qIn=parsePlace(P.get('qin'));
 if(P.get('expand'))P.get('expand').split(',').forEach(f=>S.expanded.add(f));
 document.documentElement.dataset.theme=S.theme;
 const SICON={you:'user',workdesk:'desk',folder:'folder',worktree:'branch'};
-const samePlace=(a,b)=>!!a&&!!b&&a.f===b.f&&(a.t||null)===(b.t||null);
 const placeName=p=>p.t?T(p.f,p.t).name:F(p.f).name;
 const placeKey=p=>p.t?`${p.f}/${p.t}`:p.f;
-const inPlace=(h,p)=>!p||(h.place&&h.place[0]===p.f&&(!p.t||h.place[1]===p.t));
+const rowName=k=>{const K=kindOf(k);return K==='you'?'You':K==='workdesk'?'Workdesk':placeName(pf(k));};
+const notesOf=k=>{const K=kindOf(k);if(K==='you'||K==='workdesk')return NOTES[K];const p=pf(k);return p.t?T(p.f,p.t).notes:F(p.f).notes;};
 const tile=(name,c,cls='ti')=>`<span class="${cls}" style="--c:${c}">${ic(name)}</span>`;
-/* place shown as "folder › worktree" with icons; used by both chips */
+/* place shown as "folder › worktree" with icons; used by the search chip */
 const placeLabel=p=>`<span class="f">${ic('folder')}</span>${p.t?`<span>${esc(F(p.f).name)}</span><span class="sep">›</span><span class="t">${ic('branch')}</span>`:''}<span class="nmx">${esc(placeName(p))}</span>`;
 
-/* ── Left bar ── */
-function gets(){const p=S.place,l=[['you',NOTES.you],['workdesk',NOTES.workdesk]];
+/* ── What each level's History covers ── */
+function inLevel(h,k){const K=kindOf(k);if(K==='you')return !!h.you;if(h.other)return false;if(K==='workdesk')return true;
+  const p=pf(k);return !!h.place&&h.place[0]===p.f&&(!p.t||h.place[1]===p.t);}
+const levelH=k=>H.filter(h=>inLevel(h,k));
+const passFilter=(h,f)=>f==='all'||(f==='wait'?(h.status==='wait'||h.learned.state==='waiting'):f==='sugg'?h.learned.state==='waiting':f==='fail'?h.status==='fail':h.learned.state==='gap');
+const narrowed=()=>levelH(S.place).filter(h=>!(kindOf(S.place)==='folder'&&S.wt)||(h.place&&h.place[1]===S.wt));
+const shownH=()=>narrowed().filter(h=>passFilter(h,S.filter));
+function fixSel(){const v=shownH();if(!v.some(h=>h.id===S.sel))S.sel=v[0]?.id||null;}
+
+/* ── Left bar: places only ── */
+function gets(){const p=pf(S.place),l=[['you',NOTES.you],['workdesk',NOTES.workdesk]];
   if(p)l.push(['folder',F(p.f).notes]);if(p&&p.t)l.push(['worktree',T(p.f,p.t).notes]);
   return {layers:l,total:l.reduce((n,[,x])=>n+saved(x).length,0)};}
 function nrow(o){
   const w=o.wait||0;
   const waitEl=o.dot?`<span class="wslot">${w?`<span class="wdot" title="${w} waiting for you"></span>`:''}</span>`:`<span class="wslot">${w?`<span class="wpill" title="${w} waiting for you">${w}</span>`:''}</span>`;
-  return `<div class="nrow ${o.cls||''} ${o.inc?'in':''} ${o.on?'on':''}" style="--c:${o.c}" role="button" tabindex="0" ${o.attrs} ${o.on?'aria-current="page"':''}>
+  return `<div class="nrow ${o.cls||''} ${o.inc?'in':''} ${o.on?'on':''}" style="--c:${o.c}" role="button" tabindex="0" data-pick="${o.key}" ${o.on?'aria-current="page"':''}>
     <span class="inc" ${o.inc?`title="Given to an agent working here"`:''}>${o.inc?ic('check'):''}</span>${o.caret||'<span class="ind"></span>'}${tile(o.icon,o.c)}
     <span class="tx"><span class="nm">${esc(o.name)}</span>${o.sub?`<span class="sub">${o.sub}</span>`:''}</span>
-    ${o.scoped?`<span class="scoped" title="Scoped: History is showing only this place" aria-label="History scoped here">${ic('history')}</span>`:''}${o.who?`<span class="who" title="${o.who.map(x=>PEOPLE[x].name).join(', ')} working here now">${o.who.map(x=>av(x)).join('')}</span>`:''}${o.count===undefined?'':`<span class="cnt ${o.count?'':'zero'}">${o.count||'–'}</span>`}${o.noWait?'':waitEl}</div>`;}
+    ${o.who?`<span class="who" title="${o.who.map(x=>PEOPLE[x].name).join(', ')} working here now">${o.who.map(x=>av(x)).join('')}</span>`:''}<span class="cnt ${o.count?'':'zero'}" title="${o.count} note${o.count===1?'':'s'}">${o.count||'–'}</span>${waitEl}</div>`;}
 function navList(){
-  const p=S.place,g=gets(),live=H.find(h=>h.status==='live');
+  const p=pf(S.place),g=gets();
   const cap=!p?`Every agent here starts with <b>You</b> and <b>Workdesk</b>. Pick a folder or worktree to see what an agent there gets.`
     :p.t?`An agent in <b>${esc(placeName(p))}</b> starts with the <b>4 checked layers</b> <span class="tot">${g.total} notes</span>`
     :`An agent in <b>${esc(placeName(p))}</b> starts with the <b>3 checked layers</b> <span class="tot">${g.total} notes</span> plus its worktree’s notes.`;
-  const scope=(k,sub)=>{const list=NOTES[k];return nrow({c:SCOPES[k][1],icon:SICON[k],name:SCOPES[k][0],sub:esc(sub),count:saved(list).length,wait:waiting(list).length,inc:true,on:S.view===k&&!S.q,attrs:`data-view="${k}"`});};
-  const folders=FOLDERS.map(f=>{const open=S.expanded.has(f.id),fp={f:f.id};
+  const scope=(k,sub)=>{const list=NOTES[k];return nrow({key:k,c:SCOPES[k][1],icon:SICON[k],name:SCOPES[k][0],sub:esc(sub),count:saved(list).length,wait:waiting(list).length,inc:true,on:S.place===k});};
+  const folders=FOLDERS.map(f=>{const open=S.expanded.has(f.id);
     const own=waiting(f.notes).length,all=folderWaiting(f);
-    const row=nrow({c:'var(--s-folder)',icon:'folder',name:f.name,sub:open?esc(f.path):`${f.trees.length} worktrees`,count:saved(f.notes).length,wait:open?own:all,
-      inc:!!p&&p.f===f.id,on:S.view==='place'&&samePlace(p,fp)&&!S.q,scoped:S.view==='history'&&!S.q&&samePlace(p,fp),attrs:`data-place="${f.id}"`,
+    const row=nrow({key:f.id,c:'var(--s-folder)',icon:'folder',name:f.name,sub:open?esc(f.path):`${f.trees.length} worktrees · ${esc(f.path)}`,count:saved(f.notes).length,wait:open?own:all,
+      inc:!!p&&p.f===f.id,on:S.place===f.id,
       caret:`<button class="car" data-expand="${f.id}" aria-expanded="${open}" aria-label="${open?'Hide':'Show'} worktrees of ${esc(f.name)}">${ic('chevron')}</button>`});
-    const trees=open?`<div class="wts" role="group" aria-label="Worktrees of ${esc(f.name)}">${f.trees.map(t=>{const tp={f:f.id,t:t.id};
-      return nrow({cls:'wt',c:'var(--s-tree)',icon:'branch',name:t.name,count:saved(t.notes).length,wait:waiting(t.notes).length,dot:true,who:t.who,
-        inc:samePlace(p,tp),on:S.view==='place'&&samePlace(p,tp)&&!S.q,scoped:S.view==='history'&&!S.q&&samePlace(p,tp),attrs:`data-place="${f.id}/${t.id}"`});}).join('')}</div>`:'';
+    const trees=open?`<div class="wts" role="group" aria-label="Worktrees of ${esc(f.name)}">${f.trees.map(t=>{const k=`${f.id}/${t.id}`;
+      return nrow({key:k,cls:'wt',c:'var(--s-tree)',icon:'branch',name:t.name,count:saved(t.notes).length,wait:waiting(t.notes).length,dot:true,who:t.who,
+        inc:S.place===k,on:S.place===k});}).join('')}</div>`:'';
     return row+trees;}).join('');
-  const hsub=p?`${ic('mapPin')}${H.filter(h=>inPlace(h,p)).length} of ${H.length} in ${esc(placeName(p))}`:live?`<span class="pip"></span>Recording ${live.n} · ${H.length} sessions`:`${H.length} sessions`;
   return `<div class="cap"><div class="cap-k">${ic('layers')}What an agent gets</div><div class="cap-t">${cap}</div></div>
   ${scope('you','Every workdesk')}${scope('workdesk','Tacit development')}
   <div class="nsec">Folders<span class="rt">${FOLDERS.length} · ${treeCount} worktrees</span></div>${folders}
-  <div class="nsep"></div>
-  ${nrow({cls:'hist',c:'var(--cyan)',icon:'history',name:'History',sub:hsub,on:S.view==='history'&&!S.q,attrs:'data-view="history"',noWait:true})}
-  <div class="legend"><span><span class="inc">${ic('check')}</span>given to an agent there</span><span><span class="wdot"></span>waiting for you</span><span><span class="scoped">${ic('history')}</span>History scoped here</span><span>${av('hm')}working there now</span></div>`;}
+  <div class="legend"><span><span class="inc">${ic('check')}</span>given to an agent there</span><span><span class="wdot"></span>waiting for you</span><span>${av('hm')}working there now</span></div>`;}
+const KIND_LABEL={you:'Layer',workdesk:'Layer',folder:'Folder',worktree:'Worktree'};
+const kColor=K=>SCOPES[K][1];
 function navbar(){
-  const p=S.place,all=waiting(NOTES.you).length+FOLDERS.reduce((n,f)=>n+folderWaiting(f),0);
-  let c,icn,name,sub;
-  if(S.view==='history'){c='var(--cyan)';icn='history';name='History';sub=p?`${esc(F(p.f).name)}${p.t?` › ${esc(p.t)}`:''}`:'Whole workdesk';}
-  else if(S.view==='place'){c=p.t?'var(--s-tree)':'var(--s-folder)';icn=p.t?'branch':'folder';name=placeName(p);sub=p.t?`Worktree in ${esc(F(p.f).name)}`:`Folder · ${esc(F(p.f).path)}`;}
-  else {c=SCOPES[S.view][1];icn=SICON[S.view];name=SCOPES[S.view][0];sub=S.view==='you'?'Every workdesk':'Tacit development';}
-  return `<button class="nb" data-sheet aria-expanded="${S.sheet}" aria-label="Layers, places and History">${tile(icn,c)}<span class="tx"><span class="nm">${esc(name)}</span><span class="sub">${sub}</span></span><span class="wpill" title="${all} waiting for you">${all} waiting</span><span class="chev">${ic('down')}</span></button>${S.sheet?`<div class="sheet">${navList()}</div>`:''}`;}
-
-/* ── History view: follows the left-bar place ── */
-const passFilter=(h,f)=>f==='all'||(f==='wait'?(h.status==='wait'||h.learned.state==='waiting'):f==='sugg'?h.learned.state==='waiting':f==='fail'?h.status==='fail':h.learned.state==='gap');
-const placed=()=>H.filter(h=>inPlace(h,S.place));
-const visibleH=()=>placed().filter(h=>passFilter(h,S.filter));
-function fixSel(){if(S.view!=='history')return;const v=visibleH();if(!v.some(h=>h.id===S.sel))S.sel=v[0]?.id||null;}
-function historyView(){const p=S.place,base=placed(),v=visibleH(),live=H.find(h=>h.status==='live');
-  const cnt=k=>base.filter(h=>passFilter(h,k)).length;
-  const crumb=p?`<span class="pchip" title="The place picked on the left">${placeLabel(p)}<button data-clearplace aria-label="Show the whole workdesk" title="Show the whole workdesk">${ic('x')}</button></span>`
-    :`<span class="pchip whole"><span class="d">${ic('desk')}</span>Whole workdesk</span><span class="hint">· open a folder or worktree, then History, to narrow it</span>`;
-  return `<div class="crumb">History <span>/</span> ${crumb}${p?`<button class="btn small quiet notes-here" data-view-place>${ic(p.t?'branch':'folder')}Its notes${ic('chevron')}</button>`:''}</div><h2>${p?`Work in ${esc(placeName(p))}`:'The work behind your memory'}</h2><p class="lead">Who worked on what, how it ended, and what was worth keeping.</p>
-  <div class="record ${S.paused?'paused':''}"><span class="rec-ic"><span class="pip"></span></span><div class="grow"><b>${S.paused?'Recording paused for this workdesk':'Recording this workdesk'}</b><small>${S.paused?'New work won’t enter History until you resume.':`Now: <span class="live-task">${live.n} · ${esc(live.title)}</span> · ${live.start}–now · ${live.dur} ${avs(live.people,16)}`}</small></div><button class="btn quiet" id="help" aria-expanded="${S.help}">What is recorded?</button><button class="btn" id="pause">${ic(S.paused?'play':'pause')}${S.paused?'Resume':'Pause'}</button></div>
-  ${S.help?`<div class="record-copy"><p>Tacit records what you ask, who opened and wired which agents, task progress, browser pages agents visited, and what was saved to Memory. It links to agent conversations stored on your computer.</p><p>No screen recording. Pausing stops new history for this workdesk; agents keep working.</p></div>`:''}
-  <div class="toolbar"><div class="tabs" role="group" aria-label="Show">${[['all','All work',base.length],['wait','Waiting on you',cnt('wait'),1],['sugg','Suggestions',cnt('sugg'),1],['fail','Failed',cnt('fail')],['gap','Evidence gaps',cnt('gap')]].map(([k,l,n,need])=>`<button data-filter="${k}" aria-pressed="${S.filter===k}">${l}<span class="n ${need&&n?'need':''}">${n}</span></button>`).join('')}</div>
-  <span class="of">${v.length} of ${H.length} sessions</span></div>
-  ${v.length?Object.keys(DAYS).map(d=>{const items=v.filter(h=>h.day===d);if(!items.length)return '';const ppl=new Set(items.flatMap(h=>h.people.filter(x=>x!=='you'&&x!=='tacit')));
-    return `<div class="day"><h3>${DAYS[d][0]}</h3><span class="date">${DAYS[d][1]}</span><span class="sum">${items.length} session${items.length>1?'s':''} · ${ppl.size} agent${ppl.size>1?'s':''}</span></div><div class="rows">${items.map(row).join('')}</div>`;}).join('')
-    :`<div class="empty-layer" style="margin-top:18px">${p&&!base.length?`No recorded work in ${esc(placeName(p))} yet.`:'Nothing here matches this filter.'} <button class="btn small" ${p&&!base.length?'data-clearplace':'data-filter="all"'} style="margin-left:6px">${p&&!base.length?'Show the whole workdesk':'Show all work'}</button></div>`}`;}
-
+  const K=kindOf(S.place),all=waiting(NOTES.you).length+FOLDERS.reduce((n,f)=>n+folderWaiting(f),0);
+  return `<button class="nb" data-sheet aria-expanded="${S.sheet}" aria-label="Places">${tile(SICON[K],kColor(K))}<span class="tx"><span class="nm">${esc(rowName(S.place))}</span><span class="sub">${KIND_LABEL[K]} · ${S.tab==='notes'?'Notes':'History'}</span></span><span class="wpill" title="${all} waiting for you">${all}</span><span class="chev">${ic('down')}</span></button>${S.sheet?`<div class="sheet">${navList()}</div>`:''}`;}
 
 /* ── Sentences with chips ── */
 function sentence(s){return esc(s).replace(/\{@(\w+)\}/g,(_,id)=>`<span class="chip">${av(id)}${esc(PEOPLE[id].name)}</span>`)
@@ -682,6 +709,15 @@ function sentence(s){return esc(s).replace(/\{@(\w+)\}/g,(_,id)=>`<span class="c
 const FAV={localhost:['#5b5853','◧'],github:['#24292f','G'],figma:['#a259ff','F']};
 const fav=k=>`<i class="fav" style="--f:${FAV[k][0]}">${FAV[k][1]}</i>`;
 const placeChip=(p,inline)=>p?`<span class="wh"${inline?' style="vertical-align:-4px;height:19px"':''}><span class="f">${ic('folder')}</span>${esc(p[0])}<span class="sep">›</span><span class="t">${ic('branch')}</span>${esc(p[1])}</span>`:`<span class="wh desk">${ic('chat')}Manager chat</span>`;
+/* where a session ran, said once per level: the workdesk shows folder › worktree, a folder shows the worktree,
+   a worktree says nothing (it's all here), You shows the workdesk. Each part is a button that picks that place. */
+function whereChip(h){const K=kindOf(S.place);
+  if(K==='you'||h.other)return h.other?`<span class="wh ws" title="Another workdesk">${ic('desk')}${esc(h.ws)}</span>`:`<button class="whb ws" data-pick="workdesk" title="Open this workdesk">${ic('desk')}Tacit development</button>`;
+  if(!h.place)return `<span class="wh desk">${ic('chat')}Manager chat</span>`;
+  const [f,t]=h.place,tb=`<button class="whb" data-pick="${f}/${t}" title="Open worktree ${esc(t)}"><span class="t">${ic('branch')}</span>${esc(t)}</button>`;
+  if(K==='workdesk')return `<span class="wh pick"><button class="whb" data-pick="${f}" title="Open folder ${esc(f)}"><span class="f">${ic('folder')}</span>${esc(f)}</button><span class="sep">›</span>${tb}</span>`;
+  if(K==='folder')return `<span class="wh pick">${tb}</span>`;
+  return '';}
 const plain=s=>s.replace(/\{@(\w+)\}/g,(_,id)=>PEOPLE[id].name).replace(/\{(?:site|note):\w+\|([^}]+)\}/g,'$1').replace(/\{task:([^}]+)\}/g,'$1').replace(/\{place:([^}]+)\}/g,'$1');
 
 function statusPill(h){
@@ -704,10 +740,10 @@ function nums(h){const o=[];
   return o.join('');}
 
 function row(h){const recent=h.tl.slice(-3);const hidden=h.tl.length-3;
-  return `<div class="hrow ${h.id===S.sel?'sel':''} ${h.status==='live'?'live':''}" role="button" tabindex="0" data-sel="${h.id}" aria-pressed="${h.id===S.sel}">
+  return `<div class="hrow ${READER&&h.id===S.sel?'sel':''} ${h.status==='live'?'live':''}" role="button" tabindex="0" data-sel="${h.id}" aria-pressed="${READER&&h.id===S.sel}">
   <div class="ht"><b>${h.start}</b><span class="dur">${h.dur}</span></div>
   <div class="hm"><div class="htitle"><strong>${esc(h.title)}</strong>${h.n?`<span class="tnum">${h.n}</span>`:''}</div>
-   <div class="hwho">${avs(h.people)}<span>${esc(names(h.people))}</span>${placeChip(h.place)}</div>
+   <div class="hwho">${avs(h.people)}<span>${esc(names(h.people))}</span>${whereChip(h)}</div>
    <ol class="acts">${recent.map(([tm,k,who,text,o])=>`<li>${glyph(k)}<span class="tx">${k==='prompt'?`<b>${esc(PEOPLE[who].name)}:</b> “${esc(text)}”`:`<b>${esc(PEOPLE[who].name)}</b> ${sentence(text)}`}</span><time>${tm}</time></li>`).join('')}${hidden>0?`<li class="more">+ ${hidden} earlier step${hidden>1?'s':''}</li>`:''}</ol></div>
   <div class="hs">${statusPill(h)}${nums(h)}<span class="lk">Memory</span>${learnChip(h)}</div></div>`;}
 
@@ -723,7 +759,7 @@ function reader(){const h=H.find(x=>x.id===S.sel);if(!h)return '<p class="no-hit
     :h.learned.state==='live'?`<div class="honest"><b>Learns when it ends</b>The curator reads this task after it ends and suggests what is worth keeping.</div>`:'';
   const evs=h.tl.map(([tm,k,who,text,o={}])=>`<li class="${o.decision?'decision':''}">${glyph(k)}<div class="eb"><div class="eh" style="--k:${KIND[k][0]}"><span class="kl">${KIND[k][1]}</span><span class="by">${av(who)}${esc(PEOPLE[who].name)}${o.to?` <span style="color:var(--text-muted)">to</span> ${av(o.to)}${esc(PEOPLE[o.to].name)}`:''}</span><time>${tm}</time></div>${k==='prompt'?`<blockquote>${esc(text)}</blockquote>`:`<div class="et">${sentence(text)}</div>`}</div></li>`).join('');
   return `<button class="btn quiet small reader-close" data-close>${ic('x')}Close</button><div class="crumb">${h.n?`${h.n} <span>/</span>`:''} ${DAYS[h.day][0]}, ${h.start}${h.status==='live'?'':`–${h.end}`}</div>
-  <h2>${esc(h.title)}</h2><div class="rtop">${statusPill(h)}${placeChip(h.place)}</div><p class="summary" style="margin-top:10px">${esc(h.summary)}</p>
+  <h2>${esc(h.title)}</h2><div class="rtop">${statusPill(h)}${h.other?`<span class="wh ws">${ic('desk')}${esc(h.ws)}</span>`:placeChip(h.place)}</div><p class="summary" style="margin-top:10px">${esc(h.summary)}</p>
   <div class="tiles">${tiles.map(([a,b,c])=>`<div class="tile"><small>${a}</small><b>${b}</b><span>${c}</span></div>`).join('')}</div>
   <h3>Who was involved <small>${h.people.length}</small></h3><div class="people">${h.people.map(p=>`<div class="person">${av(p,26)}<div style="min-width:0"><b>${esc(PEOPLE[p].name)}</b><small>${esc(h.roles[p]||'')}</small></div></div>`).join('')}</div>
   <h3>What Memory made of it</h3><div class="made">${made}</div>
@@ -731,90 +767,136 @@ function reader(){const h=H.find(x=>x.id===S.sel);if(!h)return '<p class="no-hit
   <details><summary>Show details</summary><pre>Sample record for ${h.n||'conversation'}\n${h.tl.map(([tm,k,who])=>`${tm} ${k.padEnd(14)} ${who}`).join('\n')}</pre></details>
   <div class="rfoot">${h.n?`<button class="btn" data-fake="Opens ${h.n} on the board (mockup)">Open ${h.n}</button>`:''}<span class="grow"></span><button class="btn danger" data-fake="Would ask before forgetting (mockup)">Forget session</button></div>`;}
 
-/* ── Layer and place pages ── */
+/* ── Place pages: one header (place · view), two tabs ── */
 const SRC=[['you','You'],['c8','Curator · T-4'],['x4','Codex 4 · T-3']];
 function cards(list){const s=saved(list);return s.length?`<div class="cards">${s.map((t,i)=>{const [who,lbl]=SRC[i%3],use=[9,7,5,8,6][i%5];
   return `<div class="card"><b>${esc(t)}</b><div class="src">${av(who)}<span>${esc(lbl)}${who==='you'?'':i}</span><span class="use" title="Given to ${use} of the last 10 agents here"><span class="meter"><i style="width:${use*10}%"></i></span>${use}/10</span></div></div>`;}).join('')}</div>`:'';}
 function joining(list,k){const w=waiting(list);return w.length?`<div class="joining"><h4>${w.length} waiting to join this ${k}</h4>${w.map(t=>`<div class="prop"><b>${esc(t)}</b><button class="btn small quiet" data-fake="Not now (mockup)">Not now</button><button class="btn small primary" data-fake="Saved (mockup)">Save</button></div>`).join('')}</div>`:'';}
-function getsRow(me){const g=gets();
-  const lp=([k,list])=>{const p=S.place,name=k==='folder'?F(p.f).name:k==='worktree'?p.t:SCOPES[k][0];
-    const attrs=k==='you'||k==='workdesk'?`data-view="${k}"`:`data-place="${k==='folder'?p.f:placeKey(p)}"`;
-    return `<button class="lp ${k===me?'me':''}" style="--c:${SCOPES[k][1]}" ${attrs}>${tile(SICON[k],SCOPES[k][1])}${esc(name)}<small>${saved(list).length}</small></button>`;};
+function getsRow(me){const g=gets(),p=pf(S.place);
+  const lp=([k,list])=>{const name=k==='folder'?F(p.f).name:k==='worktree'?p.t:SCOPES[k][0];
+    const key=k==='you'||k==='workdesk'?k:k==='folder'?p.f:placeKey(p);
+    return `<button class="lp ${k===me?'me':''}" style="--c:${SCOPES[k][1]}" data-pick="${key}">${tile(SICON[k],SCOPES[k][1])}${esc(name)}<small>${saved(list).length}</small></button>`;};
   return `<div class="gets"><span class="gets-l">An agent here starts with</span>${g.layers.map(lp).join('<span class="lp-plus">+</span>')}<span class="lp-eq">= <b>${g.total}</b> notes</span></div>`;}
-function pastWork(hist,p){return `<div class="shelf-h"><h3>Past work here</h3><span>${hist.length}</span>${hist.length?`<button class="btn small quiet" data-hist-here>${ic('history')}Open in History</button>`:''}</div>${hist.length?`<div class="mini">${hist.map(h=>`<button data-go-history="${h.id}"><time>${h.start}</time><span class="tt">${esc(h.title)}</span>${avs(h.people,18)}${statusPill(h)}</button>`).join('')}</div>`:`<div class="empty-layer">No recorded work in this place yet.</div>`}`;}
-function placeView(){const p=S.place,f=F(p.f),t=p.t&&T(p.f,p.t),list=t?t.notes:f.notes,k=t?'worktree':'folder',c=SCOPES[k][1];
+
+function pageHead(){const K=kindOf(S.place),p=pf(S.place),c=kColor(K);
+  const crumb=K==='you'?'Layer · follows you to every workdesk':K==='workdesk'?'Layer · Tacit development':K==='folder'?`Folder · ${esc(F(p.f).path)}`:`Worktree in ${esc(F(p.f).name)}`;
+  const t=p&&p.t?T(p.f,p.t):null;
   const who=t&&t.who?`<span class="who">${t.who.map(x=>av(x)).join('')}${esc(names(t.who))} working here now</span>`:'';
-  return `<div class="crumb">${k==='folder'?`Folder · ${esc(f.path)}`:`Worktree in ${esc(f.name)}`}</div>
-  <div class="h2row">${tile(SICON[k],c)}<h2 style="margin:0">${esc(t?t.name:f.name)}</h2>${who}</div>
-  <p class="lead">${t?'True on this branch only. An agent opened here gets these notes on top of its folder’s.':'What every agent should know about this repository, in every worktree.'}</p>
-  ${getsRow(k)}${joining(list,k)}
-  <div class="shelf-h"><h3>Notes</h3><span>${saved(list).length}</span></div>${cards(list)||`<div class="empty-layer">No notes here yet. When a task in this ${k} ends, the curator suggests what to keep.</div>`}
-  ${t?'':`<div class="shelf-h"><h3>Worktrees</h3><span>${f.trees.length}</span></div><div class="wtgrid">${f.trees.map(x=>{const w=waiting(x.notes).length;return `<button class="wcard" data-place="${f.id}/${x.id}">${tile('branch','var(--s-tree)')}<span style="min-width:0;flex:1"><b>${esc(x.name)}</b><small>${saved(x.notes).length} note${saved(x.notes).length===1?'':'s'}${w?`<span class="w">· ${w} waiting</span>`:''}</small></span>${x.who?`<span class="who">${x.who.map(y=>av(y)).join('')}</span>`:''}</button>`;}).join('')}</div>`}
-  ${pastWork(H.filter(h=>inPlace(h,p)),p)}`;}
-function scopeView(k){const list=NOTES[k],c=SCOPES[k][1];
-  return `<div class="crumb">${k==='you'?'Every workdesk':'This workdesk'}</div><div class="h2row">${tile(SICON[k],c)}<h2 style="margin:0">${k==='you'?'You':'Tacit development'}</h2></div>
-  <p class="lead">${k==='you'?'Your preferences. They follow you to every workdesk, so every agent gets them.':'Goals and decisions for this workdesk. Every agent here gets them, in every folder.'}</p>
-  ${joining(list,'layer')}<div class="shelf-h"><h3>Notes</h3><span>${saved(list).length}</span></div>${cards(list)}
-  ${k==='workdesk'?`<div class="shelf-h"><h3>Conversations with the manager</h3><span>${H.filter(h=>!h.place).length}</span></div><div class="mini">${H.filter(h=>!h.place).map(h=>`<button data-go-history="${h.id}"><time>${h.start}</time><span class="tt">${esc(h.title)}</span>${avs(h.people,18)}${statusPill(h)}</button>`).join('')}</div>`:''}`;}
+  const nN=saved(notesOf(S.place)).length,nH=levelH(S.place).length;
+  const tab=(k,icn,label,n)=>`<button role="tab" data-tab="${k}" aria-selected="${S.tab===k}" id="tab-${k}">${ic(icn)}${label}<span class="n">${n}</span></button>`;
+  return `<div class="crumb">${crumb}</div>
+  <div class="h2row">${tile(SICON[K],c)}<h2 style="margin:0">${esc(rowName(S.place))}<span class="vw"> · ${S.tab==='notes'?'Notes':'History'}</span></h2>${who}</div>
+  <div class="vtabs" role="tablist" aria-label="View of ${esc(rowName(S.place))}">${tab('notes','layers','Notes',nN)}${tab('history','history','History',`${nH} session${nH===1?'':'s'}`)}</div>`;}
+
+/* Notes tab: the layer's notes, plus a short look at recent work here */
+function notesTab(){const K=kindOf(S.place),p=pf(S.place),list=notesOf(S.place);
+  const lead={you:'Your preferences. They follow you to every workdesk, so every agent gets them.',
+    workdesk:'Goals and decisions for this workdesk. Every agent here gets them, in every folder.',
+    folder:'What every agent should know about this repository, in every worktree.',
+    worktree:'True on this branch only. An agent opened here gets these notes on top of its folder’s.'}[K];
+  const f=p&&F(p.f),recent=levelH(S.place).slice(0,3),all=levelH(S.place).length;
+  return `<p class="lead" style="margin-top:14px">${lead}</p>
+  ${p?getsRow(K):''}${joining(list,K==='you'||K==='workdesk'?'layer':K)}
+  <div class="shelf-h"><h3>Notes</h3><span>${saved(list).length}</span></div>${cards(list)||`<div class="empty-layer">No notes here yet. When work in this ${K} ends, the curator suggests what to keep.</div>`}
+  ${K==='folder'?`<div class="shelf-h"><h3>Worktrees</h3><span>${f.trees.length}</span></div><div class="wtgrid">${f.trees.map(x=>{const w=waiting(x.notes).length;return `<button class="wcard" data-pick="${f.id}/${x.id}">${tile('branch','var(--s-tree)')}<span style="min-width:0;flex:1"><b>${esc(x.name)}</b><small>${saved(x.notes).length} note${saved(x.notes).length===1?'':'s'}${w?`<span class="w">· ${w} waiting</span>`:''}</small></span>${x.who?`<span class="who">${x.who.map(y=>av(y)).join('')}</span>`:''}</button>`;}).join('')}</div>`:''}
+  <div class="shelf-h"><h3>${K==='you'?'Recent work that taught Memory about you':'Recent work here'}</h3><span>${recent.length<all?`${recent.length} of ${all}`:all}</span>${all?`<button class="btn small quiet seeall" data-tab="history">See all in History<span aria-hidden="true">→</span></button>`:''}</div>
+  ${recent.length?`<div class="mini">${recent.map(h=>`<button data-go="${h.id}"><time>${h.day==='today'?h.start:DAYS[h.day][0].slice(0,3)}</time><span class="tt">${esc(h.title)}</span>${avs(h.people,18)}${statusPill(h)}</button>`).join('')}</div>`
+    :`<div class="empty-layer">${emptyText(K,p)}</div>`}`;}
+
+function emptyBody(K){return {you:'When a session saves or changes a You note, or you correct an agent, it shows up here.',
+  workdesk:'Work appears here as soon as an agent runs.',folder:'When an agent works in any of its worktrees, the session shows up here.',
+  worktree:'When an agent works on this branch, the session shows up here, with who took part and what Memory kept.'}[K];}
+function emptyText(K,p){return K==='you'?'Nothing has taught Memory about you yet. When a session saves or changes a You note, or you correct an agent, it shows up here.'
+  :K==='workdesk'?'Nothing recorded on this workdesk yet. Work starts appearing here as soon as an agent runs.'
+  :K==='folder'?`No recorded work in ${esc(F(p.f).name)} yet. When an agent works in any of its worktrees, the session shows up here.`
+  :`No recorded work on ${esc(p.t)} yet. When an agent works on this branch, the session shows up here, with who took part and what Memory kept.`;}
+
+/* History tab: what this level covers, then its sessions */
+function historyTab(){const K=kindOf(S.place),p=pf(S.place),base=levelH(S.place),nar=narrowed(),v=shownH(),live=H.find(h=>h.status==='live');
+  const scope={workdesk:`All work on this workdesk, in every folder`,
+    folder:`Work in <b>${esc(p?F(p.f).name:'')}</b>, across its ${p?F(p.f).trees.length:0} worktrees`,
+    worktree:`Work on this branch only`,
+    you:`Where Memory learned about you, across all workdesks`}[K];
+  const sub={workdesk:'Each session shows where it ran. Click a folder or worktree to go there.',
+    folder:'Narrow to one worktree below, or pick it on the left to see its notes too.',
+    worktree:p?`Also listed in <button class="lnk" data-pick="${p.f}">${esc(F(p.f).name)}’s History</button>, with its other worktrees.`:'',
+    you:'Sessions that saved or changed a You note, and your corrections.'}[K];
+  let html=`<div class="scopeline" style="--c:${kColor(K)}">${ic(K==='you'?'user':K==='workdesk'?'desk':K==='folder'?'folder':'branch')}<span>${scope}</span><small>${sub}</small></div>`;
+  if(K==='workdesk')html+=`<div class="record ${S.paused?'paused':''}"><span class="rec-ic"><span class="pip"></span></span><div class="grow"><b>${S.paused?'Recording paused for this workdesk':'Recording this workdesk'}</b><small>${S.paused?'New work won’t enter History until you resume.':`Now: <span class="live-task">${live.n} · ${esc(live.title)}</span> · ${live.start}–now · ${live.dur} ${avs(live.people,16)}`}</small></div><button class="btn quiet" id="help" aria-expanded="${S.help}">What is recorded?</button><button class="btn" id="pause">${ic(S.paused?'play':'pause')}${S.paused?'Resume':'Pause'}</button></div>
+  ${S.help?`<div class="record-copy"><p>Tacit records what you ask, who opened and wired which agents, task progress, browser pages agents visited, and what was saved to Memory. It links to agent conversations stored on your computer.</p><p>No screen recording. Pausing stops new history for this workdesk; agents keep working.</p></div>`:''}`;
+  if(K==='folder'&&base.length){const f=F(p.f);
+    const withWork=f.trees.filter(t=>base.some(h=>h.place[1]===t.id)),quiet=f.trees.length-withWork.length;
+    html+=`<div class="wtchips" role="group" aria-label="Narrow to a worktree"><span class="wtl">Worktree</span><button class="wtc all" data-wt="*" aria-pressed="${!S.wt}">All ${f.trees.length}<span class="n">${base.length}</span></button>${withWork.map(t=>{const n=base.filter(h=>h.place[1]===t.id).length;
+      return `<button class="wtc" data-wt="${t.id}" aria-pressed="${S.wt===t.id}">${ic('branch')}${esc(t.name)}<span class="n">${n}</span></button>`;}).join('')}${quiet?`<span class="wtq" title="${esc(f.trees.filter(t=>!withWork.includes(t)).map(t=>t.name).join(', '))}">${quiet} more with no recorded work</span>`:''}</div>`;}
+  if(!base.length)return html+`<div class="empty-layer big">${ic('history')}<b>${K==='you'?'Nothing has taught Memory about you yet':K==='workdesk'?'Nothing recorded on this workdesk yet':`No recorded work on ${esc(K==='folder'?F(p.f).name:p.t)} yet`}</b><span>${emptyBody(K)}</span>${K==='worktree'?`<button class="btn small" data-pick="${p.f}">${ic('folder')}See all work in ${esc(F(p.f).name)}</button>`:K==='folder'?`<button class="btn small" data-pick="workdesk">${ic('desk')}See all work on this workdesk</button>`:''}</div>`;
+  const cnt=k=>nar.filter(h=>passFilter(h,k)).length;
+  html+=`<div class="toolbar"><div class="tabs" role="group" aria-label="Show">${[['all','All',nar.length],['wait','Waiting on you',cnt('wait'),1],['sugg','Suggestions',cnt('sugg'),1],['fail','Failed',cnt('fail')],['gap','Evidence gaps',cnt('gap')]].map(([k,l,n,need])=>`<button data-filter="${k}" aria-pressed="${S.filter===k}">${l}<span class="n ${need&&n?'need':''}">${n}</span></button>`).join('')}</div>
+  <span class="of">${v.length===base.length?`${v.length} session${v.length===1?'':'s'}`:`${v.length} of ${base.length} sessions`}</span></div>`;
+  html+=v.length?Object.keys(DAYS).map(d=>{const items=v.filter(h=>h.day===d);if(!items.length)return '';const ppl=new Set(items.flatMap(h=>h.people.filter(x=>x!=='you'&&x!=='tacit')));
+    return `<div class="day"><h3>${DAYS[d][0]}</h3><span class="date">${DAYS[d][1]}</span><span class="sum">${items.length} session${items.length>1?'s':''} · ${ppl.size} agent${ppl.size>1?'s':''}</span></div><div class="rows">${items.map(row).join('')}</div>`;}).join('')
+    :`<div class="empty-layer" style="margin-top:18px">Nothing here matches this filter. <button class="btn small" data-filter="all" style="margin-left:6px">Show all</button></div>`;
+  return html;}
+function pageView(){return pageHead()+`<div role="tabpanel" aria-labelledby="tab-${S.tab}">${S.tab==='notes'?notesTab():historyTab()}</div>`;}
 
 /* ── Search: everywhere by default, grouped by place; a chip in the field narrows it ── */
 function searchView(){const q=S.q.toLowerCase(),hl=t=>esc(t).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'ig'),m=>`<mark>${m}</mark>`);
   const match=t=>t.toLowerCase().includes(q);
   const noteHits=(list,sc)=>list.filter(match).map(t=>{const w=t.startsWith('?');t=w?t.slice(1):t;return `<button class="hit" style="--c:${SCOPES[sc][1]}" data-fake="Opens the note (mockup)"><span class="sd"></span><span class="tt">${hl(t)}</span>${w?'<small class="w">waiting for you</small>':`<small>${SCOPES[sc][0]}</small>`}</button>`;}).join('');
-  const histHits=fn=>H.filter(h=>fn(h)&&(match(h.title)||match(h.summary)||h.tl.some(e=>match(plain(e[3]))))).map(h=>`<button class="hit" data-go-history="${h.id}">${avs(h.people,18)}<span class="tt">${hl(h.title)}</span><small>${h.n||'Conversation'} · ${DAYS[h.day][0]}</small></button>`).join('');
+  const histHits=fn=>H.filter(h=>!h.other&&fn(h)&&(match(h.title)||match(h.summary)||h.tl.some(e=>match(plain(e[3]))))).map(h=>`<button class="hit" data-go-history="${h.id}">${avs(h.people,18)}<span class="tt">${hl(h.title)}</span><small>${h.n||'Conversation'} · ${DAYS[h.day][0]}</small></button>`).join('');
   const cnt=s=>(s.match(/class="hit"/g)||[]).length;
-  const n=S.qIn;let groups=[],total=0;
+  const n=S.qIn,cur=pf(S.place);let groups=[],total=0;
   const group=(head,body)=>{if(!body)return;total+=cnt(body);groups.push(`<div class="sgroup"><div class="sg-head">${head}</div>${body}</div>`);};
   if(!n){
     group(`${tile('user','var(--s-you)')}<b>You</b><span>every workdesk</span>`,noteHits(NOTES.you,'you'));
     group(`${tile('desk','var(--s-desk)')}<b>Workdesk</b><span>Tacit development</span>`,noteHits(NOTES.workdesk,'workdesk')+histHits(h=>!h.place));}
-  const order=n?[F(n.f)]:S.place?[F(S.place.f),...FOLDERS.filter(f=>f.id!==S.place.f)]:FOLDERS;
+  const order=n?[F(n.f)]:cur?[F(cur.f),...FOLDERS.filter(f=>f.id!==cur.f)]:FOLDERS;
   order.forEach(f=>{let body='';
     if(!n||!n.t){const fh=noteHits(f.notes,'folder');if(fh)body+=`<div class="sg-sub whole">${ic('folder')}<b>Whole folder</b></div>`+fh;}
-    f.trees.filter(t=>!n||!n.t||t.id===n.t).forEach(t=>{const th=noteHits(t.notes,'worktree')+histHits(h=>h.place&&h.place[0]===f.id&&h.place[1]===t.id)+(match(t.name)?`<button class="hit" data-place="${f.id}/${t.id}" data-open="1"><span style="color:var(--s-tree);display:grid">${ic('branch')}</span><span class="tt">Worktree ${hl(t.name)}</span><small>${saved(t.notes).length} note${saved(t.notes).length===1?'':'s'}</small></button>`:'');
+    f.trees.filter(t=>!n||!n.t||t.id===n.t).forEach(t=>{const th=noteHits(t.notes,'worktree')+histHits(h=>h.place&&h.place[0]===f.id&&h.place[1]===t.id)+(match(t.name)?`<button class="hit" data-pick="${f.id}/${t.id}"><span style="color:var(--s-tree);display:grid">${ic('branch')}</span><span class="tt">Worktree ${hl(t.name)}</span><small>${saved(t.notes).length} note${saved(t.notes).length===1?'':'s'}</small></button>`:'');
       if(th)body+=`<div class="sg-sub">${ic('branch')}<b>${esc(t.name)}</b>${n?'':`<button class="btn small quiet" data-qin="${f.id}/${t.id}" title="Only search in ${esc(t.name)}">${ic('search')}<span class="lbl">Only here</span></button>`}</div>`+th;});
-    const here=S.place&&S.place.f===f.id;
-    group(`${tile('folder','var(--s-folder)')}<b>${esc(f.name)}</b><span>${esc(f.path)}</span>${here?'<span class="here">picked</span>':''}<span class="go" style="display:flex;gap:4px">${n?'':`<button class="btn small quiet" data-qin="${f.id}">${ic('search')}Only search here</button>`}<button class="btn small quiet" data-place="${f.id}" data-open="1">Open</button></span>`,body);});
+    const here=cur&&cur.f===f.id;
+    group(`${tile('folder','var(--s-folder)')}<b>${esc(f.name)}</b><span>${esc(f.path)}</span>${here?'<span class="here">picked</span>':''}<span class="go" style="display:flex;gap:4px">${n?'':`<button class="btn small quiet" data-qin="${f.id}">${ic('search')}Only search here</button>`}<button class="btn small quiet" data-pick="${f.id}">Open</button></span>`,body);});
   const where=n?`in ${esc(n.t?`${F(n.f).name} › ${n.t}`:F(n.f).name)}`:`everywhere: You, Workdesk, ${FOLDERS.length} folders, ${treeCount} worktrees`;
-  const narrow=!n&&S.place?` <button class="btn small quiet" data-qin="${placeKey(S.place)}" style="vertical-align:1px">${ic('search')}Only search in ${esc(placeName(S.place))}</button>`:'';
+  const narrow=!n&&cur?` <button class="btn small quiet" data-qin="${placeKey(cur)}" style="vertical-align:1px">${ic('search')}Only search in ${esc(placeName(cur))}</button>`:'';
   const widen=n?` <button class="btn small quiet" data-qclear style="vertical-align:1px">Search everywhere</button>`:'';
   return `<div class="crumb">Search <span>/</span> ${where}</div><h2>“${esc(S.q)}”</h2><p class="lead">${total} match${total===1?'':'es'} in notes and past work.${narrow}${widen}</p>${groups.join('')||`<p class="no-hits">Nothing matches${n?' here. Remove the chip to search everywhere.':'.'}</p>`}`;}
 
 /* ── Render + events ── */
+let READER=false;
 function render(){
-  if(!S.q&&S.view!=='history')S.last={view:S.view,place:S.place};
+  READER=!S.q&&S.tab==='history'&&S.reader&&!!S.sel&&shownH().some(h=>h.id===S.sel);
   document.getElementById('nav').innerHTML=navList();
   document.getElementById('navbar').innerHTML=navbar();
   const content=document.getElementById('content'),rd=document.getElementById('reader');
-  const showReader=!S.q&&S.view==='history';
-  content.innerHTML=S.q?searchView():S.view==='history'?historyView():S.view==='place'?placeView():scopeView(S.view);
-  rd.innerHTML=showReader?reader():'';rd.style.display=showReader?'':'none';
-  rd.classList.toggle('opened',S.reader&&showReader);
-  document.querySelector('.body').style.gridTemplateColumns=showReader?'':'var(--cols-noreader)';
+  content.innerHTML=S.q?searchView():pageView();
+  rd.innerHTML=READER?reader():'';rd.style.display=READER?'':'none';
+  rd.classList.toggle('opened',READER);
+  document.querySelector('.body').style.gridTemplateColumns=READER?'':'var(--cols-noreader)';
   const n=S.qIn;
   document.getElementById('qchip').innerHTML=n?`<span class="qchip" title="Searching only here"><span class="lbl">in</span>${placeLabel(n)}<button data-qclear aria-label="Search everywhere" title="Search everywhere">${ic('x')}</button></span>`:'';
   qEl.placeholder=n?`Search ${placeName(n)}`:'Search notes and past work everywhere';
   document.getElementById('theme').innerHTML=ic(S.theme==='dark'?'sun':'moon');
 }
 const clearQ=()=>{S.q='';qEl.value='';S.qIn=null;};
+function pick(k){S.place=k;S.wt=null;const p=pf(k);if(p)S.expanded.add(p.f);clearQ();S.sheet=false;fixSel();}
 document.addEventListener('click',e=>{
   if(e.target.closest('#search')&&!e.target.closest('button'))qEl.focus();
-  const el=e.target.closest('[data-expand],[data-sel],[data-view],[data-place],[data-clearplace],[data-view-place],[data-hist-here],[data-filter],[data-close],[data-go-history],[data-sheet],[data-fake],[data-qin],[data-qclear],#pause,#help,#theme,#dn-btn');if(!el)return;
+  const el=e.target.closest('[data-expand],[data-pick],[data-tab],[data-wt],[data-filter],[data-sel],[data-close],[data-go],[data-go-history],[data-sheet],[data-fake],[data-qin],[data-qclear],#pause,#help,#theme,#dn-btn');if(!el)return;
+  if(el.disabled)return;
   const d=el.dataset;
   if(el.id==='dn-btn'){document.getElementById('dn').classList.toggle('open');return;}
   if(d.fake){e.stopPropagation();toast(d.fake);return;}
   if(d.expand){S.expanded.has(d.expand)?S.expanded.delete(d.expand):S.expanded.add(d.expand);}
-  else if(d.sel){S.sel=d.sel;S.reader=true;}
-  else if(d.place){S.place=parsePlace(d.place);S.expanded.add(S.place.f);
-    S.view='place';  /* a layer or place row always opens its notes; History is only ever the History row */
-    clearQ();S.sheet=false;fixSel();}
-  else if(d.view){S.view=d.view;clearQ();S.sheet=false;fixSel();}
-  else if(d.clearplace!==undefined){S.place=null;fixSel();}
-  else if(d.viewPlace!==undefined){S.view='place';}
-  else if(d.histHere!==undefined){S.view='history';S.filter='all';fixSel();}
+  else if(d.pick){pick(d.pick);}                                   /* any place, anywhere: the tab you're on stays */
+  else if(d.tab){S.tab=d.tab;fixSel();}
+  else if(d.wt){S.wt=d.wt==='*'?null:d.wt;fixSel();}
   else if(d.filter){S.filter=d.filter;fixSel();}
+  else if(d.sel){S.sel=d.sel;S.reader=true;}
   else if(d.close!==undefined){S.reader=false;}
-  else if(d.goHistory){const h=H.find(x=>x.id===d.goHistory);S.view='history';S.sel=h.id;S.reader=true;clearQ();S.filter='all';if(!inPlace(h,S.place))S.place=null;}
+  else if(d.go){S.tab='history';S.wt=null;S.filter='all';S.sel=d.go;S.reader=true;}
+  else if(d.goHistory){const h=H.find(x=>x.id===d.goHistory);
+    if(!inLevel(h,S.place))S.place=h.other?'you':'workdesk';
+    S.tab='history';S.wt=null;S.filter='all';S.sel=h.id;S.reader=true;clearQ();}
   else if(d.sheet!==undefined){S.sheet=!S.sheet;}
   else if(d.qin){S.qIn=parsePlace(d.qin);qEl.focus();}
   else if(d.qclear!==undefined){S.qIn=null;qEl.focus();}
@@ -825,8 +907,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
     if(S.sheet)S.sheet=false;
-    else if(S.q){clearQ();}
-    else if(S.view==='history'){S.reader=false;S.view=S.last.view;S.place=S.last.place;}  /* back to the last notes view */
+    else if(S.q)clearQ();
+    else if(READER)S.reader=false;                                  /* the reader closes the same way at every level */
     render();}
   if((e.key==='Enter'||e.key===' ')&&e.target.matches('.hrow,.nrow')){e.preventDefault();e.target.click();}
   if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();qEl.focus();}});
@@ -836,6 +918,5 @@ qEl.addEventListener('keydown',e=>{if(e.key==='Backspace'&&!qEl.value&&S.qIn){S.
 document.getElementById('rail').outerHTML=UI.rail(true);document.querySelector('[title="Activity"]')?.remove();
 document.getElementById('search-ic').outerHTML=ic('search');
 if(P.get('notes')==='1')document.getElementById('dn').classList.add('open');
-S.last=S.view!=='history'?{view:S.view,place:S.place}:S.place?{view:'place',place:S.place}:{view:'workdesk',place:null};
 fixSel();render();
 </script></body></html>
