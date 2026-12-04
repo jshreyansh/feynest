@@ -867,8 +867,10 @@ test("closed-window task lookup uses saved names and folders but main's live PTY
   const snapshot = { workspace: { activeCanvasId: "desk", canvases: [{ id: "desk", workspaceManagerTerminalId: "mgr", scene: { projects: [{ worktrees: [{ path: "/repo", terminals: [
     { id: "mgr", type: "codex", title: "codex", agentName: "Manager", ptyId: 999 },
     { id: "worker", type: "claude", title: "claude", agentName: "Reviewer", customTitle: "My reviewer", ptyId: 888 },
+    { id: "opened", type: "claude", title: "claude", origin: "agent", parentTerminalId: "mgr" },
   ] }] }] } }] } };
-  assert.deepEqual(taskTerminalFromSnapshot(snapshot, "worker", 7), { id: "worker", type: "claude", name: "My reviewer", workdesk: "desk", worktree: "/repo", ptyId: 7, manager: false, here: true });
+  assert.deepEqual(taskTerminalFromSnapshot(snapshot, "worker", 7), { id: "worker", type: "claude", name: "My reviewer", workdesk: "desk", worktree: "/repo", ptyId: 7, manager: false, here: true, openedBy: null });
+  assert.equal(taskTerminalFromSnapshot(snapshot, "opened", null)?.openedBy, "mgr", "who opened it, for who's told when its task comes back");
   const manager = taskTerminalFromSnapshot(snapshot, "mgr", null)!;
   assert.equal(manager.manager, true);
   assert.equal(manager.ptyId, null, "persisted PTY ids never become live ownership");

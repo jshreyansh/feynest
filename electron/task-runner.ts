@@ -30,6 +30,8 @@ export interface TaskTerminal {
   /** Its workdesk is the one open. The others' agents are stopped until theirs is. */
   here: boolean;
   ptyId?: number | null;
+  /** The agent that opened it, when one did (a manager opening a worker). */
+  openedBy?: string | null;
 }
 
 export interface SnapshotView {
@@ -737,7 +739,7 @@ export class TaskRunner {
     }
     const elsewhere = this.triesAt(me.id, (t) => T.isLive(t.state)).find((x) => x.task.id !== task.id);
     if (elsewhere) throw new T.TaskError(`You're on T-${elsewhere.task.n}. Finish it, or say what's left, first.`, 409);
-    const saved = this.change(task, `terminal:${me.id}`, (t, ctx) => T.handOver(t, ctx, { part, terminal: me.id, name: me.name, took: true, ...(me.worktree ? { worktree: me.worktree } : {}) }));
+    const saved = this.change(task, `terminal:${me.id}`, (t, ctx) => T.handOver(t, ctx, { part, terminal: me.id, name: me.name, took: true, ...(me.worktree ? { worktree: me.worktree } : {}), ...(me.openedBy && me.openedBy !== me.id ? { handedBy: `terminal:${me.openedBy}` } : {}) }));
     const tokens = this.deps.tokens(me.id);
     if (tokens !== null) this.tokensAt.set(saved.tries.at(-1)!.id, tokens);
     return saved;

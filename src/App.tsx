@@ -1114,6 +1114,10 @@ export function App() {
 
       getActiveCanvasId: () => getActiveCanvas().id,
 
+      // Who a task that comes back is told about, when whoever handed it out is gone
+      // (electron/manager-notices.ts).
+      workdeskManagerOf: (canvasId: string) => getWorkspaceManagerTerminalId(canvasId),
+
       // Why a manager's tool was refused (notManagerText in shared/manager-role.ts).
       workdeskManager: (terminalId: string) => {
         const id = getWorkspaceManagerTerminalId();
@@ -1156,6 +1160,7 @@ export function App() {
             ptyId: getLivePtyId(id),
             manager: getWorkspaceManagerTerminalId() === id,
             here: true,
+            openedBy: found.terminal.origin === "agent" ? (found.terminal.parentTerminalId ?? null) : null,
           };
         }
         for (const canvas of canvases) {
@@ -1164,7 +1169,7 @@ export function App() {
             for (const worktree of project.worktrees) {
               const terminal = worktree.terminals.find((x) => x.id === id);
               if (!terminal) continue;
-              return { id, name: agentNames(agentsIn(canvas.scene.projects)).get(id) ?? terminal.title, type: terminal.type, workdesk: canvas.id, worktree: worktree.path, ptyId: null, manager: canvas.workspaceManagerTerminalId === id, here: false };
+              return { id, name: agentNames(agentsIn(canvas.scene.projects)).get(id) ?? terminal.title, type: terminal.type, workdesk: canvas.id, worktree: worktree.path, ptyId: null, manager: canvas.workspaceManagerTerminalId === id, here: false, openedBy: terminal.origin === "agent" ? (terminal.parentTerminalId ?? null) : null };
             }
           }
         }

@@ -217,3 +217,27 @@ test("when the wire's role couldn't be loaded, the work still goes and the sende
   assert.match(h.typed[0].text, /TRACKED/);
   assert.match(String((result as { role_problem?: string }).role_problem), /role "designer" couldn't be loaded/);
 });
+
+// A manager running as a chat has no PTY, and takes messages all the same.
+
+const managerChat: WireEnd = { kind: "terminal", id: "mgr", title: "Manager", direction: "both_ways", carries: true, can: ["tell", "ask", "hand_off"], ptyId: null, chat: true, terminalType: "claude", worktreePath: "/tmp/w" };
+
+test("send_to_connected, ask and hand_off reach a manager running as a chat", async () => {
+  const h = harness([managerChat]);
+  const told = await sendAlongWires(h.deps, "me", { message: "T-3 is done", to: "mgr" });
+  assert.equal(told.ok, true);
+  assert.deepEqual(h.typed, [{ terminalId: "mgr", text: "[From claude (terminal me), over a wire on the canvas] T-3 is done" }]);
+  const a = askHarness([managerChat]);
+  const asked = await askAlongWire(a.deps, "me", { to: "mgr", question: "Which folder?" });
+  assert.equal(asked.ok, true);
+  assert.match(a.sent[0].text, /^\[Question from Claude/);
+  const handed = await handOffAlongWire(handOffDeps(harness([managerChat])), "me", { to: "mgr", work: "Over to you" });
+  assert.equal(handed.ok, true);
+});
+
+test("a stopped chat, with no PTY either, is still not running", async () => {
+  const stopped = { ...managerChat, chat: false };
+  const result = await sendAlongWires(harness([stopped]).deps, "me", { message: "hi" });
+  assert.match(result.delivered[0].reason ?? "", /isn't running/);
+  await rejects(askAlongWire(askHarness([stopped]).deps, "me", { to: "mgr", question: "hi" }), "not_running");
+});

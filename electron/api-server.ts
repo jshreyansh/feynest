@@ -86,6 +86,17 @@ import type { WorkerCaps } from "../shared/worker-cap";
 
 interface ApiServerDeps {
   getWindow: () => BrowserWindow | null;
+  /**
+   * Terminals running as a chat (electron/manager-chat/chat-engine.ts), which
+   * have no PTY. A message sent to one goes into the chat, whose agent takes it
+   * after the turn it's in, or starts a turn with it when idle.
+   */
+  chat?: {
+    running(terminalId: string): boolean;
+    send(terminalId: string, text: string): boolean;
+    /** It takes a message sent mid-turn into that turn (Codex steers); the others run it as the next turn. */
+    steers(terminalId: string): boolean;
+  };
   /** The agent the person assigned to curate memory, if any (electron/curator-agent-runner.ts). */
   curatorAgent?: () => {
     terminal: string;
@@ -231,6 +242,8 @@ export class ApiServer {
   private readonly mailboxSweep: ReturnType<typeof setInterval>;
   /** Last turn state seen per terminal, to notice a turn ending. */
   private readonly lastTurnState = new Map<string, string | undefined>();
+  /** Questions a busy chat took, to be answered by the turn after the one it's in. */
+  private readonly chatAsksWaiting = new Map<string, string[]>();
   private readonly wireStateFile: WireStateFile;
   /** What was saved when the app last closed, until the first restart takes it in. */
   private savedWireState: WireState | null;
@@ -308,13 +321,14 @@ export class ApiServer {
       },
       answer: async (ask, text) => {
         const asker = await this.findNode(ask.askerId);
-        if (!asker || asker.kind !== "terminal" || asker.ptyId == null || !asker.terminalType || !asker.worktreePath) {
+        const inChat = this.deps.chat?.running(ask.askerId) === true;
+        if (!asker || asker.kind !== "terminal" || (asker.ptyId == null && !inChat) || !asker.terminalType || !asker.worktreePath) {
           console.warn(`[wire-asks] ${ask.askerId} is gone; the answer from ${ask.targetId} wasn't delivered`);
           return;
         }
         await this.deliverAlongWire({
           terminalId: asker.id,
-          ptyId: asker.ptyId,
+          ptyId: asker.ptyId ?? null,
           terminalType: asker.terminalType,
           worktreePath: asker.worktreePath,
           text,
@@ -1175,6 +1189,14 @@ export class ApiServer {
   }
 
   /** A terminal on any workdesk, as tasks see it: whose it is, where it works, what can be typed into. */
+  /** The terminal that's a workdesk's manager now, or null. */
+  async managerOf(workdesk: string): Promise<string | null> {
+    const win = this.deps.getWindow();
+    if (!win || win.isDestroyed() || win.webContents.isCrashed()) return null;
+    const id = await this.execRenderer(`window.__tcApi.workdeskManagerOf(${JSON.stringify(workdesk)})`);
+    return typeof id === "string" && id ? id : null;
+  }
+
   async taskTerminal(id: string): Promise<Omit<TaskTerminal, "running" | "agent"> | null> {
     const win = this.deps.getWindow();
     if (!win || win.isDestroyed() || win.webContents.isCrashed()) {
@@ -1183,8 +1205,17 @@ export class ApiServer {
     return (await this.execRenderer(`window.__tcApi.taskTerminal(${JSON.stringify(id)})`)) as Omit<TaskTerminal, "running" | "agent"> | null;
   }
 
-  /** A brief, an answer or a message about a task, typed in when the agent's turn is over. */
+  /**
+   * A brief, an answer or a message about a task, typed in when the agent's
+   * turn is over; into a chat, which queues it itself. With no tag it's about
+   * no task of the agent's own (a notice to a manager).
+   */
   async deliverForTask(to: TaskTerminal, text: string, tag: string): Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }> {
+    if (this.deps.chat?.running(to.id)) {
+      // Untagged, it's about no task of its own: its next turn isn't read as one.
+      if (!tag) this.deps.tasks.spokenTo(to.id);
+      return this.deps.chat.send(to.id, text) ? { status: "delivered" } : { status: "failed", detail: `${to.name} isn't taking messages right now` };
+    }
     if (to.ptyId == null || !to.worktree) return { status: "failed", detail: `${to.name} isn't running` };
     const sent = await this.deliverAlongWire({ terminalId: to.id, ptyId: to.ptyId, terminalType: to.type, worktreePath: to.worktree, text, from: "app:tasks", tag });
     return { status: sent.queued ? "queued" : sent.ok ? "delivered" : "failed", ...(sent.detail ? { detail: sent.detail } : {}) };
@@ -2371,10 +2402,14 @@ export class ApiServer {
     return this.nodePrompts.send(terminalId, body);
   }
 
-  private wiresOf(terminalId: string) {
-    return this.execRenderer(
+  private async wiresOf(terminalId: string) {
+    const wires = (await this.execRenderer(
       `window.__tcApi.getWiresOfTerminal(${JSON.stringify(terminalId)})`,
-    ) as Promise<{ sender: WireSender; ends: WireEnd[] } | null>;
+    )) as { sender: WireSender; ends: WireEnd[] } | null;
+    // A chat has no PTY, and takes messages all the same.
+    const chat = this.deps.chat;
+    if (wires && chat) for (const end of wires.ends) if (end.kind === "terminal" && end.ptyId == null && chat.running(end.id)) end.chat = true;
+    return wires;
   }
 
   /** Backs the send_to_connected MCP tool: open to any terminal, gated by the wire. */
@@ -2417,6 +2452,7 @@ export class ApiServer {
     if (!this.windowReady) return;
     if (snapshot.derived_status === "exited") {
       this.lastTurnState.delete(terminalId);
+      this.chatAsksWaiting.delete(terminalId);
       this.wireAsks.targetGone(terminalId);
       for (const item of this.wireMailbox.waiting(terminalId)) if (item.askId) this.wireAsks.dropped(item.askId);
       this.wireMailbox.forget(terminalId);
@@ -2427,7 +2463,14 @@ export class ApiServer {
     const ended = snapshot.turn_state === "turn_complete" || snapshot.turn_state === "turn_aborted";
     if (ended && before !== snapshot.turn_state) {
       // Read the answer before anything else is typed in and starts a turn.
-      void this.wireAsks.turnEnded(terminalId).then(() => this.wireMailbox.poke(terminalId));
+      // A question a chat queued behind that turn is being answered now.
+      void this.wireAsks.turnEnded(terminalId).then(() => {
+        const waiting = this.chatAsksWaiting.get(terminalId);
+        const next = waiting?.shift();
+        if (!waiting?.length) this.chatAsksWaiting.delete(terminalId);
+        if (next) this.wireAsks.started(next);
+        return this.wireMailbox.poke(terminalId);
+      });
       return;
     }
     void this.wireMailbox.poke(terminalId);
@@ -2583,7 +2626,8 @@ export class ApiServer {
    */
   async deliverAlongWire(delivery: {
     terminalId: string;
-    ptyId: number;
+    /** Null for a chat, which has none. */
+    ptyId: number | null;
     terminalType: string;
     worktreePath: string;
     text: string;
@@ -2591,10 +2635,28 @@ export class ApiServer {
     askId?: string;
     tag?: string;
   }): Promise<{ ok: boolean; detail?: string; queued?: boolean; waiting?: number }> {
+    // A chat queues behind the turn it's in, and starts one when idle, by itself.
+    if (this.deps.chat?.running(delivery.terminalId)) {
+      const id = delivery.terminalId;
+      const busy = snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(id));
+      if (!delivery.tag) this.deps.tasks.spokenTo(id);
+      const ok = this.deps.chat.send(id, delivery.text);
+      if (!ok) return { ok: false, detail: "the chat isn't taking messages right now (it may be compacting); try again shortly" };
+      this.deps.recordAgentPrompt({ targetTerminalId: id, by: delivery.from, text: delivery.text });
+      if (delivery.askId) {
+        // Its answer is the reply of the turn that takes the question: this one
+        // when it steers or is idle, else the next, once this one ends.
+        if (busy && !this.deps.chat.steers(id)) this.chatAsksWaiting.set(id, [...(this.chatAsksWaiting.get(id) ?? []), delivery.askId]);
+        else this.wireAsks.started(delivery.askId);
+      }
+      return busy ? { ok: true, queued: true, waiting: 1 } : { ok: true };
+    }
+    if (delivery.ptyId == null) return { ok: false, detail: "that terminal isn't running" };
+    const ptyId = delivery.ptyId;
     const item: MailItem = {
       id: randomUUID(),
       terminalId: delivery.terminalId,
-      target: { ptyId: delivery.ptyId, terminalType: delivery.terminalType, worktreePath: delivery.worktreePath },
+      target: { ptyId, terminalType: delivery.terminalType, worktreePath: delivery.worktreePath },
       text: delivery.text,
       from: delivery.from,
       preview: envelopePreview(delivery.text),
@@ -2663,13 +2725,14 @@ export class ApiServer {
   /** Types text into a terminal found by id, through its mailbox if it's an agent. */
   private async typeIntoTerminal(terminalId: string, text: string, from: CaptureNodeRef): Promise<void> {
     const node = await this.findNode(terminalId);
-    if (!node || node.kind !== "terminal" || node.ptyId == null || !node.terminalType || !node.worktreePath) {
+    const inChat = this.deps.chat?.running(terminalId) === true;
+    if (!node || node.kind !== "terminal" || (node.ptyId == null && !inChat) || !node.terminalType || !node.worktreePath) {
       console.warn(`[wires] ${terminalId} is gone; a message for it wasn't delivered`);
       return;
     }
     await this.deliverAlongWire({
       terminalId,
-      ptyId: node.ptyId,
+      ptyId: node.ptyId ?? null,
       terminalType: node.terminalType,
       worktreePath: node.worktreePath,
       text,

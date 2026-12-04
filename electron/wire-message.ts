@@ -36,8 +36,15 @@ export interface WireEnd {
   hydraRole?: string;
   /** Terminal only: null while its PTY has not started or has exited. */
   ptyId?: number | null;
+  /** Terminal only: it runs as a chat (no PTY), and takes messages all the same. */
+  chat?: boolean;
   terminalType?: string | null;
   worktreePath?: string | null;
+}
+
+/** A terminal end that's there to type into: a running PTY, or a running chat. */
+export function takesMessages(end: WireEnd): end is WireEnd & { terminalType: string; worktreePath: string } {
+  return (end.ptyId != null || end.chat === true) && !!end.terminalType && !!end.worktreePath;
 }
 
 export interface WireSender {
@@ -54,7 +61,8 @@ export interface WireMessageDeps {
    * mid-turn; records it as a prompt when it is actually typed. */
   deliverToTerminal: (delivery: {
     terminalId: string;
-    ptyId: number;
+    /** Null for a chat, which has none. */
+    ptyId: number | null;
     terminalType: string;
     worktreePath: string;
     text: string;
@@ -184,13 +192,13 @@ async function deliverOne(
     const appended = await deps.appendToNote(end.id, sender.title, message);
     return appended.ok ? { ...base, ok: true } : { ...base, ok: false, reason: appended.detail ?? "the note refused it" };
   }
-  if (end.ptyId == null || !end.terminalType || !end.worktreePath) {
+  if (!takesMessages(end)) {
     return { ...base, ok: false, reason: "that terminal isn't running" };
   }
   const text = wireMessageText(message, sender, end.terminalType);
   const result = await deps.deliverToTerminal({
     terminalId: end.id,
-    ptyId: end.ptyId,
+    ptyId: end.ptyId ?? null,
     terminalType: end.terminalType,
     worktreePath: end.worktreePath,
     text,
@@ -223,7 +231,7 @@ function oneTarget(ends: WireEnd[], to: unknown, ability: "ask" | "hand_off"): W
   if (!(end.can ?? []).includes(ability)) {
     fail(403, "not_an_agent", `${describe(end)} isn't an agent, so it can't be ${ability === "ask" ? "asked" : "handed work"}. Use send_to_connected to send it a message.`);
   }
-  if (end.ptyId == null || !end.terminalType || !end.worktreePath) {
+  if (!takesMessages(end)) {
     fail(409, "not_running", `${describe(end)} isn't running.`);
   }
   return end;
@@ -242,7 +250,8 @@ export interface AskDeliveryDeps extends Pick<WireMessageDeps, "wiresOf" | "puls
    * routed once it has been typed in. */
   deliverQuestion: (delivery: {
     terminalId: string;
-    ptyId: number;
+    /** Null for a chat, which has none. */
+    ptyId: number | null;
     terminalType: string;
     worktreePath: string;
     text: string;
@@ -272,7 +281,7 @@ export async function askAlongWire(deps: AskDeliveryDeps, senderId: string, body
   deps.pulse?.({ phase: "start", requestId: id, targetKind: "terminal", targetId: end.id, preview: envelopePreview(question) });
   const result = await deps.deliverQuestion({
     terminalId: end.id,
-    ptyId: end.ptyId!,
+    ptyId: end.ptyId ?? null,
     terminalType: end.terminalType!,
     worktreePath: end.worktreePath!,
     text,
@@ -322,7 +331,7 @@ export async function handOffAlongWire(deps: HandOffDeps, senderId: string, body
   deps.pulse?.({ phase: "start", requestId: id, targetKind: "terminal", targetId: end.id, preview: envelopePreview(work) });
   const result = await deps.deliverToTerminal({
     terminalId: end.id,
-    ptyId: end.ptyId!,
+    ptyId: end.ptyId ?? null,
     terminalType: end.terminalType!,
     worktreePath: end.worktreePath!,
     text: tracked ? `${handOffText(wires.sender, work)}\n\n${tracked.notice}` : handOffText(wires.sender, work),

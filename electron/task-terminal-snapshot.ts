@@ -22,6 +22,7 @@ export function taskTerminalFromSnapshot(snapshot: unknown, id: string, ptyId: n
           worktree: typeof worktree.path === "string" ? worktree.path : null,
           ptyId, manager: canvas.workspaceManagerTerminalId === id,
           here: canvas.id === workspace.activeCanvasId,
+          openedBy: terminal.origin === "agent" && typeof terminal.parentTerminalId === "string" ? terminal.parentTerminalId : null,
         };
       }
     }

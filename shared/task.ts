@@ -97,6 +97,13 @@ export interface Try {
   moreAt?: string;
   /** Tokens it used, where its CLI says. */
   tokens?: number;
+  /**
+   * Who handed it out ("user", "terminal:<id>"), and so is told when it comes
+   * back. One an agent took itself is the agent's own, or, when another agent
+   * opened it (a manager opening a worker), that one's. Absent on tries from
+   * before it was kept: see handedBy.
+   */
+  by?: Actor;
 }
 
 export type RequestKind = "decide" | "allow" | "approve" | "stuck" | "check";
@@ -274,6 +281,14 @@ export function currentTries(task: Pick<Task, "tries">): Try[] {
 }
 export const activeTries = (task: Pick<Task, "tries">): Try[] => currentTries(task).filter((t) => isActive(t.state));
 export const tryOf = (task: Pick<Task, "tries">, id: string | undefined): Try | null => task.tries.find((t) => t.id === id) ?? null;
+/**
+ * Who handed a try out: what the try keeps, or, for one from before it kept it,
+ * whoever the history says handed or queued it at that moment.
+ */
+export function handedBy(task: Pick<Task, "history">, t: Pick<Try, "at" | "by">): Actor | null {
+  if (t.by) return t.by;
+  return task.history.find((h) => h.at === t.at && /^(handed|queued|took)\b/.test(h.text))?.by ?? null;
+}
 
 export function columnOf(task: Task): Column {
   if (task.closed) return task.closed.as;
@@ -346,7 +361,7 @@ const live = (task: Task, tryId: string): Try => {
 export function handOver(
   task: Task,
   ctx: Ctx,
-  to: { part?: string | null; terminal: string; name: string; queued?: boolean; /** It took it itself, so there's nothing to deliver. */ took?: boolean; worktree?: string; shared?: boolean; note?: string; allowed?: string },
+  to: { part?: string | null; terminal: string; name: string; queued?: boolean; /** It took it itself, so there's nothing to deliver. */ took?: boolean; /** Who it's for, when not whoever does this: the agent that opened one that took it itself. */ handedBy?: Actor; worktree?: string; shared?: boolean; note?: string; allowed?: string },
 ): Task {
   open(task);
   const part = to.part ?? null;
@@ -366,7 +381,7 @@ export function handOver(
   next = {
     ...next,
     allowed: to.allowed !== undefined ? to.allowed.slice(0, 2000) : again ? "" : next.allowed,
-    tries: [...next.tries, { id, n, part, terminal: to.terminal, name: to.name, state: to.took ? "working" : to.queued ? "queued" : "sending", at: ctx.at, ...(to.worktree ? { worktree: to.worktree } : {}), ...(to.shared ? { shared: true } : {}), ...(to.note ? { note: to.note } : {}) }],
+    tries: [...next.tries, { id, n, part, terminal: to.terminal, name: to.name, state: to.took ? "working" : to.queued ? "queued" : "sending", at: ctx.at, by: to.handedBy ?? ctx.by, ...(to.worktree ? { worktree: to.worktree } : {}), ...(to.shared ? { shared: true } : {}), ...(to.note ? { note: to.note } : {}) }],
     parts: next.parts.map((p) => (p.id === part ? { ...p, state: "doing", terminal: to.terminal } : p)),
     // Anything decided while nobody had it goes with this brief.
     decisions: next.decisions.map((d) => (d.pending ? { ...d, pending: false } : d)),

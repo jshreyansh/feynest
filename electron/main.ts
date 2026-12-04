@@ -103,6 +103,7 @@ import { CanvasRequests } from "./canvas-requests";
 import { TaskStore } from "./task-store";
 import { TaskFiles } from "./task-files";
 import { TaskRunner, type TaskTerminal } from "./task-runner";
+import { ManagerNotices } from "./manager-notices";
 import { TaskEvidence } from "./task-evidence";
 import { landedState } from "./task-landed";
 import { registerTaskIpc } from "./task-ipc";
@@ -1055,6 +1056,27 @@ taskStore.on("changed", ({ task, before }) => {
 });
 taskStore.on("removed", (gone) => sendToWindow(mainWindow, "tasks:event", { type: "removed", ...gone }));
 
+/**
+ * Whoever handed a task out is told when it comes back: finished, waiting for
+ * the user, or stuck (docs/architecture/manager-notifications.md). Kept on disk,
+ * so what's waiting survives a restart and nothing is told twice.
+ */
+const managerNotices = new ManagerNotices({
+  get: (workdesk, id) => taskStore.get(workdesk, id),
+  terminal: async (id) => {
+    const found = await apiServer.taskTerminal(id);
+    if (!found) return null;
+    return { ...found, running: found.ptyId != null || chatEngine.isRunning(id), agent: !!findAgentAdapter(found.type) };
+  },
+  manager: (workdesk) => apiServer.managerOf(workdesk),
+  // Untagged: about no task of its own, into its chat or its terminal's mailbox.
+  send: (to, text) => apiServer.deliverForTask(to, text, ""),
+  file: path.join(TACIT_DIR, "manager-notices.json"),
+  now: () => Date.now(),
+  log: (line) => console.log(line),
+});
+taskStore.on("changed", (change) => managerNotices.observe(change));
+
 // Hydra's built-in roles ship with the CLI (vite.config.ts copies them to
 // dist-cli/roles/builtin); the loader bundled into this process looks for
 // them next to itself, where they aren't, unless told.
@@ -1217,6 +1239,12 @@ async function memoryBriefText(terminalId: string, harness: string | undefined, 
 }
 
 const apiServer = new ApiServer({
+  // Chats have no PTY: what's sent to one over a wire goes into the chat.
+  chat: {
+    running: (id) => chatEngine.isRunning(id),
+    send: (id, text) => chatEngine.send(id, text, []),
+    steers: (id) => chatEngine.agentOf(id) === "codex",
+  },
   curatorAgent: (): AgentCuratorRunner | null => curatorSetup.agent(),
   memoryStore,
   memoryEngine,
@@ -1871,6 +1899,7 @@ const TITLE_STRIP_HEIGHT = 28;
       taskRunner.agentsRestarted();
     }
     taskRunner.start();
+    managerNotices.start();
     scheduleOrphanSweep(rendererGeneration);
     try {
       apiServerStarted ??= apiServer.start().then((port) => {

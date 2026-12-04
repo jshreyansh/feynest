@@ -153,6 +153,10 @@ from its first action.
 - The rules are one file (`shared/task.ts`), walked at random over several parts
   at once (`tests/task-model.test.ts`): never Working with something waiting,
   every request has a way out, closed means over.
+- **Whoever handed it out hears when it comes back.** A manager that handed out
+  a try is told, in one short line, when the task is Done, comes to Needs you,
+  asks the user, or gets stuck. The message is queued while it's busy and wakes
+  it when idle. See `manager-notifications.md`.
 
 ## Finishing
 
