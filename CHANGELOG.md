@@ -4,6 +4,29 @@ All notable changes to Tacit will be documented in this file.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-04
+
+### Added
+- Memory that builds up as you work. Agents' lessons and your corrections are kept as notes at four levels: You (across workdesks), Workdesk, Folder and Worktree. Each agent gets the notes for where it works. A correction replaces the note it corrects.
+- A new Memory page. The left list holds your places: You, Workdesk, then each folder with its worktrees. It shows note counts, what's waiting for you and which layers an agent there gets. Every place has Notes and History tabs, and search covers everything.
+- History inside Memory replaces the Activity page. It shows who took part in each task, its latest steps, its status and what Memory saved or suggested from it. A side panel shows the full timeline. Recording can be paused, and a session can be forgotten.
+- Memory suggestions from agents wait for your OK before they are kept.
+- The manager is told when a task it handed out comes back: done, waiting for your check, asking you something, waiting for a permission, stuck or failed. One short line each, no duplicates, and it is kept across a restart.
+
+### Changed
+- The workdesk manager reads "Manager · <name>" with a crown in the task tray, on the board and on the task page.
+- A part queued on a busy agent says which part it runs after.
+- Codex permission cards name the command they want to run.
+
+### Fixed
+- Agents can message a manager that runs as a chat. Before, these messages failed with "isn't running".
+- Messages sent while a manager chat is compacting are held and sent afterwards instead of being refused.
+- The stuck check no longer flags the manager while its workers are still on the task.
+- A refused question no longer appears as a second question card. Answered cards show the answer that was picked.
+- The task page's parts list no longer overlaps the agent logo, and long text ends in "…".
+- The composer tray scrolls properly and task questions are readable. Select all works inside browser tiles.
+- Browser tiles in a grid tab follow the panel's rounded corner without a doubled border.
+
 ## [0.44.24] - 2026-12-02
 
 ### Added
