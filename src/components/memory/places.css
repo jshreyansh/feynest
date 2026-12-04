@@ -183,7 +183,7 @@
 .mh-pill[data-tone="need"] { color: var(--mp-need); background: var(--mp-need-soft); }
 .mh-pill[data-tone="bad"] { color: var(--red); background: var(--red-soft); }
 .mh-pill[data-tone="live"] { color: var(--cyan); background: color-mix(in srgb, var(--cyan) 12%, transparent); }
-.mh-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: mp-pulse 1.6s ease-in-out infinite; }
+.mh-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: mp-pulse 1.6s steps(6, jump-none) infinite; /* loop-frame-rate */ }
 .mh-side-label { margin-top: auto; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); font-weight: 600; }
 .mh-learn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; font-size: var(--text-xs); line-height: 1.3; border: 1px solid var(--border); color: var(--text-secondary); background: var(--bg); max-width: 100%; }
 .mh-learn svg { flex-shrink: 0; }

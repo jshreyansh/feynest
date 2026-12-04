@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { orbitAt, orbitStill, type OrbitFrame } from "./agentOrbitModel";
 
+const ORBIT_FPS = 20;
+
 /**
  * The agent's icon with Tacit's tiles orbiting it while the agent works
  * (agentOrbitModel). The tiles pass behind the icon and in front of it, so
@@ -42,12 +44,38 @@ export function AgentOrbit({ icon, still = false }: { icon: string | null; still
       draw(orbitStill());
       return remove;
     }
+    // ORBIT_FPS frames a second, and none while the orbit is off screen. A
+    // requestAnimationFrame loop at the display's rate (up to 120 Hz) made
+    // Chromium draw a new frame on every refresh for as long as an agent
+    // worked (see loop-frame-rate in index.css).
     const start = performance.now();
-    let frame = requestAnimationFrame(function tick(now) {
+    let frame = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let visible = true;
+    const tick = (now: number) => {
+      frame = 0;
       draw(orbitAt((now - start) / 1000));
-      frame = requestAnimationFrame(tick);
-    });
+      schedule();
+    };
+    const schedule = () => {
+      if (!visible || timer !== undefined || frame) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (visible) frame = requestAnimationFrame(tick);
+      }, 1000 / ORBIT_FPS);
+    };
+    const host = (back.current ?? front.current)?.ownerSVGElement;
+    const seen = host && typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries) => {
+          visible = entries.some((e) => e.isIntersecting);
+          schedule();
+        })
+      : null;
+    if (host && seen) seen.observe(host);
+    frame = requestAnimationFrame(tick);
     return () => {
+      seen?.disconnect();
+      if (timer !== undefined) clearTimeout(timer);
       cancelAnimationFrame(frame);
       remove();
     };

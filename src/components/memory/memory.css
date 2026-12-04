@@ -110,7 +110,7 @@
 .mp-pill:hover, .mp-pill[aria-expanded="true"] { color: var(--text-primary); background: var(--surface); }
 .mp-led { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); flex-shrink: 0; }
 .mp-pill[data-state="none"] .mp-led, .mp-led[data-state="none"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-muted); }
-.mp-pill[data-state="busy"] .mp-led, .mp-led[data-state="busy"] { background: var(--link); animation: mp-pulse 1.6s ease-in-out infinite; }
+.mp-pill[data-state="busy"] .mp-led, .mp-led[data-state="busy"] { background: var(--link); animation: mp-pulse 1.6s steps(6, jump-none) infinite; /* loop-frame-rate */ }
 .mp-pill[data-state="deferred"] .mp-led, .mp-led[data-state="deferred"] { background: var(--text-muted); }
 .mp-pill[data-state="failed"] .mp-led, .mp-led[data-state="failed"],
 .mp-pill[data-state="blocked"] .mp-led, .mp-led[data-state="blocked"] { background: var(--mp-need); }

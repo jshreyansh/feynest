@@ -823,11 +823,18 @@ html.tc-scrolling ::-webkit-scrollbar-thumb {
   }
 }
 
+/* loop-frame-rate: every animation that loops forever (pulses, the working
+   shimmer, the manager's breathing) moves in steps, about 6 to 12 changes a
+   second, not smoothly. A smooth loop makes Chromium draw a new frame on every
+   display refresh (up to 120 a second) for as long as an agent works, and with
+   the blurred panels each frame is expensive: measured 4 Dec 2026
+   (eval/perf/working-cost.mjs), two working agents cost ~9% of a core in the
+   window and ~16% in the GPU process from these alone; in steps, ~3% and ~2%. */
 /* 1.6s reads as a steady heartbeat — alive, not languid. The original
    2s loop drifted closer to a "still loading" cadence; pulling it in
    anchors it to the same temporal rhythm as the motion tokens. */
 .status-pulse {
-  animation: pulse-dot 1.6s var(--ease-in-out-soft) infinite;
+  animation: pulse-dot 1.6s steps(6, jump-none) infinite; /* loop-frame-rate */
 }
 
 @keyframes usage-fade-in-up {
@@ -1462,8 +1469,9 @@ a.tc-kbd[data-dragover="true"] {
   }
 }
 
+
 .tc-live-pip {
-  animation: tc-live-pip-pulse 1.4s ease-in-out infinite;
+  animation: tc-live-pip-pulse 1.4s steps(6, jump-none) infinite; /* loop-frame-rate */
 }
 
 /* The working line at the foot of a chat: a word with a light passing
@@ -1486,7 +1494,7 @@ a.tc-kbd[data-dragover="true"] {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: tc-working-shimmer 2.4s linear infinite;
+  animation: tc-working-shimmer 2.4s steps(30, jump-none) infinite; /* loop-frame-rate */
 }
 @media (prefers-reduced-motion: reduce) {
   .tc-working-word {
@@ -2002,7 +2010,7 @@ a.tc-kbd[data-dragover="true"] {
 .tc-seat-avatar .tc-seat-pulse {
   position: absolute; inset: -2px; pointer-events: none;
   border-radius: 12px; corner-shape: squircle;
-  animation: tc-seat-breathe 2.4s ease-in-out infinite;
+  animation: tc-seat-breathe 2.4s steps(8, jump-none) infinite; /* loop-frame-rate */
 }
 @keyframes tc-seat-breathe {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 46%, transparent); }
@@ -2640,7 +2648,7 @@ button.tc-br-in:hover { background: color-mix(in srgb, var(--text-primary) 9%, t
 .tc-br-profile:hover { background: color-mix(in srgb, var(--text-primary) 9%, transparent); }
 /* An agent driving this page (electron/browser-service.ts): who, and Stop. */
 .tc-br-driven { position: absolute; z-index: 3; top: 6px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 16px); padding: 4px 4px 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--surface) 92%, transparent); box-shadow: 0 0 0 1px var(--border), 0 4px 14px rgb(0 0 0 / 0.18); font-size: 12px; color: var(--text-primary); backdrop-filter: blur(8px); }
-.tc-br-driven-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--cyan, #22b8cf); animation: tc-br-driven-pulse 1.6s ease-in-out infinite; }
+.tc-br-driven-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--cyan, #22b8cf); animation: tc-br-driven-pulse 1.6s steps(6, jump-none) infinite; /* loop-frame-rate */ }
 .tc-br-driven-dot[data-held] { background: var(--amber); animation: none; }
 .tc-br-driven-btn { flex: none; border-radius: 999px; padding: 2px 10px; background: color-mix(in srgb, var(--text-primary) 8%, transparent); color: var(--text-primary); font-weight: 500; }
 .tc-br-driven-btn:hover { background: color-mix(in srgb, var(--text-primary) 14%, transparent); }
