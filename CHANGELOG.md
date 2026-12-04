@@ -4,6 +4,17 @@ All notable changes to Tacit will be documented in this file.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-05
+
+### Added
+- Idle agents sleep. A Claude Code or Codex agent with nothing going on for 20 minutes stops its process and frees its memory (150–350 MB each). Its tile stays where it is and shows "Asleep". Anything that reaches it wakes it in the same conversation: typing, clicking its tile, the composer, the manager, a wire or a task. Messages sent while it wakes arrive in order once it's ready. Change or turn this off in Settings → Agent → "Let idle agents sleep".
+- When Tacit opens, Claude Code and Codex agents with a conversation to resume wait asleep until they're needed, instead of all starting at once.
+- The manager, the tile you're in, and agents with messages waiting, a question to answer or a task under way always stay awake.
+
+### Changed
+- Agents reach Tacit's tools through a small built-in connector (about 1.5 MB) instead of their own copy of Tacit's engine (about 85 MB each).
+- Looping animations (working pulses, the shimmer, the manager's breathing, the agent orbit) use far less CPU and GPU while agents work.
+
 ## [0.45.0] - 2026-12-04
 
 ### Added
