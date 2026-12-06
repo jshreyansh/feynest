@@ -11,7 +11,7 @@ import type {
   TerminalType,
 } from "./types";
 import type { SceneDocument } from "./types/scene";
-import type { HydraIdentity } from "./types";
+import type { AxiomIdentity } from "./types";
 import type {
   BrowserIdentity,
   WorkspaceCanvas,
@@ -43,11 +43,11 @@ import { clusterByTag } from "./clustering";
 import { JOB_ID } from "../shared/chat-jobs";
 import { validPtySize, type PtySize } from "../shared/pty-size";
 
-/** A saved terminal's Hydra ids, if they are whole. */
+/** A saved terminal's Axiom ids, if they are whole. */
 /**
  * Whether a saved terminal's initial prompt went out in an earlier run. It
  * did for any terminal launched with one, whether or not the flag existed
- * then, except a Hydra worker on Claude or Codex with no session: those
+ * then, except a Axiom worker on Claude or Codex with no session: those
  * agents' sessions are always captured, so none means the CLI never got
  * past a question at startup (trust this folder, update now) and the task
  * never reached it. Restored as sent, that worker came back idle, its task
@@ -56,13 +56,13 @@ import { validPtySize, type PtySize } from "../shared/pty-size";
 function initialPromptWentOut(terminal: Record<string, unknown>): boolean | undefined {
   if (typeof terminal.initialPrompt !== "string") return undefined;
   const neverStarted =
-    readHydraIdentity(terminal.hydra) !== undefined &&
+    readAxiomIdentity(terminal.axiom) !== undefined &&
     (terminal.type === "claude" || terminal.type === "codex") &&
     typeof terminal.sessionId !== "string";
   return neverStarted ? undefined : true;
 }
 
-function readHydraIdentity(value: unknown): HydraIdentity | undefined {
+function readAxiomIdentity(value: unknown): AxiomIdentity | undefined {
   if (!value || typeof value !== "object") return undefined;
   const v = value as Record<string, unknown>;
   return typeof v.workflowId === "string" && typeof v.assignmentId === "string" && typeof v.repoPath === "string"
@@ -477,7 +477,7 @@ function migrateProjects(projects: Record<string, unknown>[]): ProjectData[] {
                       typeof terminal.parentTerminalId === "string"
                         ? terminal.parentTerminalId
                         : undefined,
-                    hydra: readHydraIdentity(terminal.hydra),
+                    axiom: readAxiomIdentity(terminal.axiom),
                     ptyId: null,
                     ptySize: readPtySize(terminal.ptySize),
                     scrollback:
@@ -625,7 +625,7 @@ function normalizeStashedTerminals(raw: unknown): StashedTerminal[] {
             typeof t.parentTerminalId === "string"
               ? t.parentTerminalId
               : undefined,
-          hydra: readHydraIdentity(t.hydra),
+          axiom: readAxiomIdentity(t.axiom),
           ptyId: null,
           ptySize: readPtySize(t.ptySize),
           scrollback:

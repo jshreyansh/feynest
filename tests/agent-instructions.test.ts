@@ -11,23 +11,23 @@ import {
   type InstructionSection,
 } from "../shared/agent-instructions.ts";
 
-// Tacit's instructions live once, in AGENTS.md, which Codex, OpenCode and
+// Feynest's instructions live once, in AGENTS.md, which Codex, OpenCode and
 // Antigravity read. Claude Code ignores AGENTS.md when any CLAUDE.md is in
 // the folder or above it, so CLAUDE.md imports it with one line instead of
 // holding a second copy.
 
 const TASKS: InstructionSection = {
-  heading: "Tacit Pin System",
-  text: "## Tacit Pin System\n\nUse `tacit task`.\n",
+  heading: "Feynest Pin System",
+  text: "## Feynest Pin System\n\nUse `feyn task`.\n",
 };
 const WORKFLOWS: InstructionSection = {
-  heading: "Hydra Orchestration Toolkit",
-  formerHeadings: ["Hydra Sub-Agent Tool"],
-  text: "## Hydra Orchestration Toolkit\n\nUse `hydra dispatch`.\n",
+  heading: "Axiom Orchestration Toolkit",
+  formerHeadings: ["Axiom Sub-Agent Tool"],
+  text: "## Axiom Orchestration Toolkit\n\nUse `axiom dispatch`.\n",
 };
 
 function folder(t: test.TestContext, files: Record<string, string> = {}): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-instructions-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-instructions-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), content);
   return dir;
@@ -44,22 +44,22 @@ test("a new folder gets the text in AGENTS.md and only an import in CLAUDE.md", 
   assert.deepEqual(results.map((r) => [r.fileName, r.status]), [["AGENTS.md", "created"], ["CLAUDE.md", "created"]]);
 
   const agents = read(dir, "AGENTS.md");
-  assert.match(agents, /## Hydra Orchestration Toolkit/);
-  assert.match(agents, /## Tacit Pin System/);
+  assert.match(agents, /## Axiom Orchestration Toolkit/);
+  assert.match(agents, /## Feynest Pin System/);
   const claude = read(dir, "CLAUDE.md");
   assert.ok(claudeImportsAgentsFile(claude));
-  assert.doesNotMatch(claude, /hydra dispatch|tacit task/, "CLAUDE.md holds a second copy of the text");
+  assert.doesNotMatch(claude, /axiom dispatch|feyn task/, "CLAUDE.md holds a second copy of the text");
   assert.equal(checkInstructions(dir, [WORKFLOWS, TASKS]).status, "current");
 });
 
-test("people's own content in both files is kept, and Tacit's text is added once", (t) => {
+test("people's own content in both files is kept, and Feynest's text is added once", (t) => {
   const dir = folder(t, {
     "AGENTS.md": "# Project\n\nRun `make test` before committing.\n",
     "CLAUDE.md": "# Claude notes\n\nPrefer small diffs.\n",
   });
   const results = writeInstructions(dir, [TASKS]);
   assert.deepEqual(results.map((r) => r.status), ["appended", "appended"]);
-  assert.match(read(dir, "AGENTS.md"), /^# Project\n\nRun `make test` before committing\.\n\n## Tacit Pin System/);
+  assert.match(read(dir, "AGENTS.md"), /^# Project\n\nRun `make test` before committing\.\n\n## Feynest Pin System/);
   assert.match(read(dir, "CLAUDE.md"), /^# Claude notes\n\nPrefer small diffs\.\n\n## Shared Agent Instructions/);
 
   // Writing again changes nothing.
@@ -91,11 +91,11 @@ test("a project set up the old way moves to one copy, keeping everything else", 
   assert.deepEqual(results.map((r) => r.status), ["updated", "updated"]);
 
   const claude = read(dir, "CLAUDE.md");
-  assert.doesNotMatch(claude, /Hydra Orchestration Toolkit|Tacit Pin System/);
+  assert.doesNotMatch(claude, /Axiom Orchestration Toolkit|Feynest Pin System/);
   assert.match(claude, /^# Rules\n\nBe careful\.\n\n## Team\n\nAsk first\.\n\n## Shared Agent Instructions/);
   assert.ok(claudeImportsAgentsFile(claude));
   const agents = read(dir, "AGENTS.md");
-  assert.equal(count(agents, "## Hydra Orchestration Toolkit"), 1);
+  assert.equal(count(agents, "## Axiom Orchestration Toolkit"), 1);
   assert.doesNotMatch(agents, /Old: use/);
   assert.equal(checkInstructions(dir, [WORKFLOWS, TASKS]).status, "current");
 });
@@ -107,12 +107,12 @@ test("text in AGENTS.md but CLAUDE.md missing the import is out of date", (t) =>
 
 test("a section under its former heading is replaced, and duplicates are removed", (t) => {
   const dir = folder(t, {
-    "AGENTS.md": "## Hydra Sub-Agent Tool\n\nOld.\n\n## Notes\n\nKeep me.\n\n## Hydra Orchestration Toolkit\n\nAlso old.\n",
+    "AGENTS.md": "## Axiom Sub-Agent Tool\n\nOld.\n\n## Notes\n\nKeep me.\n\n## Axiom Orchestration Toolkit\n\nAlso old.\n",
   });
   writeInstructions(dir, [WORKFLOWS]);
   const agents = read(dir, "AGENTS.md");
-  assert.equal(count(agents, "## Hydra"), 1);
-  assert.match(agents, /## Hydra Orchestration Toolkit\n\nUse `hydra dispatch`\.\n\n## Notes\n\nKeep me\.\n$/);
+  assert.equal(count(agents, "## Axiom"), 1);
+  assert.match(agents, /## Axiom Orchestration Toolkit\n\nUse `axiom dispatch`\.\n\n## Notes\n\nKeep me\.\n$/);
 });
 
 test("withdrawn sections are taken out of both files, and their presence is out of date", (t) => {
@@ -130,7 +130,7 @@ test("withdrawn sections are taken out of both files, and their presence is out 
 });
 
 test("checking never writes, even when the instructions are out of date", (t) => {
-  const dir = folder(t, { "AGENTS.md": "## Tacit Pin System\n\nOld.\n", "CLAUDE.md": "## Tacit Pin System\n\nOld.\n" });
+  const dir = folder(t, { "AGENTS.md": "## Feynest Pin System\n\nOld.\n", "CLAUDE.md": "## Feynest Pin System\n\nOld.\n" });
   const before = [read(dir, "AGENTS.md"), read(dir, "CLAUDE.md")];
   assert.equal(checkInstructions(dir, [TASKS]).status, "outdated");
   assert.deepEqual([read(dir, "AGENTS.md"), read(dir, "CLAUDE.md")], before);

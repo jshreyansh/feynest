@@ -172,7 +172,7 @@ test("after a restart a question being answered was interrupted; one still waiti
   assert.deepEqual(interrupted.map((a) => a.id).sort(), ["q1", "q3"]);
   assert.deepEqual(h.asks.snapshot(), { queued: [waiting], active: [] });
   assert.equal(h.answers.length, 0, "the askers are told by the caller, held until they've had a turn");
-  assert.match(interruptedText(answering), /^\[Codex \(terminal cl2\) was restarted with Tacit before it finished answering your question "was being answered"\. Ask again/);
+  assert.match(interruptedText(answering), /^\[Codex \(terminal cl2\) was restarted with Feynest before it finished answering your question "was being answered"\. Ask again/);
 });
 
 test("a question restored from disk is answered as usual once it's typed in", async () => {

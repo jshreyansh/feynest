@@ -41,7 +41,7 @@ export function TurnUndoDialog({ terminalId, seq, onClose, onUndone }: Props) {
 
   useEffect(() => {
     let live = true;
-    void window.tacit.turns.list(terminalId).then((result) => {
+    void window.feynest.turns.list(terminalId).then((result) => {
       if (live) setTurns(result?.ok ? result.turns : []);
     });
     return () => {
@@ -54,7 +54,7 @@ export function TurnUndoDialog({ terminalId, seq, onClose, onUndone }: Props) {
     let live = true;
     setPreview(null);
     setError(null);
-    void window.tacit.turns.preview(terminalId, selected).then((result) => {
+    void window.feynest.turns.preview(terminalId, selected).then((result) => {
       if (live) setPreview(result);
     });
     return () => {
@@ -78,7 +78,7 @@ export function TurnUndoDialog({ terminalId, seq, onClose, onUndone }: Props) {
     if (selected === null || !preview?.ok) return;
     setBusy(true);
     setError(null);
-    const result = await window.tacit.turns.undo(terminalId, selected);
+    const result = await window.feynest.turns.undo(terminalId, selected);
     setBusy(false);
     if (!result) return;
     if (!result.ok) {

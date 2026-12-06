@@ -6,7 +6,7 @@ import path from "node:path";
 import { OpenCodeActivity } from "../electron/opencode-activity.ts";
 
 async function tempDb(): Promise<{ dir: string; dbPath: string }> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-opencode-activity-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-opencode-activity-"));
   const dbPath = path.join(dir, "opencode.db");
   fs.writeFileSync(dbPath, "");
   fs.writeFileSync(`${dbPath}-wal`, "");
@@ -60,7 +60,7 @@ test("a -wal file SQLite replaced is still watched", async () => {
 });
 
 test("a wait ends on its timer when OpenCode has no database yet", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-opencode-activity-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-opencode-activity-"));
   const activity = new OpenCodeActivity(path.join(dir, "missing", "opencode.db"), 100);
   try {
     assert.equal(await settlesWithin(activity.next(), 1_000), true);

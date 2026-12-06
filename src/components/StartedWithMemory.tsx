@@ -9,7 +9,7 @@ import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useMemoryFocus } from "./memory/memoryFocus";
 
 /**
- * "Started with memory": what an agent was told from Tacit's memory when it
+ * "Started with memory": what an agent was told from Feynest's memory when it
  * started, as a chip on its chat and its tile. Click it to see the notes,
  * grouped by where they came from; if an agent does something odd, this is
  * where you check whether memory caused it.
@@ -18,7 +18,7 @@ import { useMemoryFocus } from "./memory/memoryFocus";
 export function useLaunchBrief(terminalId: string): LaunchBrief | null {
   const [brief, setBrief] = useState<LaunchBrief | null>(null);
   useEffect(() => {
-    const api = window.tacit?.memory;
+    const api = window.feynest?.memory;
     if (!api?.launchBrief) return;
     let alive = true;
     const load = () =>
@@ -50,7 +50,7 @@ type Since = "removed" | "outdated";
 function useSinceStart(terminalId: string, brief: LaunchBrief): Map<string, Since> | null {
   const [since, setSince] = useState<Map<string, Since> | null>(null);
   useEffect(() => {
-    const api = window.tacit?.memory;
+    const api = window.feynest?.memory;
     if (!api?.view) return;
     let alive = true;
     const load = () => {

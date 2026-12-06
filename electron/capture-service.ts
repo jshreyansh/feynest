@@ -310,7 +310,7 @@ export function makeRecordPrivate(dir: string): { changed: number; failed: numbe
   return result;
 }
 
-export function getCaptureDir(tacitDir: string): string {
-  return path.join(tacitDir, "record");
+export function getCaptureDir(feynestDir: string): string {
+  return path.join(feynestDir, "record");
 }
 

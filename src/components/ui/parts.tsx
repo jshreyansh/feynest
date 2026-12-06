@@ -210,7 +210,7 @@ export function ChoiceRow({
 }
 
 /**
- * Tacit's own dropdown, in place of the system's <select> menu: a chip that
+ * Feynest's own dropdown, in place of the system's <select> menu: a chip that
  * opens a menu in the overlay glass, the chosen option ticked. Arrow keys
  * move, Enter picks, Esc closes. The menu opens upward when there's no room
  * below.

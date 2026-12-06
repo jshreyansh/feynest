@@ -10,7 +10,7 @@ export interface HistoryPlace { folder: string; worktree: string | null }
  * harness the record stamped, when it did. `acted` counts the steps the
  * record attributes to them.
  */
-export interface HistoryParticipant { kind: 'you' | 'agent' | 'tacit'; ref: string | null; name: string | null; cli: string | null; acted: number; asked: boolean }
+export interface HistoryParticipant { kind: 'you' | 'agent' | 'feynest'; ref: string | null; name: string | null; cli: string | null; acted: number; asked: boolean }
 
 /**
  * One recorded step, as Activity shows it. `task` and `message` steps come

@@ -33,7 +33,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 import { PtyManager, OutputBatcher, type PtyCreateOptions } from "./pty-manager";
 import { AgentSleeper } from "./agent-sleep";
 import { ProjectScanner } from "./project-scanner";
-import { StatePersistence, TACIT_DIR } from "./state-persistence";
+import { StatePersistence, FEYNEST_DIR } from "./state-persistence";
 import { SnapshotHistory } from "./snapshot-history";
 import { GitFileWatcher } from "./git-watcher";
 import { FileTreeWatcher } from "./file-tree-watcher";
@@ -168,7 +168,7 @@ import {
   collectUsageRange,
   collectHeatmapData,
 } from "./usage-collector";
-import { buildGitWorktreeRemoveArgs } from "../hydra/src/cleanup";
+import { buildGitWorktreeRemoveArgs } from "../axiom/src/cleanup";
 import {
   installDownloadedUpdate,
   setupAutoUpdater,
@@ -336,15 +336,31 @@ import type { AttentionTarget } from "../shared/attention";
 import { detectInstalledEditors, openInEditor, runDetached } from "./editor-launcher";
 import type { EditorInfo, EditorOpenResult } from "../shared/editors";
 import type { RenderDiagnosticEventInput } from "../shared/render-diagnostics";
+import { migrateFromTacit } from "./rename-migration";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
-// Development only: lets a test drive Tacit's own window as a person would
+// Feynest used to be called Tacit: bring its folders across once, before
+// anything opens them. A throwaway test copy with its own folder skips this.
+if (!(isDev && process.env.FEYNEST_DEV_USER_DATA)) {
+  if (migrateFromTacit(isDev, app.getPath("appData")) === "blocked") {
+    app.whenReady().then(() => {
+      dialog.showMessageBoxSync({
+        type: "info",
+        message: "Quit Tacit first",
+        detail: "Tacit is still open. Quit it, then open Feynest again, and your workdesks, memory and tasks come across.",
+        buttons: ["OK"],
+      });
+      app.exit(0);
+    });
+  }
+}
+// Development only: lets a test drive Feynest's own window as a person would
 // (clicks and keys into tiles), on a port that exists only when asked for.
-if (isDev && /^\d{4,5}$/.test(process.env.TACIT_DEV_UI_CDP_PORT ?? "")) {
-  app.commandLine.appendSwitch("remote-debugging-port", process.env.TACIT_DEV_UI_CDP_PORT!);
+if (isDev && /^\d{4,5}$/.test(process.env.FEYNEST_DEV_UI_CDP_PORT ?? "")) {
+  app.commandLine.appendSwitch("remote-debugging-port", process.env.FEYNEST_DEV_UI_CDP_PORT!);
   app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
 }
 // Retain the cross-site browser input compatibility override until true
@@ -353,15 +369,15 @@ if (isDev && /^\d{4,5}$/.test(process.env.TACIT_DEV_UI_CDP_PORT ?? "")) {
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 // Development only: also keep timers and rendering at full rate in the
 // background, so a recording or test runs as if in front.
-if (isDev && process.env.TACIT_DEV_RECORDING === "1") {
+if (isDev && process.env.FEYNEST_DEV_RECORDING === "1") {
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
   app.commandLine.appendSwitch("disable-background-timer-throttling");
 }
 if (isDev) {
   // A throwaway copy for testing gets its own folder, so it never shares
   // browser profiles, cookies or locks with the dev app the person uses.
-  const own = process.env.TACIT_DEV_USER_DATA;
-  app.setPath("userData", own && path.isAbsolute(own) ? own : path.join(app.getPath("appData"), "tacit-dev"));
+  const own = process.env.FEYNEST_DEV_USER_DATA;
+  app.setPath("userData", own && path.isAbsolute(own) ? own : path.join(app.getPath("appData"), "feynest-dev"));
 }
 
 // Capture main / renderer / GPU process crashes into local minidumps. Required
@@ -369,7 +385,7 @@ if (isDev) {
 // not upload anywhere — dumps live under app.getPath('crashDumps') for users
 // (or us) to attach to bug reports manually.
 crashReporter.start({
-  productName: "Tacit",
+  productName: "Feynest",
   uploadToServer: false,
   compress: true,
 });
@@ -390,19 +406,19 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ]);
-const skipLock = isDev || !!process.env.TACIT_SKIP_LOCK;
+const skipLock = isDev || !!process.env.FEYNEST_SKIP_LOCK;
 const gotLock = skipLock || app.requestSingleInstanceLock();
 if (!gotLock) {
   console.error(
-    "[Tacit] Another instance is already running. Quitting.\n" +
+    "[Feynest] Another instance is already running. Quitting.\n" +
       "  Kill the old process first: pkill -f Electron",
   );
   app.quit();
 }
 
-const PORT_FILE = path.join(TACIT_DIR, "port");
+const PORT_FILE = path.join(FEYNEST_DIR, "port");
 /** Generated shell startup files; see electron/shell-integration.ts. */
-const SHELL_INTEGRATION_DIR = path.join(TACIT_DIR, "shell-integration");
+const SHELL_INTEGRATION_DIR = path.join(FEYNEST_DIR, "shell-integration");
 
 function perfLog(label: string, details: Record<string, unknown>) {
   if (!isDev) return;
@@ -507,7 +523,7 @@ const attention = new AttentionNotifier({
     else app.setBadgeCount(count);
   },
 });
-/** Brings Tacit forward on what a notification was about. */
+/** Brings Feynest forward on what a notification was about. */
 function openAttentionTarget(target: AttentionTarget): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -520,7 +536,7 @@ function openAttentionTarget(target: AttentionTarget): void {
 // nothing could be fingerprinted, so handoffs go unrecorded, and say so.
 let handoffKey: Buffer | null = null;
 try {
-  handoffKey = loadHandoffKey(TACIT_DIR);
+  handoffKey = loadHandoffKey(FEYNEST_DIR);
 } catch (error) {
   console.warn("[Handoff] no fingerprint key; handoffs won't be recorded:", error);
 }
@@ -641,7 +657,7 @@ let jobTileSeq = 0;
  */
 const chatEngine = new ChatEngine({
   spawn: (command, args, options) => spawnChild(command, [...args], { ...options, stdio: "pipe" }),
-  jobState: chatJobStore(path.join(TACIT_DIR, "chat-jobs.json"), (line) => console.warn(line)),
+  jobState: chatJobStore(path.join(FEYNEST_DIR, "chat-jobs.json"), (line) => console.warn(line)),
   // A background job's output file, as its agent named it (T-3): only its end, only a plain file.
   readTail: async (path, bytes) => {
     try {
@@ -664,7 +680,7 @@ const chatEngine = new ChatEngine({
     const plan = prepareBridgeLaunch({
       terminalType: agent,
       terminalId,
-      serverPath: getTacitBridgeCliPath(),
+      serverPath: getFeynestBridgeCliPath(),
       portFile: PORT_FILE,
       terminalToken: terminalCredentials.tokenFor(terminalId),
       inheritedEnv: await getLoginShellEnv(),
@@ -679,7 +695,7 @@ const chatEngine = new ChatEngine({
       extraPathEntries: getTerminalExtraPathEntries(getCliDir(), agent),
       envOverrides: {
         ...(plan?.env ?? {}),
-        ...(hookSocketPath ? { TACIT_SOCKET: hookSocketPath } : {}),
+        ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
       },
     });
     return { command: spec.file, bridgeArgs: plan?.args ?? [], env: spec.env };
@@ -703,8 +719,8 @@ const chatEngine = new ChatEngine({
   // Stream-json fires no Stop hook; the turn's end is the stream's own.
   onTurnEnded: (terminalId, sessionId) =>
     telemetryService.recordHookEvent(terminalId, { hook_event_name: "Stop", ...(sessionId ? { session_id: sessionId } : {}) }),
-  limits: chatLimitStore(path.join(TACIT_DIR, "chat-limits.json")),
-  modes: chatModeStore(path.join(TACIT_DIR, "chat-modes.json")),
+  limits: chatLimitStore(path.join(FEYNEST_DIR, "chat-limits.json")),
+  modes: chatModeStore(path.join(FEYNEST_DIR, "chat-modes.json")),
   // T-16: the workdesk manager's chat compacts from 150k; other chats from 300k.
   defaultContext: (terminalId) => managerRoleLog.getCurrent()?.terminalId === terminalId ? MANAGER_CONTEXT_POLICY : DEFAULT_CONTEXT_POLICY,
   // The agent's own record of the session, so the chat shows what was said
@@ -752,8 +768,8 @@ async function attachmentPreview(filePath: string): Promise<string | undefined> 
   return png.byteLength <= 200_000 ? `data:image/png;base64,${png.toString("base64")}` : `data:image/jpeg;base64,${small.toJPEG(82).toString("base64")}`;
 }
 
-/** Files sent with chat messages; pasted images are saved beside Tacit's state. */
-const CHAT_ATTACHMENTS_DIR = path.join(TACIT_DIR, "chat-attachments");
+/** Files sent with chat messages; pasted images are saved beside Feynest's state. */
+const CHAT_ATTACHMENTS_DIR = path.join(FEYNEST_DIR, "chat-attachments");
 const chatAttachments = new ChatAttachments({
   dir: CHAT_ATTACHMENTS_DIR,
   preview: attachmentPreview,
@@ -761,7 +777,7 @@ const chatAttachments = new ChatAttachments({
 });
 
 const runTracker = new RunTracker({
-  statePath: path.join(TACIT_DIR, "current-run.json"),
+  statePath: path.join(FEYNEST_DIR, "current-run.json"),
   write: (event, now) => {
     const landed = captureService.record(event, captureCanvasId, now, { method: "main" });
     if (landed && event.kind === "run_ended" && captureCanvasId) {
@@ -798,23 +814,23 @@ const runTracker = new RunTracker({
 });
 // Earlier builds wrote the record readable by every account on the Mac.
 {
-  const { changed, failed } = makeRecordPrivate(getCaptureDir(TACIT_DIR));
+  const { changed, failed } = makeRecordPrivate(getCaptureDir(FEYNEST_DIR));
   if (changed || failed) console.log(`[CaptureService] made the record private: ${changed} changed, ${failed} couldn't be`);
 }
-const historyPolicy = new HistoryPolicy(getCaptureDir(TACIT_DIR));
-const transcriptKeeper = new TranscriptKeeper(getCaptureDir(TACIT_DIR));
+const historyPolicy = new HistoryPolicy(getCaptureDir(FEYNEST_DIR));
+const transcriptKeeper = new TranscriptKeeper(getCaptureDir(FEYNEST_DIR));
 const episodeService = new EpisodeService(
-  getCaptureDir(TACIT_DIR),
-  new EpisodeStore(path.join(TACIT_DIR, "episodes"), e => historyPolicy.episodeAllowed(e)),
+  getCaptureDir(FEYNEST_DIR),
+  new EpisodeStore(path.join(FEYNEST_DIR, "episodes"), e => historyPolicy.episodeAllowed(e)),
   (cwd) => memoryStore.placeOf(cwd),
 );
-const captureService = new CaptureService(getCaptureDir(TACIT_DIR), undefined, {
+const captureService = new CaptureService(getCaptureDir(FEYNEST_DIR), undefined, {
   harnessOf: (ref) => recordNodes.harnessOf(ref),
   taskIdFor: (event) => runTracker.taskIdFor(event),
   onRecorded: (entry) => noteWebReads(entry),
 });
 
-/** A prompt starts a terminal's turn; a Tacit browser tile it drove hands it page text. */
+/** A prompt starts a terminal's turn; a Feynest browser tile it drove hands it page text. */
 function noteWebReads(entry: CaptureEntry): void {
   const terminalOf = (ref: string) => (ref.startsWith("terminal:") ? ref.slice("terminal:".length) : null);
   if (entry.kind === "prompt") {
@@ -829,7 +845,7 @@ function noteWebReads(entry: CaptureEntry): void {
     handoffs?.forget(entry.node);
   }
 }
-const managerRoleLog = new ManagerRoleLog(getManagerRoleLogPath(TACIT_DIR));
+const managerRoleLog = new ManagerRoleLog(getManagerRoleLogPath(FEYNEST_DIR));
 managerRoleLog.load();
 /**
  * Text this app pushed into a terminal, so the prompt hook can tell it apart
@@ -846,7 +862,7 @@ const injectedText = new InjectedTextTracker();
 // T3.1 hand test), and a late echo must still be recognised.
 const agentSentText = new InjectedTextTracker(10 * 60 * 1000);
 /**
- * Prompts a terminal was launched with through the CLI (a Hydra worker's task),
+ * Prompts a terminal was launched with through the CLI (a Axiom worker's task),
  * so the notifications don't take them for something the person typed there.
  */
 const launchPromptText = new InjectedTextTracker(10 * 60 * 1000);
@@ -855,7 +871,7 @@ const launchPromptText = new InjectedTextTracker(10 * 60 * 1000);
  * directory is resolved lazily because it is keyed on the active canvas, which
  * the renderer owns and which changes as canvases are switched.
  */
-const recallService = new RecallService(getCaptureDir(TACIT_DIR), () =>
+const recallService = new RecallService(getCaptureDir(FEYNEST_DIR), () =>
   captureCanvasId ? getMemoryDirForWorkspace(captureCanvasId) : null,
 );
 const browserConnectionRegistry = new BrowserConnectionRegistry();
@@ -898,7 +914,7 @@ const hookReceiver = new HookReceiver((event) => {
   taskEvidence.toolUsed(event.terminal_id, telemetryService.getTerminalSnapshot(event.terminal_id)?.worktree_path ?? null, event);
 
   // Claude reports its own subagents through these; other harnesses' are
-  // invisible to Tacit for now (SHR-118).
+  // invisible to Feynest for now (SHR-118).
   if (event.hook_event_name === "SubagentStart" || event.hook_event_name === "SubagentStop") {
     const agentType = (event as { agent_type?: unknown }).agent_type;
     nodeEvents.append(
@@ -975,7 +991,7 @@ const hookReceiver = new HookReceiver((event) => {
   }
 });
 /** Tasks (electron/task-store.ts), and what connects them to agents (electron/task-runner.ts). */
-const taskStore = new TaskStore(path.join(TACIT_DIR, "tasks"));
+const taskStore = new TaskStore(path.join(FEYNEST_DIR, "tasks"));
 const pendingEpisodeTasks = new Set<string>();
 taskStore.on("changed", ({ task }) => {
   if (!task.tries.length) return;
@@ -1004,7 +1020,7 @@ const taskEvidence = new TaskEvidence({
   now: () => Date.now(),
 });
 /** What agents have asked to change on the canvas (electron/canvas-requests.ts). */
-const canvasRequests = new CanvasRequests(path.join(TACIT_DIR, "canvas-requests.json"), (list) => sendToWindow(mainWindow, "canvas-requests:changed", list), Date.now, (request) => {
+const canvasRequests = new CanvasRequests(path.join(FEYNEST_DIR, "canvas-requests.json"), (list) => sendToWindow(mainWindow, "canvas-requests:changed", list), Date.now, (request) => {
   attention.observeCanvasRequest(request);
   captureService.record(drawingRequestEntry(request, "asked"), request.workdesk, new Date(), { method: "main" });
 });
@@ -1074,23 +1090,23 @@ const managerNotices = new ManagerNotices({
   manager: (workdesk) => apiServer.managerOf(workdesk),
   // Untagged: about no task of its own, into its chat or its terminal's mailbox.
   send: (to, text) => apiServer.deliverForTask(to, text, ""),
-  file: path.join(TACIT_DIR, "manager-notices.json"),
+  file: path.join(FEYNEST_DIR, "manager-notices.json"),
   now: () => Date.now(),
   log: (line) => console.log(line),
 });
 taskStore.on("changed", (change) => managerNotices.observe(change));
 
-// Hydra's built-in roles ship with the CLI (vite.config.ts copies them to
+// Axiom's built-in roles ship with the CLI (vite.config.ts copies them to
 // dist-cli/roles/builtin); the loader bundled into this process looks for
 // them next to itself, where they aren't, unless told.
-process.env.HYDRA_BUILTIN_ROLES_DIR = path.join(getCliDir(), "roles", "builtin");
+process.env.AXIOM_BUILTIN_ROLES_DIR = path.join(getCliDir(), "roles", "builtin");
 
 /**
- * Tacit's memory, shared by every agent whichever CLI it runs (shared/memory.ts).
+ * Feynest's memory, shared by every agent whichever CLI it runs (shared/memory.ts).
  * Kept with the rest of this instance's data, so the dev app never writes
  * into the installed app's memory.
  */
-const memoryStore = new MemoryStore(path.join(TACIT_DIR, "memory"));
+const memoryStore = new MemoryStore(path.join(FEYNEST_DIR, "memory"));
 // Unconfigured until the person chooses a runner (curatorSetup below).
 let curatorController: MemoryCuratorController | undefined;
 /**
@@ -1116,7 +1132,7 @@ const curatorService = new MemoryCuratorService({
   reviewed: episodes => historyPolicy.markReviewed(episodes),
 });
 const historyService = new HistoryService({
-  recordDir: getCaptureDir(TACIT_DIR), episodes: episodeService.store,
+  recordDir: getCaptureDir(FEYNEST_DIR), episodes: episodeService.store,
   tasks: w => taskStore.list(w), curator, memory: memoryStore,
   cancel: w => { curatorService.cancel(w); }, whenIdle: () => transcriptKeeper.whenIdle(),
   currentRun: w => w === captureCanvasId ? runTracker.current()?.run_id ?? null : null,
@@ -1125,7 +1141,7 @@ const historyService = new HistoryService({
 
 /**
  * V1: none until the person assigns an agent. Local inference is retained
- * behind TACIT_EXPERIMENTAL_LOCAL_CURATOR=1 for a later round; no runtime
+ * behind FEYNEST_EXPERIMENTAL_LOCAL_CURATOR=1 for a later round; no runtime
  * ships in the standard package.
  * Confirm-only (v1): the controller's actor is "you" only inside the
  * person's own review actions (curator:review), so nothing is admitted or
@@ -1144,7 +1160,7 @@ const curatorTerminal = async (id: string): Promise<{ workdesk: string; type: st
 };
 const curatorSetup: CuratorSetup = new CuratorSetup({
   file: path.join(CURATOR_DIR, "choice.json"),
-  localEnabled: process.env.TACIT_EXPERIMENTAL_LOCAL_CURATOR === "1",
+  localEnabled: process.env.FEYNEST_EXPERIMENTAL_LOCAL_CURATOR === "1",
   service: curatorService,
   model: curatorModel,
   runtime: curatorRuntime,
@@ -1199,12 +1215,12 @@ taskStore.on("changed", ({ task }) => {
 /**
  * The engine behind recall and query_memory (electron/memory-engine.ts). A
  * main-process setting, with no UI: `memory-engine.json` in this instance's
- * data folder, or the file TACIT_MEMORY_ENGINE_CONFIG names. Absent means
+ * data folder, or the file FEYNEST_MEMORY_ENGINE_CONFIG names. Absent means
  * the built-in hybrid in a utility process. The notes stay the source of truth; an engine's index lives
  * in its own folder and can be rebuilt.
  */
 const memoryEngine = (() => {
-  const file = process.env.TACIT_MEMORY_ENGINE_CONFIG || path.join(TACIT_DIR, "memory-engine.json");
+  const file = process.env.FEYNEST_MEMORY_ENGINE_CONFIG || path.join(FEYNEST_DIR, "memory-engine.json");
   const { config, problem } = loadMemoryEngineConfig(file);
   if (problem) console.warn(`[memory-engine] ${file}: ${problem}; using the built-in engine`);
   const engine = config.engine === "runner" && !problem
@@ -1213,10 +1229,10 @@ const memoryEngine = (() => {
         path.join(app.getAppPath(), "dist-electron", "memory-worker.cjs"),
         [JSON.stringify({
           resources: app.isPackaged ? path.join(process.resourcesPath, "memory-engine") : path.join(app.getAppPath(), "resources", "memory-engine"),
-          index: path.join(TACIT_DIR, "memory-index", "index.sqlite"),
-          record: getCaptureDir(TACIT_DIR),
+          index: path.join(FEYNEST_DIR, "memory-index", "index.sqlite"),
+          record: getCaptureDir(FEYNEST_DIR),
         })],
-        { serviceName: "Tacit memory engine", stdio: "ignore" },
+        { serviceName: "Feynest memory engine", stdio: "ignore" },
       ), (line) => dbg(`[memory-engine] ${line}`));
   if (!engine.isDefault) dbg(`[memory-engine] using ${engine.name} from ${file}`);
   memoryStore.onChanged(() => engine.onNotesChanged());
@@ -1251,7 +1267,7 @@ const apiServer = new ApiServer({
   curatorAgent: (): AgentCuratorRunner | null => curatorSetup.agent(),
   memoryStore,
   memoryEngine,
-  wireStatePath: path.join(TACIT_DIR, "wire-state.json"),
+  wireStatePath: path.join(FEYNEST_DIR, "wire-state.json"),
   getWindow: () => mainWindow,
   savedTaskTerminal: (id) => taskTerminalFromSnapshot(statePersistence.load(), id, ptyManager.findByTerminal(id) ?? null),
   pageById: (id) => (webContents.fromId(id) as unknown as GuestPage | undefined) ?? null,
@@ -1315,7 +1331,7 @@ const apiServer = new ApiServer({
   },
   canvasRequests,
   fileOnWorkdesk: (filePath) => fileTiles.inspect(filePath).ok,
-  canvasPicturesDir: path.join(TACIT_DIR, "canvas-pictures"),
+  canvasPicturesDir: path.join(FEYNEST_DIR, "canvas-pictures"),
   recallService,
   connectedBrowserBroker,
   recordDecision: (event) =>
@@ -1471,10 +1487,10 @@ function browserChromeIdentity(): ChromeIdentity {
  * Sign-in pages go to the system browser. Presenting as Chrome wasn't enough:
  * Google still refused sign-in in a browser node on 21 Oct ("This browser or
  * app may not be secure"), so a node would strand it. They stay in the node
- * only when asked, TACIT_BROWSER_SIGNIN_IN_APP=1, until browser nodes run on
+ * only when asked, FEYNEST_BROWSER_SIGNIN_IN_APP=1, until browser nodes run on
  * a real Chrome (SHR-130).
  */
-const SIGN_IN_IN_SYSTEM_BROWSER = process.env.TACIT_BROWSER_SIGNIN_IN_APP !== "1";
+const SIGN_IN_IN_SYSTEM_BROWSER = process.env.FEYNEST_BROWSER_SIGNIN_IN_APP !== "1";
 const isSignInSentOut = (url: string): boolean => SIGN_IN_IN_SYSTEM_BROWSER && isEmbeddedAuthBlockedUrl(url);
 
 /**
@@ -1719,7 +1735,7 @@ const TITLE_STRIP_HEIGHT = 28;
     }
     return { action: "deny" };
   });
-  // A plain link clicked anywhere in Tacit's own UI would otherwise load that
+  // A plain link clicked anywhere in Feynest's own UI would otherwise load that
   // page in place of the app, with no address bar and no way back. Links the
   // UI means to open as a browser tile do that themselves; any other goes to
   // the default browser.
@@ -1903,20 +1919,20 @@ const TITLE_STRIP_HEIGHT = 28;
     }
     taskRunner.start();
     managerNotices.start();
-    agentSleeper.start(Number(process.env.TACIT_AGENT_SLEEP_CHECK_MS) || undefined);
+    agentSleeper.start(Number(process.env.FEYNEST_AGENT_SLEEP_CHECK_MS) || undefined);
     scheduleOrphanSweep(rendererGeneration);
     try {
       apiServerStarted ??= apiServer.start().then((port) => {
         desktopApiPort = port;
         writePortFile(port, apiServer.getAuthToken());
-        if (isDev) console.log(`[Tacit API] http://127.0.0.1:${port}`);
+        if (isDev) console.log(`[Feynest API] http://127.0.0.1:${port}`);
         return port;
       });
       await apiServerStarted;
     } catch (err) {
       // Tried again by the next load.
       apiServerStarted = null;
-      console.error("[Tacit API] Failed to start:", err);
+      console.error("[Feynest API] Failed to start:", err);
     }
   });
   installRendererRecovery(mainWindow);
@@ -2040,7 +2056,7 @@ function scheduleOrphanSweep(generation: number): void {
   orphanSweepTimer.unref?.();
 }
 
-const DEBUG_LOG = path.join(TACIT_DIR, "session-debug.log");
+const DEBUG_LOG = path.join(FEYNEST_DIR, "session-debug.log");
 function dbg(msg: string) {
   const line = `[${new Date().toISOString()}] ${msg}\n`;
   try {
@@ -2080,7 +2096,7 @@ const agentSleeper = new AgentSleeper({
     const minutes = await win.webContents.executeJavaScript("window.__tcApi?.agentSleepMinutes?.() ?? null");
     if (!(typeof minutes === "number" && minutes > 0)) return null;
     // End-to-end tests (eval/perf/sleep-e2e.mjs) shorten the wait.
-    const override = Number(process.env.TACIT_AGENT_SLEEP_AFTER_MS);
+    const override = Number(process.env.FEYNEST_AGENT_SLEEP_AFTER_MS);
     return override > 0 ? override : minutes * 60_000;
   },
   launchFor: async (terminalId) => {
@@ -2095,7 +2111,7 @@ const agentSleeper = new AgentSleeper({
 
 /**
  * What one start of a terminal's process needs: the agent's tools
- * (bridge), its compaction limit and Tacit's own environment, added to
+ * (bridge), its compaction limit and Feynest's own environment, added to
  * what the window asked for. Run again each time a sleeping agent wakes.
  * The launch's own temp files go when its process does.
  */
@@ -2112,7 +2128,7 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
           terminalType: options.terminalType,
           terminalId: options.terminalId,
           terminalToken: terminalCredentials.tokenFor(options.terminalId),
-          serverPath: getTacitBridgeCliPath(),
+          serverPath: getFeynestBridgeCliPath(),
           portFile: PORT_FILE,
           inheritedEnv: await getLoginShellEnv(),
           command: options.shell,
@@ -2178,7 +2194,7 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
       envOverrides: {
         ...bridgeEnv,
         ...compactEnv,
-        ...(hookSocketPath ? { TACIT_SOCKET: hookSocketPath } : {}),
+        ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
       },
       // The agent has read its per-launch config by now; don't let one
       // file per launch accumulate in the temp folder.
@@ -2684,7 +2700,7 @@ function setupIpc() {
         const { promisify } = await import("util");
         const execFileAsync = promisify(execFile);
         // Reuse the shared --force builder so the renderer/IPC path matches
-        // the CLI, hydra, and headless paths exactly. Without --force, git
+        // the CLI, axiom, and headless paths exactly. Without --force, git
         // refuses to remove worktrees containing modified or untracked files
         // — which is exactly what worker worktrees produce by design.
         const args = force
@@ -3465,7 +3481,7 @@ function setupIpc() {
     if (!isMainWindowSender(event)) return { attachments: [], errors: [] };
     return attachEach([bytes], (b) => chatAttachments.addImage(name, b));
   });
-  // A screenshot for the message: part of Tacit's own window (a tile, or an
+  // A screenshot for the message: part of Feynest's own window (a tile, or an
   // area dragged out), never another app's. The rect is in the window's CSS
   // pixels and is clamped to its content.
   ipcMain.handle("chat:attach-screenshot", async (event, rect: unknown) => {
@@ -3919,8 +3935,8 @@ function setupIpc() {
   ipcMain.handle("workspace:save", async (_event, data: string) => {
     const result = await dialog.showSaveDialog(mainWindow!, {
       title: "Save Workdesk",
-      defaultPath: "workdesk.tacit",
-      filters: [{ name: "Tacit Workdesk", extensions: ["tacit"] }],
+      defaultPath: "workdesk.feynest",
+      filters: [{ name: "Feynest Workdesk", extensions: ["feynest", "tacit"] }],
     });
     if (result.canceled || !result.filePath) return null;
     const filePath = workspaceSavePaths.register(result.filePath);
@@ -3944,7 +3960,7 @@ function setupIpc() {
   ipcMain.handle("workspace:open", async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: "Open Workdesk",
-      filters: [{ name: "Tacit Workdesk", extensions: ["tacit"] }],
+      filters: [{ name: "Feynest Workdesk", extensions: ["feynest", "tacit"] }],
       properties: ["openFile"],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
@@ -3973,7 +3989,7 @@ function setupIpc() {
 
     const sourcePath = result.filePaths[0];
     const ext = path.extname(sourcePath).toLowerCase();
-    const backgroundsDir = path.join(TACIT_DIR, "canvas-backgrounds");
+    const backgroundsDir = path.join(FEYNEST_DIR, "canvas-backgrounds");
     fs.mkdirSync(backgroundsDir, { recursive: true });
     const destPath = path.join(backgroundsDir, `${randomUUID()}${ext}`);
     fs.copyFileSync(sourcePath, destPath);
@@ -4078,7 +4094,7 @@ function setupIpc() {
   // came from; one sync runs at a time, and a second waits for the first.
   let chromeSyncQueue: Promise<unknown> = Promise.resolve();
   ipcMain.handle("browser-profile-sync:chrome", (event, input: unknown) => {
-    if (!isMainWindowSender(event)) throw new Error("Only Tacit's window can sync profiles");
+    if (!isMainWindowSender(event)) throw new Error("Only Feynest's window can sync profiles");
     const requests = readChromeSyncRequests(input);
     const run = chromeSyncQueue.then(() =>
       syncChromeProfiles(requests, {
@@ -4097,14 +4113,14 @@ function setupIpc() {
 
   // When to sync without being asked: when the Mac wakes (after a pause, so
   // Chrome has refreshed its own sign-ins first) and every few hours while
-  // Tacit stays open. Tacit's start is the renderer's, once its profiles load.
+  // Feynest stays open. Feynest's start is the renderer's, once its profiles load.
   const chromeSyncDue = (due: ChromeSyncDue) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("browser-profile-sync:due", due);
   };
 
   // The renderer reports its imported profiles whenever they change.
   ipcMain.handle("browser-profile-sync:sources", (event, input: unknown) => {
-    if (!isMainWindowSender(event)) throw new Error("Only Tacit's window can name profile sources");
+    if (!isMainWindowSender(event)) throw new Error("Only Feynest's window can name profile sources");
     const sources = readChromeSyncSources(input);
     chromeSourceByIdentity.clear();
     for (const { identityId, sourceProfileId } of sources) chromeSourceByIdentity.set(identityId, sourceProfileId);
@@ -4127,7 +4143,7 @@ function setupIpc() {
 
   ipcMain.handle("browser-connect:begin-pairing", () => {
     if (!desktopApiPort) {
-      throw new Error("Tacit browser connector is not ready yet");
+      throw new Error("Feynest browser connector is not ready yet");
     }
     return {
       endpoint: `http://127.0.0.1:${desktopApiPort}`,
@@ -4144,7 +4160,7 @@ function setupIpc() {
       ? path.join(process.resourcesPath, "browser-extension")
       : path.join(app.getAppPath(), "browser-extension");
     if (!fs.existsSync(path.join(extensionDir, "manifest.json"))) {
-      throw new Error("Tacit browser extension is missing from this build");
+      throw new Error("Feynest browser extension is missing from this build");
     }
     const error = await shell.openPath(extensionDir);
     if (error) throw new Error(error);
@@ -4735,7 +4751,7 @@ function setupIpc() {
   });
 
   ipcMain.handle("insights:get-last-report", async () => {
-    const reportsDir = path.join(TACIT_DIR, "insights-reports");
+    const reportsDir = path.join(FEYNEST_DIR, "insights-reports");
     try {
       if (!fs.existsSync(reportsDir)) return null;
       const files = fs
@@ -4770,7 +4786,7 @@ function setupIpc() {
   ipcMain.handle("font:read", async (event, fileName: unknown) => {
     if (!isMainWindowSender(event)) throw new Error("font:read is only for the app's window");
     const font = downloadableFont(fileName);
-    if (!font) throw new Error("Not a Tacit font");
+    if (!font) throw new Error("Not a Feynest font");
     const data = await fs.promises.readFile(path.join(fontsDir, font.fileName));
     return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
   });
@@ -4780,7 +4796,7 @@ function setupIpc() {
     async (event, fileName: unknown) => {
       if (!isMainWindowSender(event)) throw new Error("font:download is only for the app's window");
       const font = downloadableFont(fileName);
-      if (!font) return { ok: false, error: "Not a Tacit font" };
+      if (!font) return { ok: false, error: "Not a Feynest font" };
       const url = font.url;
       if (!fs.existsSync(fontsDir)) {
         fs.mkdirSync(fontsDir, { recursive: true });
@@ -5116,19 +5132,19 @@ function getCliDir(): string {
   return path.resolve(__dirname, "..", "dist-cli");
 }
 
-function getTacitBridgeCliPath(): string | null {
+function getFeynestBridgeCliPath(): string | null {
   const prodPath = path.join(
     process.resourcesPath,
-    "tacit-bridge",
-    "tacit-bridge.js",
+    "feynest-bridge",
+    "feynest-bridge.js",
   );
   if (fs.existsSync(prodPath)) return prodPath;
   const devPath = path.resolve(
     __dirname,
     "..",
-    "tacit-bridge",
+    "feynest-bridge",
     "dist",
-    "tacit-bridge.js",
+    "feynest-bridge.js",
   );
   return fs.existsSync(devPath) ? devPath : null;
 }
@@ -5141,7 +5157,7 @@ function dataUrlToPngBuffer(dataUrl: string): Buffer {
   return image.toPNG();
 }
 
-const CLI_NAMES = ["tacit", "hydra", "browse"];
+const CLI_NAMES = ["feyn", "axiom", "browse"];
 const AGENT_SHIM_NAMES = ["codex", "claude", "opencode", "gemini", "agy"];
 
 function ensureCliLinks(): void {
@@ -5185,12 +5201,12 @@ function ensureSkillInstalled(): boolean {
 
 if (process.defaultApp) {
   if (process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient("tacit", process.execPath, [
+    app.setAsDefaultProtocolClient("feynest", process.execPath, [
       path.resolve(process.argv[1]),
     ]);
   }
 } else {
-  app.setAsDefaultProtocolClient("tacit");
+  app.setAsDefaultProtocolClient("feynest");
 }
 
 app.whenReady().then(async () => {
@@ -5227,8 +5243,8 @@ app.whenReady().then(async () => {
   // roots. Renderer constructs URLs as tc-attachment://local/<abs-path>;
   // handler decodes pathname back to a real path and streams the file via
   // Electron's net.fetch.
-  const ATTACHMENT_ROOTS = [path.join(TACIT_DIR, "tasks")];
-  const CANVAS_BACKGROUNDS_ROOT = path.join(TACIT_DIR, "canvas-backgrounds");
+  const ATTACHMENT_ROOTS = [path.join(FEYNEST_DIR, "tasks")];
+  const CANVAS_BACKGROUNDS_ROOT = path.join(FEYNEST_DIR, "canvas-backgrounds");
   const LOCAL_MEDIA_ROOTS = [...ATTACHMENT_ROOTS, CANVAS_BACKGROUNDS_ROOT];
   protocol.handle("tc-attachment", async (request) => {
     try {
@@ -5284,7 +5300,7 @@ app.whenReady().then(async () => {
       presentPageAsChrome(contents);
 
       // Sign-in pages go to the system browser, since Google refuses them in
-      // a node (SHR-130); TACIT_BROWSER_SIGNIN_IN_APP=1 keeps them here.
+      // a node (SHR-130); FEYNEST_BROWSER_SIGNIN_IN_APP=1 keeps them here.
       const redirectAuthToSystemBrowser = (url: string): boolean => {
         if (!isSignInSentOut(url)) return false;
         if (isSafeExternalUrl(url)) openSignInOutside(contents, url);
@@ -5304,7 +5320,7 @@ app.whenReady().then(async () => {
       // Everything else now opens as a new canvas node instead of being
       // handed to the real browser. Ejecting on every target="_blank" was
       // the single largest hole in the record: a link click moved the work
-      // somewhere Tacit cannot see, and made the app stop feeling like the
+      // somewhere Feynest cannot see, and made the app stop feeling like the
       // place the work happens. The popup inherits the source node's
       // profile, so it opens as the same signed-in person.
       //
@@ -5493,7 +5509,7 @@ app.whenReady().then(async () => {
   }, 5 * 60_000);
 
   app.on("open-url", async (_event, url) => {
-    if (url.startsWith("tacit://auth/callback")) {
+    if (url.startsWith("feynest://auth/callback")) {
       await handleAuthCallback(url);
     }
   });
@@ -5504,7 +5520,7 @@ app.whenReady().then(async () => {
       mainWindow.focus();
     }
     const authUrl = argv.find((arg) =>
-      arg.startsWith("tacit://auth/callback"),
+      arg.startsWith("feynest://auth/callback"),
     );
     if (authUrl) {
       handleAuthCallback(authUrl);
@@ -5598,7 +5614,7 @@ app.on("will-quit", (event) => {
       apiServer.stop();
       cleanupPortFile();
     } catch (error) {
-      console.error("[Tacit] teardown failed; quitting anyway:", error);
+      console.error("[Feynest] teardown failed; quitting anyway:", error);
     } finally {
       app.quit();
     }

@@ -8,7 +8,7 @@ import { CLI_LAUNCH } from "./terminal-launch.ts";
 
 /**
  * Subprocess worker launcher — the non-interactive dual of
- * launchTrackedTerminal. Gated behind HYDRA_WORKER_MODE=subprocess (or an
+ * launchTrackedTerminal. Gated behind AXIOM_WORKER_MODE=subprocess (or an
  * explicit createWorkflowControl({ workerMode: "subprocess" }) opt-in).
  *
  * Unlike launchTrackedTerminal this does NOT create a PTY. Instead it
@@ -302,7 +302,7 @@ export async function launchSubprocessWorker(
   if (options.repoPath && options.workflowId) {
     const logDir = path.join(
       options.repoPath,
-      ".hydra",
+      ".axiom",
       "workflows",
       options.workflowId,
       "subprocess",

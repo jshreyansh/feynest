@@ -23,13 +23,13 @@ import {
 } from "../shared/memory";
 
 /**
- * Tacit's memory on disk (see shared/memory.ts for what it is):
+ * Feynest's memory on disk (see shared/memory.ts for what it is):
  *
- *   ~/.tacit/memory/you/                                  you
- *   ~/.tacit/memory/workdesks/<workdesk id>/              workdesk
- *   ~/.tacit/memory/folders/<repository>/                 folder
- *   ~/.tacit/memory/folders/<repository>/worktrees/<wt>/  worktree
- *   ~/.tacit/memory/.ledger/<YYYY-MM>.jsonl               what happened to each note
+ *   ~/.feynest/memory/you/                                  you
+ *   ~/.feynest/memory/workdesks/<workdesk id>/              workdesk
+ *   ~/.feynest/memory/folders/<repository>/                 folder
+ *   ~/.feynest/memory/folders/<repository>/worktrees/<wt>/  worktree
+ *   ~/.feynest/memory/.ledger/<YYYY-MM>.jsonl               what happened to each note
  *
  * Each scope folder also keeps `.history/<name>/v<version>.md` (every
  * version a write replaced), `.journal/` (a change in progress, so a crash
@@ -58,7 +58,7 @@ export interface MemoryWriteResult {
   /** The note's version after the write (or, on a conflict, the version on disk; 0 = no such note). */
   version?: number;
   reason?: string;
-  /** The note this write marked outdated; `inferred` when Tacit guessed it (no `replaces` was given). */
+  /** The note this write marked outdated; `inferred` when Feynest guessed it (no `replaces` was given). */
   replaced?: { name: string; inferred: boolean; why?: string[] };
   /** Notes this one may replace, not linked: pass `replaces` to confirm. */
   possiblyReplaces?: Array<{ name: string; description: string; why: string[] }>;
@@ -172,7 +172,7 @@ export class MemoryStore {
   }
 
   constructor(
-    readonly root: string = path.join(os.homedir(), ".tacit", "memory"),
+    readonly root: string = path.join(os.homedir(), ".feynest", "memory"),
     private readonly claudeProjectsDir: string = path.join(os.homedir(), ".claude", "projects"),
     private readonly gitTopLevel: (cwd: string) => { top: string; common: string } | null = defaultGitTopLevel,
     private readonly options: MemoryStoreOptions = {},
@@ -337,7 +337,7 @@ export class MemoryStore {
   }
 
   /**
-   * Undoes a replacement (one Tacit guessed, or one named with `replaces`):
+   * Undoes a replacement (one Feynest guessed, or one named with `replaces`):
    * `older` is live again and `newer` no longer replaces it. Both stay;
    * the ledger records who undid it.
    */
@@ -581,13 +581,13 @@ export class MemoryStore {
       if (ledger.some(e => e.type === input.type && sameUse(e) &&
         (input.type !== "outcome" || input.ok === true || e.detail?.ok === false))) return { ok: true, name: note.name, version: note.version, status: note.status };
       if (input.type === "applied" && note.status !== "active") return { ok: false, reason: "state" };
-      const event = this.event(dir, note, input.type, input.type === "applied" ? `terminal:${input.terminal}` : "tacit", now,
+      const event = this.event(dir, note, input.type, input.type === "applied" ? `terminal:${input.terminal}` : "feynest", now,
         { task: input.task }, input.evidence, { receipt: input.receipt, attempt: input.attempt, audience,
           verified: input.type === "outcome", ...(input.type === "outcome" ? { ok: input.ok } : {}) });
       const failed = input.type === "outcome" && input.ok === false && note.status === "active";
       const next = failed ? { ...note, status: "recheck" as const, updated: now } : note;
       const events = [event];
-      if (failed) events.push(this.event(dir, next, "recheck", "tacit", now,
+      if (failed) events.push(this.event(dir, next, "recheck", "feynest", now,
         { task: input.task, reason: "verified procedure failure" }, input.evidence, { receipt: input.receipt, attempt: input.attempt }));
       this.commit(dir, { files: failed ? this.replaceFiles(note, next) : [], events });
       return { ok: true, name: note.name, version: note.version, status: next.status };
@@ -619,12 +619,12 @@ export class MemoryStore {
     return out;
   }
 
-  /** Every note waiting for the person's approval, in every scope Tacit has. */
+  /** Every note waiting for the person's approval, in every scope Feynest has. */
   pending(): MemoryNote[] {
     return this.all().filter((note) => note.status === "pending");
   }
 
-  /** Every note in Tacit's memory, any status, every workdesk, folder and worktree; newest first. */
+  /** Every note in Feynest's memory, any status, every workdesk, folder and worktree; newest first. */
   all(): MemoryNote[] {
     const out: MemoryNote[] = [];
     const walk = (dir: string, scope: MemoryScope) => {
@@ -640,8 +640,8 @@ export class MemoryStore {
   }
 
   /**
-   * A note of Tacit's by its file, for the person's actions in the Memory
-   * view. Null for anything outside Tacit's memory folder, or in its own
+   * A note of Feynest's by its file, for the person's actions in the Memory
+   * view. Null for anything outside Feynest's memory folder, or in its own
    * bookkeeping (history, journal, ledger), so a path from the renderer
    * can't reach any other file.
    */
@@ -665,7 +665,7 @@ export class MemoryStore {
     return { file: resolved, dir: path.dirname(resolved), scope };
   }
 
-  /** The person's action on one of Tacit's notes, by its file. */
+  /** The person's action on one of Feynest's notes, by its file. */
   actOn(filePath: string, action: "approve" | "restore" | "forget" | "delete" | { description?: string; body?: string }, now = new Date().toISOString()): boolean {
     return this.actOnNote(filePath, action, { now }).ok;
   }

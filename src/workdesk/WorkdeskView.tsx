@@ -327,7 +327,7 @@ export function WorkdeskView() {
       }
       void Promise.all(
         jobTiles.map(async (tile) => {
-          const out = await window.tacit.chat.jobOutput(tile.terminalId, tile.jobId).catch(() => null);
+          const out = await window.feynest.chat.jobOutput(tile.terminalId, tile.jobId).catch(() => null);
           if (out) next[tile.id] = cleanTailLines(out.split("\n").slice(-40), TAIL_LINES);
         }),
       ).then(() => {

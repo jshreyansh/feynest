@@ -86,7 +86,7 @@ test("steps are checked before any runs, and wrong ones say how to fix them", ()
   assert.match(validateSteps([{ do: "wait", download: "yes" }])!, /download is true/);
 });
 
-// A key the page doesn't take goes back to Tacit's window, to whatever has the keyboard
+// A key the page doesn't take goes back to Feynest's window, to whatever has the keyboard
 // there: an Escape sent while the person typed in an agent's terminal stopped that agent.
 function fakePage() {
   const sent: Array<{ method: string; params: any }> = [];

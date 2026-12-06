@@ -57,7 +57,7 @@ test("a failed shell command and a failed MCP call read as errors with their out
   });
   const mcp = parseCodexMessage(state, {
     method: "item/completed",
-    params: { item: { type: "mcpToolCall", id: "m1", server: "tacit", tool: "spawn_terminal", arguments: { type: "claude" }, status: "failed", error: { message: "not the manager" } } },
+    params: { item: { type: "mcpToolCall", id: "m1", server: "feynest", tool: "spawn_terminal", arguments: { type: "claude" }, status: "failed", error: { message: "not the manager" } } },
   });
   const t = replayChat([...shell, ...mcp]);
   const parts = t.messages.flatMap((m) => (m.role === "assistant" ? m.parts : []));
@@ -65,7 +65,7 @@ test("a failed shell command and a failed MCP call read as errors with their out
     parts.map((p) => (p.type === "tool" ? [p.name, p.status, p.output] : p.type)),
     [
       ["Shell", "error", "boom"],
-      ["mcp__tacit__spawn_terminal", "error", "not the manager"],
+      ["mcp__feynest__spawn_terminal", "error", "not the manager"],
     ],
   );
 });
@@ -89,7 +89,7 @@ test("an approval request is shown, then settled, and answered in Codex's words"
   assert.deepEqual(codexApprovalResult("execCommandApproval", "allow_once"), { decision: "approved" });
 });
 
-test("a request Codex sends that Tacit can't show gives no event (the driver refuses it)", () => {
+test("a request Codex sends that Feynest can't show gives no event (the driver refuses it)", () => {
   const state = createCodexStreamState();
   assert.deepEqual(parseCodexMessage(state, { id: 3, method: "account/chatgptAuthTokens/refresh", params: {} }), []);
   assert.deepEqual(parseCodexMessage(state, "junk"), []);

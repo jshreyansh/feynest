@@ -1,4 +1,4 @@
-/** Search only Tacit's masked transcript copies, joined to the record's
+/** Search only Feynest's masked transcript copies, joined to the record's
  * workdesk identity. Unscoped/ambiguous sessions fail closed. No CLI homes. */
 import fs from 'node:fs';
 import path from 'node:path';

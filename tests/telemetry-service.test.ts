@@ -16,7 +16,7 @@ import {
   CLAUDE_PRE_TOOL_USE_FALLBACK_MS,
   CODEX_PRE_TOOL_USE_AWAITING_INPUT_MS,
 } from "../shared/lifecycleThresholds.ts";
-import { WORKBENCH_STATE_SCHEMA_VERSION } from "../hydra/src/workflow-store.ts";
+import { WORKBENCH_STATE_SCHEMA_VERSION } from "../axiom/src/workflow-store.ts";
 import { permissionText } from "../electron/task-runner.ts";
 
 function createRepoFixture() {
@@ -452,14 +452,14 @@ test("telemetry service preserves completed turn after Stop when stale session e
 });
 
 test("a tool call Claude's after-turn helper starts doesn't leave a finished terminal busy", () => {
-  // Seen live: Stop, then PreToolUse(mcp__tacit__end_task) with no
+  // Seen live: Stop, then PreToolUse(mcp__feynest__end_task) with no
   // PostToolUse, then SubagentStop. The pill pulsed until the next prompt.
   const service = new TelemetryService({ processPollIntervalMs: 0 });
   try {
     service.registerTerminal({ terminalId: "t1", worktreePath: "/tmp/project", provider: "claude" });
     service.recordHookEvent("t1", { hook_event_name: "UserPromptSubmit", prompt: "hi" });
     service.recordHookEvent("t1", { hook_event_name: "Stop" });
-    service.recordHookEvent("t1", { hook_event_name: "PreToolUse", tool_name: "mcp__tacit__end_task" });
+    service.recordHookEvent("t1", { hook_event_name: "PreToolUse", tool_name: "mcp__feynest__end_task" });
     assert.equal(service.getTerminalSnapshot("t1")?.turn_state, "tool_running", "the hook didn't say whose it was");
     service.recordHookEvent("t1", { hook_event_name: "SubagentStop", agent_id: "a1" });
     const snapshot = service.getTerminalSnapshot("t1");
@@ -489,7 +489,7 @@ test("a subagent's own tool calls neither start nor end the terminal's", () => {
     // After the turn: a helper's call that never finishes changes nothing.
     service.recordHookEvent("t1", { hook_event_name: "PostToolUse", tool_name: "Agent" });
     service.recordHookEvent("t1", { hook_event_name: "Stop" });
-    service.recordHookEvent("t1", { hook_event_name: "PreToolUse", tool_name: "mcp__tacit__end_task", agent_id: "a2" });
+    service.recordHookEvent("t1", { hook_event_name: "PreToolUse", tool_name: "mcp__feynest__end_task", agent_id: "a2" });
     snapshot = service.getTerminalSnapshot("t1");
     assert.equal(snapshot?.turn_state, "turn_complete");
     assert.equal(snapshot?.active_tool_calls, 0);
@@ -679,13 +679,13 @@ test("telemetry service preserves exited snapshots after session detach", () => 
   assert.equal(snapshot?.derived_status, "exited");
 });
 
-test("workflow snapshot reads contract truth from Hydra assignment run", () => {
+test("workflow snapshot reads contract truth from Axiom assignment run", () => {
   const repoPath = createRepoFixture();
   try {
     const workflowId = "workflow-telemetry";
     const assignmentId = "assignment-telemetry";
     const runId = "run-telemetry";
-    const workflowDir = path.join(repoPath, ".hydra", "workbenches", workflowId);
+    const workflowDir = path.join(repoPath, ".axiom", "workbenches", workflowId);
     const dispatchDir = path.join(workflowDir, "dispatches", assignmentId);
     const runDir = path.join(dispatchDir, "runs", runId);
     const artifactsDir = path.join(runDir, "artifacts");
@@ -698,7 +698,7 @@ test("workflow snapshot reads contract truth from Hydra assignment run", () => {
     fs.writeFileSync(reportFile, "# Report\n", "utf-8");
 
     const assignment = {
-      schema_version: "hydra/assignment-state/v0.1",
+      schema_version: "axiom/assignment-state/v0.1",
       id: assignmentId,
       workbench_id: workflowId,
       created_at: "2026-03-26T00:00:00.000Z",
@@ -766,7 +766,7 @@ test("workflow snapshot reads contract truth from Hydra assignment run", () => {
     fs.writeFileSync(
       resultFile,
       JSON.stringify({
-        schema_version: "hydra/result/v0.1",
+        schema_version: "axiom/result/v0.1",
         workbench_id: workflowId,
         assignment_id: assignmentId,
         run_id: runId,
@@ -835,14 +835,14 @@ test("recordHookEvent SessionStart uses registered provider instead of hardcoded
 
 test("attachSessionSource refreshes first_user_prompt when a terminal reattaches to a different session", () => {
   const tmpDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), "tacit-telemetry-session-"),
+    path.join(os.tmpdir(), "feynest-telemetry-session-"),
   );
   const oldSessionFile = path.join(tmpDir, "old-session.jsonl");
   const newSessionFile = path.join(tmpDir, "new-session.jsonl");
   writeSessionJsonl(oldSessionFile, "你是谁");
   writeSessionJsonl(
     newSessionFile,
-    "我感觉现在的 tacit 右侧的那个 session 显示我们发送第一句话的那个 bug 还是存在",
+    "我感觉现在的 feynest 右侧的那个 session 显示我们发送第一句话的那个 bug 还是存在",
   );
 
   const service = new TelemetryService({ processPollIntervalMs: 0 });
@@ -875,7 +875,7 @@ test("attachSessionSource refreshes first_user_prompt when a terminal reattaches
 
     assert.equal(
       service.getTerminalSnapshot("terminal-1")?.first_user_prompt,
-      "我感觉现在的 tacit 右侧的那个 session 显示我们发送第一句话的那个 bug 还是存在",
+      "我感觉现在的 feynest 右侧的那个 session 显示我们发送第一句话的那个 bug 还是存在",
     );
   } finally {
     service.dispose();
@@ -885,7 +885,7 @@ test("attachSessionSource refreshes first_user_prompt when a terminal reattaches
 
 test("attachSessionSource extracts first_user_prompt from wuu session files", () => {
   const tmpDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), "tacit-telemetry-wuu-session-"),
+    path.join(os.tmpdir(), "feynest-telemetry-wuu-session-"),
   );
   const sessionFile = path.join(tmpDir, "wuu-session.jsonl");
   writeWuuSessionJsonl(
@@ -921,7 +921,7 @@ test("attachSessionSource extracts first_user_prompt from wuu session files", ()
 
 test("attachSessionSource reads opencode first prompt and lifecycle from db", () => {
   const tmpDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), "tacit-telemetry-opencode-session-"),
+    path.join(os.tmpdir(), "feynest-telemetry-opencode-session-"),
   );
   const sessionFile = path.join(tmpDir, "opencode.db");
   writeOpenCodeSessionDb(sessionFile, {
@@ -964,7 +964,7 @@ test("attachSessionSource reads opencode first prompt and lifecycle from db", ()
 
 test("attachSessionSource keeps opencode tool-call steps active and pushes first prompt", () => {
   const tmpDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), "tacit-telemetry-opencode-active-"),
+    path.join(os.tmpdir(), "feynest-telemetry-opencode-active-"),
   );
   const sessionFile = path.join(tmpDir, "opencode.db");
   writeOpenCodeSessionDb(sessionFile, {
@@ -1015,7 +1015,7 @@ test("attachSessionSource keeps opencode tool-call steps active and pushes first
 
 test("detachSessionSource clears stale session identity and first_user_prompt", () => {
   const tmpDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), "tacit-telemetry-detach-session-"),
+    path.join(os.tmpdir(), "feynest-telemetry-detach-session-"),
   );
   const sessionFile = path.join(tmpDir, "session.jsonl");
   writeSessionJsonl(
@@ -2004,7 +2004,7 @@ test("a tool hook arriving after the turn ended doesn't reopen it", async () => 
   service.dispose();
 });
 
-// 31 Oct: Codex's Stop hook ended the turn, then Tacit read the turn's
+// 31 Oct: Codex's Stop hook ended the turn, then Feynest read the turn's
 // tool calls from its session file, start and end in separate reads. The
 // started call counted as work again, so the turn ended, started and ended
 // once more: a phantom turn for every call read that way.
@@ -2051,7 +2051,7 @@ test("a tool hook during a turn still marks it in progress", () => {
 // through "running" and back. Only the state the history ends in counts.
 test("reattaching a session replays its history without reporting old turns as new", async () => {
   const { NodeEventLog } = await import("../electron/node-events.ts");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-prime-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-prime-"));
   const sessionFile = path.join(dir, "s1.jsonl");
   fs.writeFileSync(
     sessionFile,
@@ -2181,15 +2181,15 @@ test("a session title is passed on once, not each time Claude repeats it", () =>
   const service = new TelemetryService({ processPollIntervalMs: 0, onSessionTitle: (_id, title) => titles.push(title) });
   service.registerTerminal({ terminalId: "t-claude", worktreePath: "/repo", provider: "claude" });
   // Claude writes ai-title after every turn, unchanged; /rename writes a new one.
-  service.recordSessionTelemetry("t-claude", [{ event_type: "session_title", title: "Tacit workspace manager role" }]);
-  service.recordSessionTelemetry("t-claude", [{ event_type: "session_title", title: "Tacit workspace manager role" }]);
+  service.recordSessionTelemetry("t-claude", [{ event_type: "session_title", title: "Feynest workspace manager role" }]);
+  service.recordSessionTelemetry("t-claude", [{ event_type: "session_title", title: "Feynest workspace manager role" }]);
   service.recordSessionTelemetry("t-claude", [{ event_type: "session_title", title: "Audit chip strings" }]);
-  assert.deepEqual(titles, ["Tacit workspace manager role", "Audit chip strings"]);
+  assert.deepEqual(titles, ["Feynest workspace manager role", "Audit chip strings"]);
   service.dispose();
 });
 
 test("a Claude background subagent that wrote recently counts as working", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-subagent-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-subagent-"));
   const sessionFile = path.join(dir, "abc.jsonl");
   fs.writeFileSync(sessionFile, "");
   const now = Date.now();
@@ -2209,9 +2209,9 @@ test("a Claude background subagent that wrote recently counts as working", () =>
 });
 
 test("an OpenCode prompt typed after attach is passed on for the record; old and synthetic ones aren't", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-telemetry-opencode-prompt-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-telemetry-opencode-prompt-"));
   const sessionFile = path.join(tmpDir, "opencode.db");
-  writeOpenCodeSessionDb(sessionFile, { sessionId: "ses_p", prompt: "typed before Tacit looked" });
+  writeOpenCodeSessionDb(sessionFile, { sessionId: "ses_p", prompt: "typed before Feynest looked" });
   const prompts: string[] = [];
   const service = new TelemetryService({
     processPollIntervalMs: 0,
@@ -2221,7 +2221,7 @@ test("an OpenCode prompt typed after attach is passed on for the record; old and
   try {
     service.registerTerminal({ terminalId: "terminal-1", worktreePath: "/tmp/project", provider: "opencode" });
     service.attachSessionSource({ terminalId: "terminal-1", provider: "opencode", sessionId: "ses_p", confidence: "medium", sessionFile });
-    assert.deepEqual(prompts, [], "replayed on attach: typed before Tacit was looking");
+    assert.deepEqual(prompts, [], "replayed on attach: typed before Feynest was looking");
 
     const db = new DatabaseSync(sessionFile);
     const now = Date.now();
@@ -2241,7 +2241,7 @@ test("an OpenCode prompt typed after attach is passed on for the record; old and
 });
 
 test("an OpenCode session's first prompt is passed on although it arrives with the attach", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-telemetry-opencode-first-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-telemetry-opencode-first-"));
   const sessionFile = path.join(tmpDir, "opencode.db");
   writeOpenCodeSessionDb(sessionFile, { sessionId: "ses_old", prompt: "an older session" });
   const prompts: string[] = [];
@@ -2252,7 +2252,7 @@ test("an OpenCode session's first prompt is passed on although it arrives with t
   try {
     service.registerTerminal({ terminalId: "terminal-1", worktreePath: "/tmp/project", provider: "opencode" });
     // OpenCode creates the session only when its first prompt is sent, so
-    // Tacit finds the session with that prompt already in it.
+    // Feynest finds the session with that prompt already in it.
     const db = new DatabaseSync(sessionFile);
     const now = Date.now();
     db.prepare("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
@@ -2270,9 +2270,9 @@ test("an OpenCode session's first prompt is passed on although it arrives with t
 });
 
 test("an OpenCode prompt is read as soon as OpenCode writes it, not at the next poll", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-telemetry-opencode-wal-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-telemetry-opencode-wal-"));
   const sessionFile = path.join(tmpDir, "opencode.db");
-  writeOpenCodeSessionDb(sessionFile, { sessionId: "ses_w", prompt: "typed before Tacit looked" });
+  writeOpenCodeSessionDb(sessionFile, { sessionId: "ses_w", prompt: "typed before Feynest looked" });
   const prompts: string[] = [];
   const service = new TelemetryService({
     processPollIntervalMs: 0,

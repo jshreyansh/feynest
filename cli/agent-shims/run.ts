@@ -50,20 +50,20 @@ function resolveRealCommand(command: string): string | null {
 }
 
 /**
- * Where the built tacit-bridge server may sit relative to this shim.
+ * Where the built feynest-bridge server may sit relative to this shim.
  *
  * The packaged candidate was missing: electron-builder puts the shims in
- * Resources/cli/agent-shims/ and the bridge in Resources/tacit-bridge/, and
+ * Resources/cli/agent-shims/ and the bridge in Resources/feynest-bridge/, and
  * none of the old guesses pointed there. So in an installed app, `claude` or
- * `codex` typed in a canvas shell never got Tacit's tools, silently. Pinned
+ * `codex` typed in a canvas shell never got Feynest's tools, silently. Pinned
  * by a test against both layouts.
  */
-export function tacitBridgeCandidates(shimDir: string): string[] {
+export function feynestBridgeCandidates(shimDir: string): string[] {
   return [
-    // Packaged: Resources/cli/agent-shims -> Resources/tacit-bridge/tacit-bridge.js
-    path.resolve(shimDir, "..", "..", "tacit-bridge", "tacit-bridge.js"),
-    // Dev: dist-cli/agent-shims -> tacit-bridge/dist/tacit-bridge.js
-    path.resolve(shimDir, "..", "..", "tacit-bridge", "dist", "tacit-bridge.js"),
+    // Packaged: Resources/cli/agent-shims -> Resources/feynest-bridge/feynest-bridge.js
+    path.resolve(shimDir, "..", "..", "feynest-bridge", "feynest-bridge.js"),
+    // Dev: dist-cli/agent-shims -> feynest-bridge/dist/feynest-bridge.js
+    path.resolve(shimDir, "..", "..", "feynest-bridge", "dist", "feynest-bridge.js"),
   ];
 }
 
@@ -71,9 +71,9 @@ export function tacitBridgeCandidates(shimDir: string): string[] {
  * The bridge this shim hands to the agent, or null when it can't be found —
  * which runAgentShim reports in the terminal rather than ignoring.
  */
-function resolveTacitBridgeCliPath(): string | null {
+function resolveFeynestBridgeCliPath(): string | null {
   return (
-    tacitBridgeCandidates(moduleDir()).find((candidate) => fs.existsSync(candidate)) ??
+    feynestBridgeCandidates(moduleDir()).find((candidate) => fs.existsSync(candidate)) ??
     null
   );
 }
@@ -83,24 +83,24 @@ export function runAgentShim(provider: AgentShimProvider): never {
   const command = findAgentAdapter(provider)?.command ?? provider;
   const realCommand = resolveRealCommand(command);
   if (!realCommand) {
-    console.error(`Tacit could not find the real ${command} executable in PATH.`);
+    console.error(`Feynest could not find the real ${command} executable in PATH.`);
     process.exit(127);
   }
 
   let args = process.argv.slice(2);
   let env = process.env;
-  // Only a terminal Tacit spawned carries TACIT_TERMINAL_ID. Without it this
+  // Only a terminal Feynest spawned carries FEYNEST_TERMINAL_ID. Without it this
   // is `claude` run somewhere else, which should launch untouched.
-  const terminalId = process.env.TACIT_TERMINAL_ID?.trim();
+  const terminalId = process.env.FEYNEST_TERMINAL_ID?.trim();
   if (terminalId) {
     try {
       const plan = prepareBridgeLaunch({
         terminalType: provider,
         terminalId,
-        // The shell's own, from Tacit; this shim can't make one.
-        terminalToken: process.env.TACIT_TERMINAL_TOKEN?.trim() || undefined,
-        serverPath: resolveTacitBridgeCliPath(),
-        portFile: process.env.TACIT_PORT_FILE ?? "",
+        // The shell's own, from Feynest; this shim can't make one.
+        terminalToken: process.env.FEYNEST_TERMINAL_TOKEN?.trim() || undefined,
+        serverPath: resolveFeynestBridgeCliPath(),
+        portFile: process.env.FEYNEST_PORT_FILE ?? "",
         inheritedEnv: process.env,
         // Not the command's name: on this PATH that's this shim.
         command: realCommand,
@@ -114,7 +114,7 @@ export function runAgentShim(provider: AgentShimProvider): never {
       // Still launch the agent, but say so in the terminal it is about to
       // take over — the only place the person can see it from here.
       const reason = error instanceof Error ? error.message : String(error);
-      console.error(`Tacit: workspace tools unavailable in this ${provider} session: ${reason}`);
+      console.error(`Feynest: workspace tools unavailable in this ${provider} session: ${reason}`);
     }
   }
 

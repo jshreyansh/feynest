@@ -1,5 +1,5 @@
 /**
- * What Tacit itself saw an agent do, for a task's finish. It must never say
+ * What Feynest itself saw an agent do, for a task's finish. It must never say
  * "saw" for something it can't stand behind, so a command counts as a test run
  * only when its own exit is the tests' exit: `npm test | tail` succeeds even
  * when the tests fail, so it counts for nothing.
@@ -126,7 +126,7 @@ export class TaskEvidence {
     this.tells.delete(terminal);
   }
 
-  /** What Tacit saw of a try: never anything the agent says. */
+  /** What Feynest saw of a try: never anything the agent says. */
   async of(terminal: string, dir: string | null, since: number): Promise<Observed> {
     if (!dir) return { files: [], known: false, shared: false };
     const [changed, shared] = await Promise.all([

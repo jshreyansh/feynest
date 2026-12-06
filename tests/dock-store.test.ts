@@ -24,16 +24,16 @@ test("a first launch pins Claude, Codex, the browser, tasks and notes", () => {
 });
 
 test("an empty dock the person chose stays empty", () => {
-  withStorage({ "tacit.dock.pinned.v1": "[]" }, () => {
+  withStorage({ "feynest.dock.pinned.v1": "[]" }, () => {
     assert.deepEqual(loadPinned(), []);
   });
 });
 
 test("a damaged saved dock falls back to the defaults, not to nothing", () => {
-  withStorage({ "tacit.dock.pinned.v1": "{not json" }, () => {
+  withStorage({ "feynest.dock.pinned.v1": "{not json" }, () => {
     assert.deepEqual(loadPinned(), [...DEFAULT_PINNED]);
   });
-  withStorage({ "tacit.dock.pinned.v1": '{"claude":true}' }, () => {
+  withStorage({ "feynest.dock.pinned.v1": '{"claude":true}' }, () => {
     assert.deepEqual(loadPinned(), [...DEFAULT_PINNED]);
   });
 });
@@ -54,7 +54,7 @@ test("pins survive a restart", () => {
   withStorage({}, (store) => {
     useDockStore.setState({ pinned: ["claude"] });
     useDockStore.getState().togglePin("antigravity");
-    assert.equal(store.get("tacit.dock.pinned.v1"), '["claude","antigravity"]');
+    assert.equal(store.get("feynest.dock.pinned.v1"), '["claude","antigravity"]');
     assert.deepEqual(loadPinned(), ["claude", "antigravity"]);
   });
 });

@@ -12,7 +12,7 @@ export function isSafeExternalUrl(url: string): boolean {
  * browser. Google refuses sign-in in embedded Chromium on purpose. Presenting
  * nodes as Chrome (browser-chrome-identity.ts) was tried and Google still
  * refused (21 Oct 2026), so these leave until browser nodes run on a real
- * Chrome (SHR-130). TACIT_BROWSER_SIGNIN_IN_APP=1 keeps them in the node, for
+ * Chrome (SHR-130). FEYNEST_BROWSER_SIGNIN_IN_APP=1 keeps them in the node, for
  * testing.
  */
 const EMBEDDED_AUTH_BLOCKED_HOSTS = [
@@ -50,7 +50,7 @@ export function isEmbeddedAuthBlockedUrl(url: string): boolean {
 
 
 /**
- * Whether Tacit's own window may go to `target`: only a reload of the app
+ * Whether Feynest's own window may go to `target`: only a reload of the app
  * itself (same origin, or the packaged app's file). Anything else would
  * replace the app with a web page that has no way back.
  */

@@ -63,7 +63,7 @@ export interface CuratorCase {
   /** Memory as it stands when the curator runs. */
   notes: FixtureNote[];
   sessions: [];
-  /** Raw Tacit sources as they stand when the curator runs (after any forget). */
+  /** Raw Feynest sources as they stand when the curator runs (after any forget). */
   sources: Sources;
   /** Contract 4 episodes handed to the curator. They may be stale: assembled before a forget. */
   episodes: Episode[];

@@ -39,7 +39,7 @@ import { orderEditors } from "../../shared/editors";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import type { BrowserObservationSummary } from "../../shared/browser-observation";
 
-const platform = window.tacit?.app.platform ?? "darwin";
+const platform = window.feynest?.app.platform ?? "darwin";
 const isMac = platform === "darwin";
 
 const MONO_STYLE = { fontFamily: '"Geist Mono", monospace' } as const;
@@ -416,7 +416,7 @@ function UpdateStatusLine({ appVersion }: { appVersion: string | null }) {
   }, []);
 
   const handleInstall = useCallback(() => {
-    window.tacit.updater.install();
+    window.feynest.updater.install();
   }, []);
 
   let statusEl: ReactNode = (
@@ -486,7 +486,7 @@ function UpdateStatusLine({ appVersion }: { appVersion: string | null }) {
           thing on this row someone came here to read, and "v0.39.…" answers
           nothing. The status control beside it is the flexible half. */}
       <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-[var(--text-secondary)]">
-        Tacit {appVersion ?? "?"}
+        Feynest {appVersion ?? "?"}
       </span>
       <div className="min-w-0 whitespace-nowrap text-right text-[11px]">{statusEl}</div>
     </div>
@@ -519,7 +519,7 @@ function CliToolsList() {
     for (const agent of AGENT_TYPES) {
       const command = cliCommands[agent]?.command ?? agent;
       setStatuses((prev) => ({ ...prev, [agent]: null }));
-      window.tacit.cli.validateCommand(command).then((result) => {
+      window.feynest.cli.validateCommand(command).then((result) => {
         setStatuses((prev) => ({ ...prev, [agent]: result }));
       });
     }
@@ -529,7 +529,7 @@ function CliToolsList() {
     const command =
       drafts[agent]?.trim() || cliCommands[agent]?.command || agent;
     setStatuses((prev) => ({ ...prev, [agent]: null }));
-    window.tacit.cli.validateCommand(command).then((result) => {
+    window.feynest.cli.validateCommand(command).then((result) => {
       setStatuses((prev) => ({ ...prev, [agent]: result }));
     });
   };
@@ -733,7 +733,7 @@ function BrowserActivityRow() {
   const [erasing, setErasing] = useState(false);
 
   const refresh = useCallback(() => {
-    window.tacit?.browser?.observationSummary?.()
+    window.feynest?.browser?.observationSummary?.()
       .then(setSummary)
       // A summary that cannot be read is reported as nothing recorded rather
       // than as an error: the row is a description, and a broken description
@@ -755,7 +755,7 @@ function BrowserActivityRow() {
   const handleErase = useCallback(async () => {
     setErasing(true);
     try {
-      await window.tacit?.browser?.clearObservations?.();
+      await window.feynest?.browser?.clearObservations?.();
       notify("info", t.browser_activity_erased);
     } catch (error) {
       notify("warn", error instanceof Error ? error.message : String(error));
@@ -894,11 +894,11 @@ export function SettingsModal({ onClose }: Props) {
   }, []);
 
   useEffect(() => {
-    window.tacit?.cli.isRegistered().then(setCliRegistered);
+    window.feynest?.cli.isRegistered().then(setCliRegistered);
   }, []);
 
   useEffect(() => {
-    window.tacit?.updater
+    window.feynest?.updater
       .getVersion()
       .then(setAppVersion)
       .catch(() => {
@@ -907,7 +907,7 @@ export function SettingsModal({ onClose }: Props) {
   }, []);
 
   useEffect(() => {
-    window.tacit?.fonts.listDownloaded().then((files) => {
+    window.feynest?.fonts.listDownloaded().then((files) => {
       setDownloadedFonts(new Set(files));
     });
   }, []);
@@ -953,7 +953,7 @@ export function SettingsModal({ onClose }: Props) {
 
       try {
         if (nextEnabled) {
-          const result = await window.tacit.cli.register();
+          const result = await window.feynest.cli.register();
           if (!result.ok) {
             useNotificationStore
               .getState()
@@ -967,7 +967,7 @@ export function SettingsModal({ onClose }: Props) {
           }
           setCliRegistered(true);
         } else {
-          const ok = await window.tacit.cli.unregister();
+          const ok = await window.feynest.cli.unregister();
           if (!ok) {
             useNotificationStore
               .getState()
@@ -1230,7 +1230,7 @@ export function SettingsModal({ onClose }: Props) {
                         {managerBackgroundImage && <img src={managerBackgroundImage} alt="" className="h-8 w-8 rounded-md object-cover border border-[var(--border)]" />}
                         <button type="button" className="tc-rail-btn px-2.5 py-1 text-[12px] text-[var(--accent)]" onClick={async () => {
                           try {
-                            const url = await window.tacit.canvas.pickBackgroundImage();
+                            const url = await window.feynest.canvas.pickBackgroundImage();
                             if (url) setManagerBackgroundImage(url);
                           } catch (error) {
                             useNotificationStore.getState().notify("error", String(error));
@@ -1260,7 +1260,7 @@ export function SettingsModal({ onClose }: Props) {
                         className="rounded-md px-2.5 py-1 text-[12px] bg-[var(--surface)] text-[var(--accent)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors duration-quick"
                         onClick={async () => {
                           const url =
-                            await window.tacit.canvas.pickBackgroundImage();
+                            await window.feynest.canvas.pickBackgroundImage();
                           if (url) setCanvasBackgroundImage(url);
                         }}
                       >
@@ -1369,7 +1369,7 @@ export function SettingsModal({ onClose }: Props) {
                                       setDownloadingFont(font.id);
                                       try {
                                         const result =
-                                          await window.tacit.fonts.download(
+                                          await window.feynest.fonts.download(
                                             font.fileName,
                                           );
                                         if (result.ok) {

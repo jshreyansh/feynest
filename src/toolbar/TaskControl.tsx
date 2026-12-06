@@ -43,7 +43,7 @@ export function TaskControl({
   useCloseOnOutsideClick(open, rootRef, close);
 
   useEffect(() => {
-    const api = window.tacit?.run;
+    const api = window.feynest?.run;
     if (!api) return;
     let cancelled = false;
     void api.current().then((current) => {
@@ -162,12 +162,12 @@ function TaskPanel({
 
   const submit = async () => {
     if (editing === "rename") {
-      if (text.trim()) await window.tacit.run.rename(text);
+      if (text.trim()) await window.feynest.run.rename(text);
       setEditing(null);
       setText("");
       return;
     }
-    await window.tacit.run.start(text.trim() || null);
+    await window.feynest.run.start(text.trim() || null);
     onDone();
   };
 
@@ -252,7 +252,7 @@ function TaskPanel({
             <button
               className={`${button} border border-[var(--border)]`}
               onClick={() => {
-                void window.tacit.run.end();
+                void window.feynest.run.end();
                 onDone();
               }}
             >
@@ -320,7 +320,7 @@ function namedLine(run: RunInfo, t: Dict): string | null {
 export function useContextNotices(): void {
   const t = useT();
   useEffect(() => {
-    const api = window.tacit?.run;
+    const api = window.feynest?.run;
     if (!api) return;
     return api.onChanged(({ run, change }) => {
       const notice = noticeFor(change, run, t);
@@ -331,7 +331,7 @@ export function useContextNotices(): void {
 
 /**
  * A notice for what someone else did to the task: the person's own clicks,
- * and Tacit's naming from a prompt or title, go without one.
+ * and Feynest's naming from a prompt or title, go without one.
  */
 function noticeFor(change: RunChange | null, run: RunInfo | null, t: Dict): string | null {
   if (!change) return null;

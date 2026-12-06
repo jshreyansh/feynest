@@ -28,16 +28,16 @@ function buildRequestPath(basePath: string, urlPath: string): string {
 }
 
 function resolvePortFile(env: Record<string, string | undefined>): string {
-  const explicit = env.TACIT_PORT_FILE?.trim();
+  const explicit = env.FEYNEST_PORT_FILE?.trim();
   if (explicit) return explicit;
-  const instanceRaw = env.TACIT_INSTANCE?.trim().toLowerCase();
+  const instanceRaw = env.FEYNEST_INSTANCE?.trim().toLowerCase();
   const isDev = instanceRaw === "dev" || instanceRaw === "development";
-  const dataDir = path.join(os.homedir(), isDev ? ".tacit-dev" : ".tacit");
+  const dataDir = path.join(os.homedir(), isDev ? ".feynest-dev" : ".feynest");
   return path.join(dataDir, "port");
 }
 
 function resolveConnection(env: Record<string, string | undefined>): ConnectionTarget {
-  const envUrl = env.TACIT_URL?.trim();
+  const envUrl = env.FEYNEST_URL?.trim();
   if (envUrl) {
     const parsed = new URL(envUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -54,8 +54,8 @@ function resolveConnection(env: Record<string, string | undefined>): ConnectionT
     };
   }
 
-  const envHost = env.TACIT_HOST?.trim();
-  const envPort = env.TACIT_PORT?.trim();
+  const envHost = env.FEYNEST_HOST?.trim();
+  const envPort = env.FEYNEST_PORT?.trim();
   if (envHost && envPort) {
     return { protocol: "http:", hostname: envHost, port: parseInt(envPort, 10), basePath: "" };
   }
@@ -65,7 +65,7 @@ function resolveConnection(env: Record<string, string | undefined>): ConnectionT
     const port = parseInt(fs.readFileSync(portFile, "utf-8").trim(), 10);
     return { protocol: "http:", hostname: "127.0.0.1", port, basePath: "" };
   } catch {
-    throw new Error(`Tacit is not running (no port file at ${portFile})`);
+    throw new Error(`Feynest is not running (no port file at ${portFile})`);
   }
 }
 
@@ -148,7 +148,7 @@ async function requestWithRetry(
   throw lastError;
 }
 
-export class TacitClient {
+export class FeynestClient {
   private target: ConnectionTarget | null = null;
 
   private resolve(): ConnectionTarget {
@@ -159,7 +159,7 @@ export class TacitClient {
   }
 
   private getToken(): string | undefined {
-    return process.env.TACIT_API_TOKEN?.trim() || undefined;
+    return process.env.FEYNEST_API_TOKEN?.trim() || undefined;
   }
 
   async request(method: string, urlPath: string, body?: unknown): Promise<unknown> {
@@ -167,10 +167,10 @@ export class TacitClient {
   }
 }
 
-let cachedClient: TacitClient | null = null;
+let cachedClient: FeynestClient | null = null;
 
-export function getClient(): TacitClient {
-  if (!cachedClient) cachedClient = new TacitClient();
+export function getClient(): FeynestClient {
+  if (!cachedClient) cachedClient = new FeynestClient();
   return cachedClient;
 }
 
@@ -193,7 +193,7 @@ export class BrowseClient {
       return this.state;
     }
 
-    const stateFile = path.join(os.homedir(), ".tacit", "browse", "browse.json");
+    const stateFile = path.join(os.homedir(), ".feynest", "browse", "browse.json");
     try {
       const raw = JSON.parse(fs.readFileSync(stateFile, "utf-8")) as BrowseState;
       this.state = { port: raw.port, token: raw.token };

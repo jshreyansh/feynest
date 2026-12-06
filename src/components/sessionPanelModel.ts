@@ -103,14 +103,14 @@ const VAGUE_TERMS = new Set([
   "help", "this", "that", "hey", "hi", "ok", "yes", "no",
 ]);
 
-/** What Tacit types to an agent: for a task (briefText in shared/task.ts, and what's said on it after), or from another agent. */
-export const isTaskBrief = (text: string) => /^\s*(?:<pasted_content[^>]*>\s*)?(?:Tacit task T-\d+ \(|Task T-\d+[. (]|\[(?:Question from|Handed off by|Answer from) )/.test(text);
+/** What Feynest types to an agent: for a task (briefText in shared/task.ts, and what's said on it after), or from another agent. */
+export const isTaskBrief = (text: string) => /^\s*(?:<pasted_content[^>]*>\s*)?(?:Feynest task T-\d+ \(|Task T-\d+[. (]|\[(?:Question from|Handed off by|Answer from) )/.test(text);
 
 export function extractIntent(
   raw: string | undefined,
   maxLen = 40,
 ): string | null {
-  // A brief Tacit typed in isn't what the chat is about in your words, and it goes on to others.
+  // A brief Feynest typed in isn't what the chat is about in your words, and it goes on to others.
   if (!raw || isTaskBrief(raw)) return null;
   let text = raw.trim();
   text = text.replace(/```[\s\S]*?```/g, "").trim();

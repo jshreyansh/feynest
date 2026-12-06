@@ -20,7 +20,7 @@ function tempDir(t: test.TestContext, prefix: string): string {
 }
 
 test("a folder that isn't a git repo is one worktree with no branch, however it's scanned", async (t) => {
-  const dir = tempDir(t, "tacit-plain-folder-");
+  const dir = tempDir(t, "feynest-plain-folder-");
   const scanner = new ProjectScanner();
   const plain = [{ path: dir, branch: "", isPrimary: true }];
 
@@ -30,7 +30,7 @@ test("a folder that isn't a git repo is one worktree with no branch, however it'
 });
 
 test("a git repo still has its branch", async (t) => {
-  const dir = tempDir(t, "tacit-repo-folder-");
+  const dir = tempDir(t, "feynest-repo-folder-");
   execFileSync("git", ["init", "-q", "-b", "trunk"], { cwd: dir });
   const scanner = new ProjectScanner();
   const worktrees = await scanner.listWorktreesAsync(dir);
@@ -40,7 +40,7 @@ test("a git repo still has its branch", async (t) => {
 
 test("a folder that is gone has no worktrees, so it's pruned", async () => {
   const scanner = new ProjectScanner();
-  const gone = path.join(os.tmpdir(), "tacit-plain-folder-gone-does-not-exist");
+  const gone = path.join(os.tmpdir(), "feynest-plain-folder-gone-does-not-exist");
   assert.deepEqual(scanner.listWorktrees(gone), []);
   assert.deepEqual(await scanner.listWorktreesAsync(gone), []);
 });

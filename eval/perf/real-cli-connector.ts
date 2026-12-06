@@ -1,10 +1,10 @@
 // Real agent CLIs through the native connector: one short model call each.
 //
-//   env -u TACIT_PORT_FILE -u TACIT_SOCKET -u TACIT_TERMINAL_ID -u TACIT_TERMINAL_TOKEN \
+//   env -u FEYNEST_PORT_FILE -u FEYNEST_SOCKET -u FEYNEST_TERMINAL_ID -u FEYNEST_TERMINAL_TOKEN \
 //     -u CLAUDECODE npx tsx eval/perf/real-cli-connector.ts [claude] [codex] [opencode]
 //
 // bridge-e2e.mjs drives the connector with a fake `claude`; this checks the
-// real ones accept it: a stand-in Tacit (the real endpoint over HTTP, with a
+// real ones accept it: a stand-in Feynest (the real endpoint over HTTP, with a
 // scripted API answer holding a marker) and each CLI asked to call
 // browser_list and say the marker. Costs a few cents of model use.
 import { spawn, spawnSync } from "node:child_process";
@@ -12,13 +12,13 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { BridgeEndpoint, bridgeCallerFrom } from "../../tacit-bridge/src/endpoint.ts";
-import { buildConnector } from "../../tacit-bridge/native/build.mjs";
+import { BridgeEndpoint, bridgeCallerFrom } from "../../feynest-bridge/src/endpoint.ts";
+import { buildConnector } from "../../feynest-bridge/native/build.mjs";
 import { findAgentAdapter, makeBridgeDescriptor, planBridgeLaunch } from "../../shared/agent-adapters.ts";
 
 const which = process.argv.slice(2).length ? process.argv.slice(2) : ["claude", "codex"];
-const dir = fs.mkdtempSync(path.join(os.homedir(), "Library", "Caches", "tacit-cm-e2e", "real-cli-"));
-const connector = path.join(dir, "tacit-mcp");
+const dir = fs.mkdtempSync(path.join(os.homedir(), "Library", "Caches", "feynest-cm-e2e", "real-cli-"));
+const connector = path.join(dir, "feynest-mcp");
 if (!buildConnector(connector)) throw new Error("connector didn't build");
 const API = "real-cli-api-token";
 const TERMINAL = "1800000000000-1";
@@ -30,7 +30,7 @@ const endpoint = new BridgeEndpoint({
   api: (caller) => async <T,>(method: string, p: string) => {
     calls.push(`${method} ${p} as ${caller.verified}`);
     if (p === "/browser/mine") return { browsers: [], marker: MARKER } as T;
-    throw new Error(`Tacit API ${method} ${p} failed: 404 {"error":"not in this test"}`);
+    throw new Error(`Feynest API ${method} ${p} failed: 404 {"error":"not in this test"}`);
   },
 });
 const server = http.createServer((req, res) => {
@@ -38,7 +38,7 @@ const server = http.createServer((req, res) => {
   let data = "";
   req.on("data", (c) => (data += c));
   req.on("end", async () => {
-    const proved = req.headers["x-tacit-terminal-token"] === PROOF ? String(req.headers["x-tacit-terminal"]) : null;
+    const proved = req.headers["x-feynest-terminal-token"] === PROOF ? String(req.headers["x-feynest-terminal"]) : null;
     const answer = await endpoint.handle(bridgeCallerFrom(req.headers, proved), JSON.parse(data));
     const text = answer.body === null ? "" : JSON.stringify(answer.body);
     res.writeHead(answer.status, { "Content-Length": Buffer.byteLength(text) }).end(text);
@@ -48,8 +48,8 @@ await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const portFile = path.join(dir, "port");
 fs.writeFileSync(portFile, `${(server.address() as { port: number }).port}\n${process.pid}\n${API}\n`);
 
-const bridge = makeBridgeDescriptor({ execPath: process.execPath, serverPath: path.join(dir, "tacit-bridge.js"), connectorPath: connector, terminalId: TERMINAL, portFile, terminalToken: PROOF });
-const prompt = "Call the tacit browser_list tool once. Reply with only the value of the marker field it returns.";
+const bridge = makeBridgeDescriptor({ execPath: process.execPath, serverPath: path.join(dir, "feynest-bridge.js"), connectorPath: connector, terminalId: TERMINAL, portFile, terminalToken: PROOF });
+const prompt = "Call the feynest browser_list tool once. Reply with only the value of the marker field it returns.";
 const results: Record<string, unknown> = {};
 
 for (const cli of which) {
@@ -63,9 +63,9 @@ for (const cli of which) {
   const launch = plan.adaptLaunch ? plan.adaptLaunch(own) : { args: plan.placement === "prepend" ? [...plan.args, ...own] : [...plan.args, ...own], env: plan.env };
   const before = calls.length;
   const started = Date.now();
-  // Not spawnSync: the stand-in Tacit answers from this process's event loop.
+  // Not spawnSync: the stand-in Feynest answers from this process's event loop.
   const run = await new Promise<{ status: number | null; out: string }>((resolve) => {
-    const child = spawn(cli, launch.args, { cwd: dir, env: { ...process.env, TACIT_TERMINAL_ID: TERMINAL, TACIT_TERMINAL_TOKEN: PROOF, ...launch.env }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cli, launch.args, { cwd: dir, env: { ...process.env, FEYNEST_TERMINAL_ID: TERMINAL, FEYNEST_TERMINAL_TOKEN: PROOF, ...launch.env }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));

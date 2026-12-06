@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Memory, direction C: Journal</title>
 <link rel="stylesheet" href="shared/fonts.css">
-<link rel="stylesheet" href="shared/tacit.css">
+<link rel="stylesheet" href="shared/feynest.css">
 <style>
 /* Direction C: memory reads as a dated record of what this workdesk learned, with an index of every
    current note beside it. Each note opens as a page that shows its thread: where it came from, who
@@ -150,7 +150,7 @@
     </div>
   </main>
 </div>
-<div class="scrim" id="scrim"><div class="palette" role="dialog" aria-label="Find a note"><div class="in"><span id="pi"></span><input id="pq" placeholder="Find by meaning or words, in every layer"></div><div class="res" id="pres"></div><div class="hint">Results come from You, this workdesk, tacit and this branch. Outdated notes show last.</div></div></div>
+<div class="scrim" id="scrim"><div class="palette" role="dialog" aria-label="Find a note"><div class="in"><span id="pi"></span><input id="pq" placeholder="Find by meaning or words, in every layer"></div><div class="res" id="pres"></div><div class="hint">Results come from You, this workdesk, feynest and this branch. Outdated notes show last.</div></div></div>
 <script src="shared/data.js"></script>
 <script src="shared/ui.js"></script>
 <script>
@@ -184,7 +184,7 @@ const days = [
     { at: "11:05", g: "sparkle", cls: "save", what: `<b>Curator</b> read T-57. You saved both notes it proposed.`, notes: ["t-r3", "t-local"] },
     { at: "10:02", g: "play", cls: "start", what: `<b>Claude 7</b> started with 14 notes. One has gone outdated since.`, receipt: "claude7" },
     { at: "09:48", g: "sparkle", what: `<b>Curator</b> read the manager chat since 08:00. You saved 1 and rejected 1: “Run retests overnight”.`, notes: ["w-t31"] },
-    { at: "08:30", g: "history", cls: "repl", what: `<b>Curator</b> read T-56. Tacit guessed the new decision replaces an older one. Check it's right.`, pair: ["w-curator", "w-qwen"], guess: true },
+    { at: "08:30", g: "history", cls: "repl", what: `<b>Curator</b> read T-56. Feynest guessed the new decision replaces an older one. Check it's right.`, pair: ["w-curator", "w-qwen"], guess: true },
   ]},
   { day: "Yesterday", date: "Tuesday 2 December", ents: [
     { at: "21:00", g: "sparkle", cls: "auto", what: `<b>Saved without asking</b>, from the evening summary. Procedures you made automatic update themselves after a verified use.`, notes: ["f-release"], auto: true },
@@ -295,7 +295,7 @@ if (params.get("ver")) S.ver = +params.get("ver");
 render();
 if (params.get("at") === "journal") document.getElementById("main").scrollTop = document.querySelector(".day").offsetTop - 12;
 if (params.get("find") !== null) openFinder(params.get("find") || "");
-UI.positions("Journal", {"A": "A chat counts as an episode for decisions and corrections only. Procedures come only from tasks with checks.", "B": "The curator reads corrections from the conversation. \"Remember this\" in a chat shows up in the journal at once, as waiting.", "C": "⌘K finds notes by meaning in every layer. A replacement is a journal entry showing both notes side by side, with Keep the old one current. The local model is offered in Settings.", "D": "Hidden. A status line in the header; each run is a journal entry; Settings picks its agent and model.", "E": "One compact card per run in Needs you, and \"Waiting for you\" at the top of the journal.", "F": "Opt in per kind in Settings. Everything saved without asking is a journal entry with Undo, collected in an evening summary. Procedures become proven after 2 verified uses.", "G": "No SKILL.md in v1. Agents get memory through Tacit's tools; Tacit never writes into a CLI's own memory folder (shown read-only).", "H": "Four of the five seeds appear here as sample notes and proposals. You'd pick 2 or 3 to start with."});
+UI.positions("Journal", {"A": "A chat counts as an episode for decisions and corrections only. Procedures come only from tasks with checks.", "B": "The curator reads corrections from the conversation. \"Remember this\" in a chat shows up in the journal at once, as waiting.", "C": "⌘K finds notes by meaning in every layer. A replacement is a journal entry showing both notes side by side, with Keep the old one current. The local model is offered in Settings.", "D": "Hidden. A status line in the header; each run is a journal entry; Settings picks its agent and model.", "E": "One compact card per run in Needs you, and \"Waiting for you\" at the top of the journal.", "F": "Opt in per kind in Settings. Everything saved without asking is a journal entry with Undo, collected in an evening summary. Procedures become proven after 2 verified uses.", "G": "No SKILL.md in v1. Agents get memory through Feynest's tools; Feynest never writes into a CLI's own memory folder (shown read-only).", "H": "Four of the five seeds appear here as sample notes and proposals. You'd pick 2 or 3 to start with."});
 </script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 /**
- * Today's Tacit as a subject: the real MemoryStore, the real `recall` ranking
+ * Today's Feynest as a subject: the real MemoryStore, the real `recall` ranking
  * (shared/recall.ts, which is what the recall tool runs with the default
  * engine), and the real launch brief. It implements only what exists today, so
  * every check that needs a later stream comes back pending, and what it does

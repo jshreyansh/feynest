@@ -16,7 +16,7 @@ import {
   unregisterCli,
 } from "../electron/cli-registration.ts";
 
-const CLI_DIR = "C:\\Users\\test\\AppData\\Local\\Programs\\Tacit\\cli";
+const CLI_DIR = "C:\\Users\\test\\AppData\\Local\\Programs\\Feynest\\cli";
 
 function createWindowsDeps(
   initialRegistryValue: WindowsRegistryPathValue | null,
@@ -123,11 +123,11 @@ test("registerCli writes the CLI dir into the Windows user PATH and preserves ty
     state.launcherCalls,
     [
       {
-        jsPath: path.win32.join(CLI_DIR, "tacit.js"),
+        jsPath: path.win32.join(CLI_DIR, "feyn.js"),
         platform: "win32",
       },
       {
-        jsPath: path.win32.join(CLI_DIR, "hydra.js"),
+        jsPath: path.win32.join(CLI_DIR, "axiom.js"),
         platform: "win32",
       },
       {

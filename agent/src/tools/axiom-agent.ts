@@ -1,0 +1,35 @@
+import { z } from "zod";
+import type { Tool } from "../tool.ts";
+import type { ToolResult } from "../types.ts";
+
+const inputSchema = z.object({
+  action: z.enum(["list", "watch", "cleanup"]).describe(
+    "Agent action. All actions are CLI-only — use the Axiom CLI directly.",
+  ),
+  agentId: z.string().optional().describe("Agent ID (for watch, cleanup)"),
+  repo: z.string().optional().describe("Repository path (for list)"),
+});
+
+export const axiomAgentTool: Tool<typeof inputSchema.shape> = {
+  name: "AxiomAgent",
+  description: "Manage Axiom direct agents (spawned workers). Actions: list, watch, cleanup. All are CLI-only — use the Axiom CLI.",
+  inputSchema,
+  isReadOnly: true,
+
+  async call(input: z.infer<typeof inputSchema>, _signal?: AbortSignal): Promise<ToolResult> {
+    let cliHint: string;
+    if (input.action === "watch" && input.agentId) {
+      cliHint = `axiom watch --agent ${input.agentId}`;
+    } else if (input.action === "cleanup" && input.agentId) {
+      cliHint = `axiom cleanup ${input.agentId}`;
+    } else if (input.action === "list") {
+      cliHint = "axiom list --repo .";
+    } else {
+      cliHint = `axiom ${input.action}`;
+    }
+    return {
+      content: `Action '${input.action}' is not available via HTTP API. Use the Axiom CLI: ${cliHint}`,
+      is_error: true,
+    };
+  },
+};

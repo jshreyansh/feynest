@@ -347,7 +347,7 @@ export function BrowserCard({ card, projectedLayout }: Props) {
     if (!connectedBinding) return;
     setLoadError(null);
     try {
-      const result = await window.tacit.browserConnection.execute({
+      const result = await window.feynest.browserConnection.execute({
         bindingId: connectedBinding.tabBindingId,
         action,
         params,
@@ -478,14 +478,14 @@ export function BrowserCard({ card, projectedLayout }: Props) {
       // hand-drawn terminal↔browser wire only highlights from one side.
       onMouseEnter={() => {
         window.dispatchEvent(
-          new CustomEvent("tacit:node-hover", {
+          new CustomEvent("feynest:node-hover", {
             detail: { kind: "browser", id: card.id },
           }),
         );
       }}
       onMouseLeave={() => {
         window.dispatchEvent(
-          new CustomEvent("tacit:node-hover", { detail: null }),
+          new CustomEvent("feynest:node-hover", { detail: null }),
         );
       }}
     >
@@ -852,11 +852,11 @@ function DrivenBar({ cardId }: { cardId: string }) {
         {state.held === "stopped" ? t.browser_driven_stopped : state.held === "user" ? t.browser_driven_paused : t.browser_driven_by(name)}
       </span>
       {state.held === "stopped" ? (
-        <button type="button" className="tc-br-driven-btn" onClick={() => void window.tacit.browser.resumeDriver(cardId)}>
+        <button type="button" className="tc-br-driven-btn" onClick={() => void window.feynest.browser.resumeDriver(cardId)}>
           {t.browser_driven_resume}
         </button>
       ) : state.driver ? (
-        <button type="button" className="tc-br-driven-btn" onClick={() => void window.tacit.browser.stopDriver(cardId)}>
+        <button type="button" className="tc-br-driven-btn" onClick={() => void window.feynest.browser.stopDriver(cardId)}>
           {t.browser_driven_stop}
         </button>
       ) : null}

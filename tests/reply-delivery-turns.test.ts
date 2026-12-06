@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 test("a rule passes on every turn, even one ending in the same words as the last", async () => {
   Object.defineProperty(globalThis, "window", {
     configurable: true,
-    value: { innerHeight: 900, innerWidth: 1440, addEventListener() {}, removeEventListener() {}, tacit: undefined },
+    value: { innerHeight: 900, innerWidth: 1440, addEventListener() {}, removeEventListener() {}, feynest: undefined },
   });
   const { useProjectStore } = await import("../src/stores/projectStore");
   const { useTerminalRuntimeStateStore } = await import("../src/stores/terminalRuntimeStateStore");
@@ -19,7 +19,7 @@ test("a rule passes on every turn, even one ending in the same words as the last
 
   let reply: { status: "ready"; text: string; turn?: string } = { status: "ready", text: "5", turn: "turn-1" };
   const sent: Array<{ to: string; body: string }> = [];
-  (window as unknown as { tacit: unknown }).tacit = {
+  (window as unknown as { feynest: unknown }).feynest = {
     session: { finalReply: async () => reply },
     wires: {
       sendToTerminal: async (req: { target: { terminalId: string }; envelope: { body: string } }) => {

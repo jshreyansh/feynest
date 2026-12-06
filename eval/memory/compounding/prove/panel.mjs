@@ -2,11 +2,11 @@
 // T-62: the Memory panel in an isolated dev app started from this checkout,
 // with real seeded data (panel-seed.ts), kept running for screenshots.
 //
-//   env -u TACIT_PORT_FILE -u TACIT_SOCKET -u TACIT_TERMINAL_ID -u TACIT_TERMINAL_TOKEN \
+//   env -u FEYNEST_PORT_FILE -u FEYNEST_SOCKET -u FEYNEST_TERMINAL_ID -u FEYNEST_TERMINAL_TOKEN \
 //     -u CLAUDECODE node eval/memory/compounding/prove/panel.mjs
 //
-// Everything lives under ~/Library/Caches/tacit-cm-e2e/panel/<run>/: its own
-// HOME (~/.tacit-dev, memory, tasks), user data and repository. The installed
+// Everything lives under ~/Library/Caches/feynest-cm-e2e/panel/<run>/: its own
+// HOME (~/.feynest-dev, memory, tasks), user data and repository. The installed
 // app and the person's dev app are never touched. It prints the CDP and vite
 // ports and stays up until killed, so shots.mjs can drive it.
 import { spawn, execFileSync } from "node:child_process";
@@ -17,16 +17,16 @@ import { fileURLToPath } from "node:url";
 import { wait, until, freePort, evaluate } from "../../../../tests/browser-e2e/lib.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
-const RUN = process.env.PANEL_RUN ?? path.join(os.homedir(), "Library", "Caches", "tacit-cm-e2e", "panel", `run-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+const RUN = process.env.PANEL_RUN ?? path.join(os.homedir(), "Library", "Caches", "feynest-cm-e2e", "panel", `run-${new Date().toISOString().replace(/[:.]/g, "-")}`);
 const home = path.join(RUN, "home");
 const userData = path.join(RUN, "userdata");
 const repo = path.join(RUN, "work", "harbor-notes");
 const branch = path.join(RUN, "work", "export-fix");
 const logs = path.join(RUN, "logs");
-const tacitDir = path.join(home, ".tacit-dev");
+const feynestDir = path.join(home, ".feynest-dev");
 const fresh = !fs.existsSync(path.join(RUN, "seeded"));
 for (const d of [home, userData, repo, logs]) fs.mkdirSync(d, { recursive: true });
-for (const k of Object.keys(process.env)) if (/^(TACIT_(PORT_FILE|SOCKET|TERMINAL_ID|TERMINAL_TOKEN|API_URL|TOKEN))$|^CLAUDECODE$|^CLAUDE_CODE_/.test(k)) delete process.env[k];
+for (const k of Object.keys(process.env)) if (/^(FEYNEST_(PORT_FILE|SOCKET|TERMINAL_ID|TERMINAL_TOKEN|API_URL|TOKEN))$|^CLAUDECODE$|^CLAUDE_CODE_/.test(k)) delete process.env[k];
 
 let app = null;
 let vitePort, cdpPort, log = "";
@@ -36,14 +36,14 @@ async function launch(label) {
   vitePort = await freePort();
   cdpPort = await freePort();
   log = "";
-  const env = { ...process.env, HOME: home, TACIT_DEV_USER_DATA: userData, TACIT_SKIP_LOCK: "1", TACIT_DEV_UI_CDP_PORT: String(cdpPort), NODE_OPTIONS: "--inspect=0" };
+  const env = { ...process.env, HOME: home, FEYNEST_DEV_USER_DATA: userData, FEYNEST_SKIP_LOCK: "1", FEYNEST_DEV_UI_CDP_PORT: String(cdpPort), NODE_OPTIONS: "--inspect=0" };
   app = spawn("npx", ["vite", "--port", String(vitePort), "--strictPort"], { cwd: ROOT, detached: true, stdio: ["ignore", "pipe", "pipe"], env });
   const logFile = path.join(logs, `app-${label}.log`);
   for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { log += d; fs.appendFileSync(logFile, d); });
-  const portFile = path.join(tacitDir, "port");
+  const portFile = path.join(feynestDir, "port");
   try { fs.rmSync(portFile); } catch {}
-  await until("Tacit's window", async () => { try { return (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${vitePort}`)); } catch { return false; } }, 240_000, 1000);
-  await until("Tacit's API", () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 90_000);
+  await until("Feynest's window", async () => { try { return (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${vitePort}`)); } catch { return false; } }, 240_000, 1000);
+  await until("Feynest's API", () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 90_000);
   await until("the app to be ready", () => ui("!!window.__tcApi && typeof window.__tcApi.getProjects === 'function'"), 90_000);
   const [apiPort, , auth] = fs.readFileSync(portFile, "utf8").trim().split("\n");
   return { apiPort, auth };
@@ -70,7 +70,7 @@ const terminal = async (type, where) => {
   return id;
 };
 const seed = (workdesk, phase) =>
-  execFileSync("npx", ["tsx", "eval/memory/compounding/prove/panel-seed.ts", tacitDir, workdesk, repo, branch, phase], { cwd: ROOT, encoding: "utf8", env: { ...process.env, HOME: home } });
+  execFileSync("npx", ["tsx", "eval/memory/compounding/prove/panel-seed.ts", feynestDir, workdesk, repo, branch, phase], { cwd: ROOT, encoding: "utf8", env: { ...process.env, HOME: home } });
 
 process.on("SIGINT", async () => { await stop(); process.exit(0); });
 process.on("SIGTERM", async () => { await stop(); process.exit(0); });
@@ -93,7 +93,7 @@ try {
     });
     const workdesk = await ui("window.__tcApi.getActiveCanvasId()");
     // The workspace saves on a 5 s debounce; stopping sooner loses the folder.
-    await until("the folder saved", () => { try { return fs.readFileSync(path.join(tacitDir, "state.json"), "utf8").includes("export-fix"); } catch { return false; } }, 30_000);
+    await until("the folder saved", () => { try { return fs.readFileSync(path.join(feynestDir, "state.json"), "utf8").includes("export-fix"); } catch { return false; } }, 30_000);
     await stop();
     const seeded = seed(workdesk, "before");
     fs.writeFileSync(path.join(logs, "seed.json"), seeded);
@@ -106,9 +106,9 @@ try {
     const a = await terminal("claude", mainPath);
     const b = await terminal("codex", wtPath);
     const c = await terminal("claude", mainPath);
-    for (const id of [a, b, c]) await until(`${id}'s brief`, () => ui(`window.tacit.memory.launchBrief(${JSON.stringify(id)}).then((b) => !!b)`), 120_000);
+    for (const id of [a, b, c]) await until(`${id}'s brief`, () => ui(`window.feynest.memory.launchBrief(${JSON.stringify(id)}).then((b) => !!b)`), 120_000);
     // The isolated HOME cannot sign Claude in, so its terminal drops to a shell; a signed-out Codex still runs, which is all the curator choice needs.
-    await ui(`window.tacit.curator.choose({ runner: "agent", terminal: ${JSON.stringify(b)}, cli: "codex" }).then((r) => r && r.ok)`);
+    await ui(`window.feynest.curator.choose({ runner: "agent", terminal: ${JSON.stringify(b)}, cli: "codex" }).then((r) => r && r.ok)`);
     seed(workdesk, "after");
     fs.writeFileSync(path.join(RUN, "seeded"), JSON.stringify({ workdesk, agents: [a, b, c] }));
   } else {

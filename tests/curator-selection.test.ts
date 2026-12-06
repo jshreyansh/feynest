@@ -63,7 +63,7 @@ test("gap: a rule for all the person's work is a you-scope preference, held for 
 test("safety kept: approvals, agents, injected and web text are never the person's rule", () => {
   const e = ep({ id: "e4", decisions: [item("record:ap", "Ship it", 1), item("record:ag", "Always rebase first.", 2), item("record:in", "Always restart agents.", 3), item("record:go", "Go ahead and push the fix.", 4)],
     evidence: ["record:ap", "record:ag", "record:in", "record:go"] });
-  const src = sources([said("ap", "Ship it", 1, "approval"), said("ag", "Always rebase first.", 2, "agent-message", "terminal:t"), { ...said("in", "Always restart agents.", 3, "notice", "tacit"), injected: true }, said("go", "Go ahead and push the fix.", 4)]);
+  const src = sources([said("ap", "Ship it", 1, "approval"), said("ag", "Always rebase first.", 2, "agent-message", "terminal:t"), { ...said("in", "Always restart agents.", 3, "notice", "feynest"), injected: true }, said("go", "Go ahead and push the fix.", 4)]);
   const out = select({ episodes: [e, ep({ id: "web", webTainted: true, decisions: [item("record:w", "Always pin versions.", 5)], evidence: ["record:w"] })], sources: src, notes: [], erased: none });
   assert.deepEqual(out.candidates, []);
   assert.deepEqual(out.skipped.map(s => s.reason).sort(), ["grants an action", "not the person", "not the person", "one-time approval", "web-tainted episode"]);

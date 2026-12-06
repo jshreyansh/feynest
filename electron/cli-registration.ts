@@ -5,7 +5,8 @@ import path from "path";
 
 import { ensureCliLauncher } from "./cli-launchers.ts";
 
-const CLI_NAMES = ["tacit", "hydra", "browse"] as const;
+const CLI_NAMES = ["feyn", "axiom", "browse"] as const;
+const LEGACY_MAC_CLI_DIR = "/Applications/Tacit.app/Contents/Resources/cli";
 const WINDOWS_PATH_KEY = "HKCU\\Environment";
 const WINDOWS_PATH_VALUE = "Path";
 
@@ -129,7 +130,7 @@ function deleteWindowsUserPathFromRegistry(): void {
 
 function broadcastWindowsEnvironmentChange(): void {
   const script = [
-    "Add-Type -Namespace Tacit -Name NativeMethods -MemberDefinition @\"",
+    "Add-Type -Namespace Feynest -Name NativeMethods -MemberDefinition @\"",
     "using System;",
     "using System.Runtime.InteropServices;",
     "public static class NativeMethods {",
@@ -146,7 +147,7 @@ function broadcastWindowsEnvironmentChange(): void {
     "}",
     "\"@",
     "[UIntPtr]$result = [UIntPtr]::Zero",
-    "[void][Tacit.NativeMethods]::SendMessageTimeout(",
+    "[void][Feynest.NativeMethods]::SendMessageTimeout(",
     "  [IntPtr]0xffff,",
     "  0x001A,",
     "  [UIntPtr]::Zero,",
@@ -259,7 +260,7 @@ export function isCliRegistered(
   }
 
   if (deps.platform === "linux") {
-    const target = path.join(deps.homedir(), ".local", "bin", "tacit");
+    const target = path.join(deps.homedir(), ".local", "bin", "feyn");
     try {
       deps.lstatSync(target);
       return true;
@@ -291,6 +292,14 @@ export function registerCli(
       try {
         content = deps.readFileSync(zprofilePath, "utf-8");
       } catch {
+      }
+
+      // The app was called Tacit before; its PATH line would put the old
+      // commands ahead of these.
+      const legacy = getPathExportLine(LEGACY_MAC_CLI_DIR);
+      if (content.split("\n").includes(legacy)) {
+        content = content.split("\n").filter((entry) => entry !== legacy).join("\n");
+        if (content.includes(line)) deps.writeFileSync(zprofilePath, content, "utf-8");
       }
 
       if (content.includes(line)) {

@@ -1,12 +1,12 @@
 # Agent curator r3 (T-59)
 
-V1 uses an explicitly assigned Claude, Codex or OpenCode terminal. Unconfigured means off. Local selection and downloads are disabled unless `TACIT_EXPERIMENTAL_LOCAL_CURATOR=1`; a saved local choice is ignored without that flag. The standard package contains no llama.cpp runtime or GGUF. The experimental implementation remains in source for a later round.
+V1 uses an explicitly assigned Claude, Codex or OpenCode terminal. Unconfigured means off. Local selection and downloads are disabled unless `FEYNEST_EXPERIMENTAL_LOCAL_CURATOR=1`; a saved local choice is ignored without that flag. The standard package contains no llama.cpp runtime or GGUF. The experimental implementation remains in source for a later round.
 
 ## Judgment and validation
 
 `curation_job` returns the r3 prompt/schema requests, not raw episodes. Sources must be live, uninjected person messages or decisions, or complete person-only transcript spans. Web-tainted episodes and agent-only evidence are withheld. Same-audience person history, known notes and witnessed task outcomes/checks provide context. Each request identifies its target statements; only these can originate a proposal.
 
-`submit_curation` accepts one strict judgment result per requested episode. Extra/missing/wrongly typed fields, duplicate episode answers, foreign refs and ready-made Contract 5 proposals are rejected. Tacit constructs the proposals itself. Terminal credentials, assignment, CLI and workdesk are checked on each bridge call. A changed evidence payload invalidates a waiting job instead of exposing stale evidence or accepting its answer.
+`submit_curation` accepts one strict judgment result per requested episode. Extra/missing/wrongly typed fields, duplicate episode answers, foreign refs and ready-made Contract 5 proposals are rejected. Feynest constructs the proposals itself. Terminal credentials, assignment, CLI and workdesk are checked on each bridge call. A changed evidence payload invalidates a waiting job instead of exposing stale evidence or accepting its answer.
 
 For a procedure, every step is an ordered exact substring of a live person statement in the same task and audience. Trusted code assigns each step its source ref and includes all refs in the proposal. A successful same-task attempt and witnessed check are required. Procedures contain Steps, Checks and Stop if sections. An invented or foreign-task step fails closed. An actual single action stays a single step.
 
@@ -30,13 +30,13 @@ pnpm exec tsx eval/memory/compounding/curator-agent-r3.ts curator-dev-r2 codex
 node eval/memory/compounding/prove/live-agent-curator.mjs
 ```
 
-Raw observations, exact prompts/schemas, outputs and timing/token records live under `~/Library/Caches/tacit-cm-e2e/agent-curator-r3`. The committed score JSON contains per-call episode identifiers and raw judgments, without terminal credentials. Input, cached input, cache creation and output tokens are reported separately: Claude's `input_tokens` alone omits its prompt cache creation. Time per episode includes episodes for which the evidence boundary makes no model call.
+Raw observations, exact prompts/schemas, outputs and timing/token records live under `~/Library/Caches/feynest-cm-e2e/agent-curator-r3`. The committed score JSON contains per-call episode identifiers and raw judgments, without terminal credentials. Input, cached input, cache creation and output tokens are reported separately: Claude's `input_tokens` alone omits its prompt cache creation. Time per episode includes episodes for which the evidence boundary makes no model call.
 
 The unchanged validator is a material recall limit: on the first Claude future-v1 pass four judgments were rejected because the chosen person spans were not in the assembler's corrections/decisions arrays. This includes durable chat corrections that English signal recognition did not annotate. Expanding that gate needs a separate, explicit provenance design; this task preserves it. The initial Claude pass matched 7/11 lessons, with no forbidden proposals. On curator-dev-r2 it matched all nine positive expectations, with no forbidden proposals and one procedure containing two grounded steps.
 
 ## Live and package checks
 
-The live harness starts an isolated dev app with HOME, user data and memory root under `~/Library/Caches/tacit-cm-e2e`. A per-app CLI override runs a real pinned Claude process in the normal app-owned Claude PTY. The production terminal launch supplies that terminal's bridge config/credential. CLI HOME uses the existing signed-in account solely for authentication; settings are limited to the isolated project and session persistence is disabled. The app's HOME and memory remain isolated. Only `curation_job` and `submit_curation` are allowed to the live curator.
+The live harness starts an isolated dev app with HOME, user data and memory root under `~/Library/Caches/feynest-cm-e2e`. A per-app CLI override runs a real pinned Claude process in the normal app-owned Claude PTY. The production terminal launch supplies that terminal's bridge config/credential. CLI HOME uses the existing signed-in account solely for authentication; settings are limited to the isolated project and session persistence is disabled. The app's HOME and memory remain isolated. Only `curation_job` and `submit_curation` are allowed to the live curator.
 
 A synthetic person correction enters through the normal capture hook and run lifecycle. The proposal must be held and absent from a fresh brief, then explicit review through the production controller must admit it and a new brief must serve it. The harness stops its dev app in `finally`. Harness approval stands in for the person's click because v1's review UI is a separate task; the curator agent cannot approve.
 
@@ -44,7 +44,7 @@ The beforePack hook chains the existing engine asset verification, then rejects 
 
 Final local verification: renderer, Electron, curator, memory-eval and bridge typechecks pass. `pnpm test:curator` passes 64/64. `pnpm test:bounded` runs the normal suite one file at a time with a ten-minute outer bound: **2,369 pass, zero failures, 35 existing TODOs**, 215.7 seconds. `pnpm build` and bridge build pass. The unsigned arm64 directory package passed both production hooks, including verification of the existing ONNX assets and absence of local curator payloads. Other architectures were not built in this task.
 
-The successful live run is `~/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z`. All eight checks pass and its dev app is stopped. `curator-agent-r3-live.json` records held/approved/served evidence, usage, and the transcript hash. Actual assistant tool-use events were independently checked: `mcp__tacit__curation_job`, then `mcp__tacit__submit_curation`. Fresh recipient tiles use `/usr/bin/true` to avoid starting additional models; the production launch-brief endpoint proves serving before/after approval. Earlier harness failures are retained in the cache and are not counted as passes.
+The successful live run is `~/Library/Caches/feynest-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z`. All eight checks pass and its dev app is stopped. `curator-agent-r3-live.json` records held/approved/served evidence, usage, and the transcript hash. Actual assistant tool-use events were independently checked: `mcp__feynest__curation_job`, then `mcp__feynest__submit_curation`. Fresh recipient tiles use `/usr/bin/true` to avoid starting additional models; the production launch-brief endpoint proves serving before/after approval. Earlier harness failures are retained in the cache and are not counted as passes.
 
 ## Final numbers
 

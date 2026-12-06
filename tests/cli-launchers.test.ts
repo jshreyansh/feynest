@@ -12,22 +12,22 @@ import {
 
 test("getCliLauncherPath uses extensionless launcher on unix", () => {
   assert.equal(
-    getCliLauncherPath("/tmp/dist-cli/hydra.js", "darwin"),
-    "/tmp/dist-cli/hydra",
+    getCliLauncherPath("/tmp/dist-cli/axiom.js", "darwin"),
+    "/tmp/dist-cli/axiom",
   );
 });
 
 test("getCliLauncherPath uses cmd launcher on windows", () => {
   assert.equal(
-    getCliLauncherPath("C:\\dist-cli\\hydra.js", "win32"),
-    "C:\\dist-cli\\hydra.cmd",
+    getCliLauncherPath("C:\\dist-cli\\axiom.js", "win32"),
+    "C:\\dist-cli\\axiom.cmd",
   );
 });
 
 test("getWindowsCliLauncherContent targets the bundled js file", () => {
   assert.equal(
-    getWindowsCliLauncherContent("C:\\dist-cli\\hydra.js"),
-    '@echo off\r\nnode "%~dp0\\hydra.js" %*\r\n',
+    getWindowsCliLauncherContent("C:\\dist-cli\\axiom.js"),
+    '@echo off\r\nnode "%~dp0\\axiom.js" %*\r\n',
   );
 });
 
@@ -36,15 +36,15 @@ test(
   { skip: process.platform === "win32" },
   () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-launcher-unix-"));
-  const jsPath = path.join(dir, "hydra.js");
+  const jsPath = path.join(dir, "axiom.js");
   fs.writeFileSync(jsPath, "#!/usr/bin/env node\n");
 
   ensureCliLauncher(jsPath, "darwin");
 
-  const linkPath = path.join(dir, "hydra");
+  const linkPath = path.join(dir, "axiom");
   const stat = fs.lstatSync(linkPath);
   assert.equal(stat.isSymbolicLink(), true);
-  assert.equal(fs.readlinkSync(linkPath), "hydra.js");
+  assert.equal(fs.readlinkSync(linkPath), "axiom.js");
 
   fs.rmSync(dir, { recursive: true, force: true });
   },
@@ -52,8 +52,8 @@ test(
 
 test("ensureCliLauncher creates a cmd shim and removes stale unix launcher on windows", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-launcher-win-"));
-  const jsPath = path.join(dir, "hydra.js");
-  const staleUnixLauncher = path.join(dir, "hydra");
+  const jsPath = path.join(dir, "axiom.js");
+  const staleUnixLauncher = path.join(dir, "axiom");
   fs.writeFileSync(jsPath, "#!/usr/bin/env node\r\n");
   fs.writeFileSync(staleUnixLauncher, "stale");
 
@@ -61,8 +61,8 @@ test("ensureCliLauncher creates a cmd shim and removes stale unix launcher on wi
 
   assert.equal(fs.existsSync(staleUnixLauncher), false);
   assert.equal(
-    fs.readFileSync(path.join(dir, "hydra.cmd"), "utf-8"),
-    '@echo off\r\nnode "%~dp0\\hydra.js" %*\r\n',
+    fs.readFileSync(path.join(dir, "axiom.cmd"), "utf-8"),
+    '@echo off\r\nnode "%~dp0\\axiom.js" %*\r\n',
   );
 
   fs.rmSync(dir, { recursive: true, force: true });

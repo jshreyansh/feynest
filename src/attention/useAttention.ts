@@ -90,7 +90,7 @@ function canvasText(requestId: string, t: ReturnType<typeof useT>): { title: str
 function openTarget(target: AttentionTarget): void {
   const view = useWorkdeskViewStore.getState();
   if (target.kind === "terminal") {
-    // The tile may have closed since; then just Tacit comes forward.
+    // The tile may have closed since; then just Feynest comes forward.
     if (!findTerminal(target.terminalId)) return;
     if (view.mode === "grid") view.setOpenNode({ kind: "terminal", id: target.terminalId });
     else panToTerminal(target.terminalId);
@@ -109,7 +109,7 @@ const activeIs = (workdesk: string) => useCanvasRegistryStore.getState().activeC
 /**
  * Notifications (T16), the window's half: tells main the settings and how
  * many tasks wait on the person (for the dock badge), writes each notice's
- * words, shows the toasts for when Tacit is focused, and opens what a clicked
+ * words, shows the toasts for when Feynest is focused, and opens what a clicked
  * notification was about.
  */
 export function useAttention(): void {
@@ -123,21 +123,21 @@ export function useAttention(): void {
   useEffect(() => startCanvasRequests(), []);
 
   useEffect(() => {
-    void window.tacit.attention.configure({ prefs, needsYouTasks });
+    void window.feynest.attention.configure({ prefs, needsYouTasks });
   }, [prefs, needsYouTasks]);
 
   useEffect(
     () =>
-      window.tacit.attention.onNotice((notice: AttentionNotice) => {
+      window.feynest.attention.onNotice((notice: AttentionNotice) => {
         const place = notice.target.kind === "terminal" ? placeOf(notice.target.terminalId) : { name: null };
         const text = notice.target.kind === "canvas" ? canvasText(notice.target.requestId, t) : attentionText(notice, place, t);
         // Answered before it could be said.
         if (!text) return;
-        if (notice.surface === "banner") void window.tacit.attention.answer(notice.id, text);
+        if (notice.surface === "banner") void window.feynest.attention.answer(notice.id, text);
         else if (!isViewing(notice.target)) showToast(notice, text, t);
       }),
     [t],
   );
 
-  useEffect(() => window.tacit.attention.onOpen(openTarget), []);
+  useEffect(() => window.feynest.attention.onOpen(openTarget), []);
 }

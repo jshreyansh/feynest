@@ -58,7 +58,7 @@ test("a location warning is not an update status", () => {
     releaseNotes: "",
     releaseDate: "",
   });
-  emitUpdaterEvent(noWindow, "updater:location-warning", { bundlePath: "/Volumes/Tacit" });
+  emitUpdaterEvent(noWindow, "updater:location-warning", { bundlePath: "/Volumes/Feynest" });
 
   // The app cannot update from where it sits, but the update is still ready;
   // overwriting the status here would hide it.

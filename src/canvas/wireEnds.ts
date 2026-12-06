@@ -50,10 +50,10 @@ export interface WireEndView {
   carries: boolean;
   purpose?: string;
   limits?: WireLimits;
-  /** Hydra tracking for hand-offs along the wire (shared/wire-tracking.ts). */
+  /** Axiom tracking for hand-offs along the wire (shared/wire-tracking.ts). */
   track: "off" | "auto" | "always";
-  /** The Hydra role this end plays for the node asking, when the wire gives one. */
-  hydraRole?: string;
+  /** The Axiom role this end plays for the node asking, when the wire gives one. */
+  axiomRole?: string;
   createdAt: number;
   ptyId?: number | null;
   terminalType?: string | null;
@@ -120,7 +120,7 @@ export function wireEndsOf(kind: ConnectionEndpointKind, id: string): WireEndVie
       track: connection.track ?? "auto",
       createdAt: connection.createdAt,
     };
-    if (connection.role && other === connection.to) end.hydraRole = connection.role;
+    if (connection.role && other === connection.to) end.axiomRole = connection.role;
     if (connection.purpose) end.purpose = connection.purpose;
     if (connection.limits) end.limits = connection.limits;
     if (other.kind === "terminal") {

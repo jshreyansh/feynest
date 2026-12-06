@@ -3,18 +3,18 @@
 // when a task it handed out comes back; workers can message it along a wire;
 // a notice pending when the app quits is delivered once after it restarts.
 //
-//   env -u TACIT_PORT_FILE -u TACIT_SOCKET -u TACIT_TERMINAL_ID -u TACIT_TERMINAL_TOKEN \
+//   env -u FEYNEST_PORT_FILE -u FEYNEST_SOCKET -u FEYNEST_TERMINAL_ID -u FEYNEST_TERMINAL_TOKEN \
 //     -u CLAUDECODE node eval/manager-notices/e2e.mjs
 //
 // Isolated like eval/memory/compounding/prove/panel.mjs: a dev app from this
-// checkout under ~/Library/Caches/tacit-cm-e2e/manager-notices/<run>/ with its
-// own HOME (~/.tacit-dev), user data and repository. The person's dev app,
+// checkout under ~/Library/Caches/feynest-cm-e2e/manager-notices/<run>/ with its
+// own HOME (~/.feynest-dev), user data and repository. The person's dev app,
 // the installed app and the main checkout are never touched.
 //
 // What is real: the Electron app, main process, renderer, TaskStore,
 // TaskRunner, ManagerNotices, ApiServer, ChatEngine and its Claude
 // stream-json driver, the manager role, wires, the HTTP task routes (called
-// as each terminal with the credential Tacit gave it, as the MCP bridge does).
+// as each terminal with the credential Feynest gave it, as the MCP bridge does).
 // What is stubbed: the `claude` binary (fake-claude.mjs, on the isolated
 // PATH where Claude Code would be), since an isolated HOME can't sign in and
 // a second paid agent isn't needed to exercise the path.
@@ -28,16 +28,16 @@ import { wait, until, freePort, evaluate } from "../../tests/browser-e2e/lib.mjs
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
-const RUN = process.env.E2E_RUN ?? path.join(os.homedir(), "Library", "Caches", "tacit-cm-e2e", "manager-notices", `run-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+const RUN = process.env.E2E_RUN ?? path.join(os.homedir(), "Library", "Caches", "feynest-cm-e2e", "manager-notices", `run-${new Date().toISOString().replace(/[:.]/g, "-")}`);
 const home = path.join(RUN, "home");
 const userData = path.join(RUN, "userdata");
 const repo = path.join(RUN, "work", "harbor");
 const logs = path.join(RUN, "logs");
 const fake = path.join(RUN, "fake");
-const tacitDir = path.join(home, ".tacit-dev");
-const outboxFile = path.join(tacitDir, "manager-notices.json");
+const feynestDir = path.join(home, ".feynest-dev");
+const outboxFile = path.join(feynestDir, "manager-notices.json");
 for (const d of [home, userData, repo, logs, fake]) fs.mkdirSync(d, { recursive: true });
-for (const k of Object.keys(process.env)) if (/^(TACIT_(PORT_FILE|SOCKET|TERMINAL_ID|TERMINAL_TOKEN|API_URL|TOKEN))$|^CLAUDECODE$|^CLAUDE_CODE_/.test(k)) delete process.env[k];
+for (const k of Object.keys(process.env)) if (/^(FEYNEST_(PORT_FILE|SOCKET|TERMINAL_ID|TERMINAL_TOKEN|API_URL|TOKEN))$|^CLAUDECODE$|^CLAUDE_CODE_/.test(k)) delete process.env[k];
 
 // The fake `claude`, where Claude Code's installer puts it, first on PATH.
 const bin = path.join(home, ".local", "bin");
@@ -55,14 +55,14 @@ const ui = (expr) => evaluate(cdpPort, `:${vitePort}`, expr);
 async function launch(label) {
   vitePort = await freePort();
   cdpPort = await freePort();
-  const env = { ...process.env, PATH, HOME: home, TACIT_DEV_USER_DATA: userData, TACIT_SKIP_LOCK: "1", TACIT_DEV_UI_CDP_PORT: String(cdpPort) };
+  const env = { ...process.env, PATH, HOME: home, FEYNEST_DEV_USER_DATA: userData, FEYNEST_SKIP_LOCK: "1", FEYNEST_DEV_UI_CDP_PORT: String(cdpPort) };
   app = spawn("npx", ["vite", "--port", String(vitePort), "--strictPort"], { cwd: ROOT, detached: true, stdio: ["ignore", "pipe", "pipe"], env });
   const logFile = path.join(logs, `app-${label}.log`);
   for (const s of [app.stdout, app.stderr]) s.on("data", (d) => fs.appendFileSync(logFile, d));
-  const portFile = path.join(tacitDir, "port");
+  const portFile = path.join(feynestDir, "port");
   try { fs.rmSync(portFile); } catch {}
-  await until("Tacit's window", async () => { try { return (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${vitePort}`)); } catch { return false; } }, 240_000, 1000);
-  await until("Tacit's API", () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 90_000);
+  await until("Feynest's window", async () => { try { return (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${vitePort}`)); } catch { return false; } }, 240_000, 1000);
+  await until("Feynest's API", () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 90_000);
   await until("the app to be ready", () => ui("!!window.__tcApi && typeof window.__tcApi.getProjects === 'function'"), 90_000);
   const [apiPort, , auth] = fs.readFileSync(portFile, "utf8").trim().split("\n");
   conn = { apiPort, auth };
@@ -77,12 +77,12 @@ async function stop() {
 }
 process.on("SIGINT", async () => { await stop(); process.exit(130); });
 
-/** Tacit's API, as the app (no terminal) or as one terminal with its own credential. */
+/** Feynest's API, as the app (no terminal) or as one terminal with its own credential. */
 async function api(method, p, body, as) {
   const cred = as ? JSON.parse(fs.readFileSync(path.join(fake, `env-${as}.json`), "utf8")) : null;
   const res = await fetch(`http://127.0.0.1:${conn.apiPort}${p}`, {
     method,
-    headers: { "content-type": "application/json", Authorization: `Bearer ${conn.auth}`, ...(cred ? { "X-Tacit-Terminal": cred.id, "X-Tacit-Terminal-Token": cred.token } : {}) },
+    headers: { "content-type": "application/json", Authorization: `Bearer ${conn.auth}`, ...(cred ? { "X-Feynest-Terminal": cred.id, "X-Feynest-Terminal-Token": cred.token } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const text = await res.text();
@@ -91,13 +91,13 @@ async function api(method, p, body, as) {
   return json;
 }
 const received = (id) => { try { return fs.readFileSync(path.join(fake, `in-${id}.jsonl`), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-const notices = (id) => received(id).filter((m) => m.event === "user" && m.text.startsWith("[Tacit]"));
+const notices = (id) => received(id).filter((m) => m.event === "user" && m.text.startsWith("[Feynest]"));
 const outbox = () => { try { return JSON.parse(fs.readFileSync(outboxFile, "utf8")); } catch { return { pending: [], sent: [] }; } };
-const chatSnapshot = (id) => ui(`window.tacit.chat.snapshot(${JSON.stringify(id)})`);
+const chatSnapshot = (id) => ui(`window.feynest.chat.snapshot(${JSON.stringify(id)})`);
 async function ensureChat(id, cwd, since) {
   const snap = await chatSnapshot(id);
   if (!snap.running) {
-    const r = await ui(`window.tacit.chat.start({ terminalId: ${JSON.stringify(id)}, agent: "claude", cwd: ${JSON.stringify(cwd)}, sessionId: null })`);
+    const r = await ui(`window.feynest.chat.start({ terminalId: ${JSON.stringify(id)}, agent: "claude", cwd: ${JSON.stringify(cwd)}, sessionId: null })`);
     assert.ok(r?.ok, `chat start for ${id}: ${JSON.stringify(r)}`);
   }
   await until(`${id}'s chat`, async () => (await chatSnapshot(id)).running, 30_000);
@@ -121,7 +121,7 @@ try {
   mgr = await make();
   worker = await make();
   await ui(`window.__tcApi.setWorkspaceManager(${JSON.stringify(mgr)})`);
-  const stateFile = path.join(tacitDir, "state.json");
+  const stateFile = path.join(feynestDir, "state.json");
   await until("the workdesk saved", () => { try { const s = fs.readFileSync(stateFile, "utf8"); return s.includes(`"workspaceManagerTerminalId":"${mgr}"`) || s.includes(`"workspaceManagerTerminalId": "${mgr}"`) ? s.includes(worker) : false; } catch { return false; } }, 30_000);
   await stop();
   // Both open as chats (the setting "new agents open as a chat", saved): no PTY, only the chat engine.
@@ -162,16 +162,16 @@ try {
   fs.writeFileSync(path.join(logs, "finish-1.json"), JSON.stringify(finished, null, 2));
   hold(worker, false);
   const t0 = Date.now();
-  await until("a [Tacit] notice in the manager's chat", () => notices(mgr).length > 0, 30_000);
+  await until("a [Feynest] notice in the manager's chat", () => notices(mgr).length > 0, 30_000);
   const latency = Date.now() - t0;
   await wait(1500);
   const n1 = notices(mgr);
   const snap1 = await chatSnapshot(mgr);
   const ev = snap1.events;
-  const at = ev.findIndex((e) => e.kind === "user_message" && e.text.startsWith("[Tacit]"));
+  const at = ev.findIndex((e) => e.kind === "user_message" && e.text.startsWith("[Feynest]"));
   const turnAfter = at >= 0 && ev.slice(at + 1).some((e) => e.kind === "turn_ended");
-  const userCopies = ev.filter((e) => e.kind === "user_message" && e.text.startsWith("[Tacit]")).length;
-  step("(1) the manager chat gets exactly one [Tacit] line, which runs as a turn",
+  const userCopies = ev.filter((e) => e.kind === "user_message" && e.text.startsWith("[Feynest]")).length;
+  step("(1) the manager chat gets exactly one [Feynest] line, which runs as a turn",
     n1.length === 1 && n1[0].text.includes(t1.name) && !n1[0].text.includes("\n") && n1[0].queued === false && userCopies === 1 && turnAfter,
     `${latency} ms after finish; ${JSON.stringify(n1[0]?.text)}; idle when it came (queued=${n1[0]?.queued}); chat snapshot: ${userCopies} user_message, turn ended after it: ${turnAfter}`);
 
@@ -188,7 +188,7 @@ try {
     `${again.join("; ")}; after 12 s the manager has ${n2.length} notice for ${t1.name}; outbox sent keys for it: ${JSON.stringify(keys1)}, pending ${box1.pending.length}`);
 
   // (4) A notice pending while the manager's chat is stopped survives a restart and arrives once.
-  await ui(`window.tacit.chat.stop(${JSON.stringify(mgr)})`);
+  await ui(`window.feynest.chat.stop(${JSON.stringify(mgr)})`);
   await until("the manager's chat stopped", async () => !(await chatSnapshot(mgr)).running, 15_000);
   const created2 = await api("POST", `/terminal/${mgr}/tasks`, { title: "E2E: update the changelog", done_when: ["The changelog lists 1.5"] }, mgr);
   const t2 = created2.task ?? created2;

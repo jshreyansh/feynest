@@ -1,5 +1,5 @@
 // The assigned-agent curator runner: a Claude, Codex or OpenCode terminal the person
-// already has curates through Tacit tools only. Tacit tells the terminal that a
+// already has curates through Feynest tools only. Feynest tells the terminal that a
 // job is waiting; the agent reads it with `curation_job` and answers with
 // `submit_curation`. Both calls are authenticated as that terminal, and only
 // the assigned terminal on the episodes' own workdesk may read or answer. What
@@ -19,7 +19,7 @@ export interface AgentRunnerDeps {
   input?: (episodes: readonly Episode[]) => JudgmentInput;
   /** Diagnostic limit; the product service still allows at most three. */
   max?: number;
-  /** The terminal as Tacit knows it now, or null when it isn't open. */
+  /** The terminal as Feynest knows it now, or null when it isn't open. */
   terminal: (id: string) => Promise<{ workdesk: string; type: string } | null>;
   /** Types the words in when its turn is over. */
   deliver: (terminal: string, text: string, tag: string) => Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }>;
@@ -34,7 +34,7 @@ export const CURATION_RULES = [
   "Submit judgments: [{episode, result: {items: [...]}}], one result for every request, including empty items when abstaining.",
   "Each result must obey its request's strict JSON schema. Do not submit Contract 5 proposals directly.",
   "For procedures extract ordered exact evidence spans, preserving commands, flags and prerequisites. Steps may cite the initiating statement or other person statements in the same task history. Invented actions are rejected.",
-  "Tacit constructs and validates the notes. Every proposal waits for the person's approval; no automatic admission.",
+  "Feynest constructs and validates the notes. Every proposal waits for the person's approval; no automatic admission.",
 ];
 
 export class AgentCuratorRunner implements CuratorRunner {
@@ -70,7 +70,7 @@ export class AgentCuratorRunner implements CuratorRunner {
     const end = () => { if (this.current()?.id === id) { this.deps.unsend(this.terminal, tag); this.job!.reject(new Error("Curator run cancelled")); this.job = null; } };
     signal.addEventListener("abort", end, { once: true });
     try {
-      const sent = await this.deps.deliver(this.terminal, `Tacit has a memory curation job (${id}). Call the curation_job tool to read it, then submit_curation with the schema-checked judgments for its requests. Use only Tacit tools for this.`, tag);
+      const sent = await this.deps.deliver(this.terminal, `Feynest has a memory curation job (${id}). Call the curation_job tool to read it, then submit_curation with the schema-checked judgments for its requests. Use only Feynest tools for this.`, tag);
       if (sent.status === "failed") throw new Error(`Couldn't reach the assigned agent${sent.detail ? `: ${sent.detail}` : ""}`);
       return await result;
     } catch (error) {
@@ -132,7 +132,7 @@ export class AgentCuratorRunner implements CuratorRunner {
     this.job = null;
     this.deps.unsend(this.terminal, current.tag);
     current.resolve(out.slice(0, this.deps.max ?? 3));
-    return { received: Math.min(out.length, this.deps.max ?? 3), review: "Tacit grounds and validates each proposal and holds it for the person's review." };
+    return { received: Math.min(out.length, this.deps.max ?? 3), review: "Feynest grounds and validates each proposal and holds it for the person's review." };
   }
 
   /** Assignment changed or the app is closing: the waiting job ends. */

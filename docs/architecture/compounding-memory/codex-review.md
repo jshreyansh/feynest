@@ -1,12 +1,12 @@
 # T-38 — Independent Codex review
 
-2 December 2026. Review of Claude's first take in `brief.md`, not an agreed plan yet. No implementation, commits, model downloads, or writes to agent/Tacit home directories were performed. Public sources were researched independently. Product descriptions below are documentation claims, not features I ran or comparative performance measurements.
+2 December 2026. Review of Claude's first take in `brief.md`, not an agreed plan yet. No implementation, commits, model downloads, or writes to agent/Feynest home directories were performed. Public sources were researched independently. Product descriptions below are documentation claims, not features I ran or comparative performance measurements.
 
 ## Verdict
 
-**Request changes to the plan before implementation.** The direction is sound, and T-36 should precede T-31. However, “verified, cross-agent, no hand-written skills” is not a new technical category, Tacit's evidence is weaker and more fragmented than the first take implies, and retrieval improvement alone cannot demonstrate compounding.
+**Request changes to the plan before implementation.** The direction is sound, and T-36 should precede T-31. However, “verified, cross-agent, no hand-written skills” is not a new technical category, Feynest's evidence is weaker and more fragmented than the first take implies, and retrieval improvement alone cannot demonstrate compounding.
 
-The first release should demonstrate a narrow loop: **a correction or successful workflow happens once; Tacit derives a scoped, evidence-linked lesson locally; a different agent uses it on a later, changed task; fewer user corrections are needed; an invalidated lesson stops being served.** Automatic execution and outside-app surveillance are separate products and should stay outside this release.
+The first release should demonstrate a narrow loop: **a correction or successful workflow happens once; Feynest derives a scoped, evidence-linked lesson locally; a different agent uses it on a later, changed task; fewer user corrections are needed; an invalidated lesson stops being served.** Automatic execution and outside-app surveillance are separate products and should stay outside this release.
 
 My main amendments:
 
@@ -21,7 +21,7 @@ My main amendments:
 
 ### Hermes: distinguish learning from maintenance
 
-Hermes already creates procedures automatically after novel workflows, failures and user corrections; foreground and background learning can write skills. Its Curator maintains that library. Current docs say deterministic inactivity transitions run by default, while LLM consolidation is **off by default**, potentially taking 50–100 calls when enabled. The interval is checked on inactivity rather than being a cron job. Default stale/archive ages are currently 14/30 days; these are implementation settings, not an approach Tacit should copy. Pinning, dry runs and recoverable archives are useful precedents. Sources: [Skills System](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills), [Curator](https://hermes-agent.nousresearch.com/docs/user-guide/features/curator).
+Hermes already creates procedures automatically after novel workflows, failures and user corrections; foreground and background learning can write skills. Its Curator maintains that library. Current docs say deterministic inactivity transitions run by default, while LLM consolidation is **off by default**, potentially taking 50–100 calls when enabled. The interval is checked on inactivity rather than being a cron job. Default stale/archive ages are currently 14/30 days; these are implementation settings, not an approach Feynest should copy. Pinning, dry runs and recoverable archives are useful precedents. Sources: [Skills System](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills), [Curator](https://hermes-agent.nousresearch.com/docs/user-guide/features/curator).
 
 Claude is right about maintenance, but “add a curator” conceals two different jobs: extracting a reliable lesson from work, then maintaining its applicability. Neither archival by non-use nor another model's approval establishes correctness. A rare release procedure should not disappear simply because it has not been used for a month.
 
@@ -31,7 +31,7 @@ OpenClaw's documented dreaming already combines rule-based recall-frequency/quer
 
 ### Letta: versioning and concurrency matter
 
-Letta documents git-backed MemFS and background dreaming that reviews conversations; optional agent review occurs in a second conversation and is not user approval. This is a precedent for independently scheduled consolidation and reviewable file history, not independent correctness evidence. Tacit should borrow version/diff/rollback semantics without adopting Letta's service architecture. Source: [Memory & dreaming](https://docs.letta.com/configuration/memory).
+Letta documents git-backed MemFS and background dreaming that reviews conversations; optional agent review occurs in a second conversation and is not user approval. This is a precedent for independently scheduled consolidation and reviewable file history, not independent correctness evidence. Feynest should borrow version/diff/rollback semantics without adopting Letta's service architecture. Source: [Memory & dreaming](https://docs.letta.com/configuration/memory).
 
 ### Zep: the closest conceptual prior art
 
@@ -39,13 +39,13 @@ Zep explicitly captures ordered traces with outcomes, compiles task-family proce
 
 ### Screenpipe and Work2Skill: capture does not equal learning
 
-Screenpipe supplies local screen/audio history, search, app/window/time filters and pipes/integrations. Its privacy boundary depends on selected models and integrations: local recording does not guarantee all later processing stays local. Tacit already has higher-value task/decision structure than raw pixels for its initial use cases; importing an ambient recorder adds consent, storage and noise problems. Sources: [Local API reference](https://docs.screenpipe.com/cli-reference), [Privacy data flow](https://docs.screenpipe.com/privacy-data-flow).
+Screenpipe supplies local screen/audio history, search, app/window/time filters and pipes/integrations. Its privacy boundary depends on selected models and integrations: local recording does not guarantee all later processing stays local. Feynest already has higher-value task/decision structure than raw pixels for its initial use cases; importing an ambient recorder adds consent, storage and noise problems. Sources: [Local API reference](https://docs.screenpipe.com/cli-reference), [Privacy data flow](https://docs.screenpipe.com/privacy-data-flow).
 
 Work2Skill is independent research on inducing reusable GUI procedures from synchronized demonstrations screened for successful completion. Its reported downstream gains support testing execution outcomes rather than only retrieval. They do not show that arbitrary workdesk activity is sufficient, that self-review verifies procedures, or that a small local model can achieve those gains. Source: [Work2Skill paper abstract](https://arxiv.org/abs/2610.12984).
 
 ### Mem0: extraction/update/search is available locally, but insufficient
 
-Mem0 has an OSS library/server and configurable LLM, embedding and storage components. Defaults include hosted OpenAI generation and embeddings. Configuring Ollama only for generation does not make the entire pipeline local; its own example retains an OpenAI embedding key. Useful comparison for fact extraction/update and metadata filtering, but it does not remove Tacit's need for task-linked evidence, safe admission and reuse evaluation. Sources: [OSS overview](https://docs.mem0.ai/open-source/overview), [Ollama configuration](https://docs.mem0.ai/components/llms/models/ollama).
+Mem0 has an OSS library/server and configurable LLM, embedding and storage components. Defaults include hosted OpenAI generation and embeddings. Configuring Ollama only for generation does not make the entire pipeline local; its own example retains an OpenAI embedding key. Useful comparison for fact extraction/update and metadata filtering, but it does not remove Feynest's need for task-linked evidence, safe admission and reuse evaluation. Sources: [OSS overview](https://docs.mem0.ai/open-source/overview), [Ollama configuration](https://docs.mem0.ai/components/llms/models/ollama).
 
 ### Coding agents already learn without manual skill writing
 
@@ -54,7 +54,7 @@ Mem0 has an OSS library/server and configurable LLM, embedding and storage compo
 * **Cursor:** documented project Memories already included background generation and user approval; current automations can persist named memory entries and explicitly warn of poisoning by untrusted input. This is prior art, without claiming every current Cursor surface behaves identically. [Memories release](https://cursor.com/changelog/page/15), [Automations](https://prod.cursor.com/help/ai-features/automations).
 * **Devin:** current Memory/Dreaming uses Markdown in a persistent Git drive, source-session references, concurrent-write handling and periodic consolidation. Deliberately authored Skills remain distinct from personal learned memory. Old Knowledge documentation is deprecated, so a comparison confined to manual Knowledge/playbooks is stale. [Memory and Dreaming](https://docs.devin.ai/product-guides/memory), [Knowledge migration notice](https://docs.devin.ai/product-guides/knowledge).
 
-**Positioning I would defend:** Tacit can make work compound privately across heterogeneous CLIs, using workdesk decisions, task checks and cross-node handoffs as evidence, with inspectable local notes and measured transfer to later work. This is a coherent product combination, not a claim of invention or a proven advantage today. None of this research establishes that competitors lack verification signals; Zep explicitly has them.
+**Positioning I would defend:** Feynest can make work compound privately across heterogeneous CLIs, using workdesk decisions, task checks and cross-node handoffs as evidence, with inspectable local notes and measured transfer to later work. This is a coherent product combination, not a claim of invention or a proven advantage today. None of this research establishes that competitors lack verification signals; Zep explicitly has them.
 
 ## 2. What the code actually does
 
@@ -66,7 +66,7 @@ Read against `/Users/openclaw/tacit` at HEAD `f7caaa0f14d963b9cfeef542bbf8f485b5
 * `shared/memory.ts:252–294`: same-name updates overwrite the current body, exact normalized duplicates are skipped, sources are capped at ten, and `replaces` marks the previous note outdated. These are useful primitives, not a versioned evidence ledger. A new **pending** replacement still marks its predecessor outdated immediately. That can remove the currently usable decision before the replacement is accepted. Promotion must stage the replacement and commit supersession on admission.
 * `electron/memory-store.ts:120–168`: individual files are written by temporary file plus rename. A replacement writes two separate files; this is not an atomic multi-note transaction. There is no expected-revision check on these writes. Automatic curator/agent edits need conflict detection and crash recovery.
 * `shared/memory.ts:366–489`: launch briefs have a character budget and clip note bodies at 600 characters; facts/references can be loaded lazily. A longer learned procedure cannot safely rely on its body being injected in full. Record delivery separately from actual application.
-* `electron/memory-store.ts:245`: the concrete native-memory reader here reads Claude's project memory. `shared/memory.ts` recognizes a Codex label, but repository search found no matching Codex native-memory reader. The brief overstates symmetric native-memory integration. Cross-CLI sharing of Tacit's own notes is already real; universal ingestion of each CLI's own memory is not established.
+* `electron/memory-store.ts:245`: the concrete native-memory reader here reads Claude's project memory. `shared/memory.ts` recognizes a Codex label, but repository search found no matching Codex native-memory reader. The brief overstates symmetric native-memory integration. Cross-CLI sharing of Feynest's own notes is already real; universal ingestion of each CLI's own memory is not established.
 
 ### Recall
 
@@ -77,7 +77,7 @@ Read against `/Users/openclaw/tacit` at HEAD `f7caaa0f14d963b9cfeef542bbf8f485b5
 
 | Source | What is present | What it does not establish |
 |---|---|---|
-| Live telemetry (`shared/telemetry.ts`; `electron/telemetry-service.ts`) | PTY input/output byte counts and times, process snapshots/foreground tool, session attachment confidence, tool start/end identifiers, tokens/context, turn/permission/error state, worktree/git activity and Hydra contract validity | A durable task trace, full tool arguments/results, semantic success, or a successful test for every tool completion |
+| Live telemetry (`shared/telemetry.ts`; `electron/telemetry-service.ts`) | PTY input/output byte counts and times, process snapshots/foreground tool, session attachment confidence, tool start/end identifiers, tokens/context, turn/permission/error state, worktree/git activity and Axiom contract validity | A durable task trace, full tool arguments/results, semantic success, or a successful test for every tool completion |
 | Durable decision record (`shared/capture.ts`; `electron/capture-service.ts`) | Prompts distinguished by user/app/harness/agent source; spawn/close/rename, typed wires, tracked handoffs, browser action metadata, worker/run boundaries, session links, memory writes with web provenance, drawing decisions, topology; v2 IDs, actor, task/session refs, input/output/evidence refs and privacy fields | Every optional join/evidence field being populated; every browser action carrying its page content; reliable semantic episode boundaries |
 | Task board (`shared/task.ts`; `electron/task-evidence.ts`) | Tries/parts, user decisions and requests, completion reports, checked lines with `saw | says | no`, file changes, stale reports, closure attribution; observed recognized test commands and whether changes followed | A machine-checked proof for each Done-when line, step-level causality, or a reusable procedure valid in another environment |
 
@@ -139,9 +139,9 @@ Promotion writes a durable version and admission event, checks expected revision
 
 Hard audience/scope/status/taint/environment gates run before ranking. Preserve exact structural recall queries. Use hybrid retrieval for eligible decisions/procedures and a separately labeled historical-evidence lane for transcripts. Historical statements cannot silently outrank the current decision. Detect stale preconditions and return “revalidate” or abstain.
 
-Launch briefs retain compact standing decisions plus relevant procedure titles; full procedure content is fetched on demand through shared Tacit tools with version, sources, applicability and caveats. Explain: learned from which task, supported by which checks, used where, contradicted by what. Record `served`, agent-claimed `applied`, independently observed outcomes and user corrections separately. Merely retrieving a note must not increase its truth or trigger repeated self-promotion.
+Launch briefs retain compact standing decisions plus relevant procedure titles; full procedure content is fetched on demand through shared Feynest tools with version, sources, applicability and caveats. Explain: learned from which task, supported by which checks, used where, contradicted by what. Record `served`, agent-claimed `applied`, independently observed outcomes and user corrections separately. Merely retrieving a note must not increase its truth or trigger repeated self-promotion.
 
-React receives read/review/control operations only through `window.tacit`, typed preload and narrow validated IPC; local inference/file access stays outside React per the platform-boundary doc. A learned “publish” procedure never grants publication permission. Existing task approvals and sandbox restrictions still apply.
+React receives read/review/control operations only through `window.feynest`, typed preload and narrow validated IPC; local inference/file access stays outside React per the platform-boundary doc. A learned “publish” procedure never grants publication permission. Existing task approvals and sandbox restrictions still apply.
 
 **Delivery privacy needs an explicit boundary:** a locally curated note injected into a hosted coding-agent prompt leaves the machine. Local storage/inference alone cannot justify “nothing leaves the machine.” Default sensitive/raw episodes must not be exported to any harness; define eligibility of concise derived notes for each recipient before implementation.
 
@@ -205,7 +205,7 @@ Suggested gates:
 Keep these for the merged plan; do not scatter duplicate asks across reviewer terminals. Recommended choices are explicit so the user can answer briefly.
 
 1. **What counts as the first release succeeding?** Recommend automatically carrying corrections/decisions plus a few reusable, evidence-backed procedures across agents; no proactive execution. Which two or three recurring “I had to explain this again” examples matter most? Existing rail/appearance corrections can seed tests without blocking engineering on more examples.
-2. **Which local data may be learned from, and where may derived notes go?** Recommend Tacit decisions/tasks and their already linked, masked transcripts in this workdesk/folder only; no outside-app recording or broad historical import. Clarify whether concise derived notes may be sent to the coding agents the user already runs if those use hosted models. Under a strict no-egress interpretation, only local recipient models may receive them. This is a privacy/product boundary, not permission to add a hosted curator.
+2. **Which local data may be learned from, and where may derived notes go?** Recommend Feynest decisions/tasks and their already linked, masked transcripts in this workdesk/folder only; no outside-app recording or broad historical import. Clarify whether concise derived notes may be sent to the coding agents the user already runs if those use hosted models. Under a strict no-egress interpretation, only local recipient models may receive them. This is a privacy/product boundary, not permission to add a hosted curator.
 3. **What can be admitted without a look?** Recommend automatic scoped extraction of explicit user corrections and low-risk, well-supported local facts, a compact activity digest with undo, and review for inferred procedures initially; always review web-tainted material, personal/global promotion and conflicts. The user need not write or manually end-to-end test skills. After the pilot, automatic admission can expand only if evidence supports it.
 4. **What capture/retention and resource burden is acceptable?** Recommend learning/exclusion controls per workdesk, a finite raw-evidence retention policy with pinned supporting evidence, and idle-only local curation with visible resource limits. Ask for privacy/retention preference and acceptable model footprint, not a model vendor. Exact scheduler intervals and batch sizes can be selected from measurements.
 
@@ -213,10 +213,10 @@ Keep these for the merged plan; do not scatter duplicate asks across reviewer te
 
 * **Which model?** Engineering should benchmark eligible local candidates and report feasibility; the user chooses the acceptable hardware/privacy burden. No hosted/paid option is open under this task.
 * **When exactly does it run?** Recommend bounded idle work after stable evidence and manual run; ask only about disruptive behavior/resource tolerance.
-* **Export SKILL.md or keep the brief?** Keep canonical Tacit Markdown and on-demand shared tool delivery for v1. Optional portable export is an adapter later; never write into native CLI homes automatically. The vision already rejects hand-authoring.
+* **Export SKILL.md or keep the brief?** Keep canonical Feynest Markdown and on-demand shared tool delivery for v1. Optional portable export is an adapter later; never write into native CLI homes automatically. The vision already rejects hand-authoring.
 * **Cross-workdesk learning?** Preserve existing scopes, with no inferred cross-desk promotion by default. Ask only when broader promotion is actually proposed; explicit personal preferences keep their existing approval policy.
 * **What should compound?** The brief already answers facts, decisions and inferred procedures. Only proactive actions need separate scope confirmation.
-* **What activity?** Present a specific Tacit-only default and meaningful consent boundary, rather than asking the user to invent the event schema.
+* **What activity?** Present a specific Feynest-only default and meaningful consent boundary, rather than asking the user to invent the event schema.
 
 ## Review completion and limitations
 

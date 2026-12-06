@@ -8,7 +8,7 @@ import { antigravityLogPath } from "../shared/agent-adapters";
  * can reopen it with `agy --conversation <id>` the way Claude and OpenCode
  * resume theirs.
  *
- * agy writes nothing Tacit can match on cwd and keeps no conversation file
+ * agy writes nothing Feynest can match on cwd and keeps no conversation file
  * open, but its log names the conversation ("Created conversation <id>",
  * "Resuming conversation <id>"). Its default log is named after the second it
  * started, so terminals restored together shared one file and a terminal was

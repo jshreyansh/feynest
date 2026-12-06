@@ -19,7 +19,7 @@ function server(t: { after: (fn: () => void) => void }, opts: { steers?: boolean
   const s = new ApiServer({
     getWindow: () => null,
     wireStatePath: path.join(dir, "wire-state.json"),
-    telemetryService: { getTerminalSnapshot: (id: string) => snaps.get(id) ?? null, hydraWorkers: () => [] },
+    telemetryService: { getTerminalSnapshot: (id: string) => snaps.get(id) ?? null, axiomWorkers: () => [] },
     tasks: { spokenTo: (id: string) => spoken.push(id) },
     recordAgentPrompt: (p: { targetTerminalId: string; by: string }) => prompts.push(p),
     chat: {
@@ -65,7 +65,7 @@ test("a terminal that's neither a chat nor has a PTY still isn't running", async
 test("for a task: a chat gets it; untagged, it's about no task of its own", async (t) => {
   const x = server(t);
   const mgr = { id: "mgr", name: "Manager", type: "claude", workdesk: "w", worktree: "/p", running: true, agent: true, manager: true, here: true, ptyId: null };
-  assert.deepEqual(await x.s.deliverForTask(mgr, "[Tacit] T-1 is Done", ""), { status: "delivered" });
+  assert.deepEqual(await x.s.deliverForTask(mgr, "[Feynest] T-1 is Done", ""), { status: "delivered" });
   assert.deepEqual(x.spoken, ["mgr"]);
   await x.s.deliverForTask(mgr, "brief", "brief|w|t|r");
   assert.deepEqual(x.spoken, ["mgr"], "a tagged one is about its task");

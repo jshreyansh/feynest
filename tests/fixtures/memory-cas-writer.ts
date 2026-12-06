@@ -1,7 +1,7 @@
 /**
  * A separate writer process for tests/memory-store-v2.test.ts: bumps a
  * counter note `count` times with version-checked writes, retrying on a
- * conflict, the way two Tacit processes (or an app and a CLI) would race.
+ * conflict, the way two Feynest processes (or an app and a CLI) would race.
  */
 import { MemoryStore } from "../../electron/memory-store.ts";
 

@@ -1,20 +1,20 @@
 # Memory engine pilot (T-34)
 
 Goal: measure whether an open-source, local memory engine beats today's
-`searchNotes` (shared/memory.ts) for `recall`/`query_memory`, on Tacit's own
+`searchNotes` (shared/memory.ts) for `recall`/`query_memory`, on Feynest's own
 questions, before the Memory panel redesign (T-31).
 
-Markdown notes in `~/.tacit/memory` stay the source of truth. An engine is a
+Markdown notes in `~/.feynest/memory` stay the source of truth. An engine is a
 rebuildable index over them (and over past agent sessions), never the store.
 
 ## Shared contract (every worker codes to this)
 
 Pilot data lives OUTSIDE the repo, because it contains private notes and
-session text: `~/.tacit-memory-pilot/`. Never commit it. Never write to
-`~/.tacit`, `~/.claude` or `~/.codex`: read only.
+session text: `~/.feynest-memory-pilot/`. Never commit it. Never write to
+`~/.feynest`, `~/.claude` or `~/.codex`: read only.
 
 ```
-~/.tacit-memory-pilot/
+~/.feynest-memory-pilot/
   corpus.jsonl        one MemoryDoc per line (written by the eval worker)
   questions.jsonl     one EvalQuestion per line (eval worker)
   engines/<engine>/   each engine's install, venv, models and index
@@ -45,8 +45,8 @@ EvalQuestion:
 
 Engine runner (language-agnostic, so a Python engine fits):
 ```
-<runner> index  --corpus ~/.tacit-memory-pilot/corpus.jsonl --store <dir>
-<runner> search --store <dir> --questions ~/.tacit-memory-pilot/questions.jsonl --k 10 --out <results.jsonl>
+<runner> index  --corpus ~/.feynest-memory-pilot/corpus.jsonl --store <dir>
+<runner> search --store <dir> --questions ~/.feynest-memory-pilot/questions.jsonl --k 10 --out <results.jsonl>
 ```
 results.jsonl lines: `{"id": "q001", "hits": [{"doc": "<doc id>", "score": 0.83}], "ms": 12.4}`.
 
@@ -67,7 +67,7 @@ never in React (platform boundary: docs/architecture/platform-boundary.md).
 - Nothing leaves the machine: no hosted APIs, no paid services, no API keys.
   Local embedding models only.
 - Disk is tight (~4 GB free on 2 Dec 2026): prefer small models, report sizes,
-  delete nothing outside `~/.tacit-memory-pilot` and this worktree.
+  delete nothing outside `~/.feynest-memory-pilot` and this worktree.
 - Don't commit; the manager commits the branch `memory-engine-pilot`.
 
 ## Results (2 Dec 2026)
@@ -90,7 +90,7 @@ questions they returned the superseded decision.
 
 ## Recommendation
 
-Build on the Node hybrid (BM25 + a swappable open embedding model) as Tacit's
+Build on the Node hybrid (BM25 + a swappable open embedding model) as Feynest's
 own engine, and keep the runner slot so MemPalace or any newer open engine can
 be re-measured with one command. Improvements flow in through the model
 (newer open embedding models) and through any engine that beats it on this

@@ -2,7 +2,7 @@
 
 ## Evidence collected
 
-All eight attachments are listed with original paths and recording metadata in [attachments.json](attachments.json). Recordings were inspected through full-duration sampled contact sheets in `/Users/openclaw/Library/Caches/tacit-manager/rec/` (including both sheets for recording 1 and detail crops for recordings 5–6); both original screenshots were viewed directly. This is visual inspection of sampled frames, not frame-by-frame video playback.
+All eight attachments are listed with original paths and recording metadata in [attachments.json](attachments.json). Recordings were inspected through full-duration sampled contact sheets in `/Users/openclaw/Library/Caches/feynest-manager/rec/` (including both sheets for recording 1 and detail crops for recordings 5–6); both original screenshots were viewed directly. This is visual inspection of sampled frames, not frame-by-frame video playback.
 
 | Attachment | Visible failure |
 | --- | --- |
@@ -43,6 +43,6 @@ Compared `/Users/openclaw/tacit`'s uncommitted changes before implementation. Po
 
 Geometry/callback results: [checks.json](evidence/checks.json). Screenshots inspected against the original symptoms include [dock question](evidence/dock-dark-question.png), [full review](evidence/full-dark-review.png), [narrow jobs](evidence/narrow-light-jobs.png), [session approval](evidence/session-light-approval.png), [short narrow review](evidence/narrow-float-light-review.png) and [short narrow approval](evidence/narrow-float-light-approval.png). Long content still requires normal scrolling inside the shared tray; the screenshots deliberately include top/bottom scroll positions. Actions sit above the composer when scrolled into view.
 
-The fixture uses production ComposerBox, TaskTray, JobBar, TaskAsks and QuestionForm components/CSS, with local in-memory task/transcript state and bridge callbacks captured by the fixture. It does not launch the full app or contact real agents, and is not evidence of backend delivery. Runtime files stay under ignored `.tacit/tray-e2e/`; screenshots and geometry/callback checks go to `evidence/`.
+The fixture uses production ComposerBox, TaskTray, JobBar, TaskAsks and QuestionForm components/CSS, with local in-memory task/transcript state and bridge callbacks captured by the fixture. It does not launch the full app or contact real agents, and is not evidence of backend delivery. Runtime files stay under ignored `.feynest/tray-e2e/`; screenshots and geometry/callback checks go to `evidence/`.
 
 Memory integration, browser Cmd+A and final full-app assembly belong to the other T-64 parts. This part does not verify those or authorize a release. The full application/backend delivery and the full bounded suite were not run by this worker. The installed app, user's dev app on 9339, main checkout and frozen evaluation data were left alone. No push or publication.

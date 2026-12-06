@@ -61,7 +61,7 @@ const claudeLine = (stop: "end_turn" | "tool_use") =>
   `${JSON.stringify({ type: "assistant", message: { stop_reason: stop, content: [{ type: "text", text: "x" }] } })}\n`;
 
 function claudeSession(t: test.TestContext) {
-  const home = tempDir(t, "tacit-watch-failures-home-");
+  const home = tempDir(t, "feynest-watch-failures-home-");
   const previousHome = process.env.HOME;
   process.env.HOME = home;
   t.after(() => {
@@ -120,7 +120,7 @@ test("a session whose watch can't start is polled from the start", (t) => {
 test("telemetry keeps reading a session on its poll after the folder watch fails", async (t) => {
   const made = fakeWatches(t);
   const warnings = quietWarnings(t);
-  const dir = tempDir(t, "tacit-watch-failures-telemetry-");
+  const dir = tempDir(t, "feynest-watch-failures-telemetry-");
   const sessionFile = path.join(dir, "session.jsonl");
   fs.writeFileSync(sessionFile, "");
   const service = new TelemetryService({ processPollIntervalMs: 0, sessionPollIntervalMs: 20 });
@@ -142,7 +142,7 @@ test("telemetry keeps reading a session on its poll after the folder watch fails
 test("telemetry's OpenCode -wal watch that fails is set up again when the file reappears", (t) => {
   const made = fakeWatches(t);
   quietWarnings(t);
-  const dir = tempDir(t, "tacit-watch-failures-telemetry-");
+  const dir = tempDir(t, "feynest-watch-failures-telemetry-");
   const sessionFile = path.join(dir, "opencode.db");
   fs.writeFileSync(sessionFile, "");
   const service = new TelemetryService({ processPollIntervalMs: 0, sessionPollIntervalMs: 60_000 });
@@ -167,7 +167,7 @@ test("telemetry's OpenCode -wal watch that fails is set up again when the file r
 test("an OpenCode wait whose watches fail ends on its timer, and the next wait watches again", async (t) => {
   const made = fakeWatches(t);
   const warnings = quietWarnings(t);
-  const dir = tempDir(t, "tacit-watch-failures-opencode-");
+  const dir = tempDir(t, "feynest-watch-failures-opencode-");
   const activity = new OpenCodeActivity(path.join(dir, "opencode.db"), 100);
   t.after(() => activity.dispose());
 
@@ -193,7 +193,7 @@ test("an OpenCode wait whose watches fail ends on its timer, and the next wait w
 
 test("Chrome's login watch that fails still finds new logins on the next sync", async (t) => {
   const made = fakeWatches(t);
-  const root = tempDir(t, "tacit-watch-failures-chrome-");
+  const root = tempDir(t, "feynest-watch-failures-chrome-");
   fs.mkdirSync(path.join(root, "Default"));
   fs.writeFileSync(path.join(root, "Default", "Cookies"), "");
   let rows = ".google.com|SID|100";

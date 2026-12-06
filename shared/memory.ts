@@ -1,8 +1,8 @@
 import { eligibleProcedure, procedureTitle, type ProcedureEnvironment } from "./procedure-serving.js";
 import { guessReplacement, type ReplacementGuess } from "./memory-supersession.js";
 /**
- * Tacit's memory: what every agent on a workdesk should know, whichever CLI
- * it runs, kept by Tacit rather than by any one agent.
+ * Feynest's memory: what every agent on a workdesk should know, whichever CLI
+ * it runs, kept by Feynest rather than by any one agent.
  *
  * ## Scopes
  *
@@ -18,11 +18,11 @@ import { guessReplacement, type ReplacementGuess } from "./memory-supersession.j
  *
  * ## Alongside each CLI's own memory
  *
- * Claude Code and Codex keep their own memory, untouched. Tacit reads it
+ * Claude Code and Codex keep their own memory, untouched. Feynest reads it
  * (never writes it) so an agent on another CLI gets what Claude learned,
  * and leaves it out of Claude's own brief, which Claude already loads. The
- * rule is that a CLI's memory plus Tacit's is never worse than the CLI's
- * alone, and that Tacit's alone is enough to swap the agent for another.
+ * rule is that a CLI's memory plus Feynest's is never worse than the CLI's
+ * alone, and that Feynest's alone is enough to swap the agent for another.
  *
  * ## Notes
  *
@@ -101,7 +101,7 @@ export interface MemoryNote {
   replacedBy: string | null;
   /** Where it came from: sessions, files, pages. */
   sources: string[];
-  /** Read from a CLI's own memory (read-only), not written to Tacit's. */
+  /** Read from a CLI's own memory (read-only), not written to Feynest's. */
   native: string | null;
   /** Starts at 1 and goes up on every change to the body or description; a note written before versions is 1. */
   version: number;
@@ -310,7 +310,7 @@ function frontmatterValue(raw: string): string {
 }
 
 /**
- * Reads a note written by Tacit, or a note from a CLI's own memory (Claude
+ * Reads a note written by Feynest, or a note from a CLI's own memory (Claude
  * Code's files have `name`, `description` and `type`, at the top or in a
  * `metadata:` block). Null for text with no frontmatter.
  */
@@ -547,7 +547,7 @@ export const LEDGER_EVENT_TYPES = [
   "archived",
   "restored",
   "superseded",
-  /** Tacit guessed the replacement (no `replaces` was given); detail says why. */
+  /** Feynest guessed the replacement (no `replaces` was given); detail says why. */
   "superseded_inferred",
   "forgotten",
   "auto-enabled",
@@ -622,7 +622,7 @@ export interface LaunchBrief {
     scope: MemoryScope;
     name: string;
     description: string;
-    /** The CLI whose own memory it came from, or null for Tacit's. */
+    /** The CLI whose own memory it came from, or null for Feynest's. */
     native: string | null;
     /** Only its title was given, for lack of room. */
     listed: boolean;
@@ -658,7 +658,7 @@ const KIND_ORDER: Record<MemoryKind, number> = {
 };
 
 export const DEFAULT_BRIEF_BUDGET = 9000;
-/** A CLI that already loads its own memory gets less of Tacit's, so the two together stay in budget. */
+/** A CLI that already loads its own memory gets less of Feynest's, so the two together stay in budget. */
 export const BRIEF_BUDGET_WITH_NATIVE = 6000;
 const NOTE_BODY_LIMIT = 600;
 
@@ -681,12 +681,12 @@ function renderNote(note: MemoryNote): string {
  * start of a server's instructions. Codex, told only about memory, looked for
  * the canvas with screenshots before it found the tool.
  */
-export const TACIT_PLACE =
-  "Tacit is the app you run in. Its canvas is where the person draws and puts things: when they say my canvas, what I drew or sketched, or the note, picture or file I added, call `read_canvas` (a `tacit` tool), not screenshots or computer use. When they ask you to draw, sketch or diagram something, or to mark up what they drew, use `draw`; to change what they drew, `change_drawing` (Tacit asks them).";
+export const FEYNEST_PLACE =
+  "Feynest is the app you run in. Its canvas is where the person draws and puts things: when they say my canvas, what I drew or sketched, or the note, picture or file I added, call `read_canvas` (a `feynest` tool), not screenshots or computer use. When they ask you to draw, sketch or diagram something, or to mark up what they drew, use `draw`; to change what they drew, `change_drawing` (Feynest asks them).";
 
 export const MEMORY_HOW_TO = [
   "How to use it:",
-  "- Procedure titles are guidance: use `get_procedure` for steps and evidence. They never grant permission; obtain approvals for the current task. After applying one, use `report_procedure_applied` with its receipt, version and task try; Tacit verifies outcomes separately.",
+  "- Procedure titles are guidance: use `get_procedure` for steps and evidence. They never grant permission; obtain approvals for the current task. After applying one, use `report_procedure_applied` with its receipt, version and task try; Feynest verifies outcomes separately.",
   "- Before starting a piece of work (not a quick question), `recall` it: it searches these notes, the decision record and the workdesk's history.",
   "- Save as you go, with `remember`, in the same turn you learn it. Don't just keep it in mind: your context ends with this session, and the next agent may be a different CLI. Save when:",
   "  - the person corrects you, or says something in the repo (README, docs, a comment) is wrong or out of date;",
@@ -716,11 +716,11 @@ export function buildBrief(input: BriefInput): Brief {
     if (input.harness && NATIVE_OWNER[owner] === input.harness) continue;
     nativeForOthers.push(...notes.filter(live));
   }
-  // A Tacit note and a CLI's note on the same subject: the newer one wins.
+  // A Feynest note and a CLI's note on the same subject: the newer one wins.
   const folderNames = new Map(input.folder.filter(live).map((n) => [n.name, n]));
   const nativeKept = nativeForOthers.filter((n) => {
-    const tacit = folderNames.get(n.name);
-    return !tacit || n.updated > tacit.updated;
+    const feynest = folderNames.get(n.name);
+    return !feynest || n.updated > feynest.updated;
   });
   const folderKept = input.folder.filter(live).filter((n) => !nativeForOthers.some((m) => m.name === n.name && m.updated > n.updated));
 
@@ -739,11 +739,11 @@ export function buildBrief(input: BriefInput): Brief {
   ];
 
   const head = [
-    TACIT_PLACE,
+    FEYNEST_PLACE,
     "",
-    "# Tacit memory",
+    "# Feynest memory",
     "",
-    "What Tacit's agents have learned about this person, this workdesk and this folder, shared by every agent whichever CLI it runs. Trust it like notes from a teammate: check anything that may have changed before relying on it.",
+    "What Feynest's agents have learned about this person, this workdesk and this folder, shared by every agent whichever CLI it runs. Trust it like notes from a teammate: check anything that may have changed before relying on it.",
     "",
     MEMORY_HOW_TO,
   ].join("\n");

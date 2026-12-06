@@ -23,7 +23,7 @@ export function recordManagerRoleChange(
   });
 
   try {
-    window.tacit?.managerRole?.set(
+    window.feynest?.managerRole?.set(
       terminalId
         ? { terminalId, cli: findTerminalCli(terminalId), canvasId }
         : null,

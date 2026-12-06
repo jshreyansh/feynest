@@ -12,7 +12,7 @@ let noticeId: string | null = null;
 
 /** What's open now is what to save, from here on. */
 export async function saveWhatIsOpen(): Promise<void> {
-  await window.tacit.state.replace();
+  await window.feynest.state.replace();
   if (noticeId) useNotificationStore.getState().dismiss(noticeId);
   noticeId = null;
   useWorkspaceStore.getState().markDirty();

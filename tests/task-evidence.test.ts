@@ -46,7 +46,7 @@ test("another agent counts when it was seen editing here, not for being busy her
   let asked: ReadonlySet<string> | null = null;
   const e = new TaskEvidence({ mark: async () => null, changedFrom: async () => null, changedSince: async () => [], othersChangedSince: async (_t, _d, _s, except) => ((asked = except), !except.has("manager")), now: () => 100 });
   const tool = (name: string) => ({ hook_event_name: "PreToolUse", tool_name: name, tool_input: {} });
-  e.toolUsed("manager", "/p", tool("mcp__tacit__wait_for_nodes"));
+  e.toolUsed("manager", "/p", tool("mcp__feynest__wait_for_nodes"));
   assert.equal((await e.of("a", "/p", 50)).shared, false);
   assert.deepEqual([...asked!], ["manager"], "one that says what it does isn't judged by what changed around it");
   e.toolUsed("b", "/other", tool("Edit"));

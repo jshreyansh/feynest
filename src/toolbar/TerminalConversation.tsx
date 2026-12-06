@@ -58,7 +58,7 @@ export function TerminalConversation({ terminalId }: { terminalId: string }) {
         useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
         return;
       }
-      const result = await window.tacit.managerChat.send(
+      const result = await window.feynest.managerChat.send(
         { terminalId, ptyId, terminalType: ready.terminal.type, worktreePath: ready.worktree.path },
         text,
       );

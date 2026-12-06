@@ -93,7 +93,7 @@ test("a task the manager handed out finishes: the manager gets one short message
   await x.later();
   assert.equal(x.told.length, 1);
   assert.equal(x.told[0].to, "m");
-  assert.match(x.told[0].text, /^\[Tacit\] A task you handed out: T-1 “Make the PDF open” is Done: Worker A finished it\. get_task T-1 for the report\.$/);
+  assert.match(x.told[0].text, /^\[Feynest\] A task you handed out: T-1 “Make the PDF open” is Done: Worker A finished it\. get_task T-1 for the report\.$/);
   assert.equal(x.told[0].text.split("\n").length, 1, "one line");
   await x.later(RETRY_MS);
   await x.later(RETRY_MS);
@@ -178,7 +178,7 @@ test("a burst for one manager comes as one message", async (t) => {
   await x.runner.agentFinish("b", two.id, clean);
   await x.later();
   assert.equal(x.told.length, 1);
-  assert.match(x.told[0].text, /^\[Tacit\] Tasks you handed out:\n- T-1 “One” is Done.*\n- T-2 “Two” is Done/);
+  assert.match(x.told[0].text, /^\[Feynest\] Tasks you handed out:\n- T-1 “One” is Done.*\n- T-2 “Two” is Done/);
 });
 
 test("the manager that handed it out is gone: the manager now is told; with none, it waits", async (t) => {
@@ -238,7 +238,7 @@ test("a try from before tries kept who handed them out: the history says", async
   const task = x.make("Old", { check: "never" });
   await x.handOut(task.id);
   // As saved by an older version.
-  x.store.change("w", task.id, "tacit", (t) => ({ ...t, tries: t.tries.map(({ by: _by, ...rest }) => rest) }));
+  x.store.change("w", task.id, "feynest", (t) => ({ ...t, tries: t.tries.map(({ by: _by, ...rest }) => rest) }));
   assert.equal(x.get(task.id).tries[0].by, undefined);
   assert.equal(T.handedBy(x.get(task.id), x.get(task.id).tries[0]), "terminal:m");
   await x.runner.agentFinish("a", task.id, clean);

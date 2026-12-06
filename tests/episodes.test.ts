@@ -14,7 +14,7 @@ import type { Fixture, Sources } from "../eval/memory/compounding/contracts.ts";
 
 const start = "2026-12-02T10:00:00.000Z", end = "2026-12-02T10:10:00.000Z";
 function setup(t: TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-episodes-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-episodes-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const record = path.join(root, "record"), store = new EpisodeStore(path.join(root, "episodes"));
   const service = new EpisodeService(record, store);

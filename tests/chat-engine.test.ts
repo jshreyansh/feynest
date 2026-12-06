@@ -10,12 +10,12 @@ import type { ChatEvent } from "../shared/chat-events";
 import type { ChatJob } from "../shared/chat-jobs";
 import { replayChat } from "../shared/chat-transcript";
 
-/** What Tacit wrote to Claude after asking what it offers (the initialize request it sends at start). */
+/** What Feynest wrote to Claude after asking what it offers (the initialize request it sends at start). */
 function sentToClaude(child: { written: string[] }): Array<Record<string, any>> {
   return child.written.map((l) => JSON.parse(l)).filter((m) => !(m.type === "control_request" && m.request?.subtype === "initialize"));
 }
 
-/** A stand-in agent process: what Tacit writes is kept, what it prints is ours to feed. */
+/** A stand-in agent process: what Feynest writes is kept, what it prints is ours to feed. */
 class FakeChild extends EventEmitter {
   stdout = new PassThrough();
   stderr = new PassThrough();
@@ -57,7 +57,7 @@ function setup(
       spawned.push({ command, args, cwd: options.cwd as string, env: options.env as Record<string, string> });
       return child as unknown as ChildProcessWithoutNullStreams;
     },
-    prepare: async (req) => ({ command: req.agent, bridgeArgs: ["--mcp-config", "/tmp/tacit-mcp-t1.json"], env: { TACIT_TERMINAL_ID: req.terminalId } }),
+    prepare: async (req) => ({ command: req.agent, bridgeArgs: ["--mcp-config", "/tmp/feynest-mcp-t1.json"], env: { FEYNEST_TERMINAL_ID: req.terminalId } }),
     onEvent: (_id, event) => events.push(event),
     onTurnEnded: (_id, session) => turnsEnded.push(session),
     now: () => new Date("2026-10-17T12:00:00Z"),
@@ -81,16 +81,16 @@ test("discovery respects live chat session owners even without a PTY", async () 
   assert.deepEqual([...engine.sessionsHeldByOthers("claude", null)], [], "a stopped chat no longer holds its session");
 });
 
-test("Claude starts in stream-json with approvals routed to Tacit, the bridge, and the session to resume", async () => {
+test("Claude starts in stream-json with approvals routed to Feynest, the bridge, and the session to resume", async () => {
   const { spawned, started } = setup("claude", "sess-1");
   await started;
   assert.equal(spawned[0].command, "claude");
   assert.deepEqual(spawned[0].args, [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
-    "--permission-prompt-tool", "stdio", "--resume", "sess-1", "--mcp-config", "/tmp/tacit-mcp-t1.json",
+    "--permission-prompt-tool", "stdio", "--resume", "sess-1", "--mcp-config", "/tmp/feynest-mcp-t1.json",
   ]);
   assert.equal(spawned[0].cwd, "/repo");
-  assert.equal(spawned[0].env?.TACIT_TERMINAL_ID, "t1");
+  assert.equal(spawned[0].env?.FEYNEST_TERMINAL_ID, "t1");
 });
 
 test("what Claude prints becomes the chat, and its turn end reaches telemetry with the session", async () => {
@@ -160,7 +160,7 @@ test("a Claude that fails to start says why, from what it printed", async () => 
   assert.equal(engine.send("t1", "hi"), false);
 });
 
-test("Claude and Codex stopped by Tacit leave without a failure; a crash still says why", async () => {
+test("Claude and Codex stopped by Feynest leave without a failure; a crash still says why", async () => {
   // Switching a tile back to its terminal stops the chat's agent with SIGTERM
   // (exit 143). The chat used to show "Claude exited with code 143".
   for (const agent of ["claude", "codex"] as const) {
@@ -206,7 +206,7 @@ test("Codex starts app-server with the bridge, opens a thread in the terminal's 
   const { child, spawned, events, engine, started } = setup("codex");
   const requests = codexServer(child);
   await started;
-  assert.deepEqual(spawned[0].args, ["app-server", "--mcp-config", "/tmp/tacit-mcp-t1.json"]);
+  assert.deepEqual(spawned[0].args, ["app-server", "--mcp-config", "/tmp/feynest-mcp-t1.json"]);
   engine.send("t1", "early message");
   for (let i = 0; i < 10; i++) await tick();
   assert.deepEqual(requests.map((r) => r.method).filter(Boolean), ["initialize", "initialized", "thread/start", "model/list", "account/rateLimits/read", "turn/start"]);
@@ -235,7 +235,7 @@ test("Codex resumes the terminal's thread, steers a running turn, and is interru
   assert.deepEqual(requests.find((r) => r.method === "turn/interrupt")?.params, { threadId: "thread-9", turnId: "turn-1" });
 });
 
-test("Codex approvals are answered by id in its words; requests Tacit can't show are refused, not left hanging", async () => {
+test("Codex approvals are answered by id in its words; requests Feynest can't show are refused, not left hanging", async () => {
   const { child, events, engine, started } = setup("codex");
   const requests = codexServer(child);
   await started;
@@ -330,11 +330,11 @@ test("Claude: Always allow covers the next ask for that tool (or that exact comm
   await started;
   const ask = (id: string, tool: string, input: object) =>
     child.print({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: tool, input } });
-  ask("r1", "mcp__tacit__update_task", { id: "a" });
+  ask("r1", "mcp__feynest__update_task", { id: "a" });
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(events.filter((e) => e.kind === "approval_request").length, 1);
   engine.answer("t1", "r1", "allow_always");
-  ask("r2", "mcp__tacit__update_task", { id: "b" });
+  ask("r2", "mcp__feynest__update_task", { id: "b" });
   ask("r3", "Bash", { command: "npm test" });
   await new Promise((r) => setTimeout(r, 10));
   // The second update_task was answered for you; the shell command still asks.
@@ -350,14 +350,14 @@ test("Claude: Always allow covers the next ask for that tool (or that exact comm
 test("Claude: Always allow on an MCP tool with no suggested rule keeps that tool in the folder's settings, so the next chat doesn't ask", async () => {
   const { child, engine, started } = setup("claude");
   await started;
-  child.print({ type: "control_request", request_id: "r1", request: { subtype: "can_use_tool", tool_name: "mcp__tacit__list_tasks", input: {} } });
+  child.print({ type: "control_request", request_id: "r1", request: { subtype: "can_use_tool", tool_name: "mcp__feynest__list_tasks", input: {} } });
   child.print({ type: "control_request", request_id: "r2", request: { subtype: "can_use_tool", tool_name: "Write", input: { file_path: "/repo/a" } } });
   await tick();
   engine.answer("t1", "r1", "allow_always");
   engine.answer("t1", "r2", "allow_always");
   const [mcp, write] = sentToClaude(child);
   assert.deepEqual(mcp.response.response.updatedPermissions, [
-    { type: "addRules", rules: [{ toolName: "mcp__tacit__list_tasks" }], behavior: "allow", destination: "localSettings" },
+    { type: "addRules", rules: [{ toolName: "mcp__feynest__list_tasks" }], behavior: "allow", destination: "localSettings" },
   ]);
   // Claude's own tools keep only what Claude suggests: none here, so nothing is written down.
   assert.equal(write.response.response.updatedPermissions, undefined);
@@ -465,7 +465,7 @@ test("Claude: asks what it offers at start, switches model, effort and mode at o
   assert.ok(child.written[0].includes('"subtype":"initialize"'));
   child.print({
     type: "control_response",
-    response: { subtype: "success", request_id: "tacit-initialize", response: { current_permission_mode: "default", models: [{ value: "default", displayName: "Default", supportsEffort: true, supportedEffortLevels: ["low", "high"] }] } },
+    response: { subtype: "success", request_id: "feynest-initialize", response: { current_permission_mode: "default", models: [{ value: "default", displayName: "Default", supportsEffort: true, supportedEffortLevels: ["low", "high"] }] } },
   });
   await new Promise((r) => setTimeout(r, 5));
   assert.ok(events.some((e) => e.kind === "capabilities"));
@@ -512,7 +512,7 @@ test("Keep planning: Claude is told to stay in plan mode and revise with what th
   assert.match(empty.message, /keep planning/);
   assert.match(empty.message, /Ask them what they'd like changed/);
   // Any other refusal is as before.
-  assert.equal(bash.message, "The person declined this in Tacit.");
+  assert.equal(bash.message, "The person declined this in Feynest.");
 });
 
 test("Keep planning with Codex: what the person would change is their next message, still in Plan; nothing typed, nothing sent", async () => {
@@ -574,7 +574,7 @@ test("OpenCode starts `opencode acp`, opens a session in the folder, offers its 
   const { child, spawned, events, engine, started } = setup("opencode");
   const { requests } = openCodeServer(child);
   await started;
-  assert.deepEqual(spawned[0].args, ["acp", "--mcp-config", "/tmp/tacit-mcp-t1.json"]);
+  assert.deepEqual(spawned[0].args, ["acp", "--mcp-config", "/tmp/feynest-mcp-t1.json"]);
   engine.send("t1", "early message", [{ id: "a1", name: "shot.png", path: "/tmp/shot one.png", kind: "image" }]);
   await settle();
   assert.deepEqual(requests.map((r) => r.method).filter(Boolean), ["initialize", "session/new", "session/prompt"]);
@@ -711,7 +711,7 @@ test("OpenCode: a session it has is loaded, and its replay becomes the chat's hi
   assert.equal(t.sessionId, "ses_old");
 });
 
-test("OpenCode stopped by Tacit leaves without a failure; exiting on its own still says why", async () => {
+test("OpenCode stopped by Feynest leaves without a failure; exiting on its own still says why", async () => {
   const stopped = setup("opencode");
   openCodeServer(stopped.child);
   await stopped.started;

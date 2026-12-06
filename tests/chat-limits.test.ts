@@ -46,7 +46,7 @@ test("a chat opened later shows the agent's last usage reading until its window 
 });
 
 test("the kept reading is saved per agent, and one without a figure keeps the last figure", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-limits-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-limits-"));
   const file = path.join(dir, "chat-limits.json");
   const store = chatLimitStore(file);
   store.set("claude", { kind: "rate_limit", status: "ok", usedPercent: 40, resetsAt: "2026-10-18T15:00:00Z", window: "five_hour" });
@@ -63,7 +63,7 @@ test("the kept reading is saved per agent, and one without a figure keeps the la
 });
 
 test("the picked mode is saved per agent and read back after a restart", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-modes-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-modes-"));
   const file = path.join(dir, "chat-modes.json");
   assert.equal(chatModeStore(file).get("claude"), null);
   const store = chatModeStore(file);
@@ -76,7 +76,7 @@ test("the picked mode is saved per agent and read back after a restart", () => {
 });
 
 test("context policy is kept for its chat independently of permission mode", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-context-policy-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-context-policy-"));
   try {
     const file = path.join(dir, "modes.json");
     const store = chatModeStore(file);

@@ -7,9 +7,9 @@ import { CHECKPOINT_REF_ROOT, isSafeRefSegment, type CheckpointRef, type Checkpo
  * computes from telemetry (`turn_started`, `turn_completed`, `errored`).
  *
  * Everything lives in the repo as refs, one set per terminal:
- *   refs/tacit/checkpoints/<terminal>/<seq>-start   files before the turn
- *   refs/tacit/checkpoints/<terminal>/<seq>-end     files after it
- *   refs/tacit/checkpoints/<terminal>/redo          files before the last undo
+ *   refs/feynest/checkpoints/<terminal>/<seq>-start   files before the turn
+ *   refs/feynest/checkpoints/<terminal>/<seq>-end     files after it
+ *   refs/feynest/checkpoints/<terminal>/redo          files before the last undo
  * with what we know about each in its commit message, so the list survives
  * a restart.
  *

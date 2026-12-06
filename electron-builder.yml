@@ -1,11 +1,11 @@
-appId: com.jshreyansh.tacit
-productName: Tacit
-copyright: Copyright © 2026 Tacit Contributors
+appId: com.jshreyansh.feynest
+productName: Feynest
+copyright: Copyright © 2026 Feynest Contributors
 
 publish:
   provider: github
   owner: jshreyansh
-  repo: tacit
+  repo: feynest
 
 directories:
   output: out
@@ -27,12 +27,12 @@ extraResources:
     filter:
       - "**/*"
   # The MCP server every Claude terminal is handed via --mcp-config. The path
-  # here must stay in step with getTacitBridgeCliPath() in
+  # here must stay in step with getFeynestBridgeCliPath() in
   # electron/main.ts, which looks for
-  # <resources>/tacit-bridge/tacit-bridge.js and returns null — no
+  # <resources>/feynest-bridge/feynest-bridge.js and returns null — no
   # error, no tools — when it is absent.
-  - from: tacit-bridge/dist
-    to: tacit-bridge
+  - from: feynest-bridge/dist
+    to: feynest-bridge
     filter:
       - "**/*"
   # Unpacked Chromium extension for the explicit system-browser pairing
@@ -99,14 +99,14 @@ dmg:
   window:
     width: 560
     height: 400
-  iconSize: 96
+  iconSize: 112
   iconTextSize: 12
   contents:
     - x: 150
-      y: 225
+      y: 262
       type: file
     - x: 410
-      y: 225
+      y: 262
       type: link
       path: /Applications
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// What does Tacit's window cost while an agent is working?
+// What does Feynest's window cost while an agent is working?
 //
-//   env -u TACIT_PORT_FILE -u TACIT_SOCKET -u TACIT_TERMINAL_ID -u TACIT_TERMINAL_TOKEN \
+//   env -u FEYNEST_PORT_FILE -u FEYNEST_SOCKET -u FEYNEST_TERMINAL_ID -u FEYNEST_TERMINAL_TOKEN \
 //     -u CLAUDECODE node eval/perf/working-cost.mjs
 //
 // Seen 4 Dec 2026 in the installed app: idle, the window process used ~4.5% CPU;
@@ -9,7 +9,7 @@
 // the GPU process ~40% and macOS's WindowServer ~40%.
 //
 // Isolated like eval/manager-notices/e2e.mjs: a dev app from this checkout under
-// ~/Library/Caches/tacit-cm-e2e/perf/<run>/ with its own HOME, user data and
+// ~/Library/Caches/feynest-cm-e2e/perf/<run>/ with its own HOME, user data and
 // repository, and the fake `claude` from that test (a turn stays open while its
 // hold file exists). It measures CPU per Chromium process over fixed windows
 // (SystemInfo.getProcessInfo) in phases: idle, one chat working, and the same
@@ -24,16 +24,16 @@ import { wait, until, freePort, evaluate } from "../../tests/browser-e2e/lib.mjs
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
 const FAKE_CLAUDE = path.join(ROOT, "eval", "manager-notices", "fake-claude.mjs");
-const RUN = process.env.E2E_RUN ?? path.join(os.homedir(), "Library", "Caches", "tacit-cm-e2e", "perf", `run-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+const RUN = process.env.E2E_RUN ?? path.join(os.homedir(), "Library", "Caches", "feynest-cm-e2e", "perf", `run-${new Date().toISOString().replace(/[:.]/g, "-")}`);
 const WINDOW_MS = Number(process.env.PERF_WINDOW_MS ?? 15_000);
 const home = path.join(RUN, "home");
 const userData = path.join(RUN, "userdata");
 const repo = path.join(RUN, "work", "harbor");
 const logs = path.join(RUN, "logs");
 const fake = path.join(RUN, "fake");
-const tacitDir = path.join(home, ".tacit-dev");
+const feynestDir = path.join(home, ".feynest-dev");
 for (const d of [home, userData, repo, logs, fake]) fs.mkdirSync(d, { recursive: true });
-for (const k of Object.keys(process.env)) if (/^(TACIT_(PORT_FILE|SOCKET|TERMINAL_ID|TERMINAL_TOKEN|API_URL|TOKEN))$|^CLAUDECODE$|^CLAUDE_CODE_/.test(k)) delete process.env[k];
+for (const k of Object.keys(process.env)) if (/^(FEYNEST_(PORT_FILE|SOCKET|TERMINAL_ID|TERMINAL_TOKEN|API_URL|TOKEN))$|^CLAUDECODE$|^CLAUDE_CODE_/.test(k)) delete process.env[k];
 
 const bin = path.join(home, ".local", "bin");
 fs.mkdirSync(bin, { recursive: true });
@@ -47,14 +47,14 @@ const ui = (expr) => evaluate(cdpPort, `:${vitePort}`, expr);
 async function launch(label) {
   vitePort = await freePort();
   cdpPort = await freePort();
-  const env = { ...process.env, PATH, HOME: home, TACIT_DEV_USER_DATA: userData, TACIT_SKIP_LOCK: "1", TACIT_DEV_UI_CDP_PORT: String(cdpPort) };
+  const env = { ...process.env, PATH, HOME: home, FEYNEST_DEV_USER_DATA: userData, FEYNEST_SKIP_LOCK: "1", FEYNEST_DEV_UI_CDP_PORT: String(cdpPort) };
   app = spawn("npx", ["vite", "--port", String(vitePort), "--strictPort"], { cwd: ROOT, detached: true, stdio: ["ignore", "pipe", "pipe"], env });
   const logFile = path.join(logs, `app-${label}.log`);
   for (const s of [app.stdout, app.stderr]) s.on("data", (d) => fs.appendFileSync(logFile, d));
-  const portFile = path.join(tacitDir, "port");
+  const portFile = path.join(feynestDir, "port");
   try { fs.rmSync(portFile); } catch {}
-  await until("Tacit's window", async () => { try { return (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${vitePort}`)); } catch { return false; } }, 240_000, 1000);
-  await until("Tacit's API", () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 90_000);
+  await until("Feynest's window", async () => { try { return (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${vitePort}`)); } catch { return false; } }, 240_000, 1000);
+  await until("Feynest's API", () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 90_000);
   await until("the app to be ready", () => ui("!!window.__tcApi && typeof window.__tcApi.getProjects === 'function'"), 90_000);
   const [apiPort, , auth] = fs.readFileSync(portFile, "utf8").trim().split("\n");
   conn = { apiPort, auth };
@@ -164,7 +164,7 @@ try {
   const mgr = await make();
   const worker = await make();
   await ui(`window.__tcApi.setWorkspaceManager(${JSON.stringify(mgr)})`);
-  const stateFile = path.join(tacitDir, "state.json");
+  const stateFile = path.join(feynestDir, "state.json");
   await until("the workdesk saved", () => { try { const s = fs.readFileSync(stateFile, "utf8"); return s.includes(mgr) && s.includes(worker); } catch { return false; } }, 30_000);
   await stop();
   const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
@@ -174,9 +174,9 @@ try {
 
   await launch("run");
   for (const id of [mgr, worker]) {
-    const snap = await ui(`window.tacit.chat.snapshot(${JSON.stringify(id)})`);
-    if (!snap.running) await ui(`window.tacit.chat.start({ terminalId: ${JSON.stringify(id)}, agent: "claude", cwd: ${JSON.stringify(cwd)}, sessionId: null })`);
-    await until(`${id}'s chat`, async () => (await ui(`window.tacit.chat.snapshot(${JSON.stringify(id)})`)).running, 30_000);
+    const snap = await ui(`window.feynest.chat.snapshot(${JSON.stringify(id)})`);
+    if (!snap.running) await ui(`window.feynest.chat.start({ terminalId: ${JSON.stringify(id)}, agent: "claude", cwd: ${JSON.stringify(cwd)}, sessionId: null })`);
+    await until(`${id}'s chat`, async () => (await ui(`window.feynest.chat.snapshot(${JSON.stringify(id)})`)).running, 30_000);
   }
   await wait(8000); // let start-up settle
   session = await browserSession();
@@ -184,12 +184,12 @@ try {
 
   await phase("idle");
   hold(mgr, true);
-  await ui(`window.tacit.chat.send(${JSON.stringify(mgr)}, "perf: stay working")`);
+  await ui(`window.feynest.chat.send(${JSON.stringify(mgr)}, "perf: stay working")`);
   await until("the manager working", async () => fs.existsSync(path.join(fake, `in-${mgr}.jsonl`)) && fs.readFileSync(path.join(fake, `in-${mgr}.jsonl`), "utf8").includes("holding"), 20_000);
   await wait(2000);
   await phase("manager working");
   hold(worker, true);
-  await ui(`window.tacit.chat.send(${JSON.stringify(worker)}, "perf: stay working")`);
+  await ui(`window.feynest.chat.send(${JSON.stringify(worker)}, "perf: stay working")`);
   await wait(3000);
   await phase("manager + worker working");
   if (process.env.PERF_PROFILE) {

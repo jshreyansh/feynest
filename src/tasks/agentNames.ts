@@ -59,9 +59,9 @@ export function nameFromPrompt(prompt: string | null | undefined): string | null
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** Text Tacit types in for a task or a wire, not something said in a person's words. */
+/** Text Feynest types in for a task or a wire, not something said in a person's words. */
 export function isTaskBrief(text: string): boolean {
-  return /^\s*(?:<pasted_content[^>]*>\s*)?(?:Tacit task T-\d+ \(|Task T-\d+[. (]|\[(?:Question from|Handed off by|Answer from|Message from) )/.test(text);
+  return /^\s*(?:<pasted_content[^>]*>\s*)?(?:Feynest task T-\d+ \(|Task T-\d+[. (]|\[(?:Question from|Handed off by|Answer from|Message from) )/.test(text);
 }
 
 /** A role name as the manager gave it: one line, not too long. */

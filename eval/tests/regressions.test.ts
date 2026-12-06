@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { runSWEBenchEval } from "../src/evaluator.ts";
 import { runEvaluation } from "../src/runner.ts";
 import { SingleCodexRunner } from "../src/agents/single.ts";
-import { HydraRunner } from "../src/agents/hydra.ts";
+import { AxiomRunner } from "../src/agents/axiom.ts";
 import { DEFAULT_MODELS, type EvalConfig, type TaskDefinition } from "../src/types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -302,7 +302,7 @@ printf '{"cost_usd":1.75}\n'
     const binDir = join(tempDir, "bin");
     const codexLog = join(tempDir, "codex.log");
     const claudeLog = join(tempDir, "claude.log");
-    const runner = new HydraRunner() as any;
+    const runner = new AxiomRunner() as any;
 
     try {
       await mkdir(binDir, { recursive: true });
@@ -333,10 +333,10 @@ printf '["subtask"]\n'
             makeTask(),
             tempDir,
             makeConfig({
-              mode: "hydra",
+              mode: "axiom",
               models: {
                 ...DEFAULT_MODELS,
-                hydra_orchestrator_model: "gpt-5.4",
+                axiom_orchestrator_model: "gpt-5.4",
               },
             }),
           );
@@ -363,12 +363,12 @@ printf '["subtask"]\n'
     }
   });
 
-  it("uses task-specific worktree paths and branch names for hydra sub-agents", async () => {
+  it("uses task-specific worktree paths and branch names for axiom sub-agents", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "eval-regression-"));
     const binDir = join(tempDir, "bin");
     const repoA = join(tempDir, "task-a");
     const repoB = join(tempDir, "task-b");
-    const runner = new HydraRunner() as any;
+    const runner = new AxiomRunner() as any;
     let subA:
       | { branch: string | null; worktreePath: string | null; error?: string }
       | undefined;
@@ -388,7 +388,7 @@ printf '["subtask"]\n'
           makeTask({ instance_id: "task-a", base_commit: baseA }),
           repoA,
           "codex",
-          makeConfig({ mode: "hydra" }),
+          makeConfig({ mode: "axiom" }),
           0,
           30,
         ),
@@ -399,7 +399,7 @@ printf '["subtask"]\n'
           makeTask({ instance_id: "task-b", base_commit: baseB }),
           repoB,
           "codex",
-          makeConfig({ mode: "hydra" }),
+          makeConfig({ mode: "axiom" }),
           0,
           30,
         ),
@@ -436,11 +436,11 @@ printf '["subtask"]\n'
     }
   });
 
-  it("skips failed hydra branches and reports merge failures", async () => {
+  it("skips failed axiom branches and reports merge failures", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "eval-regression-"));
     const repoDir = join(tempDir, "repo");
     const baseCommit = await initGitRepo(repoDir);
-    const runner = new HydraRunner() as any;
+    const runner = new AxiomRunner() as any;
 
     try {
       await execFileAsync("git", ["checkout", "-b", "good-branch"], { cwd: repoDir });
@@ -475,7 +475,7 @@ printf '["subtask"]\n'
       const result = await runner.run(
         makeTask({ base_commit: baseCommit }),
         repoDir,
-        makeConfig({ mode: "hydra" }),
+        makeConfig({ mode: "axiom" }),
       );
 
       a.equal(result.error, undefined);

@@ -20,7 +20,7 @@ async function post(endpoint, path, body) {
     body: JSON.stringify(body),
   });
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || `Tacit returned ${response.status}`);
+  if (!response.ok) throw new Error(payload.error || `Feynest returned ${response.status}`);
   return payload;
 }
 
@@ -29,7 +29,7 @@ async function pair(offer, profileLabel) {
   if (split < 1 || !profileLabel) throw new Error("Connection and profile label are required");
   const endpoint = offer.slice(0, split).replace(/\/$/, "");
   const code = offer.slice(split + 1);
-  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) throw new Error("Connection must point to local Tacit");
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) throw new Error("Connection must point to local Feynest");
   const browser = browserFamily();
   const result = await post(endpoint, "/browser-connect/complete", {
     code,

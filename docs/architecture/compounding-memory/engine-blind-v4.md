@@ -43,12 +43,12 @@ k=10, for each of three retrievers:
 
 - current recall: `todayRecall`.
 - gated keyword-only: `subjects/engine-retrieval.ts` with
-  `TACIT_ENGINE_MODE=keyword`, set only while the adapter was created.
+  `FEYNEST_ENGINE_MODE=keyword`, set only while the adapter was created.
 - gated hybrid: the same adapter with defaults.
 
 Each gated run built a fresh task-private index through
-`TACIT_ENGINE_EVAL_INDEX`. The runner refused to start if any
-`TACIT_ENGINE_*` variable was set, and checked before each run that none
+`FEYNEST_ENGINE_EVAL_INDEX`. The runner refused to start if any
+`FEYNEST_ENGINE_*` variable was set, and checked before each run that none
 other than the index path was. Per-question output stays on the test
 machine in `/private/tmp/t47-blind-v4.rlSve3/`.
 
@@ -56,7 +56,7 @@ machine in `/private/tmp/t47-blind-v4.rlSve3/`.
 
 | Retriever | Hit@1 | Hit@5 | MRR | Unrelated questions empty | Largest unrelated result | Full pages | Forbidden hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Current Tacit recall | 57.69% (30/52) | 73.08% (38/52) | 0.639 | 2/14 | 10 | 5 | 0/6 |
+| Current Feynest recall | 57.69% (30/52) | 73.08% (38/52) | 0.639 | 2/14 | 10 | 5 | 0/6 |
 | Gated keyword-only | 32.69% (17/52) | 46.15% (24/52) | 0.394 | 13/14 | 10 | 1 | 0/6 |
 | Gated hybrid | 78.85% (41/52) | **82.69% (43/52)** | 0.808 | **11/14** | **2** | **0** | **0/6** |
 

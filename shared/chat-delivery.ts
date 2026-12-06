@@ -54,9 +54,9 @@ export function chatDeliveryFailureMessage(
 ): string {
   switch (reason) {
     case "no-input-found":
-      return `Couldn't find the message box in ${targetLabel}. Click the box once and Tacit will remember it for that site.`;
+      return `Couldn't find the message box in ${targetLabel}. Click the box once and Feynest will remember it for that site.`;
     case "ambiguous-input":
-      return `More than one box in ${targetLabel} could be the one. Click the one you mean and Tacit will remember it for that site.`;
+      return `More than one box in ${targetLabel} could be the one. Click the one you mean and Feynest will remember it for that site.`;
     case "page-not-ready":
       return `${targetLabel} wasn't ready, so the reply wasn't sent.`;
     case "empty-reply":

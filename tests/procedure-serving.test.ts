@@ -12,7 +12,7 @@ import { eligibleProcedure, procedureEnvironmentProblem } from "../shared/proced
 const place = { workdeskId: "desk", folder: "/fixture/repo", worktree: "/fixture/wt" };
 const env = { branch: "dev", tools: { node: "24.3.0" } };
 function setup(t: test.TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-serve-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-serve-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const store = new MemoryStore(root, path.join(root, "no-native"), () => null);
   store.write("folder", place, { name: "release", kind: "procedure", description: "Release the app",

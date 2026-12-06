@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { searchFileContents } from "../electron/search-handlers.ts";
 
 function gitFolder(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-content-search-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-content-search-"));
   execFileSync("git", ["init", "-q"], { cwd: dir });
   fs.mkdirSync(path.join(dir, "docs"));
   fs.mkdirSync(path.join(dir, "dist-electron"));

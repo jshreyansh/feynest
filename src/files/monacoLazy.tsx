@@ -20,7 +20,7 @@ export const MonacoEditor = lazy(async () => {
   // inherit the tokenisation from the base themes and only override
   // the structural colours (bg / gutter / selection / border). Keeps
   // syntax highlighting intact, drops the mismatched chrome.
-  monacoMod.editor.defineTheme("tacit-dark", {
+  monacoMod.editor.defineTheme("feynest-dark", {
     base: "vs-dark",
     inherit: true,
     rules: [],
@@ -50,7 +50,7 @@ export const MonacoEditor = lazy(async () => {
       "scrollbarSlider.activeBackground": "#43423fcc",
     },
   });
-  monacoMod.editor.defineTheme("tacit-light", {
+  monacoMod.editor.defineTheme("feynest-light", {
     base: "vs",
     inherit: true,
     rules: [

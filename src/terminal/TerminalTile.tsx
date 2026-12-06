@@ -90,8 +90,8 @@ const ChatModeBody = lazy(() => import("./ChatModeBody").then((m) => ({ default:
 /** Files dropped on a terminal, for the record: main names them and decides if it counts. */
 
 function recordFileDrop(terminalId: string, paths: string[], dataTransfer: DataTransfer | null): void {
-  const fromFilesPanel = !!dataTransfer && Array.from(dataTransfer.types).includes("application/x-tacit-file");
-  void window.tacit.handoff?.droppedFiles(terminalId, paths, fromFilesPanel);
+  const fromFilesPanel = !!dataTransfer && Array.from(dataTransfer.types).includes("application/x-feynest-file");
+  void window.feynest.handoff?.droppedFiles(terminalId, paths, fromFilesPanel);
 }
 
 interface Props {
@@ -651,8 +651,8 @@ export function TerminalTile({
         scheduleXtermFocus();
       }
     };
-    window.addEventListener("tacit:focus-xterm", handler);
-    return () => window.removeEventListener("tacit:focus-xterm", handler);
+    window.addEventListener("feynest:focus-xterm", handler);
+    return () => window.removeEventListener("feynest:focus-xterm", handler);
   }, [scheduleXtermFocus, terminal.id]);
 
   useEffect(
@@ -669,9 +669,9 @@ export function TerminalTile({
         startCustomTitleEdit();
       }
     };
-    window.addEventListener("tacit:focus-custom-title", handler);
+    window.addEventListener("feynest:focus-custom-title", handler);
     return () =>
-      window.removeEventListener("tacit:focus-custom-title", handler);
+      window.removeEventListener("feynest:focus-custom-title", handler);
   }, [startCustomTitleEdit, terminal.id]);
 
   useEffect(() => {
@@ -757,7 +757,7 @@ export function TerminalTile({
     const isTaskDrag = (e: DragEvent) =>
       !!e.dataTransfer &&
       Array.from(e.dataTransfer.types).includes(
-        "application/x-tacit-task",
+        "application/x-feynest-task",
       );
 
     const onDragOver = (e: DragEvent) => {
@@ -779,7 +779,7 @@ export function TerminalTile({
         e.preventDefault();
         e.stopPropagation();
         setDragOver(false);
-        const raw = e.dataTransfer?.getData("application/x-tacit-task");
+        const raw = e.dataTransfer?.getData("application/x-feynest-task");
         if (raw) void handleTaskDropPayload(raw);
         return;
       }
@@ -796,7 +796,7 @@ export function TerminalTile({
 
       const paths = rawPath.split("\n").filter(Boolean);
       const escaped = paths.map(shellEscapePath).join(" ");
-      window.tacit.terminal.input(ptyId, " " + escaped);
+      window.feynest.terminal.input(ptyId, " " + escaped);
       recordFileDrop(terminal.id, paths, e.dataTransfer);
       activateTerminalInScene(projectId, worktreeId, terminal.id);
     };
@@ -825,7 +825,7 @@ export function TerminalTile({
   const handleTerminalPaste = useCallback(
     (e: React.ClipboardEvent) => {
       if (!(e.target instanceof Element) || !e.target.closest(".tc-xterm-host, .tc-wterm-host")) return;
-      void window.tacit.handoff?.pasted(terminal.id);
+      void window.feynest.handoff?.pasted(terminal.id);
     },
     [terminal.id],
   );
@@ -833,7 +833,7 @@ export function TerminalTile({
     (e: React.ClipboardEvent) => {
       if (!(e.target instanceof Element) || !e.target.closest(".tc-xterm-host, .tc-wterm-host")) return;
       // The terminal writes the clipboard while this event is handled.
-      setTimeout(() => void window.tacit.handoff?.copied(`terminal:${terminal.id}`), 50);
+      setTimeout(() => void window.feynest.handoff?.copied(`terminal:${terminal.id}`), 50);
     },
     [terminal.id],
   );
@@ -854,7 +854,7 @@ export function TerminalTile({
   }, [projectId, terminal.id, worktreeId]);
 
   const isTaskDragEvent = (e: React.DragEvent) =>
-    Array.from(e.dataTransfer.types).includes("application/x-tacit-task");
+    Array.from(e.dataTransfer.types).includes("application/x-feynest-task");
 
   const handleTileDragOver = useCallback(
     (e: React.DragEvent) => {
@@ -879,7 +879,7 @@ export function TerminalTile({
         e.preventDefault();
         e.stopPropagation();
         setDragOver(false);
-        const raw = e.dataTransfer.getData("application/x-tacit-task");
+        const raw = e.dataTransfer.getData("application/x-feynest-task");
         if (raw) void handleTaskDropPayload(raw);
         return;
       }
@@ -896,7 +896,7 @@ export function TerminalTile({
 
       const paths = rawPath.split("\n").filter(Boolean);
       const escaped = paths.map(shellEscapePath).join(" ");
-      window.tacit.terminal.input(ptyId, " " + escaped);
+      window.feynest.terminal.input(ptyId, " " + escaped);
       recordFileDrop(terminal.id, paths, e.dataTransfer);
       activateTerminalInScene(projectId, worktreeId, terminal.id);
     },
@@ -954,12 +954,12 @@ export function TerminalTile({
       }}
       onMouseEnter={() => {
         window.dispatchEvent(
-          new CustomEvent("tacit:terminal-hover", { detail: terminal.id }),
+          new CustomEvent("feynest:terminal-hover", { detail: terminal.id }),
         );
       }}
       onMouseLeave={() => {
         window.dispatchEvent(
-          new CustomEvent("tacit:terminal-hover", { detail: null }),
+          new CustomEvent("feynest:terminal-hover", { detail: null }),
         );
       }}
       onWheel={(e) => e.stopPropagation()}
@@ -1363,7 +1363,7 @@ export function TerminalTile({
                 scheduleXtermFocus();
               } else {
                 window.dispatchEvent(
-                  new CustomEvent("tacit:focus-composer"),
+                  new CustomEvent("feynest:focus-composer"),
                 );
               }
             }}

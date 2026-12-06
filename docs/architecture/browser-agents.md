@@ -1,16 +1,16 @@
 # Agents in browsers
 
-How agents act in Tacit's browsers, and the plan to bring it on par with the
+How agents act in Feynest's browsers, and the plan to bring it on par with the
 best current tools (Playwright MCP, Chrome DevTools MCP, Claude in Chrome,
 browser-use, Stagehand). The full plan, written by Claude and Codex
 separately and merged, is the "Agents in browsers" page shared on 2026-11-26.
 
 ## What is true now (after Stages 1–3 and the core of 4)
 
-- **Who is asking.** Each terminal Tacit starts gets its own credential
-  (`TACIT_TERMINAL_TOKEN`, `electron/terminal-credentials.ts`), worked out from
+- **Who is asking.** Each terminal Feynest starts gets its own credential
+  (`FEYNEST_TERMINAL_TOKEN`, `electron/terminal-credentials.ts`), worked out from
   a secret made at launch; nothing is stored. The tool server sends it with
-  every call (`X-Tacit-Terminal`, `X-Tacit-Terminal-Token`). The browser
+  every call (`X-Feynest-Terminal`, `X-Feynest-Terminal-Token`). The browser
   action route believes only a terminal that proved who it is, and only as
   itself: no credential is a 401 (`unverified_terminal`), naming another
   terminal is a 403 (`caller_mismatch`). There is no "system" caller for
@@ -23,13 +23,13 @@ separately and merged, is the "Agents in browsers" page shared on 2026-11-26.
   Never into the settings file every Antigravity terminal shares
   (`~/.gemini/antigravity-cli/mcp_config.json`); agy passes its own
   environment to the tool server. A terminal never inherits another's
-  credential (`TACIT_RUNTIME_ENV_BLOCKLIST`).
+  credential (`FEYNEST_RUNTIME_ENV_BLOCKLIST`).
 - **Only main makes credentials.** An agent started by typing its name in a
-  Tacit shell passes on the shell's own (`cli/agent-shims/run.ts`). Codex gets
+  Feynest shell passes on the shell's own (`cli/agent-shims/run.ts`). Codex gets
   it through `env_vars` from its own environment, never as an argument, since
   arguments are visible to other processes and copied into telemetry. Telemetry
   masks secrets in process command lines, and the secret masker knows the
-  credential's name. The `tacit` command sends the credential too.
+  credential's name. The `feynest` command sends the credential too.
 - **Moving a tile is open; sending it somewhere isn't.** `PUT /browser/:id`
   takes only `x`, `y`, `w`, `h` and `url`. A `url` is a navigation, checked like
   any browser action, and now really loads in an open tile. A tile's profile
@@ -40,7 +40,7 @@ separately and merged, is the "Agents in browsers" page shared on 2026-11-26.
 - **Actions run in main** (`electron/browser-service.ts`). Main asks the
   window one question per action (`__tcApi.browserActionContext`): does the
   tile exist, what backend, which guest page, may agents act on its profile
-  now. Main then checks the page is a `webview` guest of Tacit's own window
+  now. Main then checks the page is a `webview` guest of Feynest's own window
   and does the action on its webContents, or sends a connected tab's action to
   the broker. Nothing an agent asks for runs in the window.
 - **The person's own Send on a wire** goes the same way (`browser:drive`,
@@ -76,7 +76,7 @@ separately and merged, is the "Agents in browsers" page shared on 2026-11-26.
   density and see-through where the page has no background; main puts it on
   white (as the tile shows it) and scales it to the page's size as a JPEG.
 - Everything from the page is marked as the page's words, not instructions
-  (`tacit-bridge/src/mcp-server.ts`).
+  (`feynest-bridge/src/mcp-server.ts`).
 - The page script (`shared/browser-page-script.ts`) runs in its own isolated
   world in each frame, so a page can't see or change it.
 
@@ -94,7 +94,7 @@ separately and merged, is the "Agents in browsers" page shared on 2026-11-26.
   keys wait until that frame has the keyboard (Chromium hands it over a moment
   later).
 - **Keys only reach a page that has the keyboard**: a key the page doesn't
-  take goes back to Tacit's window, to whatever has the keyboard there. An
+  take goes back to Feynest's window, to whatever has the keyboard there. An
   Escape sent while the person was typing in an agent's terminal stopped that
   agent. Before each key press (and before inserted text) the driver asks the
   window whether its focused element is this tile; if not, nothing is sent and
@@ -158,7 +158,7 @@ separately and merged, is the "Agents in browsers" page shared on 2026-11-26.
   10 s after the last action ends (`data-awake`,
   `src/browser/browserDriving.ts`); background throttling is off for the
   window and the tile meanwhile.
-- **Covered by other windows**: Tacit starts with Chromium's
+- **Covered by other windows**: Feynest starts with Chromium's
   `disable-backgrounding-occluded-windows`, so its window keeps drawing while
   other apps cover it. Without it, frames from other sites inside a tile
   (Excel Online's grid) stop drawing and drop input, and nothing per page can
@@ -219,7 +219,7 @@ wire never asks.
   hands it to the window to keep (`__tcApi.keepBrowserApproval`,
   `src/browser/browserApprovals.ts`): site ones saved with the workdesk
   (`browserSiteApprovals`), task ones in memory only (gone when the terminal
-  closes or Tacit restarts). The window gives them back with the levels before
+  closes or Feynest restarts). The window gives them back with the levels before
   each action; main checks them before asking (`standingApproval`), only at Ask
   for big steps and Full access, and records which one it used (`approval:
   "task:<id>"` or `"site:<id>"`). An approval given during a batch covers the
@@ -268,8 +268,8 @@ person's own Send on a wire. The tile's ⋯ menu opens it ("What agents did").
   A picture never fails or holds up an action beyond that.
 - **Kept small, in memory**: the last 50 entries of each tile, pictures on the
   newest 20, 40 tiles, about 24 MB of pictures in all (oldest dropped first).
-  Gone when Tacit quits; Clear forgets a tile's record. The window reads it
-  through `window.tacit.browser.actions` / `actionPicture` / `clearActions` /
+  Gone when Feynest quits; Clear forgets a tile's record. The window reads it
+  through `window.feynest.browser.actions` / `actionPicture` / `clearActions` /
   `onAction`.
 
 ## What Stage 0 showed
@@ -291,7 +291,7 @@ person's own Send on a wire. The tile's ⋯ menu opens it ("What agents did").
 
 ## On real sites (2026-11-27)
 
-Driven step by step as an agent would, in a throwaway Tacit, with no sign-in:
+Driven step by step as an agent would, in a throwaway Feynest, with no sign-in:
 Wikipedia (search, Enter, wait, read), GitHub issues (search box, results),
 TodoMVC (add, double-click to rename, tick off), the TinyMCE editor in a
 frame (type, select all, Bold), CodeMirror (typing code), Excalidraw (draw a
@@ -334,7 +334,7 @@ it didn't happen again.
 
 ## Checking it end to end
 
-`pnpm test:browser-e2e` (macOS) starts a throwaway Tacit from the checkout,
+`pnpm test:browser-e2e` (macOS) starts a throwaway Feynest from the checkout,
 with its own home, data and ports, and a workdesk in a temp folder. It serves
 the pages in `tests/browser-e2e/site/` (the grid from 127.0.0.1, the page from
 localhost, so the grid is a frame from another site). Two shell terminals are

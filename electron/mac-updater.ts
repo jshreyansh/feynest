@@ -27,7 +27,7 @@ import { fetchWithRetries } from "./update-fetch";
 import { endStream, orFailure, spawnDetached, watchFailure, writeChunk } from "./stream-safety";
 
 const GITHUB_OWNER = "jshreyansh";
-const GITHUB_REPO = "tacit";
+const GITHUB_REPO = "feynest"; // GitHub redirects requests for the old name, jshreyansh/feynest
 const MAX_DOWNLOAD_RETRIES = 3;
 const INITIAL_RETRY_DELAY_MS = 2000;
 const INSTALL_WAIT_TIMEOUT_S = 30;
@@ -628,7 +628,7 @@ export class MacCustomUpdater {
 
       let releaseNotes = "";
       try {
-        const ua = `Tacit/${app.getVersion()}`;
+        const ua = `Feynest/${app.getVersion()}`;
         const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/tags/v${release.version}`;
         const json = await fetchText(apiUrl, ua);
         const data = JSON.parse(json) as { body?: string };

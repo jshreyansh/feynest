@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 
-const root = path.resolve(process.env.TACIT_MEMORY_PILOT || path.join(os.homedir(), '.tacit-memory-pilot'));
+const root = path.resolve(process.env.FEYNEST_MEMORY_PILOT || path.join(os.homedir(), '.feynest-memory-pilot'));
 const engine = path.join(root, 'engines/inproc');
 const { positionals: [command], values: args } = parseArgs({ allowPositionals: true, options: {
   store: { type: 'string' }, corpus: { type: 'string' }, questions: { type: 'string' },

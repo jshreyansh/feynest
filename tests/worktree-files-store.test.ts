@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-// The store reaches the app through window.tacit; this stands in for it with
+// The store reaches the app through window.feynest; this stands in for it with
 // a folder tree in memory and a record of what was listed and watched.
 type Listing = { type: "git"; paths: string[] } | { type: "lazy"; reason: "not-git" | "large" };
 
 type WatchAnswer = { ok: true } | { ok: false; reason: "limit" | "gone" | "failed"; message: string };
 type Failure = { dirPath: string; recursive: boolean; message: string };
 
-function fakeTacit(tree: Record<string, string[] | Error>, listing: Listing) {
+function fakeFeynest(tree: Record<string, string[] | Error>, listing: Listing) {
   const calls = { listAllFiles: 0, listDir: [] as string[], watched: new Set<string>(), unwatched: [] as string[] };
   // Folders main refuses to watch, and with what answer.
   const refuse = new Map<string, WatchAnswer>();
@@ -16,7 +16,7 @@ function fakeTacit(tree: Record<string, string[] | Error>, listing: Listing) {
   const failedListeners = new Set<(failures: Failure[]) => void>();
   // Listings held back until released, to land late.
   const held = new Map<string, Promise<void>>();
-  const tacit = {
+  const feynest = {
     fs: {
       listAllFiles: async () => {
         calls.listAllFiles += 1;
@@ -68,7 +68,7 @@ function fakeTacit(tree: Record<string, string[] | Error>, listing: Listing) {
       release();
     };
   };
-  return { tacit, calls, changed, failed, refuse, hold };
+  return { feynest, calls, changed, failed, refuse, hold };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -86,11 +86,11 @@ async function freshStore() {
 const HOME = "/Users/me";
 
 test("a folder that isn't a git repository shows its top level, watched one level deep, never whole", async () => {
-  const { tacit, calls } = fakeTacit(
+  const { feynest, calls } = fakeFeynest(
     { [HOME]: ["Library/", "code/", ".zshrc"], [`${HOME}/code`]: ["app/"] },
     { type: "lazy", reason: "not-git" },
   );
-  (globalThis as { window?: unknown }).window = { tacit };
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();
@@ -103,11 +103,11 @@ test("a folder that isn't a git repository shows its top level, watched one leve
 });
 
 test("opening a folder loads it alone; a change re-lists only the folder it happened in", async () => {
-  const { tacit, calls, changed } = fakeTacit(
+  const { feynest, calls, changed } = fakeFeynest(
     { [HOME]: ["code/", "notes/"], [`${HOME}/code`]: ["a.ts", "b.ts"], [`${HOME}/notes`]: ["n.md"] },
     { type: "lazy", reason: "not-git" },
   );
-  (globalThis as { window?: unknown }).window = { tacit };
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();
@@ -126,11 +126,11 @@ test("opening a folder loads it alone; a change re-lists only the folder it happ
 });
 
 test("a folder whose only entry is a folder loads that one too", async () => {
-  const { tacit } = fakeTacit(
+  const { feynest } = fakeFeynest(
     { [HOME]: ["src/"], [`${HOME}/src`]: ["main/"], [`${HOME}/src/main`]: ["java/", "res/"] },
     { type: "lazy", reason: "not-git" },
   );
-  (globalThis as { window?: unknown }).window = { tacit };
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();
@@ -139,11 +139,11 @@ test("a folder whose only entry is a folder loads that one too", async () => {
 });
 
 test("a folder that can't be read is marked, shown without contents, and not retried until a refresh", async () => {
-  const { tacit, calls } = fakeTacit(
+  const { feynest, calls } = fakeFeynest(
     { [HOME]: ["Library/"], [`${HOME}/Library`]: new Error("EPERM: operation not permitted") },
     { type: "lazy", reason: "not-git" },
   );
-  (globalThis as { window?: unknown }).window = { tacit };
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();
@@ -158,8 +158,8 @@ test("a folder that can't be read is marked, shown without contents, and not ret
 
 test("a folder gone from its parent's listing is dropped and stops being watched", async () => {
   const tree: Record<string, string[]> = { [HOME]: ["tmp/"], [`${HOME}/tmp`]: ["x.txt"] };
-  const { tacit, calls, changed } = fakeTacit(tree, { type: "lazy", reason: "not-git" });
-  (globalThis as { window?: unknown }).window = { tacit };
+  const { feynest, calls, changed } = fakeFeynest(tree, { type: "lazy", reason: "not-git" });
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();
@@ -174,11 +174,11 @@ test("a folder gone from its parent's listing is dropped and stops being watched
 });
 
 test("letting go of the panel stops every watch", async () => {
-  const { tacit, calls } = fakeTacit(
+  const { feynest, calls } = fakeFeynest(
     { [HOME]: ["code/"], [`${HOME}/code`]: ["a.ts"] },
     { type: "lazy", reason: "not-git" },
   );
-  (globalThis as { window?: unknown }).window = { tacit };
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();
@@ -189,9 +189,9 @@ test("letting go of the panel stops every watch", async () => {
 });
 
 test("a git project is watched whole, and only its own changes re-list it", async () => {
-  const REPO = "/Users/me/tacit";
-  const { tacit, calls, changed } = fakeTacit({}, { type: "git", paths: ["a.ts", "src/b.ts"] });
-  (globalThis as { window?: unknown }).window = { tacit };
+  const REPO = "/Users/me/feynest";
+  const { feynest, calls, changed } = fakeFeynest({}, { type: "git", paths: ["a.ts", "src/b.ts"] });
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(REPO);
   await settle();
@@ -208,12 +208,12 @@ test("a git project is watched whole, and only its own changes re-list it", asyn
 });
 
 test("a folder main won't watch isn't counted as watched, the panel says why, and a refresh asks again", async () => {
-  const { tacit, calls, refuse } = fakeTacit(
+  const { feynest, calls, refuse } = fakeFeynest(
     { [HOME]: ["code/"], [`${HOME}/code`]: ["a.ts"] },
     { type: "lazy", reason: "not-git" },
   );
-  refuse.set(`${HOME}/code`, { ok: false, reason: "limit", message: "Tacit is already watching 1000 folders" });
-  (globalThis as { window?: unknown }).window = { tacit };
+  refuse.set(`${HOME}/code`, { ok: false, reason: "limit", message: "Feynest is already watching 1000 folders" });
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();
@@ -231,12 +231,12 @@ test("a folder main won't watch isn't counted as watched, the panel says why, an
 });
 
 test("a refused watch is never unwatched: that would take a share of another project's watch", async () => {
-  const { tacit, calls, refuse } = fakeTacit(
+  const { feynest, calls, refuse } = fakeFeynest(
     { [HOME]: ["code/"], [`${HOME}/code`]: ["a.ts"] },
     { type: "lazy", reason: "not-git" },
   );
   refuse.set(`${HOME}/code`, { ok: false, reason: "limit", message: "full" });
-  (globalThis as { window?: unknown }).window = { tacit };
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();
@@ -247,11 +247,11 @@ test("a refused watch is never unwatched: that would take a share of another pro
 });
 
 test("watches main lost are forgotten and noted, with nothing re-listed; a refresh watches them again", async () => {
-  const { tacit, calls, failed } = fakeTacit(
+  const { feynest, calls, failed } = fakeFeynest(
     { [HOME]: ["code/", "notes/"], [`${HOME}/code`]: ["a.ts"], [`${HOME}/notes`]: ["n.md"] },
     { type: "lazy", reason: "not-git" },
   );
-  (globalThis as { window?: unknown }).window = { tacit };
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();
@@ -280,9 +280,9 @@ test("watches main lost are forgotten and noted, with nothing re-listed; a refre
 });
 
 test("a git project whose tree watch is lost says so until a refresh watches it again", async () => {
-  const REPO = "/Users/me/tacit";
-  const { tacit, calls, failed } = fakeTacit({}, { type: "git", paths: ["a.ts"] });
-  (globalThis as { window?: unknown }).window = { tacit };
+  const REPO = "/Users/me/feynest";
+  const { feynest, calls, failed } = fakeFeynest({}, { type: "git", paths: ["a.ts"] });
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(REPO);
   await settle();
@@ -298,8 +298,8 @@ test("a git project whose tree watch is lost says so until a refresh watches it 
 
 test("a folder's listing that lands after its parent dropped it doesn't bring it back", async () => {
   const tree: Record<string, string[]> = { [HOME]: ["a/", "b/"], [`${HOME}/a`]: ["x.txt"], [`${HOME}/b`]: ["y.txt"] };
-  const { tacit, calls, changed, hold } = fakeTacit(tree, { type: "lazy", reason: "not-git" });
-  (globalThis as { window?: unknown }).window = { tacit };
+  const { feynest, calls, changed, hold } = fakeFeynest(tree, { type: "lazy", reason: "not-git" });
+  (globalThis as { window?: unknown }).window = { feynest };
   const store = await freshStore();
   store.getState().acquire(HOME);
   await settle();

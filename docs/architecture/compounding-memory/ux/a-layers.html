@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Memory, direction A: Layers</title>
 <link rel="stylesheet" href="shared/fonts.css">
-<link rel="stylesheet" href="shared/tacit.css">
+<link rel="stylesheet" href="shared/feynest.css">
 <style>
 /* Direction A: the page is the stack of layers an agent starts with. Scope is the structure, not a filter. */
 .top { height: 56px; display: flex; align-items: center; gap: 14px; padding: 0 20px 0 24px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
@@ -267,7 +267,7 @@ function renderStack() {
   document.getElementById("stack").innerHTML = `
     <p class="stack-cap">Every agent starts with these four layers, top to bottom. Pick one to see what's in it.</p>
     <div class="layers">${html}</div>
-    <div class="native">${icon("lock")}<div><b>Claude's own memory for tacit</b>17 files. Claude loads them itself; Tacit shows them read-only and doesn't give them to other agents twice.</div></div>
+    <div class="native">${icon("lock")}<div><b>Claude's own memory for feynest</b>17 files. Claude loads them itself; Feynest shows them read-only and doesn't give them to other agents twice.</div></div>
     <div class="foot">Search finds notes by meaning and by words, in every layer at once.</div>`;
   document.querySelectorAll("[data-layer]").forEach((b) => (b.onclick = () => { S.layer = b.dataset.layer; S.q = ""; document.getElementById("q").value = ""; const first = ofLayer(S.layer)[0]; if (first && byId[S.sel]?.scope !== S.layer) S.sel = first.id; renderAll(); }));
 }
@@ -286,7 +286,7 @@ function propCard(p) {
 function wasLine(n) {
   const old = notes.find((o) => o.replacedBy === n.id && o.status === "outdated");
   if (!old) return "";
-  return `<div class="was">${icon("history")}<span>Replaced</span><s>${esc(old.title)}</s>${old.inferred ? '<span class="inf">Tacit guessed</span>' : ""}<button class="btn small" data-keep="${old.id}">Keep it</button></div>`;
+  return `<div class="was">${icon("history")}<span>Replaced</span><s>${esc(old.title)}</s>${old.inferred ? '<span class="inf">Feynest guessed</span>' : ""}<button class="btn small" data-keep="${old.id}">Keep it</button></div>`;
 }
 function ruleCard(n) {
   return `<div class="card ${S.sel === n.id ? "sel" : ""} ${given(n.id) ? "" : "dim"}" style="--c:${SCOPES[n.scope].color}" data-sel="${n.id}" tabindex="0" role="button">
@@ -365,8 +365,8 @@ function renderReader() {
   const led = ledger[n.id] || [
     { at: n.fromWhen, type: "proposed", by: n.learnedBy, text: `Learned from ${n.from}.` },
     { at: n.fromWhen, type: "admitted", by: n.learnedBy === "you" ? "you" : "you", text: n.learnedBy === "you" ? "You wrote it." : "You approved it." },
-    ...(out ? [{ at: n.replacedAt, type: "superseded", by: "Tacit", text: `Replaced by “${newer.title}”.` }] : []),
-    { at: n.lastUsed, type: "served", by: "Tacit", text: `Given to agents ${n.used} times, last ${n.lastUsed}.` },
+    ...(out ? [{ at: n.replacedAt, type: "superseded", by: "Feynest", text: `Replaced by “${newer.title}”.` }] : []),
+    { at: n.lastUsed, type: "served", by: "Feynest", text: `Given to agents ${n.used} times, last ${n.lastUsed}.` },
   ];
   const versions = n.versions || (n.version > 1 ? [{ v: n.version, at: n.updated, by: "you", change: "Latest edit." }, { v: 1, at: n.fromWhen, by: n.learnedBy, change: "First saved." }] : [{ v: 1, at: n.fromWhen, by: n.learnedBy, change: "First saved." }]);
   el.innerHTML = `<div class="rd" style="--c:${c}">
@@ -443,7 +443,7 @@ if (params.get("sel")) S.sel = params.get("sel");
 if (params.get("q")) { S.q = params.get("q"); document.getElementById("q").value = S.q; }
 renderAll();
 if (params.get("curator")) cb.click();
-UI.positions("Layers", {"A": "A chat counts as an episode for decisions and corrections only. Procedures come only from tasks with checks.", "B": "The curator reads corrections from the conversation. \"Remember this\" in a chat puts the note straight on the shelf of the layer it would join.", "C": "One search finds notes in every layer, by meaning. A replaced note shows on its replacement as \"Replaced\" plus the old title, with Keep it. The curator's local model is offered only in the curator popover.", "D": "Hidden. A pill in the header shows its state; its popover has the log, the per-kind switches, Open its terminal, Pause and Change agent.", "E": "No Needs-you card. The rail's amber dot shows when notes are waiting; each proposal waits on the shelf of the layer it would join.", "F": "Per-kind \"Ask me / On its own\" in the curator popover, with the streak. Ten unchanged saves suggest switching; it never switches itself. Procedures become proven after 2 verified uses.", "G": "No SKILL.md in v1. Agents get memory through Tacit's tools; Tacit never writes into a CLI's own memory folder (shown read-only).", "H": "Four of the five seeds appear here as sample notes and proposals. You'd pick 2 or 3 to start with."});
+UI.positions("Layers", {"A": "A chat counts as an episode for decisions and corrections only. Procedures come only from tasks with checks.", "B": "The curator reads corrections from the conversation. \"Remember this\" in a chat puts the note straight on the shelf of the layer it would join.", "C": "One search finds notes in every layer, by meaning. A replaced note shows on its replacement as \"Replaced\" plus the old title, with Keep it. The curator's local model is offered only in the curator popover.", "D": "Hidden. A pill in the header shows its state; its popover has the log, the per-kind switches, Open its terminal, Pause and Change agent.", "E": "No Needs-you card. The rail's amber dot shows when notes are waiting; each proposal waits on the shelf of the layer it would join.", "F": "Per-kind \"Ask me / On its own\" in the curator popover, with the streak. Ten unchanged saves suggest switching; it never switches itself. Procedures become proven after 2 verified uses.", "G": "No SKILL.md in v1. Agents get memory through Feynest's tools; Feynest never writes into a CLI's own memory folder (shown read-only).", "H": "Four of the five seeds appear here as sample notes and proposals. You'd pick 2 or 3 to start with."});
 </script>
 </body>
 </html>

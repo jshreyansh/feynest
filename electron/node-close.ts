@@ -21,7 +21,7 @@ export interface BusySnapshot {
 /**
  * Whether a terminal is in the middle of something. An agent's comes from its
  * turn tracking. A shell has no turns, so it is busy while a command runs in
- * it. An agent Tacit can't track (Antigravity today, SHR-108) is unknown.
+ * it. An agent Feynest can't track (Antigravity today, SHR-108) is unknown.
  */
 export function busyStateOf(
   terminalType: string | null | undefined,
@@ -105,7 +105,7 @@ export async function closeNode(
       fail(
         409,
         "status_unknown",
-        `Tacit can't tell whether terminal "${id}" is working (its agent doesn't report turns to Tacit, or it has not been given a task yet), so it was not closed. If you're sure it's done, pass force: true.`,
+        `Feynest can't tell whether terminal "${id}" is working (its agent doesn't report turns to Feynest, or it has not been given a task yet), so it was not closed. If you're sure it's done, pass force: true.`,
       );
     }
   }
@@ -114,7 +114,7 @@ export async function closeNode(
   const result = await deps.close({ kind, id, ...(trimmedReason ? { reason: trimmedReason } : {}) });
   if (!result.ok) {
     // Closed by someone else between the lookup and now.
-    fail(404, "not_found", `"${id}" was already gone when Tacit went to close it.`);
+    fail(404, "not_found", `"${id}" was already gone when Feynest went to close it.`);
   }
   return { ok: true, kind, id };
 }

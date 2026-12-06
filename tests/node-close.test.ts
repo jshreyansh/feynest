@@ -52,7 +52,7 @@ test("a terminal in the middle of a task is refused unless forced", async () => 
   assert.equal(busy.closed.length, 1);
 });
 
-test("a terminal whose state Tacit can't tell is refused unless forced, and says why", async () => {
+test("a terminal whose state Feynest can't tell is refused unless forced, and says why", async () => {
   const { deps, closed } = setup([terminal("a")], "unknown");
   await rejectsWith(closeNode(deps, MANAGER, { kind: "terminal", id: "a" }), 409, "status_unknown");
   await assert.rejects(closeNode(deps, MANAGER, { kind: "terminal", id: "a" }), /force: true/);

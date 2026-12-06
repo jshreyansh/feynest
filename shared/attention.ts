@@ -16,7 +16,7 @@ export interface AttentionPrefs {
   failed: boolean;
   /** A task moved to Needs you. */
   needsYou: boolean;
-  /** "finished" also for agents a manager or Hydra started; off, so a run of workers doesn't flood. */
+  /** "finished" also for agents a manager or Axiom started; off, so a run of workers doesn't flood. */
   workersFinished: boolean;
 }
 
@@ -56,8 +56,8 @@ export interface AttentionNotice {
   id: string;
   kind: AttentionKind;
   /**
-   * `banner`: Tacit isn't focused; the window writes the words and main shows
-   * a system notification. `toast`: Tacit is focused; the window shows a toast
+   * `banner`: Feynest isn't focused; the window writes the words and main shows
+   * a system notification. `toast`: Feynest is focused; the window shows a toast
    * unless the person is already looking at the target.
    */
   surface: "banner" | "toast";

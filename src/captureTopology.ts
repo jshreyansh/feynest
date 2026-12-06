@@ -90,7 +90,7 @@ export function recordTopologyCheckpoint(options: { force?: boolean } = {}): voi
  * the stores are mid-restore.
  */
 export function installRunStartCheckpoint(): () => void {
-  return window.tacit.run.onChanged(({ change }) => {
+  return window.feynest.run.onChanged(({ change }) => {
     if (change?.kind === "started") recordTopologyCheckpoint({ force: true });
   });
 }

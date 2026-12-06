@@ -16,10 +16,10 @@ export const CHECK_RULES: readonly CheckRule[] = ["reason", "always", "never"];
 export type Column = "later" | "next" | "working" | "needs" | "done" | "dropped";
 export const COLUMNS: readonly Column[] = ["later", "next", "working", "needs", "done", "dropped"];
 
-/** Who did something: "user", "tacit", or "terminal:<id>". */
+/** Who did something: "user", "feynest", or "terminal:<id>". */
 export type Actor = string;
 
-/** Who saw it: only Tacit writes "saw". */
+/** Who saw it: only Feynest writes "saw". */
 export type Source = "saw" | "says" | "no";
 export interface Proof {
   src: Source;
@@ -60,7 +60,7 @@ export type RunState =
   | "limit" // out of usage
   | "failed"
   | "closed" // its terminal closed
-  | "interrupted" // Tacit restarted
+  | "interrupted" // Feynest restarted
   | "stopped" // by the person
   | "reported";
 const ACTIVE: ReadonlySet<RunState> = new Set(["queued", "sending", "has", "working", "paused", "quiet", "nudged"]);
@@ -113,7 +113,7 @@ export interface Option {
   recommended?: boolean;
 }
 /**
- * What Tacit does when you say Go ahead: opens an agent or wires one that's
+ * What Feynest does when you say Go ahead: opens an agent or wires one that's
  * here, and passes the asker's words on. Never a shell, which would run them.
  */
 export interface Reach {
@@ -145,8 +145,8 @@ export interface TaskRequest {
   /** What carries on meanwhile. */
   meanwhile?: string;
   /** Answered, on its way: it leaves Needs you when it's delivered. */
-  answer?: { text: string; at: string; failed?: string; /** What Tacit did on it, as the asker is told. */ did?: string };
-  /** Approving it has Tacit do this. */
+  answer?: { text: string; at: string; failed?: string; /** What Feynest did on it, as the asker is told. */ did?: string };
+  /** Approving it has Feynest do this. */
   does?: Reach;
 }
 
@@ -161,7 +161,7 @@ export interface Decision {
 }
 
 export interface Report {
-  /** Timestamped command observation from Tacit, never an agent finish field. */
+  /** Timestamped command observation from Feynest, never an agent finish field. */
   observedTests?: NonNullable<Observed["tests"]>;
   at: string;
   try: string;
@@ -204,7 +204,7 @@ export interface TaskFile {
   path: string;
   kind: "image" | "file";
   size: number;
-  /** A copy Tacit keeps with the task: removing it deletes the copy. A picked file is never deleted. */
+  /** A copy Feynest keeps with the task: removing it deletes the copy. A picked file is never deleted. */
   kept?: boolean;
   /** A small picture of it saved beside the task (whole path), when there is one. */
   preview?: string;
@@ -397,7 +397,7 @@ function endTry(task: Task, ctx: Ctx, id: string, state: RunState, why?: string)
   return { ...next, parts: next.parts.map((p) => (p.id === t.part && p.state === "doing" ? { ...p, state: "todo" } : p)) };
 }
 
-/** What Tacit saw of the agent on a try. Nothing here is the agent's word. */
+/** What Feynest saw of the agent on a try. Nothing here is the agent's word. */
 export type Signal =
   | { saw: "sent" } // it left the queue
   | { saw: "delivered" }
@@ -412,7 +412,7 @@ export type Signal =
   | { saw: "closed" }
   | { saw: "restarted"; why?: string };
 
-/** What Tacit sees that ends a try, or would ask about it. */
+/** What Feynest sees that ends a try, or would ask about it. */
 const ENDS: ReadonlySet<Signal["saw"]> = new Set(["turn-ended", "still-quiet", "limit", "failed", "closed", "restarted"]);
 
 export function signal(task: Task, ctx: Ctx, tryId: string, s: Signal): Task {
@@ -421,29 +421,29 @@ export function signal(task: Task, ctx: Ctx, tryId: string, s: Signal): Task {
   if (!t || task.closed || !currentTries(task).includes(t)) return task;
   // Its part is done (it said so, or you did): what ends it now ends it as finished, not stuck.
   if (ENDS.has(s.saw) && (isActive(t.state) || canResume(t.state)) && t.state !== "queued" && t.state !== "sending" && t.part !== null && task.parts.find((p) => p.id === t.part)?.state === "done") {
-    return say(drop(setTry(task, t.id, { state: "reported", ended: ctx.at, why: undefined }), ofTry(t.id, "stuck", "allow", "check")), ctx, `${t.name}: its part was done`, "tacit");
+    return say(drop(setTry(task, t.id, { state: "reported", ended: ctx.at, why: undefined }), ofTry(t.id, "stuck", "allow", "check")), ctx, `${t.name}: its part was done`, "feynest");
   }
   if (!isActive(t.state)) {
     if (s.saw !== "working" || !canResume(t.state)) return task;
     const next = drop(setTry(task, t.id, { state: "working", ended: undefined, why: undefined, asked: false, going: false }), ofTry(t.id, "stuck", "allow"));
-    return say({ ...next, parts: next.parts.map((p) => (p.id === t.part ? { ...p, state: "doing" } : p)) }, ctx, `${t.name} is working again`, "tacit");
+    return say({ ...next, parts: next.parts.map((p) => (p.id === t.part ? { ...p, state: "doing" } : p)) }, ctx, `${t.name} is working again`, "feynest");
   }
   const stuck = (state: RunState, text: string, why?: string, said?: string): Task => {
     const next = drop(isActive(state) ? setTry(task, t.id, { state }) : endTry(task, ctx, t.id, state, why ?? text), ofTry(t.id, "allow"));
-    return say(ask(next, ctx, { kind: "stuck", try: t.id, part: t.part, by: "tacit", byName: t.name, text, ...(why ? { why } : {}), ...(said ? { said } : {}) }), ctx, `${t.name}: ${text}`, "tacit");
+    return say(ask(next, ctx, { kind: "stuck", try: t.id, part: t.part, by: "feynest", byName: t.name, text, ...(why ? { why } : {}), ...(said ? { said } : {}) }), ctx, `${t.name}: ${text}`, "feynest");
   };
   switch (s.saw) {
     case "sent":
       return t.state === "queued" ? setTry(task, t.id, { state: "sending" }) : task;
     case "delivered":
-      return t.state === "queued" || t.state === "sending" ? say(setTry(task, t.id, { state: "has" }), ctx, `${t.name} has the brief`, "tacit") : task;
+      return t.state === "queued" || t.state === "sending" ? say(setTry(task, t.id, { state: "has" }), ctx, `${t.name} has the brief`, "feynest") : task;
     case "undelivered":
       return t.state === "queued" || t.state === "sending" ? stuck("undelivered", "It never got the brief", s.why) : task;
     case "working": {
       if (t.state === "queued" || t.state === "sending" || t.state === "working") return task;
       const first = t.state === "has";
       const next = drop(setTry(task, t.id, { state: "working" }), ofTry(t.id, "allow", "stuck"));
-      return first ? say(next, ctx, `${t.name} started`, "tacit") : { ...next, updated: ctx.at };
+      return first ? say(next, ctx, `${t.name} started`, "feynest") : { ...next, updated: ctx.at };
     }
     case "permission":
       if (!isLive(t.state)) return task;
@@ -456,7 +456,7 @@ export function signal(task: Task, ctx: Ctx, tryId: string, s: Signal): Task {
       // It said it's waiting on something it started: only time tells now.
       if (t.going) return setTry(drop(task, ofTry(t.id, "allow")), t.id, { state: "quiet" });
       if (t.asked) return stuck("ended", "It stopped without saying it finished", undefined, s.said);
-      return say(setTry(drop(task, ofTry(t.id, "allow")), t.id, { state: "nudged", asked: true }), ctx, `asked ${t.name} whether it finished`, "tacit");
+      return say(setTry(drop(task, ofTry(t.id, "allow")), t.id, { state: "nudged", asked: true }), ctx, `asked ${t.name} whether it finished`, "feynest");
     case "quiet":
       return t.state === "working" || t.state === "has" ? setTry(task, t.id, { state: "quiet" }) : task;
     case "still-quiet":
@@ -468,7 +468,7 @@ export function signal(task: Task, ctx: Ctx, tryId: string, s: Signal): Task {
     case "closed":
       return stuck("closed", "Its terminal closed");
     case "restarted":
-      return stuck("interrupted", s.why ?? "Interrupted when Tacit restarted");
+      return stuck("interrupted", s.why ?? "Interrupted when Feynest restarted");
   }
 }
 
@@ -532,7 +532,7 @@ export function answered(task: Task, ctx: Ctx, requestId: string, failed?: strin
   if (!r?.answer) return task;
   if (failed) return { ...task, requests: task.requests.map((x) => (x === r ? { ...r, answer: { ...r.answer!, failed } } : x)), updated: ctx.at };
   const t = r.try ? setTry(task, r.try, { asked: false, going: false }) : task;
-  return say(drop(t, (x) => x.id === r.id), ctx, `${r.byName} has your answer`, "tacit");
+  return say(drop(t, (x) => x.id === r.id), ctx, `${r.byName} has your answer`, "feynest");
 }
 
 export function withdraw(task: Task, ctx: Ctx, requestId: string): Task {
@@ -544,7 +544,7 @@ export function withdraw(task: Task, ctx: Ctx, requestId: string): Task {
 
 /* ---------- finishing ---------- */
 
-/** What Tacit itself knows when a try reports: never from the agent. */
+/** What Feynest itself knows when a try reports: never from the agent. */
 export interface Observed {
   /** Tests it saw run in the try, and whether files changed after. Absent: it can't tell for this agent. */
   tests?: { passed: boolean; after: boolean; command: string; at?: string; environment?: { branch?: string; tools?: Record<string, string> } };
@@ -596,7 +596,7 @@ export function finish(task: Task, ctx: Ctx, tryId: string, input: FinishInput, 
   const facts: Report["facts"] = [];
   const doneWhen = next.doneWhen.map((line): Line => {
     const said = input.lines.find((l) => l.line === line.id || l.line.trim().toLowerCase() === line.text.trim().toLowerCase());
-    // A line that asks for the very command Tacit saw pass: it saw that.
+    // A line that asks for the very command Feynest saw pass: it saw that.
     if (seen.tests?.passed && seen.tests.after && asksFor(line.text, seen.tests.command)) return { ...line, proof: { src: "saw", text: `${seen.tests.command} passed, after the last change`, at: ctx.at } };
     if (!said?.checked || !said.how?.trim()) return { ...line, proof: { src: "no", text: said?.how?.trim().slice(0, 300) || "Not checked", at: ctx.at } };
     return { ...line, proof: { src: "says", text: said.how.trim().slice(0, 300), at: ctx.at } };
@@ -650,7 +650,7 @@ export function finish(task: Task, ctx: Ctx, tryId: string, input: FinishInput, 
   const report: Report = { ...(seen.tests?.at && !seen.shared ? { observedTests: { ...seen.tests } } : {}), at: ctx.at, try: t.id, by: ctx.by, byName: t.name, summary: input.summary.trim().slice(0, 4000), facts, files: seen.files.slice(0, 200), reasons, ...(input.left?.trim() ? { left: input.left.trim().slice(0, 1000) } : {}) };
   next = { ...next, doneWhen, report, seen: false };
   if (reasons.length === 0 || held) {
-    const how = unchecked === 0 && seen.tests?.passed && seen.tests.after ? "Tacit saw the tests pass" : held && reasons.length ? "You said not to check it" : task.doneWhen.length > 0 || own.length > 0 ? `${t.name} says every line was checked` : `${t.name} said how it checked`;
+    const how = unchecked === 0 && seen.tests?.passed && seen.tests.after ? "Feynest saw the tests pass" : held && reasons.length ? "You said not to check it" : task.doneWhen.length > 0 || own.length > 0 ? `${t.name} says every line was checked` : `${t.name} said how it checked`;
     return say({ ...next, requests: [], closed: { as: "done", at: ctx.at, by: ctx.by, how } }, ctx, "finished");
   }
   return say(ask(next, ctx, { kind: "check", try: t.id, part: null, by: ctx.by, byName: t.name, text: report.summary.split("\n")[0].slice(0, 200) || "Finished", why: reasons.join(". ") }), ctx, `finished, and came to you: ${reasons.join(", ")}`);
@@ -850,7 +850,7 @@ export function briefText(task: Task, tryId: string): string {
   const said = task.messages.filter((m) => m.by === "user" && m.state !== "delivered" && m.at > before && m.at <= t.at);
   const list = (items: string[]) => items.map((x) => `- ${x}`).join("\n");
   return [
-    `Tacit task T-${task.n} (${task.id}), try ${t.n}. ${part ? `Your part: ${part.text}` : task.title}`,
+    `Feynest task T-${task.n} (${task.id}), try ${t.n}. ${part ? `Your part: ${part.text}` : task.title}`,
     part ? `The whole task: ${task.title}` : "",
     task.body.trim(),
     task.doneWhen.length ? `Done when:\n${list(task.doneWhen.map((l) => `${l.text} [${l.id}]`))}` : "Nothing says when it's done. Say what you'll check before you start.",
@@ -863,7 +863,7 @@ export function briefText(task: Task, tryId: string): string {
     earlier.length ? `Tried before:\n${list(earlier.map((x) => `${x.name}: ${x.why}`))}` : "",
     t.note ? `Sent back with: ${t.note}` : "",
     said.length ? `The user also said, since it was last handed over:\n${list(said.map((m) => m.text))}` : "",
-    `This brief includes the task requirements and decisions; use get_task only for missing detail or later changes. When you finish, call finish_task (or \`tacit task finish ${task.id}\`): what you did, and ${task.doneWhen.length ? "for each line of Done when how you checked it" : "in `checked` how you checked it"}, or that you couldn't. Ending your turn isn't finishing. If you need a decision, call ask_user and carry on with what you can.`,
+    `This brief includes the task requirements and decisions; use get_task only for missing detail or later changes. When you finish, call finish_task (or \`feyn task finish ${task.id}\`): what you did, and ${task.doneWhen.length ? "for each line of Done when how you checked it" : "in `checked` how you checked it"}, or that you couldn't. Ending your turn isn't finishing. If you need a decision, call ask_user and carry on with what you can.`,
   ]
     .filter(Boolean)
     .join("\n\n");

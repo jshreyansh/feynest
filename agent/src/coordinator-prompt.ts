@@ -137,7 +137,7 @@ When you see an <approval-request>:
 
 function categorizeTools(tools: string[]): Record<string, string[]> {
   const perception = ["ReadFile", "GlobFile", "GrepFile"];
-  const orchestration = ["TerminalManage", "HydraWorkflow", "HydraAgent", "WorktreeManage"];
+  const orchestration = ["TerminalManage", "AxiomWorkflow", "AxiomAgent", "WorktreeManage"];
   const observation = ["Telemetry", "CanvasState", "ProjectManage"];
   const browsing = ["Browse"];
 

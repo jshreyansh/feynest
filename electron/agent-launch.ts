@@ -39,10 +39,10 @@ export interface BridgeLaunchOptions {
   /**
    * The terminal's own credential (electron/terminal-credentials.ts). Only
    * main makes them: main passes the one it made, and an agent started by
-   * typing its name in a Tacit shell passes on the one that shell has.
+   * typing its name in a Feynest shell passes on the one that shell has.
    */
   terminalToken?: string;
-  /** The built tacit-bridge.js, or null when none could be found. */
+  /** The built feynest-bridge.js, or null when none could be found. */
   serverPath: string | null;
   /** The native connector to run instead; found beside serverPath when absent, null for none. */
   connectorPath?: string | null;
@@ -59,18 +59,18 @@ export interface BridgeLaunchOptions {
   command?: string;
   /** The output of `command` run with these arguments; throws when it can't run. */
   runVersion?: (command: string, args: readonly string[], env: Record<string, string | undefined>) => string;
-  /** Tacit's memory brief for this agent (shared/memory.ts), or null for none. */
+  /** Feynest's memory brief for this agent (shared/memory.ts), or null for none. */
   memoryBrief?: string | null;
 }
 
 const VERSION_TIMEOUT_MS = 5_000;
 
 /** Set to 1 to give agents the Node bridge even where the native connector is. */
-export const BRIDGE_NODE_ENV = "TACIT_BRIDGE_NODE";
+export const BRIDGE_NODE_ENV = "FEYNEST_BRIDGE_NODE";
 
 /**
- * The native connector built beside the bridge script (tacit-mcp, from
- * tacit-bridge/native/tacit-mcp.c), or null when it isn't there or can't
+ * The native connector built beside the bridge script (feynest-mcp, from
+ * feynest-bridge/native/feynest-mcp.c), or null when it isn't there or can't
  * run: then the agent gets the Node bridge, as before.
  */
 export function findBridgeConnector(
@@ -86,7 +86,7 @@ export function findBridgeConnector(
   },
 ): string | null {
   if (env[BRIDGE_NODE_ENV] === "1") return null;
-  const connector = path.join(path.dirname(serverPath), "tacit-mcp");
+  const connector = path.join(path.dirname(serverPath), "feynest-mcp");
   return isRunnable(connector) ? connector : null;
 }
 
@@ -111,7 +111,7 @@ function readFileIfPresent(file: string): string | null {
  * The replacement keeps the file's permissions. A shared config can hold
  * other MCP servers' keys, and a new file gets the umask's default
  * (readable by everyone), so a file the person had made private would
- * otherwise become readable by other users. A file Tacit creates is private.
+ * otherwise become readable by other users. A file Feynest creates is private.
  */
 export function writeFileAtomically(file: string, contents: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -121,7 +121,7 @@ export function writeFileAtomically(file: string, contents: string): void {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const staging = `${file}.tacit-${process.pid}-${Date.now()}.tmp`;
+  const staging = `${file}.feynest-${process.pid}-${Date.now()}.tmp`;
   try {
     fs.writeFileSync(staging, contents, { encoding: "utf-8", mode });
     // The umask can narrow `mode` on creation; set it exactly.
@@ -150,7 +150,7 @@ export function launchTempFile(dir = os.tmpdir(), tag = randomBytes(4).toString(
 
 /**
  * The plan for giving this terminal the bridge, with its files written, or
- * null when the terminal is not an agent Tacit wires (a shell, lazygit).
+ * null when the terminal is not an agent Feynest wires (a shell, lazygit).
  */
 export function prepareBridgeLaunch(
   options: BridgeLaunchOptions,
@@ -160,13 +160,13 @@ export function prepareBridgeLaunch(
 
   if (!options.serverPath) {
     throw new BridgeUnavailableError(
-      "the tacit-bridge server was not found — in development, build it with `pnpm --filter @tacit/tacit-bridge build`",
+      "the feynest-bridge server was not found — in development, build it with `pnpm --filter @feynest/feynest-bridge build`",
     );
   }
 
   if (!options.portFile) {
     throw new BridgeUnavailableError(
-      "TACIT_PORT_FILE is not set, so the tools would have no way to reach Tacit",
+      "FEYNEST_PORT_FILE is not set, so the tools would have no way to reach Feynest",
     );
   }
 

@@ -224,7 +224,7 @@ importers:
         specifier: ^5.9.0
         version: 5.9.3
 
-  hydra:
+  axiom:
     devDependencies:
       '@types/node':
         specifier: ^25.5.2
@@ -236,7 +236,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  tacit-bridge:
+  feynest-bridge:
     dependencies:
       '@modelcontextprotocol/sdk':
         specifier: ^1.0.0

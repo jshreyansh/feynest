@@ -27,12 +27,12 @@ test("every workdesk's folders and worktrees come from the saved state", () => {
     scene: { projects: [{ path: "/code/lantern", worktrees: [{ path: "/code/lantern-wt" }] }] },
     workspace: {
       canvases: [
-        { scene: { projects: [{ path: "/code/tacit", worktrees: [] }] } },
+        { scene: { projects: [{ path: "/code/feynest", worktrees: [] }] } },
         { scene: { projects: [{ path: "relative/ignored" }] } },
       ],
     },
   };
-  assert.deepEqual(workdeskFolders(state).sort(), ["/code/lantern", "/code/lantern-wt", "/code/tacit"]);
+  assert.deepEqual(workdeskFolders(state).sort(), ["/code/feynest", "/code/lantern", "/code/lantern-wt"]);
   assert.deepEqual(workdeskFolders(null), []);
 });
 

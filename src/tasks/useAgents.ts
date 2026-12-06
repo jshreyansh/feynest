@@ -97,7 +97,7 @@ export async function startAgentOn(task: Task, entry: DockEntry, name: string, w
   const terminal = createTerminal(entry.terminalType);
   // What it will be called once it's there, beside the others.
   name = agentNames([...agentsIn(useProjectStore.getState().projects), terminal]).get(terminal.id) ?? name;
-  const result = await window.tacit.tasks
+  const result = await window.feynest.tasks
     .handOver({ workdesk: task.workdesk, id: task.id, terminal: terminal.id, how: "launch", as: { name, worktree: worktree.path }, ...options })
     .catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
   if (!result.ok) {

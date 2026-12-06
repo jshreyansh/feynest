@@ -52,7 +52,7 @@ export function recheckProcedureDrift(store: MemoryStore, place: MemoryPlace, no
       return have !== undefined && have !== version && !have.startsWith(`${version}.`);
     }));
   if (!drift) return false;
-  const result = store.markRecheck(note.scope, place, note.name, { expectedVersion: note.version, by: "tacit", reason: "observed environment drift" });
+  const result = store.markRecheck(note.scope, place, note.name, { expectedVersion: note.version, by: "feynest", reason: "observed environment drift" });
   if (!result.ok && result.reason !== "conflict" && result.reason !== "state" && result.reason !== "missing") {
     throw new Error(`procedure recheck failed: ${result.reason}`);
   }

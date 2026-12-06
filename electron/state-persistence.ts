@@ -1,13 +1,13 @@
 import fs from "fs";
 import path from "path";
-import { getTacitDataDir } from "../shared/tacit-instance";
+import { getFeynestDataDir } from "../shared/feynest-instance";
 import { workdeskFolders } from "./file-tiles";
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
-export const TACIT_DIR = getTacitDataDir(isDev ? "dev" : "prod");
+export const FEYNEST_DIR = getFeynestDataDir(isDev ? "dev" : "prod");
 /**
  * The saved workdesks. Nothing is saved until the window has opened what was
- * there: a window that couldn't (a bug, a file from a newer Tacit) shows an
+ * there: a window that couldn't (a bug, a file from a newer Feynest) shows an
  * empty workdesk, and saving that would lose every other one.
  */
 export class StatePersistence {
@@ -16,7 +16,7 @@ export class StatePersistence {
   private held = true;
   private readonly file: string;
 
-  constructor(private readonly dir: string = TACIT_DIR) {
+  constructor(private readonly dir: string = FEYNEST_DIR) {
     this.file = path.join(dir, "state.json");
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });

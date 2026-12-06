@@ -5,7 +5,7 @@ import { useCanvasStore } from "../stores/canvasStore";
 import { getRightPanelInset } from "../canvas/viewportBounds";
 import { shouldIgnoreShortcutTarget } from "../hooks/shortcutTarget";
 
-const platform = window.tacit?.app.platform ?? "darwin";
+const platform = window.feynest?.app.platform ?? "darwin";
 const isMac = platform === "darwin";
 
 export function ShortcutHints() {

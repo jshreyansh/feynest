@@ -1,4 +1,4 @@
-# Compounding work in Tacit: merged plan (T-38)
+# Compounding work in Feynest: merged plan (T-38)
 
 Status: planning, agreed in parts with the user on 2 Dec 2026. Nothing built yet.
 Inputs: [brief.md](brief.md) (Claude's first take), [codex-review.md](codex-review.md)
@@ -6,17 +6,17 @@ Inputs: [brief.md](brief.md) (Claude's first take), [codex-review.md](codex-revi
 
 ## Goal of the first release
 The foundation, built properly. A correction or successful workflow happens once →
-Tacit turns it, locally, into a scoped lesson linked to its evidence → a different
+Feynest turns it, locally, into a scoped lesson linked to its evidence → a different
 agent uses it on a later, changed task → the user corrects less → a lesson that
 stops being true stops being served. The curator confirms with the user on every
-run at first and asks less over time. Not in this release: Tacit acting on its
+run at first and asks less over time. Not in this release: Feynest acting on its
 own, screen or outside-app recording, SKILL.md export.
 
 ## Positioning
 Not a new category: Hermes (agent-written skills + Curator), OpenClaw dreaming
 (imports Claude/Codex/Hermes memory, provenance gates), Zep Agent Skills (verified
 traces → versioned procedures; cloud only), Devin and Codex memories already do
-parts. Tacit's combination: private and local, across different CLIs on one
+parts. Feynest's combination: private and local, across different CLIs on one
 workdesk, using the board's real evidence (your decisions, checks, handoffs),
 notes you can read, and a measured gain on later work.
 
@@ -41,7 +41,7 @@ notes you can read, and a measured gain on later work.
    evidence, with gaps and web taint marked. Recorded from day one.
 2. Curate: main process schedules (idle, after stable reports, budgeted,
    resumable); the runner is pluggable (an agent the user assigns, e.g. OpenCode
-   with free Big Pickle, or a local model downloaded on demand into Tacit's app
+   with free Big Pickle, or a local model downloaded on demand into Feynest's app
    support folder, never in the DMG). The runner only proposes, with sources;
    deterministic code checks scope, taint, conflicts, revisions and applies.
 3. Learned objects, markdown, versioned:
@@ -64,7 +64,7 @@ notes you can read, and a measured gain on later work.
   answers, approvals and Looks good become decisions without a model; "Remember
   this" on any chat message; activity recorded so a later curator can backfill.
 - Level 1: + background curator, either an agent the user assigns (e.g. OpenCode
-  free) or ONE local model that Tacit picks, tests and offers as a one-click
+  free) or ONE local model that Feynest picks, tests and offers as a one-click
   download (a few GB, runs only when idle). Not bundled.
 - No setup screen; nudges at the right moment: "you told agents this 3 times",
   "search found nothing for X".
@@ -112,7 +112,7 @@ ledger. Start with the 7 use cases as fixtures and grow; runs use free tools
 
 ## User answers so far (2 Dec 2026)
 1. First release = the foundation; confirm each run at first, fewer asks later.
-2. Tacit's own data only, this workdesk/folder; no screen recording; derived
+2. Feynest's own data only, this workdesk/folder; no screen recording; derived
    notes may go to the hosted CLIs the user runs.
 3. Pluggable curator: try a local model and OpenCode Big Pickle; models download
    on demand, never bundled.
@@ -128,7 +128,7 @@ ledger. Start with the 7 use cases as fixtures and grow; runs use free tools
 - D. Curator agent: hidden by default; status and log in Memory, "open its terminal".
 - E. Proposals: one compact card per run in Needs you, review in Memory.
 - F. Graduation: as in "Admission and graduation".
-- G. SKILL.md: not in v1; Tacit tools only; never write into native CLI homes.
+- G. SKILL.md: not in v1; Feynest tools only; never write into native CLI homes.
 - H. Seed examples, user to pick 2–3: test with OpenCode not Claude/Codex; no
   commit/push/republish without OK; dev app CLI needs `env -u …` or it hits the
   real board; keep chat requests compact; remove the reading-surface overlay.

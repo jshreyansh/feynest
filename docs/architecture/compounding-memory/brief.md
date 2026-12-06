@@ -1,11 +1,11 @@
-# Compounding work in Tacit: memory + activity + curator (review brief)
+# Compounding work in Feynest: memory + activity + curator (review brief)
 
 Written by Claude for Codex's review (T-38), 2 Dec 2026. Restored after /tmp was
 cleared by a restart.
 
 ## The user's vision (their words, lightly cleaned)
 "A good workdesk and folder level memory, along with the activity captured in an
-amazing manner, can be truly helpful — that's the promise of Tacit: the memory,
+amazing manner, can be truly helpful — that's the promise of Feynest: the memory,
 the activity (auto telemetry, sort of local), along with a curator like in
 Hermes, can make it like your work and decisions get remembered. Eventually the
 promise is that you don't have to skillify things; rather, based on what you do
@@ -21,10 +21,10 @@ together with the pending UI fixes, and be sure it is "much much more valuable"
 for what it was intended.
 
 ## Where things stood (2 Dec 2026)
-- Memory: markdown notes in ~/.tacit/memory with scopes you / workdesk / folder /
+- Memory: markdown notes in ~/.feynest/memory with scopes you / workdesk / folder /
   worktree; manager-only handover; `remember`, `forget`, `recall` (notes +
   decision record), `query_memory`; a memory brief injected at agent launch.
-  Each CLI keeps its own memory; Tacit reads it, never writes. Web-tainted notes
+  Each CLI keeps its own memory; Feynest reads it, never writes. Web-tainted notes
   go to review. Code: shared/memory.ts, electron/memory-store.ts,
   electron/memory-ipc.ts, shared/recall.ts, MemoryView, ActivityView.
 - Activity: local telemetry service, decision record, Activity page, task board
@@ -38,7 +38,7 @@ for what it was intended.
 ## Claude's first take
 Prior art: Hermes Agent (agent-written SKILL.md + background Curator), OpenClaw
 dreaming, Letta sleep-time agents, Screenpipe, Zep Agent Skills / Work2Skill /
-"Record a skill". Claimed Tacit angle: Tacit holds verification signals (accepted
+"Record a skill". Claimed Feynest angle: Feynest holds verification signals (accepted
 tasks, checked lines, tests, corrections) across many agents and CLIs, so it could
 compile verified cross-agent procedures and decisions without hand-written skills.
 Proposed order: problem statement + use cases → T-36 → curator → Memory panel.
@@ -46,6 +46,6 @@ Proposed order: problem statement + use cases → T-36 → curator → Memory pa
 ## Hard constraints
 Open source and local only, no hosted APIs or paid services for the engine.
 Markdown notes stay the source of truth; indexes rebuildable. Never write to
-~/.tacit, ~/.claude or ~/.codex from outside Tacit (read only). Private data stays
+~/.feynest, ~/.claude or ~/.codex from outside Feynest (read only). Private data stays
 out of the repo. Platform boundary: system capabilities reach React only via
-window.tacit.
+window.feynest.

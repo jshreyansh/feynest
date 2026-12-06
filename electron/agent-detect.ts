@@ -114,7 +114,7 @@ export function runVersion(
 
 /**
  * Resolves a command exactly as a terminal launch would (buildLaunchSpec:
- * login-shell PATH, Tacit's CLI folder, Windows launchers), or null when the
+ * login-shell PATH, Feynest's CLI folder, Windows launchers), or null when the
  * launch would fail to find it.
  */
 export async function locateCommand(
@@ -143,7 +143,7 @@ let cachedKey = "";
 export function detectAgents(
   commandOverrides: Record<string, string | undefined> = {},
   refresh = false,
-  /** The same folders an agent launch adds to PATH (Tacit's CLI folder). */
+  /** The same folders an agent launch adds to PATH (Feynest's CLI folder). */
   extraPathEntries: string[] = [],
 ): Promise<AgentDetection[]> {
   const key = JSON.stringify([commandOverrides, extraPathEntries]);

@@ -22,8 +22,8 @@ function installRuntimeGlobals() {
   const target = new EventTarget();
   const mockWindow = Object.assign(target, {
     navigator,
-    tacit: undefined as unknown,
-  }) as Window & { tacit: unknown };
+    feynest: undefined as unknown,
+  }) as Window & { feynest: unknown };
 
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -224,7 +224,7 @@ test("destroyTerminalRuntime clears live pty ids from runtime overlay state", as
       worktreePath: "/tmp/project-1",
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       terminal: {
       waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, CLI_DETECTION_POLL_INTERVAL_MS)),
         destroy: async () => {},
@@ -354,7 +354,7 @@ test("parked runtimes keep the live xterm, dispose live bindings, reuse the host
       worktreePath: "/tmp/project-1",
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       terminal: {
       waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, CLI_DETECTION_POLL_INTERVAL_MS)),
         destroy: async () => {},
@@ -479,7 +479,7 @@ test("parked runtimes apply font preference updates without fitting against the 
 
   try {
     seedProjectState(useProjectStore);
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       terminal: {
       waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, CLI_DETECTION_POLL_INTERVAL_MS)),
         create: async () => 42,
@@ -550,7 +550,7 @@ test("terminal renderer preference can release and reacquire WebGL on a live run
 
   try {
     seedProjectState(useProjectStore);
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       terminal: {
       waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, CLI_DETECTION_POLL_INTERVAL_MS)),
         create: async () => 42,
@@ -713,7 +713,7 @@ test("starting a parked runtime does not fit or resize the hidden terminal host"
     setTerminalRuntimeMode("terminal-1", "live");
     setTerminalRuntimeMode("terminal-1", "parked");
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       session: {
         waitForDiscoveryPoll,
         onTurnComplete() {
@@ -777,7 +777,7 @@ test("selectAllTerminalRuntime selects the focused xterm buffer", async () => {
 
   try {
     seedProjectState(useProjectStore);
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       terminal: {
       waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, CLI_DETECTION_POLL_INTERVAL_MS)),
         create: async () => 42,
@@ -846,7 +846,7 @@ test("focusTerminalRuntime focuses without refresh", async () => {
       viewport: { x: 0, y: 0, scale: 0.6 },
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       terminal: {
       waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, CLI_DETECTION_POLL_INTERVAL_MS)),
         create: async () => 42,
@@ -929,7 +929,7 @@ test("reattaching a parked runtime reacquires WebGL after the pool evicts it", a
       worktreePath: "/tmp/project-1",
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       terminal: {
       waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, CLI_DETECTION_POLL_INTERVAL_MS)),
         destroy: async () => {},
@@ -1013,7 +1013,7 @@ test("a tile that attaches while the workdesk view's tab has the terminal gets i
       worktreeId: "worktree-1",
       worktreePath: "/tmp/project-1",
     });
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       terminal: {
       waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, CLI_DETECTION_POLL_INTERVAL_MS)),
         destroy: async () => {},
@@ -1145,7 +1145,7 @@ test("codex SessionStart hook cancels fallback polling and preserves the exact s
       type: "codex",
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       hooks: {
         getHealth: async () => ({
           eventsReceived: 0,
@@ -1304,7 +1304,7 @@ test("a Codex launched without a prompt times its session from the first Enter, 
       type: "codex",
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       hooks: {
         onSessionStarted() {
           return () => {};
@@ -1446,7 +1446,7 @@ test("Claude fallback waits for Enter and rejects another tile's session until i
       sessionId: "manager-session",
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       hooks: {
         onSessionStarted() {
           return () => {};
@@ -1597,7 +1597,7 @@ test("wuu polling attaches the discovered session to telemetry", async () => {
       type: "wuu",
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       session: {
         waitForDiscoveryPoll,
         findWuu: async () => {
@@ -1694,7 +1694,7 @@ test("session discovery continues and respects cancellation with renderer timers
   let polls = 0;
   let cancel = false;
   const found: string[] = [];
-  mockWindow.tacit = { session: {
+  mockWindow.feynest = { session: {
     // Simulate IPC responses from main's independent clock.
     waitForDiscoveryPoll: async () => new Promise((resolve) => realTimeout(resolve, 1)),
     findOpenCode: async () => ++polls < 8 ? null : { sessionId: "hidden-session", confidence: "medium" },
@@ -1704,7 +1704,7 @@ test("session discovery continues and respects cancellation with renderer timers
     await pollSessionId(42, "opencode", "/tmp/project-1", (match) => found.push(match.sessionId), () => cancel);
     assert.deepEqual(found, ["hidden-session"]);
     assert.equal(polls, 8, "multiple discovery cycles need no renderer timer tick");
-    mockWindow.tacit.session.findOpenCode = async () => { cancel = true; return { sessionId: "stale-session" }; };
+    mockWindow.feynest.session.findOpenCode = async () => { cancel = true; return { sessionId: "stale-session" }; };
     await pollSessionId(42, "opencode", "/tmp/project-1", (match) => found.push(match.sessionId), () => cancel);
     assert.deepEqual(found, ["hidden-session"], "a late reply after cancel cannot attach");
   } finally {
@@ -1748,7 +1748,7 @@ test("opencode polling attaches the discovered session to telemetry", async () =
       type: "opencode",
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       session: {
         waitForDiscoveryPoll,
         findOpenCode: async () => {
@@ -1860,7 +1860,7 @@ test("push telemetry updates replace a live terminal's first_user_prompt when th
       type: "codex",
     });
 
-    mockWindow.tacit = {
+    mockWindow.feynest = {
       hooks: {
         onSessionStarted() {
           return () => {};
@@ -2007,7 +2007,7 @@ async function runtimeSpawningInto(
     status: "idle",
     ...terminalExtra,
   } as ReturnType<typeof createTerminal>);
-  mockWindow.tacit = {
+  mockWindow.feynest = {
     terminal: {
       waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, CLI_DETECTION_POLL_INTERVAL_MS)),
       create: async (options: { cols?: number; rows?: number }) => {

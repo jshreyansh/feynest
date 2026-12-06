@@ -1,14 +1,14 @@
-import tacitMark from "../assets/tacit-mark.png";
+import feynestMark from "../assets/feynest-mark.png";
 import { agentIcon } from "./agentIcons";
 
 /**
- * The workdesk manager's mark: Tacit's tile with the agent holding the seat
+ * The workdesk manager's mark: Feynest's tile with the agent holding the seat
  * as a round badge on its corner, cut out by a ring in the surface colour.
  * One lockup for the pill, the docked header and anywhere else the manager
- * is named, so the seat always reads as "Tacit, run by this agent". An empty
+ * is named, so the seat always reads as "Feynest, run by this agent". An empty
  * seat shows a dashed badge where the agent will go.
  *
- * The Tacit tile is drawn as a mask filled with the text colour, as the
+ * The Feynest tile is drawn as a mask filled with the text colour, as the
  * left bar's Hub icon is, so it follows the theme.
  */
 export function ManagerMark({
@@ -43,8 +43,8 @@ export function ManagerMark({
             width: size * 0.56,
             height: size * 0.56,
             backgroundColor: "var(--text-secondary)",
-            maskImage: `url(${tacitMark})`,
-            WebkitMaskImage: `url(${tacitMark})`,
+            maskImage: `url(${feynestMark})`,
+            WebkitMaskImage: `url(${feynestMark})`,
             maskSize: "contain",
             WebkitMaskSize: "contain",
             maskRepeat: "no-repeat",

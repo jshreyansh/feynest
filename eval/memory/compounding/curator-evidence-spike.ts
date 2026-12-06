@@ -9,7 +9,7 @@ import { validateProposal } from "../../../electron/memory-curator.ts";
 
 // Synthetic fixture evaluation only. The executable drafts an excerpt and
 // cannot control proposal type, identity, scope, or application.
-const dir = resolve(process.env.TACIT_CURATOR_EVAL_CACHE ?? join(tmpdir(), "tacit-curator-eval"));
+const dir = resolve(process.env.FEYNEST_CURATOR_EVAL_CACHE ?? join(tmpdir(), "feynest-curator-eval"));
 const runDir = join(dir, "empty");
 const [model, fixturesDir, executable = "llama-cli"] = process.argv.slice(2);
 if (!model || !/^[\w.-]+\.gguf$/.test(model)) throw new Error("Select a GGUF already in the evaluation cache");

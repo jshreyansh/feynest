@@ -220,7 +220,7 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
     if (!terminalId) return;
     setRequesting(true);
     try {
-      const result = await window.tacit.chat.compact(terminalId);
+      const result = await window.feynest.chat.compact(terminalId);
       if (!result.ok) useNotificationStore.getState().notify("warn", result.reason ?? t.chat_compact_failed);
     } catch (error) { useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)); }
     finally { setRequesting(false); }
@@ -238,7 +238,7 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
           onChange={async (e) => {
             const value = e.currentTarget.value;
             try {
-              const result = await window.tacit.chat.configureContext(terminalId, { mode: value === "suggest" ? "suggest" : "auto", threshold: value === "suggest" ? transcript.contextPolicy.threshold : Number(value) });
+              const result = await window.feynest.chat.configureContext(terminalId, { mode: value === "suggest" ? "suggest" : "auto", threshold: value === "suggest" ? transcript.contextPolicy.threshold : Number(value) });
               if (!result.ok) useNotificationStore.getState().notify("warn", result.reason ?? t.chat_compact_failed);
             } catch (error) { useNotificationStore.getState().notify("warn", String(error)); }
           }}>
@@ -254,7 +254,7 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
       placement="above"
       compactBlocked={!transcript.contextControls?.compact ? t.context_compact_unsupported : blocked || compacting ? t.chat_compact_wait : null}
       onCompact={async () => {
-        const result = await window.tacit.chat.compact(terminalId);
+        const result = await window.feynest.chat.compact(terminalId);
         return result.ok ? null : result.reason ?? t.chat_compact_failed;
       }}
       freshHint={currentManagerId() === terminalId ? t.context_start_fresh_manager : t.context_start_fresh_worker}

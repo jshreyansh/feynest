@@ -47,7 +47,7 @@ test("only the offered sizes, or off, are accepted as the setting", () => {
 });
 
 test("at launch it reads the person's Claude and Codex settings files", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-auto-compact-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-auto-compact-"));
   try {
     const claudeDir = path.join(dir, "claude"), codexHome = path.join(dir, "codex"), cwd = path.join(dir, "repo");
     fs.mkdirSync(claudeDir);
@@ -87,7 +87,7 @@ test("at launch it reads the person's Claude and Codex settings files", async ()
 
 
 test("malformed Claude settings skip optional tuning with the file named, then recover", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-compact-invalid-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-compact-invalid-"));
   const file = path.join(dir, ".claude", "settings.local.json");
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });

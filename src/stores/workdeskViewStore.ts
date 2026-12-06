@@ -6,7 +6,7 @@ import { create } from "zustand";
  */
 export type WorkdeskMode = "canvas" | "grid";
 
-const MODE_KEY = "tacit.workdeskView.mode.v1";
+const MODE_KEY = "feynest.workdeskView.mode.v1";
 
 export function loadWorkdeskMode(): WorkdeskMode {
   try {
@@ -24,7 +24,7 @@ function saveMode(mode: WorkdeskMode): void {
   }
 }
 
-const HIDDEN_KEY = "tacit.workdeskView.hiddenTabs.v1";
+const HIDDEN_KEY = "feynest.workdeskView.hiddenTabs.v1";
 
 function loadHidden(): string[] {
   try {
@@ -111,7 +111,7 @@ export function fitToPanel(hole: Box, inner: Box, radius: number, slack = 1.5): 
 }
 
 export type TabOrientation = "horizontal" | "vertical";
-const NAVIGATION_KEY = "tacit.workdeskView.navigation.v1";
+const NAVIGATION_KEY = "feynest.workdeskView.navigation.v1";
 export function loadNavigation(): { tabOrientation: TabOrientation; tabsPinned: boolean } {
   try {
     const value = JSON.parse(localStorage.getItem(NAVIGATION_KEY) ?? "null");

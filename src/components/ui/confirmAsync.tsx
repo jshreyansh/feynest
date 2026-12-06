@@ -13,7 +13,7 @@ export interface ConfirmOptions {
 }
 
 /**
- * Tacit's own confirmation dialog, asked from code that isn't a component
+ * Feynest's own confirmation dialog, asked from code that isn't a component
  * (a menu action, an event handler): resolves true on confirm, false on
  * cancel or Esc. Use this instead of `window.confirm`, which shows the
  * system's plain box and blocks the window.

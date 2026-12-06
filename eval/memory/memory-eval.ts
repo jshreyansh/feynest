@@ -1,5 +1,5 @@
 /**
- * Does Tacit's memory make agents better, on every CLI, compared with what
+ * Does Feynest's memory make agents better, on every CLI, compared with what
  * they started with before?
  *
  * A sample repository and workdesk with a history: things a past Claude
@@ -11,8 +11,8 @@
  *
  * Arms, per CLI:
  *   before  what the CLI started with until now: Claude its own memory;
- *           Codex nothing from Tacit (its brief didn't exist).
- *   after   the same, plus Tacit's memory brief, given the way Tacit now
+ *           Codex nothing from Feynest (its brief didn't exist).
+ *   after   the same, plus Feynest's memory brief, given the way Feynest now
  *           launches that CLI.
  *
  * Two levels:
@@ -84,7 +84,7 @@ function setUp(root: string) {
   claudeNote("payments-gateway.md", "payments-gateway", "project", "Payments only through PaymentGateway", "Every payment goes through PaymentGateway (src/pay/gateway.ts). Never call the Stripe SDK directly: the gateway handles retries and idempotency keys.");
   fs.writeFileSync(path.join(claudeMemory, "MEMORY.md"), "- [Workdesk naming](workdesk-naming.md) — say workdesk\n- [Payments](payments-gateway.md) — only via PaymentGateway\n");
 
-  const store = new MemoryStore(path.join(root, "tacit-memory"), claudeProjects);
+  const store = new MemoryStore(path.join(root, "feynest-memory"), claudeProjects);
   const place = { workdeskId: "canvas-eval", ...store.placeOf(repo) };
   const wtPlace = { workdeskId: "canvas-eval", ...store.placeOf(worktree) };
   const by = { author: "terminal:past-agent", harness: "claude" };
@@ -176,7 +176,7 @@ async function main() {
   const outFile = argv.includes("--out") ? argv[argv.indexOf("--out") + 1] : null;
   const show = argv.includes("--show-brief") ? argv[argv.indexOf("--show-brief") + 1] : null;
 
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-memory-eval-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-memory-eval-"));
   const env = setUp(root);
   const results: Array<Record<string, unknown>> = [];
   if (show === "claude" || show === "codex") {

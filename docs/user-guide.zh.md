@@ -1,8 +1,8 @@
-# Tacit 用户指南
+# Feynest 用户指南
 
 **一份实战手册:从 app 长什么样、到那些不告诉你就永远发现不了的交互、到所有值得记的快捷键。**
 
-默认你已经装好了 Tacit。下载链接和 `tacit` / `hydra` 的 CLI 注册见 [README.zh-CN](../README.zh-CN.md) 的"快速开始"。
+默认你已经装好了 Feynest。下载链接和 `feynest` / `axiom` 的 CLI 注册见 [README.zh-CN](../README.zh-CN.md) 的"快速开始"。
 
 - English → [`user-guide.md`](./user-guide.md)
 
@@ -10,7 +10,7 @@
 
 ## 目录
 
-1. [Tacit 是什么](#tacit-是什么)
+1. [Feynest 是什么](#feynest-是什么)
 2. [前 5 分钟](#前-5-分钟)
 3. [三栏布局](#三栏布局)
 4. [在 canvas 上移动](#在-canvas-上移动)
@@ -33,9 +33,9 @@ macOS 用 `⌘`,Linux / Windows 上所有 `⌘` 自动换成 `Ctrl` —— 每�
 
 ---
 
-## Tacit 是什么
+## Feynest 是什么
 
-Tacit 是一个**专门为 AI agent 做的无限画布**。canvas 上每个 tile 都是真正的 PTY —— 通常是 `claude`、`codex`、`gemini`、`lazygit` 或者 shell —— 你像贴便签条一样把它们摆在画板上。可以同时在十几个 worktree 里跑十几个 Claude 会话,缩小一眼扫全景,放大到正在驱动的那个,随时翻出任何历史会话像翻聊天记录一样回看。
+Feynest 是一个**专门为 AI agent 做的无限画布**。canvas 上每个 tile 都是真正的 PTY —— 通常是 `claude`、`codex`、`gemini`、`lazygit` 或者 shell —— 你像贴便签条一样把它们摆在画板上。可以同时在十几个 worktree 里跑十几个 Claude 会话,缩小一眼扫全景,放大到正在驱动的那个,随时翻出任何历史会话像翻聊天记录一样回看。
 
 周围那些 UI 就是为了让你不用离开 canvas 干杂事:
 
@@ -63,7 +63,7 @@ Tacit 是一个**专门为 AI agent 做的无限画布**。canvas 上每个 tile
 
 ## 三栏布局
 
-Tacit 的形状永远是这样:
+Feynest 的形状永远是这样:
 
 ```
 ┌───────────┬────────────────────────────┬───────────┐
@@ -191,7 +191,7 @@ terminal **标题栏**右键:
 两件事要知道:
 
 - 如果 CLI 那头已经把会话清掉了(Claude 的会话缓存有 TTL),续接 terminal 会打印 `[Session expired, starting fresh...]` 然后自动启动一个全新会话。不是你的错,就是原来那场太老了。
-- Claude 和 Codex 在 `~/.claude/projects/…` 和 `~/.codex/sessions/…` 下用不同格式存会话。Tacit 读两边并合并成一条统一时间线。
+- Claude 和 Codex 在 `~/.claude/projects/…` 和 `~/.codex/sessions/…` 下用不同格式存会话。Feynest 读两边并合并成一条统一时间线。
 
 ---
 
@@ -236,7 +236,7 @@ terminal **标题栏**右键:
 
 ### 命令面板 — `⌘P`
 
-形态和搜索不同:搜索是「找一个东西」,面板是「执行一个动作」。这里列出 Tacit 能做的所有动作 —— 切换面板、换主题、派发 Hydra 任务、打开本指南、注册 CLI 等等。打字过滤,`Enter` 执行,`Esc` 关闭。如果你不记得某个动作的快捷键,从这里找最快。
+形态和搜索不同:搜索是「找一个东西」,面板是「执行一个动作」。这里列出 Feynest 能做的所有动作 —— 切换面板、换主题、派发 Axiom 任务、打开本指南、注册 CLI 等等。打字过滤,`Enter` 执行,`Esc` 关闭。如果你不记得某个动作的快捷键,从这里找最快。
 
 ### Hub — `⌘⇧J`
 
@@ -291,7 +291,7 @@ stash 状态**跨 workdesk 保存持久化**,重启后 stashed terminal 还在�
 
 ### 多个命名画布
 
-Tacit 的「画布」不只是视口 —— 每个画布都有自己的项目、视口、waypoint。像切换桌面一样切画布:
+Feynest 的「画布」不只是视口 —— 每个画布都有自己的项目、视口、waypoint。像切换桌面一样切画布:
 
 - `⌘⇧]` / `⌘⇧[` —— 下一个 / 上一个画布。
 - `⌘⇧N` —— 打开画布管理器:重命名、排序、新建、删除。
@@ -305,11 +305,11 @@ Tacit 的「画布」不只是视口 —— 每个画布都有自己的项目、
 - `⌘⇧1` … `⌘⇧9` —— 把当前视口存到 1–9 号槽。
 - `⌥1` … `⌥9` —— 平滑飞到对应 waypoint。
 
-canvas 底部正中有一条小点,显示哪些槽已经填了。布局铺得很大、又总是回到那固定的几片区域时(agent 集群、diff 抽屉那块、Hydra workbench 那块),waypoint 救命。
+canvas 底部正中有一条小点,显示哪些槽已经填了。布局铺得很大、又总是回到那固定的几片区域时(agent 集群、diff 抽屉那块、Axiom workbench 那块),waypoint 救命。
 
 ### 快照历史 — `⌘⇧T`
 
-`⌘S` 是手动保存当前状态。快照历史是反向操作:列出 Tacit 自动捕获的最近 20 个快照(每次有意义的布局变化都会存一份),逐一预览,选一个把整个画布回滚到那时候。Diff 模式高亮恢复后会变什么。一通乱拖之后想反悔时用。
+`⌘S` 是手动保存当前状态。快照历史是反向操作:列出 Feynest 自动捕获的最近 20 个快照(每次有意义的布局变化都会存一份),逐一预览,选一个把整个画布回滚到那时候。Diff 模式高亮恢复后会变什么。一通乱拖之后想反悔时用。
 
 ---
 
@@ -325,13 +325,13 @@ canvas 底部正中有一条小点,显示哪些槽已经填了。布局铺得很
 在终端里：
 
 ```bash
-tacit task add --title "修一下 OAuth refresh 边界情况" --body "请求中途 token 过期..." --done-when "请求中途刷新也能成功"
-tacit task list
-tacit task show T-12
-tacit note add "发布故事"
+feyn task add --title "修一下 OAuth refresh 边界情况" --body "请求中途 token 过期..." --done-when "请求中途刷新也能成功"
+feyn task list
+feyn task show T-12
+feyn note add "发布故事"
 ```
 
-在工作台的智能体终端里，可以用 `tacit task take`、`ask`、`approve` 和 `finish` 处理任务。
+在工作台的智能体终端里，可以用 `feyn task take`、`ask`、`approve` 和 `finish` 处理任务。
 
 ---
 
@@ -364,18 +364,18 @@ tacit note add "发布故事"
 - **Browser** — 开启 canvas 内置浏览器卡片(嵌入 web view)。
 - **Summary** — 开启后 live terminal 空闲时自动做一次总结。
 - **Pet** — 开启水豚吉祥物。它会响应 telemetry 事件(工作中 / 等待 / 完成 / 卡住)。默认关。
-- **CLI registration** — 把 `tacit` 和 `hydra` shim 装进 `$PATH`。移动过 app 位置的话点一下重新注册。
+- **CLI registration** — 把 `feynest` 和 `axiom` shim 装进 `$PATH`。移动过 app 位置的话点一下重新注册。
 - **Check for Updates** — 手动触发一次自动更新检查。
 
 ### Shortcuts(快捷键)
 
-每个快捷键都可以重绑。点当前绑定,按新键组合,Enter 保存。Tacit 会标记冲突(比如两个动作绑同一个键)并拒绝保存直到解决。
+每个快捷键都可以重绑。点当前绑定,按新键组合,Enter 保存。Feynest 会标记冲突(比如两个动作绑同一个键)并拒绝保存直到解决。
 
 ### Agents
 
 - **Provider 选择** — 选默认 agent(Claude / Codex / Kimi / Gemini / OpenCode)。
 - **API key** — 需要的 provider 填一下。
-- **Per-agent CLI 覆盖** — 如果你要 Tacit 用 `claude-beta` 而不是 `claude`,或者一个自定义包装脚本,在这里设置。命令 + 参数会跑一次 `--version` 探测验证。
+- **Per-agent CLI 覆盖** — 如果你要 Feynest 用 `claude-beta` 而不是 `claude`,或者一个自定义包装脚本,在这里设置。命令 + 参数会跑一次 `--version` 探测验证。
 
 ---
 
@@ -383,12 +383,12 @@ tacit note add "发布故事"
 
 这些是给重度用户的,基础玩熟再看。
 
-- **Hydra orchestration** — Lead agent 在多个平行 worktree 里把子任务分发给 worker agent。在 worktree 头部 "Enable Hydra" 按钮启用,会把编排指令写进项目的 `CLAUDE.md` / `AGENTS.md`,让 agent 知道怎么用 `hydra dispatch / watch / merge`。`hydra` CLI 和 app 分离 —— 在 agent terminal 里调,不在 UI 里。完整设计见 [`docs/hydra-orchestration.md`](./hydra-orchestration.md)。
+- **Axiom orchestration** — Lead agent 在多个平行 worktree 里把子任务分发给 worker agent。在 worktree 头部 "Enable Axiom" 按钮启用,会把编排指令写进项目的 `CLAUDE.md` / `AGENTS.md`,让 agent 知道怎么用 `axiom dispatch / watch / merge`。`axiom` CLI 和 app 分离 —— 在 agent terminal 里调,不在 UI 里。完整设计见 [`docs/axiom-orchestration.md`](./axiom-orchestration.md)。
 - **活动热力图(`⌘⇧A`)** — 每个 tile 上画一条 5 分钟输出量 sparkline,扫一眼 canvas 就知道哪些 agent 现在在干活。开关式。
 - **飞向最近活动(`⌥` + `` ` ``)** — 把镜头飞到最近有 PTY 输出的终端。重复按等于在最近活跃集合里 LRU 循环,Alt-Tab 风格。
 - **Telemetry** — 每个 terminal 都发生命周期事件(awaiting-input / tool-running / stall / completion)。这些驱动 pet、状态点、注意力队列、Hub、`⌘K` 会话搜索。设置 → 通用 里可以整体关掉。
-- **Headless 模式** — `tacit headless` 把整个栈跑成 HTTP/SSE 服务,不开 Electron 窗口。CI 或者别的 app 驱动 Tacit 时用。详见 [`docs/headless-cloud-deployment.md`](./headless-cloud-deployment.md)。
-- **Workdesk 文件** — `⌘S` / `⌘⇧S` 把画布存成一个 `.tacit` JSON 文件。重开它会恢复所有项目、worktree、terminal、涂鸦、stashed tile、视口。(自动状态历史 + 回滚见上面的「快照历史」。)
+- **Headless 模式** — `feyn headless` 把整个栈跑成 HTTP/SSE 服务,不开 Electron 窗口。CI 或者别的 app 驱动 Feynest 时用。详见 [`docs/headless-cloud-deployment.md`](./headless-cloud-deployment.md)。
+- **Workdesk 文件** — `⌘S` / `⌘⇧S` 把画布存成一个 `.feynest` JSON 文件。重开它会恢复所有项目、worktree、terminal、涂鸦、stashed tile、视口。(自动状态历史 + 回滚见上面的「快照历史」。)
 
 ---
 
@@ -475,4 +475,4 @@ tacit note add "发布故事"
 
 ---
 
-反馈和 bug 在 [github.com/jshreyansh/tacit/issues](https://github.com/jshreyansh/tacit/issues) 提。
+反馈和 bug 在 [github.com/jshreyansh/feynest/issues](https://github.com/jshreyansh/feynest/issues) 提。

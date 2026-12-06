@@ -12,7 +12,7 @@ import { getActiveCanvas, useCanvasRegistryStore } from "../stores/canvasRegistr
  *
  * - "site": saved with the workdesk, for any agent on it, until removed.
  * - "task": this agent only, kept in memory: gone when its terminal closes,
- *   after TASK_APPROVAL_MS, or when Tacit restarts.
+ *   after TASK_APPROVAL_MS, or when Feynest restarts.
  */
 
 interface TaskApprovals {

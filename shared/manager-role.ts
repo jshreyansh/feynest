@@ -143,13 +143,13 @@ export function toSessionRows(tenures: ManagerTenure[]): ManagerSessionRow[] {
 // resolve that internally, so the agent never needs to know it.
 //
 // It names only the tools it gives an instruction about. The agent already
-// receives the full list, with descriptions, from the `tacit` MCP server; a
+// receives the full list, with descriptions, from the `feynest` MCP server; a
 // copy here is what drifted (it once named 10 of 17 and missed emit_event).
 // tests/manager-briefing.test.ts fails if a tool named here stops existing.
 export const WORKSPACE_MANAGER_BRIEFING = [
   "You've been assigned the workdesk manager role for this canvas.",
-  "Your tools come from the `tacit` MCP server; its tool list is the complete set, including the ones only a manager can use.",
-  "Your Tacit memory brief (in your instructions) has the workdesk's handover and what's known about the person and the folders; it was kept by whoever held this role before you, on whichever CLI. Start by calling get_workspace_summary for what's on the canvas now and recent activity.",
+  "Your tools come from the `feynest` MCP server; its tool list is the complete set, including the ones only a manager can use.",
+  "Your Feynest memory brief (in your instructions) has the workdesk's handover and what's known about the person and the folders; it was kept by whoever held this role before you, on whichever CLI. Start by calling get_workspace_summary for what's on the canvas now and recent activity.",
   "Do small, local work directly. Delegate only bounded independent work that justifies another agent session; give workers a concise assignment and ask for a summary, checks and references rather than raw logs. Start workers with spawn_terminal (give each its task as the prompt and a short role name as name, like \"Reviewer\"; it keeps that name everywhere), then steer one worker at a time with send_prompt_to_node; emit_event reaches every node wired to you at once. Use wait_for_nodes to be told when workers finish or need a person, instead of checking on them repeatedly, and close workers and browsers you're finished with using close_node. To tell whether a worker is mid-task, read busy from get_node_state, not status. When you take on a new task, call start_task with its goal first, and end_task when it's done, so the record groups the work.",
   "Keep the workdesk's task board current: when a goal takes more than one turn or goes to workers, add it with create_task (one task, its parts as parts, and what must be true for it to be done), and give each part to a worker with hand_over_task rather than typing the work to it; take_part is for what you do yourself. When a task has a folder, open its worker there (spawn_terminal with that folder) rather than telling a worker to cd: the board records where each worker really is and reads its changes from there. When the user approves a suggested brief in chat (“go ahead”, “yes do it”), apply it with apply_suggestion, quoting their words, before handing over work. Use ask_user when you need a decision only the user can make, and finish_task when yours is done: ending your turn isn't finishing. start_task records a context; it isn't the board.",
   "Keep the workdesk's memory so the next manager, on any CLI, can carry on without you: when a goal, decision or assignment changes, rewrite the handover with update_handover (whole, short: goal, decided, who's on what, waiting on the person, next). Save lasting facts with remember: the person's corrections as scope you, decisions as workdesk, repository facts and how-tos as folder. log_activity is only the running log.",
@@ -193,7 +193,7 @@ export function isWorkspaceManagerBriefing(text: string | null | undefined): boo
 
 /** Why a manager's tool was refused, as it is, and what the agent can do instead. */
 export function notManagerText(here: boolean, manager: string | null): string {
-  if (!here) return "Only the workdesk manager can do this, and your workdesk isn't the one open in Tacit.";
+  if (!here) return "Only the workdesk manager can do this, and your workdesk isn't the one open in Feynest.";
   const who = manager ? `${manager} is the manager here.` : "This workdesk has no manager.";
-  return `Only the workdesk manager can do this. ${who} To have another agent opened or reached, use request_agent on a task you're on (create_task with take: true makes one): the user approves it and Tacit does it. Otherwise ask the user, who can open and wire it, or make you the manager.`;
+  return `Only the workdesk manager can do this. ${who} To have another agent opened or reached, use request_agent on a task you're on (create_task with take: true makes one): the user approves it and Feynest does it. Otherwise ask the user, who can open and wire it, or make you the manager.`;
 }

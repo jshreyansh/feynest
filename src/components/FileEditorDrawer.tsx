@@ -94,7 +94,7 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
 
   // Load file when path changes.
   useEffect(() => {
-    if (!path || !window.tacit) {
+    if (!path || !window.feynest) {
       setContent("");
       setOriginalContent("");
       setLoadError(null);
@@ -106,7 +106,7 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
     setMedia(null);
     const byName = fileTileKindByName(path);
     if (byName === "video" || byName === "audio" || byName === "pdf") {
-      window.tacit.fileTiles
+      window.feynest.fileTiles
         .inspect(path)
         .then((info) => {
           if (cancelled) return;
@@ -126,7 +126,7 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
         cancelled = true;
       };
     }
-    window.tacit.fs
+    window.feynest.fs
       .readFile(path)
       .then((result: FileReadResult) => {
         if (cancelled) return;
@@ -140,7 +140,7 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
           if (result.type === "image") setFileKind("image");
           else if (result.type === "binary") {
             setFileKind("binary");
-            void window.tacit.fileTiles.inspect(path).then((info) => {
+            void window.feynest.fileTiles.inspect(path).then((info) => {
               if (!cancelled && info.ok) setMedia(info);
             });
           } else setFileKind("text");
@@ -175,7 +175,7 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
     if (!path || !dirty || saving) return;
     setSaving(true);
     try {
-      await window.tacit.fs.writeFile(path, content);
+      await window.feynest.fs.writeFile(path, content);
       setOriginalContent(content);
     } finally {
       setSaving(false);
@@ -378,7 +378,7 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
               path={path}
               value={content}
               language={guessLanguage(path)}
-              theme={theme === "dark" ? "tacit-dark" : "tacit-light"}
+              theme={theme === "dark" ? "feynest-dark" : "feynest-light"}
               onChange={(v) => setContent(v ?? "")}
               onMount={(editor, monaco) => {
                 editorRef.current = editor;

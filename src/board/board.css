@@ -1,5 +1,5 @@
 /* The workdesk board (docs/architecture/workdesk-board.md).
-   Motion is Tacit's: enter cubic-bezier(.05,.7,.1,1) 240ms, exit
+   Motion is Feynest's: enter cubic-bezier(.05,.7,.1,1) 240ms, exit
    cubic-bezier(.3,0,.8,.15) 150ms, moves settle without overshoot. Under
    Reduce Motion only fades remain. */
 

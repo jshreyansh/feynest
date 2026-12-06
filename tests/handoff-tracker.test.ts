@@ -41,7 +41,7 @@ function handoffOf(result: ReturnType<HandoffTracker["pasted"]>) {
   return result.event as Extract<typeof result.event, { kind: "handoff" }>;
 }
 
-test("a copy Tacit saw in a browser tile, pasted into an agent, is observed from that tile", () => {
+test("a copy Feynest saw in a browser tile, pasted into an agent, is observed from that tile", () => {
   const { tracker, advance } = setup();
   tracker.nodeFocusChanged(B, "old clipboard");
   tracker.copied(B, "a paragraph from the page");
@@ -60,7 +60,7 @@ test("a copy Tacit saw in a browser tile, pasted into an agent, is observed from
 test("a clipboard change found only by a checkpoint is inferred from the node that had focus", () => {
   const { tracker } = setup();
   tracker.nodeFocusChanged(N, "old clipboard");
-  // Selected and copied in the note: no copy command reached Tacit.
+  // Selected and copied in the note: no copy command reached Feynest.
   tracker.nodeFocusChanged(T, "text from the note");
   const handoff = handoffOf(tracker.pasted(T, "text from the note"));
   assert.equal(handoff.from, N);
@@ -71,7 +71,7 @@ test("a copy made in another app while a tile had focus is external, not the til
   const { tracker } = setup();
   tracker.nodeFocusChanged(B, "old clipboard");
   // Alt-tab to Notes, copy there, come back: the change happened while
-  // Tacit was in the background.
+  // Feynest was in the background.
   tracker.windowFocusChanged(false, "old clipboard");
   tracker.windowFocusChanged(true, "copied in Notes");
   tracker.nodeFocusChanged(T, "copied in Notes");
@@ -108,7 +108,7 @@ test("a copy reported just after a checkpoint saw it in the same node stays obse
   assert.equal(handoffOf(tracker.pasted(T, "quick copy")).attribution, "observed");
 });
 
-test("whatever was on the clipboard before Tacit looked is external and unmatched", () => {
+test("whatever was on the clipboard before Feynest looked is external and unmatched", () => {
   const { tracker } = setup("from yesterday");
   tracker.nodeFocusChanged(T, "from yesterday");
   const handoff = handoffOf(tracker.pasted(T, "from yesterday"));
@@ -137,7 +137,7 @@ test("fingerprints are keyed: they depend on the key and aren't a plain hash", (
 });
 
 test("the key is made once, readable only by this user, and reused", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-handoff-key-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-handoff-key-"));
   try {
     const first = loadHandoffKey(dir);
     assert.equal(first.length, 32);
@@ -179,7 +179,7 @@ test("a dropped pin is an observed handoff from its note, and its prompt points 
 });
 
 test("dropped files are named relative to the project or home, with size and a keyed content fingerprint", async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-handoff-home-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-handoff-home-"));
   try {
     const project = path.join(home, "work", "app");
     fs.mkdirSync(path.join(project, "src"), { recursive: true });
@@ -228,7 +228,7 @@ test("only agent terminals count, and ⌘C in a page is recognised without takin
 });
 
 test("the record keeps a handoff's links and id, and no pasted text", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-handoff-record-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-handoff-record-"));
   try {
     const capture = new CaptureService(dir);
     const { tracker } = setup();

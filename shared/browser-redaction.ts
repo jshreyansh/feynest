@@ -4,7 +4,7 @@
  * Observation is on for every imported profile, always — the alternative is a
  * switch you have to remember, and it gets forgotten at exactly the moment real
  * work starts. That choice is only livable because of this file: for a small
- * set of categories, Tacit still records *that* you were there and *what* you
+ * set of categories, Feynest still records *that* you were there and *what* you
  * clicked, and drops the page text.
  *
  * This is a default, not a policy. It is visible, editable, and can be emptied.

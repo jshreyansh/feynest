@@ -10,7 +10,7 @@ import { findBrowserCardByWebContentsId } from "./browserWebviewRegistry";
  * focuses its <webview>, but selecting text in a note focuses nothing.
  */
 export function installHandoffFocusTracking(): () => void {
-  const api = window.tacit?.handoff;
+  const api = window.feynest?.handoff;
   if (!api) return () => {};
   let current: string | null | undefined;
 

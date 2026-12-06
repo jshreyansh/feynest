@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * Where Tacit puts the instructions agents read in a project folder.
+ * Where Feynest puts the instructions agents read in a project folder.
  *
  * One copy, in AGENTS.md: Codex, OpenCode and Antigravity read it, and so
  * does Claude Code, but only when no CLAUDE.md is in the folder or any
@@ -19,7 +19,7 @@ export const AGENTS_FILE = "AGENTS.md";
 export const CLAUDE_FILE = "CLAUDE.md";
 export type InstructionFileName = typeof AGENTS_FILE | typeof CLAUDE_FILE;
 
-/** A `## ` section Tacit owns in AGENTS.md, replaced whole when it changes. */
+/** A `## ` section Feynest owns in AGENTS.md, replaced whole when it changes. */
 export interface InstructionSection {
   heading: string;
   /** Headings this section was written under before, replaced by it. */
@@ -151,7 +151,7 @@ function readIfPresent(filePath: string): string | null {
 
 export interface InstructionsState {
   /**
-   * missing: Tacit's text is in neither file, so the project never opted in.
+   * missing: Feynest's text is in neither file, so the project never opted in.
    * outdated: some of it is there, but a section is missing or old, CLAUDE.md
    * doesn't import AGENTS.md, or CLAUDE.md still holds a copy of the text.
    */
@@ -162,7 +162,7 @@ export interface InstructionsState {
 
 /**
  * Read-only: how far `dir` is from having `sections` in the layout above,
- * and none of `withdrawn` (sections Tacit added before that no longer apply).
+ * and none of `withdrawn` (sections Feynest added before that no longer apply).
  */
 export function checkInstructions(
   dir: string,

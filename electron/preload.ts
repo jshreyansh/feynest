@@ -29,7 +29,7 @@ import type { TerminalAttachment } from "../shared/terminal-attach";
 
 type SessionTelemetryProvider = Exclude<TelemetryProvider, "unknown">;
 
-contextBridge.exposeInMainWorld("tacit", {
+contextBridge.exposeInMainWorld("feynest", {
   terminal: {
     create: (options: {
       cwd: string;
@@ -344,7 +344,7 @@ contextBridge.exposeInMainWorld("tacit", {
       ipcRenderer.invoke("chat:send", terminalId, text, attachmentIds ?? []) as Promise<boolean>,
     pickAttachments: (terminalId: string) => ipcRenderer.invoke("chat:attach-pick", terminalId) as Promise<ChatAttachResult>,
     attachPaths: (paths: string[]) => ipcRenderer.invoke("chat:attach-paths", paths) as Promise<ChatAttachResult>,
-    /** Part of Tacit's own window, as an image for the message (CSS px). */
+    /** Part of Feynest's own window, as an image for the message (CSS px). */
     attachScreenshot: (rect: { x: number; y: number; width: number; height: number }) =>
       ipcRenderer.invoke("chat:attach-screenshot", rect) as Promise<ChatAttachResult>,
     quickLook: (attachmentId: string) => ipcRenderer.invoke("chat:quick-look", attachmentId) as Promise<void>,
@@ -991,7 +991,7 @@ contextBridge.exposeInMainWorld("tacit", {
       >,
   },
   memory: {
-    /** Tacit's memory for a workdesk or a folder (shared/memory.ts). */
+    /** Feynest's memory for a workdesk or a folder (shared/memory.ts). */
     view: (request: import("../shared/memory").MemoryViewRequest) =>
       ipcRenderer.invoke("memory:view", request) as Promise<import("../shared/memory").MemoryViewData | null>,
     /** A saved note's status now, or null when it's gone. */
@@ -1011,7 +1011,7 @@ contextBridge.exposeInMainWorld("tacit", {
       ipcRenderer.on("memory:launch-brief-changed", listener);
       return () => ipcRenderer.removeListener("memory:launch-brief-changed", listener);
     },
-    /** Anything in Tacit's memory changed. */
+    /** Anything in Feynest's memory changed. */
     onStoreChanged: (callback: () => void) => {
       const listener = () => callback();
       ipcRenderer.on("memory:store-changed", listener);
@@ -1275,16 +1275,16 @@ contextBridge.exposeInMainWorld("tacit", {
       ipcRenderer.on("wire:tracked-flag", listener);
       return () => ipcRenderer.removeListener("wire:tracked-flag", listener);
     },
-    /** Role and status of a Hydra worker, for the label on its wire. */
-    onHydraStatus: (
-      callback: (payload: import("../src/types").HydraWireStatus) => void,
+    /** Role and status of a Axiom worker, for the label on its wire. */
+    onAxiomStatus: (
+      callback: (payload: import("../src/types").AxiomWireStatus) => void,
     ) => {
       const listener = (
         _event: Electron.IpcRendererEvent,
-        payload: import("../src/types").HydraWireStatus,
+        payload: import("../src/types").AxiomWireStatus,
       ) => callback(payload);
-      ipcRenderer.on("wire:hydra-status", listener);
-      return () => ipcRenderer.removeListener("wire:hydra-status", listener);
+      ipcRenderer.on("wire:axiom-status", listener);
+      return () => ipcRenderer.removeListener("wire:axiom-status", listener);
     },
     onRestartSummary: (
       callback: (payload: import("../src/types").WireRestartSummary) => void,

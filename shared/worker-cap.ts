@@ -7,7 +7,7 @@
  * nodes avoids the most-reported Codex bug, where finished agents kept holding
  * slots until a restart (openai/codex#39694, #22779).
  *
- * Sized from the machine's memory, because a Tacit worker is a whole agent
+ * Sized from the machine's memory, because a Feynest worker is a whole agent
  * process with its own terminal and tool server, not an in-process model call
  * as in Codex (6), OpenClaw (8), Hermes (3) or Claude Code (10). Roughly
  * 0.3-0.6 GB per agent terminal, 0.15-0.3 GB per browser tile. Tuned after

@@ -1,4 +1,4 @@
-/** An editor Tacit found on this Mac (T20). */
+/** An editor Feynest found on this Mac (T20). */
 export interface EditorInfo {
   id: string;
   name: string;

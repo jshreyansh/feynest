@@ -44,7 +44,7 @@ function installBrowserGlobals() {
       dispatchEvent() {
         return true;
       },
-      tacit: undefined,
+      feynest: undefined,
     },
   });
 }

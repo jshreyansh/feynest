@@ -77,9 +77,9 @@ test("orientation and pin preference persist without changing selected content, 
   assert.equal(useWorkdeskViewStore.getState().openNode, selected);
   assert.equal(useWorkdeskViewStore.getState().fileTabs, files);
   assert.equal(useWorkdeskViewStore.getState().projection, projection);
-  storage.set("tacit.workdeskView.navigation.v1", '{"tabOrientation":"bad","tabsPinned":"true"}');
+  storage.set("feynest.workdeskView.navigation.v1", '{"tabOrientation":"bad","tabsPinned":"true"}');
   assert.deepEqual(loadNavigation(), { tabOrientation: "horizontal", tabsPinned: false });
-  storage.set("tacit.workdeskView.navigation.v1", "bad json");
+  storage.set("feynest.workdeskView.navigation.v1", "bad json");
   assert.deepEqual(loadNavigation(), { tabOrientation: "horizontal", tabsPinned: false });
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem() { throw Error("denied"); }, setItem() { throw Error("denied"); } } });
   initial.setNavigation("vertical", false);

@@ -15,7 +15,7 @@ export interface WireNoticeInput {
   /** What the agent may now do to the other end. */
   abilities: readonly Ability[];
   purpose?: string;
-  /** The Hydra role the other end plays for this one (dev, reviewer, ...). */
+  /** The Axiom role the other end plays for this one (dev, reviewer, ...). */
   role?: string;
   /** Whether the other end may also start things back. */
   twoWay: boolean;

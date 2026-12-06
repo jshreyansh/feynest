@@ -258,8 +258,8 @@ const Boxed = memo(function Boxed({
         // A wire being dragged can end here (src/canvas/ConnectionLayer.tsx).
         data-connect-kind="note"
         data-connect-id={e.id}
-        onMouseEnter={() => window.dispatchEvent(new CustomEvent("tacit:node-hover", { detail: { kind: "note", id: e.id } }))}
-        onMouseLeave={() => window.dispatchEvent(new CustomEvent("tacit:node-hover", { detail: null }))}
+        onMouseEnter={() => window.dispatchEvent(new CustomEvent("feynest:node-hover", { detail: { kind: "note", id: e.id } }))}
+        onMouseLeave={() => window.dispatchEvent(new CustomEvent("feynest:node-hover", { detail: null }))}
         data-scene-box-select-block=""
         style={{ ...pos, fontSize: LABEL_SIZES[e.label ?? "M"] + 1, textAlign: e.align ?? "left" }}>
         {editing ? <EditableText id={e.id} initial={e.text} /> : <span className={e.text ? undefined : "tc-bd-placeholder"}>{e.text || "Type something…"}</span>}

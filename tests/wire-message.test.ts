@@ -132,7 +132,7 @@ test("ask types a question that says its answer goes back, and registers it for 
 });
 
 test("an agent whose answer can't be read is asked plainly, and the asker is told it won't come back", async () => {
-  // Antigravity keeps no transcript Tacit can read its reply from.
+  // Antigravity keeps no transcript Feynest can read its reply from.
   const h = askHarness([{ ...codexAgent, terminalType: "antigravity" }], false);
   const result = await askAlongWire(h.deps, "me", { to: "cx", question: "Search the docs" });
   assert.equal(h.sent[0].ask, null);
@@ -154,7 +154,7 @@ function handOffDeps(h: ReturnType<typeof harness>, tracked: string[] = []) {
     ...h.deps,
     track: ({ id, why }: { id: string; why: string }) => {
       tracked.push(why);
-      return { notice: `TRACKED ${id}`, dir: `/w/.hydra/handoffs/${id}` };
+      return { notice: `TRACKED ${id}`, dir: `/w/.axiom/handoffs/${id}` };
     },
   };
 }
@@ -192,7 +192,7 @@ test("a hand-off is tracked by the wire's switch and the work's signals, and the
   const off = harness([{ ...codexAgent, track: "off" }]);
   await handOffAlongWire(handOffDeps(off, tracked), "me", { to: "cx", work: "Fix auth.ts", changes_code: true });
   assert.doesNotMatch(off.typed[0].text, /TRACKED/);
-  const role = harness([{ ...codexAgent, hydraRole: "reviewer" }]);
+  const role = harness([{ ...codexAgent, axiomRole: "reviewer" }]);
   await handOffAlongWire(handOffDeps(role, tracked), "me", { to: "cx", work: "Review this" });
   assert.match(role.typed[0].text, /TRACKED/);
 
@@ -200,13 +200,13 @@ test("a hand-off is tracked by the wire's switch and the work's signals, and the
 });
 
 test("when the wire's role couldn't be loaded, the work still goes and the sender is told why", async () => {
-  const h = harness([{ ...codexAgent, hydraRole: "designer" }]);
+  const h = harness([{ ...codexAgent, axiomRole: "designer" }]);
   const result = await handOffAlongWire(
     {
       ...h.deps,
       track: ({ id }: { id: string }) => ({
         notice: `TRACKED ${id}`,
-        dir: `/w/.hydra/handoffs/${id}`,
+        dir: `/w/.axiom/handoffs/${id}`,
         roleProblem: `The wire's role "designer" couldn't be loaded (not found), so the task sheet doesn't include it.`,
       }),
     },

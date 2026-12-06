@@ -4,7 +4,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import os from "os";
-import { TACIT_DIR } from "./state-persistence";
+import { FEYNEST_DIR } from "./state-persistence";
 import { startOAuthCallbackServer, type CallbackResult } from "./oauth-callback-server";
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 
@@ -21,14 +21,14 @@ type LoginResult = { ok: boolean; url?: string; error?: string };
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL ?? "";
 const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY ?? "";
 
-const AUTH_FILE = path.join(TACIT_DIR, "auth.json");
+const AUTH_FILE = path.join(FEYNEST_DIR, "auth.json");
 /**
  * The device id lives in one fixed directory, deliberately outside the
- * per-instance data dirs: prod (`~/.tacit`) and dev (`~/.tacit-dev`) must agree
+ * per-instance data dirs: prod (`~/.feynest`) and dev (`~/.feynest-dev`) must agree
  * on which machine they are, or a developer running both double-counts every
  * usage record uploaded to Supabase.
  */
-const DEVICE_ID_DIR = path.join(os.homedir(), ".tacit");
+const DEVICE_ID_DIR = path.join(os.homedir(), ".feynest");
 const DEVICE_ID_FILE = path.join(DEVICE_ID_DIR, "device-id");
 
 let supabase: SupabaseClient | null = null;
@@ -41,8 +41,8 @@ function isConfigured(): boolean {
 }
 
 function ensureDir(): void {
-  if (!fs.existsSync(TACIT_DIR)) {
-    fs.mkdirSync(TACIT_DIR, { recursive: true });
+  if (!fs.existsSync(FEYNEST_DIR)) {
+    fs.mkdirSync(FEYNEST_DIR, { recursive: true });
   }
 }
 
@@ -334,8 +334,8 @@ export async function handleAuthCallback(url: string): Promise<void> {
 
   try {
     // Parse the callback URL to extract tokens or error info
-    // Supabase redirects with fragment: tacit://auth/callback#access_token=...&refresh_token=...
-    // Or with error: tacit://auth/callback#error=xxx&error_description=yyy
+    // Supabase redirects with fragment: feynest://auth/callback#access_token=...&refresh_token=...
+    // Or with error: feynest://auth/callback#error=xxx&error_description=yyy
     const hashIndex = url.indexOf("#");
     const queryIndex = url.indexOf("?");
     const paramsString = hashIndex !== -1

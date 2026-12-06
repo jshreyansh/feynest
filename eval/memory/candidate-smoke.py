@@ -7,7 +7,7 @@ import sqlite3
 import struct
 import uuid
 
-root = Path.home() / '.tacit-memory-pilot'
+root = Path.home() / '.feynest-memory-pilot'
 target = root / 'smoke' / str(uuid.uuid4())
 target.mkdir(parents=True)
 docs = [json.loads(line) for line in (root / 'corpus.jsonl').read_text().splitlines()]

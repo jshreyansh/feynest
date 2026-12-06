@@ -51,7 +51,7 @@ test("Codex's code-mode calls show as the tool they called, and its encrypted re
     timelineToChatEvents([
       ev("user_prompt", "start a worker"),
       ev("thinking", ""),
-      ev("tool_use", 'const r=await tools.mcp__tacit__spawn_terminal({type:"claude",prompt:"Write a \\"haiku\\""}); text(r);', { toolName: "exec" }),
+      ev("tool_use", 'const r=await tools.mcp__feynest__spawn_terminal({type:"claude",prompt:"Write a \\"haiku\\""}); text(r);', { toolName: "exec" }),
       ev("tool_result", ""),
       ev("tool_use", 'const r=await tools.exec_command({cmd:"test -f a.txt","workdir":"/repo"}); text(r);', { toolName: "exec" }),
       ev("tool_result", ""),
@@ -63,7 +63,7 @@ test("Codex's code-mode calls show as the tool they called, and its encrypted re
   assert.deepEqual(
     reply.parts.map((p) => p.type === "tool" && [p.name, p.input]),
     [
-      ["mcp__tacit__spawn_terminal", { type: "claude", prompt: 'Write a "haiku"' }],
+      ["mcp__feynest__spawn_terminal", { type: "claude", prompt: 'Write a "haiku"' }],
       ["Shell", { command: "test -f a.txt" }],
     ],
   );
@@ -77,7 +77,7 @@ test("a Codex script that calls several tools shows each, each with its own resu
       ev("user_prompt", "FYI, deploys need the VPN on first."),
       ev(
         "tool_use",
-        'text(await tools.mcp__tacit__recall({query:"deploy VPN",limit:3}));\ntext(await tools.mcp__tacit__remember({name:"deploys-require-vpn",description:"Deploys require the VPN to be on first",kind:"howto",scope:"folder"}));\n',
+        'text(await tools.mcp__feynest__recall({query:"deploy VPN",limit:3}));\ntext(await tools.mcp__feynest__remember({name:"deploys-require-vpn",description:"Deploys require the VPN to be on first",kind:"howto",scope:"folder"}));\n',
         { toolName: "exec" },
       ),
       ev("tool_result", `Script completed\nWall time 0.4 seconds\nOutput:\n\n${recall}\n${saved}`),
@@ -88,8 +88,8 @@ test("a Codex script that calls several tools shows each, each with its own resu
   assert.deepEqual(
     reply.parts.map((p) => p.type === "tool" && [p.name, p.input.name ?? p.input.query, p.status, p.output]),
     [
-      ["mcp__tacit__recall", "deploy VPN", "done", recall],
-      ["mcp__tacit__remember", "deploys-require-vpn", "done", saved],
+      ["mcp__feynest__recall", "deploy VPN", "done", recall],
+      ["mcp__feynest__remember", "deploys-require-vpn", "done", saved],
     ],
   );
   // The save reads as one the person can undo.

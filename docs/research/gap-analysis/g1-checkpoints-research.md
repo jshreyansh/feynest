@@ -1,7 +1,7 @@
 # How other tools undo an agent's turn (research for T10 / SHR-139)
 
 Researched 30 Oct 2026 from each tool's own code (GitHub) or official docs.
-Purpose: check Tacit's first T10 build against how others do it.
+Purpose: check Feynest's first T10 build against how others do it.
 
 **Status:** all six fixes below were applied on 30 Oct, tested with unit tests on real git repos and checked live with Claude and Codex in the dev app (see SHR-139).
 
@@ -18,9 +18,9 @@ Purpose: check Tacit's first T10 build against how others do it.
 | **Gemini CLI** [7] | When you approve a file-changing tool (off by default) | Shadow repo in `~/.gemini/history/<hash>` | Files, conversation, and re-proposes the tool call | — | — |
 | **Cline** [8] | After each tool use | Shadow git repo | Files, task, or both | — | Warns about storage and speed on big repos |
 
-## Where Tacit's first build already matches
+## Where Feynest's first build already matches
 
-* **Private refs in the project's own repo** (`refs/tacit/checkpoints/...`), like T3 Code and Conductor. Nothing reaches your branch, and `git push` doesn't send them.
+* **Private refs in the project's own repo** (`refs/feynest/checkpoints/...`), like T3 Code and Conductor. Nothing reaches your branch, and `git push` doesn't send them.
 * **A separate index**, so your staging is never touched (Codex learned this the hard way: #8214).
 * **HEAD as the parent**, to notice when the agent committed (T3 Code).
 * **A checkpoint per turn**, like Conductor, Claude Code and Hermes.
@@ -34,26 +34,26 @@ Purpose: check Tacit's first T10 build against how others do it.
    * Hermes's safe mode keeps files you edited after the agent's last write.
    * T3 Code refuses outright when the folder is shared.
 
-   Tacit runs several agents in one folder by default, so this matters most.
+   Feynest runs several agents in one folder by default, so this matters most.
    **Fix:** undo restores only the files the undone turns changed (start → end of each turn). A file someone else changed after the turn is **kept** and listed as such, rather than overwritten.
-2. **Nothing guards size.** Codex and Hermes exclude dependency, build and cache folders even when they aren't gitignored, skip huge untracked files, and skip folders that are too big. Tacit relies on `.gitignore` alone, so an unignored build folder or dataset would be hashed every turn and grow `.git`.
+2. **Nothing guards size.** Codex and Hermes exclude dependency, build and cache folders even when they aren't gitignored, skip huge untracked files, and skip folders that are too big. Feynest relies on `.gitignore` alone, so an unignored build folder or dataset would be hashed every turn and grow `.git`.
    **Fix:**
    * Always exclude `node_modules`, `dist`, `build`, `target`, `.venv`, `venv`, `__pycache__` and caches.
    * Skip untracked files over 10 MiB.
    * Skip checkpoints in folders over 50,000 files, and say so.
    * Excluded files are never touched on undo.
-3. **Secrets can enter git objects.** Hermes always excludes `.env*`. Tacit would save an unignored `.env` into the repo's objects.
+3. **Secrets can enter git objects.** Hermes always excludes `.env*`. Feynest would save an unignored `.env` into the repo's objects.
    **Fix:** always exclude `.env` and `.env.*`.
-4. **The scope is the whole repo, not the agent's folder.** Codex and T3 Code limit both snapshot and restore to the agent's subfolder. In a monorepo, Tacit would rewind sibling packages.
+4. **The scope is the whole repo, not the agent's folder.** Codex and T3 Code limit both snapshot and restore to the agent's subfolder. In a monorepo, Feynest would rewind sibling packages.
    **Fix:** snapshot and restore only the terminal's folder.
-5. **The restore mechanism.** Codex and T3 Code restore named paths (`git restore --source … --worktree -- <paths>`) and remove created files explicitly. That fits (1) and (4) better than Tacit's whole-tree `read-tree -m -u`.
+5. **The restore mechanism.** Codex and T3 Code restore named paths (`git restore --source … --worktree -- <paths>`) and remove created files explicitly. That fits (1) and (4) better than Feynest's whole-tree `read-tree -m -u`.
    **Fix:** switch to path-based restore.
 6. **Sparse checkouts.** T3 Code needed special handling and refuses one case.
    **Fix:** skip checkpoints when `core.sparseCheckout` is on, and say so.
 
 ## Kept as is, knowingly
 
-* **Conversation rewind:** Claude Code, Conductor, Cline, Gemini and T3 Code also rewind the conversation. Tacit drives other vendors' CLIs and can't edit their conversations, so it leaves the agent a note instead. Claude's own `/rewind` still works in its terminal.
+* **Conversation rewind:** Claude Code, Conductor, Cline, Gemini and T3 Code also rewind the conversation. Feynest drives other vendors' CLIs and can't edit their conversations, so it leaves the agent a note instead. Claude's own `/rewind` still works in its terminal.
 * **Retention:** 50 turns per terminal and 14 days, between Claude Code (100 / 30 days) and Hermes (7 days / 500 MB).
 * **Timing at turn start:** the snapshot follows Claude's async prompt hook, flagged `late` if a tool runs first. T3 Code avoids the race by treating each turn's end as the next turn's start. The authored-paths change in (1) makes a late start much less harmful, because only files the turn touched are restored.
 

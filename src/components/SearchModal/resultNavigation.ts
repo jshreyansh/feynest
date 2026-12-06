@@ -26,7 +26,7 @@ export function executeResult(result: SearchResult): void {
     case "git-commit":
       openFolderPlace("git");
       // The history mounts first; then it can pick the commit.
-      setTimeout(() => window.dispatchEvent(new CustomEvent("tacit:select-git-commit", { detail: data.hash })), 120);
+      setTimeout(() => window.dispatchEvent(new CustomEvent("feynest:select-git-commit", { detail: data.hash })), 120);
       break;
 
     case "git-branch":

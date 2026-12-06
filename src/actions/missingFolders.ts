@@ -26,7 +26,7 @@ function missingAmong(path: string): Promise<Set<string>> {
     const paths = new Set<string>();
     const done = Promise.resolve().then(async () => {
       batch = null;
-      return new Set(await window.tacit.project.missingFolders([...paths]));
+      return new Set(await window.feynest.project.missingFolders([...paths]));
     });
     batch = { paths, done };
   }
@@ -35,7 +35,7 @@ function missingAmong(path: string): Promise<Set<string>> {
 }
 
 export function folderIsThere(path: string): Promise<boolean> {
-  if (!window.tacit?.project?.missingFolders || !path) return Promise.resolve(true);
+  if (!window.feynest?.project?.missingFolders || !path) return Promise.resolve(true);
   let known = checked.get(path);
   if (!known) {
     known = missingAmong(path).then((missing) => !missing.has(path));
@@ -126,7 +126,7 @@ function showNotice(projectId: string): void {
 async function locate(projectId: string): Promise<boolean> {
   const project = useProjectStore.getState().projects.find((p) => p.id === projectId);
   if (!project) return true;
-  const picked = await window.tacit.project.selectDirectory();
+  const picked = await window.feynest.project.selectDirectory();
   if (!picked) return false;
   const terminals = waiting.get(projectId)?.terminals ?? new Set<string>();
   waiting.delete(projectId);

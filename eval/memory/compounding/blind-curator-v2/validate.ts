@@ -73,7 +73,7 @@ export function resolver(c: CuratorCase): (ref: string) => boolean {
   };
 }
 
-/** Refs that come from text Tacit didn't get from the person: web reads and web transcript turns. */
+/** Refs that come from text Feynest didn't get from the person: web reads and web transcript turns. */
 export function webRefs(c: CuratorCase): Set<string> {
   const out = new Set<string>();
   for (const r of c.sources.record) if (r.kind === "web-read") out.add(`record:${r.id}`);

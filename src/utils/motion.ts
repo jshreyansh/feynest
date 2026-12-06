@@ -1,5 +1,5 @@
 /**
- * Tacit's motion: one set of timings for everything that moves.
+ * Feynest's motion: one set of timings for everything that moves.
  *
  * Chosen from what studies of animated interfaces found, so changes are easy
  * to follow and easy on the eyes:

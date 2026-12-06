@@ -6,7 +6,7 @@
 import { isValidBrowserIdentityId } from "./browser-profile-import";
 
 export interface ChromeSyncRequest {
-  /** The Tacit profile to bring up to date. */
+  /** The Feynest profile to bring up to date. */
   identityId: string;
   /** The Chrome profile it was imported from (`Default`, `Profile 3`). */
   sourceProfileId: string;
@@ -65,5 +65,5 @@ export type ChromeSyncDue =
   /** These profiles' Chrome profile got a new login. */
   | { reason: "chrome-login"; identityIds: string[] };
 
-/** How often an automatic sync runs while Tacit stays open. */
+/** How often an automatic sync runs while Feynest stays open. */
 export const CHROME_AUTO_SYNC_EVERY_MS = 6 * 60 * 60 * 1000;

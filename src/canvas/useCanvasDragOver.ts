@@ -2,16 +2,16 @@ import { useCallback, useRef, useState } from "react";
 
 /**
  * OS-only file drag detection. Excludes intra-app drags (terminal moves,
- * pinned-message moves, etc.) which carry the tacit-specific MIME
+ * pinned-message moves, etc.) which carry the feynest-specific MIME
  * type. Without this guard the canvas would light up every time the user
  * dragged a tile across it.
  */
-const TACIT_INTERNAL_TYPE = "application/x-tacit-file";
+const FEYNEST_INTERNAL_TYPE = "application/x-feynest-file";
 
 function isOsFileDrag(event: React.DragEvent): boolean {
   const types = Array.from(event.dataTransfer.types);
   return (
-    types.includes("Files") && !types.includes(TACIT_INTERNAL_TYPE)
+    types.includes("Files") && !types.includes(FEYNEST_INTERNAL_TYPE)
   );
 }
 

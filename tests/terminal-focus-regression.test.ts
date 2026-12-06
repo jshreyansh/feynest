@@ -76,7 +76,7 @@ function installWindowMock() {
   const target = new EventTarget();
   const previousWindow = (globalThis as { window?: Window }).window;
   const mockWindow = Object.assign(target, {
-    tacit: {
+    feynest: {
       app: { platform: "darwin" as const },
     },
   }) as Window;
@@ -133,11 +133,11 @@ function attachTerminalFocusHarness(
     }
   };
 
-  window.addEventListener("tacit:focus-xterm", onFocusXterm);
+  window.addEventListener("feynest:focus-xterm", onFocusXterm);
 
   return () => {
     unsubscribe();
-    window.removeEventListener("tacit:focus-xterm", onFocusXterm);
+    window.removeEventListener("feynest:focus-xterm", onFocusXterm);
     cancelScheduledTerminalFocus(pending, cancelFrame);
   };
 }

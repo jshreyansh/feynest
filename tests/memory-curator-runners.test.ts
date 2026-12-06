@@ -122,9 +122,9 @@ test("llama picker: runs with no shell and a scrubbed environment; cancel and fa
   const root = tmp(t, "llama");
   const c = { correction: { ref: "record:f", text: fix }, check: { ref: "check:T1#L1", line: "Only src/app changed" } };
   const out = JSON.stringify({ evidence: ["record:f", "check:T1#L1"], command: "prettier --write src/app" });
-  process.env.TACIT_TEST_SECRET = "leak";
-  t.after(() => { delete process.env.TACIT_TEST_SECRET; });
-  const ok = fakeBinary(root, `[ -z "$TACIT_TEST_SECRET" ] || exit 9\nprintf '\\n> p\\n\\n%s\\n' '${out}'`);
+  process.env.FEYNEST_TEST_SECRET = "leak";
+  t.after(() => { delete process.env.FEYNEST_TEST_SECRET; });
+  const ok = fakeBinary(root, `[ -z "$FEYNEST_TEST_SECRET" ] || exit 9\nprintf '\\n> p\\n\\n%s\\n' '${out}'`);
   assert.equal(await llamaPicker({ binary: ok, model: "m.gguf", cwd: path.join(root, "run") })(c, new AbortController().signal), "prettier --write src/app");
   const fail = fakeBinary(path.join(root), "exit 3");
   await assert.rejects(llamaPicker({ binary: fail, model: "m.gguf", cwd: path.join(root, "run") })(c, new AbortController().signal), /Local model failed/);
@@ -295,9 +295,9 @@ test("model: a development copy is used in place and never removed", async (t) =
   assert.equal(fs.existsSync(external), true);
 });
 
-test("model: the development copy lives in the user's Caches, never /tmp; TACIT_CURATOR_MODEL overrides it", () => {
-  assert.equal(developmentModelPath({}, "/Users/x"), "/Users/x/Library/Caches/tacit-curator-eval/Qwen3-1.7B-Q4_K_M.gguf");
-  assert.equal(developmentModelPath({ TACIT_CURATOR_MODEL: "/elsewhere/m.gguf" }, "/Users/x"), "/elsewhere/m.gguf");
+test("model: the development copy lives in the user's Caches, never /tmp; FEYNEST_CURATOR_MODEL overrides it", () => {
+  assert.equal(developmentModelPath({}, "/Users/x"), "/Users/x/Library/Caches/feynest-curator-eval/Qwen3-1.7B-Q4_K_M.gguf");
+  assert.equal(developmentModelPath({ FEYNEST_CURATOR_MODEL: "/elsewhere/m.gguf" }, "/Users/x"), "/elsewhere/m.gguf");
 });
 
 // --- Runtime ----------------------------------------------------------------
@@ -305,8 +305,8 @@ test("model: the development copy lives in the user's Caches, never /tmp; TACIT_
 test("runtime: a packaged app uses only its bundled llama-cli; development may use a local build", (t) => {
   const root = tmp(t, "runtime");
   const dev = fakeBinary(root, "exit 0");
-  assert.equal(resolveLlamaRuntime({ packaged: true, resourcesPath: root, arch: "arm64", env: { TACIT_LLAMA_CLI: dev } }), null);
-  assert.deepEqual(resolveLlamaRuntime({ packaged: false, resourcesPath: root, arch: "arm64", env: { TACIT_LLAMA_CLI: dev } }), { binary: dev, from: "development" });
+  assert.equal(resolveLlamaRuntime({ packaged: true, resourcesPath: root, arch: "arm64", env: { FEYNEST_LLAMA_CLI: dev } }), null);
+  assert.deepEqual(resolveLlamaRuntime({ packaged: false, resourcesPath: root, arch: "arm64", env: { FEYNEST_LLAMA_CLI: dev } }), { binary: dev, from: "development" });
   const bundled = path.join(root, "curator-runtime", "darwin-arm64", "llama-cli");
   fs.mkdirSync(path.dirname(bundled), { recursive: true });
   fs.writeFileSync(bundled, "#!/bin/sh\n", { mode: 0o755 });

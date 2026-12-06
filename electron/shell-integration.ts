@@ -2,10 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * Keeps Tacit's command folders first on PATH in a shell terminal, after the
+ * Keeps Feynest's command folders first on PATH in a shell terminal, after the
  * person's own startup files have run.
  *
- * Tacit puts two folders on a shell terminal's PATH: the `tacit` CLI, and the
+ * Feynest puts two folders on a shell terminal's PATH: the `feynest` CLI, and the
  * agent shims that give `claude` / `codex` typed at the prompt their
  * workspace tools. It used to prepend them to the environment and start the
  * shell as a login shell. But a login shell runs its startup files after
@@ -14,9 +14,9 @@ import path from "node:path";
  * `claude` lives. The shims ended up behind the binaries they wrap, so typing
  * `claude` ran the real one and the agent got no tools, silently.
  *
- * So the shell is pointed at a small set of Tacit startup files instead. Each
+ * So the shell is pointed at a small set of Feynest startup files instead. Each
  * one loads the person's own file of the same name, unchanged, and only then
- * puts Tacit's folders back in front — and again before every prompt, since
+ * puts Feynest's folders back in front — and again before every prompt, since
  * tools like direnv or mise rewrite PATH later. The person's files are never
  * edited. This is what VS Code's terminal does for the same reason.
  *
@@ -34,11 +34,11 @@ export function integratedShellKind(shellPath: string): IntegratedShell | null {
 }
 
 /** Colon-separated folders to keep first, in order. */
-export const PATH_FIRST_ENV = "TACIT_PATH_FIRST";
+export const PATH_FIRST_ENV = "FEYNEST_PATH_FIRST";
 /** Where the person's own zsh startup files live. */
-export const USER_ZDOTDIR_ENV = "TACIT_USER_ZDOTDIR";
+export const USER_ZDOTDIR_ENV = "FEYNEST_USER_ZDOTDIR";
 
-const ZSH_HEADER = `# Tacit shell integration. Loads your own startup file of the same name,
+const ZSH_HEADER = `# Feynest shell integration. Loads your own startup file of the same name,
 # unchanged, from $${USER_ZDOTDIR_ENV}. Generated — edits are overwritten.
 `;
 
@@ -49,14 +49,14 @@ const ZSH_HEADER = `# Tacit shell integration. Loads your own startup file of th
  * where the next file is read from.
  */
 function zshSourceUserFile(name: string): string {
-  return `_tacit_zdotdir="$ZDOTDIR"
+  return `_feynest_zdotdir="$ZDOTDIR"
 ZDOTDIR="\${${USER_ZDOTDIR_ENV}:-$HOME}"
 if [[ -f "$ZDOTDIR/${name}" ]]; then
   source "$ZDOTDIR/${name}"
 fi
 ${USER_ZDOTDIR_ENV}="$ZDOTDIR"
-ZDOTDIR="$_tacit_zdotdir"
-unset _tacit_zdotdir
+ZDOTDIR="$_feynest_zdotdir"
+unset _feynest_zdotdir
 `;
 }
 
@@ -68,21 +68,21 @@ export function zshStartupFiles(): Record<".zshenv" | ".zprofile" | ".zshrc", st
       ZSH_HEADER +
       `# macOS's /etc/zshrc runs before this file and sets
 # HISTFILE=\${ZDOTDIR:-$HOME}/.zsh_history — which, with ZDOTDIR pointed here,
-# would quietly move your shell history into Tacit's folder. Put it back.
+# would quietly move your shell history into Feynest's folder. Put it back.
 if [[ "$HISTFILE" == "$ZDOTDIR/.zsh_history" ]]; then
   HISTFILE="\${${USER_ZDOTDIR_ENV}:-$HOME}/.zsh_history"
 fi
 ` +
       zshSourceUserFile(".zshrc") +
-      `_tacit_path_first() {
+      `_feynest_path_first() {
   local dir
   for dir in \${(Oas.:.)${PATH_FIRST_ENV}}; do
     path=("$dir" \${path:#$dir})
   done
 }
 autoload -Uz add-zsh-hook
-add-zsh-hook precmd _tacit_path_first
-_tacit_path_first
+add-zsh-hook precmd _feynest_path_first
+_feynest_path_first
 # From here on this is your shell: .zlogin, and any zsh started inside it,
 # read your own directory.
 ZDOTDIR="\${${USER_ZDOTDIR_ENV}:-$HOME}"
@@ -93,18 +93,18 @@ ZDOTDIR="\${${USER_ZDOTDIR_ENV}:-$HOME}"
 /**
  * Stands in for a bash login shell's startup: /etc/profile, then the first of
  * ~/.bash_profile, ~/.bash_login, ~/.profile — the same order bash uses —
- * then Tacit's folders first. It runs as an interactive shell with this as
+ * then Feynest's folders first. It runs as an interactive shell with this as
  * its rc file, since bash offers no hook after a login shell's files.
  */
 export function bashRcFile(): string {
-  return `# Tacit shell integration. Loads your own startup files, unchanged, in
+  return `# Feynest shell integration. Loads your own startup files, unchanged, in
 # the order a bash login shell would. Generated — edits are overwritten.
 if [ -f /etc/profile ]; then . /etc/profile; fi
-for _tacit_rc in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
-  if [ -f "$_tacit_rc" ]; then . "$_tacit_rc"; break; fi
+for _feynest_rc in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+  if [ -f "$_feynest_rc" ]; then . "$_feynest_rc"; break; fi
 done
-unset _tacit_rc
-_tacit_path_first() {
+unset _feynest_rc
+_feynest_path_first() {
   local dir rest entry
   local IFS=:
   local -a dirs=($${PATH_FIRST_ENV})
@@ -118,19 +118,19 @@ _tacit_path_first() {
     PATH="$dir\${rest:+:$rest}"
   done
 }
-PROMPT_COMMAND="_tacit_path_first\${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
-_tacit_path_first
+PROMPT_COMMAND="_feynest_path_first\${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+_feynest_path_first
 `;
 }
 
 /** Runs after fish's own config, and again before every prompt. */
 export function fishInitCommand(): string {
-  return `function __tacit_path_first --on-event fish_prompt
+  return `function __feynest_path_first --on-event fish_prompt
   for dir in (string split : -- $${PATH_FIRST_ENV})[-1..1]
     set -gx PATH $dir (string match -v -- $dir $PATH)
   end
 end
-__tacit_path_first`;
+__feynest_path_first`;
 }
 
 /**
@@ -161,7 +161,7 @@ export function writeShellIntegrationFiles(dir: string): void {
 
 /**
  * Where the person's zsh files are: an inherited ZDOTDIR if they use one, else
- * home. Never Tacit's own folder — a shell started from inside a Tacit
+ * home. Never Feynest's own folder — a shell started from inside a Feynest
  * terminal before its startup finished could inherit that, and pointing the
  * files at themselves would make each one source itself forever.
  */

@@ -15,7 +15,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
 // Folders made just before a watch starts can still be reported to it, so
 // each test lets its setup settle before watching.
 async function setup(t: test.TestContext) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tacit-tree-watcher-")));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "feynest-tree-watcher-")));
   fs.mkdirSync(path.join(dir, "sub/deeper"), { recursive: true });
   fs.mkdirSync(path.join(dir, ".git"));
   const changes: string[] = [];
@@ -74,7 +74,7 @@ test("a one-level and a whole-tree watch of the same folder are separate", async
 });
 
 test("main watches only so many folders, says so when it won't, and frees room on unwatch", (t) => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tacit-tree-watcher-")));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "feynest-tree-watcher-")));
   for (const name of ["a", "b", "c"]) fs.mkdirSync(path.join(dir, name));
   const watcher = new FileTreeWatcher(new Set(), () => {}, () => {}, 2);
   t.after(() => {
@@ -96,7 +96,7 @@ test("main watches only so many folders, says so when it won't, and frees room o
 test("a folder that no longer exists isn't watched, and says it's gone", (t) => {
   const watcher = new FileTreeWatcher(new Set(), () => {}, () => {});
   t.after(() => watcher.unwatchAll());
-  const result = watcher.watch(path.join(os.tmpdir(), "tacit-no-such-folder", "x"), false);
+  const result = watcher.watch(path.join(os.tmpdir(), "feynest-no-such-folder", "x"), false);
   assert.equal(!result.ok && result.reason, "gone");
   assert.deepEqual(watcher.getWatchedDirs(), []);
 });

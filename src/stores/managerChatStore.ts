@@ -115,8 +115,8 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
  */
 export function forgetManagerChat(terminalId: string): void {
   useManagerChatStore.getState().drop(terminalId);
-  if (typeof window === "undefined" || !window.tacit) return;
-  void window.tacit.chat.forget(terminalId);
+  if (typeof window === "undefined" || !window.feynest) return;
+  void window.feynest.chat.forget(terminalId);
 }
 
 export function usePendingManagerMove(terminalId: string | null): "terminal" | "chat" | null {

@@ -1,13 +1,13 @@
-// An isolated dev Tacit for end-to-end runs, as eval/manager-notices/e2e.mjs
+// An isolated dev Feynest for end-to-end runs, as eval/manager-notices/e2e.mjs
 // sets one up: built from this checkout, under
-// ~/Library/Caches/tacit-cm-e2e/<kind>/<run>/ with its own HOME, user data
+// ~/Library/Caches/feynest-cm-e2e/<kind>/<run>/ with its own HOME, user data
 // and repository, and the fake `claude` (eval/manager-notices/fake-claude.mjs)
 // first on PATH: no model, no sign-in, no cost. It never touches the installed
 // app or the person's own dev app.
 //
-// Run scripts that use it with Tacit's terminal environment removed, so the
-// app under test doesn't think it was started from inside Tacit:
-//   env -u TACIT_PORT_FILE -u TACIT_SOCKET -u TACIT_TERMINAL_ID -u TACIT_TERMINAL_TOKEN -u CLAUDECODE node <script>
+// Run scripts that use it with Feynest's terminal environment removed, so the
+// app under test doesn't think it was started from inside Feynest:
+//   env -u FEYNEST_PORT_FILE -u FEYNEST_SOCKET -u FEYNEST_TERMINAL_ID -u FEYNEST_TERMINAL_TOKEN -u CLAUDECODE node <script>
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -22,15 +22,15 @@ export const ROOT = path.resolve(HERE, "../..");
 const FAKE_CLAUDE = path.join(ROOT, "eval", "manager-notices", "fake-claude.mjs");
 
 export function createHarness(kind) {
-  const RUN = process.env.E2E_RUN ?? path.join(os.homedir(), "Library", "Caches", "tacit-cm-e2e", kind, `run-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+  const RUN = process.env.E2E_RUN ?? path.join(os.homedir(), "Library", "Caches", "feynest-cm-e2e", kind, `run-${new Date().toISOString().replace(/[:.]/g, "-")}`);
   const home = path.join(RUN, "home");
   const userData = path.join(RUN, "userdata");
   const repo = path.join(RUN, "work", "harbor");
   const logs = path.join(RUN, "logs");
   const fake = path.join(RUN, "fake");
-  const tacitDir = path.join(home, ".tacit-dev");
+  const feynestDir = path.join(home, ".feynest-dev");
   for (const d of [home, userData, repo, logs, fake]) fs.mkdirSync(d, { recursive: true });
-  for (const k of Object.keys(process.env)) if (/^(TACIT_(PORT_FILE|SOCKET|TERMINAL_ID|TERMINAL_TOKEN|API_URL|TOKEN))$|^CLAUDECODE$|^CLAUDE_CODE_/.test(k)) delete process.env[k];
+  for (const k of Object.keys(process.env)) if (/^(FEYNEST_(PORT_FILE|SOCKET|TERMINAL_ID|TERMINAL_TOKEN|API_URL|TOKEN))$|^CLAUDECODE$|^CLAUDE_CODE_/.test(k)) delete process.env[k];
 
   const bin = path.join(home, ".local", "bin");
   fs.mkdirSync(bin, { recursive: true });
@@ -40,7 +40,7 @@ export function createHarness(kind) {
   const PATH = [bin, ...String(process.env.PATH).split(":").filter((p) => p && p !== realLocalBin)].join(":");
 
   const h = {
-    RUN, home, userData, repo, logs, fake, tacitDir,
+    RUN, home, userData, repo, logs, fake, feynestDir,
     app: null, vitePort: 0, cdpPort: 0, conn: null,
     ui: (expr) => evaluate(h.cdpPort, `:${h.vitePort}`, expr),
 
@@ -54,14 +54,14 @@ export function createHarness(kind) {
     async launch(label, extraEnv = {}) {
       h.vitePort = await freePort();
       h.cdpPort = await freePort();
-      const env = { ...process.env, PATH, HOME: home, TACIT_DEV_USER_DATA: userData, TACIT_SKIP_LOCK: "1", TACIT_DEV_UI_CDP_PORT: String(h.cdpPort), ...extraEnv };
+      const env = { ...process.env, PATH, HOME: home, FEYNEST_DEV_USER_DATA: userData, FEYNEST_SKIP_LOCK: "1", FEYNEST_DEV_UI_CDP_PORT: String(h.cdpPort), ...extraEnv };
       h.app = spawn("npx", ["vite", "--port", String(h.vitePort), "--strictPort"], { cwd: ROOT, detached: true, stdio: ["ignore", "pipe", "pipe"], env });
       const logFile = path.join(logs, `app-${label}.log`);
       for (const s of [h.app.stdout, h.app.stderr]) s.on("data", (d) => fs.appendFileSync(logFile, d));
-      const portFile = path.join(tacitDir, "port");
+      const portFile = path.join(feynestDir, "port");
       try { fs.rmSync(portFile); } catch {}
-      await until("Tacit's window", async () => { try { return (await (await fetch(`http://127.0.0.1:${h.cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${h.vitePort}`)); } catch { return false; } }, 240_000, 1000);
-      await until("Tacit's API", () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 90_000);
+      await until("Feynest's window", async () => { try { return (await (await fetch(`http://127.0.0.1:${h.cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${h.vitePort}`)); } catch { return false; } }, 240_000, 1000);
+      await until("Feynest's API", () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 90_000);
       await until("the app to be ready", () => h.ui("!!window.__tcApi && typeof window.__tcApi.getProjects === 'function'"), 90_000);
       const [apiPort, , auth] = fs.readFileSync(portFile, "utf8").trim().split("\n");
       h.conn = { apiPort, auth };
@@ -76,13 +76,13 @@ export function createHarness(kind) {
       await wait(1500);
     },
 
-    /** Tacit's API, as the harness (no terminal) or as a terminal whose credential the fake recorded. */
+    /** Feynest's API, as the harness (no terminal) or as a terminal whose credential the fake recorded. */
     async api(method, p, body, asTerminal) {
       const headers = { "content-type": "application/json", Authorization: `Bearer ${h.conn.auth}` };
       if (asTerminal) {
         const env = h.fakeEnv(asTerminal);
-        headers["X-Tacit-Terminal"] = asTerminal;
-        headers["X-Tacit-Terminal-Token"] = env.token;
+        headers["X-Feynest-Terminal"] = asTerminal;
+        headers["X-Feynest-Terminal-Token"] = env.token;
       }
       const res = await fetch(`http://127.0.0.1:${h.conn.apiPort}${p}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
       const text = await res.text();
@@ -115,7 +115,7 @@ export function createHarness(kind) {
     },
 
     async saved(ids) {
-      const stateFile = path.join(tacitDir, "state.json");
+      const stateFile = path.join(feynestDir, "state.json");
       await until("the workdesk saved", () => { try { const s = fs.readFileSync(stateFile, "utf8"); return ids.every((id) => s.includes(id)); } catch { return false; } }, 30_000);
     },
   };

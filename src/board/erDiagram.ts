@@ -54,7 +54,7 @@ export function parseEr(source: string): Er | { error: string } {
         continue;
       }
       const m = /^(\S+)(?:\s+("[^"]+"|[^\s"]+))?((?:\s*,?\s*(?:PK|FK|UK|UNIQUE)\b)*)\s*("[^"]*")?\s*$/i.exec(line);
-      if (!m) return { error: `This field isn't one Tacit understands: "${line.slice(0, 120)}". Write fields as: type name PK "a note".` };
+      if (!m) return { error: `This field isn't one Feynest understands: "${line.slice(0, 120)}". Write fields as: type name PK "a note".` };
       open.fields.push({ type: m[2] ? m[1] : "", name: bare(m[2] ?? m[1]), keys: m[3].trim().replace(/\s*,\s*|\s+/g, " ").toUpperCase(), note: m[4] ? bare(m[4]) : "" });
       continue;
     }
@@ -66,7 +66,7 @@ export function parseEr(source: string): Er | { error: string } {
       continue;
     }
     const e = ENTITY.exec(line);
-    if (!e) return { error: `This line isn't an erDiagram line Tacit understands: "${line.slice(0, 120)}". Write USERS ||--o{ SESSIONS : has, and USERS { uuid id PK }.` };
+    if (!e) return { error: `This line isn't an erDiagram line Feynest understands: "${line.slice(0, 120)}". Write USERS ||--o{ SESSIONS : has, and USERS { uuid id PK }.` };
     const t = table(e[1]);
     if (e[2]) t.title = bare(e[2]);
     if (e[3] && !e[4]) open = t;

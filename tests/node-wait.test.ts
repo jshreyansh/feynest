@@ -72,7 +72,7 @@ test("unknown ids and an empty list are refused before waiting", async () => {
   await rejectsWith(waitForNodes(deps, { events: ["done"] }), 400, "invalid_events");
 });
 
-test("waiting for turns on an agent Tacit can't track is refused, with what to do instead", async () => {
+test("waiting for turns on an agent Feynest can't track is refused, with what to do instead", async () => {
   const { deps } = setup([agent("ag", "antigravity"), { kind: "browser", id: "br" }]);
   await rejectsWith(waitForNodes(deps, { nodes: ["ag"], events: ["turn_completed"] }), 400, "unsupported_harness");
   await assert.rejects(waitForNodes(deps, { nodes: ["ag"], events: ["turn_completed"] }), /emit_event/);

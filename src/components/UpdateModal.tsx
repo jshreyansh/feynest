@@ -26,17 +26,17 @@ export function UpdateModal({ onClose }: Props) {
 
   useEffect(() => {
     let live = true;
-    window.tacit.updater
+    window.feynest.updater
       .getVersion()
       .then((version) => live && setInstalled(version))
-      .catch((error: unknown) => console.warn("[Tacit] Couldn't read the app version", error));
+      .catch((error: unknown) => console.warn("[Feynest] Couldn't read the app version", error));
     return () => {
       live = false;
     };
   }, []);
 
   const handleInstall = useCallback(() => {
-    window.tacit.updater.install();
+    window.feynest.updater.install();
   }, []);
 
   const handleRetry = useCallback(() => {

@@ -1,4 +1,4 @@
-# Brief: where Tacit falls short as a developer tool
+# Brief: where Feynest falls short as a developer tool
 
 Two analysts do this independently: Claude (writes `claude-analysis.md`; `claude.md` would load as a CLAUDE.md on this Mac) and Codex
 (writes `codex.md`), both in this folder. The owner then merges them side
@@ -6,13 +6,13 @@ by side. Same brief, same table, so the two line up row for row.
 
 ## The question
 
-Tacit is a desktop canvas for running several coding agents (Claude Code,
+Feynest is a desktop canvas for running several coding agents (Claude Code,
 Codex, OpenCode, Antigravity), terminals and browsers side by side, with
 a manager agent, tasks and notes, wires between agents, and a record of
 what happened. Compared with the tools below, **which basics does a
-developer trying Tacit for the first time expect and not find?**
+developer trying Feynest for the first time expect and not find?**
 
-Judge from the point of view of **a new developer picking Tacit up**, not
+Judge from the point of view of **a new developer picking Feynest up**, not
 the owner's own habits. Rank a gap by how much its absence hurts on day
 one.
 
@@ -43,12 +43,12 @@ what it actually is.
    and usage limits, notifications, remote and mobile access.
 
 The owner's own examples: a universal skills section that every agent can
-use, and plugins. Tacit already has memory at the workdesk level; check
+use, and plugins. Feynest already has memory at the workdesk level; check
 what it actually does.
 
 ## Rules
 
-- **Tacit claims come from the code**, not the docs or the README: cite a
+- **Feynest claims come from the code**, not the docs or the README: cite a
   file path (`src/...`, `electron/...`, `cli/...`). The repo is
   `/Users/openclaw/tacit`, branch `main` at 0.42.0. If something exists
   only in docs or on a branch, it's not shipped.
@@ -65,19 +65,19 @@ what it actually does.
 1. **Summary:** at most 10 bullets, the biggest gaps first.
 2. **Tables, one per area.** Rows are the features below, in this order;
    columns are the tools. Each cell: `✅` has it, `◐` partly, `✗` no,
-   `?` couldn't verify, plus a source number. The Tacit cell gives a file
+   `?` couldn't verify, plus a source number. The Feynest cell gives a file
    path, or `✗`.
 
-   | Feature | Tacit | Codex | Claude Code | Hermes | OpenClaw | Herdr | Conductor | T3 Code |
+   | Feature | Feynest | Codex | Claude Code | Hermes | OpenClaw | Herdr | Conductor | T3 Code |
    |---|---|---|---|---|---|---|---|---|
 
 3. **Added rows:** features you think belong that aren't listed, in the
    same table format, marked as added.
 4. **Ranked gaps.** P0 = a new developer hits it on day one and may give
    up; P1 = noticed within a week; P2 = nice to have. For each: the gap,
-   who has it, what Tacit has today (with file paths), the smallest
-   useful version for Tacit, and effort (S / M / L).
-5. **Where Tacit is ahead:** short.
+   who has it, what Feynest has today (with file paths), the smallest
+   useful version for Feynest, and effort (S / M / L).
+5. **Where Feynest is ahead:** short.
 6. **Unknowns:** what you couldn't verify.
 7. **Sources:** numbered.
 

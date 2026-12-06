@@ -8,7 +8,7 @@ import type { EvalConfig, AgentMode, ModelConfig } from "./types.ts";
 import { DEFAULT_MODELS } from "./types.ts";
 
 const USAGE = `
-eval - Hydra evaluation framework
+eval - Axiom evaluation framework
 
 Usage:
   eval run [options]       Run an evaluation
@@ -19,11 +19,11 @@ Usage:
   eval tasks <file>        Show task metadata
 
 Run Options:
-  --mode <mode>            Agent mode: single-claude, single-codex, hydra (default: single-claude)
+  --mode <mode>            Agent mode: single-claude, single-codex, axiom (default: single-claude)
   --tasks <file>           Task file path (default: auto-download SWE-bench multi-file)
   --prompt-version <ver>   Prompt version tag (default: v1)
   --run-id <id>            Custom run ID (default: auto-generated)
-  --sub-agents <types>     Hydra sub-agent types, comma-separated (default: claude,codex)
+  --sub-agents <types>     Axiom sub-agent types, comma-separated (default: claude,codex)
   --timeout <seconds>      Per-task timeout (default: 600)
   --max-tasks <n>          Max tasks to run (for quick tests)
   --swebench-eval          Run SWE-bench Docker evaluation
@@ -32,9 +32,9 @@ Run Options:
 Model Options:
   --claude-model <model>   Claude model for single-claude mode (default: sonnet)
   --codex-model <model>    Codex model for single-codex mode (default: codex config.toml)
-  --orchestrator-model <m> Hydra orchestrator model (default: sonnet)
-  --sub-claude-model <m>   Hydra sub-agent Claude model (default: sonnet)
-  --sub-codex-model <m>    Hydra sub-agent Codex model (default: codex config.toml)
+  --orchestrator-model <m> Axiom orchestrator model (default: sonnet)
+  --sub-claude-model <m>   Axiom sub-agent Claude model (default: sonnet)
+  --sub-codex-model <m>    Axiom sub-agent Codex model (default: codex config.toml)
 
 Download Options:
   --dataset <id>           HuggingFace dataset ID (default: princeton-nlp/SWE-bench)
@@ -45,12 +45,12 @@ Download Options:
 
 Examples:
   eval run --mode single-claude --max-tasks 5
-  eval run --mode hydra --orchestrator claude --prompt-version v2
+  eval run --mode axiom --orchestrator claude --prompt-version v2
   eval compare run-20260322-001 run-20260322-002
   eval download --min-files 3 --max-tasks 20 --output swe-bench-complex
 `;
 
-const VALID_MODES: AgentMode[] = ["single-claude", "single-codex", "hydra"];
+const VALID_MODES: AgentMode[] = ["single-claude", "single-codex", "axiom"];
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -142,9 +142,9 @@ async function handleRun(args: string[]): Promise<void> {
     ...DEFAULT_MODELS,
     ...(values["claude-model"] && { claude_model: values["claude-model"] }),
     ...(values["codex-model"] && { codex_model: values["codex-model"] }),
-    ...(values["orchestrator-model"] && { hydra_orchestrator_model: values["orchestrator-model"] }),
-    ...(values["sub-claude-model"] && { hydra_sub_claude_model: values["sub-claude-model"] }),
-    ...(values["sub-codex-model"] && { hydra_sub_codex_model: values["sub-codex-model"] }),
+    ...(values["orchestrator-model"] && { axiom_orchestrator_model: values["orchestrator-model"] }),
+    ...(values["sub-claude-model"] && { axiom_sub_claude_model: values["sub-claude-model"] }),
+    ...(values["sub-codex-model"] && { axiom_sub_codex_model: values["sub-codex-model"] }),
   };
 
   const config: EvalConfig = {
@@ -152,7 +152,7 @@ async function handleRun(args: string[]): Promise<void> {
     mode,
     models,
     sub_agent_types:
-      mode === "hydra" ? values["sub-agents"]?.split(",") : undefined,
+      mode === "axiom" ? values["sub-agents"]?.split(",") : undefined,
     prompt_version: values["prompt-version"] ?? "v1",
     benchmark: values.benchmark ?? "swe-bench",
     timeout_per_task_s: parseInt(values.timeout ?? "600", 10),
@@ -213,8 +213,8 @@ async function handleReport(args: string[]): Promise<void> {
   console.log(`- Mode: ${config.mode}`);
   console.log(`- Prompt Version: ${config.prompt_version}`);
   console.log(`- Benchmark: ${config.benchmark}`);
-  if (config.mode === "hydra") {
-    console.log(`- Orchestrator: ${config.models.hydra_orchestrator_model}`);
+  if (config.mode === "axiom") {
+    console.log(`- Orchestrator: ${config.models.axiom_orchestrator_model}`);
   }
   if (config.sub_agent_types) {
     console.log(`- Sub-agents: ${config.sub_agent_types.join(", ")}`);

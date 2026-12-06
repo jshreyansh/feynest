@@ -35,26 +35,26 @@ async function settleTask(call: Promise<TaskResult<Task>>): Promise<Task | null>
 type Ref = Pick<Task, "workdesk" | "id">;
 
 /** `attachmentIds`: files attached in the new task's box. */
-export const createTask = (input: NewTask, attachmentIds: string[] = []): Promise<Task | null> => settleTask(window.tacit.tasks.create(activeWorkdesk(), input, attachmentIds));
+export const createTask = (input: NewTask, attachmentIds: string[] = []): Promise<Task | null> => settleTask(window.feynest.tasks.create(activeWorkdesk(), input, attachmentIds));
 /** One narrow change, made once even if it's sent twice. */
-export const changeTask = (task: Ref, op: TaskOp): Promise<Task | null> => settleTask(window.tacit.tasks.change(task.workdesk, task.id, op, crypto.randomUUID()));
-export const answerTask = (task: Ref, request: string, text: string) => settleTask(window.tacit.tasks.answer(task.workdesk, task.id, request, text));
-export const sayOnTask = (task: Ref, text: string, tryId?: string, attachmentIds: string[] = []) => settleTask(window.tacit.tasks.say(task.workdesk, task.id, text, tryId, attachmentIds));
+export const changeTask = (task: Ref, op: TaskOp): Promise<Task | null> => settleTask(window.feynest.tasks.change(task.workdesk, task.id, op, crypto.randomUUID()));
+export const answerTask = (task: Ref, request: string, text: string) => settleTask(window.feynest.tasks.answer(task.workdesk, task.id, request, text));
+export const sayOnTask = (task: Ref, text: string, tryId?: string, attachmentIds: string[] = []) => settleTask(window.feynest.tasks.say(task.workdesk, task.id, text, tryId, attachmentIds));
 /** Files attached in the window, added to the task. */
-export const addTaskFiles = (task: Ref, attachmentIds: string[]) => settleTask(window.tacit.tasks.addFiles(task.workdesk, task.id, attachmentIds));
-export const removeTaskFile = (task: Ref, fileId: string) => settleTask(window.tacit.tasks.removeFile(task.workdesk, task.id, fileId));
+export const addTaskFiles = (task: Ref, attachmentIds: string[]) => settleTask(window.feynest.tasks.addFiles(task.workdesk, task.id, attachmentIds));
+export const removeTaskFile = (task: Ref, fileId: string) => settleTask(window.feynest.tasks.removeFile(task.workdesk, task.id, fileId));
 /** Where the window reads a task's file (or its picture) from: by ids, never a path. */
 export function taskFileUrl(task: Ref, fileId: string, preview = false): string {
   return `tc-attachment://task/${[task.workdesk, task.id, fileId].map(encodeURIComponent).join("/")}${preview ? "/preview" : ""}`;
 }
 export async function quickLookTaskFile(task: Ref, fileId: string): Promise<void> {
-  const result = await window.tacit.tasks.quickLookFile(task.workdesk, task.id, fileId);
+  const result = await window.feynest.tasks.quickLookFile(task.workdesk, task.id, fileId);
   if (!result.ok) throw new Error(result.error);
 }
-export const stopTask = (task: Ref, tryId: string) => settleTask(window.tacit.tasks.stop(task.workdesk, task.id, tryId));
-export const sendTaskNow = (task: Ref, tryId: string) => settleTask(window.tacit.tasks.sendNow(task.workdesk, task.id, tryId));
+export const stopTask = (task: Ref, tryId: string) => settleTask(window.feynest.tasks.stop(task.workdesk, task.id, tryId));
+export const sendTaskNow = (task: Ref, tryId: string) => settleTask(window.feynest.tasks.sendNow(task.workdesk, task.id, tryId));
 export async function deleteTask(task: Ref): Promise<boolean> {
-  return (await settle(window.tacit.tasks.remove(task.workdesk, task.id).then((r) => (r.ok ? { ok: true as const, value: true } : r)))) === true;
+  return (await settle(window.feynest.tasks.remove(task.workdesk, task.id).then((r) => (r.ok ? { ok: true as const, value: true } : r)))) === true;
 }
 
 export interface HandOverOptions {
@@ -65,7 +65,7 @@ export interface HandOverOptions {
 }
 /** "busy" when it's doing something else: the person chooses to queue or interrupt. */
 export async function handOver(task: Ref, terminal: string, options: HandOverOptions = {}): Promise<"done" | "busy" | "refused"> {
-  const result = await window.tacit.tasks
+  const result = await window.feynest.tasks
     .handOver({ workdesk: task.workdesk, id: task.id, terminal, ...options })
     .catch((err): TaskResult<never> => ({ ok: false, error: err instanceof Error ? err.message : String(err) }));
   if (result.ok) {
@@ -79,7 +79,7 @@ export async function handOver(task: Ref, terminal: string, options: HandOverOpt
 
 /** A picture or file for the description; its Markdown, or null. */
 export async function attachToTask(task: Ref, file: File): Promise<string | null> {
-  const saved = await settle(window.tacit.tasks.attach(task.workdesk, task.id, file.name || "picture.png", await file.arrayBuffer()));
+  const saved = await settle(window.feynest.tasks.attach(task.workdesk, task.id, file.name || "picture.png", await file.arrayBuffer()));
   return saved ? `![${file.name.replace(/[[\]()]/g, "") || "picture"}](${saved.relativePath})` : null;
 }
 

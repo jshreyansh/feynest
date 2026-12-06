@@ -20,7 +20,7 @@ export interface LlamaRuntime { binary: string; from: "bundled" | "development" 
 
 /**
  * Where llama-cli is. Packaged: only a copy inside the signed app's resources
- * (curator-runtime/darwin-<arch>/llama-cli). Development: TACIT_LLAMA_CLI, or a
+ * (curator-runtime/darwin-<arch>/llama-cli). Development: FEYNEST_LLAMA_CLI, or a
  * Homebrew/self-built llama-cli on the usual path. Never a downloaded binary.
  */
 export function resolveLlamaRuntime(opts: { packaged: boolean; resourcesPath: string; arch?: string; env?: NodeJS.ProcessEnv }): LlamaRuntime | null {
@@ -29,7 +29,7 @@ export function resolveLlamaRuntime(opts: { packaged: boolean; resourcesPath: st
   const bundled = path.join(opts.resourcesPath, "curator-runtime", `darwin-${opts.arch ?? process.arch}`, "llama-cli");
   if (executable(bundled)) return { binary: bundled, from: "bundled" };
   if (opts.packaged) return null;
-  for (const p of [env.TACIT_LLAMA_CLI, "/opt/homebrew/bin/llama-cli", "/usr/local/bin/llama-cli"]) if (p && executable(p)) return { binary: p, from: "development" };
+  for (const p of [env.FEYNEST_LLAMA_CLI, "/opt/homebrew/bin/llama-cli", "/usr/local/bin/llama-cli"]) if (p && executable(p)) return { binary: p, from: "development" };
   return null;
 }
 

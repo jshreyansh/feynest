@@ -21,13 +21,13 @@ export const dateLocales: Record<Locale, string> = {
 
 export const siteCopy = {
   zh: {
-    name: "Tacit",
+    name: "Feynest",
     defaultDescription:
-      "Tacit 是为 AI 编码 agent 设计的无限画布终端工作台，把终端、worktree、会话和 Hydra 编排放在同一张可视化画布上。",
-    homeTitle: "Tacit — AI 编码 agent 的无限画布终端",
-    articlesTitle: "文章 · Tacit",
+      "Feynest 是为 AI 编码 agent 设计的无限画布终端工作台，把终端、worktree、会话和 Axiom 编排放在同一张可视化画布上。",
+    homeTitle: "Feynest — AI 编码 agent 的无限画布终端",
+    articlesTitle: "文章 · Feynest",
     articlesDescription:
-      "Tacit 团队关于终端、AI agent、harness 设计与 Hydra 编排的长文与技术报告。",
+      "Feynest 团队关于终端、AI agent、harness 设计与 Axiom 编排的长文与技术报告。",
     nav: {
       articles: "文章",
       download: "下载",
@@ -47,11 +47,11 @@ export const siteCopy = {
       eyebrow: "v0.39 · 开源 · macOS / Windows / Linux",
       title: "把所有终端铺到一张无限画布上。",
       tagline:
-        "Tacit 是一个为 AI 编码 agent 时代而设计的终端工作台。空间化布局取代 tab 与分屏，让 Claude Code、Codex、Gemini 等多个 agent 能并行工作、互相对照，全程在一张画布里被你看见。",
-      download: "下载 Tacit",
+        "Feynest 是一个为 AI 编码 agent 时代而设计的终端工作台。空间化布局取代 tab 与分屏，让 Claude Code、Codex、Gemini 等多个 agent 能并行工作、互相对照，全程在一张画布里被你看见。",
+      download: "下载 Feynest",
       github: "查看 GitHub",
       meta: "MIT License · 完全开源 · 不收集任何用户数据",
-      imageAlt: "Tacit 多个 AI agent 在无限画布上协作",
+      imageAlt: "Feynest 多个 AI agent 在无限画布上协作",
     },
     features: {
       eyebrow: "特性",
@@ -69,8 +69,8 @@ export const siteCopy = {
         },
         {
           label: "03",
-          title: "Hydra 编排系统",
-          body: "Lead-driven decider 模式：你在结构化决策点做判断，Hydra 处理 dispatch / watch / merge 的运维，专为 LLM 决策者特化。",
+          title: "Axiom 编排系统",
+          body: "Lead-driven decider 模式：你在结构化决策点做判断，Axiom 处理 dispatch / watch / merge 的运维，专为 LLM 决策者特化。",
         },
         {
           label: "04",
@@ -80,13 +80,13 @@ export const siteCopy = {
       ],
       hubEyebrow: "Pin 工作流",
       hubBody:
-        "把本地 insight 整理成可交接的上下文包，再交给 agent、人或 Hydra headless 流水线继续执行。长期项目的线索不再丢在聊天记录和终端历史里。",
-      hubAlt: "Tacit Pin 工作流与项目上下文交接",
+        "把本地 insight 整理成可交接的上下文包，再交给 agent、人或 Axiom headless 流水线继续执行。长期项目的线索不再丢在聊天记录和终端历史里。",
+      hubAlt: "Feynest Pin 工作流与项目上下文交接",
     },
     articles: {
       eyebrow: "文章",
       title: "设计哲学，工程实录，思考片段。",
-      lede: "这里收录 Tacit 团队对终端、AI agent、harness 设计的长文。我们更关心为什么这样设计，而不是只记录代码怎么写。",
+      lede: "这里收录 Feynest 团队对终端、AI agent、harness 设计的长文。我们更关心为什么这样设计，而不是只记录代码怎么写。",
       viewAll: "查看全部",
       empty: "还没有文章。",
       back: "全部文章",
@@ -94,13 +94,13 @@ export const siteCopy = {
     },
   },
   en: {
-    name: "Tacit",
+    name: "Feynest",
     defaultDescription:
-      "Tacit is an infinite-canvas terminal workspace for AI coding agents, built to manage terminals, worktrees, sessions, and Hydra orchestration visually.",
-    homeTitle: "Tacit — Infinite canvas terminal for AI coding agents",
-    articlesTitle: "Articles · Tacit",
+      "Feynest is an infinite-canvas terminal workspace for AI coding agents, built to manage terminals, worktrees, sessions, and Axiom orchestration visually.",
+    homeTitle: "Feynest — Infinite canvas terminal for AI coding agents",
+    articlesTitle: "Articles · Feynest",
     articlesDescription:
-      "Long-form notes from Tacit on AI coding agents, terminal workspaces, harness design, and Hydra orchestration.",
+      "Long-form notes from Feynest on AI coding agents, terminal workspaces, harness design, and Axiom orchestration.",
     nav: {
       articles: "Articles",
       download: "Download",
@@ -120,11 +120,11 @@ export const siteCopy = {
       eyebrow: "v0.39 · Open source · macOS / Windows / Linux",
       title: "An infinite canvas terminal for AI coding agents.",
       tagline:
-        "Tacit is a visual terminal workspace built for parallel AI coding agents. Replace crowded tabs and split panes with a spatial canvas where Claude Code, Codex, Gemini, and other agents can run side by side with visible context.",
-      download: "Download Tacit",
+        "Feynest is a visual terminal workspace built for parallel AI coding agents. Replace crowded tabs and split panes with a spatial canvas where Claude Code, Codex, Gemini, and other agents can run side by side with visible context.",
+      download: "Download Feynest",
       github: "View on GitHub",
       meta: "MIT License · Open source · No user data collection",
-      imageAlt: "Tacit showing multiple AI coding agents on an infinite canvas",
+      imageAlt: "Feynest showing multiple AI coding agents on an infinite canvas",
     },
     features: {
       eyebrow: "Features",
@@ -142,8 +142,8 @@ export const siteCopy = {
         },
         {
           label: "03",
-          title: "Hydra orchestration",
-          body: "A lead-driven decider workflow for dispatch, watch, and merge loops. Hydra keeps long-running agent work structured without hiding decisions.",
+          title: "Axiom orchestration",
+          body: "A lead-driven decider workflow for dispatch, watch, and merge loops. Axiom keeps long-running agent work structured without hiding decisions.",
         },
         {
           label: "04",
@@ -153,13 +153,13 @@ export const siteCopy = {
       ],
       hubEyebrow: "Pin workflow",
       hubBody:
-        "Turn local insight into a handoff packet that an agent, a human, or a Hydra headless pipeline can continue from. Long-running project context no longer disappears into chat logs and terminal scrollback.",
-      hubAlt: "Tacit pin workflow with project context and agent handoff",
+        "Turn local insight into a handoff packet that an agent, a human, or a Axiom headless pipeline can continue from. Long-running project context no longer disappears into chat logs and terminal scrollback.",
+      hubAlt: "Feynest pin workflow with project context and agent handoff",
     },
     articles: {
       eyebrow: "Articles",
       title: "Design notes, engineering logs, and field reports.",
-      lede: "Long-form writing on terminal workspaces, AI coding agents, harness design, and the engineering choices behind Tacit.",
+      lede: "Long-form writing on terminal workspaces, AI coding agents, harness design, and the engineering choices behind Feynest.",
       viewAll: "View all",
       empty: "No articles yet.",
       back: "All articles",

@@ -30,7 +30,7 @@ test("each zsh file sources the person's file of the same name", () => {
   }
 });
 
-test("the zsh .zshrc moves HISTFILE back out of Tacit's folder", () => {
+test("the zsh .zshrc moves HISTFILE back out of Feynest's folder", () => {
   const rc = zshStartupFiles()[".zshrc"];
   assert.match(rc, /if \[\[ "\$HISTFILE" == "\$ZDOTDIR\/\.zsh_history" \]\]/);
   // The guard must run before the person's .zshrc, which may set its own.
@@ -47,8 +47,8 @@ test("zsh launch points ZDOTDIR at the integration folder and remembers the pers
   assert.deepEqual(launch, {
     args: ["-l"],
     env: {
-      TACIT_PATH_FIRST: "/app/shims:/app/cli",
-      TACIT_USER_ZDOTDIR: "/Users/me",
+      FEYNEST_PATH_FIRST: "/app/shims:/app/cli",
+      FEYNEST_USER_ZDOTDIR: "/Users/me",
       ZDOTDIR: "/data/shell-integration/zsh",
     },
   });
@@ -61,20 +61,20 @@ test("an inherited ZDOTDIR is kept as the person's own", () => {
     pathFirst: ["/app/shims"],
     env: { HOME: "/Users/me", ZDOTDIR: "/Users/me/.config/zsh" },
   });
-  assert.equal(launch?.env.TACIT_USER_ZDOTDIR, "/Users/me/.config/zsh");
+  assert.equal(launch?.env.FEYNEST_USER_ZDOTDIR, "/Users/me/.config/zsh");
 });
 
-test("an inherited ZDOTDIR that is Tacit's own folder is never used, so files cannot source themselves", () => {
+test("an inherited ZDOTDIR that is Feynest's own folder is never used, so files cannot source themselves", () => {
   const launch = shellIntegrationLaunch({
     shell: "/bin/zsh",
     integrationDir: "/data/shell-integration",
     pathFirst: ["/app/shims"],
     env: { HOME: "/Users/me", ZDOTDIR: "/data/shell-integration/zsh" },
   });
-  assert.equal(launch?.env.TACIT_USER_ZDOTDIR, "/Users/me");
+  assert.equal(launch?.env.FEYNEST_USER_ZDOTDIR, "/Users/me");
 });
 
-test("bash launches interactive with Tacit's rc file", () => {
+test("bash launches interactive with Feynest's rc file", () => {
   const launch = shellIntegrationLaunch({
     shell: "/bin/bash",
     integrationDir: "/data/shell-integration",
@@ -98,7 +98,7 @@ test("fish keeps its login flag and adds an init command", () => {
 });
 
 test("the files are written whole, and a rewrite replaces them", () => {
-  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tacit-shell-")), "shell-integration");
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "feynest-shell-")), "shell-integration");
   writeShellIntegrationFiles(dir);
   fs.writeFileSync(path.join(dir, "zsh", ".zshrc"), "stale");
   writeShellIntegrationFiles(dir);
@@ -116,7 +116,7 @@ test("the files are written whole, and a rewrite replaces them", () => {
 // `claude` ahead of the shim, exactly as ~/.local/bin does on a real Mac.
 
 function fakeHome() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-shell-real-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-shell-real-"));
   const home = path.join(root, "home");
   const shims = path.join(root, "shims");
   fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
@@ -187,7 +187,7 @@ test("a shell terminal keeps the prepended folders' order through the integratio
   assert.deepEqual(launch.args, ["-l"]);
   assert.equal(launch.env.ZDOTDIR, "/data/shell-integration/zsh");
   // Same order as PATH itself: the shims were unshifted last, so they lead.
-  assert.equal(launch.env.TACIT_PATH_FIRST, "/app/cli/agent-shims:/app/cli");
+  assert.equal(launch.env.FEYNEST_PATH_FIRST, "/app/cli/agent-shims:/app/cli");
   assert.deepEqual(launch.env.PATH.split(":").slice(0, 2), ["/app/cli/agent-shims", "/app/cli"]);
 });
 

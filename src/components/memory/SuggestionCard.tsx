@@ -135,7 +135,7 @@ export function CuratorSuggestion({ item }: { item: CuratorReviewItem }) {
   const pos = reviews ? runPosition(reviews.items, item) : { index: 1, of: 1 };
   const working = busy || item.state === "applying" || item.state === "undoing";
   const run = async (act: "approve" | "reject") => {
-    const api = window.tacit?.curator;
+    const api = window.feynest?.curator;
     if (!api?.review) return;
     setBusy(true);
     try {

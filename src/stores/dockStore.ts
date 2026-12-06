@@ -14,7 +14,7 @@ export type DockId = (typeof DOCK_IDS)[number];
 
 export const DEFAULT_PINNED: readonly DockId[] = ["claude", "codex", "browser", "task", "note"];
 
-const STORAGE_KEY = "tacit.dock.pinned.v1";
+const STORAGE_KEY = "feynest.dock.pinned.v1";
 
 /** Known ids only, each once, in the order given; null when unusable. */
 export function normalizePinned(value: unknown): DockId[] | null {

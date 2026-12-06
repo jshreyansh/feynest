@@ -42,11 +42,11 @@ Tried, no gain: giving the animated elements their own compositing layer
 
 ## 4 Dec 2026: the bridge
 
-Every agent's Tacit tools came from its own MCP server process: the Node
+Every agent's Feynest tools came from its own MCP server process: the Node
 bridge, which in the app is Electron running as Node. Now each agent runs the
-native connector (`tacit-bridge/native/tacit-mcp.c`), which passes messages
-to `/mcp`, where Tacit serves the same tools in its main process
-(`tacit-bridge/src/endpoint.ts`). `TACIT_BRIDGE_NODE=1` brings the old one back.
+native connector (`feynest-bridge/native/feynest-mcp.c`), which passes messages
+to `/mcp`, where Feynest serves the same tools in its main process
+(`feynest-bridge/src/endpoint.ts`). `FEYNEST_BRIDGE_NODE=1` brings the old one back.
 
 | Per agent | RSS | Footprint |
 |---|---|---|

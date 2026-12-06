@@ -28,7 +28,7 @@ function commandOverrides(): Record<string, string> {
 export const useAgentAvailabilityStore = create<AgentAvailabilityStore>((set) => ({
   byId: {},
   load: async (refresh = false) => {
-    const detect = window.tacit?.agents?.detect;
+    const detect = window.feynest?.agents?.detect;
     if (!detect) return;
     try {
       const results = await detect({ commandOverrides: commandOverrides(), refresh });

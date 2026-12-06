@@ -200,6 +200,6 @@ export class ManagerRoleLog {
   }
 }
 
-export function getManagerRoleLogPath(tacitDir: string): string {
-  return path.join(tacitDir, "manager-sessions.jsonl");
+export function getManagerRoleLogPath(feynestDir: string): string {
+  return path.join(feynestDir, "manager-sessions.jsonl");
 }

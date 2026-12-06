@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { getTacitDataDir, resolveTacitInstance } from "../shared/tacit-instance";
+import { getFeynestDataDir, resolveFeynestInstance } from "../shared/feynest-instance";
 import {
   exportRecord,
   filesForScope,
@@ -12,17 +12,17 @@ import {
 } from "../shared/record-export";
 
 /**
- * `tacit record`: the decision record, read from its files, so it works with
+ * `feyn record`: the decision record, read from its files, so it works with
  * the app closed (SHR-46).
  *
- *   tacit record runs [--day D | --from D --to D]
- *   tacit record export (--run <id> | --day D | --from D --to D) [--out <dir>] [--with-transcripts]
+ *   feyn record runs [--day D | --from D --to D]
+ *   feyn record export (--run <id> | --day D | --from D --to D) [--out <dir>] [--with-transcripts]
  *
  * Without --out the entries go to stdout as JSON Lines, for jq, and what
  * was exported to stderr. With --out they're written to <dir>/entries.jsonl
  * with <dir>/manifest.json beside them, and --with-transcripts copies the
  * agents' transcripts the entries name into <dir>/transcripts.
- * TACIT_INSTANCE=dev reads the development app's record; --record-dir any other.
+ * FEYNEST_INSTANCE=dev reads the development app's record; --record-dir any other.
  */
 
 export const RECORD_USAGE =
@@ -55,7 +55,7 @@ function readFiles(dir: string, scope: RecordExportScope | null): RecordFile[] {
   try {
     names = fs.readdirSync(dir);
   } catch {
-    throw new Error(`No record at ${dir}. Is this the right app? TACIT_INSTANCE=dev reads the development one; --record-dir any folder.`);
+    throw new Error(`No record at ${dir}. Is this the right app? FEYNEST_INSTANCE=dev reads the development one; --record-dir any folder.`);
   }
   const wanted = scope ? filesForScope(names, scope) : filesForScope(names, { run: "" });
   return wanted.map((name) => ({ name, text: fs.readFileSync(path.join(dir, name), "utf8") }));
@@ -69,7 +69,7 @@ function writeWhole(file: string, text: string): void {
 }
 
 export function runRecordCommand(command: string | undefined, args: readonly string[], io: RecordIo, json: boolean, env = process.env): number {
-  const dir = flag(args, "--record-dir") ?? path.join(getTacitDataDir(resolveTacitInstance(env)), "record");
+  const dir = flag(args, "--record-dir") ?? path.join(getFeynestDataDir(resolveFeynestInstance(env)), "record");
 
   if (command === "runs") {
     const days = dayScope(args);
@@ -94,7 +94,7 @@ export function runRecordCommand(command: string | undefined, args: readonly str
       return 1;
     }
     if (!!run === !!days) {
-      io.stderr("Say what to export: --run <id> (from `tacit record runs`), or --day / --from --to.\n");
+      io.stderr("Say what to export: --run <id> (from `feyn record runs`), or --day / --from --to.\n");
       return 1;
     }
     const scope: RecordExportScope = run ? { run } : days!;

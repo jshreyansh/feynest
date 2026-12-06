@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import type { ProjectScanner } from "../electron/project-scanner.ts";
-import { buildGitWorktreeRemoveArgs } from "../hydra/src/cleanup.ts";
+import { buildGitWorktreeRemoveArgs } from "../axiom/src/cleanup.ts";
 import {
   buildGitWorktreeAddArgs,
   validateWorktreePath,
-} from "../hydra/src/spawn.ts";
+} from "../axiom/src/spawn.ts";
 import type { ProjectStore } from "./project-store.ts";
 import { ensureProjectTracked } from "./project-sync.ts";
 

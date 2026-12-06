@@ -7,10 +7,10 @@ import type { CaptureEvent, CaptureNodeRef, HandoffFile } from "../shared/captur
  * Where text pasted into an agent terminal came from (SHR-62).
  *
  * The clipboard has no "copied from" field and no change event, so this
- * keeps checkpoints: each time focus moves (between nodes, or Tacit losing
+ * keeps checkpoints: each time focus moves (between nodes, or Feynest losing
  * or regaining the window), main reads the clipboard and notes its
  * fingerprint. A change since the last checkpoint happened wherever focus
- * was in between. A copy command Tacit sees itself (⌘C in a node, a terminal
+ * was in between. A copy command Feynest sees itself (⌘C in a node, a terminal
  * copying its selection) is `observed`; a change found only by a checkpoint
  * is `inferred`, because a clipboard manager, a password manager clearing
  * it, or iPhone Universal Clipboard can change it under any node.
@@ -22,7 +22,7 @@ import type { CaptureEvent, CaptureNodeRef, HandoffFile } from "../shared/captur
  * terminal's next prompt, only to say whether that prompt contains it.
  */
 
-/** Where focus is: a canvas node, Tacit's own panels, or another app. */
+/** Where focus is: a canvas node, Feynest's own panels, or another app. */
 export type HandoffFocus = CaptureNodeRef | "app" | "external";
 
 type CopySource = { from: HandoffFocus; attribution: "observed" | "inferred"; at: string };
@@ -105,20 +105,20 @@ export class HandoffTracker {
     return keyedFingerprint(this.key, text);
   }
 
-  /** The Tacit window gained or lost focus. */
+  /** The Feynest window gained or lost focus. */
   windowFocusChanged(focused: boolean, clipboard: string | null): void {
     this.checkpoint(clipboard);
     this.windowFocused = focused;
   }
 
-  /** Focus moved to a node, or to Tacit's own panels (null). */
+  /** Focus moved to a node, or to Feynest's own panels (null). */
   nodeFocusChanged(node: CaptureNodeRef | null, clipboard: string | null): void {
     this.checkpoint(clipboard);
     this.nodeFocus = node ?? "app";
   }
 
   /**
-   * Tacit saw a copy command in `node`. When the clipboard didn't change
+   * Feynest saw a copy command in `node`. When the clipboard didn't change
    * (⌘C with nothing selected), nothing was copied.
    */
   copied(node: CaptureNodeRef, clipboard: string | null): void {
@@ -203,7 +203,7 @@ export class HandoffTracker {
     if (!clipboard) return;
     const fingerprint = this.fingerprint(clipboard);
     if (this.lastSeen === undefined) {
-      // The first look: whatever is there came from before Tacit was watching.
+      // The first look: whatever is there came from before Feynest was watching.
       this.lastSeen = fingerprint;
       return;
     }
@@ -235,7 +235,7 @@ export function isAgentHarness(harness: string | null): boolean {
 }
 
 
-/** Files dropped on an agent terminal, from Tacit's Files panel or another app. */
+/** Files dropped on an agent terminal, from Feynest's Files panel or another app. */
 export function fileDropEvent(files: HandoffFile[], to: CaptureNodeRef, fromFilesPanel: boolean): CaptureEvent {
   return { kind: "handoff", from: fromFilesPanel ? "app" : "external", to, via: "drop", attribution: "observed", by: "user", files };
 }

@@ -130,14 +130,14 @@ export function StashBox() {
   useEffect(() => {
     const onDragStart = () => setDragActive(true);
     const onDragEnd = () => setDragActive(false);
-    window.addEventListener("tacit:terminal-drag-active", onDragStart);
-    window.addEventListener("tacit:terminal-drag-end", onDragEnd);
+    window.addEventListener("feynest:terminal-drag-active", onDragStart);
+    window.addEventListener("feynest:terminal-drag-end", onDragEnd);
     return () => {
       window.removeEventListener(
-        "tacit:terminal-drag-active",
+        "feynest:terminal-drag-active",
         onDragStart,
       );
-      window.removeEventListener("tacit:terminal-drag-end", onDragEnd);
+      window.removeEventListener("feynest:terminal-drag-end", onDragEnd);
     };
   }, []);
 

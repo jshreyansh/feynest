@@ -30,9 +30,9 @@ test("the chat's width stays between 360 and 680", () => {
 });
 
 test("a saved width comes back, a damaged one gives the default", () => {
-  withStorage({ "tacit.chatDock.width.v1": "520" }, () => assert.equal(loadChatWidth(), 520));
-  withStorage({ "tacit.chatDock.width.v1": "wide" }, () => assert.equal(loadChatWidth(), CHAT_DOCK_DEFAULT_WIDTH));
-  withStorage({ "tacit.chatDock.width.v1": "9999" }, () => assert.equal(loadChatWidth(), 680));
+  withStorage({ "feynest.chatDock.width.v1": "520" }, () => assert.equal(loadChatWidth(), 520));
+  withStorage({ "feynest.chatDock.width.v1": "wide" }, () => assert.equal(loadChatWidth(), CHAT_DOCK_DEFAULT_WIDTH));
+  withStorage({ "feynest.chatDock.width.v1": "9999" }, () => assert.equal(loadChatWidth(), 680));
   withStorage({}, () => assert.equal(loadChatWidth(), CHAT_DOCK_DEFAULT_WIDTH));
 });
 
@@ -41,9 +41,9 @@ test("a drag is saved when it ends, not on every move", () => {
     const dock = useChatDockStore.getState();
     dock.setWidth(500);
     dock.setWidth(530);
-    assert.equal(store.has("tacit.chatDock.width.v1"), false);
+    assert.equal(store.has("feynest.chatDock.width.v1"), false);
     useChatDockStore.getState().commitWidth();
-    assert.equal(store.get("tacit.chatDock.width.v1"), "530");
+    assert.equal(store.get("feynest.chatDock.width.v1"), "530");
   });
 });
 

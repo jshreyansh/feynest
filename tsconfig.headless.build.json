@@ -26,6 +26,6 @@
     "electron/memory-service.ts",
     "electron/memory-index-generator.ts",
     "shared",
-    "hydra/src"
+    "axiom/src"
   ]
 }

@@ -4,7 +4,7 @@ import type { ProjectData, WorktreeData } from "../../types";
 import { displayFolderPath, projectMainWorktree } from "./panelProject";
 
 function homePath(): string {
-  return window.tacit?.app.homePath ?? "";
+  return window.feynest?.app.homePath ?? "";
 }
 
 /**

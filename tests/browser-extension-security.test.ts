@@ -26,7 +26,7 @@ test("the extension shares an explicitly active tab and cannot run raw eval acti
   assert.match(worker, /\/browser-connect\/revoke/);
 });
 
-test("packaged Tacit builds include the reviewable unpacked extension", () => {
+test("packaged Feynest builds include the reviewable unpacked extension", () => {
   const builder = fs.readFileSync(path.join(process.cwd(), "electron-builder.yml"), "utf8");
   assert.match(builder, /from:\s*browser-extension\s+to:\s*browser-extension/);
 });

@@ -45,7 +45,7 @@ export interface ChatNoteMessage {
   role: "note";
   id: string;
   /**
-   * `briefing`: the role briefing Tacit sent the agent, shown as a line.
+   * `briefing`: the role briefing Feynest sent the agent, shown as a line.
    * `background`: a background job reported and the agent took a turn on
    * its own; `text` is what it reported, when known.
    */

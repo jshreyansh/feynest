@@ -127,7 +127,7 @@ test("runs are listed with their goal, start, end and size, to find one to expor
 });
 
 test("the CLI writes entries and a manifest beside them, copies transcripts when asked, and says what's wrong with its arguments", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-record-export-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-record-export-"));
   try {
     const record = path.join(dir, "record");
     fs.mkdirSync(path.join(record, "transcripts", "claude"), { recursive: true });

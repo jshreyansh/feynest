@@ -7,20 +7,20 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 
-import { BridgeEndpoint, bridgeCallerFrom, type BridgeCaller } from "../tacit-bridge/src/endpoint.ts";
-import { listBridgeTools } from "../tacit-bridge/src/list-tools.ts";
-import { buildConnector } from "../tacit-bridge/native/build.mjs";
+import { BridgeEndpoint, bridgeCallerFrom, type BridgeCaller } from "../feynest-bridge/src/endpoint.ts";
+import { listBridgeTools } from "../feynest-bridge/src/list-tools.ts";
+import { buildConnector } from "../feynest-bridge/native/build.mjs";
 import { findBridgeConnector } from "../electron/agent-launch.ts";
 
 /**
- * The native connector (tacit-bridge/native/tacit-mcp.c) against the endpoint
- * that serves it (tacit-bridge/src/endpoint.ts), over a real HTTP server and
+ * The native connector (feynest-bridge/native/feynest-mcp.c) against the endpoint
+ * that serves it (feynest-bridge/src/endpoint.ts), over a real HTTP server and
  * a real port file: what an agent sees through it must be what the Node
  * bridge gave it.
  */
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-connector-test-"));
-const connector = path.join(dir, "tacit-mcp");
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-connector-test-"));
+const connector = path.join(dir, "feynest-mcp");
 const built = buildConnector(connector);
 const skip = built ? false : "the native connector can't be built here";
 
@@ -35,8 +35,8 @@ interface ApiCall {
   verified: string | null;
 }
 
-/** A stand-in for Tacit: its /mcp route, with a scripted API behind the tools. */
-class FakeTacit {
+/** A stand-in for Feynest: its /mcp route, with a scripted API behind the tools. */
+class FakeFeynest {
   calls: ApiCall[] = [];
   /** Answers per API path; a function may hold the call open. */
   answers = new Map<string, (call: ApiCall) => Promise<unknown> | unknown>();
@@ -45,7 +45,7 @@ class FakeTacit {
       const call = { method, path: apiPath, body, verified: caller.verified };
       this.calls.push(call);
       const answer = this.answers.get(apiPath);
-      if (!answer) throw new Error(`Tacit API ${method} ${apiPath} failed: 404 {"error":"no route"}`);
+      if (!answer) throw new Error(`Feynest API ${method} ${apiPath} failed: 404 {"error":"no route"}`);
       return (await answer(call)) as T;
     },
   });
@@ -61,7 +61,7 @@ class FakeTacit {
       let data = "";
       req.on("data", (c) => (data += c));
       req.on("end", async () => {
-        const proved = req.headers["x-tacit-terminal-token"] === TERMINAL_TOKEN ? String(req.headers["x-tacit-terminal"]) : null;
+        const proved = req.headers["x-feynest-terminal-token"] === TERMINAL_TOKEN ? String(req.headers["x-feynest-terminal"]) : null;
         const answer = await this.endpoint.handle(bridgeCallerFrom(req.headers, proved), JSON.parse(data));
         const text = answer.body === null ? "" : JSON.stringify(answer.body);
         res.writeHead(answer.status, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(text) });
@@ -144,30 +144,30 @@ class Agent {
   }
 }
 
-async function withTacit(run: (tacit: FakeTacit, portFile: string) => Promise<void>): Promise<void> {
-  const tacit = new FakeTacit();
+async function withFeynest(run: (feynest: FakeFeynest, portFile: string) => Promise<void>): Promise<void> {
+  const feynest = new FakeFeynest();
   const portFile = path.join(dir, `port-${Math.random().toString(16).slice(2)}`);
-  writePortFile(portFile, await tacit.start());
+  writePortFile(portFile, await feynest.start());
   try {
-    await run(tacit, portFile);
+    await run(feynest, portFile);
   } finally {
-    await tacit.stop();
+    await feynest.stop();
   }
 }
 
 const agentEnv = (portFile: string, extra: Record<string, string> = {}) => ({
-  TACIT_PORT_FILE: portFile,
-  TACIT_TERMINAL_ID: TERMINAL,
-  TACIT_TERMINAL_TOKEN: TERMINAL_TOKEN,
+  FEYNEST_PORT_FILE: portFile,
+  FEYNEST_TERMINAL_ID: TERMINAL,
+  FEYNEST_TERMINAL_TOKEN: TERMINAL_TOKEN,
   ...extra,
 });
 
 test("the agent gets the same server and tools through the connector as from the Node bridge", { skip }, async () => {
-  await withTacit(async (_tacit, portFile) => {
+  await withFeynest(async (_feynest, portFile) => {
     const agent = new Agent(agentEnv(portFile));
     const init = await agent.initialize();
-    assert.equal(init.result.serverInfo.name, "tacit");
-    assert.match(init.result.instructions, /Tacit memory/);
+    assert.equal(init.result.serverInfo.name, "feynest");
+    assert.match(init.result.instructions, /Feynest memory/);
     const listed = await agent.request("tools/list");
     const viaNode = await listBridgeTools();
     assert.deepEqual(
@@ -180,42 +180,42 @@ test("the agent gets the same server and tools through the connector as from the
   });
 });
 
-test("a tool call reaches Tacit as the proved terminal and its answer comes back", { skip }, async () => {
-  await withTacit(async (tacit, portFile) => {
-    tacit.answers.set("/browser/mine", () => ({ browsers: [{ id: "browser-1", title: "Docs" }] }));
+test("a tool call reaches Feynest as the proved terminal and its answer comes back", { skip }, async () => {
+  await withFeynest(async (feynest, portFile) => {
+    feynest.answers.set("/browser/mine", () => ({ browsers: [{ id: "browser-1", title: "Docs" }] }));
     const agent = new Agent(agentEnv(portFile));
     await agent.initialize();
     const result = await agent.callTool("browser_list");
     assert.equal(result.result.isError, undefined);
     assert.match(result.result.content[0].text, /"browser-1"/);
-    assert.deepEqual(tacit.calls.map((c) => [c.method, c.path, c.verified]), [["GET", "/browser/mine", TERMINAL]]);
+    assert.deepEqual(feynest.calls.map((c) => [c.method, c.path, c.verified]), [["GET", "/browser/mine", TERMINAL]]);
     await agent.exit();
   });
 });
 
 test("without its proof the terminal's calls go unproved, in a session of their own", { skip }, async () => {
-  await withTacit(async (tacit, portFile) => {
-    tacit.answers.set("/browser/mine", () => ({ browsers: [] }));
+  await withFeynest(async (feynest, portFile) => {
+    feynest.answers.set("/browser/mine", () => ({ browsers: [] }));
     const proved = new Agent(agentEnv(portFile));
-    const unproved = new Agent(agentEnv(portFile, { TACIT_TERMINAL_TOKEN: "wrong" }));
+    const unproved = new Agent(agentEnv(portFile, { FEYNEST_TERMINAL_TOKEN: "wrong" }));
     await proved.callTool("browser_list");
     await unproved.callTool("browser_list");
-    assert.deepEqual(tacit.calls.map((c) => c.verified), [TERMINAL, null]);
-    assert.equal(tacit.endpoint.sessionCount, 2);
+    assert.deepEqual(feynest.calls.map((c) => c.verified), [TERMINAL, null]);
+    assert.equal(feynest.endpoint.sessionCount, 2);
     await proved.exit();
     await unproved.exit();
   });
 });
 
 test("a long call doesn't hold up another", { skip }, async () => {
-  await withTacit(async (tacit, portFile) => {
+  await withFeynest(async (feynest, portFile) => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    tacit.answers.set(`/terminal/${TERMINAL}/handover`, async () => {
+    feynest.answers.set(`/terminal/${TERMINAL}/handover`, async () => {
       await held;
       return { ok: true };
     });
-    tacit.answers.set("/browser/mine", () => ({ browsers: [] }));
+    feynest.answers.set("/browser/mine", () => ({ browsers: [] }));
     const agent = new Agent(agentEnv(portFile));
     await agent.initialize();
     agent.send({ jsonrpc: "2.0", id: 100, method: "tools/call", params: { name: "update_handover", arguments: { body: "notes" } } });
@@ -229,10 +229,10 @@ test("a long call doesn't hold up another", { skip }, async () => {
   });
 });
 
-test("Tacit's refusal reaches the agent as a tool error, as from the Node bridge", { skip }, async () => {
-  await withTacit(async (tacit, portFile) => {
-    tacit.answers.set("/browser/action", () => {
-      throw new Error(`Tacit API POST /browser/action failed: 409 ${JSON.stringify({ error: "No browser is wired", code: "not_wired" })}`);
+test("Feynest's refusal reaches the agent as a tool error, as from the Node bridge", { skip }, async () => {
+  await withFeynest(async (feynest, portFile) => {
+    feynest.answers.set("/browser/action", () => {
+      throw new Error(`Feynest API POST /browser/action failed: 409 ${JSON.stringify({ error: "No browser is wired", code: "not_wired" })}`);
     });
     const agent = new Agent(agentEnv(portFile));
     const result = await agent.callTool("browser_snapshot");
@@ -242,8 +242,8 @@ test("Tacit's refusal reaches the agent as a tool error, as from the Node bridge
   });
 });
 
-test("a Tacit that restarted on another port is found again, without a new handshake", { skip }, async () => {
-  const first = new FakeTacit();
+test("a Feynest that restarted on another port is found again, without a new handshake", { skip }, async () => {
+  const first = new FakeFeynest();
   const portFile = path.join(dir, "port-restart");
   writePortFile(portFile, await first.start());
   first.answers.set("/browser/mine", () => ({ browsers: [], from: "first" }));
@@ -252,7 +252,7 @@ test("a Tacit that restarted on another port is found again, without a new hands
   assert.match((await agent.callTool("browser_list")).result.content[0].text, /first/);
   await first.stop();
 
-  const second = new FakeTacit();
+  const second = new FakeFeynest();
   writePortFile(portFile, await second.start());
   second.answers.set("/browser/mine", () => ({ browsers: [], from: "second" }));
   try {
@@ -264,20 +264,20 @@ test("a Tacit that restarted on another port is found again, without a new hands
   }
 });
 
-test("with Tacit gone, a request gets an error with its id instead of no answer", { skip }, async () => {
+test("with Feynest gone, a request gets an error with its id instead of no answer", { skip }, async () => {
   const portFile = path.join(dir, "port-gone");
   // A port nothing listens on.
   const probe = http.createServer();
   await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
   writePortFile(portFile, (probe.address() as { port: number }).port);
   await new Promise((resolve) => probe.close(resolve));
-  const agent = new Agent(agentEnv(portFile, { TACIT_MCP_PATIENCE_MS: "300" }));
+  const agent = new Agent(agentEnv(portFile, { FEYNEST_MCP_PATIENCE_MS: "300" }));
   agent.send({ jsonrpc: "2.0", id: "call-7", method: "tools/list", params: {} });
   const deadline = Date.now() + 10_000;
   while (!agent.lines.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
   const [answer] = agent.lines as any[];
   assert.equal(answer.id, "call-7");
-  assert.match(answer.error.message, /could not reach Tacit/);
+  assert.match(answer.error.message, /could not reach Feynest/);
   // A notification gets nothing back, even when it can't be sent.
   agent.send({ jsonrpc: "2.0", method: "notifications/initialized" });
   await new Promise((r) => setTimeout(r, 800));
@@ -285,20 +285,20 @@ test("with Tacit gone, a request gets an error with its id instead of no answer"
   await agent.exit();
 });
 
-test("the memory brief Tacit wrote becomes the server's instructions; other files don't", { skip }, async () => {
-  await withTacit(async (_tacit, portFile) => {
-    const brief = path.join(os.tmpdir(), `tacit-memory-${TERMINAL}-test.md`);
+test("the memory brief Feynest wrote becomes the server's instructions; other files don't", { skip }, async () => {
+  await withFeynest(async (_feynest, portFile) => {
+    const brief = path.join(os.tmpdir(), `feynest-memory-${TERMINAL}-test.md`);
     fs.writeFileSync(brief, "BRIEF: the person prefers tabs.\n");
-    const elsewhere = path.join(dir, "tacit-memory-elsewhere.md");
+    const elsewhere = path.join(dir, "feynest-memory-elsewhere.md");
     fs.writeFileSync(elsewhere, "SECRET\n");
     try {
-      const reads = new Agent(agentEnv(portFile, { TACIT_MEMORY_DELIVERED: "0", TACIT_MEMORY_BRIEF_FILE: brief }));
+      const reads = new Agent(agentEnv(portFile, { FEYNEST_MEMORY_DELIVERED: "0", FEYNEST_MEMORY_BRIEF_FILE: brief }));
       assert.match((await reads.initialize()).result.instructions, /BRIEF: the person prefers tabs/);
-      const refused = new Agent(agentEnv(portFile, { TACIT_MEMORY_DELIVERED: "0", TACIT_MEMORY_BRIEF_FILE: elsewhere }));
+      const refused = new Agent(agentEnv(portFile, { FEYNEST_MEMORY_DELIVERED: "0", FEYNEST_MEMORY_BRIEF_FILE: elsewhere }));
       const instructions = (await refused.initialize()).result.instructions;
       assert.doesNotMatch(instructions, /SECRET/);
-      assert.match(instructions, /Tacit memory/);
-      const delivered = new Agent(agentEnv(portFile, { TACIT_MEMORY_DELIVERED: "1" }));
+      assert.match(instructions, /Feynest memory/);
+      const delivered = new Agent(agentEnv(portFile, { FEYNEST_MEMORY_DELIVERED: "1" }));
       assert.match((await delivered.initialize()).result.instructions, /Your launch instructions contain the memory guidance/);
       await Promise.all([reads.exit(), refused.exit(), delivered.exit()]);
     } finally {
@@ -308,10 +308,10 @@ test("the memory brief Tacit wrote becomes the server's instructions; other file
 });
 
 test("the connector is used only where it was built and isn't turned off", () => {
-  const server = "/app/Resources/tacit-bridge/tacit-bridge.js";
-  const there = (file: string) => file === "/app/Resources/tacit-bridge/tacit-mcp";
-  assert.equal(findBridgeConnector(server, {}, there), "/app/Resources/tacit-bridge/tacit-mcp");
-  assert.equal(findBridgeConnector(server, { TACIT_BRIDGE_NODE: "1" }, there), null);
+  const server = "/app/Resources/feynest-bridge/feynest-bridge.js";
+  const there = (file: string) => file === "/app/Resources/feynest-bridge/feynest-mcp";
+  assert.equal(findBridgeConnector(server, {}, there), "/app/Resources/feynest-bridge/feynest-mcp");
+  assert.equal(findBridgeConnector(server, { FEYNEST_BRIDGE_NODE: "1" }, there), null);
   assert.equal(findBridgeConnector(server, {}, () => false), null);
 });
 

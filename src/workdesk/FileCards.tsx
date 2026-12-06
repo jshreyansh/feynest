@@ -79,7 +79,7 @@ function TextLines({ path, modified }: { path: string; modified: number }) {
   const [lines, setLines] = useState<string[]>([]);
   useEffect(() => {
     let cancelled = false;
-    void window.tacit.fs.readFile(path).then((result) => {
+    void window.feynest.fs.readFile(path).then((result) => {
       if (cancelled) return;
       if ("content" in result && typeof result.content === "string") setLines(result.content.split("\n").slice(0, 12));
     });

@@ -76,7 +76,7 @@ test('failed sync rolls back SQLite and in-memory state; forget remains forgotte
 });
 
 test('a persisted index is rebuilt from current markdown, including deletions and status changes',async()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tacit-index-test-')), dbPath=path.join(dir,'index.sqlite');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'feynest-index-test-')), dbPath=path.join(dir,'index.sqlite');
   try {
     let e=new MemorySearchEngine({dbPath,embedder:null,modelId:'none'});e.syncNotes([note('gone'),note('changed')]);e.close();
     e=new MemorySearchEngine({dbPath,embedder:null,modelId:'none'});e.syncNotes([note('changed',{status:'pending'})]);
@@ -221,8 +221,8 @@ test('utility timeouts clear pending work and do not silently use legacy search'
   const r=await e.searchDetailed('neon retrieval',{notes:[]});assert.equal(p.killed,true);assert.deepEqual(r.hits,[]);assert.match(r.coverage.reason!,/timed out/);e.dispose();
 });
 
-test('recorded sessions read only masked Tacit copies and withhold ambiguous workdesks and missing folders',async()=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tacit-recorded-'));
+test('recorded sessions read only masked Feynest copies and withhold ambiguous workdesks and missing folders',async()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'feynest-recorded-'));
   try {
     fs.mkdirSync(path.join(root,'transcripts/codex'),{recursive:true});
     const link=(id:string,canvas:string)=>({kind:'session',provider:'codex',session_id:id,canvas});
@@ -316,7 +316,7 @@ import { RecallService } from '../electron/recall-service.ts';
 import { CaptureService } from '../electron/capture-service.ts';
 
 async function apiHarness() {
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tacit-engine-api-'));
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'feynest-engine-api-'));
   const record=path.join(root,'record'), store=new MemoryStore(path.join(root,'memory'),path.join(root,'no-native'),()=>null);
   const service=await SearchService.create({resources:path.resolve('resources/memory-engine'),index:path.join(root,'index.sqlite'),record,keyword:true});
   class InProcessUtility extends EventEmitter {
@@ -368,7 +368,7 @@ test('query_memory HTTP route supports listing, status gates, explicit history a
 });
 
 test('incomplete record scan fails closed instead of treating partial provenance as scope proof',async()=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tacit-provenance-budget-'));
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'feynest-provenance-budget-'));
   try {
     fs.writeFileSync(path.join(root,'2026-12-02.jsonl'),JSON.stringify({kind:'session',canvas:'desk-a',provider:'codex',session_id:'a'}));
     const r=await readRecordedSessions(root,{maxRecordBytes:1});assert.deepEqual(r.chunks,[]);assert.match(r.problem!,/provenance is incomplete/);

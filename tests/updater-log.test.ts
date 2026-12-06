@@ -6,7 +6,7 @@ import path from "node:path";
 import { UpdaterLog } from "../electron/updater-log";
 
 function scratch(): { dir: string; cleanup: () => void } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-updater-log-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-updater-log-"));
   return { dir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -15,12 +15,12 @@ test("every decision is recorded with the reason that produced it", () => {
   try {
     const log = new UpdaterLog(dir);
     log.record({ outcome: "up-to-date", reason: "not-newer", currentVersion: "0.39.14", remoteVersion: "0.39.14" });
-    log.record({ outcome: "skipped", reason: "location-not-writable", detail: "/Volumes/Tacit" });
+    log.record({ outcome: "skipped", reason: "location-not-writable", detail: "/Volumes/Feynest" });
 
     const entries = log.read();
     assert.equal(entries.length, 2);
     assert.equal(entries[0]?.reason, "not-newer");
-    assert.equal(entries[1]?.detail, "/Volumes/Tacit");
+    assert.equal(entries[1]?.detail, "/Volumes/Feynest");
     // Without a timestamp, "it checked" and "it checked an hour ago" are the
     // same line, and the second is the one that explains a stale app.
     assert.match(entries[0]?.at ?? "", /^\d{4}-\d{2}-\d{2}T/);

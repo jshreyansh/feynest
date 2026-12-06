@@ -5,7 +5,7 @@
  * A download that silently does nothing is one of the cheapest ways to lose a
  * session: the user assumes the embedded browser cannot do it, opens Chrome,
  * and everything after that is invisible to the record. So downloads work — but
- * on Tacit's terms, not the page's:
+ * on Feynest's terms, not the page's:
  *
  *  - **The page never picks the path.** The destination is always the OS
  *    Downloads folder; the page contributes a *name*, which is sanitised down

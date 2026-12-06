@@ -16,7 +16,7 @@ import { useWaitingElsewhere } from "../attention/waiting";
 import { ViewControls } from "./ViewControls";
 import { formatShortcut, useShortcutStore } from "../stores/shortcutStore";
 import { useT } from "../i18n/useT";
-import tacitMark from "../assets/tacit-mark.png";
+import feynestMark from "../assets/feynest-mark.png";
 import { useEffect, useRef, useState } from "react";
 import { useDockStore } from "../stores/dockStore";
 import { useUpdaterStore } from "../stores/updaterStore";
@@ -68,8 +68,8 @@ function HubIcon() {
       className="inline-block h-[18px] w-[18px]"
       style={{
         backgroundColor: "currentColor",
-        maskImage: `url(${tacitMark})`,
-        WebkitMaskImage: `url(${tacitMark})`,
+        maskImage: `url(${feynestMark})`,
+        WebkitMaskImage: `url(${feynestMark})`,
         maskSize: "contain",
         WebkitMaskSize: "contain",
         maskRepeat: "no-repeat",

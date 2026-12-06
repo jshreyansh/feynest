@@ -36,7 +36,7 @@ const canonicalPath = articlePath(locale, entry.id);
 const alternatePaths: Partial<Record<Locale, string>> = {
   zh: canonicalPath,
 };
-const title = `${entry.data.seoTitle ?? entry.data.title} · Tacit`;
+const title = `${entry.data.seoTitle ?? entry.data.title} · Feynest`;
 const cover = entry.data.cover ?? "/hero-canvas.png";
 const structuredData = {
   "@context": "https://schema.org",
@@ -50,11 +50,11 @@ const structuredData = {
   mainEntityOfPage: absoluteUrl(Astro.site, canonicalPath),
   author: {
     "@type": "Organization",
-    name: "Tacit",
+    name: "Feynest",
   },
   publisher: {
     "@type": "Organization",
-    name: "Tacit",
+    name: "Feynest",
     logo: {
       "@type": "ImageObject",
       url: absoluteUrl(Astro.site, "/icon.png"),

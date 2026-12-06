@@ -90,7 +90,7 @@ function formatWhen(iso: string): string {
 }
 
 
-// Any agent Tacit launches with its bridge tools can hold the role: the role
+// Any agent Feynest launches with its bridge tools can hold the role: the role
 // is those tools plus the briefing, and every adapter in
 // shared/agent-adapters.ts gets both. Shell and Lazygit terminals aren't
 // agent loops, so they have no adapter and aren't offered.
@@ -314,7 +314,7 @@ export function WorkspaceManagerPill() {
    */
   useEffect(() => {
     if (!managerTerminal) return;
-    window.tacit.managerRole?.set({
+    window.feynest.managerRole?.set({
       terminalId: managerTerminal.id,
       cli: managerTerminal.type,
       canvasId: activeCanvas?.id ?? null,
@@ -331,7 +331,7 @@ export function WorkspaceManagerPill() {
 
   useEffect(() => {
     let cancelled = false;
-    void window.tacit.managerRole
+    void window.feynest.managerRole
       .listSessions()
       .then((rows) => {
         if (!cancelled) setHistory(rows);
@@ -384,7 +384,7 @@ export function WorkspaceManagerPill() {
     }
     setSending(true);
     try {
-      const result = await window.tacit.managerChat.send(
+      const result = await window.feynest.managerChat.send(
         {
           terminalId: managerTerminal.id,
           ptyId,
@@ -454,7 +454,7 @@ export function WorkspaceManagerPill() {
     );
   }, [managerTerminal]);
   const toggleShortcut = useShortcutStore((s) => s.shortcuts.toggleManagerChat);
-  const isMac = (window.tacit?.app.platform ?? "darwin") === "darwin";
+  const isMac = (window.feynest?.app.platform ?? "darwin") === "darwin";
   const shortcutLabel = formatShortcut(toggleShortcut, isMac);
   const [dragging, setDragging] = useState(false);
 
@@ -589,7 +589,7 @@ export function WorkspaceManagerPill() {
   const stopTurn = useCallback(() => {
     if (!managerTerminal) return;
     const ptyId = getLivePtyId(managerTerminal.id);
-    if (ptyId != null) window.tacit.terminal.input(ptyId, "\x1b");
+    if (ptyId != null) window.feynest.terminal.input(ptyId, "\x1b");
   }, [managerTerminal]);
 
 
@@ -804,12 +804,12 @@ export function WorkspaceManagerPill() {
                 borderColor: running ? "color-mix(in srgb, var(--cyan) 40%, transparent)" : undefined,
               }}
               onDragOver={(e) => {
-                if (!e.dataTransfer.types.includes("Files") && !e.dataTransfer.types.includes("application/x-tacit-file")) return;
+                if (!e.dataTransfer.types.includes("Files") && !e.dataTransfer.types.includes("application/x-feynest-file")) return;
                 e.preventDefault();
                 e.stopPropagation();
               }}
               onDrop={(e) => {
-                const fromPanel = e.dataTransfer.getData("application/x-tacit-file");
+                const fromPanel = e.dataTransfer.getData("application/x-feynest-file");
                 if (!fromPanel && e.dataTransfer.files.length === 0) return;
                 e.preventDefault();
                 e.stopPropagation();

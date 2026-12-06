@@ -41,9 +41,11 @@ function getClaudeGlobalConfigFile(home: string): string {
   return path.join(home, ".claude.json");
 }
 
-const PLUGIN_KEY = "tacit@tacit";
+const PLUGIN_KEY = "feynest@feynest";
+/** What this plugin was registered as before Feynest was renamed from Tacit. */
+const LEGACY_PLUGIN_KEYS = ["tacit@tacit"];
 const CODEX_COMPUTER_USE_MCP_SERVER_NAME = "computer-use";
-const CLAUDE_COMPUTER_USE_MCP_SERVER_NAME = "tacit-computer-use";
+const CLAUDE_COMPUTER_USE_MCP_SERVER_NAME = "feynest-computer-use";
 const CODEX_HOOKS_FEATURE_FLAG = "hooks";
 const CODEX_LEGACY_HOOKS_FEATURE_FLAG = "codex_hooks";
 type CodexHooksFeatureFlag =
@@ -95,8 +97,8 @@ function isClaudePluginCurrent(filePath: string, sourceDir: string): boolean {
 }
 
 /**
- * Register the tacit plugin in installed_plugins.json.
- * Preserves all other plugin entries. Only mutates the tacit entry.
+ * Register the feynest plugin in installed_plugins.json.
+ * Preserves all other plugin entries. Only mutates the feynest entry.
  */
 function registerClaudePlugin(
   filePath: string,
@@ -133,6 +135,7 @@ function registerClaudePlugin(
   });
 
   data.plugins[PLUGIN_KEY] = userEntries;
+  for (const key of LEGACY_PLUGIN_KEYS) delete data.plugins[key];
   writeInstalledPlugins(filePath, data);
   return true;
 }
@@ -173,6 +176,12 @@ function ensurePluginEnabled(settingsFile: string, sourceDir: string): void {
     enabled[PLUGIN_KEY] = true;
     data.enabledPlugins = enabled;
     changed = true;
+  }
+  for (const key of LEGACY_PLUGIN_KEYS) {
+    if (key in enabled) {
+      delete enabled[key];
+      changed = true;
+    }
   }
 
   const scriptPath = path.join(sourceDir, "scripts", "memory-session-start.sh");
@@ -265,15 +274,15 @@ function removeClaudeComputerUseMcp(globalConfigFile: string): void {
   writeJsonAtomic(globalConfigFile, data);
 }
 
-const TACIT_COMPUTER_USE_SIGNATURE_RE =
-  /mcp[-/\\]+computer-use-server|TACIT_COMPUTER_USE_|computer-use-instructions\.md/;
+const FEYNEST_COMPUTER_USE_SIGNATURE_RE =
+  /mcp[-/\\]+computer-use-server|FEYNEST_COMPUTER_USE_|computer-use-instructions\.md/;
 
-function isTacitComputerUseConfig(lines: string[]): boolean {
-  return lines.some((line) => TACIT_COMPUTER_USE_SIGNATURE_RE.test(line));
+function isFeynestComputerUseConfig(lines: string[]): boolean {
+  return lines.some((line) => FEYNEST_COMPUTER_USE_SIGNATURE_RE.test(line));
 }
 
 // Strip a `[tableName]` block only when its content matches a known legacy
-// Tacit Computer Use signature. This keeps user-managed MCPs that happen
+// Feynest Computer Use signature. This keeps user-managed MCPs that happen
 // to use the generic `computer-use` server name.
 function removeTomlTableIf(
   content: string,
@@ -337,15 +346,15 @@ function removeTomlDottedKeysIf(
 // eventually triggering TOML duplicate-key errors that prevented Codex from
 // starting. This helper repairs already-polluted config.toml files on upgrade.
 //
-// The signatures are scoped to Tacit computer-use entries — either the
+// The signatures are scoped to Feynest computer-use entries — either the
 // MCP server path component (`mcp-computer-use-server` or
 // `mcp/computer-use-server`, including `\\`-escaped variants on Windows) or
-// the env-var prefix (`TACIT_COMPUTER_USE_*`) — so unrelated user keys
+// the env-var prefix (`FEYNEST_COMPUTER_USE_*`) — so unrelated user keys
 // remain untouched.
 const LEGACY_ORPHAN_ARGS_RE =
   /^\s*args\s*=\s*\[[^\n]*mcp[-/\\]+computer-use-server[^\n]*\]\s*$/;
 const LEGACY_ORPHAN_ENV_RE =
-  /^\s*env\s*=\s*\{[^\n]*TACIT_COMPUTER_USE_[^\n]*\}\s*$/;
+  /^\s*env\s*=\s*\{[^\n]*FEYNEST_COMPUTER_USE_[^\n]*\}\s*$/;
 
 function removeLegacyComputerUseOrphans(content: string): string {
   if (!content) return content;
@@ -373,10 +382,10 @@ function removeCodexComputerUseMcp(home: string): void {
         removeTomlTableIf(
           content,
           `mcp_servers.${CODEX_COMPUTER_USE_MCP_SERVER_NAME}`,
-          isTacitComputerUseConfig,
+          isFeynestComputerUseConfig,
         ),
         `mcp_servers.${CODEX_COMPUTER_USE_MCP_SERVER_NAME}`,
-        isTacitComputerUseConfig,
+        isFeynestComputerUseConfig,
       ),
     ).trimEnd() + "\n";
   if (nextContent === content) return;
@@ -392,7 +401,37 @@ function removeComputerUseMcpRegistration(home: string): void {
 
 // Skill manifest — tracks which skills we installed and at which version
 
-const MANIFEST_FILE = ".tacit-skills.json";
+const MANIFEST_FILE = ".feynest-skills.json";
+/** Skill manifests this app wrote under its earlier name. */
+const LEGACY_MANIFEST_FILES = [".tacit-skills.json"];
+
+/**
+ * Links the app made under its earlier name that the current app does not
+ * ship (Tacit's `axiom` was `hydra`, `using-feynest` was `using-tacit`).
+ * Only symlinks named in the old manifest are removed, then the old manifest.
+ */
+function removeLegacySkillLinks(targetDir: string, current: Set<string>): void {
+  for (const file of LEGACY_MANIFEST_FILES) {
+    const manifestPath = path.join(targetDir, file);
+    let skills: string[] = [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as { skills?: unknown };
+      skills = Array.isArray(parsed.skills) ? parsed.skills.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      continue;
+    }
+    for (const name of skills) {
+      if (current.has(name)) continue;
+      const link = path.join(targetDir, name);
+      try {
+        if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link);
+      } catch {}
+    }
+    try {
+      fs.unlinkSync(manifestPath);
+    } catch {}
+  }
+}
 
 interface SkillManifest {
   version: string;
@@ -460,6 +499,7 @@ function installSkillLinksTo(
   if (currentSkills.length === 0) return;
 
   fs.mkdirSync(targetDir, { recursive: true });
+  removeLegacySkillLinks(targetDir, new Set(currentSkills));
 
   const oldManifest = readManifest(targetDir);
 
@@ -571,7 +611,7 @@ const LIFECYCLE_HOOK_EVENTS = [
   "PostCompact",
 ] as const;
 
-const LIFECYCLE_MARKER = "tacit-hook.mjs";
+const LIFECYCLE_MARKER = "feynest-hook.mjs";
 
 /**
  * Hook scripts this app installed under earlier names. Before the rename,
@@ -581,7 +621,7 @@ const LIFECYCLE_MARKER = "tacit-hook.mjs";
  * ("hook exited with code 1"). Treating them as ours lets the next install
  * replace them and an uninstall remove them.
  */
-const LEGACY_LIFECYCLE_MARKERS = ["termcanvas-hook.mjs"];
+const LEGACY_LIFECYCLE_MARKERS = ["termcanvas-hook.mjs", "tacit-hook.mjs"];
 
 function isOwnHookEntry(entry: {
   hooks?: Array<{ command?: string }>;
@@ -726,8 +766,8 @@ function versionForCodexHookIdentity(value: unknown): string {
 /**
  * Events Codex runs without a matcher, so its hook identity has none. A
  * matcher in our hash for these made it differ from Codex's, so Codex asked
- * the person to review Tacit's Stop and UserPromptSubmit hooks again after
- * every Tacit launch rewrote the trust records, and a new Codex worker sat on
+ * the person to review Feynest's Stop and UserPromptSubmit hooks again after
+ * every Feynest launch rewrote the trust records, and a new Codex worker sat on
  * that review screen (seen 10 Oct, codex-cli 0.157.1).
  */
 const CODEX_EVENTS_WITHOUT_MATCHER: ReadonlySet<(typeof CODEX_HOOK_EVENTS)[number]> = new Set([
@@ -1059,7 +1099,7 @@ function ownCodexHookGroupIndex(
   };
   const index = (data.hooks?.[eventName] ?? []).findIndex(isOwnHookEntry);
   if (index === -1) {
-    throw new Error(`Tacit's ${eventName} hook is missing from ${hooksFile}`);
+    throw new Error(`Feynest's ${eventName} hook is missing from ${hooksFile}`);
   }
   return index;
 }
@@ -1130,15 +1170,15 @@ export function installSkillLinks({
     ensurePluginEnabled(getClaudeSettingsFile(home), sourceDir);
     ensureLifecycleHooks(
       getClaudeSettingsFile(home),
-      path.join(sourceDir, "scripts", "tacit-hook.mjs"),
+      path.join(sourceDir, "scripts", "feynest-hook.mjs"),
     );
     ensureCodexHooks(
-      path.join(sourceDir, "scripts", "tacit-hook.mjs"),
+      path.join(sourceDir, "scripts", "feynest-hook.mjs"),
       home,
     );
     ensureCodexHookTrustStates(
       home,
-      path.join(sourceDir, "scripts", "tacit-hook.mjs"),
+      path.join(sourceDir, "scripts", "feynest-hook.mjs"),
     );
     ensureCodexFeatureFlag(home);
     removeComputerUseMcpRegistration(home);
@@ -1173,15 +1213,15 @@ export function ensureSkillLinks({
     ensurePluginEnabled(getClaudeSettingsFile(home), sourceDir);
     ensureLifecycleHooks(
       getClaudeSettingsFile(home),
-      path.join(sourceDir, "scripts", "tacit-hook.mjs"),
+      path.join(sourceDir, "scripts", "feynest-hook.mjs"),
     );
     ensureCodexHooks(
-      path.join(sourceDir, "scripts", "tacit-hook.mjs"),
+      path.join(sourceDir, "scripts", "feynest-hook.mjs"),
       home,
     );
     ensureCodexHookTrustStates(
       home,
-      path.join(sourceDir, "scripts", "tacit-hook.mjs"),
+      path.join(sourceDir, "scripts", "feynest-hook.mjs"),
     );
     ensureCodexFeatureFlag(home);
     removeComputerUseMcpRegistration(home);

@@ -1,6 +1,6 @@
 // Which curator runs, as the person chose it: none (the default), the local
 // Qwen3 model, or an agent terminal they already have. Main-process only; the
-// renderer reaches it through the narrow `curator:*` IPC (window.tacit.curator).
+// renderer reaches it through the narrow `curator:*` IPC (window.feynest.curator).
 // v1 is confirm-only: nothing here turns on automatic admission or graduation,
 // and every proposal waits for the person's review.
 import fs from "node:fs";

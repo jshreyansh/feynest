@@ -3,7 +3,7 @@ import {
   listWorkbenches as listWorkflows,
   type WorkbenchRecord as WorkflowRecord,
   type WorkbenchStatus as WorkflowStatus,
-} from "../hydra/src/workflow-store.ts";
+} from "../axiom/src/workflow-store.ts";
 
 const ACTIVE_WORKFLOW_STATUSES = new Set<WorkflowStatus>([
   "active",

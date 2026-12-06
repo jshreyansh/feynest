@@ -7,7 +7,7 @@ import { useNotificationStore } from "../stores/notificationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 
 async function open(editor: EditorInfo, target: EditorTarget, t: ReturnType<typeof useT>): Promise<void> {
-  const result = await window.tacit.editor.open(editor.id, target);
+  const result = await window.feynest.editor.open(editor.id, target);
   if (result.ok) return;
   const message =
     result.reason === "not_found"

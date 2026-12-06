@@ -1,6 +1,6 @@
 /**
  * Drives one browser page the way a person uses it, from the main process,
- * over the debugging connection Tacit already holds to every guest page
+ * over the debugging connection Feynest already holds to every guest page
  * (docs/architecture/browser-agents.md, Stage 2).
  *
  * - Frames: every frame, including ones from other sites that run in their
@@ -100,7 +100,7 @@ export class PageDriver {
   /** Called before each input event: throws to stop an agent mid-way (the person pressed Stop). */
   checkpoint: (() => void) | null = null;
   /**
-   * Whether Tacit's window has its keyboard on this page. A key the page doesn't take goes
+   * Whether Feynest's window has its keyboard on this page. A key the page doesn't take goes
    * back to the window, to whatever has the keyboard there (an agent's own terminal, where
    * Escape stops it). Null where there's no window to ask.
    */
@@ -227,10 +227,10 @@ export class PageDriver {
     if (!info) throw new DriverError("That frame is gone: the page changed. Take a new snapshot.", "stale");
     let contextId = this.worlds.get(frameId);
     if (contextId === undefined) {
-      const made = await this.send("Page.createIsolatedWorld", { frameId, worldName: "tacit", grantUniveralAccess: false }, info.sessionId);
+      const made = await this.send("Page.createIsolatedWorld", { frameId, worldName: "feynest", grantUniveralAccess: false }, info.sessionId);
       contextId = made.executionContextId as number;
       await this.send("Runtime.evaluate", { expression: PAGE_SCRIPT, contextId, returnByValue: true }, info.sessionId);
-      await this.send("Runtime.evaluate", { expression: `__tacit.startAt(${this.refFloor})`, contextId, returnByValue: true }, info.sessionId);
+      await this.send("Runtime.evaluate", { expression: `__feynest.startAt(${this.refFloor})`, contextId, returnByValue: true }, info.sessionId);
       this.worlds.set(frameId, contextId);
     }
     return { sessionId: info.sessionId, contextId };
@@ -263,7 +263,7 @@ export class PageDriver {
       const prefix = this.prefixOf(frameId);
       let snap: { entries: SnapshotEntry[]; truncated: boolean; url: string; title: string };
       try {
-        snap = await this.evalIn(frameId, "__tacit.snapshot({ max: 3000 })");
+        snap = await this.evalIn(frameId, "__feynest.snapshot({ max: 3000 })");
       } catch {
         continue; // A frame that can't be read (about:blank mid-load, gone): left out.
       }
@@ -291,7 +291,7 @@ export class PageDriver {
   /** The handle, in its parent frame, of the <iframe> holding a frame. */
   private async ownerRef(frameId: string, parentId: string): Promise<string | null> {
     const { sessionId, objectId } = await this.ownerObject(frameId, parentId);
-    const r = await this.send("Runtime.callFunctionOn", { functionDeclaration: "function () { return globalThis.__tacit.refFor.call(this); }", objectId, returnByValue: true }, sessionId);
+    const r = await this.send("Runtime.callFunctionOn", { functionDeclaration: "function () { return globalThis.__feynest.refFor.call(this); }", objectId, returnByValue: true }, sessionId);
     return r.result.value ?? null;
   }
 
@@ -391,9 +391,9 @@ export class PageDriver {
     this.guardDialog();
     const { frameId, ref } = await this.frameOfRef(qref);
     if (frameId !== this.rootFrameId) await this.revealFrame(frameId);
-    const at = await this.evalIn(frameId, `__tacit.actionable(${JSON.stringify(ref)}, ${JSON.stringify({ enabled: !!opts.enabled })})`, { awaitPromise: true });
+    const at = await this.evalIn(frameId, `__feynest.actionable(${JSON.stringify(ref)}, ${JSON.stringify({ enabled: !!opts.enabled })})`, { awaitPromise: true });
     if (!at.ok) throw new DriverError(at.message, at.reason);
-    const hit = await this.evalIn(frameId, `__tacit.hit(${JSON.stringify(ref)}, ${at.x}, ${at.y})`);
+    const hit = await this.evalIn(frameId, `__feynest.hit(${JSON.stringify(ref)}, ${at.x}, ${at.y})`);
     if (!hit.ok) throw new DriverError(hit.message, "covered");
     if (frameId !== this.rootFrameId) {
       const reach = await this.frameHit(frameId, at.x, at.y);
@@ -494,7 +494,7 @@ export class PageDriver {
     // After a click into a frame, the keyboard arrives there a moment later: ask once it has.
     await this.settleFocus();
     for (const frameId of (await this.frameMap()).keys()) {
-      if (await this.evalIn(frameId, "__tacit.focusedIsPassword()").catch(() => false)) return true;
+      if (await this.evalIn(frameId, "__feynest.focusedIsPassword()").catch(() => false)) return true;
     }
     return false;
   }
@@ -541,7 +541,7 @@ export class PageDriver {
 
   /**
    * Keys go only to a page that has the keyboard: one sent to a page that hasn't would land
-   * wherever the keyboard is in Tacit's window. A click in the page gives it the keyboard at
+   * wherever the keyboard is in Feynest's window. A click in the page gives it the keyboard at
    * once; a moment's grace covers the window catching up.
    */
   private async hasKeyboard(): Promise<boolean> {
@@ -559,7 +559,7 @@ export class PageDriver {
       await new Promise((r) => setTimeout(r, 20));
     }
     throw new DriverError(
-      "This page doesn't have the keyboard: something else in Tacit has it (the person may be typing there), so nothing was sent. Click in the page where you want to type, then type or press.",
+      "This page doesn't have the keyboard: something else in Feynest has it (the person may be typing there), so nothing was sent. Click in the page where you want to type, then type or press.",
       "no_keyboard",
     );
   }
@@ -658,24 +658,24 @@ export class PageDriver {
   /** Whether text can be typed into it: a field, a text area, or editable text. */
   async refIsEditable(qref: string): Promise<boolean> {
     const { frameId, ref } = await this.frameOfRef(qref);
-    return !!(await this.evalIn(frameId, `__tacit.isEditable(${JSON.stringify(ref)})`));
+    return !!(await this.evalIn(frameId, `__feynest.isEditable(${JSON.stringify(ref)})`));
   }
 
   async refIsPassword(qref: string): Promise<boolean> {
     const { frameId, ref } = await this.frameOfRef(qref);
-    return !!(await this.evalIn(frameId, `__tacit.isPassword(${JSON.stringify(ref)})`));
+    return !!(await this.evalIn(frameId, `__feynest.isPassword(${JSON.stringify(ref)})`));
   }
 
   async describe(qref: string): Promise<string> {
     const { frameId, ref } = await this.frameOfRef(qref);
-    return (await this.evalIn(frameId, `__tacit.describe(${JSON.stringify(ref)})`)) ?? qref;
+    return (await this.evalIn(frameId, `__feynest.describe(${JSON.stringify(ref)})`)) ?? qref;
   }
 
   /** What a click on a ref would do, for asking first (shared/browser-permission.ts). */
   async clickInfoOf(qref: string): Promise<ClickInfo | null> {
     await this.init();
     const { frameId, ref } = await this.frameOfRef(qref);
-    return (await this.evalIn(frameId, `__tacit.clickInfo(${JSON.stringify(ref)})`)) ?? null;
+    return (await this.evalIn(frameId, `__feynest.clickInfo(${JSON.stringify(ref)})`)) ?? null;
   }
 
   /**
@@ -695,13 +695,13 @@ export class PageDriver {
         const lx = x - off.x, ly = y - off.y;
         if (lx < 0 || ly < 0) continue;
         if (!(await this.frameHit(id, lx, ly)).ok) continue;
-        const info = await this.evalIn(id, `__tacit.clickAt(${lx}, ${ly})`);
+        const info = await this.evalIn(id, `__feynest.clickAt(${lx}, ${ly})`);
         if (info) return info;
       } catch {
         // A frame that went away while looking: the next one, or the page.
       }
     }
-    return this.rootFrameId ? ((await this.evalIn(this.rootFrameId, `__tacit.clickAt(${x}, ${y})`)) ?? null) : null;
+    return this.rootFrameId ? ((await this.evalIn(this.rootFrameId, `__feynest.clickAt(${x}, ${y})`)) ?? null) : null;
   }
 
   /** What has the keyboard, in whichever frame has it, for a key press that could send. */
@@ -709,7 +709,7 @@ export class PageDriver {
     await this.init();
     await this.settleFocus();
     for (const frameId of (await this.frameMap()).keys()) {
-      const info = await this.evalIn(frameId, "__tacit.focusInfo()").catch(() => null);
+      const info = await this.evalIn(frameId, "__feynest.focusInfo()").catch(() => null);
       if (info) return info;
     }
     return null;
@@ -718,7 +718,7 @@ export class PageDriver {
   /** Clears a field's text, focused, so what's typed next replaces it. */
   async clearField(qref: string): Promise<void> {
     const { frameId, ref } = await this.frameOfRef(qref);
-    await this.evalIn(frameId, `(() => { const e = __tacit.el(${JSON.stringify(ref)}); if (!e) return false; e.focus(); if ('select' in e && typeof e.select === 'function') e.select(); else { const s = getSelection(); const r = document.createRange(); r.selectNodeContents(e); s.removeAllRanges(); s.addRange(r); } return true; })()`);
+    await this.evalIn(frameId, `(() => { const e = __feynest.el(${JSON.stringify(ref)}); if (!e) return false; e.focus(); if ('select' in e && typeof e.select === 'function') e.select(); else { const s = getSelection(); const r = document.createRange(); r.selectNodeContents(e); s.removeAllRanges(); s.addRange(r); } return true; })()`);
     await this.press("Backspace");
   }
 
@@ -726,7 +726,7 @@ export class PageDriver {
     const { frameId, ref } = await this.frameOfRef(qref);
     // Stop pressed while the list was being found: checked right before it changes.
     this.checkpoint?.();
-    const r = await this.evalIn(frameId, `(() => { const e = __tacit.el(${JSON.stringify(ref)}); if (!e || e.tagName !== 'SELECT') return { error: 'That is not a list to choose from (a <select>).' }; const want = ${JSON.stringify(values)}; const opts = Array.from(e.options); const match = (o) => want.some((w) => w === o.value || w.trim().toLowerCase() === o.textContent.trim().toLowerCase()); if (e.multiple) { for (const o of opts) o.selected = match(o); } else { const o = opts.find(match); if (o) o.selected = true; } const chosen = opts.filter((o) => o.selected && match(o)).map((o) => o.textContent.trim()); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return { chosen }; })()`);
+    const r = await this.evalIn(frameId, `(() => { const e = __feynest.el(${JSON.stringify(ref)}); if (!e || e.tagName !== 'SELECT') return { error: 'That is not a list to choose from (a <select>).' }; const want = ${JSON.stringify(values)}; const opts = Array.from(e.options); const match = (o) => want.some((w) => w === o.value || w.trim().toLowerCase() === o.textContent.trim().toLowerCase()); if (e.multiple) { for (const o of opts) o.selected = match(o); } else { const o = opts.find(match); if (o) o.selected = true; } const chosen = opts.filter((o) => o.selected && match(o)).map((o) => o.textContent.trim()); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return { chosen }; })()`);
     if (r.error) throw new DriverError(r.error, "not_select");
     if (!r.chosen.length) throw new DriverError(`None of ${values.map((v) => `"${v}"`).join(", ")} is an option there.`, "no_option");
     return r.chosen;
@@ -734,14 +734,14 @@ export class PageDriver {
 
   async isChecked(qref: string): Promise<boolean> {
     const { frameId, ref } = await this.frameOfRef(qref);
-    return !!(await this.evalIn(frameId, `(() => { const e = __tacit.el(${JSON.stringify(ref)}); return !!e && (e.checked === true || e.getAttribute('aria-checked') === 'true'); })()`));
+    return !!(await this.evalIn(frameId, `(() => { const e = __feynest.el(${JSON.stringify(ref)}); return !!e && (e.checked === true || e.getAttribute('aria-checked') === 'true'); })()`));
   }
 
   async setFiles(qref: string, files: readonly string[]): Promise<void> {
     const { frameId, ref } = await this.frameOfRef(qref);
-    const obj = await this.evalIn(frameId, `__tacit.control(${JSON.stringify(ref)})`, { byValue: false });
+    const obj = await this.evalIn(frameId, `__feynest.control(${JSON.stringify(ref)})`, { byValue: false });
     if (!obj?.objectId) throw new DriverError("That ref is gone: take a new snapshot.", "stale");
-    const isFile = await this.evalIn(frameId, `(() => { const e = __tacit.control(${JSON.stringify(ref)}); return !!e && e.tagName === 'INPUT' && e.type === 'file'; })()`);
+    const isFile = await this.evalIn(frameId, `(() => { const e = __feynest.control(${JSON.stringify(ref)}); return !!e && e.tagName === 'INPUT' && e.type === 'file'; })()`);
     if (!isFile) throw new DriverError("That isn't a file picker (an <input type=file>).", "not_file_input");
     const { sessionId } = await this.world(frameId);
     this.checkpoint?.();
@@ -760,15 +760,15 @@ export class PageDriver {
         return false;
       };
       if (cond.url !== undefined && this.page.getURL().includes(cond.url)) return `The address has "${cond.url}".`;
-      if (cond.text !== undefined && (await anyFrame(`__tacit.textIncludes(${JSON.stringify(cond.text)})`))) return `"${cond.text}" is on the page.`;
-      if (cond.gone !== undefined && !(await anyFrame(`__tacit.textIncludes(${JSON.stringify(cond.gone)})`))) return `"${cond.gone}" is gone.`;
+      if (cond.text !== undefined && (await anyFrame(`__feynest.textIncludes(${JSON.stringify(cond.text)})`))) return `"${cond.text}" is on the page.`;
+      if (cond.gone !== undefined && !(await anyFrame(`__feynest.textIncludes(${JSON.stringify(cond.gone)})`))) return `"${cond.gone}" is gone.`;
       if (cond.ref !== undefined) {
         const { frameId, ref } = await this.frameOfRef(cond.ref).catch(() => ({ frameId: "", ref: "" }));
-        if (frameId && (await this.evalIn(frameId, `__tacit.refVisible(${JSON.stringify(ref)})`).catch(() => false))) return `${cond.ref} is shown.`;
+        if (frameId && (await this.evalIn(frameId, `__feynest.refVisible(${JSON.stringify(ref)})`).catch(() => false))) return `${cond.ref} is shown.`;
       }
       if (cond.refGone !== undefined) {
         const { frameId, ref } = await this.frameOfRef(cond.refGone).catch(() => ({ frameId: "", ref: "" }));
-        if (!frameId || !(await this.evalIn(frameId, `__tacit.refVisible(${JSON.stringify(ref)})`).catch(() => false))) return `${cond.refGone} is gone.`;
+        if (!frameId || !(await this.evalIn(frameId, `__feynest.refVisible(${JSON.stringify(ref)})`).catch(() => false))) return `${cond.refGone} is gone.`;
       }
       if (Date.now() >= deadline) throw new DriverError("What you waited for didn't happen in time.", "timeout");
       await new Promise((r) => setTimeout(r, 250));

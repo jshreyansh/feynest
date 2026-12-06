@@ -1,8 +1,8 @@
 {
-  "run": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z",
+  "run": "/Users/openclaw/Library/Caches/feynest-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z",
   "toolCalls": [
-    "mcp__tacit__curation_job",
-    "mcp__tacit__submit_curation"
+    "mcp__feynest__curation_job",
+    "mcp__feynest__submit_curation"
   ],
   "modelUsage": {
     "claude-sonnet-5-5": {
@@ -25,10 +25,10 @@
   "durationMs": 5764,
   "transcriptSha256": "b4c10ec8bdd4bdb675004b2c839fd6a1a80a9a77dc315566a07fd15a2c5ca223",
   "checks": {
-    "run": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z",
-    "home": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/home",
-    "userdata": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/userdata",
-    "memory": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/home/.tacit-dev/memory",
+    "run": "/Users/openclaw/Library/Caches/feynest-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z",
+    "home": "/Users/openclaw/Library/Caches/feynest-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/home",
+    "userdata": "/Users/openclaw/Library/Caches/feynest-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/userdata",
+    "memory": "/Users/openclaw/Library/Caches/feynest-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/home/.feynest-dev/memory",
     "results": [
       {
         "name": "unconfigured off; local unavailable",
@@ -127,7 +127,7 @@
         "scope": "workdesk",
         "name": "changelog-line-format-keep-each-changelog-line-under-80-characters-and-e",
         "status": "active",
-        "filePath": "/Users/openclaw/Library/Caches/tacit-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/home/.tacit-dev/memory/workdesks/canvas-mx78w105-1/changelog-line-format-keep-each-changelog-line-under-80-characters-and-e.md",
+        "filePath": "/Users/openclaw/Library/Caches/feynest-cm-e2e/live-agent-curator/2026-12-03T07-40-16-919Z/home/.feynest-dev/memory/workdesks/canvas-mx78w105-1/changelog-line-format-keep-each-changelog-line-under-80-characters-and-e.md",
         "version": 1
       }
     }

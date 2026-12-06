@@ -1,8 +1,8 @@
-// T-62: seeds an isolated Tacit's memory, tasks and curator reviews for the
+// T-62: seeds an isolated Feynest's memory, tasks and curator reviews for the
 // Memory panel's screenshots (panel.mjs). Everything goes through the real
 // store, task store and curator controller, so the panel reads real data.
 //
-//   npx tsx eval/memory/compounding/prove/panel-seed.ts <tacitDir> <workdeskId> <folder> <worktree> [phase]
+//   npx tsx eval/memory/compounding/prove/panel-seed.ts <feynestDir> <workdeskId> <folder> <worktree> [phase]
 //
 // phase "before" (default): tasks, notes in every layer (versions, a
 // supersession, a forgotten note, a waiting note, procedures with uses), and
@@ -14,10 +14,10 @@ import { MemoryCuratorController, type CuratorEpisode } from "../../../../electr
 import { TaskStore } from "../../../../electron/task-store";
 import { reviewItems } from "../../../../electron/curator-review";
 
-const [tacitDir, workdeskId, folder, worktree, phase = "before"] = process.argv.slice(2);
-if (!tacitDir || !workdeskId || !folder || !worktree) throw new Error("usage: panel-seed.ts <tacitDir> <workdeskId> <folder> <worktree> [phase]");
+const [feynestDir, workdeskId, folder, worktree, phase = "before"] = process.argv.slice(2);
+if (!feynestDir || !workdeskId || !folder || !worktree) throw new Error("usage: panel-seed.ts <feynestDir> <workdeskId> <folder> <worktree> [phase]");
 
-const store = new MemoryStore(path.join(tacitDir, "memory"), path.join(tacitDir, "no-native"), () => null);
+const store = new MemoryStore(path.join(feynestDir, "memory"), path.join(feynestDir, "no-native"), () => null);
 const place: MemoryPlace = { workdeskId, folder, worktree: null };
 const branch: MemoryPlace = { workdeskId, folder, worktree };
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -50,7 +50,7 @@ if (phase === "after") {
 }
 
 // Tasks the notes were learned on.
-const tasks = new TaskStore(path.join(tacitDir, "tasks"));
+const tasks = new TaskStore(path.join(feynestDir, "tasks"));
 const t1 = tasks.create(workdeskId, { title: "Draft the 1.5 changelog", folder }, "you");
 const t2 = tasks.create(workdeskId, { title: "Fix the CSV export on long sheets", folder }, "you");
 const t3 = tasks.create(workdeskId, { title: "Write the release checklist", folder }, "you");
@@ -175,7 +175,7 @@ const run0 = curator.propose(
 const e1 = episode("ep-release", t3, ago(1.1), [{ text: "Regenerate the changelog right before tagging, not earlier.", ref: "record:r-regen" }], [], folder, [{ line: "The release check passes after regenerating", how: "saw", ref: `check:${t3.id}#1` }]);
 const run1 = curator.propose(
   [
-    { kind: "procedure", scope: "folder", name: "regenerate-changelog-before-tag", description: "Regenerate the changelog right before tagging", body: ["## Steps", "1. pnpm changes:build", "2. Commit CHANGELOG.md on its own", "3. Then tag"].join("\n"), evidence: ["record:r-regen", `task:${t3.id}#1`, `check:${t3.id}#1`], episode: e1.id, runner: "claude", why: "You asked for this order on T-3; the agent followed it and Tacit saw the release check pass." },
+    { kind: "procedure", scope: "folder", name: "regenerate-changelog-before-tag", description: "Regenerate the changelog right before tagging", body: ["## Steps", "1. pnpm changes:build", "2. Commit CHANGELOG.md on its own", "3. Then tag"].join("\n"), evidence: ["record:r-regen", `task:${t3.id}#1`, `check:${t3.id}#1`], episode: e1.id, runner: "claude", why: "You asked for this order on T-3; the agent followed it and Feynest saw the release check pass." },
   ],
   [e1],
   place,

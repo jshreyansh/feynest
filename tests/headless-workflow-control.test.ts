@@ -8,7 +8,7 @@ import { ServerEventBus } from "../headless-runtime/event-bus.ts";
 import { launchTrackedTerminal } from "../headless-runtime/terminal-launch.ts";
 import { ProjectStore } from "../headless-runtime/project-store.ts";
 import { createWorkflowControl } from "../headless-runtime/workflow-control.ts";
-import { AssignmentManager } from "../hydra/src/assignment/manager.ts";
+import { AssignmentManager } from "../axiom/src/assignment/manager.ts";
 import {
   FakePtyManager,
   addProjectWithMainWorktree,
@@ -34,7 +34,7 @@ function initRepo(repoPath: string): void {
     cwd: repoPath,
     stdio: "pipe",
   });
-  execFileSync("git", ["config", "user.name", "Tacit Test"], {
+  execFileSync("git", ["config", "user.name", "Feynest Test"], {
     cwd: repoPath,
     stdio: "pipe",
   });
@@ -44,15 +44,15 @@ function initRepo(repoPath: string): void {
 }
 
 function withLeadTerminal<T>(terminalId: string, fn: () => Promise<T> | T): Promise<T> {
-  const previous = process.env.TACIT_TERMINAL_ID;
-  process.env.TACIT_TERMINAL_ID = terminalId;
+  const previous = process.env.FEYNEST_TERMINAL_ID;
+  process.env.FEYNEST_TERMINAL_ID = terminalId;
   return Promise.resolve()
     .then(fn)
     .finally(() => {
       if (previous === undefined) {
-        delete process.env.TACIT_TERMINAL_ID;
+        delete process.env.FEYNEST_TERMINAL_ID;
       } else {
-        process.env.TACIT_TERMINAL_ID = previous;
+        process.env.FEYNEST_TERMINAL_ID = previous;
       }
     });
 }
@@ -84,7 +84,7 @@ function writeSlimResult(
     resultFile,
     JSON.stringify(
       {
-        schema_version: "hydra/result/v0.1",
+        schema_version: "axiom/result/v0.1",
         workbench_id: payload.workflowId,
         assignment_id: payload.assignmentId,
         run_id: payload.runId,
@@ -99,7 +99,7 @@ function writeSlimResult(
   return reportFile;
 }
 
-test("workflow-linked terminal exits do not emit workflow completion before the Hydra contract exists", async () => {
+test("workflow-linked terminal exits do not emit workflow completion before the Axiom contract exists", async () => {
   const workspaceDir = createWorkspaceFixture({});
   const projectStore = new ProjectStore();
   addProjectWithMainWorktree(projectStore, workspaceDir, "workflow-events");
@@ -329,7 +329,7 @@ test("Lead-driven workflow HTTP routes init, dispatch, watch, approve, complete,
       );
       assert.equal(cleaned.status, 200);
       assert.equal(
-        fs.existsSync(path.join(repoPath, ".hydra", "workbenches", workflowId)),
+        fs.existsSync(path.join(repoPath, ".axiom", "workbenches", workflowId)),
         false,
       );
     });

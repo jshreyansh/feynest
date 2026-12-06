@@ -13,7 +13,7 @@ export function useWorktreeDiff(worktreePath: string | null) {
   );
 
   useEffect(() => {
-    if (!worktreePath || !window.tacit) {
+    if (!worktreePath || !window.feynest) {
       return;
     }
 
@@ -23,7 +23,7 @@ export function useWorktreeDiff(worktreePath: string | null) {
     const fetchDiff = () => {
       const currentRequest = ++requestSeq;
       useLeftPanelRepoStore.getState().beginDiffLoad(worktreePath);
-      window.tacit.project.diff(worktreePath).then((result) => {
+      window.feynest.project.diff(worktreePath).then((result) => {
         if (!active || currentRequest !== requestSeq) return;
         useLeftPanelRepoStore.getState().resolveDiffLoad(
           worktreePath,
@@ -37,8 +37,8 @@ export function useWorktreeDiff(worktreePath: string | null) {
 
     fetchDiff();
 
-    window.tacit.git.watch(worktreePath);
-    const removeGitChanged = window.tacit.git.onChanged((changedPath) => {
+    window.feynest.git.watch(worktreePath);
+    const removeGitChanged = window.feynest.git.onChanged((changedPath) => {
       if (changedPath === worktreePath) fetchDiff();
     });
 
@@ -47,15 +47,15 @@ export function useWorktreeDiff(worktreePath: string | null) {
     };
     const handleFocus = () => fetchDiff();
 
-    window.addEventListener("tacit:worktree-activity", handleActivity);
+    window.addEventListener("feynest:worktree-activity", handleActivity);
     window.addEventListener("focus", handleFocus);
 
     return () => {
       active = false;
       requestSeq += 1;
-      window.tacit.git.unwatch(worktreePath);
+      window.feynest.git.unwatch(worktreePath);
       removeGitChanged();
-      window.removeEventListener("tacit:worktree-activity", handleActivity);
+      window.removeEventListener("feynest:worktree-activity", handleActivity);
       window.removeEventListener("focus", handleFocus);
     };
   }, [worktreePath]);

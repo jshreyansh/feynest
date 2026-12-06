@@ -34,7 +34,7 @@ export function useTurnUndo(terminalId: string, chatMode: boolean): {
 
   const notify = (text: string) => useNotificationStore.getState().notify("info", text);
   const redo = () => {
-    void window.tacit.turns.redo(terminalId).then((result) => {
+    void window.feynest.turns.redo(terminalId).then((result) => {
       if (result?.ok) notify(t["turnUndo.redone"]);
       else if (result) useNotificationStore.getState().notify("error", t["turnUndo.redoFailed"](result.message ?? result.reason));
     });
@@ -51,7 +51,7 @@ export function useTurnUndo(terminalId: string, chatMode: boolean): {
       composer.setDraft(composer.draft ? `${composer.draft}\n${note}` : note);
     } else {
       const ptyId = getTerminalPtyId(terminalId);
-      if (ptyId !== null) window.tacit.terminal.input(ptyId, note);
+      if (ptyId !== null) window.feynest.terminal.input(ptyId, note);
     }
   };
 

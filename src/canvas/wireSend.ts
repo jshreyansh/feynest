@@ -115,7 +115,7 @@ async function deliver(
   const found = findTerminal(to.id);
   const ptyId = getLivePtyId(to.id);
   if (!found || ptyId == null) return { ok: false, detail: "That terminal isn't running." };
-  const result = await window.tacit.wires.sendToTerminal({
+  const result = await window.feynest.wires.sendToTerminal({
     target: {
       terminalId: to.id,
       ptyId,

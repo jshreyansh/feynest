@@ -1,6 +1,6 @@
 /**
- * Who is calling: each terminal Tacit starts gets a credential of its own,
- * derived from a secret made at launch, so a call to Tacit's local API can say
+ * Who is calling: each terminal Feynest starts gets a credential of its own,
+ * derived from a secret made at launch, so a call to Feynest's local API can say
  * which terminal it comes from and be believed. The launch token (in the port
  * file) only says the caller is on this Mac; anything that acts on a terminal's
  * behalf, such as driving the browser wired to it, needs this.
@@ -11,10 +11,10 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 /** The environment variable a terminal's credential travels in. */
-export const TERMINAL_TOKEN_ENV = "TACIT_TERMINAL_TOKEN";
+export const TERMINAL_TOKEN_ENV = "FEYNEST_TERMINAL_TOKEN";
 /** The request headers the tool server sends them in. */
-export const TERMINAL_ID_HEADER = "x-tacit-terminal";
-export const TERMINAL_TOKEN_HEADER = "x-tacit-terminal-token";
+export const TERMINAL_ID_HEADER = "x-feynest-terminal";
+export const TERMINAL_TOKEN_HEADER = "x-feynest-terminal-token";
 
 const TERMINAL_ID = /^[A-Za-z0-9._-]{1,128}$/;
 

@@ -32,21 +32,21 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
   init: async () => {
     // @ts-expect-error -- auth API added by preload agent
-    if (!window.tacit?.auth) {
+    if (!window.feynest?.auth) {
       set({ loading: false });
       return;
     }
     try {
       const [user, deviceId] = await Promise.all([
         // @ts-expect-error -- auth API added by preload agent
-        window.tacit.auth.getUser(),
+        window.feynest.auth.getUser(),
         // @ts-expect-error -- auth API added by preload agent
-        window.tacit.auth.getDeviceId(),
+        window.feynest.auth.getDeviceId(),
       ]);
       set({ user, deviceId, loading: false });
 
       // @ts-expect-error -- auth API added by preload agent
-      window.tacit.auth.onAuthStateChange((user: AuthUser | null) => {
+      window.feynest.auth.onAuthStateChange((user: AuthUser | null) => {
         set({ user });
       });
     } catch {
@@ -56,11 +56,11 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
   login: async () => {
     // @ts-expect-error -- auth API added by preload agent
-    if (!window.tacit?.auth) return;
+    if (!window.feynest?.auth) return;
     set({ loginPending: true });
     try {
       // @ts-expect-error -- auth API added by preload agent
-      const result = await window.tacit.auth.login();
+      const result = await window.feynest.auth.login();
       set({
         loginPending: false,
         loginError: result.ok ? null : (result.error ?? null),
@@ -73,9 +73,9 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
   logout: async () => {
     // @ts-expect-error -- auth API added by preload agent
-    if (!window.tacit?.auth) return;
+    if (!window.feynest?.auth) return;
     // @ts-expect-error -- auth API added by preload agent
-    await window.tacit.auth.logout();
+    await window.feynest.auth.logout();
     set({ user: null });
   },
 

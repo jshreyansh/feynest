@@ -17,16 +17,16 @@ import type {
   ProjectInstructionsStatus,
   SetUpProjectInstructionsResult,
 } from "../shared/project-instructions";
-import { HYDRA_INSTRUCTIONS } from "../hydra/src/init";
+import { AXIOM_INSTRUCTIONS } from "../axiom/src/init";
 import { TASK_INSTRUCTIONS } from "./task-instructions";
 
 const execFileAsync = promisify(execFile);
 
 /**
- * The instructions Tacit offers to add to a project, so agents there know
- * its commands. Tasks and Notes work in any folder; the multi-agent (Hydra)
+ * The instructions Feynest offers to add to a project, so agents there know
+ * its commands. Tasks and Notes work in any folder; the multi-agent (Axiom)
  * section only where git is, since its workers each get a git branch. Older
- * versions of Tacit added it to folders without git too; setting up such a
+ * versions of Feynest added it to folders without git too; setting up such a
  * folder takes it out. Both are written to AGENTS.md, with CLAUDE.md
  * importing it (shared/agent-instructions.ts).
  *
@@ -93,8 +93,8 @@ async function sectionsFor(dir: string): Promise<{
 }> {
   const inGit = await isInGitRepo(dir);
   return inGit
-    ? { sections: [HYDRA_INSTRUCTIONS, TASK_INSTRUCTIONS], withdrawn: [], inGit }
-    : { sections: [TASK_INSTRUCTIONS], withdrawn: [HYDRA_INSTRUCTIONS], inGit };
+    ? { sections: [AXIOM_INSTRUCTIONS, TASK_INSTRUCTIONS], withdrawn: [], inGit }
+    : { sections: [TASK_INSTRUCTIONS], withdrawn: [AXIOM_INSTRUCTIONS], inGit };
 }
 
 export async function checkProjectInstructions(
@@ -126,7 +126,7 @@ export async function setUpProjectInstructions(
   if (holdsHomeFolder(folder, homeDir)) {
     return {
       ok: false,
-      error: "Tacit doesn't add agent instructions to your home folder: every agent started anywhere under it would read them.",
+      error: "Feynest doesn't add agent instructions to your home folder: every agent started anywhere under it would read them.",
     };
   }
   try {

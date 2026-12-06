@@ -7,7 +7,7 @@ import type { ChatJob } from "../shared/chat-jobs";
 
 const job: ChatJob = { id: "shell-1", kind: "shell", name: "sleep", state: "running", canStop: true };
 function setup(stopJob: (terminalId: string, jobId: string) => Promise<boolean>, patch: Partial<ChatJob> = {}) {
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { setTimeout, clearTimeout, tacit: { chat: { stopJob } } } });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { setTimeout, clearTimeout, feynest: { chat: { stopJob } } } });
   useManagerChatStore.setState({ transcripts: { t3: { ...EMPTY_TRANSCRIPT, jobs: [{ ...job, ...patch }] } } });
 }
 

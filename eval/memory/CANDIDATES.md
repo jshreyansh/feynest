@@ -6,7 +6,7 @@ Run from the `memory-engine-pilot` worktree on macOS with Python 3.12 at
 ```sh
 /usr/local/bin/python3 eval/memory/setup-candidates.py
 /usr/local/bin/python3 eval/memory/candidate-smoke.py
-node --experimental-strip-types eval/memory/engine-eval.ts --config ~/.tacit-memory-pilot/runners.json
+node --experimental-strip-types eval/memory/engine-eval.ts --config ~/.feynest-memory-pilot/runners.json
 ```
 
 Setup is the **only online stage**: it downloads official PyPI/npm packages,
@@ -15,7 +15,7 @@ configuration. It never reads notes or sessions. Dependency locks are in
 `candidate-dependencies/`. Setup checks the 1.5 GiB free-space floor during
 subprocesses; no global packages, CLI hooks, MCP registration or live-app
 configuration are installed. Models and all runtime state stay under the
-pilot directory. `TACIT_MEMORY_PILOT` overrides that directory for setup and
+pilot directory. `FEYNEST_MEMORY_PILOT` overrides that directory for setup and
 the runners (the harness separately accepts `--data`).
 
 The shell runners use macOS `sandbox-exec` to deny **all networking**, including

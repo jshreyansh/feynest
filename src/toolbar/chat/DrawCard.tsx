@@ -21,7 +21,7 @@ export function DrawCard({ view, running }: { view: CanvasToolView; running: boo
     if (id && element) setPicture(thumbnailOf(id));
     else if (file) {
       let gone = false;
-      window.tacit.fileTiles.inspect(file.path).then(
+      window.feynest.fileTiles.inspect(file.path).then(
         (info) => !gone && setPicture(info.ok && info.kind === "image" && info.url ? info.url : null),
         () => !gone && setPicture(null),
       );

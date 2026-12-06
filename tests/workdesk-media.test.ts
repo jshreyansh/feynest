@@ -36,17 +36,17 @@ test("names: no folders or odd characters, the extension from the content, a pas
   assert.equal(mediaFileName(42, "png", NOW), "Pasted 2026-11-23 at 14.05.09.png");
 });
 
-test("saved under .tacit/media in the workdesk folder, kept out of git, the same file once", () => {
+test("saved under .feynest/media in the workdesk folder, kept out of git, the same file once", () => {
   const root = folder();
   const a = saveWorkdeskMedia([root], root, PNG, "shot.png", NOW);
   const again = saveWorkdeskMedia([root], root, PNG, "shot.png", NOW);
-  assert.deepEqual(a, { ok: true, path: path.join(root, ".tacit", "media", "shot.png") });
+  assert.deepEqual(a, { ok: true, path: path.join(root, ".feynest", "media", "shot.png") });
   assert.deepEqual(again, a);
-  assert.match(fs.readFileSync(path.join(root, ".tacit", "media", ".gitignore"), "utf8"), /^\*$/m);
+  assert.match(fs.readFileSync(path.join(root, ".feynest", "media", ".gitignore"), "utf8"), /^\*$/m);
   // A different picture with the same name doesn't replace it.
   const other = new Uint8Array([...PNG, 1]);
-  assert.deepEqual(saveWorkdeskMedia([root], root, other, "shot.png", NOW), { ok: true, path: path.join(root, ".tacit", "media", "shot 2.png") });
-  assert.deepEqual(fs.readFileSync(path.join(root, ".tacit", "media", "shot.png")), Buffer.from(PNG));
+  assert.deepEqual(saveWorkdeskMedia([root], root, other, "shot.png", NOW), { ok: true, path: path.join(root, ".feynest", "media", "shot 2.png") });
+  assert.deepEqual(fs.readFileSync(path.join(root, ".feynest", "media", "shot.png")), Buffer.from(PNG));
 });
 
 test("refused: a folder that isn't the workdesk's, not media, too large, empty, or not bytes", () => {
@@ -61,18 +61,18 @@ test("refused: a folder that isn't the workdesk's, not media, too large, empty, 
   assert.deepEqual(saveWorkdeskMedia([root], root, big, "big.png"), { ok: false, reason: "too_large" });
   assert.deepEqual(saveWorkdeskMedia([root], root, new Uint8Array(0), "x"), { ok: false, reason: "empty" });
   assert.deepEqual(saveWorkdeskMedia([root], root, "/etc/passwd", "x"), { ok: false, reason: "empty" });
-  assert.equal(fs.existsSync(path.join(root, ".tacit")), false);
-  assert.equal(fs.existsSync(path.join(elsewhere, ".tacit")), false);
+  assert.equal(fs.existsSync(path.join(root, ".feynest")), false);
+  assert.equal(fs.existsSync(path.join(elsewhere, ".feynest")), false);
 });
 
 test("any other file keeps its own extension, unless it pretends to be media", () => {
   const root = folder();
   const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2]);
-  assert.deepEqual(saveWorkdeskMedia([root], root, zip, "Report.zip", NOW), { ok: true, path: path.join(root, ".tacit", "media", "Report.zip") });
-  assert.deepEqual(saveWorkdeskMedia([root], root, text("hello"), "notes.md", NOW), { ok: true, path: path.join(root, ".tacit", "media", "notes.md") });
-  assert.deepEqual(saveWorkdeskMedia([root], root, text("all"), "Makefile", NOW), { ok: true, path: path.join(root, ".tacit", "media", "Makefile") });
+  assert.deepEqual(saveWorkdeskMedia([root], root, zip, "Report.zip", NOW), { ok: true, path: path.join(root, ".feynest", "media", "Report.zip") });
+  assert.deepEqual(saveWorkdeskMedia([root], root, text("hello"), "notes.md", NOW), { ok: true, path: path.join(root, ".feynest", "media", "notes.md") });
+  assert.deepEqual(saveWorkdeskMedia([root], root, text("all"), "Makefile", NOW), { ok: true, path: path.join(root, ".feynest", "media", "Makefile") });
   assert.deepEqual(saveWorkdeskMedia([root], root, text("<html><script>x</script>"), "photo.svg", NOW), { ok: false, reason: "unsupported" });
   assert.deepEqual(saveWorkdeskMedia([root], root, text("not a png"), "photo.png", NOW), { ok: false, reason: "unsupported" });
   // A picture named wrongly is saved under what it really is.
-  assert.deepEqual(saveWorkdeskMedia([root], root, PNG, "diagram.pdf", NOW), { ok: true, path: path.join(root, ".tacit", "media", "diagram.png") });
+  assert.deepEqual(saveWorkdeskMedia([root], root, PNG, "diagram.pdf", NOW), { ok: true, path: path.join(root, ".feynest", "media", "diagram.png") });
 });

@@ -25,7 +25,7 @@ export interface TerminalCard {
   subtitle: string;
   /** What its tab says, to tell five Claudes apart: the name it was given,
    *  else its first prompt, else what it is. A manager's first prompt is
-   *  Tacit's briefing, so it goes by what it is. */
+   *  Feynest's briefing, so it goes by what it is. */
   label: string;
   state: CanvasTerminalState;
   attentionReason?: "error" | "awaiting_input";

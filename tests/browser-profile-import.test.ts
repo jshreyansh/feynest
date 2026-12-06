@@ -23,7 +23,7 @@ import { partitionDirNameForIdentity } from "../shared/browser-partition-registr
 import { identityIdFromPartition } from "../shared/browser-profile-import";
 
 function chromeFixture(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-chrome-profile-test-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-chrome-profile-test-"));
   fs.writeFileSync(path.join(root, "Local State"), JSON.stringify({
     profile: {
       info_cache: {
@@ -387,7 +387,7 @@ test("batch import does not expose snapshot filesystem paths in failure results"
     assert.equal(result.results[0]?.status, "failed");
     assert.equal(result.results[0]?.status === "failed" ? result.results[0].errorCode : "", "profile_import_failed");
     assert.equal(result.results[0]?.status === "failed" ? result.results[0].cleanup : "", "completed");
-    assert.equal(JSON.stringify(result).includes("tacit-chrome-import-"), false);
+    assert.equal(JSON.stringify(result).includes("feynest-chrome-import-"), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -419,7 +419,7 @@ test("rollback failure stays profile-scoped and does not discard other batch res
 
 test("a failed import leaves no partition directory and nothing in the registry", async () => {
   const root = chromeFixture();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-import-partitions-"));
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-import-partitions-"));
   const partitionsRoot = partitionsRootFor(userDataDir);
   fs.mkdirSync(partitionsRoot, { recursive: true });
   const store = new BrowserPartitionStore({ userDataDir });
@@ -456,7 +456,7 @@ test("a failed import leaves no partition directory and nothing in the registry"
 
 test("a successful import registers its partition under the name the user will see", async () => {
   const root = chromeFixture();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-import-partitions-"));
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-import-partitions-"));
   const partitionsRoot = partitionsRootFor(userDataDir);
   fs.mkdirSync(partitionsRoot, { recursive: true });
   const store = new BrowserPartitionStore({ userDataDir });

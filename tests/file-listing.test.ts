@@ -8,7 +8,7 @@ import path from "node:path";
 import { describeFsError, listDirectory, listWorktreeFiles } from "../electron/file-listing.ts";
 
 function tempDir(t: test.TestContext): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-file-listing-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-file-listing-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return fs.realpathSync(dir);
 }

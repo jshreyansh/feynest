@@ -104,7 +104,7 @@ import {
   wirePopupLikeOpener,
 } from "./actions/sceneConnectionActions";
 import type { ConnectionEndpoint } from "./stores/connectionStore";
-import type { HydraIdentity, TerminalType } from "./types";
+import type { AxiomIdentity, TerminalType } from "./types";
 import { addScannedProjectAndFocus } from "./projects/projectCreation";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { getTranslations, useT } from "./i18n/useT";
@@ -148,7 +148,7 @@ import { confirmAsync } from "./components/ui/confirmAsync";
 // root div is one of those layers: Toolbar/LeftPanel/RightPanel/CanvasRoot
 // already tile the full viewport with their own opaque backgrounds, so
 // dropping this one is safe on mac and never visible on other platforms.
-const IS_MAC = (window.tacit?.app.platform ?? "darwin") === "darwin";
+const IS_MAC = (window.feynest?.app.platform ?? "darwin") === "darwin";
 
 function isSkipRestoreSnapshot(
   snapshot: ReturnType<typeof readWorkspaceSnapshot>,
@@ -175,7 +175,7 @@ function useWorktreeWatcher() {
   const projectCount = useProjectStore((s) => s.projects.length);
 
   useEffect(() => {
-    if (!window.tacit || projectCount === 0) return;
+    if (!window.feynest || projectCount === 0) return;
 
     const inFlight = new Set<string>();
     const pending = new Set<string>();
@@ -192,7 +192,7 @@ function useWorktreeWatcher() {
       const seq = (latestSeqByPath.get(projectPath) ?? 0) + 1;
       latestSeqByPath.set(projectPath, seq);
 
-      void window.tacit.project
+      void window.feynest.project
         .rescanWorktrees(projectPath)
         .then((worktrees) => {
           if (disposed) return;
@@ -237,27 +237,27 @@ function useWorktreeWatcher() {
 
 function useStatePersistence() {
   useEffect(() => {
-    if (!window.tacit) return;
-    window.tacit.state
+    if (!window.feynest) return;
+    window.feynest.state
       .load()
       .then(async (saved) => {
         const restored = readWorkspaceSnapshot(saved);
         if (!restored) {
           // Nothing saved yet is fine; something that can't be read isn't.
           const empty = !saved || (typeof saved === "object" && Object.keys(saved).every((k) => k === "skipRestore"));
-          if (!empty) throw new Error("The saved workdesks aren't in a form this Tacit can read.");
-          await window.tacit.state.opened();
+          if (!empty) throw new Error("The saved workdesks aren't in a form this Feynest can read.");
+          await window.feynest.state.opened();
           return;
         }
         if (isSkipRestoreSnapshot(restored)) {
-          await window.tacit.state.opened();
-          await window.tacit.state.save({ skipRestore: false });
+          await window.feynest.state.opened();
+          await window.feynest.state.save({ skipRestore: false });
           return;
         }
         restoreWorkspaceSnapshot(restored);
         useWorkspaceStore.getState().setWorkspacePath(null);
         useWorkspaceStore.getState().markClean();
-        await window.tacit.state.opened();
+        await window.feynest.state.opened();
       })
       .catch((err) => {
         console.error("[useStatePersistence] failed to load state:", err);
@@ -273,12 +273,12 @@ function useStatePersistence() {
 
 function useAutoSave() {
   useEffect(() => {
-    if (!window.tacit) return;
+    if (!window.feynest) return;
 
     const saveSnapshot = async () => {
       const startedAt = performance.now();
       try {
-        await window.tacit.state.save(snapshotState());
+        await window.feynest.state.save(snapshotState());
         useWorkspaceStore.setState((state) => ({
           ...state,
           lastSavedAt: Date.now(),
@@ -310,7 +310,7 @@ function useAutoSave() {
     // even on a clean quit — see requestFinalFlushAndWait in
     // electron/main.ts's "will-quit" handler, which pushes this event and
     // waits (with a timeout) for the ack below before destroying any PTYs.
-    const unsubscribeFlush = window.tacit.state.onFlushBeforeQuit(() => {
+    const unsubscribeFlush = window.feynest.state.onFlushBeforeQuit(() => {
       scheduler.cancelPendingSave();
       // Uses the refreshing variant (not plain saveSnapshot/snapshotState)
       // per its own doc comment: close-time saves should re-read live
@@ -318,7 +318,7 @@ function useAutoSave() {
       // permission-mode change from moments ago is actually captured, not
       // just whatever was already cached at the last debounced autosave.
       snapshotStateWithRefresh()
-        .then((snap) => window.tacit.state.save(snap))
+        .then((snap) => window.feynest.state.save(snap))
         .then(() => {
           useWorkspaceStore.setState((state) => ({
             ...state,
@@ -328,7 +328,7 @@ function useAutoSave() {
         .catch((err) => {
           console.error("[useAutoSave] failed to flush before quit:", err);
         })
-        .finally(() => window.tacit.state.notifyFlushComplete());
+        .finally(() => window.feynest.state.notifyFlushComplete());
     });
 
     return () => {
@@ -370,9 +370,9 @@ function useWorkspaceOpen() {
         );
       }
     };
-    window.addEventListener("tacit:open-workspace", handler);
+    window.addEventListener("feynest:open-workspace", handler);
     return () =>
-      window.removeEventListener("tacit:open-workspace", handler);
+      window.removeEventListener("feynest:open-workspace", handler);
   }, []);
 }
 
@@ -380,18 +380,18 @@ function useWorkspaceOpen() {
 export function App() {
   useWorktreeWatcher();
   // Imported profiles go stale; copy them from Chrome again (SHR-132).
-  useEffect(() => (window.tacit ? startChromeAutoSync() : undefined), []);
+  useEffect(() => (window.feynest ? startChromeAutoSync() : undefined), []);
   // Full screen has no title strip: the OS shows its own bar on hover.
   useEffect(() => {
-    if (!window.tacit?.app.onFullScreenChange) return;
-    const off = window.tacit.app.onFullScreenChange(setWindowFullScreen);
-    void window.tacit.app.isFullScreen().then(setWindowFullScreen, (error) => {
+    if (!window.feynest?.app.onFullScreenChange) return;
+    const off = window.feynest.app.onFullScreenChange(setWindowFullScreen);
+    void window.feynest.app.isFullScreen().then(setWindowFullScreen, (error) => {
       console.warn("[title-strip] couldn't read full screen state", error);
     });
     return off;
   }, []);
   // Tasks change in the main process: an agent's work, the CLI, what's seen of a terminal.
-  useEffect(() => (window.tacit?.tasks ? startTasks() : undefined), []);
+  useEffect(() => (window.feynest?.tasks ? startTasks() : undefined), []);
   // Each agent keeps one name; ones from before that are named once (T-22).
   useEffect(() => keepAgentNamesSettled(), []);
   useStatePersistence();
@@ -433,11 +433,11 @@ export function App() {
     void hydrateApiKey();
   }, []);
   useEffect(() => {
-    if (!window.tacit?.sessions) return;
+    if (!window.feynest?.sessions) return;
     return initSessionStoreIPC();
   }, []);
   useEffect(() => {
-    if (!window.tacit?.browser?.onBridgeCall) return;
+    if (!window.feynest?.browser?.onBridgeCall) return;
     return initBridgeActivityIPC();
   }, []);
   // What browser data is on disk, against the profiles this workspace knows.
@@ -446,7 +446,7 @@ export function App() {
   // workspace only finishes loading after mount. Nothing is acted on: these
   // folders hold real sign-ins, so the manager suggests and the user decides.
   useEffect(() => {
-    if (!window.tacit?.browserIdentity?.listOrphanPartitions) return;
+    if (!window.feynest?.browserIdentity?.listOrphanPartitions) return;
     const refresh = () => void useIdentityManagerStore.getState().refreshOrphans();
     refresh();
     let known = Object.keys(useIdentityStore.getState().identities).sort().join();
@@ -458,31 +458,31 @@ export function App() {
     });
   }, []);
   useEffect(() => {
-    if (!window.tacit?.browser?.onCanvasBridgeEvent) return;
+    if (!window.feynest?.browser?.onCanvasBridgeEvent) return;
     return initCanvasBridgeEventIPC();
   }, []);
   useEffect(() => startAgentAvailability(), []);
   // Who drives each browser tile, for the bar on it (src/browser/browserDriving.ts).
   useEffect(() => startBrowserDriving(), []);
   useEffect(() => {
-    return window.tacit?.terminal?.onCompactionUnavailable?.(({ reason }) => {
-      useNotificationStore.getState().notify("warn", `Tacit skipped its compaction setting; the agent will use its own settings. Could not inspect ${reason}`);
+    return window.feynest?.terminal?.onCompactionUnavailable?.(({ reason }) => {
+      useNotificationStore.getState().notify("warn", `Feynest skipped its compaction setting; the agent will use its own settings. Could not inspect ${reason}`);
     });
   }, []);
   useEffect(() => {
-    if (!window.tacit?.terminal?.onToolsUnavailable) return;
-    return window.tacit.terminal.onToolsUnavailable(({ terminalType, reason }) => {
+    if (!window.feynest?.terminal?.onToolsUnavailable) return;
+    return window.feynest.terminal.onToolsUnavailable(({ terminalType, reason }) => {
       useNotificationStore
         .getState()
         .notify(
           "warn",
-          `This ${terminalType ?? "agent"} terminal has no Tacit workdesk tools: ${reason}`,
+          `This ${terminalType ?? "agent"} terminal has no Feynest workdesk tools: ${reason}`,
         );
     });
   }, []);
   useEffect(() => {
-    if (!window.tacit?.browser?.onExternalAuthRedirect) return;
-    return window.tacit.browser.onExternalAuthRedirect(({ url, identityId }) => {
+    if (!window.feynest?.browser?.onExternalAuthRedirect) return;
+    return window.feynest.browser.onExternalAuthRedirect(({ url, identityId }) => {
       let host = url;
       try {
         host = new URL(url).hostname;
@@ -495,14 +495,14 @@ export function App() {
         .notify(
           "info",
           profile?.provenance
-            ? `Sign in opened in Chrome, in the profile “${profile.provenance.sourceProfileName}”. Once you're signed in there, Tacit syncs “${profile.name}” by itself; then reload the page.`
+            ? `Sign in opened in Chrome, in the profile “${profile.provenance.sourceProfileName}”. Once you're signed in there, Feynest syncs “${profile.name}” by itself; then reload the page.`
             : `Opened ${host} in your browser to sign in — the embedded browser can't complete Google/Microsoft-style sign-in.`,
         );
     });
   }, []);
   useEffect(() => {
-    if (!window.tacit?.browser?.onPopupRequested) return;
-    return window.tacit.browser.onPopupRequested(
+    if (!window.feynest?.browser?.onPopupRequested) return;
+    return window.feynest.browser.onPopupRequested(
       ({ url, profileId, sourceWebContentsId }) => {
         const sourceCardId =
           findBrowserCardByWebContentsId(sourceWebContentsId) ?? null;
@@ -525,8 +525,8 @@ export function App() {
   // recognises the four chords and sends the name back; matching it to a tile
   // is the same webContents-id lookup the popup path uses.
   useEffect(() => {
-    if (!window.tacit?.browser?.onGuestShortcut) return;
-    return window.tacit.browser.onGuestShortcut(
+    if (!window.feynest?.browser?.onGuestShortcut) return;
+    return window.feynest.browser.onGuestShortcut(
       ({ shortcut, sourceWebContentsId }) => {
         const cardId = findBrowserCardByWebContentsId(sourceWebContentsId);
         if (!cardId) return;
@@ -549,8 +549,8 @@ export function App() {
   useEffect(() => installRunStartCheckpoint(), []);
   useEffect(() => installManagerChatListener(), []);
   useEffect(() => {
-    if (!window.tacit?.browser?.onDownloadEvent) return;
-    return window.tacit.browser.onDownloadEvent((event) => {
+    if (!window.feynest?.browser?.onDownloadEvent) return;
+    return window.feynest.browser.onDownloadEvent((event) => {
       const notice =
         event.phase === "started"
           ? downloadStartedNotice(event.filename)
@@ -562,7 +562,7 @@ export function App() {
         const action = token
           ? {
               label: "Show in Finder",
-              run: () => { void window.tacit?.browser?.revealDownload?.(token); },
+              run: () => { void window.feynest?.browser?.revealDownload?.(token); },
             }
           : undefined;
         useNotificationStore.getState().notify(notice.type, notice.message, action);
@@ -593,13 +593,13 @@ export function App() {
     });
   }, []);
   useEffect(() => {
-    if (!window.tacit?.menu) return;
-    const removeOpenFolderListener = window.tacit.menu.onOpenFolder(
+    if (!window.feynest?.menu) return;
+    const removeOpenFolderListener = window.feynest.menu.onOpenFolder(
       async (dirPath: string) => {
         await addProjectFromDirectoryPath(dirPath, t);
       },
     );
-    const removeSelectAllListener = window.tacit.menu.onSelectAll(() => {
+    const removeSelectAllListener = window.feynest.menu.onSelectAll(() => {
       performContextualSelectAll(
         document.activeElement,
         selectFocusedTerminalBuffer,
@@ -677,7 +677,7 @@ export function App() {
         prompt?: string,
         autoApprove?: boolean,
         parentTerminalId?: string | null,
-        hydra?: HydraIdentity | null,
+        axiom?: AxiomIdentity | null,
       ) => {
         const terminal = createTerminalInScene({
           projectId,
@@ -687,7 +687,7 @@ export function App() {
           autoApprove,
           origin: "agent",
           parentTerminalId: parentTerminalId ?? undefined,
-          ...(hydra ? { hydra } : {}),
+          ...(axiom ? { axiom } : {}),
         });
         return JSON.parse(JSON.stringify(terminal));
       },
@@ -783,8 +783,8 @@ export function App() {
         return true;
       },
 
-      // Backs the tacit-bridge MCP server's gating check
-      // (tacit-bridge/src/mcp-server.ts) and the server's per-call check in
+      // Backs the feynest-bridge MCP server's gating check
+      // (feynest-bridge/src/mcp-server.ts) and the server's per-call check in
       // electron/api-server.ts: a terminal's browser tools work only on a
       // browser it may read over a wire, which follows the wire's direction
       // and skips plain links. "Most recently connected wins" if a terminal
@@ -801,7 +801,7 @@ export function App() {
         return { browserId: best?.id ?? null, access: best?.access ?? null };
       },
 
-      // Backs the remember MCP tool (tacit-bridge/src/mcp-server.ts via
+      // Backs the remember MCP tool (feynest-bridge/src/mcp-server.ts via
       // electron/api-server.ts's /terminal/:id/remember route). Returns the
       // terminal's own worktree.path, not a re-derived path, so a note
       // written for this terminal lands in that folder's memory.
@@ -810,7 +810,7 @@ export function App() {
         return { worktreePath: found?.worktree.path ?? null };
       },
 
-      // Backs the emit_event MCP tool (tacit-bridge/src/mcp-server.ts via
+      // Backs the emit_event MCP tool (feynest-bridge/src/mcp-server.ts via
       // electron/api-server.ts's /node/:kind/:id/emit route). Unlike
       // getBrowserBindingForTerminal above (which deliberately picks only
       // the most-recently-connected browser for the narrower drive tools),
@@ -862,7 +862,7 @@ export function App() {
         ),
 
       // Backs the workspace-manager query tools (list_nodes/get_node_state/
-      // get_workspace_summary in tacit-bridge/src/mcp-server.ts via
+      // get_workspace_summary in feynest-bridge/src/mcp-server.ts via
       // electron/api-server.ts). Flat across all three node kinds — no
       // project/worktree nesting — since the PM reasons about the canvas as
       // one flat space, same as focusableNodes.ts's collector does for
@@ -1181,7 +1181,7 @@ export function App() {
         return null;
       },
 
-      // Notes, for `tacit note`.
+      // Notes, for `feyn note`.
       listNotes: () => notes().map(({ id, title, text }) => ({ id, title, text })),
       addNote: (text: string, by: string | null) => {
         const found = by ? findTerminal(by) : null;

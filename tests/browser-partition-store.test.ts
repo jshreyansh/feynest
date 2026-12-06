@@ -20,7 +20,7 @@ const IMPORTED = "identity-ec994ff1-dd26-4ce4-93c1-32a4b6c9c17e";
 const ORPHAN = "identity-4552a80f-a4d8-4150-8987-c4eb6a4e8f68";
 
 function userDataFixture(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-partitions-test-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-partitions-test-"));
   fs.mkdirSync(partitionsRootFor(root), { recursive: true });
   return root;
 }
@@ -37,14 +37,14 @@ function seedPartition(userDataDir: string, identityId: string, bytes = 32): str
 }
 
 test("a path outside the partitions root is refused", () => {
-  const root = partitionsRootFor("/tmp/tacit-userdata");
+  const root = partitionsRootFor("/tmp/feynest-userdata");
   for (const candidate of [
     "/etc/passwd",
-    "/tmp/tacit-userdata",
+    "/tmp/feynest-userdata",
     root,
     `${root}/../secrets`,
     `${root}/identity-a/../../secrets`,
-    "/tmp/tacit-userdataPartitionsBackup/identity-x",
+    "/tmp/feynest-userdataPartitionsBackup/identity-x",
     `${root}Backup/identity-x`,
   ]) {
     assert.throws(
@@ -65,7 +65,7 @@ test("a path outside the partitions root is refused", () => {
 });
 
 test("a partition path can only be built from a valid identity id", () => {
-  const root = partitionsRootFor("/tmp/tacit-userdata");
+  const root = partitionsRootFor("/tmp/feynest-userdata");
   assert.equal(
     resolvePartitionDirectory(root, "identity-default"),
     path.join(root, "identity-identity-default"),

@@ -21,7 +21,7 @@ function useDetail(note: MemoryNote | null): MemoryNoteDetail | null {
     let live = true;
     setDetail((d) => (d && d.note.filePath === file ? d : null));
     if (!file || note?.native) return;
-    void window.tacit?.memory
+    void window.feynest?.memory
       ?.detail?.(file)
       .then((d) => {
         if (live) setDetail(d ?? null);

@@ -25,7 +25,7 @@ function cookieRow(host: string, name: string, value: string): string {
 
 /** A Chrome directory with real cookie databases, one per profile. */
 function chromeFixture(profiles: Record<string, string[]>): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-chrome-sync-test-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-chrome-sync-test-"));
   fs.writeFileSync(path.join(root, "Local State"), JSON.stringify({
     profile: { info_cache: Object.fromEntries(Object.keys(profiles).map((id) => [id, { name: id }])) },
   }));

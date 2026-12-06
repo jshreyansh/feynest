@@ -7,7 +7,7 @@ import type { WebRead } from "../shared/capture";
  * manager trusts, and nothing afterwards could tell that note from any other.
  * Nothing acts on the flag yet; T7 will.
  *
- * Web content arrives two ways: a Tacit browser tile the agent drove (read,
+ * Web content arrives two ways: a Feynest browser tile the agent drove (read,
  * eval and navigate hand page text back to it), and the agent's own web tools
  * (Claude's WebFetch, OpenCode's webfetch, a browser MCP server), seen
  * through hooks and session telemetry. A shell `curl` is not seen; shell
@@ -18,13 +18,13 @@ import type { WebRead } from "../shared/capture";
  * page read one turn and written about the next is still visible.
  */
 
-/** Tacit browser actions whose result carries page text back to the agent. */
+/** Feynest browser actions whose result carries page text back to the agent. */
 const CONTENT_ACTIONS = new Set(["read", "eval", "navigate"]);
 
 /** Agents' own web tools: Claude WebFetch/WebSearch, Codex web_search, OpenCode webfetch. */
 const WEB_TOOL = /^(web_?fetch|web_?search|fetch_?url|search_?web)$/i;
-/** Another MCP server's tools that read the web. Tacit's own are seen as browser actions. */
-const WEB_MCP_TOOL = /^mcp__(?!tacit__).*(web|fetch|browser|chrome|playwright|puppeteer|crawl|scrape|firecrawl|tavily)/i;
+/** Another MCP server's tools that read the web. Feynest's own are seen as browser actions. */
+const WEB_MCP_TOOL = /^mcp__(?!feynest__).*(web|fetch|browser|chrome|playwright|puppeteer|crawl|scrape|firecrawl|tavily)/i;
 
 export function isWebTool(name: string): boolean {
   return WEB_TOOL.test(name) || WEB_MCP_TOOL.test(name);
@@ -37,7 +37,7 @@ export interface WebReadProvenance {
   tainted: boolean;
   /** The web reads in the current turn, oldest first. */
   taint_sources: WebRead[];
-  /** The latest web read by this terminal in any turn, while Tacit was running. */
+  /** The latest web read by this terminal in any turn, while Feynest was running. */
   last_web_read_at: string | null;
 }
 
@@ -59,7 +59,7 @@ export class WebReadTracker {
     state.reads = state.reads.filter((read) => Date.parse(read.at) >= ms);
   }
 
-  /** The terminal drove a Tacit browser tile. */
+  /** The terminal drove a Feynest browser tile. */
   noteBrowserAction(terminalId: string, read: { browser: string; action: string; url?: string; at: string }): void {
     if (!CONTENT_ACTIONS.has(read.action)) return;
     this.add(terminalId, {

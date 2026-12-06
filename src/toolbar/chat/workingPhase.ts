@@ -2,7 +2,7 @@ import type { ChatPart, ChatTranscript } from "../../../shared/chat-transcript";
 import { waitsOnYou } from "./workingModel";
 
 /**
- * What the agent is doing right now, read from the turn Tacit already has
+ * What the agent is doing right now, read from the turn Feynest already has
  * on screen (its thinking, tool calls and text as they stream). Nothing is
  * asked of the agent for it. The working line puts it into words.
  */
@@ -120,7 +120,7 @@ export function toolPhase(name: string, input: Input): Phase {
       return { kind: "planning" };
     case "think":
       return { kind: "thinking" };
-    // Tacit's own tools.
+    // Feynest's own tools.
     case "spawn_browser":
     case "browser_navigate":
       return { kind: "browsing", host: hostOf(input.url) };

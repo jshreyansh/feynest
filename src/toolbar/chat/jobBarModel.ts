@@ -4,7 +4,7 @@ import { agentNames, agentsIn } from "../../tasks/agentNames";
 
 /**
  * What the job bar on a chat's message box shows (T-3): the agent's own
- * background jobs (from the transcript, whatever agent it is) and what Tacit
+ * background jobs (from the transcript, whatever agent it is) and what Feynest
  * itself knows this chat started: the workers it opened and the board tasks
  * it's on. All of it becomes one list of items in four groups, so the bar
  * component has nothing agent-specific in it. Pure, so it's tested without

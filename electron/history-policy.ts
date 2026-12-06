@@ -58,7 +58,7 @@ export class HistoryPolicy {
     return !this.denied(`episode:${e.id}`) && !(e.task && this.sourceDenied(e.scope.workdesk, `task:${e.task.id}`)) && !e.evidence.some(ref => this.denied(ref) || (() => { const m = /^transcript:([^:]+):([^#]+)#/.exec(ref); return !!m && !this.sessionAllowed(m[1],m[2]); })());
   }
   /** Whole native sessions are refreshed later; their paused turns must not
-   * enter Tacit's masked copy after recording resumes. Unknown timestamps fail
+   * enter Feynest's masked copy after recording resumes. Unknown timestamps fail
    * closed once this audience has a paused interval. Native files stay intact. */
   transcriptLineAllowed(workdesk: string | undefined, line: string): boolean {
     const intervals=this.read().intervals?.filter(i => i.workdesk === workdesk) ?? [];

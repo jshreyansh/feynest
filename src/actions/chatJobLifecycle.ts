@@ -20,7 +20,7 @@ export async function stopChatJobs(terminalId: string, timeoutMs = 15_000): Prom
   const unsubscribe = useManagerChatStore.subscribe(() => { if (confirmed()) finish(true); });
   const timer = window.setTimeout(() => finish(false), timeoutMs);
   try {
-    const accepted = await Promise.all(jobs.map((j) => window.tacit.chat.stopJob(terminalId, j.id).catch(() => false)));
+    const accepted = await Promise.all(jobs.map((j) => window.feynest.chat.stopJob(terminalId, j.id).catch(() => false)));
     if (accepted.some((ok) => !ok)) finish(false);
     else if (confirmed()) finish(true);
     return await ended;

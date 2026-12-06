@@ -3,15 +3,15 @@ import path from "node:path";
 import type { ProjectScanner } from "../electron/project-scanner.ts";
 import type { PtyManager } from "../electron/pty-manager.ts";
 import type { TelemetryService } from "../electron/telemetry-service.ts";
-import { buildGitBranchDeleteArgs, buildGitWorktreeRemoveArgs } from "../hydra/src/cleanup.ts";
+import { buildGitBranchDeleteArgs, buildGitWorktreeRemoveArgs } from "../axiom/src/cleanup.ts";
 import {
   buildCreateOnlyPrompt,
   type DispatchCreateOnlyRequest,
   type DispatchCreateOnlyResult,
-} from "../hydra/src/dispatcher.ts";
-import { AssignmentManager } from "../hydra/src/assignment/manager.ts";
-import type { AgentType } from "../hydra/src/assignment/types.ts";
-import { listRoles as listRoleRegistry, type RoleDefinition } from "../hydra/src/roles/loader.ts";
+} from "../axiom/src/dispatcher.ts";
+import { AssignmentManager } from "../axiom/src/assignment/manager.ts";
+import type { AgentType } from "../axiom/src/assignment/types.ts";
+import { listRoles as listRoleRegistry, type RoleDefinition } from "../axiom/src/roles/loader.ts";
 import {
   initWorkbench as initWorkflow,
   dispatch as dispatchNode,
@@ -33,14 +33,14 @@ import {
   type MergeOutcome,
   type AskDispatchOptions as BaseAskNodeOptions,
   type AskDispatchResult as AskNodeResult,
-} from "../hydra/src/workflow-lead.ts";
-import type { DecisionPoint as HydraDecisionPoint } from "../hydra/src/decision.ts";
+} from "../axiom/src/workflow-lead.ts";
+import type { DecisionPoint as AxiomDecisionPoint } from "../axiom/src/decision.ts";
 import {
   deleteWorkbench as deleteWorkflow,
   listWorkbenches as listWorkflows,
   loadWorkbench as loadWorkflow,
   type WorkbenchRecord as WorkflowRecord,
-} from "../hydra/src/workflow-store.ts";
+} from "../axiom/src/workflow-store.ts";
 import type { ServerEventBus } from "./event-bus.ts";
 import { ensureProjectTracked } from "./project-sync.ts";
 import {
@@ -56,11 +56,11 @@ import type { ProjectStore } from "./project-store.ts";
 
 /**
  * Worker dispatch mode:
- *   - "pty":        legacy path — launch a tacit-tracked PTY terminal
+ *   - "pty":        legacy path — launch a feynest-tracked PTY terminal
  *                   with an interactive claude/codex session (default)
  *   - "subprocess": spawn a one-shot non-interactive CLI subprocess
  *                   (claude -p / codex exec --json). See subprocess-worker.ts
- *                   for rationale. Opt in via HYDRA_WORKER_MODE=subprocess or
+ *                   for rationale. Opt in via AXIOM_WORKER_MODE=subprocess or
  *                   by passing workerMode to createWorkflowControl.
  *
  * This flag exists to let us cut over one workflow at a time and retain the
@@ -70,7 +70,7 @@ export type WorkerMode = "pty" | "subprocess";
 
 function resolveWorkerMode(explicit: WorkerMode | undefined): WorkerMode {
   if (explicit) return explicit;
-  const fromEnv = process.env.HYDRA_WORKER_MODE;
+  const fromEnv = process.env.AXIOM_WORKER_MODE;
   if (fromEnv === "subprocess") return "subprocess";
   return "pty";
 }
@@ -109,16 +109,16 @@ export interface WorkflowControl {
 
 export interface DecisionPoint {
   type:
-    | HydraDecisionPoint["type"]
+    | AxiomDecisionPoint["type"]
     | "node_completed"
     | "node_failed"
     | "node_failed_final";
   workbench_id: string;
   timestamp: string;
-  completed?: HydraDecisionPoint["completed"] & { node_id?: string };
-  failed?: HydraDecisionPoint["failed"] & { node_id?: string };
-  advisory?: HydraDecisionPoint["advisory"];
-  dispatches: HydraDecisionPoint["dispatches"];
+  completed?: AxiomDecisionPoint["completed"] & { node_id?: string };
+  failed?: AxiomDecisionPoint["failed"] & { node_id?: string };
+  advisory?: AxiomDecisionPoint["advisory"];
+  dispatches: AxiomDecisionPoint["dispatches"];
 }
 
 type InitWorkflowOptions = BaseInitWorkflowOptions & {
@@ -159,7 +159,7 @@ interface WorkflowControlDeps extends TerminalLaunchDeps {
   projectScanner: ProjectScanner;
   /**
    * Opt into the subprocess worker dispatch path. Defaults to the value of
-   * HYDRA_WORKER_MODE env var (or "pty" if unset). Preserved on the
+   * AXIOM_WORKER_MODE env var (or "pty" if unset). Preserved on the
    * WorkflowControl instance for the lifetime of the process — flipping it
    * per-dispatch is not supported in v1.
    */
@@ -180,7 +180,7 @@ function buildWorkflowSummary(record: WorkflowRecord): WorkflowSummary {
   };
 }
 
-function mapDecisionPoint(decision: HydraDecisionPoint): DecisionPoint {
+function mapDecisionPoint(decision: AxiomDecisionPoint): DecisionPoint {
   if (decision.type === "dispatch_completed") {
     return {
       ...decision,

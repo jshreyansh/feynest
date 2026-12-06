@@ -5,16 +5,16 @@ import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:c
 import { StringDecoder } from "node:string_decoder";
 
 /**
- * The commands an ACP agent asks Tacit to run (T-3): `terminal/create`,
+ * The commands an ACP agent asks Feynest to run (T-3): `terminal/create`,
  * `terminal/output`, `terminal/wait_for_exit`, `terminal/kill` and
- * `terminal/release`, for one chat's agent only. Tacit owns each process,
+ * `terminal/release`, for one chat's agent only. Feynest owns each process,
  * so a job's state is exact and Stop always works.
  *
  * Narrow on purpose: a command and its arguments are spawned as given,
  * never through a shell string; it runs in the chat's folder or below;
  * its output is kept within the byte limit the agent asked for (and
- * Tacit's own cap); and every process is ended on release, when the chat's
- * agent stops, and when Tacit quits. Each runs in a process group of its
+ * Feynest's own cap); and every process is ended on release, when the chat's
+ * agent stops, and when Feynest quits. Each runs in a process group of its
  * own, so what it starts (a dev server's workers) ends with it.
  *
  * Plain pipes, not a pty: the output goes back to the agent as text, so
@@ -29,7 +29,7 @@ export interface AcpExitStatus {
 }
 
 /** Who ended a command that didn't end by itself. */
-export type AcpTerminalEnder = "agent" | "tacit";
+export type AcpTerminalEnder = "agent" | "feynest";
 
 /** A request refused, with its JSON-RPC error code. */
 export class AcpTerminalError extends Error {
@@ -68,7 +68,7 @@ export interface AcpTerminalsOptions {
   spawn?: TerminalSpawn;
   /** A command started. */
   onStart?: (id: string, command: string, args: readonly string[]) => void;
-  /** A command ended: by itself, or killed by the agent or Tacit. */
+  /** A command ended: by itself, or killed by the agent or Feynest. */
   onExit?: (id: string, status: AcpExitStatus, endedBy: AcpTerminalEnder | null) => void;
 }
 
@@ -85,7 +85,7 @@ interface Terminal {
   killTimer: ReturnType<typeof setTimeout> | null;
 }
 
-/** Process groups still running, killed outright if Tacit exits before they end. */
+/** Process groups still running, killed outright if Feynest exits before they end. */
 const liveGroups = new Set<number>();
 let exitHooked = false;
 function hookExit(): void {
@@ -174,7 +174,7 @@ export class AcpTerminals {
       child.once("error", onError);
       child.once("spawn", onSpawn);
     });
-    // A late error (a pipe) is not a crash of Tacit.
+    // A late error (a pipe) is not a crash of Feynest.
     child.on("error", () => {});
 
     const id = `term-${randomUUID()}`;
@@ -229,11 +229,11 @@ export class AcpTerminals {
     return {};
   }
 
-  /** Tacit's Stop on a job: ends the command; the agent still holds its terminal. */
+  /** Feynest's Stop on a job: ends the command; the agent still holds its terminal. */
   stop(id: string): boolean {
     const term = this.terminals.get(id);
     if (!term || term.exit) return false;
-    this.end(term, "tacit");
+    this.end(term, "feynest");
     return true;
   }
 
@@ -250,7 +250,7 @@ export class AcpTerminals {
   /** The chat's agent stopped: every command ends, and no more start. */
   releaseAll(): void {
     this.closed = true;
-    for (const term of this.terminals.values()) this.end(term, "tacit");
+    for (const term of this.terminals.values()) this.end(term, "feynest");
     this.terminals.clear();
   }
 

@@ -14,8 +14,8 @@ export const PANE_DEFAULT_WIDTH = 480;
 /** The tab a pane slid aside leaves. */
 export const PANE_ASIDE_WIDTH = 40;
 
-const WIDTH_KEY = "tacit.pane.width.v1";
-const WIDE_KEY = "tacit.pane.wideWidth.v1";
+const WIDTH_KEY = "feynest.pane.width.v1";
+const WIDE_KEY = "feynest.pane.wideWidth.v1";
 /** The board wants its columns side by side: all the room there is, until you drag it. */
 const WIDE_DEFAULT_WIDTH = 4000;
 

@@ -6,9 +6,9 @@ import { reduceChat, replayChat } from "../shared/chat-transcript";
 test("OpenCode's tools are named as the cards know them; code that calls one MCP tool is that tool", () => {
   assert.equal(acpToolName("shell", "execute", { command: "ls" }), "Shell");
   assert.equal(acpToolName("read", "read", { filePath: "/repo/a.ts" }), "Read");
-  assert.equal(acpToolName("execute", "other", { code: "const res = await tools.tacit.get_workspace_summary();\nreturn res;" }), "mcp__tacit__get_workspace_summary");
+  assert.equal(acpToolName("execute", "other", { code: "const res = await tools.feynest.get_workspace_summary();\nreturn res;" }), "mcp__feynest__get_workspace_summary");
   // Two different tools in one piece of code: it stays the code.
-  assert.equal(acpToolName("execute", "other", { code: "await tools.tacit.a(); await tools.tacit.b();" }), "execute");
+  assert.equal(acpToolName("execute", "other", { code: "await tools.feynest.a(); await tools.feynest.b();" }), "execute");
   assert.equal(acpToolName("todowrite", "other", {}), "todowrite");
 });
 
@@ -54,15 +54,15 @@ test("a replayed history replaces the conversation in the window, and keeps what
   assert.equal(after.capabilities?.models[0].id, "m");
 });
 
-test("code calling several of Tacit's tools says which on its card; a replayed message keeps the files it linked", async () => {
+test("code calling several of Feynest's tools says which on its card; a replayed message keeps the files it linked", async () => {
   const { createAcpStreamState: make, parseAcpUpdate: parse } = await import("../shared/chat-stream-acp");
   const state = make();
-  const code = "const a = await tools.tacit.start_task({}); const b = await tools.tacit.create_task({}); await tools.tacit.start_task({});";
+  const code = "const a = await tools.feynest.start_task({}); const b = await tools.feynest.create_task({}); await tools.feynest.start_task({});";
   const events = [
     ...parse(state, { sessionUpdate: "tool_call", toolCallId: "c1", name: "execute", kind: "other", status: "pending", rawInput: {} }),
     ...parse(state, { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "in_progress", kind: "other", title: "execute", rawInput: { code } }),
   ];
-  assert.deepEqual(events.find((e) => e.kind === "block_done"), { kind: "block_done", key: "tool-c1", input: { code, description: "tacit.start_task, tacit.create_task" } });
+  assert.deepEqual(events.find((e) => e.kind === "block_done"), { kind: "block_done", key: "tool-c1", input: { code, description: "feynest.start_task, feynest.create_task" } });
 
   const replay = make();
   const messages = [

@@ -1,4 +1,4 @@
-/* Small helpers shared by the three mockups: icons (Lucide shapes, as Tacit's rail uses), escaping,
+/* Small helpers shared by the three mockups: icons (Lucide shapes, as Feynest's rail uses), escaping,
    the rail, and a toast with Undo. */
 window.UI = (() => {
   const P = {
@@ -41,7 +41,7 @@ window.UI = (() => {
   const SCOPE_ICON = { you: "user", workdesk: "desk", folder: "folder", worktree: "branch" };
 
   function rail(memoryDot = true) {
-    return `<nav class="rail" aria-label="Tacit">
+    return `<nav class="rail" aria-label="Feynest">
       <button title="Navigator">${icon("nav")}</button>
       <button title="Manager chat">${icon("chat")}</button>
       <hr>

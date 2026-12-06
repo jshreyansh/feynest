@@ -8,7 +8,7 @@ import shutil
 import sys
 import time
 
-ROOT = Path(os.environ.get('TACIT_MEMORY_PILOT', '~/.tacit-memory-pilot')).expanduser().resolve()
+ROOT = Path(os.environ.get('FEYNEST_MEMORY_PILOT', '~/.feynest-memory-pilot')).expanduser().resolve()
 ENGINE = ROOT / 'engines/mempalace'
 os.environ.update({
     'MEMPALACE_CONFIG_DIR': str(ENGINE / 'config'),

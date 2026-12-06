@@ -122,7 +122,7 @@ test("the next change on a tile waits for the last one's picture after", async (
 // The service: entries come from drive() and from the person's answers.
 const HOST = { id: "host" };
 function page(): GuestPage {
-  let url = "https://tacit.test/";
+  let url = "https://feynest.test/";
   return {
     id: 7,
     isDestroyed: () => false,
@@ -143,7 +143,7 @@ function driver(over: Partial<Driver> = {}): Driver {
     isOwnInput: () => false,
     focusIsPassword: async () => false,
     dialog: null,
-    snapshot: async () => ({ url: "https://tacit.test/", title: "Example", text: "", lines: [], truncated: false }),
+    snapshot: async () => ({ url: "https://feynest.test/", title: "Example", text: "", lines: [], truncated: false }),
     find: async () => [],
     screenshot: async () => ({ id: "", data: `shot${++shots}`, mimeType: "image/jpeg", width: 480, height: 300, scale: 1 }),
     readText: async () => ({ url: "", title: "", text: "", page: 1, pages: 1 }),
@@ -195,17 +195,17 @@ function service(levels = {}) {
 test("an agent's changes on a tile are in its record with the steps named and pictures before and after; reads aren't", async () => {
   const { s, changed } = service();
   await s.drive("b1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1");
-  await s.drive("b1", "navigate", { url: "https://tacit.test/next" }, "terminal:t1");
+  await s.drive("b1", "navigate", { url: "https://feynest.test/next" }, "terminal:t1");
   await s.drive("b1", "read", {}, "terminal:t1");
-  await s.drive("b1", "navigate", { url: "https://tacit.test/mine" }, "user");
+  await s.drive("b1", "navigate", { url: "https://feynest.test/mine" }, "user");
   await s.actions.settled("b1");
   const list = s.actions.log.list("b1");
   assert.deepEqual(list.map((e) => [e.action, e.state, e.what[0]]), [
-    ["navigate", "done", "go to https://tacit.test/next"],
+    ["navigate", "done", "go to https://feynest.test/next"],
     ["act", "done", 'click button "e1"'],
   ]);
   assert.deepEqual(list.map((e) => e.pictures), [{ before: true, after: true }, { before: true, after: true }]);
-  assert.equal(list[0].urlAfter, "https://tacit.test/next");
+  assert.equal(list[0].urlAfter, "https://feynest.test/next");
   assert.ok(changed.includes("act:running") && changed.includes("act:done"));
 });
 

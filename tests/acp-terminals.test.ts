@@ -153,7 +153,7 @@ test("kill ends the command and what it started; the terminal stays for its outp
   assert.ok(t.output({ sessionId: "ses_1", terminalId }).exitStatus);
 });
 
-test("release ends a running command and forgets it; Tacit's stop and quitting end the rest", async () => {
+test("release ends a running command and forgets it; Feynest's stop and quitting end the rest", async () => {
   const exits: Array<{ id: string; status: AcpExitStatus; by: string | null }> = [];
   const t = terminals(chatFolder(), "ses_1", exits);
   const sleeper = () => t.create({ sessionId: "ses_1", command: "/bin/sleep", args: ["30"] });
@@ -167,7 +167,7 @@ test("release ends a running command and forgets it; Tacit's stop and quitting e
   await until(() => exits.length === 3);
   assert.deepEqual(
     Object.fromEntries(exits.map((e) => [e.id, e.by])),
-    { [a.terminalId]: "agent", [b.terminalId]: "tacit", [c.terminalId]: "tacit" },
+    { [a.terminalId]: "agent", [b.terminalId]: "feynest", [c.terminalId]: "feynest" },
   );
   await assert.rejects(sleeper(), AcpTerminalError);
 });
@@ -217,7 +217,7 @@ test("shell ends are read from OpenCode's database by shell id, across sessions,
 
 // ---- The driver ----
 
-/** A stand-in `opencode acp` process: what Tacit writes is kept, what it prints is ours to feed. */
+/** A stand-in `opencode acp` process: what Feynest writes is kept, what it prints is ours to feed. */
 class FakeChild extends EventEmitter {
   stdout = new PassThrough();
   stderr = new PassThrough();
@@ -348,7 +348,7 @@ test("OpenCode's own background shell is a job from its tool call until its reco
   d.stop();
 });
 
-test("a command the agent asks Tacit to run is a live, stoppable job tied to its tool call (ACP terminal/*, per the spec)", async () => {
+test("a command the agent asks Feynest to run is a live, stoppable job tied to its tool call (ACP terminal/*, per the spec)", async () => {
   const { child, d, fold, cwd } = driver("ses_new1");
   await settle();
   const lines = recorded("acp-terminal-protocol.jsonl", { $CWD: cwd });
@@ -376,7 +376,7 @@ test("a command the agent asks Tacit to run is a live, stoppable job tied to its
   d.stop();
 });
 
-test("Stop on a job ends Tacit's command and the agent hears how it ended; the agent leaving ends the rest", async () => {
+test("Stop on a job ends Feynest's command and the agent hears how it ended; the agent leaving ends the rest", async () => {
   const { child, d, fold, cwd } = driver("ses_new1");
   await settle();
   const create = (id: string) => child.print({ jsonrpc: "2.0", id, method: "terminal/create", params: { sessionId: "ses_new1", command: "/bin/sleep", args: ["30"], cwd } });

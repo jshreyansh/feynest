@@ -12,12 +12,12 @@ export function useTurnList(terminalId: string, enabled: boolean): TurnListResul
     }
     let live = true;
     const load = () => {
-      void window.tacit.turns.list(terminalId).then((result) => {
+      void window.feynest.turns.list(terminalId).then((result) => {
         if (live) setList(result);
       });
     };
     load();
-    const off = window.tacit.turns.onChanged(({ terminalId: changed }) => {
+    const off = window.feynest.turns.onChanged(({ terminalId: changed }) => {
       if (changed === terminalId) load();
     });
     return () => {

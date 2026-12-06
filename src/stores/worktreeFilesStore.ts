@@ -127,7 +127,7 @@ function requestWatch(
   watched: Map<string, number>,
   key: string,
 ): void {
-  const tc = window.tacit;
+  const tc = window.feynest;
   if (!tc) return;
   const seq = ++watchSeq;
   watched.set(key, seq);
@@ -153,7 +153,7 @@ function requestWatch(
 }
 
 function watchTree(worktreePath: string, on: boolean): void {
-  const tc = window.tacit;
+  const tc = window.feynest;
   if (!tc) return;
   if (on) {
     if (treeWatched.has(worktreePath)) return;
@@ -166,7 +166,7 @@ function watchTree(worktreePath: string, on: boolean): void {
 }
 
 function watchFolders(worktreePath: string, add: readonly string[], remove: readonly string[]): void {
-  const tc = window.tacit;
+  const tc = window.feynest;
   if (!tc) return;
   let watched = foldersWatched.get(worktreePath);
   if (!watched) {
@@ -196,7 +196,7 @@ function wantedFolders(worktreePath: string): string[] {
 // Letting go of the panel: nothing is watched, but what's missing stays
 // noted until a refresh watches it again.
 function unwatchAll(worktreePath: string): void {
-  const tc = window.tacit;
+  const tc = window.feynest;
   if (!tc) return;
   if (treeWatched.delete(worktreePath)) void tc.fs.unwatchDir(worktreePath, true);
   const watched = foldersWatched.get(worktreePath);
@@ -206,7 +206,7 @@ function unwatchAll(worktreePath: string): void {
 
 function ensureWatcher(worktreePath: string): void {
   if (watchers.has(worktreePath)) return;
-  const tc = window.tacit;
+  const tc = window.feynest;
   if (!tc) return;
 
   // What gets watched waits for the first listing to say which mode this
@@ -290,7 +290,7 @@ function patchEntry(worktreePath: string, patch: (entry: WorktreeEntry) => Parti
  * loads that one too (see onlyChildFolder).
  */
 async function listFolder(worktreePath: string, folder: string): Promise<void> {
-  const tc = window.tacit;
+  const tc = window.feynest;
   if (!tc) return;
   const key = `${worktreePath}\0${folder}`;
   const seq = ++folderLoadSeq;
@@ -409,7 +409,7 @@ export const useWorktreeFilesStore = create<WorktreeFilesStore>((set, get) => ({
   },
 
   refresh: async (worktreePath) => {
-    const tc = window.tacit;
+    const tc = window.feynest;
     if (!tc) return;
     const initial = get().byWorktree[worktreePath];
     if (!initial) return;

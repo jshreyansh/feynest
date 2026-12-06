@@ -4,7 +4,7 @@
  * Every step an agent takes re-reads its whole context, and Claude Code and
  * Codex only compact near their full window (up to 1M). Both have their own
  * setting for when to do it, which they check mid-turn as well as between
- * turns, so Tacit sets it when it starts an agent tile rather than typing
+ * turns, so Feynest sets it when it starts an agent tile rather than typing
  * /compact into a terminal:
  *
  *   Claude Code: CLAUDE_CODE_AUTO_COMPACT_WINDOW (its window; it compacts a
@@ -12,13 +12,13 @@
  *   Codex: model_auto_compact_token_limit (the trigger itself).
  *
  * A limit the person set themselves, or auto-compact they turned off, is
- * theirs: Tacit leaves the launch alone.
+ * theirs: Feynest leaves the launch alone.
  */
 
 export const AUTO_COMPACT_CHOICES = [200_000, 250_000, 300_000, 400_000] as const;
 export const AUTO_COMPACT_DEFAULT = 250_000;
 
-/** A preference value as Tacit stores and accepts it: one of the choices, or null for off. */
+/** A preference value as Feynest stores and accepts it: one of the choices, or null for off. */
 export function autoCompactSetting(value: unknown): number | null | undefined {
   if (value === null) return null;
   return typeof value === "number" && (AUTO_COMPACT_CHOICES as readonly number[]).includes(value) ? value : undefined;

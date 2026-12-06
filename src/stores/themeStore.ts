@@ -14,7 +14,7 @@ interface ThemeStore {
 
 function loadTheme(): Theme {
   try {
-    const saved = localStorage.getItem("tacit-theme");
+    const saved = localStorage.getItem("feynest-theme");
     if (saved === "dark" || saved === "light") return saved;
   } catch {}
   return "dark";
@@ -28,7 +28,7 @@ if (initialTheme === "light") {
 function applyTheme(next: Theme): Theme {
   document.documentElement.setAttribute("data-theme", next);
   try {
-    localStorage.setItem("tacit-theme", next);
+    localStorage.setItem("feynest-theme", next);
   } catch {}
   return next;
 }

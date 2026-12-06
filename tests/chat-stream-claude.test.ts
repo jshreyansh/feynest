@@ -68,7 +68,7 @@ test("two turns in one process are two replies, each closed by its result", () =
   assert.ok(first.role === "assistant");
   const bash = first.parts.find((p) => p.type === "tool");
   assert.ok(bash && bash.type === "tool" && bash.name === "Bash" && bash.status === "done");
-  assert.match(bash.output ?? "", /tacit-spike/);
+  assert.match(bash.output ?? "", /feynest-spike/);
   assert.equal(t.running, false);
 });
 
@@ -132,7 +132,7 @@ test("junk lines are ignored rather than thrown", () => {
   assert.deepEqual(parseClaudeLine(state, JSON.stringify({ type: "mystery" })), []);
 });
 
-test("the lines Tacit writes to Claude's stdin are the protocol's shapes", () => {
+test("the lines Feynest writes to Claude's stdin are the protocol's shapes", () => {
   assert.deepEqual(JSON.parse(claudeUserLine("hi")), { type: "user", message: { role: "user", content: [{ type: "text", text: "hi" }] } });
   assert.deepEqual(JSON.parse(claudeInterruptLine("i1")), { type: "control_request", request_id: "i1", request: { subtype: "interrupt" } });
   assert.deepEqual(JSON.parse(claudeApprovalLine("r1", true, { a: 1 })).response.response, { behavior: "allow", updatedInput: { a: 1 } });

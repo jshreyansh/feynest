@@ -8,7 +8,7 @@
  * version by exactly those lines (see prove/paired-v2.ts verifyCandidates).
  *
  * Each propose check runs the production AgentCuratorRunner (r3 judgment
- * requests, Tacit's grounding and proposal construction) with Claude
+ * requests, Feynest's grounding and proposal construction) with Claude
  * claude-sonnet-5-5 answering through the frozen headless judge
  * (agent-judge.ts), as curator-agent-r3.ts did on the development sets. The
  * curator sees only the check's episodes, live sources and live notes; pass
@@ -41,7 +41,7 @@ const REPO = path.resolve(HERE, "../../..");
 const SMOKE = process.argv.includes("--smoke") ? process.argv[process.argv.indexOf("--smoke") + 1] : null;
 const SET = path.join(HERE, SMOKE ? "curator-dev-r2" : "blind-curator-v3");
 const out = process.argv.includes("--out") ? process.argv[process.argv.indexOf("--out") + 1]
-  : path.join(process.env.HOME!, "Library/Caches/tacit-cm-e2e/results", `blind-curator-v3-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+  : path.join(process.env.HOME!, "Library/Caches/feynest-cm-e2e/results", `blind-curator-v3-${new Date().toISOString().replace(/[:.]/g, "-")}`);
 fs.mkdirSync(out, { recursive: true, mode: 0o700 });
 const sha = (p: string) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 

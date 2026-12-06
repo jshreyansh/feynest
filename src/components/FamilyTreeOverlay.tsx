@@ -173,9 +173,9 @@ export function FamilyTreeOverlay() {
       const terminalId = (e as CustomEvent<string | null>).detail;
       setHoveredId(terminalId);
     };
-    window.addEventListener("tacit:terminal-hover", handler);
+    window.addEventListener("feynest:terminal-hover", handler);
     return () =>
-      window.removeEventListener("tacit:terminal-hover", handler);
+      window.removeEventListener("feynest:terminal-hover", handler);
   }, []);
 
   useEffect(() => {

@@ -4,7 +4,7 @@
  * shows a file is a file tile (one preview, in the canvas, the grid and the
  * panels), so these become files too: one already in the workdesk's folders
  * is shown where it is; anything else is saved by main in the workdesk's
- * folder under `.tacit/media/` (electron/workdesk-media.ts) and shown from
+ * folder under `.feynest/media/` (electron/workdesk-media.ts) and shown from
  * there, where agents can open it like any other file.
  */
 import { getTranslations } from "../i18n/useT";
@@ -61,13 +61,13 @@ function homeFolder(): string | null {
 /** The file's path in the workdesk: where it already is, or where it was just saved. */
 async function fileInWorkdesk(file: File, folder: string | null): Promise<{ path: string; saved: boolean } | null> {
   const t = getTranslations();
-  const own = window.tacit.fs.getFilePath(file);
+  const own = window.feynest.fs.getFilePath(file);
   if (own && insideThisWorkdesk(own)) return { path: own, saved: false };
   if (!folder) {
     warn(t.board_media_no_folder);
     return null;
   }
-  const saved = await window.tacit.fileTiles.saveMedia(folder, new Uint8Array(await file.arrayBuffer()), file.name);
+  const saved = await window.feynest.fileTiles.saveMedia(folder, new Uint8Array(await file.arrayBuffer()), file.name);
   if (saved.ok) return { path: saved.path, saved: true };
   const name = file.name || t.board_media_pasted;
   warn(saved.reason === "too_large" ? t.board_media_too_large(name) : saved.reason === "unsupported" ? t.board_media_mismatch(name) : t.file_tile_cant_show(name));
@@ -92,10 +92,10 @@ export async function placeMediaFiles(files: readonly File[], at?: Point | null)
   // Say where what came from outside was saved, so it's never a mystery.
   if (saved.length > 0 && folder) {
     const t = getTranslations();
-    const where = `${folder.split("/").pop() ?? folder}/.tacit/media`;
+    const where = `${folder.split("/").pop() ?? folder}/.feynest/media`;
     useNotificationStore.getState().notify("info", t.board_media_saved(saved.length, where), {
-      label: t.ctx_reveal(window.tacit.app.platform),
-      run: () => void window.tacit.fs.reveal(saved[saved.length - 1]),
+      label: t.ctx_reveal(window.feynest.app.platform),
+      run: () => void window.feynest.fs.reveal(saved[saved.length - 1]),
     });
   }
 }

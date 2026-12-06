@@ -2,7 +2,7 @@
  * Masks secrets in text before it is kept: the record's prompts and the
  * transcript copies (T4 step 3). A person pastes a one-time code or a
  * password into an agent now and then, and agents print keys they read;
- * none of that should outlive the moment in Tacit's own files.
+ * none of that should outlive the moment in Feynest's own files.
  *
  * Each match is replaced by `[masked:<kind>]`, so a reader can see something
  * was there. The patterns never match quotes or backslashes, so masking a
@@ -35,11 +35,11 @@ const RULES: readonly MaskRule[] = [
   // JSON web tokens: three base64url parts, the first two starting `eyJ`.
   { kind: "token", pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
   { kind: "token", pattern: new RegExp(String.raw`(\bBearer\s+)(${VALUE})`, "gi"), group: 2 },
-  // A Tacit terminal's own credential, if an agent prints its environment
+  // A Feynest terminal's own credential, if an agent prints its environment
   // (electron/terminal-credentials.ts), or a header carrying it.
   {
     kind: "token",
-    pattern: new RegExp(String.raw`(\b(?:TACIT_TERMINAL_TOKEN|X-Tacit-Terminal-Token)["']?\s*[:=]\s*["']?)(${VALUE})`, "gi"),
+    pattern: new RegExp(String.raw`(\b(?:FEYNEST_TERMINAL_TOKEN|X-Feynest-Terminal-Token)["']?\s*[:=]\s*["']?)(${VALUE})`, "gi"),
     group: 2,
   },
   // "password: hunter2", "pwd=…", "my password is …".

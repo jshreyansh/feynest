@@ -13,8 +13,8 @@ function installSelectionActionGlobals() {
   const target = new EventTarget();
   const mockWindow = Object.assign(target, {
     navigator,
-    tacit: undefined as unknown,
-  }) as Window & { tacit: unknown };
+    feynest: undefined as unknown,
+  }) as Window & { feynest: unknown };
 
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,

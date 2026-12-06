@@ -1,4 +1,4 @@
-# Workspace Project Manager — giving Hydra's Lead a canvas presence
+# Workspace Project Manager — giving Axiom's Lead a canvas presence
 
 Status: **in design, not yet implemented.** Captures decisions made so far;
 open questions are marked explicitly. Written as a living doc — update in
@@ -16,30 +16,30 @@ building automations out of lightweight monitor/trigger/function nodes,
 n8n-style. You connect an existing agent (Claude Code, Codex, Gemini) to
 this role rather than us building a bespoke agent from scratch.
 
-## Key discovery: this builds on Hydra, not from scratch
+## Key discovery: this builds on Axiom, not from scratch
 
-This codebase already has a **Lead role** in `hydra/src/roles/builtin/lead.md`:
+This codebase already has a **Lead role** in `axiom/src/roles/builtin/lead.md`:
 "the human's primary conversation interface... holds system-level context,
 dispatches roles based on task needs, reads every report." It already:
 
 - Resolves to multiple underlying CLIs per role (`terminals: [{cli: claude,
   ...}, {cli: codex, ...}]` — `dev`/`qa`/`designer`/`reviewer` roles already
-  do this; `AgentType` in `hydra/src/assignment/types.ts` is
+  do this; `AgentType` in `axiom/src/assignment/types.ts` is
   `"claude" | "codex" | "kimi" | "gemini"`, so Gemini is a first-class type,
   just not yet listed on any builtin role file).
-- Has a full dispatch/decision loop (`hydra dispatch` → `hydra watch` →
+- Has a full dispatch/decision loop (`axiom dispatch` → `axiom watch` →
   `dispatch_completed`/`dispatch_failed`/`stall_advisory`/etc.), retry
   budgets, and a file-evidence contract (`workbench.json`, `ledger.jsonl`,
   `report.md`, `result.json`) that's more rigorous than anything we'd design
   fresh in a first pass.
 - Already has an explicit three-way mode-selection instinct baked into its
-  own docs: work directly / `hydra spawn` one isolated worker / full
-  `hydra init → dispatch → watch` for ambiguous or parallel work. That's
+  own docs: work directly / `axiom spawn` one isolated worker / full
+  `axiom init → dispatch → watch` for ambiguous or parallel work. That's
   effectively the same judgment call our "auto mode" PM needs to make about
   when to spawn a full node vs. just answering directly.
 
 **Correction after reading further — dispatched workers already have canvas
-presence.** When Hydra dispatches through the Tacit runtime (not the
+presence.** When Axiom dispatches through the Feynest runtime (not the
 standalone/raw-subprocess one), it calls `terminal create --parent-terminal
 <id> --workflow-id <id> --assignment-id <id>` — a real terminal card gets
 created in the running app, linked to its parent. `src/components/
@@ -58,26 +58,26 @@ session's `ConnectionLayer` peer-to-peer wire+pulse system.
   session formats are foreign to each other — nothing bridges them today.
 - **Ledger/reports aren't visible in the Memory tab.** `ledger.jsonl` and
   `report.md` are file-only; no UI surfaces them the way Memory does.
-- **No MCP tool surface.** Hydra only works via raw shell commands typed by
+- **No MCP tool surface.** Axiom only works via raw shell commands typed by
   the Lead in its own terminal — fine for the Lead itself, but not
   queryable/composable the way MCP tools are.
-- **Open question, not necessarily a gap:** should Hydra's parent→child
+- **Open question, not necessarily a gap:** should Axiom's parent→child
   dispatch tree also participate in `ConnectionLayer`'s wire+pulse system,
   or stay a separate, complementary view? Not resolved.
 
 **Scope of this project, therefore:** don't rebuild delegation, retry,
 ledger, or the spawn-tree visualization — all solid, all already built.
 Build specifically: a durable Lead/workspace-manager identity that survives
-CLI swaps (backed by the workspace memory scope), a mirror of Hydra's
+CLI swaps (backed by the workspace memory scope), a mirror of Axiom's
 ledger/reports into that memory scope so it's visible in the Memory tab, and
-the small MCP tool surface for canvas-native asks Hydra has no concept of
+the small MCP tool surface for canvas-native asks Axiom has no concept of
 (querying/wiring nodes directly, outside a formal dispatch).
 
 ## Decisions confirmed so far
 
 - **PM is a role, not a new node type.** You designate an existing terminal
   (Claude Code, Codex, or Gemini — the agent types that can actually hold a
-  Hydra role) as the workspace manager. Lazygit/Shell terminals can't hold
+  Axiom role) as the workspace manager. Lazygit/Shell terminals can't hold
   it — they're not agent loops. Swapping which agent fills the role should
   be possible without losing context (see memory/continuity below).
 - **One PM per workspace**, to start. Simplest mental model; revisit if it
@@ -121,7 +121,7 @@ the small MCP tool surface for canvas-native asks Hydra has no concept of
   happens. That's what makes an agent-swap actually work — a fresh agent
   dropped into the role reads the journal and picks up genuinely current
   context, the way a new hire reads the project files instead of starting
-  cold. Hydra's own `ledger.jsonl`/`report.md` are the natural upstream
+  cold. Axiom's own `ledger.jsonl`/`report.md` are the natural upstream
   source for a lot of this — worth mirroring into the workspace memory
   scope's format rather than inventing a second, parallel log.
 - **Form factor: a pinned "Project chat" pill, not a spatial-only node.**
@@ -151,7 +151,7 @@ the small MCP tool surface for canvas-native asks Hydra has no concept of
     app's worker terminals (many, generically named) have no visible line
     back to its chat pill, which is a legibility gap worth not repeating.
     `FamilyTreeOverlay`'s parent→child lineage already exists for this
-    (Hydra dispatches already pass `--parent-terminal`) — use it.
+    (Axiom dispatches already pass `--parent-terminal`) — use it.
   - Minimize/collapse behavior for the PM's canvas card specifically:
     **explicitly deferred, not decided now** — this app already has a
     `minimized` terminal state (`buildLayoutKey` in `XyFlowCanvas.tsx`
@@ -173,8 +173,8 @@ the small MCP tool surface for canvas-native asks Hydra has no concept of
   - On approve: the server executes the *exact stored* action, not a
     PM-issued re-request — avoids a race between "PM asked" and the
     workspace having moved on since.
-  - On deny: optional freeform feedback, same shape as Hydra's own
-    `hydra reset --feedback` — not a bare no.
+  - On deny: optional freeform feedback, same shape as Axiom's own
+    `axiom reset --feedback` — not a bare no.
   - The PM is woken up with the result through the same channel
     `emit_event` already uses — a new prompt injected via
     `composer-submit.ts`, no new wake-up mechanism.
@@ -189,12 +189,12 @@ the small MCP tool surface for canvas-native asks Hydra has no concept of
     `POST /node/:kind/:id/request-approval`, `POST /approval/:id/approve`,
     `POST /approval/:id/deny`.
 - **MCP tool surface** — extends the existing `browser-bridge` server
-  (being renamed **`tacit-bridge`**, confirmed, deferred until
+  (being renamed **`feynest-bridge`**, confirmed, deferred until
   implementation — it already outgrew the "browser" name once `emit_event`/
-  `remember` were added). Hydra's own CLI (`dispatch`/`watch`/`status`/...)
+  `remember` were added). Axiom's own CLI (`dispatch`/`watch`/`status`/...)
   stays exactly as-is; the PM, being a real terminal agent, already has
   shell access to it directly — no MCP wrapping needed there. New tools are
-  specifically the canvas-native surface Hydra has no concept of:
+  specifically the canvas-native surface Axiom has no concept of:
   - **Query (any terminal, always allowed, no approval ever needed):**
     `list_nodes()`, `get_node_state(kind, id)`, `query_memory(query, scope?)`,
     `get_workspace_summary()` — the orientation call a freshly-swapped-in
@@ -214,10 +214,10 @@ the small MCP tool surface for canvas-native asks Hydra has no concept of
   - **Journal (PM-only):** `log_activity({event, detail})` — append-only,
     no slug, distinct from the curated/deduped `remember` tool — feeds the
     chronological-feed view being considered for the Memory tab. Better
-    than relying on the PM's discipline to call it: **auto-mirror Hydra's
+    than relying on the PM's discipline to call it: **auto-mirror Axiom's
     own `ledger.jsonl`** for any workbench the PM owns straight into the
     workspace journal; `log_activity` covers everything that isn't a formal
-    Hydra dispatch.
+    Axiom dispatch.
   - Gated the same way `emit_event`/`remember` already are: a live per-call
     check (is *this* terminal currently the designated workspace manager),
     not session-time tool registration.
@@ -230,10 +230,10 @@ the small MCP tool surface for canvas-native asks Hydra has no concept of
   order." Does the graph serve well enough, or does the PM's journal need
   its own reverse-chronological feed view, at least for this memory type?
 - Whether `spawn_terminal` for a delegated unit of real work should *also*
-  register as a proper Hydra dispatch under the hood (retry/decision-loop
+  register as a proper Axiom dispatch under the hood (retry/decision-loop
   machinery for free) versus being a bare canvas node — likely mirrors
-  Hydra's own existing mode-selection judgment (direct work / `hydra spawn`
-  / full `hydra init→dispatch→watch`), just with the canvas made to reflect
+  Axiom's own existing mode-selection judgment (direct work / `axiom spawn`
+  / full `axiom init→dispatch→watch`), just with the canvas made to reflect
   whichever path was taken.
 - Exact roadmap ordering for monitor/trigger/function node types — which
   ships first.

@@ -1,13 +1,13 @@
 import fs from "node:fs";
 import { maskSecrets } from "../shared/secret-mask";
 import path from "node:path";
-import { AssignmentManager } from "../hydra/src/assignment/manager.ts";
-import type { AssignmentRecord } from "../hydra/src/assignment/types.ts";
-import { validateRunResult } from "../hydra/src/protocol.ts";
+import { AssignmentManager } from "../axiom/src/assignment/manager.ts";
+import type { AssignmentRecord } from "../axiom/src/assignment/types.ts";
+import { validateRunResult } from "../axiom/src/protocol.ts";
 import {
   loadWorkbench,
   type WorkbenchRecord,
-} from "../hydra/src/workflow-store.ts";
+} from "../axiom/src/workflow-store.ts";
 import { getProcessSnapshot } from "./process-detector.ts";
 import {
   extractOpenCodeFirstUserPrompt,
@@ -85,13 +85,13 @@ interface TerminalState {
   priming: boolean;
   /** When its process began (ms): what its session said before that, another process did. */
   ptySince: number | null;
-  /** When Tacit started watching this terminal (ms). */
+  /** When Feynest started watching this terminal (ms). */
   watchingSince: number;
   /** The attached session's title as last seen; Claude repeats it every turn. */
   sessionTitle: string | null;
-  /** Something typed in the terminal and not yet sent (T-16): Tacit never types over it. */
+  /** Something typed in the terminal and not yet sent (T-16): Feynest never types over it. */
   draftPending: boolean;
-  /** When Tacit last typed /compact here (T-16): busy until the boundary arrives, or for at most COMPACT_PENDING_MS. */
+  /** When Feynest last typed /compact here (T-16): busy until the boundary arrives, or for at most COMPACT_PENDING_MS. */
   compactRequestedAtMs: number | null;
   sessionOffset: number;
   shellPid: number | null;
@@ -811,7 +811,7 @@ export class TelemetryService {
   }
 
   /**
-   * T-16: why Tacit may not type the agent's /compact into this terminal
+   * T-16: why Feynest may not type the agent's /compact into this terminal
    * now, or null when it may (idle between turns, nothing unsent typed).
    */
   terminalCompactBlocker(terminalId: string, agentRunning: boolean): TerminalCompactBlocker | null {
@@ -824,7 +824,7 @@ export class TelemetryService {
     return blocker;
   }
 
-  /** Tacit typed the agent's /compact into this terminal. */
+  /** Feynest typed the agent's /compact into this terminal. */
   noteCompactRequested(terminalId: string): void {
     const state = this.terminals.get(terminalId);
     if (state) state.compactRequestedAtMs = this.now();
@@ -1049,7 +1049,7 @@ export class TelemetryService {
         }
         if (event.event_type === "context_size") continue;
       }
-      // One replayed on attach was typed before Tacit was looking, unless
+      // One replayed on attach was typed before Feynest was looking, unless
       // it is newer than the terminal: OpenCode only creates a session when
       // its first prompt is sent, so that prompt arrives in the replay.
       if (event.prompt_text && (!state.priming || sentWhileWatching(event.at, state.watchingSince))) {
@@ -1067,7 +1067,7 @@ export class TelemetryService {
         this.onToolUse?.(terminalId, event.tool_name, timestamp);
       }
       // A tool call from a turn that already ended (Codex's Stop hook comes
-      // before Tacit reads the session file) isn't work under way: counted,
+      // before Feynest reads the session file) isn't work under way: counted,
       // it would end the turn, start it and end it again.
       const fromEndedTurn =
         isTerminalTurnState(state.snapshot.turn_state) &&
@@ -1399,8 +1399,8 @@ export class TelemetryService {
     return held;
   }
 
-  /** Live terminals a Hydra workbench dispatched, with where their assignment lives. */
-  hydraWorkers(): Array<{ terminalId: string; workflowId: string; assignmentId: string; repoPath: string }> {
+  /** Live terminals a Axiom workbench dispatched, with where their assignment lives. */
+  axiomWorkers(): Array<{ terminalId: string; workflowId: string; assignmentId: string; repoPath: string }> {
     const out: Array<{ terminalId: string; workflowId: string; assignmentId: string; repoPath: string }> = [];
     for (const [id, state] of this.terminals) {
       const { workflow_id, assignment_id, repo_path, pty_alive } = state.snapshot;
@@ -1457,7 +1457,7 @@ export class TelemetryService {
     const workflow = loadWorkbench(repoPath, workflowId);
     if (!workflow) return null;
 
-    // Dispatch ids and assignment ids are the same in the current Hydra
+    // Dispatch ids and assignment ids are the same in the current Axiom
     // schema, so derive the active assignment from the current dispatch map.
     const activeDispatchId = Object.entries(workflow.dispatches ?? {}).find(
       ([, dispatch]) => dispatch.status === "dispatched",
@@ -2200,7 +2200,7 @@ export class TelemetryService {
             if (!changed.startsWith(basename)) return;
             // SQLite updates the -shm index whenever the database is read,
             // our own reads included. Reacting to it re-read the database,
-            // which touched -shm again: a loop that held Tacit's main process
+            // which touched -shm again: a loop that held Feynest's main process
             // at 100% CPU for as long as an OpenCode terminal was open.
             if (changed.endsWith("-shm")) return;
             if (changed === path.basename(walFile) && !state.sessionWalWatcher) watchWal();

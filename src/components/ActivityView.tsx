@@ -198,7 +198,7 @@ function ActivityList({
 export function useRecordingTask(): string | null {
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   useEffect(() => {
-    const api = window.tacit?.run;
+    const api = window.feynest?.run;
     if (!api) return;
     void api.current().then((run) => setOpenTaskId(run?.run_id ?? null));
     return api.onChanged(({ run }) => setOpenTaskId(run?.run_id ?? null));
@@ -218,7 +218,7 @@ export function ActivityView({ workdeskId }: { workdeskId: string }) {
   useEffect(() => {
     let cancelled = false;
     const load = () => {
-      window.tacit.record
+      window.feynest.record
         .list({ limit: ACTIVITY_LIMIT, canvasId: workdeskId })
         .then((rows) => {
           if (cancelled) return;

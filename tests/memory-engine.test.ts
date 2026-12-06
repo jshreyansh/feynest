@@ -19,7 +19,7 @@ import { searchNotes, type MemoryNote } from "../shared/memory.ts";
 import type { RecallHit } from "../shared/recall.ts";
 
 function setup() {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-engine-"));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-engine-"));
   const store = new MemoryStore(path.join(base, "memory"), path.join(base, "claude-projects"), () => null);
   const desk = { workdeskId: "desk-1" };
   store.write("workdesk", desk, { name: "left-rail-layout", kind: "decision", description: "Rail layout A for the far-left rail", body: "Panel switches fill their icon; page tabs share one sliding highlight.", author: "you" });
@@ -97,21 +97,21 @@ test("the default engine answers exactly as searchNotes did", async () => {
   assert.deepEqual(await engine.search("rail", { notes, sources: ["session"] }), []);
 });
 
-test("the setting defaults to today's search and refuses an index inside Tacit's or a CLI's data", () => {
+test("the setting defaults to today's search and refuses an index inside Feynest's or a CLI's data", () => {
   const home = "/home/me";
   assert.deepEqual(loadMemoryEngineConfig("/no/such/file.json", home), { config: { engine: "default" }, problem: null });
   assert.equal(parseMemoryEngineConfig({}, home).config.engine, "default");
-  const runner = { engine: "runner", name: "mempalace", command: ["~/.tacit-memory-pilot/engines/mempalace/run"], store: "~/.tacit-memory-pilot/live/mempalace" };
+  const runner = { engine: "runner", name: "mempalace", command: ["~/.feynest-memory-pilot/engines/mempalace/run"], store: "~/.feynest-memory-pilot/live/mempalace" };
   const ok = parseMemoryEngineConfig(runner, home);
   assert.equal(ok.problem, null);
   assert.deepEqual(ok.config.engine === "runner" && [ok.config.command[0], ok.config.store], [
-    "/home/me/.tacit-memory-pilot/engines/mempalace/run",
-    "/home/me/.tacit-memory-pilot/live/mempalace",
+    "/home/me/.feynest-memory-pilot/engines/mempalace/run",
+    "/home/me/.feynest-memory-pilot/live/mempalace",
   ]);
-  for (const store of ["~/.tacit/memory-index", "~/.tacit-dev/x", "~/.claude/projects/idx", "~/.codex"]) {
+  for (const store of ["~/.feynest/memory-index", "~/.feynest-dev/x", "~/.claude/projects/idx", "~/.codex"]) {
     const bad = parseMemoryEngineConfig({ ...runner, store }, home);
     assert.equal(bad.config.engine, "default", store);
-    assert.match(bad.problem ?? "", /inside Tacit's or a CLI's data/);
+    assert.match(bad.problem ?? "", /inside Feynest's or a CLI's data/);
   }
   assert.equal(parseMemoryEngineConfig({ ...runner, command: ["python3", "run.py"] }, home).config.engine, "default");
   assert.equal(parseMemoryEngineConfig({ ...runner, engine: "chroma" }, home).config.engine, "default");

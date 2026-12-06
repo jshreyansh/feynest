@@ -1,5 +1,5 @@
 /**
- * The terminal fonts Tacit offers. Shared by the renderer (Settings, the
+ * The terminal fonts Feynest offers. Shared by the renderer (Settings, the
  * font loader) and main, which downloads and serves only the files named
  * here, so a file name from the renderer can't reach any other file.
  */

@@ -1,5 +1,5 @@
 /** Local retrieval pilot. node --experimental-strip-types eval/memory/engine-eval.ts
- * Private corpus/questions/results live outside git in ~/.tacit-memory-pilot.
+ * Private corpus/questions/results live outside git in ~/.feynest-memory-pilot.
  * Config: [{name, command: [executable, ...args], installDir?: absolutePath}].
  */
 import fs from 'node:fs';
@@ -30,7 +30,7 @@ const categories = new Set(['reworded', 'decision', 'superseded', 'temporal', 'h
 /** Questions whose right answer may be nothing: unrelated, waiting for approval, or another folder's. */
 const mayBeEmpty = new Set(['negative', 'pending', 'scope']);
 const self = fileURLToPath(import.meta.url);
-const home = path.join(os.homedir(), '.tacit-memory-pilot');
+const home = path.join(os.homedir(), '.feynest-memory-pilot');
 function jsonl<T>(file: string): T[] {
   return fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(l => l.trim()).map((l, i) => {
     try { return JSON.parse(l) as T; } catch { throw new Error(`${file}:${i + 1}: invalid JSON`); }

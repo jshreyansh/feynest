@@ -3,12 +3,12 @@ import os from "node:os";
 import path from "node:path";
 
 /**
- * Trust for the folders Hydra makes, so its workers don't stop at a question.
+ * Trust for the folders Axiom makes, so its workers don't stop at a question.
  *
  * Claude and Codex each ask whether to trust a folder the first time they
- * start in it, and every Hydra workbench is a new folder
+ * start in it, and every Axiom workbench is a new folder
  * (<repo>/.worktrees/workbench-…). Each worker sat at that question, out of
- * sight, while its wire said "working". Decided 29 Oct: Tacit marks such a
+ * sight, while its wire said "working". Decided 29 Oct: Feynest marks such a
  * folder trusted for the agent, but only when the folder is inside the repo
  * the workbench belongs to and that agent already trusts that repo itself.
  * Anything else is left for the agent to ask.
@@ -112,7 +112,7 @@ export function codexWithTrust(toml: string, folder: string): string | null {
 
 function writeWhole(file: string, content: string): void {
   const mode = fs.statSync(file).mode & 0o777;
-  const temp = `${file}.tacit-${process.pid}-${Date.now()}.tmp`;
+  const temp = `${file}.feynest-${process.pid}-${Date.now()}.tmp`;
   fs.writeFileSync(temp, content, { mode });
   fs.renameSync(temp, file);
 }
@@ -123,10 +123,10 @@ function isInside(folder: string, repo: string): boolean {
 }
 
 /**
- * Before a Hydra worker starts in `folder`: trust it for `agent` when the
+ * Before a Axiom worker starts in `folder`: trust it for `agent` when the
  * agent trusts `repo` and `folder` is inside it.
  */
-export function trustHydraFolder(input: {
+export function trustAxiomFolder(input: {
   agent: TrustAgent;
   repo: string;
   folder: string;

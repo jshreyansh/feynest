@@ -46,12 +46,12 @@ def build(out, cutoff, cap):
             line = json.dumps(doc, ensure_ascii=False) + '\n'
             dest.write(line)
             return len(line.encode())
-        for p in sorted((home / '.tacit/memory').rglob('*.md')):
+        for p in sorted((home / '.feynest/memory').rglob('*.md')):
             raw = p.read_text()
             m, body = fields(raw)
             scope = m['scope']
             # Include the scope directory identity: equal slugs in separate folders are distinct.
-            relative = p.relative_to(home / '.tacit/memory')
+            relative = p.relative_to(home / '.feynest/memory')
             ident = '/'.join(relative.with_suffix('').parts)
             if scope in ('workdesk', 'folder', 'worktree'):
                 ident = scope + '/' + '/'.join(relative.with_suffix('').parts[1:])
@@ -91,7 +91,7 @@ def build(out, cutoff, cap):
                         role, content = msg.get('role'), text_content(msg.get('content'))
                     if role not in ('user', 'assistant') or not content.strip(): continue
                     # Drop injected launch instructions and task notices, retain actual dialogue.
-                    if any(s in content[:1000] for s in ('<environment_context>', '<INSTRUCTIONS>', '<system-reminder>', 'Tacit task T-34')): continue
+                    if any(s in content[:1000] for s in ('<environment_context>', '<INSTRUCTIONS>', '<system-reminder>', 'Feynest task T-34')): continue
                     content = re.sub(r'<(?:system-reminder|environment_context)>.*?</(?:system-reminder|environment_context)>', '', content, flags=re.S)
                     turns.append((timestamp, role + ': ' + content[:12000]))
             if provider == 'claude' and 'subagents' in p.parts:
@@ -128,7 +128,7 @@ def build(out, cutoff, cap):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--out', type=pathlib.Path, default=pathlib.Path.home() / '.tacit-memory-pilot')
+    parser.add_argument('--out', type=pathlib.Path, default=pathlib.Path.home() / '.feynest-memory-pilot')
     parser.add_argument('--cutoff', default='2026-12-02T05:52:00Z')
     parser.add_argument('--session-cap-mb', type=int, default=240)
     args = parser.parse_args()

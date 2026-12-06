@@ -12,7 +12,7 @@ import subprocess
 import tarfile
 import time
 
-ROOT = Path(os.environ.get('TACIT_MEMORY_PILOT', '~/.tacit-memory-pilot')).expanduser().resolve()
+ROOT = Path(os.environ.get('FEYNEST_MEMORY_PILOT', '~/.feynest-memory-pilot')).expanduser().resolve()
 MP = ROOT / 'engines/mempalace'
 JS = ROOT / 'engines/inproc'
 LOCKS = Path(__file__).resolve().parent / 'candidate-dependencies'

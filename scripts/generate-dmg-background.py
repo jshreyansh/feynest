@@ -2,21 +2,22 @@
 """
 Build the disk-image background.
 
-The default DMG window is two unlabelled icons and an arrow between them. It is
-a convention people who install a lot of Mac software read instantly and
-everyone else squints at, so this states the instruction in words and names the
-version being installed — the one question someone has when they find an old
-DMG in their Downloads folder months later.
+One sentence says what to do ("To install, drag Feynest to Applications"), and
+a hand-drawn arrow points from the app to a dashed drop spot under the
+Applications link. No cards, no grid: a quiet page, like the app's canvas.
 
 Two sizes are produced. macOS picks `@2x` on a Retina display; without it the
-text is visibly soft on exactly the machines this ships to.
+text is visibly soft on exactly the machines this ships to. Each is drawn at
+four times its size and scaled down, because Pillow's lines are not
+anti-aliased.
 """
 
 from __future__ import annotations
 
+import math
 import pathlib
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
@@ -25,109 +26,144 @@ BUILD = ROOT / "build"
 # other must, or macOS scales the background and the text lands off-centre.
 WIDTH, HEIGHT = 560, 400
 
-# Tacit's canvas, in daylight: a warm paper ground with its dot grid. Finder
-# draws the icon labels in black, so the ground stays light.
-BACKGROUND = (247, 245, 240, 255)
-DOT = (214, 210, 202, 255)
-HEADING = (28, 27, 25, 255)
-SUBDUED = (118, 114, 108, 255)
-ARROW = (176, 170, 160, 255)
-PEDESTAL = (255, 255, 255, 255)
-PEDESTAL_EDGE = (226, 222, 214, 255)
-FOLDER_BACK = (88, 160, 232, 255)
-FOLDER_FRONT = (118, 184, 246, 255)
-FOLDER_MARK = (232, 243, 255, 255)
+# A warm paper a shade darker than the app icon's own tile, so the icon still
+# reads as an object on it. Finder draws the icon labels in black.
+PAPER = (241, 237, 228, 255)
+INK = (24, 23, 21, 255)
+ARROW = (24, 23, 21, 255)
+DROP_FILL = (235, 230, 219, 255)
+DROP_EDGE = (214, 207, 193, 255)
+FOLDER_LINE = (204, 197, 182, 255)
 
-# The icon slots in electron-builder.yml (centres, in points) and their size.
-APP_AT, APPS_AT, ICON = (150, 225), (410, 225), 96
+# The icon slots in electron-builder.yml (centres, in points).
+APP_AT, APPS_AT = (150, 262), (410, 262)
 
-SF = "/System/Library/Fonts/SFNS.ttf"
+SERIF = "/System/Library/Fonts/NewYork.ttf"
+SERIF_ITALIC = "/System/Library/Fonts/NewYorkItalic.ttf"
+
+SUPER = 4
 
 
-def font(size: int, weight: str = "Regular") -> ImageFont.FreeTypeFont:
-    f = ImageFont.truetype(SF, size)
+def serif(size: float, italic: bool = False) -> ImageFont.FreeTypeFont:
+    f = ImageFont.truetype(SERIF_ITALIC if italic else SERIF, round(size))
     try:
-        f.set_variation_by_name(weight)
+        # Optical size follows the point size: display cuts for a headline.
+        f.set_variation_by_axes([min(256, max(12, size / SUPER)), 400, 0])
     except (OSError, ValueError):
-        # A non-variable fallback still renders; only the weight is lost.
         pass
     return f
 
 
-def centered(draw: ImageDraw.ImageDraw, y: int, text: str, f, fill, scale: int) -> None:
-    left, top, right, bottom = draw.textbbox((0, 0), text, font=f)
-    draw.text((((WIDTH * scale) - (right - left)) / 2 - left, y - top), text, font=f, fill=fill)
-
-
-def pedestal(canvas: Image.Image, at: tuple[int, int], scale: int) -> None:
-    """A soft card under an icon slot and the name Finder writes below it, so each reads as a place to drag from or to."""
-    size, r = 136 * scale, 30 * scale
-    x, y = at[0] * scale - size // 2, (at[1] - 70) * scale
-    height = 158 * scale
-    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).rounded_rectangle([x, y + 6 * scale, x + size, y + height + 6 * scale], r, fill=(60, 50, 30, 28))
-    canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(10 * scale)))
-    ImageDraw.Draw(canvas).rounded_rectangle([x, y, x + size, y + height], r, fill=PEDESTAL, outline=PEDESTAL_EDGE, width=max(1, scale))
-
-
-def folder(draw: ImageDraw.ImageDraw, at: tuple[int, int], scale: int) -> None:
+def line_of(draw: ImageDraw.ImageDraw, baseline: float, parts: list, s: float) -> None:
     """
-    An Applications folder of our own drawing, under the real one. macOS 26
-    Finder sometimes doesn't draw the icon of a disk image's Applications link
-    (create-dmg#202); then this is what shows instead of an empty square. When
-    Finder does draw it, it covers this.
+    Draw roman and italic runs as one centred line on a shared baseline. A
+    number among the runs is extra space in points: an italic leans into the
+    roman word after it.
     """
-    s = scale
-    w, h = 80 * s, 62 * s
-    x0, y0 = at[0] * s - w // 2, at[1] * s - h // 2 + 4 * s
-    draw.rounded_rectangle([x0, y0 - 8 * s, x0 + 32 * s, y0 + 8 * s], 5 * s, fill=FOLDER_BACK)
-    draw.rounded_rectangle([x0, y0, x0 + w, y0 + h], 7 * s, fill=FOLDER_BACK)
-    draw.rounded_rectangle([x0, y0 + 9 * s, x0 + w, y0 + h], 7 * s, fill=FOLDER_FRONT)
-    # The mark on the front: an "A" of three strokes, as on the real one.
-    cx, cy = at[0] * s, at[1] * s + 13 * s
-    lw = max(2, 4 * s)
-    draw.line([(cx - 12 * s, cy + 12 * s), (cx, cy - 13 * s), (cx + 12 * s, cy + 12 * s)], fill=FOLDER_MARK, width=lw, joint="curve")
-    draw.line([(cx - 7 * s, cy + 3 * s), (cx + 7 * s, cy + 3 * s)], fill=FOLDER_MARK, width=lw)
+    widths = [p * s if isinstance(p, (int, float)) else draw.textlength(p[0], font=p[1]) for p in parts]
+    x = (WIDTH * s - sum(widths)) / 2
+    for p, w in zip(parts, widths):
+        if not isinstance(p, (int, float)):
+            draw.text((x, baseline * s), p[0], font=p[1], fill=INK, anchor="ls")
+        x += w
+
+
+def bezier(p0, p1, p2, p3, n=60):
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        u = 1 - t
+        out.append((
+            u**3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t**3 * p3[0],
+            u**3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t**3 * p3[1],
+        ))
+    return out
+
+
+def stroke(draw: ImageDraw.ImageDraw, points, width: float, fill) -> None:
+    """A round-capped, round-jointed stroke through `points`."""
+    draw.line(points, fill=fill, width=round(width), joint="curve")
+    r = width / 2
+    for x, y in (points[0], points[-1]):
+        draw.ellipse([x - r, y - r, x + r, y + r], fill=fill)
+
+
+def arrow(draw: ImageDraw.ImageDraw, s: float) -> None:
+    """A pen stroke that dips, loops once and runs on to the drop spot."""
+    path = (
+        bezier((222, 252), (224, 282), (258, 288), (274, 268))
+        + bezier((274, 268), (284, 254), (264, 244), (260, 258))[1:]
+        + bezier((260, 258), (256, 276), (300, 280), (336, 262))[1:]
+    )
+    pts = [(x * s, y * s) for x, y in path]
+    width = 2.3 * s
+    stroke(draw, pts, width, ARROW)
+    # An open arrowhead along the stroke's last direction.
+    (ax, ay), (bx, by) = path[-4], path[-1]
+    angle = math.atan2(by - ay, bx - ax)
+    head = 10
+    for turn in (2.55, -2.55):
+        tip = (bx * s, by * s)
+        end = ((bx + head * math.cos(angle + turn)) * s, (by + head * math.sin(angle + turn)) * s)
+        stroke(draw, [end, tip], width, ARROW)
+
+
+def drop_spot(draw: ImageDraw.ImageDraw, s: float) -> None:
+    """
+    A dashed rounded square where the Applications link sits, with a faint
+    folder outline inside it. macOS 26 Finder sometimes doesn't draw the icon
+    of a disk image's Applications link (create-dmg#202); then the outline is
+    what shows. When Finder does draw it, the real folder covers it.
+    """
+    cx, cy = APPS_AT
+    half, radius = 58, 24
+    x0, y0, x1, y1 = cx - half, cy - half, cx + half, cy + half
+    draw.rounded_rectangle([x0 * s, y0 * s, x1 * s, y1 * s], radius * s, fill=DROP_FILL)
+
+    # Dashes: walk the rounded outline and draw every other stretch.
+    outline = []
+    straight = 2 * (half - radius)
+    corners = [(x1 - radius, y0 + radius, -90), (x1 - radius, y1 - radius, 0), (x0 + radius, y1 - radius, 90), (x0 + radius, y0 + radius, 180)]
+    starts = [(x0 + radius, y0, 1, 0), (x1, y0 + radius, 0, 1), (x1 - radius, y1, -1, 0), (x0, y1 - radius, 0, -1)]
+    for (sx, sy, dx, dy), (ccx, ccy, a0) in zip(starts, corners):
+        for i in range(0, int(straight * 4)):
+            outline.append((sx + dx * i / 4, sy + dy * i / 4))
+        for i in range(0, 60):
+            a = math.radians(a0 + 90 * i / 60)
+            outline.append((ccx + radius * math.cos(a), ccy + radius * math.sin(a)))
+    total = 0.0
+    seg, dash, gap = [outline[0]], 9.0, 6.0
+    on = True
+    for a, b in zip(outline, outline[1:]):
+        total += math.dist(a, b)
+        if on:
+            seg.append(b)
+        if total >= (dash if on else gap):
+            if on and len(seg) > 1:
+                stroke(draw, [(x * s, y * s) for x, y in seg], 2.2 * s, DROP_EDGE)
+            on, total, seg = not on, 0.0, [b]
+
+    # The folder outline, small enough that the real icon hides it entirely.
+    lw = 2.0 * s
+    fx0, fy0, fx1, fy1 = cx - 28, cy - 16, cx + 28, cy + 22
+    draw.rounded_rectangle([fx0 * s, (fy0 - 6) * s, (fx0 + 22) * s, (fy0 + 6) * s], 4 * s, outline=FOLDER_LINE, width=round(lw))
+    draw.rounded_rectangle([fx0 * s, fy0 * s, fx1 * s, fy1 * s], 6 * s, fill=DROP_FILL, outline=FOLDER_LINE, width=round(lw))
 
 
 def build(scale: int) -> Image.Image:
-    w, h = WIDTH * scale, HEIGHT * scale
-    canvas = Image.new("RGBA", (w, h), BACKGROUND)
+    s = scale * SUPER
+    canvas = Image.new("RGBA", (WIDTH * s, HEIGHT * s), PAPER)
     draw = ImageDraw.Draw(canvas)
 
-    # The dot grid, fading out under the words at the top.
-    step, dot = 18 * scale, 1.1 * scale
-    for gy in range(step // 2, h, step):
-        # Under the words at the top and the line at the bottom, none.
-        fade = min(1.0, max(0.0, (gy / scale - 120) / 70), max(0.0, (330 - gy / scale) / 30))
-        if fade <= 0:
-            continue
-        colour = tuple(round(BACKGROUND[i] + (DOT[i] - BACKGROUND[i]) * fade) for i in range(3)) + (255,)
-        for gx in range(step // 2, w, step):
-            draw.ellipse([gx - dot, gy - dot, gx + dot, gy + dot], fill=colour)
+    size = 34 * s
+    roman, italic = serif(size), serif(size, italic=True)
+    line_of(draw, 98, [("To install, ", roman), ("drag", italic), 3, (" Feynest", roman)], s)
+    line_of(draw, 144, [("to Applications", roman)], s)
 
-    centered(draw, 46 * scale, "Install Tacit", font(22 * scale, "Bold"), HEADING, scale)
-    centered(draw, 82 * scale, "Drag Tacit onto the Applications folder.", font(13 * scale), SUBDUED, scale)
+    drop_spot(draw, s)
+    arrow(draw, s)
 
-    pedestal(canvas, APP_AT, scale)
-    pedestal(canvas, APPS_AT, scale)
-    draw = ImageDraw.Draw(canvas)
-    folder(draw, APPS_AT, scale)
-
-    # A dashed arc from one card to the other, the way a drag goes.
-    x0, x1, base, lift = 226, 334, 214, 18
-    points = []
-    for i in range(41):
-        t = i / 40
-        points.append(((x0 + (x1 - x0) * t) * scale, (base - lift * 4 * t * (1 - t)) * scale))
-    for i in range(0, 40, 4):
-        draw.line(points[i : i + 3], fill=ARROW, width=max(2, 2 * scale), joint="curve")
-    ex, ey = points[-1]
-    head = 7 * scale
-    draw.polygon([(ex + head, ey + head * 0.35), (ex - head * 0.6, ey - head * 0.8), (ex - head * 0.2, ey + head * 0.9)], fill=ARROW)
-
-    centered(draw, 352 * scale, "Then open it from Applications or Spotlight.", font(11 * scale), SUBDUED, scale)
-    return canvas
+    return canvas.resize((WIDTH * scale, HEIGHT * scale), Image.LANCZOS)
 
 
 def main() -> None:

@@ -3,7 +3,7 @@
 This is the one blind check of the frozen curator r2 pipeline (`curator-r2.md`)
 with Qwen3 1.7B, on the new held-out set blind-curator-v2. It holds aggregates
 only: no case text, quotes or per-case output. Per-case results are in
-`/private/tmp/tacit-curator-eval` on the test machine.
+`/private/tmp/feynest-curator-eval` on the test machine.
 
 **Verdict: the gate fails.** Strict propose results are 10/22, and the run made
 **5 forbidden proposals** in 4 of the 7 abstention cases. The gate needs 0. All

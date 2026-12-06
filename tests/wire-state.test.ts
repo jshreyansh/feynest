@@ -22,7 +22,7 @@ const state: WireState = {
     queued: [{ id: "q1", askerId: "cl", askerTitle: "Claude", targetId: "oc", targetTitle: "OpenCode", question: "2+2?", cwd: "/w", at: 3 }],
     active: [{ id: "q2", askerId: "cl", askerTitle: "Claude", targetId: "cx", targetTitle: "Codex", question: "why?", cwd: "/w", at: 4, before: "5" }],
   },
-  handoffs: [{ id: "h1", senderId: "cl", senderTitle: "Claude", targetId: "cx", targetTitle: "Codex", dir: "/w/.hydra/handoffs/h1", startedAt: 5 }],
+  handoffs: [{ id: "h1", senderId: "cl", senderTitle: "Claude", targetId: "cx", targetTitle: "Codex", dir: "/w/.axiom/handoffs/h1", startedAt: 5 }],
 };
 
 function tempFile(): string {
@@ -57,7 +57,7 @@ test("a file that can't be used is moved aside and the user is told", () => {
   fs.writeFileSync(file, "{ not json");
   const loaded = new WireStateFile(file).load();
   assert.deepEqual(loaded.state, EMPTY_WIRE_STATE);
-  assert.match(loaded.problem ?? "", /^Tacit couldn't use what its wires were waiting on before it closed \(not JSON\), so nothing was kept\. The file is at .*wire-state\.json\.unreadable-\d+\.$/);
+  assert.match(loaded.problem ?? "", /^Feynest couldn't use what its wires were waiting on before it closed \(not JSON\), so nothing was kept\. The file is at .*wire-state\.json\.unreadable-\d+\.$/);
   assert.equal(fs.existsSync(file), false);
   assert.equal(fs.readdirSync(path.dirname(file)).filter((f) => f.includes("unreadable")).length, 1);
 });

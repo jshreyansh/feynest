@@ -73,7 +73,7 @@ export function readerTitle(events: readonly TimelineEvent[]): ChatTitle {
   return chatTitle(first?.textPreview);
 }
 
-/** A Tacit terminal id as agents write it: creation time in ms, then a count. */
+/** A Feynest terminal id as agents write it: creation time in ms, then a count. */
 export const TERMINAL_ID_PATTERN = /`?\b(1\d{12}-\d{1,4})\b`?/g;
 
 export interface NodeDescription {
@@ -83,7 +83,7 @@ export interface NodeDescription {
 }
 
 /** Where a node chip points; the chat turns clicks on it into Show on canvas. */
-export const NODE_CHIP_HREF = "#tacit-node=";
+export const NODE_CHIP_HREF = "#feynest-node=";
 
 function escapeLabel(text: string): string {
   return text.replace(/[[\]\\]/g, "\\$&");
@@ -178,7 +178,7 @@ export function minutesSinceChange(endedAt: string, now = Date.now()): number {
 
 /**
  * A past session written to in the last few minutes that no terminal in
- * Tacit holds may still be running in another terminal; continuing it here
+ * Feynest holds may still be running in another terminal; continuing it here
  * too would have two agents writing to one session.
  */
 export function mayBeRunningElsewhere(endedAt: string, holdingTerminalId: string | null, now = Date.now()): boolean {

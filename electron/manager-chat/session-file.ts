@@ -53,7 +53,7 @@ export function findSessionFile(agent: "claude" | "codex", sessionId: string, ho
 }
 
 /**
- * Where the agents keep their sessions' records, which Tacit lists as past
+ * Where the agents keep their sessions' records, which Feynest lists as past
  * sessions: Claude's projects, Codex's sessions and archived sessions, and
  * Kimi's sessions.
  */

@@ -106,7 +106,7 @@ text, "")`:
 - **PTY**: the wire mailbox, which types it in when the agent's turn ends.
 
 There is no tag, so the runner reads it as being about none of the manager's
-own tasks (`spokenTo`). The text starts with `[Tacit]` so it isn't mistaken
+own tasks (`spokenTo`). The text starts with `[Feynest]` so it isn't mistaken
 for the user's words.
 
 **Coalescing and staleness.** Notices wait `COALESCE_MS` (4 s). Everything due
@@ -117,7 +117,7 @@ is dropped. This stops a permission prompt that comes and goes from producing
 a message.
 
 **Durability and de-duplication.** Pending notices and the keys already sent
-are kept in `~/.tacit/manager-notices.json`, so they survive a restart, and
+are kept in `~/.feynest/manager-notices.json`, so they survive a restart, and
 `start()` sends anything left over. The key is
 `<workdesk>/<task>|<kind>|<request id or close time>`. The same transition
 observed twice, before or after a restart, is never told twice. A failed

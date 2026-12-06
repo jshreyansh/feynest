@@ -98,7 +98,7 @@ async function sendBriefing(terminalId: string, briefing: string): Promise<void>
     notify("warn", BRIEF_FAILED);
     return;
   }
-  const result = await window.tacit.browser.notifyWired(
+  const result = await window.feynest.browser.notifyWired(
     { terminalId, ptyId, terminalType: found.terminal.type, worktreePath: found.worktree.path },
     briefing,
   );

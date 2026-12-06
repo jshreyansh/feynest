@@ -6,7 +6,7 @@ module.exports = async function beforePack(context) {
   await memoryEngine(context);
   if (context.electronPlatformName !== 'darwin') return;
   // A later experimental package may explicitly opt in; v1 has no local runtime.
-  if (process.env.TACIT_EXPERIMENTAL_LOCAL_CURATOR !== '1') {
+  if (process.env.FEYNEST_EXPERIMENTAL_LOCAL_CURATOR !== '1') {
     const fs = require('node:fs');
     const config = fs.readFileSync(path.join(context.packager.projectDir, 'electron-builder.yml'), 'utf8');
     if (/from:\s*resources\/curator-runtime/.test(config)) throw new Error('agent-only v1 must not bundle the curator runtime');

@@ -39,7 +39,7 @@ interface TaskState {
   setShowDropped: (show: boolean) => void;
 }
 
-const VIEW_KEY = "tacit.tasks.view.v1";
+const VIEW_KEY = "feynest.tasks.view.v1";
 const savedView = (): BoardView => {
   try {
     return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "board";
@@ -114,7 +114,7 @@ export const taskTry = (task: Task, terminalId: string) => [...task.tries].rever
 /** Loads every task and keeps in step with the main process. Started once by the app. */
 export function startTasks(): () => void {
   let stopped = false;
-  const stop = window.tacit.tasks.subscribe((event: TaskEvent) => {
+  const stop = window.feynest.tasks.subscribe((event: TaskEvent) => {
     if (event.type === "changed") useTaskStore.getState().put(event.task);
     else {
       useTaskStore.getState().gone(event.id);
@@ -122,7 +122,7 @@ export function startTasks(): () => void {
       tileGone(event.id);
     }
   });
-  void window.tacit.tasks.list().then((result) => {
+  void window.feynest.tasks.list().then((result) => {
     if (stopped || !result.ok) return;
     for (const task of result.value) useTaskStore.getState().put(task);
     useTaskStore.setState({ loaded: true });

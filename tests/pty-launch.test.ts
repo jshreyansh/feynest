@@ -99,28 +99,28 @@ test("sanitizeEnv drops undefined values and injects a fallback PATH", () => {
   assert.match(env.PATH, /\/usr\/bin/);
 });
 
-test("sanitizeEnv strips inherited Tacit runtime identity", () => {
+test("sanitizeEnv strips inherited Feynest runtime identity", () => {
   const env = sanitizeEnv(
     {
       HOME: "/Users/test",
       PATH: "/custom/bin",
-      TACIT_SOCKET: "/tmp/tacit-prod.sock",
-      TACIT_TERMINAL_ID: "prod-terminal",
-      TACIT_TERMINAL_TOKEN: "prod-terminal-credential",
-      TACIT_TERMINAL_TYPE: "codex",
-      TACIT_INSTANCE: "prod",
-      TACIT_PORT_FILE: "/Users/test/.tacit/port",
+      FEYNEST_SOCKET: "/tmp/feynest-prod.sock",
+      FEYNEST_TERMINAL_ID: "prod-terminal",
+      FEYNEST_TERMINAL_TOKEN: "prod-terminal-credential",
+      FEYNEST_TERMINAL_TYPE: "codex",
+      FEYNEST_INSTANCE: "prod",
+      FEYNEST_PORT_FILE: "/Users/test/.feynest/port",
     },
     createDeps(),
   );
 
   assert.equal(env.HOME, "/Users/test");
-  assert.ok(!("TACIT_SOCKET" in env));
-  assert.ok(!("TACIT_TERMINAL_ID" in env));
-  assert.ok(!("TACIT_TERMINAL_TOKEN" in env), "a terminal never inherits another's credential");
-  assert.ok(!("TACIT_TERMINAL_TYPE" in env));
-  assert.ok(!("TACIT_INSTANCE" in env));
-  assert.ok(!("TACIT_PORT_FILE" in env));
+  assert.ok(!("FEYNEST_SOCKET" in env));
+  assert.ok(!("FEYNEST_TERMINAL_ID" in env));
+  assert.ok(!("FEYNEST_TERMINAL_TOKEN" in env), "a terminal never inherits another's credential");
+  assert.ok(!("FEYNEST_TERMINAL_TYPE" in env));
+  assert.ok(!("FEYNEST_INSTANCE" in env));
+  assert.ok(!("FEYNEST_PORT_FILE" in env));
 });
 
 test("sanitizeEnv reads Windows Path variables case-insensitively and appends common user bins", () => {
@@ -230,7 +230,7 @@ test("buildLaunchSpec injects dark theme hints into the PTY environment", async 
     }),
   );
 
-  assert.equal(launch.env.TACIT_THEME, "dark");
+  assert.equal(launch.env.FEYNEST_THEME, "dark");
   assert.equal(launch.env.COLORFGBG, "15;0");
 });
 
@@ -246,7 +246,7 @@ test("buildLaunchSpec injects light theme hints into the PTY environment", async
     }),
   );
 
-  assert.equal(launch.env.TACIT_THEME, "light");
+  assert.equal(launch.env.FEYNEST_THEME, "light");
   assert.equal(launch.env.COLORFGBG, "0;15");
 });
 
@@ -270,7 +270,7 @@ test("buildLaunchSpec keeps login shell NO_COLOR when the shell explicitly expor
   assert.equal(launch.env.NO_COLOR, "1");
 });
 
-test("buildLaunchSpec injects Tacit instance routing into the PTY environment", async () => {
+test("buildLaunchSpec injects Feynest instance routing into the PTY environment", async () => {
   const previousDevServerUrl = process.env.VITE_DEV_SERVER_URL;
   process.env.VITE_DEV_SERVER_URL = "http://127.0.0.1:5173";
 
@@ -287,14 +287,14 @@ test("buildLaunchSpec injects Tacit instance routing into the PTY environment", 
       }),
     );
 
-    assert.equal(launch.env.TACIT_TERMINAL_ID, "terminal-42");
+    assert.equal(launch.env.FEYNEST_TERMINAL_ID, "terminal-42");
     // Its own credential, which this launch's secret proves (electron/terminal-credentials.ts).
-    assert.equal(terminalCredentials.verify("terminal-42", launch.env.TACIT_TERMINAL_TOKEN), "terminal-42");
-    assert.equal(launch.env.TACIT_TERMINAL_TYPE, "codex");
-    assert.equal(launch.env.TACIT_INSTANCE, "dev");
+    assert.equal(terminalCredentials.verify("terminal-42", launch.env.FEYNEST_TERMINAL_TOKEN), "terminal-42");
+    assert.equal(launch.env.FEYNEST_TERMINAL_TYPE, "codex");
+    assert.equal(launch.env.FEYNEST_INSTANCE, "dev");
     assert.equal(
-      launch.env.TACIT_PORT_FILE,
-      path.join(os.homedir(), ".tacit-dev", "port"),
+      launch.env.FEYNEST_PORT_FILE,
+      path.join(os.homedir(), ".feynest-dev", "port"),
     );
   } finally {
     if (previousDevServerUrl === undefined) {
@@ -305,7 +305,7 @@ test("buildLaunchSpec injects Tacit instance routing into the PTY environment", 
   }
 });
 
-test("buildLaunchSpec does not inject removed Tacit Computer Use config", async () => {
+test("buildLaunchSpec does not inject removed Feynest Computer Use config", async () => {
   const launch = await buildLaunchSpec(
     {
       cwd: "/repo",
@@ -320,37 +320,37 @@ test("buildLaunchSpec does not inject removed Tacit Computer Use config", async 
   );
 
   assert.deepEqual(launch.args, ["resume", "session-42"]);
-  assert.equal("TACIT_COMPUTER_USE_ENABLED" in launch.env, false);
-  assert.equal("TACIT_COMPUTER_USE_STATE_FILE" in launch.env, false);
-  assert.equal("TACIT_COMPUTER_USE_INSTRUCTIONS" in launch.env, false);
-  assert.equal("TACIT_CU_PORT" in launch.env, false);
-  assert.equal("TACIT_CU_TOKEN" in launch.env, false);
+  assert.equal("FEYNEST_COMPUTER_USE_ENABLED" in launch.env, false);
+  assert.equal("FEYNEST_COMPUTER_USE_STATE_FILE" in launch.env, false);
+  assert.equal("FEYNEST_COMPUTER_USE_INSTRUCTIONS" in launch.env, false);
+  assert.equal("FEYNEST_CU_PORT" in launch.env, false);
+  assert.equal("FEYNEST_CU_TOKEN" in launch.env, false);
   assert.equal("CODEX_MCP_SERVERS" in launch.env, false);
   assert.ok(!launch.args.some((arg) => arg.includes("computer-use")));
 });
 
 test("shell terminal extra PATH entries put agent shims after cliDir for launch prepending", () => {
   const entries = getTerminalExtraPathEntries(
-    "/Applications/Tacit.app/Contents/Resources/cli",
+    "/Applications/Feynest.app/Contents/Resources/cli",
     "shell",
     (file) => file.endsWith("/agent-shims"),
   );
 
   assert.deepEqual(entries, [
-    "/Applications/Tacit.app/Contents/Resources/cli",
-    "/Applications/Tacit.app/Contents/Resources/cli/agent-shims",
+    "/Applications/Feynest.app/Contents/Resources/cli",
+    "/Applications/Feynest.app/Contents/Resources/cli/agent-shims",
   ]);
 });
 
 test("managed agent terminals do not receive shell agent shim PATH entries", () => {
   const entries = getTerminalExtraPathEntries(
-    "/Applications/Tacit.app/Contents/Resources/cli",
+    "/Applications/Feynest.app/Contents/Resources/cli",
     "codex",
     () => true,
   );
 
   assert.deepEqual(entries, [
-    "/Applications/Tacit.app/Contents/Resources/cli",
+    "/Applications/Feynest.app/Contents/Resources/cli",
   ]);
 });
 

@@ -7,7 +7,7 @@ import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { Kbd } from "./ui/parts";
 import { recentFolders } from "./canvasEmptyModel";
 
-const platform = window.tacit?.app.platform ?? "darwin";
+const platform = window.feynest?.app.platform ?? "darwin";
 const isMac = platform === "darwin";
 
 const STAGGER_STYLE: CSSProperties = {

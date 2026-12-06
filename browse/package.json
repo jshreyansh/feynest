@@ -1,5 +1,5 @@
 {
-  "name": "@tacit/browse",
+  "name": "@feynest/browse",
   "version": "0.1.0",
   "description": "Headless browser automation CLI for QA testing",
   "type": "module",

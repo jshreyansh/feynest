@@ -1,21 +1,21 @@
 /**
  * Sync from Chrome (SHR-132): copies each imported profile's logins from its
- * Chrome profile again, so a Tacit profile that has gone stale is signed in
+ * Chrome profile again, so a Feynest profile that has gone stale is signed in
  * once more.
  *
  * Google signs in only in a real Chrome (it refuses embedded browsers, and a
  * Chrome under remote control: measured 21 Oct 2026), and a copied Google
  * session can't refresh itself the way Chrome does, so a copy lapses after a
  * while. The answer is to sign in where Google allows it, in the user's own
- * Chrome, and copy again: from the button, at Tacit's start, when the Mac
+ * Chrome, and copy again: from the button, at Feynest's start, when the Mac
  * wakes, and every few hours.
  *
  * What a sync does, per profile:
  *  - Reads a copy of the Chrome profile's cookie database, journal included,
  *    so it works while Chrome is running (SQLite rolls the copy back to the
  *    last committed state). Chrome's own files are never changed.
- *  - Writes each cookie Chrome has over the same cookie in the Tacit profile.
- *    Cookies Chrome doesn't have are left alone, so a sign-in made in Tacit
+ *  - Writes each cookie Chrome has over the same cookie in the Feynest profile.
+ *    Cookies Chrome doesn't have are left alone, so a sign-in made in Feynest
  *    survives.
  *  - Cookies only: a profile's Local Storage was copied at import, and can't be
  *    replaced under a profile that's open.
@@ -87,7 +87,7 @@ function classify(message: string, chromeRunning: boolean): Pick<Extract<ChromeS
     return { reason: "profile_missing", message: "Its Chrome profile isn't there any more." };
   }
   if (/Chrome Safe Storage/.test(message)) {
-    return { reason: "keychain_denied", message: "macOS didn't let Tacit read Chrome's logins. Sync again and choose Always Allow." };
+    return { reason: "keychain_denied", message: "macOS didn't let Feynest read Chrome's logins. Sync again and choose Always Allow." };
   }
   if (/could not be read|database/i.test(message)) {
     return {

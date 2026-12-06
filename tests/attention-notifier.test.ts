@@ -30,7 +30,7 @@ const waitingSnap = { pty_alive: true, turn_state: "awaiting_input" };
 const ctx = { at: "2026-11-24T10:00:00Z", by: "user", newId: () => "q1" };
 const asking = (text: string) => askPerson(makeTask(parseNewTask({ title: "Launch" }), { id: "launch-1", n: 1, workdesk: "w" }, ctx), ctx, { kind: "decide", byName: "A", text });
 
-test("an agent waiting, finishing or failing notifies while Tacit isn't focused", () => {
+test("an agent waiting, finishing or failing notifies while Feynest isn't focused", () => {
   const { notifier, requested } = setup();
   notifier.observeTerminal("a", waitingSnap, [{ kind: "turn_started" }, { kind: "waiting_for_human" }]);
   notifier.observeTerminal("b", alive, [{ kind: "turn_completed" }]);
@@ -46,7 +46,7 @@ test("an agent waiting, finishing or failing notifies while Tacit isn't focused"
   assert.equal(requested[2].detail, "API error 500");
 });
 
-test("while Tacit is focused it's a toast, which can't become a system notification", () => {
+test("while Feynest is focused it's a toast, which can't become a system notification", () => {
   const { notifier, requested, shown } = setup({ focused: true });
   notifier.observeTerminal("a", waitingSnap, [{ kind: "waiting_for_human" }]);
   notifier.observeTerminal("a", alive, [{ kind: "turn_completed" }]);
@@ -60,7 +60,7 @@ test("while Tacit is focused it's a toast, which can't become a system notificat
   assert.equal(shown.length, 0);
 });
 
-test("a toast seen in Tacit doesn't use up the notification for when the person has left", () => {
+test("a toast seen in Feynest doesn't use up the notification for when the person has left", () => {
   const { notifier, requested, state } = setup({ focused: true });
   notifier.observeTerminal("a", waitingSnap, [{ kind: "turn_started" }, { kind: "waiting_for_human" }]);
   notifier.observeTerminal("a", alive, []);
@@ -157,7 +157,7 @@ test("a task notifies once for each thing it needs, and not for a permission its
   assert.equal(requested.length, 2);
 });
 
-test("the badge is the window's count of what waits on the person, agents included, so it's the number Tacit shows", () => {
+test("the badge is the window's count of what waits on the person, agents included, so it's the number Feynest shows", () => {
   const { notifier, badges } = setup({ focused: true });
   // An agent waiting is counted by the window, once, with its task's card if it's on one.
   notifier.observeTerminal("a", waitingSnap, [{ kind: "waiting_for_human" }]);

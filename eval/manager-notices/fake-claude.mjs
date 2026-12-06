@@ -18,8 +18,8 @@
 //                        typed line) `mcp:<tool> <json args>` calls that tool
 //                        and logs the result (event "mcp").
 //
-// Every start writes env-<terminal>.json: the terminal id and credential Tacit
-// gave it, so e2e.mjs can call Tacit's API as that terminal, as its tools do.
+// Every start writes env-<terminal>.json: the terminal id and credential Feynest
+// gave it, so e2e.mjs can call Feynest's API as that terminal, as its tools do.
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -32,12 +32,12 @@ if (args.includes("--version")) {
   process.stdout.write("2.1.999 (Claude Code)\n");
   process.exit(0);
 }
-const id = process.env.TACIT_TERMINAL_ID ?? `unknown-${process.pid}`;
+const id = process.env.FEYNEST_TERMINAL_ID ?? `unknown-${process.pid}`;
 const chat = args.includes("-p");
 if (dir) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `env-${id}.json`), JSON.stringify({
-    id, token: process.env.TACIT_TERMINAL_TOKEN ?? null, portFile: process.env.TACIT_PORT_FILE ?? null,
+    id, token: process.env.FEYNEST_TERMINAL_TOKEN ?? null, portFile: process.env.FEYNEST_PORT_FILE ?? null,
     mode: chat ? "chat" : "terminal", pid: process.pid, startedAt: new Date().toISOString(), args,
   }, null, 2));
 }
@@ -108,7 +108,7 @@ const mcp = (() => {
 
 if (!chat) {
   process.stdout.write("fake claude (terminal mode)\r\n");
-  // What's typed into the terminal, line by line: a prompt Tacit delivers lands here.
+  // What's typed into the terminal, line by line: a prompt Feynest delivers lands here.
   let typed = "";
   process.stdin.on("data", (chunk) => {
     typed += chunk.toString("utf8").replace(/\x1b\[20[01]~/g, "");

@@ -23,7 +23,7 @@ function installBrowserGlobals() {
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: navigator });
   Object.defineProperty(globalThis, "window", {
     configurable: true,
-    value: Object.assign(new EventTarget(), { innerHeight: 900, innerWidth: 1440, navigator, tacit: undefined }),
+    value: Object.assign(new EventTarget(), { innerHeight: 900, innerWidth: 1440, navigator, feynest: undefined }),
   });
 }
 

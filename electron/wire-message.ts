@@ -30,10 +30,10 @@ export interface WireEnd {
   /** What the sender may do there (shared/node-contracts.ts): ask and
    * hand_off are checked against this. */
   can?: string[];
-  /** Hydra tracking switch of the wire (shared/wire-tracking.ts). */
+  /** Axiom tracking switch of the wire (shared/wire-tracking.ts). */
   track?: "off" | "auto" | "always";
-  /** The Hydra role this end plays for the sender, if the wire gives one. */
-  hydraRole?: string;
+  /** The Axiom role this end plays for the sender, if the wire gives one. */
+  axiomRole?: string;
   /** Terminal only: null while its PTY has not started or has exited. */
   ptyId?: number | null;
   /** Terminal only: it runs as a chat (no PTY), and takes messages all the same. */
@@ -296,7 +296,7 @@ export async function askAlongWire(deps: AskDeliveryDeps, senderId: string, body
     ...(result.queued ? { queued: true, waiting: result.waiting } : {}),
     answer: comesBack
       ? `${describe(end)} has your question${result.queued ? " (it's busy, so it gets it when its current turn ends)" : ""}. Its answer will arrive in this terminal as a new message when it finishes; carry on meanwhile.`
-      : `${describe(end)} has your question, but this kind of agent doesn't let Tacit read its answer, so it won't come back by itself.`,
+      : `${describe(end)} has your question, but this kind of agent doesn't let Feynest read its answer, so it won't come back by itself.`,
   };
 }
 
@@ -324,7 +324,7 @@ export async function handOffAlongWire(deps: HandOffDeps, senderId: string, body
   if (!wires) fail(404, "not_on_canvas", "This terminal isn't on the open canvas.");
   const end = oneTarget(wires.ends, input.to, "hand_off");
   const id = deps.newId();
-  const signals = { changesCode: input.changes_code === true, typedResult: input.typed_result === true, role: end.hydraRole };
+  const signals = { changesCode: input.changes_code === true, typedResult: input.typed_result === true, role: end.axiomRole };
   const tracked = shouldTrack(end.track, signals)
     ? deps.track({ id, sender: wires.sender, end, work, why: trackingReason(end.track, signals) })
     : null;

@@ -1165,10 +1165,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     ) {
       const composerEnabled = usePreferencesStore.getState().composerEnabled;
       if (composerEnabled) {
-        window.dispatchEvent(new CustomEvent("tacit:focus-composer"));
+        window.dispatchEvent(new CustomEvent("feynest:focus-composer"));
       } else {
         window.dispatchEvent(
-          new CustomEvent("tacit:focus-xterm", { detail: terminalId }),
+          new CustomEvent("feynest:focus-xterm", { detail: terminalId }),
         );
       }
     }

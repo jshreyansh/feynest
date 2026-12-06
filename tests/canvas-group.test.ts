@@ -10,7 +10,7 @@ Object.defineProperty(globalThis, "localStorage", {
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "en-US", userAgent: "node-test" } });
 Object.defineProperty(globalThis, "window", {
   configurable: true,
-  value: Object.assign(new EventTarget(), { navigator: globalThis.navigator, tacit: { app: { platform: "darwin" }, tasks: {} } }),
+  value: Object.assign(new EventTarget(), { navigator: globalThis.navigator, feynest: { app: { platform: "darwin" }, tasks: {} } }),
 });
 
 const { drawingsInBox, toggleItem, unionItems } = await import("../src/canvas/canvasSelection.ts");

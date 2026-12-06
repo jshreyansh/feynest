@@ -38,7 +38,7 @@ function installBrowserGlobals() {
       innerHeight: 900,
       innerWidth: 1440,
       navigator,
-      tacit: undefined,
+      feynest: undefined,
     },
   });
 }
@@ -806,7 +806,7 @@ test("buildSnapshotState keeps stashed terminals in the project tree without dup
 });
 
 // A terminal loaded from a save was launched in an earlier run, so its
-// initial prompt went out then. Without this, an agent Tacit can't resume
+// initial prompt went out then. Without this, an agent Feynest can't resume
 // (Antigravity) got its manager briefing again on every app restart.
 test("readWorkspaceSnapshot marks a saved terminal's initial prompt as already sent", async () => {
   const { readWorkspaceSnapshot } = await loadSnapshotState("initial-prompt-sent");

@@ -84,7 +84,7 @@ interface PreferencesStore {
    */
   instructionsDeclined: string[];
   /**
-   * Per project folder: whether agents started for you (Hydra, the
+   * Per project folder: whether agents started for you (Axiom, the
    * manager) may run without approvals, chosen once when one first asks
    * (T15.1). Absent means not asked yet.
    */
@@ -142,8 +142,8 @@ interface PreferencesStore {
   setAgentApproval: (projectPath: string, choice: AgentApprovalChoice) => void;
 }
 
-const STORAGE_KEY = "tacit-preferences";
-const SECURE_API_KEY_STORAGE_KEY = "tacit-secure-apikey";
+const STORAGE_KEY = "feynest-preferences";
+const SECURE_API_KEY_STORAGE_KEY = "feynest-secure-apikey";
 const PLAINTEXT_FALLBACK_PREFIX = "plain:";
 
 interface SavedPrefs {
@@ -456,12 +456,12 @@ async function saveApiKeySecure(apiKey: string): Promise<void> {
     localStorage.removeItem(SECURE_API_KEY_STORAGE_KEY);
     return;
   }
-  if (!window.tacit?.secure) {
+  if (!window.feynest?.secure) {
     localStorage.setItem(SECURE_API_KEY_STORAGE_KEY, PLAINTEXT_FALLBACK_PREFIX + apiKey);
     return;
   }
   try {
-    const encrypted = await window.tacit.secure.encrypt(apiKey);
+    const encrypted = await window.feynest.secure.encrypt(apiKey);
     localStorage.setItem(SECURE_API_KEY_STORAGE_KEY, encrypted);
   } catch {
     localStorage.setItem(SECURE_API_KEY_STORAGE_KEY, PLAINTEXT_FALLBACK_PREFIX + apiKey);
@@ -471,7 +471,7 @@ async function saveApiKeySecure(apiKey: string): Promise<void> {
 export async function hydrateApiKey(): Promise<void> {
   const { getState, setState } = usePreferencesStore;
 
-  if (!window.tacit?.secure) {
+  if (!window.feynest?.secure) {
     // Not in Electron — fall back to legacy plaintext
     const legacyKey = readLegacyApiKey();
     if (legacyKey) {
@@ -489,11 +489,11 @@ export async function hydrateApiKey(): Promise<void> {
         apiKey = secureValue.slice(PLAINTEXT_FALLBACK_PREFIX.length);
         // Attempt upgrade to encrypted now that we're running
         try {
-          const encrypted = await window.tacit.secure.encrypt(apiKey);
+          const encrypted = await window.feynest.secure.encrypt(apiKey);
           localStorage.setItem(SECURE_API_KEY_STORAGE_KEY, encrypted);
         } catch { /* keep plaintext fallback */ }
       } else {
-        apiKey = await window.tacit.secure.decrypt(secureValue);
+        apiKey = await window.feynest.secure.decrypt(secureValue);
       }
       if (apiKey) {
         getState().patchAgentConfig({ apiKey });
@@ -721,7 +721,7 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
   setQuitOnLastWindowClosed: (value) => {
     set({ quitOnLastWindowClosed: value });
     savePreferences(getSaveState({ ...get(), quitOnLastWindowClosed: value }));
-    window.tacit?.app.setQuitOnLastWindowClosed(value);
+    window.feynest?.app.setQuitOnLastWindowClosed(value);
   },
   setSummaryCli: (value) => {
     set({ summaryCli: value });
@@ -780,6 +780,6 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
 // very first window-close of this session. Guarded because this module is
 // also imported in Node-based unit tests where `window` is not defined.
 if (typeof window !== "undefined") {
-  window.tacit?.app.setQuitOnLastWindowClosed?.(initialPrefs.quitOnLastWindowClosed);
+  window.feynest?.app.setQuitOnLastWindowClosed?.(initialPrefs.quitOnLastWindowClosed);
 
 }

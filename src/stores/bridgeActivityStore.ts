@@ -244,7 +244,7 @@ export const useBridgeActivityStore = create<BridgeActivityStore>((set, get) => 
 }));
 
 export function initBridgeActivityIPC(): () => void {
-  return window.tacit.browser.onBridgeCall(
+  return window.feynest.browser.onBridgeCall(
     (payload: BrowserBridgeCallEvent) => {
       const { startCall, endCall } = useBridgeActivityStore.getState();
       if (payload.phase === "start") {
@@ -257,7 +257,7 @@ export function initBridgeActivityIPC(): () => void {
 }
 
 export function initCanvasBridgeEventIPC(): () => void {
-  return window.tacit.browser.onCanvasBridgeEvent(
+  return window.feynest.browser.onCanvasBridgeEvent(
     (payload: CanvasBridgeEvent) => {
       const { startConnectionEvent, endConnectionEvent } =
         useBridgeActivityStore.getState();

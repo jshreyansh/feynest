@@ -6,7 +6,7 @@ import { GitContent } from "./RightPanel/GitContent";
 import { MemoryView } from "./MemoryView";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 
-/** A folder view's name: "Changes · tacit", "History · tacit", "Memory · tacit". */
+/** A folder view's name: "Changes · feynest", "History · feynest", "Memory · feynest". */
 export function folderToolTitle(tool: FolderTool | null, t: ReturnType<typeof useT>): string {
   if (!tool) return "";
   if (tool.kind === "activity") return t.mem_title;

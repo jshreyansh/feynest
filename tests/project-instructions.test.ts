@@ -11,7 +11,7 @@ import {
   setUpProjectInstructions,
 } from "../electron/project-instructions.ts";
 
-// Which folders are offered Tacit's agent instructions, and what they get.
+// Which folders are offered Feynest's agent instructions, and what they get.
 // Tasks and Notes work in any folder, so a plain folder (research notes, say)
 // is offered them too; multi-agent workflows need git, so only a repo gets
 // that section. The home folder is never offered: every agent started
@@ -24,7 +24,7 @@ function tempDir(t: test.TestContext, prefix: string): string {
 }
 
 function gitRepo(t: test.TestContext): string {
-  const dir = tempDir(t, "tacit-instr-repo-");
+  const dir = tempDir(t, "feynest-instr-repo-");
   execFileSync("git", ["init", "-q"], { cwd: dir });
   return dir;
 }
@@ -32,7 +32,7 @@ function gitRepo(t: test.TestContext): string {
 const read = (dir: string, name: string) => fs.readFileSync(path.join(dir, name), "utf-8");
 
 test("the home folder, and folders holding it, are never offered or written", async (t) => {
-  const root = tempDir(t, "tacit-instr-home-");
+  const root = tempDir(t, "feynest-instr-home-");
   const home = path.join(root, "Users", "someone");
   fs.mkdirSync(home, { recursive: true });
 
@@ -52,7 +52,7 @@ test("the home folder, and folders holding it, are never offered or written", as
 });
 
 test("a plain folder is offered tasks and notes, without the multi-agent section", async (t) => {
-  const dir = tempDir(t, "tacit-instr-plain-");
+  const dir = tempDir(t, "feynest-instr-plain-");
   const status = await checkProjectInstructions(dir, "/nowhere");
   assert.deepEqual(status, {
     offered: true,
@@ -68,8 +68,8 @@ test("a plain folder is offered tasks and notes, without the multi-agent section
   const result = await setUpProjectInstructions(dir, "/nowhere");
   assert.equal(result.ok, true);
   const agents = read(dir, "AGENTS.md");
-  assert.match(agents, /## Tacit Tasks/);
-  assert.doesNotMatch(agents, /## Hydra/);
+  assert.match(agents, /## Feynest Tasks/);
+  assert.doesNotMatch(agents, /## Axiom/);
   assert.match(read(dir, "CLAUDE.md"), /^@AGENTS\.md$/m);
   const after = await checkProjectInstructions(dir, "/nowhere");
   assert.ok(after.offered && after.status === "current");
@@ -92,17 +92,17 @@ test("a git repo gets both sections, and the prompt says which files git tracks"
 
   await setUpProjectInstructions(dir, "/nowhere");
   const agents = read(dir, "AGENTS.md");
-  assert.match(agents, /## Hydra Orchestration Toolkit/);
-  assert.match(agents, /## Tacit Tasks/);
+  assert.match(agents, /## Axiom Orchestration Toolkit/);
+  assert.match(agents, /## Feynest Tasks/);
   assert.match(read(dir, "CLAUDE.md"), /^# Team rules\n\n## Shared Agent Instructions[\s\S]*^@AGENTS\.md$/m);
 });
 
-test("a plain folder an older Tacit gave the multi-agent section loses it on update", async (t) => {
+test("a plain folder an older Feynest gave the multi-agent section loses it on update", async (t) => {
   // Older versions wrote both sections into both files of any folder,
-  // git or not. Hydra's workers each need a git branch, so there the
+  // git or not. Axiom's workers each need a git branch, so there the
   // section only describes commands that fail.
-  const dir = tempDir(t, "tacit-instr-had-hydra-");
-  const old = "## Hydra Orchestration Toolkit\n\nOld hydra.\n\n## Tacit Pin System\n\nOld pins.\n";
+  const dir = tempDir(t, "feynest-instr-had-axiom-");
+  const old = "## Axiom Orchestration Toolkit\n\nOld axiom.\n\n## Feynest Pin System\n\nOld pins.\n";
   fs.writeFileSync(path.join(dir, "AGENTS.md"), old);
   fs.writeFileSync(path.join(dir, "CLAUDE.md"), `# My notes\n\nBe brief.\n\n${old}`);
 
@@ -115,10 +115,10 @@ test("a plain folder an older Tacit gave the multi-agent section loses it on upd
   const result = await setUpProjectInstructions(dir, "/nowhere");
   assert.equal(result.ok, true);
   const agents = read(dir, "AGENTS.md");
-  assert.doesNotMatch(agents, /Hydra/);
-  assert.match(agents, /^## Tacit Tasks/);
+  assert.doesNotMatch(agents, /Axiom/);
+  assert.match(agents, /^## Feynest Tasks/);
   const claude = read(dir, "CLAUDE.md");
-  assert.doesNotMatch(claude, /Hydra|Tacit Pin System|Tacit Tasks/);
+  assert.doesNotMatch(claude, /Axiom|Feynest Pin System|Feynest Tasks/);
   assert.match(claude, /^# My notes\n\nBe brief\.\n\n## Shared Agent Instructions[\s\S]*^@AGENTS\.md$/m);
 
   const after = await checkProjectInstructions(dir, "/nowhere");
@@ -128,8 +128,8 @@ test("a plain folder an older Tacit gave the multi-agent section loses it on upd
 });
 
 test("a plain folder holding only the multi-agent section is offered an update, not a fresh setup", async (t) => {
-  const dir = tempDir(t, "tacit-instr-only-hydra-");
-  fs.writeFileSync(path.join(dir, "AGENTS.md"), "## Hydra Orchestration Toolkit\n\nOld.\n");
+  const dir = tempDir(t, "feynest-instr-only-axiom-");
+  fs.writeFileSync(path.join(dir, "AGENTS.md"), "## Axiom Orchestration Toolkit\n\nOld.\n");
   const status = await checkProjectInstructions(dir, "/nowhere");
   assert.ok(status.offered && status.status === "outdated" && status.removesWorkflows);
 });
@@ -137,7 +137,7 @@ test("a plain folder holding only the multi-agent section is offered an update, 
 test("checking an out-of-date project only reads it", async (t) => {
   // It used to rewrite both files on the spot, without asking.
   const dir = gitRepo(t);
-  const old = "## Tacit Pin System\n\nOld.\n\n## Hydra Orchestration Toolkit\n\nOld.\n";
+  const old = "## Feynest Pin System\n\nOld.\n\n## Axiom Orchestration Toolkit\n\nOld.\n";
   fs.writeFileSync(path.join(dir, "CLAUDE.md"), old);
   fs.writeFileSync(path.join(dir, "AGENTS.md"), old);
   const status = await checkProjectInstructions(dir, "/nowhere");
@@ -147,7 +147,7 @@ test("checking an out-of-date project only reads it", async (t) => {
 });
 
 test("anything but an absolute path to a folder is refused", async (t) => {
-  const dir = tempDir(t, "tacit-instr-args-");
+  const dir = tempDir(t, "feynest-instr-args-");
   const file = path.join(dir, "file.txt");
   fs.writeFileSync(file, "x");
   for (const bad of ["relative/path", 42, null, file, path.join(dir, "missing")]) {

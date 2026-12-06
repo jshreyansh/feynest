@@ -1,6 +1,6 @@
 /** Real HTTP routes and Electron utility, using only temporary data.
  * Bundle as CJS with Electron external and import.meta.url defined from __filename.
- * node_modules/.bin/electron /private/tmp/tacit-memory-api.cjs
+ * node_modules/.bin/electron /private/tmp/feynest-memory-api.cjs
  */
 import { app, utilityProcess } from 'electron';
 import fs from 'node:fs';
@@ -13,13 +13,13 @@ import { RecallService } from '../electron/recall-service.ts';
 import { CaptureService } from '../electron/capture-service.ts';
 import { BuiltinMemoryEngine } from '../electron/memory-search/client.ts';
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tacit-memory-api-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'feynest-memory-api-'));
 app.setPath('userData', path.join(root, 'electron'));
 app.whenReady().then(async () => {
   let child: ReturnType<typeof utilityProcess.fork> | undefined;
   const record = path.join(root, 'record');
   const engine = new BuiltinMemoryEngine(() => {
-    child = utilityProcess.fork(process.env.TACIT_MEMORY_SMOKE_WORKER ?? path.resolve('dist-electron/memory-worker.cjs'), [JSON.stringify({ resources:process.env.TACIT_MEMORY_SMOKE_RESOURCES ?? path.resolve('resources/memory-engine'), index:path.join(root,'index.sqlite'), record })], { serviceName:'Memory API smoke', stdio:'pipe' });
+    child = utilityProcess.fork(process.env.FEYNEST_MEMORY_SMOKE_WORKER ?? path.resolve('dist-electron/memory-worker.cjs'), [JSON.stringify({ resources:process.env.FEYNEST_MEMORY_SMOKE_RESOURCES ?? path.resolve('resources/memory-engine'), index:path.join(root,'index.sqlite'), record })], { serviceName:'Memory API smoke', stdio:'pipe' });
     child.stderr?.on('data', b => process.stderr.write(b));
     return child;
   });

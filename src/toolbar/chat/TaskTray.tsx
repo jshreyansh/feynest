@@ -38,7 +38,7 @@ interface TrayUi {
   setAll: (chat: string, all: boolean) => void;
 }
 
-/** Which rows are open, per chat; for this run of Tacit only. */
+/** Which rows are open, per chat; for this run of Feynest only. */
 const useTrayUi = create<TrayUi>((set) => ({
   open: {},
   all: {},
@@ -218,7 +218,7 @@ function PartLine({ part, task, t }: { part: TrayPart; task: Task; t: Dict }) {
 const clip = (text: string) => (text.length > 28 ? `${text.slice(0, 27).trimEnd()}…` : text);
 
 /**
- * Who's on it: its own logo, with Tacit's tiles revolving around it while it
+ * Who's on it: its own logo, with Feynest's tiles revolving around it while it
  * works (as at the foot of the manager chat), held still while it waits.
  * Takes you to its tile.
  */

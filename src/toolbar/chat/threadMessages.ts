@@ -156,9 +156,9 @@ export interface CanvasToolView {
   asked: boolean;
 }
 
-/** A Tacit tool that draws, and what to show for it. */
+/** A Feynest tool that draws, and what to show for it. */
 export function canvasTool(toolName: string, args: JsonObject, result?: unknown): CanvasToolView | null {
-  const tool = /^mcp__tacit__(.+)$/.exec(toolName)?.[1];
+  const tool = /^mcp__feynest__(.+)$/.exec(toolName)?.[1];
   const kind = ({ draw: "draw", change_drawing: "change", delete_drawing: "delete" } as const)[tool ?? ""];
   if (!kind) return null;
   const text = typeof result === "string" ? result : result === undefined ? "" : JSON.stringify(result);
@@ -166,9 +166,9 @@ export function canvasTool(toolName: string, args: JsonObject, result?: unknown)
   return { kind, title: typeof args.title === "string" ? args.title.slice(0, 140) : "", id: id ?? null, asked: kind !== "draw" && /^Not yet: /.test(text) };
 }
 
-/** A Tacit tool that starts a worker, and what to show for it. */
+/** A Feynest tool that starts a worker, and what to show for it. */
 export function workerSpawn(toolName: string, args: JsonObject): { agent: string | null; title: string } | null {
-  const tool = /^mcp__tacit__(.+)$/.exec(toolName)?.[1];
+  const tool = /^mcp__feynest__(.+)$/.exec(toolName)?.[1];
   if (tool !== "spawn_terminal" && tool !== "spawn_worker") return null;
   const agent = typeof args.type === "string" ? args.type : typeof args.agent === "string" ? args.agent : null;
   const title = [args.title, args.name, args.prompt, args.initial_prompt].find((v): v is string => typeof v === "string" && v.trim().length > 0) ?? "";
@@ -201,7 +201,7 @@ export function spawnedTerminalId(result: string | undefined): string | null {
   }
 }
 
-/** A Tacit task tool, and what to show for it. */
+/** A Feynest task tool, and what to show for it. */
 export type TaskToolView =
   | { kind: "create"; title: string; steps: number }
   | { kind: "ask"; taskId: string; question: string; choices: string[] }
@@ -209,7 +209,7 @@ export type TaskToolView =
   | { kind: "list" | "read" };
 
 export function taskTool(toolName: string, args: JsonObject): TaskToolView | null {
-  const tool = /^mcp__tacit__(.+)$/.exec(toolName)?.[1];
+  const tool = /^mcp__feynest__(.+)$/.exec(toolName)?.[1];
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const taskId = str(args.id);
   switch (tool) {
@@ -269,7 +269,7 @@ export function isAwaitingReply(t: Pick<ChatTranscript, "messages" | "running" |
   return t.running && !t.failure && (last?.role === "user" || (last?.role === "note" && last.kind === "briefing"));
 }
 
-/** A Tacit memory tool, and what to show for it. */
+/** A Feynest memory tool, and what to show for it. */
 export type MemoryToolView =
   | {
       kind: "remember";
@@ -308,7 +308,7 @@ function resultObject(result: unknown): Record<string, unknown> | null {
 }
 
 export function memoryTool(toolName: string, args: JsonObject, result?: unknown): MemoryToolView | null {
-  const tool = /^mcp__tacit__(.+)$/.exec(toolName)?.[1];
+  const tool = /^mcp__feynest__(.+)$/.exec(toolName)?.[1];
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   switch (tool) {
     case "remember": {

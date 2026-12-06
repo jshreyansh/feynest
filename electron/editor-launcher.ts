@@ -176,7 +176,7 @@ export async function openInEditor(editorId: unknown, target: unknown, deps: Ope
 /** How long a command gets to fail before it counts as started. Some keep running as the editor. */
 const START_GRACE_MS = 1500;
 
-/** Starts the command, detached so it outlives Tacit. False if it can't start or fails straight away. */
+/** Starts the command, detached so it outlives Feynest. False if it can't start or fails straight away. */
 export function runDetached(
   { command, args }: EditorCommand,
   env: NodeJS.ProcessEnv = process.env,

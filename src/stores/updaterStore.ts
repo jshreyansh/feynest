@@ -39,7 +39,7 @@ export async function checkForUpdates(): Promise<void> {
   useUpdaterStore.setState({ status: "checking", errorMessage: null, checked: null });
   let outcome: UpdateCheckOutcome;
   try {
-    outcome = await window.tacit.updater.check();
+    outcome = await window.feynest.updater.check();
   } catch {
     outcome = "skipped";
   }
@@ -51,20 +51,20 @@ export async function checkForUpdates(): Promise<void> {
 }
 
 export function initUpdaterListeners(): () => void {
-  if (!window.tacit?.updater) {
+  if (!window.feynest?.updater) {
     return () => {};
   }
 
   const cleanups: (() => void)[] = [];
 
   cleanups.push(
-    window.tacit.updater.onUpdateAvailable((info) => {
+    window.feynest.updater.onUpdateAvailable((info) => {
       useUpdaterStore.setState({ status: "downloading", info, downloadPercent: 0, checked: null });
     }),
   );
 
   cleanups.push(
-    window.tacit.updater.onDownloadProgress((progress) => {
+    window.feynest.updater.onDownloadProgress((progress) => {
       useUpdaterStore.setState({ downloadPercent: progress.percent });
     }),
   );
@@ -73,7 +73,7 @@ export function initUpdaterListeners(): () => void {
   // it, a broadcast that arrived during renderer boot was lost outright: no
   // toolbar button, no dialog, and a downloaded update unreachable until the
   // next check half an hour later.
-  void window.tacit.updater
+  void window.feynest.updater
     .getState?.()
     .then((snapshot) => {
       if (!snapshot || snapshot.status === "idle") return;
@@ -92,20 +92,20 @@ export function initUpdaterListeners(): () => void {
     });
 
   cleanups.push(
-    window.tacit.updater.onUpdateDownloaded((info) => {
+    window.feynest.updater.onUpdateDownloaded((info) => {
       useUpdaterStore.setState({ status: "ready", info, downloadPercent: 100 });
     }),
   );
 
   cleanups.push(
-    window.tacit.updater.onError((error) => {
+    window.feynest.updater.onError((error) => {
       useUpdaterStore.setState({ status: "error", errorMessage: error.message });
     }),
   );
 
-  if (window.tacit.updater.onLocationWarning) {
+  if (window.feynest.updater.onLocationWarning) {
     cleanups.push(
-      window.tacit.updater.onLocationWarning(() => {
+      window.feynest.updater.onLocationWarning(() => {
         const locale = useLocaleStore.getState().locale;
         const dict = locale === "zh" ? { ...en, ...zh } : en;
         useNotificationStore

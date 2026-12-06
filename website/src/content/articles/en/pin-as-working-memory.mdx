@@ -84,7 +84,7 @@ External todo tools can store tasks, but they are usually too far from the works
 
 When it is time to act, you still need to find the repo, branch, terminal, screenshot, discussion, and current code state. For ordinary todos, that is friction. For agent workflows, it affects quality. Thin context makes agents fill gaps by guessing.
 
-In Tacit, pins are project objects. They sit alongside repos, worktrees, terminals, and agent sessions. When we open a project, we do not want the pin list to answer “what did I save?” We want it to answer:
+In Feynest, pins are project objects. They sit alongside repos, worktrees, terminals, and agent sessions. When we open a project, we do not want the pin list to answer “what did I save?” We want it to answer:
 
 - What is still open in this project?
 - What can be handed to an agent?
@@ -108,9 +108,9 @@ That gives pins two useful shapes.
 
 One is personal. Local pins can hold judgments that are not ready to publish: why an experiment failed, why an agent result was not trustworthy, or why a design direction is not worth pursuing yet. Those insights may not belong in a team system immediately, but they change what you do next.
 
-The other is collaborative. A pin can reference Linear, Feishu, Notion, or a GitHub Issue and bring shared context into the local execution surface. It can also start locally, get refined with evidence and a next action, and later become an external task or comment. The external system remains the permission and sharing surface. Tacit carries the execution context.
+The other is collaborative. A pin can reference Linear, Feishu, Notion, or a GitHub Issue and bring shared context into the local execution surface. It can also start locally, get refined with evidence and a next action, and later become an external task or comment. The external system remains the permission and sharing surface. Feynest carries the execution context.
 
-When this pattern is combined with Hydra headless, pins can also become part of a centralized pipeline. A team can run headless agent workflows in the cloud that pull from shared task systems, create or update pins, dispatch agents, and write back results. Local Tacit sessions can still participate in the same loop: you can take over a pin, add evidence, change the next action, or send a local finding back into the cloud workflow.
+When this pattern is combined with Axiom headless, pins can also become part of a centralized pipeline. A team can run headless agent workflows in the cloud that pull from shared task systems, create or update pins, dispatch agents, and write back results. Local Feynest sessions can still participate in the same loop: you can take over a pin, add evidence, change the next action, or send a local finding back into the cloud workflow.
 
 This is neither purely local-first nor purely centralized collaboration. Pins are portable working memory. They can stay on one machine or connect to team systems. They can support private judgment or become input to an agent pipeline.
 

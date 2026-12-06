@@ -1,13 +1,13 @@
 /**
  * Files pasted or dropped onto the canvas (or chosen with the File tool) from
  * outside the workdesk (docs/architecture/workdesk-board.md). They're saved
- * as real files in the workdesk's folder, under `.tacit/media/`, and shown
+ * as real files in the workdesk's folder, under `.feynest/media/`, and shown
  * as ordinary file tiles, so there's one preview everywhere (canvas, grid,
  * panels) and agents can open them like any other file.
  *
  * The renderer hands over the bytes, never a path to read. The type comes
  * from the content, not the name; the folder must be one of the workdesk's
- * own, as saved; `.tacit/media/` keeps itself out of git.
+ * own, as saved; `.feynest/media/` keeps itself out of git.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -27,7 +27,7 @@ export const MEDIA_MAX_BYTES: Record<MediaKind, number> = {
 /** Names that promise something the canvas would show as media. */
 const MEDIA_EXTENSIONS = /^(png|jpe?g|gif|webp|avif|apng|bmp|ico|svg|mp4|m4v|mov|webm|ogv|mp3|m4a|wav|ogg|oga|flac|aac|opus|pdf)$/i;
 
-export const MEDIA_DIR = path.join(".tacit", "media");
+export const MEDIA_DIR = path.join(".feynest", "media");
 
 /** What a file is from its first bytes, and the extension it's saved with; null if we don't show it. */
 export function sniffMedia(bytes: Uint8Array): { kind: MediaKind; ext: string } | null {
@@ -85,7 +85,7 @@ function sameBytes(file: string, sha: string): boolean {
 }
 
 /**
- * Save the bytes in `<folder>/.tacit/media/`. `folders` are the workdesk
+ * Save the bytes in `<folder>/.feynest/media/`. `folders` are the workdesk
  * folders as saved; `folder` must be one of them. The same bytes under the
  * same name are one file; a different file with that name gets " 2", " 3".
  */
@@ -111,7 +111,7 @@ export function saveWorkdeskMedia(
   fs.mkdirSync(dir, { recursive: true });
   // Kept out of git without touching the project's own .gitignore.
   const ignore = path.join(dir, ".gitignore");
-  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "# Files pasted or dropped onto Tacit's canvas.\n*\n");
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "# Files pasted or dropped onto Feynest's canvas.\n*\n");
 
   const sha = createHash("sha256").update(bytes).digest("hex");
   const file = mediaFileName(name, type.ext, now);

@@ -37,13 +37,13 @@ function projects(terminals: TerminalData[], worktreeName = "main"): ProjectData
   return [
     {
       id: "proj-1",
-      name: "tacit",
-      path: "/Users/x/tacit",
+      name: "feynest",
+      path: "/Users/x/feynest",
       worktrees: [
         {
           id: "wt-1",
           name: worktreeName,
-          path: "/Users/x/tacit",
+          path: "/Users/x/feynest",
           isPrimary: true,
           terminals,
         },

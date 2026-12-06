@@ -1,4 +1,4 @@
-// What the renderer may know about the memory curator's setup (window.tacit.curator).
+// What the renderer may know about the memory curator's setup (window.feynest.curator).
 // Main owns the state (electron/curator-setup.ts); this file is types only.
 
 export type ModelState =
@@ -38,7 +38,7 @@ export interface CuratorSetupStatus {
 }
 
 /**
- * A curator proposal as the Memory view shows it (window.tacit.curator.reviews):
+ * A curator proposal as the Memory view shows it (window.feynest.curator.reviews):
  * what it would save, where, why the curator thinks so, and its state.
  */
 export interface CuratorReviewItem {

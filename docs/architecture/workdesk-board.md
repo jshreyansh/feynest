@@ -6,13 +6,13 @@ Agreed 23 Nov 2026, after the interactive prototype
 The workdesk canvas becomes a board that people and agents both draw on. You
 sketch with proper tools; agents draw diagrams, tables and flowcharts next to
 their work; and each drawing says who may change it, with the same approvals
-Tacit already uses for agents.
+Feynest already uses for agents.
 
 The voice review from the prototype is parked. It is not part of this.
 
 ## What it replaces
 
-Tacit already has simple drawing:
+Feynest already has simple drawing:
 
 - `src/toolbar/DrawingPanel.tsx`: a floating panel with select, pen, text,
   box and arrow, in 6 colours.
@@ -139,7 +139,7 @@ These follow the prototype, and tldraw and Excalidraw where it is silent.
   - the hover outline shows what you would pick;
   - Enter edits the selected label.
 - **Motion:**
-  - Tacit's easing: enter `cubic-bezier(.05,.7,.1,1)` 240 ms, exit
+  - Feynest's easing: enter `cubic-bezier(.05,.7,.1,1)` 240 ms, exit
     `cubic-bezier(.3,0,.8,.15)` 150 ms;
   - an afterglow on things that are just drawn or flown to;
   - agent drawings arrive one piece at a time;
@@ -151,7 +151,7 @@ One element list per workdesk, saved as the optional `SceneDocument.board`
 (`src/types/board.ts`). The scene version stays 2: an older build ignores
 `board`, and the part of the board it can show (pen strokes, text, boxes,
 arrows with loose ends) is also written to `annotations`, so nothing
-disappears if you open the workdesk in an older Tacit. Positions are canvas
+disappears if you open the workdesk in an older Feynest. Positions are canvas
 units.
 
 ```ts
@@ -190,7 +190,7 @@ The `...Box` fields are `x`, `y`, `w` and `h`.
     kind of file. A file
     already in one of the workdesk's folders is shown where it is.
   - One from outside (a screenshot, a download) is saved first, as a real
-    file, in the workdesk's first folder under `.tacit/media/`
+    file, in the workdesk's first folder under `.feynest/media/`
     (`electron/workdesk-media.ts`). That folder carries its own `.gitignore`
     (`*`), so it stays out of git without touching the project's. Agents can
     open these files like any other.
@@ -218,15 +218,15 @@ The `...Box` fields are `x`, `y`, `w` and `h`.
 ## Agents draw
 
 Agreed 25 Nov 2026: any agent in the workdesk draws with the same tools you
-have, pen included. (On 23 Nov it was "never freehand"; that's replaced.) Tacit
+have, pen included. (On 23 Nov it was "never freehand"; that's replaced.) Feynest
 still lays out diagrams, which agents place badly by hand.
 
-**Bridge tools** (`tacit-bridge/src/mcp-server.ts`), any agent in the workdesk:
+**Bridge tools** (`feynest-bridge/src/mcp-server.ts`), any agent in the workdesk:
 
 | Tool | Does |
 |---|---|
 | `read_canvas({ id?, picture? })` | What's on the canvas, or one drawing or section, as structured content: text, shapes, arrows and what they join, stickies, sections and what they hold, pen strokes, and the tiles (terminals, tasks, browsers, files with their paths). With `picture`, also an image of it. Always allowed. |
-| `draw({ title?, flowchart?, table?, items?, near?, into?, size?, exact? })` | New things of its own. `items` are your tools: text, shape, sticky, section, arrow, pen. `flowchart` and `table` are laid out by Tacit. Returns the ids. |
+| `draw({ title?, flowchart?, table?, items?, near?, into?, size?, exact? })` | New things of its own. `items` are your tools: text, shape, sticky, section, arrow, pen. `flowchart` and `table` are laid out by Feynest. Returns the ids. |
 | `change_drawing({ changes })` | Moves, resizes, restyles, renames or joins. Its own and other agents' at once; yours by Permissions. |
 | `delete_drawing({ ids })` | Its own. Yours always asks. |
 
@@ -247,11 +247,11 @@ as an image, and saved as a file for the command line.
 every word costs (80% shorter than the first version). Pen strokes are said in
 words too (`penWords.ts`), since some models can't see pictures. How real agents
 found it on 25 Nov: Claude at once; OpenCode after listing all 40 tools; Codex
-after 11 other calls, screenshots of the app among them. So `TACIT_PLACE`
+after 11 other calls, screenshots of the app among them. So `FEYNEST_PLACE`
 (`shared/memory.ts`) names the canvas and the tool at launch, first in the
 brief and in the bridge's instructions, which Codex shows only the start of.
 
-**CLI**, the same as `tacit canvas read|draw|change|delete`. To agents it's "the
+**CLI**, the same as `feyn canvas read|draw|change|delete`. To agents it's "the
 canvas": "board" is their word for the task board.
 
 **Path.** A bridge tool or CLI call goes to the API server as
@@ -276,7 +276,7 @@ agent's name. With Reduce Motion they fade in, with no cursor.
 - The canvas never jumps on its own.
 - ⌘Z undoes only your changes. Each agent drawing has its own **Undo**. What
   an agent does goes into every step of your history (`amend`), and Undo is a
-  step of yours. Undo is kept until Tacit closes; deleting the frame is always
+  step of yours. Undo is kept until Feynest closes; deleting the frame is always
   there.
 - **All or none:** a call with one thing wrong draws nothing and says what. The
   answer names things left over each other, so the agent can fix them without a
@@ -323,13 +323,13 @@ minimum and can't be turned off; it's how an agent understands what you mean.
 - **Asking:**
   - `change_drawing` on an Ask first drawing returns `pending` at once, with a
     request id.
-  - The request appears as an approval card in the agent's chat, using Tacit's
+  - The request appears as an approval card in the agent's chat, using Feynest's
     existing approval words (`chat_approval_*`):
     - "Claude wants to change 'Sprint plan'", with a before/after preview;
     - **Allow once** / **Always allow** / **Deny**, with an optional note on
       Deny.
   - The request also appears in **Needs you**.
-  - The answer reaches the agent's terminal, as `tacit task ask` answers do.
+  - The answer reaches the agent's terminal, as `feyn task ask` answers do.
     It is also available to `read_canvas({ request })`.
   - **Always allow** switches that drawing to Can edit.
 - **Deleting:**
@@ -393,12 +393,12 @@ minimum and can't be turned off; it's how an agent understands what you mean.
 ## Platform boundary
 
 - Files from outside reach the main process through one narrow IPC,
-  `window.tacit.fileTiles.saveMedia(folder, bytes, name)`. It:
+  `window.feynest.fileTiles.saveMedia(folder, bytes, name)`. It:
   - accepts calls only from the main window;
   - takes `folder` only when it is exactly one of the workdesk's folders, as
     saved (not the renderer's word);
   - checks the type by content, and the size;
-  - writes into `<folder>/.tacit/media/`, with a cleaned name;
+  - writes into `<folder>/.feynest/media/`, with a cleaned name;
   - returns the file's path, which is then shown as an ordinary file tile
     (checked and served by `file-tile:inspect` as before).
 

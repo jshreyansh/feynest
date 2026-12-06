@@ -16,11 +16,11 @@ import type { ChatJobPatch, ChatJobState } from "./chat-jobs";
  * before a tool runs, when OpenCode's settings say to ask.
  *
  * Background jobs (T-3) come two ways. OpenCode 2.1.4 runs its commands
- * itself, even when Tacit offers to (it never calls terminal/*): its shell
+ * itself, even when Feynest offers to (it never calls terminal/*): its shell
  * tool's `background: true` answers "Command moved to the background
  * (shell ID: sh_…)" and names the file its output streams to, and its end
  * reaches only the model, never the client (acpShellEnded reads it from
- * OpenCode's own record). An agent that does ask Tacit to run commands
+ * OpenCode's own record). An agent that does ask Feynest to run commands
  * names the terminal in its tool call's content (`{type: "terminal"}`),
  * which ties the call to the job the driver made for it.
  *
@@ -47,7 +47,7 @@ export interface AcpStreamState {
   permissions: Map<string, { rpcId: number | string; options: AcpPermissionOption[] }>;
   /** The turn's last written reply, whole: in Plan, the plan. */
   lastReply: string;
-  /** Terminals Tacit runs for the agent, and the tool call each is tied to once one names it. */
+  /** Terminals Feynest runs for the agent, and the tool call each is tied to once one names it. */
   terminals: Map<string, string | null>;
 }
 
@@ -79,10 +79,10 @@ const KIND_NAMES: Record<string, string> = {
 
 /**
  * A tool's name for its card. OpenCode runs MCP tools from code (its
- * `execute` tool, `tools.tacit.get_workspace_summary()`), so code that
+ * `execute` tool, `tools.feynest.get_workspace_summary()`), so code that
  * calls one tool is named after it, as Claude and Codex name MCP tools.
  */
-/** The MCP tools a piece of OpenCode's code calls, in order, each once (`tacit.start_task`). */
+/** The MCP tools a piece of OpenCode's code calls, in order, each once (`feynest.start_task`). */
 export function acpCodeCalls(input: Json): string[] {
   const code = typeof input.code === "string" ? input.code : "";
   return [...new Set([...code.matchAll(/\btools\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)\s*\(/g)].map((c) => `${c[1]}.${c[2]}`))];
@@ -278,7 +278,7 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
   }
 }
 
-/** Ties a tool call to the terminals Tacit runs that its content names, each once. */
+/** Ties a tool call to the terminals Feynest runs that its content names, each once. */
 function terminalLinks(state: AcpStreamState, toolCallId: string, update: Json): ChatEvent[] {
   const out: ChatEvent[] = [];
   for (const item of Array.isArray(update.content) ? update.content : []) {

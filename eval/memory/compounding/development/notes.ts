@@ -13,7 +13,7 @@ async function main() {
   };
   const resources=path.resolve('resources/memory-engine');
   const model=await loadModel({runtimeDir:bundledRuntimeDir(resources),files:bundledModelFiles(resources)});
-  const e=new MemorySearchEngine({dbPath:':memory:',embedder:model.embedder,modelId:model.modelId,tuning:process.env.TACIT_ENGINE_TUNING?JSON.parse(process.env.TACIT_ENGINE_TUNING):undefined});
+  const e=new MemorySearchEngine({dbPath:':memory:',embedder:model.embedder,modelId:model.modelId,tuning:process.env.FEYNEST_ENGINE_TUNING?JSON.parse(process.env.FEYNEST_ENGINE_TUNING):undefined});
   const notes: EngineNote[]=data.notes.map(n=>({...n,id:n.name,dir:'/dev-notes',scope:'folder',kind:'decision',status:'active',created:'2026-12-02',updated:'2026-12-02',supersedes:null,replacedBy:null,tainted:false}));
   try {
     e.syncNotes(notes);await e.embedPending();

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Build the app icon set from the Tacit mark.
+Build the app icon set from the Feynest mark.
 
 The mark itself is an asset (docs/logo-light.png), not something this script
 draws. An earlier version rendered the old logo procedurally from rectangle

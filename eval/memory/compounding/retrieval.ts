@@ -1,7 +1,7 @@
 /**
  * One command for the retrieval comparison: the held-out set (committed in
  * heldout/) and, when present, the pilot's 72 questions over the private
- * corpus in ~/.tacit-memory-pilot (read only; nothing from it is written into
+ * corpus in ~/.feynest-memory-pilot (read only; nothing from it is written into
  * the repository). Every engine sees the same documents and questions; the
  * pilot's validator and scorer are reused unchanged.
  *
@@ -17,7 +17,7 @@
  *
  * An engine that can't run (for example, the embedding model isn't installed)
  * is reported as unavailable with the reason, never dropped from the table.
- * Results go to ~/.tacit-memory-eval (0700), never into the repository.
+ * Results go to ~/.feynest-memory-eval (0700), never into the repository.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -124,7 +124,7 @@ export function keyword(): RetrievalEngine {
   };
 }
 
-export const PILOT_DIR = path.resolve(process.env.TACIT_MEMORY_PILOT || path.join(os.homedir(), ".tacit-memory-pilot"));
+export const PILOT_DIR = path.resolve(process.env.FEYNEST_MEMORY_PILOT || path.join(os.homedir(), ".feynest-memory-pilot"));
 
 type Embed = (text: string) => Promise<Float32Array>;
 
@@ -139,7 +139,7 @@ async function loadEmbedder(pilot = PILOT_DIR): Promise<Embed> {
   env.allowRemoteModels = false;
   env.allowLocalModels = true;
   env.localModelPath = path.join(engine, "models/");
-  env.cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-cm-eval-cache-"));
+  env.cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-cm-eval-cache-"));
   env.backends.onnx.wasm.numThreads = 2;
   globalThis.fetch = (async () => {
     throw new Error("the retrieval eval makes no network requests");
@@ -263,7 +263,7 @@ async function main() {
       sets: { type: "string", default: "heldout,pilot" },
       engines: { type: "string", default: "today-recall,today-query-memory,keyword,hybrid" },
       engine: { type: "string", multiple: true },
-      out: { type: "string", default: path.join(os.homedir(), ".tacit-memory-eval") },
+      out: { type: "string", default: path.join(os.homedir(), ".feynest-memory-eval") },
       pilot: { type: "string", default: PILOT_DIR },
     },
   });

@@ -81,7 +81,7 @@ export class BrowserConnectionRegistry {
     const pending = this.pending.get(code);
     if (!pending) {
       throw new BrowserConnectionError(
-        "This one-time connection expired or was already used. Generate a new connection in Tacit.",
+        "This one-time connection expired or was already used. Generate a new connection in Feynest.",
         "pairing_invalid",
       );
     }

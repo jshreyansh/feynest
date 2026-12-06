@@ -1,6 +1,6 @@
 /**
- * Watches the Chrome profiles that Tacit profiles were imported from, and says
- * when one gets a new login, so the matching Tacit profiles sync without
+ * Watches the Chrome profiles that Feynest profiles were imported from, and says
+ * when one gets a new login, so the matching Feynest profiles sync without
  * anyone clicking (SHR-132). Signing in in Chrome is then all it takes.
  *
  * Chrome writes its cookie database every few seconds while browsing, so a
@@ -45,7 +45,7 @@ export interface ChromeLoginWatchDeps {
     onError: (error: Error) => void,
   ) => { close: () => void };
   now?: () => number;
-  /** A Chrome profile got a new login: these Tacit profiles came from it. */
+  /** A Chrome profile got a new login: these Feynest profiles came from it. */
   onNewLogin: (sourceProfileId: string, identityIds: string[]) => void;
   log?: (message: string) => void;
 }
@@ -205,7 +205,7 @@ export class ChromeLoginWatch {
 }
 
 async function readLoginRows(cookieDbPath: string): Promise<string> {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-chrome-watch-"));
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-chrome-watch-"));
   try {
     const copy = path.join(scratch, "Cookies");
     fs.copyFileSync(cookieDbPath, copy);
@@ -234,7 +234,7 @@ function defaultWatch(
 }
 
 /**
- * Opens a URL in one Chrome profile, the one a Tacit profile came from, so a
+ * Opens a URL in one Chrome profile, the one a Feynest profile came from, so a
  * sign-in a node can't do happens where the session will be copied from.
  */
 export async function openInChromeProfile(sourceProfileId: string, url: string): Promise<void> {

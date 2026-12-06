@@ -159,12 +159,12 @@ export async function collectSessionResults(
   query: string,
   projectDirs: string[],
 ): Promise<SearchResult[]> {
-  if (!window.tacit?.search?.listSessions) return [];
+  if (!window.feynest?.search?.listSessions) return [];
   if (projectDirs.length === 0) return [];
 
   let entries: SessionIndexEntry[];
   try {
-    entries = await window.tacit.search.listSessions(projectDirs);
+    entries = await window.feynest.search.listSessions(projectDirs);
   } catch {
     return [];
   }
@@ -240,7 +240,7 @@ export async function collectAsyncResults(
   query: string,
   projectDirs?: string[],
 ): Promise<SearchResult[]> {
-  if (!window.tacit?.search) return [];
+  if (!window.feynest?.search) return [];
 
   const results: SearchResult[] = [];
 
@@ -253,10 +253,10 @@ export async function collectAsyncResults(
     const worktreeToSearch = projectDirs?.[0];
 
     const promises: Promise<unknown>[] = [
-      window.tacit.search.sessionContents(query),
+      window.feynest.search.sessionContents(query),
     ];
     if (worktreeToSearch) {
-      promises.push(window.tacit.search.fileContents(query, worktreeToSearch));
+      promises.push(window.feynest.search.fileContents(query, worktreeToSearch));
     }
 
     const settled = await Promise.allSettled(promises);

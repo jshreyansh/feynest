@@ -1,5 +1,5 @@
 import { hasRunningChatJobs, settleChatJobsBeforeLeaving } from "./chatJobLifecycle";
-import type { HydraIdentity, TerminalData, TerminalOrigin, TerminalType } from "../types";
+import type { AxiomIdentity, TerminalData, TerminalOrigin, TerminalType } from "../types";
 import {
   createTerminal as createProjectTerminal,
   destroyAllStashedTerminals as destroyAllProjectStashedTerminals,
@@ -32,8 +32,8 @@ interface CreateTerminalInSceneOptions {
   autoApprove?: boolean;
   origin?: TerminalOrigin;
   parentTerminalId?: string;
-  /** Set when Hydra dispatched this terminal as a worker. */
-  hydra?: HydraIdentity;
+  /** Set when Axiom dispatched this terminal as a worker. */
+  axiom?: AxiomIdentity;
   position?: { x: number; y: number };
   /** The agent's name, as the manager gave it (spawn_terminal `name`); see tasks/agentNames.ts. */
   role?: string;
@@ -129,7 +129,7 @@ export function createTerminalInScene({
   autoApprove,
   origin = "user",
   parentTerminalId,
-  hydra,
+  axiom,
   position,
   role,
 }: CreateTerminalInSceneOptions): TerminalData {
@@ -143,7 +143,7 @@ export function createTerminalInScene({
       origin,
       parentTerminalId,
     );
-  const baseTerminal = hydra ? { ...made, hydra } : made;
+  const baseTerminal = axiom ? { ...made, axiom } : made;
 
   // Compute placement if the caller did not specify explicit x/y on the
   // terminal record. The default createTerminal() returns x=0, y=0, so we

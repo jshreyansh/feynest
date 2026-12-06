@@ -12,11 +12,11 @@ import type { Episode, Fixture, Proposal, Sources, ProposalExpect, ProposalMatch
 import type { KnownNote } from "./curator-select.ts";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const base = path.join(repo, "eval/memory/compounding");
-const cache = path.join(process.env.HOME!, "Library/Caches/tacit-cm-e2e/agent-curator-r3");
+const cache = path.join(process.env.HOME!, "Library/Caches/feynest-cm-e2e/agent-curator-r3");
 const freeze = path.join(base, "curator-freeze-agent-r3.json");
 const sha = (p: string) => createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 const code = ["package.json", "scripts/test-bounded.mjs","electron/curator-judgment.ts", "electron/curator-agent-runner.ts", "electron/curator-setup.ts", "electron/main.ts", "electron/api-server.ts",
- "electron/memory-curator.ts", "electron/memory-curator-service.ts", "electron/episode-assembler.ts", "tacit-bridge/src/mcp-server.ts", "shared/curator.ts", "shared/agent-adapters.ts",
+ "electron/memory-curator.ts", "electron/memory-curator-service.ts", "electron/episode-assembler.ts", "feynest-bridge/src/mcp-server.ts", "shared/curator.ts", "shared/agent-adapters.ts",
  "eval/memory/compounding/curator-select.ts", "eval/memory/compounding/curator-agent-r3.ts", "eval/memory/compounding/agent-judge.ts", "eval/memory/compounding/contracts.ts",
  "eval/memory/compounding/harness.ts", "eval/memory/compounding/subjects/episodes.ts", "tests/memory-curator-judgment.test.ts", "tests/memory-curator-runners.test.ts", "tests/agent-adapters.test.ts", "tests/curator-package-v1.test.ts", "eval/memory/compounding/prove/live-agent-curator.mjs",
  "electron-builder.yml", "scripts/check-curator-runtime.cjs", "scripts/check-curator-runtime-package.cjs"];

@@ -1,5 +1,5 @@
 /**
- * The helper Tacit installs in each frame of a page an agent drives, in a
+ * The helper Feynest installs in each frame of a page an agent drives, in a
  * script world of its own (CDP Page.createIsolatedWorld), so the page's own
  * scripts never see it and it never sees theirs. It reads the page as a
  * person would use it: what can be clicked, typed into or read, named the way
@@ -11,7 +11,7 @@
  */
 export const PAGE_SCRIPT = String.raw`
 (() => {
-  if (globalThis.__tacit) return true;
+  if (globalThis.__feynest) return true;
   const refs = new Map();
   const ids = new WeakMap();
   let next = 1;
@@ -374,7 +374,7 @@ export const PAGE_SCRIPT = String.raw`
     const fields = editable ? fieldsNear(e) : [];
     return Object.assign({ tag: e.tagName.toLowerCase(), editable, singleLine: e.tagName === "INPUT" && editable, inForm: !!f }, ty ? { type: ty } : {}, formFacts(f), action ? { action: clean(action, 80) } : {}, fields.length ? { fields } : {});
   }
-  globalThis.__tacit = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)), clickInfo: (ref) => clickInfo(el(ref)), clickAt, focusInfo };
+  globalThis.__feynest = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)), clickInfo: (ref) => clickInfo(el(ref)), clickAt, focusInfo };
   return true;
 })()
 `;

@@ -1,4 +1,4 @@
-# Releasing Tacit
+# Releasing Feynest
 
 macOS builds must be signed with a Developer ID certificate and notarized by
 Apple. Without both, a downloaded build is refused by Gatekeeper — and on
@@ -74,7 +74,7 @@ For when notarizing isn't possible, such as when the Apple Developer membership
 has lapsed (notarytool answers 403, "A required agreement is missing or has
 expired"). It builds a disk image for this Mac's architecture, signed with the
 Developer ID but not notarized, checks it, and installs its app into
-`/Applications`. Any previous copy goes to the Trash. Quit Tacit first. It runs
+`/Applications`. Any previous copy goes to the Trash. Quit Feynest first. It runs
 here because Gatekeeper only assesses downloaded apps; on another Mac the
 disk image is refused, and the updater never sees it, so it is never published.
 
@@ -106,7 +106,7 @@ Never commit them.
 Run all three. Each catches something the others do not.
 
 ```bash
-APP="out/mac-arm64/Tacit.app"
+APP="out/mac-arm64/Feynest.app"
 
 # Signed by the right identity, with the hardened runtime on.
 codesign -dv --verbose=4 "$APP" 2>&1 | grep -E "Authority|flags"
@@ -132,14 +132,14 @@ Copy the DMG to a Mac that has never seen the source, or strip the quarantine
 flag's absence by re-adding it:
 
 ```bash
-xattr -w com.apple.quarantine "0081;00000000;Safari;" ~/Downloads/Tacit-*.dmg
+xattr -w com.apple.quarantine "0081;00000000;Safari;" ~/Downloads/Feynest-*.dmg
 ```
 
 A build that opens cleanly after that is a build a stranger can open.
 
 ## Publishing
 
-`pnpm release:mac --publish` publishes to `jshreyansh/tacit` releases with
+`pnpm release:mac --publish` publishes to `jshreyansh/feynest` releases with
 `gh`, as whoever `gh auth status` shows. The repository must be **public**, or
 release assets need authentication to download and auto-update fails for
 everyone.

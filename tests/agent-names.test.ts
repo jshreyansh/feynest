@@ -27,8 +27,8 @@ test("a short name from the first prompt, as chats are named", () => {
   assert.ok(long && long.length <= 37 && long.endsWith("…"), long ?? "");
   // Nothing a person would call it by.
   assert.equal(nameFromPrompt(""), null);
-  assert.equal(nameFromPrompt("Tacit task T-22 (make-window-close), try 4. Your part: names"), null);
-  assert.equal(nameFromPrompt("<pasted_content id=\"a\">Tacit task T-3 (x)</pasted_content id=\"a\">"), null);
+  assert.equal(nameFromPrompt("Feynest task T-22 (make-window-close), try 4. Your part: names"), null);
+  assert.equal(nameFromPrompt("<pasted_content id=\"a\">Feynest task T-3 (x)</pasted_content id=\"a\">"), null);
   assert.equal(nameFromPrompt("ok"), null);
 });
 
@@ -81,7 +81,7 @@ test("a numbered agent is named by its first prompt once, and never after", () =
   const named = { ...a, ...first[0] };
   assert.deepEqual(settleAgentNames([named], ["Claude 3", named.agentName], new Map([["a", "something else entirely"]])), []);
   // A task brief or the manager's briefing doesn't name it.
-  assert.deepEqual(settleAgentNames([a], [], new Map([["a", "Tacit task T-9 (x), try 1. Do it"]])), []);
+  assert.deepEqual(settleAgentNames([a], [], new Map([["a", "Feynest task T-9 (x), try 1. Do it"]])), []);
   // A role name is never replaced by a prompt.
   const role = agent("r", "codex", { agentName: "Reviewer", agentNameFrom: "role" as const });
   assert.deepEqual(settleAgentNames([role], [], new Map([["r", "look at the diff"]])), []);

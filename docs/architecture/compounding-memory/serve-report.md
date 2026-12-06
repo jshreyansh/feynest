@@ -9,7 +9,7 @@ versions use one store snapshot.
 
 - `get_procedure({scope,name})` goes through the MCP bridge to
   `POST /terminal/:id/procedure`. Per-terminal credentials must match the route.
-  Tacit derives the audience from that terminal's own task metadata, including
+  Feynest derives the audience from that terminal's own task metadata, including
   when another workdesk is active. Caller-supplied audience/environment is ignored.
 - Only active, untainted, non-native, non-superseded procedures are eligible.
   Required branch equality and version-prefix matching follow T-36's
@@ -30,7 +30,7 @@ Passed:
 - `pnpm typecheck`
 - `pnpm exec tsc --noEmit -p tsconfig.node.json`
 - `pnpm exec tsc --noEmit -p eval/memory/compounding/tsconfig.json`
-- `pnpm --dir tacit-bridge typecheck` and `pnpm --dir tacit-bridge build`
+- `pnpm --dir feynest-bridge typecheck` and `pnpm --dir feynest-bridge build`
 - Focused procedure/store/brief/model tests: **48 passed**.
 - Frozen acceptance subject (`--subject eval/memory/compounding/subjects/serve.ts`):
   **8 passed, 0 failed, 48 pending**. The subject advertises only brief and
@@ -40,7 +40,7 @@ Passed:
 
 Full suite is **not green**. `pnpm test --test-concurrency=2` completed with
 **2,261 passed, 3 failed, 35 todo** (2,299 total). Log:
-`/private/tmp/tacit-t45-full-test.log`.
+`/private/tmp/feynest-t45-full-test.log`.
 
 Failures:
 
@@ -105,7 +105,7 @@ Part 2 validation:
 - Full `pnpm test --test-concurrency=2`: **2,273 passed, 1 failed, 35 todo**
   (2,309 total). The failure is the unchanged `agent-diagrams.test.ts`
   `claude_flow` route assertion (`no found a way`). Log:
-  `/private/tmp/tacit-t45-feedback-test.log`. Two final focused integration checks
+  `/private/tmp/feynest-t45-feedback-test.log`. Two final focused integration checks
   were added after that full run and are included in the 124-pass focused result.
 
 Integration overlap: `electron/main.ts`, `api-server.ts`, `memory-store.ts`,

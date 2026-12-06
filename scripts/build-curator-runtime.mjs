@@ -14,14 +14,14 @@
  * target is. Static (no dylibs), no libcurl and no TLS: cpp-httplib is compiled
  * in without OpenSSL, so the binary cannot fetch anything from an https URL.
  * No -march=native (it runs on any Mac of its architecture). Each Mac build of
- * Tacit ships its own architecture's binary, signed and notarized with the app
+ * Feynest ships its own architecture's binary, signed and notarized with the app
  * (electron-builder.yml, extraResources). The curator's model is never bundled:
  * it downloads on the person's click (electron/curator-model.ts).
  *
  *   node scripts/build-curator-runtime.mjs [--check] [--arch arm64|x64]
  *
  * Building clones llama.cpp at the pinned tag into a scratch folder (outside
- * /tmp; TACIT_LLAMA_WORK overrides) and needs git, cmake and Xcode's command
+ * /tmp; FEYNEST_LLAMA_WORK overrides) and needs git, cmake and Xcode's command
  * line tools. --check only verifies what is already there (exit 1 if
  * anything is missing or differs), so a release can refuse to build without it.
  */
@@ -85,7 +85,7 @@ function check(archs) {
 }
 
 function build(archs) {
-  const base = process.env.TACIT_LLAMA_WORK || path.join(os.homedir(), "Library", "Caches", "tacit-llama-build");
+  const base = process.env.FEYNEST_LLAMA_WORK || path.join(os.homedir(), "Library", "Caches", "feynest-llama-build");
   fs.mkdirSync(base, { recursive: true });
   const work = fs.mkdtempSync(path.join(base, "build-"));
   try {

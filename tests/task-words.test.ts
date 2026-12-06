@@ -10,8 +10,8 @@ const ctx = (by = "user"): T.Ctx => ({ at: new Date(1_800_000_000_000 + n++ * 10
 const make = (over: object = {}) => makeTask(parseNewTask({ title: "Fix the PDF error", ...over }), { id: "t", n: 12, workdesk: "w" }, ctx());
 
 test("a name sets what it names, and keeps what it doesn't", () => {
-  const known = { folders: [{ name: "Tacit", path: "/p/tacit" }], terminals: [{ id: "a", name: "Claude · board" }] };
-  assert.deepEqual(readName("Fix paste #tacit !high @claude-board", known), { title: "Fix paste", folder: "/p/tacit", priority: "high", terminal: "a" });
+  const known = { folders: [{ name: "Feynest", path: "/p/feynest" }], terminals: [{ id: "a", name: "Claude · board" }] };
+  assert.deepEqual(readName("Fix paste #feynest !high @claude-board", known), { title: "Fix paste", folder: "/p/feynest", priority: "high", terminal: "a" });
   assert.deepEqual(readName("Fix #42 for @nobody !now a@b.c", known), { title: "Fix #42 for @nobody !now a@b.c" });
   assert.equal(slugName("Claude · board"), "claude-board");
   assert.equal(readName("检查 @看板", { folders: [], terminals: [{ id: "z", name: "看板" }] }).terminal, "z");
@@ -35,8 +35,8 @@ test("ages, time and tokens", () => {
 
 test("what holds an agent up comes before what doesn't", () => {
   let t = T.handOver(make({ parts: ["One"] }), ctx(), { terminal: "a", name: "A" });
-  t = T.signal(t, ctx("tacit"), t.tries[0].id, { saw: "delivered" });
-  t = T.signal(t, ctx("tacit"), t.tries[0].id, { saw: "permission" });
+  t = T.signal(t, ctx("feynest"), t.tries[0].id, { saw: "delivered" });
+  t = T.signal(t, ctx("feynest"), t.tries[0].id, { saw: "permission" });
   t = T.askPerson(t, ctx("terminal:a"), { kind: "approve", try: t.tries[0].id, byName: "A", text: "Push?" });
   assert.deepEqual(sortRequests(t).map((r) => r.kind), ["approve", "allow"]);
   assert.deepEqual(runLines(t).map((r) => [r.name, r.state]), [["A", "paused"]]);
@@ -61,11 +61,11 @@ test("typing is never lost to a change that arrives", () => {
 
 test("the chat reads task tools as what they did", async () => {
   const { taskTool, createdTaskId } = await import("../src/toolbar/chat/threadMessages.ts");
-  assert.deepEqual(taskTool("mcp__tacit__create_task", { title: "Ship", parts: ["a", "b"] }), { kind: "create", title: "Ship", steps: 2 });
-  assert.deepEqual(taskTool("mcp__tacit__ask_user", { id: "T-1", question: "Which?", options: [{ label: "X" }, { label: "Y" }] }), { kind: "ask", taskId: "T-1", question: "Which?", choices: ["X", "Y"] });
-  assert.deepEqual(taskTool("mcp__tacit__ask_approval", { id: "T-1", what: "Push" }), { kind: "ask", taskId: "T-1", question: "Push", choices: [] });
-  assert.deepEqual(taskTool("mcp__tacit__finish_task", { id: "T-1", summary: "Did it\nand more" }), { kind: "finish", taskId: "T-1", text: "Did it" });
-  assert.equal(taskTool("mcp__tacit__start_task", {}), null);
+  assert.deepEqual(taskTool("mcp__feynest__create_task", { title: "Ship", parts: ["a", "b"] }), { kind: "create", title: "Ship", steps: 2 });
+  assert.deepEqual(taskTool("mcp__feynest__ask_user", { id: "T-1", question: "Which?", options: [{ label: "X" }, { label: "Y" }] }), { kind: "ask", taskId: "T-1", question: "Which?", choices: ["X", "Y"] });
+  assert.deepEqual(taskTool("mcp__feynest__ask_approval", { id: "T-1", what: "Push" }), { kind: "ask", taskId: "T-1", question: "Push", choices: [] });
+  assert.deepEqual(taskTool("mcp__feynest__finish_task", { id: "T-1", summary: "Did it\nand more" }), { kind: "finish", taskId: "T-1", text: "Did it" });
+  assert.equal(taskTool("mcp__feynest__start_task", {}), null);
   assert.equal(createdTaskId('{"task":{"id":"ship-12ab"}}'), "ship-12ab");
 });
 

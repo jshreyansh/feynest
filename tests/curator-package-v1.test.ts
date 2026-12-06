@@ -6,7 +6,7 @@ import os from 'node:os';
 import { createRequire } from 'node:module';
 const { checkAgentOnlyResources } = createRequire(import.meta.url)('../scripts/check-curator-runtime-package.cjs');
 test('v1 package accepts engine payload but rejects misplaced GGUF, llama binary and runtime directory', t => {
-  const cache = path.join(os.homedir(), 'Library/Caches/tacit-cm-e2e');
+  const cache = path.join(os.homedir(), 'Library/Caches/feynest-cm-e2e');
   fs.mkdirSync(cache, { recursive: true });
   const root = fs.mkdtempSync(path.join(cache, 'package-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

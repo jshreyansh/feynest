@@ -123,7 +123,7 @@ export type MemoryEngineConfig =
       name: string;
       /** The runner: an absolute executable and its leading arguments. */
       command: string[];
-      /** The runner's folder for its corpus and index. Never inside Tacit's or a CLI's data. */
+      /** The runner's folder for its corpus and index. Never inside Feynest's or a CLI's data. */
       store: string;
       /** A pilot corpus.jsonl whose `session` lines are indexed with the notes. */
       sessions: string | null;
@@ -134,7 +134,7 @@ export type MemoryEngineConfig =
 
 /** Folders an engine's store may never be inside: notes and session logs are read, not written. */
 export function protectedDataDirs(home = os.homedir()): string[] {
-  return [".tacit", ".tacit-dev", ".claude", ".codex"].map((d) => path.join(home, d));
+  return [".feynest", ".feynest-dev", ".claude", ".codex"].map((d) => path.join(home, d));
 }
 
 function expandHome(p: string, home: string): string {
@@ -165,7 +165,7 @@ export function parseMemoryEngineConfig(raw: unknown, home = os.homedir()): { co
   if (!command || !path.isAbsolute(command[0])) return fallback("command must start with an absolute executable");
   const store = typeof r.store === "string" ? path.resolve(expandHome(r.store, home)) : null;
   if (!store || !path.isAbsolute(store)) return fallback("store must be an absolute folder");
-  if (protectedDataDirs(home).some((d) => isInside(store, d))) return fallback(`store ${store} is inside Tacit's or a CLI's data`);
+  if (protectedDataDirs(home).some((d) => isInside(store, d))) return fallback(`store ${store} is inside Feynest's or a CLI's data`);
   const sessions = typeof r.sessions === "string" && r.sessions ? path.resolve(expandHome(r.sessions, home)) : null;
   const ms = (v: unknown, dflt: number, max: number) => (typeof v === "number" && v > 0 ? Math.min(v, max) : dflt);
   return {
@@ -197,7 +197,7 @@ export function loadMemoryEngineConfig(file: string, home = os.homedir()): { con
 }
 
 export interface MemoryEngineDeps {
-  /** Every note in Tacit's memory, any status; the runner indexes the active ones. */
+  /** Every note in Feynest's memory, any status; the runner indexes the active ones. */
   allNotes: () => MemoryNote[];
   log?: (line: string) => void;
 }
@@ -239,7 +239,7 @@ export class RunnerMemoryEngine implements MemoryEngine {
   private building: Promise<void> | null = null;
   private rebuildAgain = false;
   private timer: NodeJS.Timeout | null = null;
-  /** Notes seen in searches but not in Tacit's store, such as a CLI's own memory. */
+  /** Notes seen in searches but not in Feynest's store, such as a CLI's own memory. */
   private readonly seen = new Map<string, MemoryNote>();
   private queryCount = 0;
   private disposed = false;

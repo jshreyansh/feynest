@@ -12,9 +12,9 @@ export const memoryWords: MemoryWords = {
     find: "查找过去的工作", all: "全部工作", waiting: "待确认的建议", gaps: "证据缺失", thisDesk: "此工作台",
     recording: "正在记录此工作台", paused: "已暂停记录此工作台", recordingHint: "任务、决定和关联的对话",
     pausedHint: "恢复之前，新工作不会进入历史。", pause: "暂停", resume: "恢复", recordingHelp: "记录了什么？",
-    recordingBody: "Tacit 记录你的提问、任务进展、决定以及代理之间的协作，并关联电脑上存储的代理对话。",
+    recordingBody: "Feynest 记录你的提问、任务进展、决定以及代理之间的协作，并关联电脑上存储的代理对话。",
     privacyBody: "不录屏。暂停会停止此工作台的新历史记录。代理继续工作，其 CLI 仍可能保留自己的对话记录。",
-    forgetBody: "从 Tacit 的历史和检索中移除此会话。整理员不会再从中学习。",
+    forgetBody: "从 Feynest 的历史和检索中移除此会话。整理员不会再从中学习。",
     forgetKept: "已保存的笔记会保留。代理 CLI 自己的对话记录独立存储，仍保留在电脑上。",
     forget: "忘记会话", forgetTitle: "忘记此记录会话？", forgotten: "已忘记会话。",
     loading: "正在加载历史…", unavailable: "无法加载历史。", retry: "重试", empty: "还没有记录的工作",
@@ -29,7 +29,7 @@ export const memoryWords: MemoryWords = {
     source: "查看来源历史", noTimeline: "此任务没有可用的历史记录。", recordUnavailable: "记录控件不可用。",
   },
   pl: {
-    tacit: "Tacit", nobodyRecorded: "记录里没有写明是谁",
+    feynest: "Feynest", nobodyRecorded: "记录里没有写明是谁",
     who: (names: string[], withYou: boolean) => {
       const shown = names.slice(0, 2).join("、") + (names.length > 2 ? ` 等 ${names.length} 个` : "");
       return shown ? (withYou ? `${shown}，和你一起` : shown) : "你";
@@ -82,7 +82,7 @@ export const memoryWords: MemoryWords = {
     folderHistory: (name: string) => `${name} 的历史`,
     now: "现在", close: "关闭", goneHint: "它可能已被忘记。",
     time: "时长", steps: "步骤", recorded: "已记录", learned: "学到", involved: "参与者",
-    role: { asked: "发起了它", part: "参与了", tacit: "记录了它", steps: (n: number) => `${n} 步` },
+    role: { asked: "发起了它", part: "参与了", feynest: "记录了它", steps: (n: number) => `${n} 步` },
     saved: "已保存", stepsOldest: (n: number) => `${n} 步，最早的在前`, openTask: (n: number) => `打开 T-${n}`,
     recent: "这里最近的工作", recentYou: "最近让 Memory 了解你的工作",
     nOf: (n: number, of: number) => `${of} 中的 ${n}`, seeAll: "在历史中查看全部", noRecent: "这里还没有记录的工作。",
@@ -149,7 +149,7 @@ export const memoryWords: MemoryWords = {
   kindCount: (n: number, one: string) => `${n} 条${one}`,
   emptyLayerMeta: "空",
   nativeTitle: (cli: string, folder: string) => `${cli} 自己为 ${folder} 记下的记忆`,
-  nativeBody: (n: number, cli: string) => `${n} 个文件。${cli} 会自己读取；Tacit 只读显示，不会重复给其他代理。`,
+  nativeBody: (n: number, cli: string) => `${n} 个文件。${cli} 会自己读取；Feynest 只读显示，不会重复给其他代理。`,
   nativeOpen: "显示",
   nativeHide: "隐藏",
 
@@ -306,7 +306,7 @@ export const memoryWords: MemoryWords = {
   forgetBody: "代理不会再拿到它，它也会离开这一层。它会留在“已忘记”里，你可以恢复。",
   forgetYes: "忘记",
   approve: "保存",
-  readOnly: "只读。由写下它的 CLI 维护，Tacit 不会修改。",
+  readOnly: "只读。由写下它的 CLI 维护，Feynest 不会修改。",
 
   ev: {
     proposed: (who: string) => `${who} 提出了建议。`,
@@ -323,7 +323,7 @@ export const memoryWords: MemoryWords = {
     restored: "重新设为有效。",
     restoredVersion: (from: number, to: number) => `把 v${from} 恢复为 v${to}。`,
     superseded: (by: string) => (by ? `被“${by}”替换。` : "标记为过时。"),
-    supersededInferred: (by: string) => `Tacit 推测它被“${by}”替换。`,
+    supersededInferred: (by: string) => `Feynest 推测它被“${by}”替换。`,
     forgotten: "已彻底忘记。",
     autoOn: "开启了自动保存。",
     autoOff: "关闭了自动保存。",

@@ -4,7 +4,7 @@ import { showGridOnFocusedNode, showOpenNodeOnCanvas } from "../workdesk/workdes
 import { useShortcutStore, formatShortcut } from "../stores/shortcutStore";
 import { CanvasModeIcon, GridModeIcon } from "./railIcons";
 
-const platform = window.tacit?.app.platform ?? "darwin";
+const platform = window.feynest?.app.platform ?? "darwin";
 const isMac = platform === "darwin";
 
 /**

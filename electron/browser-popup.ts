@@ -2,7 +2,7 @@
  * Where a window opened by a page in a browser node should go.
  *
  * Kept apart from main.ts because this is the decision that determines whether
- * work stays somewhere Tacit can see it. Every `target="_blank"` used to be
+ * work stays somewhere Feynest can see it. Every `target="_blank"` used to be
  * handed to the user's real browser, which ended the session as far as the
  * record was concerned and made the app stop feeling like the place work
  * happens. The rules are small, but getting one wrong either loses the work or

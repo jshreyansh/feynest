@@ -2,7 +2,7 @@
  * The compounding-memory acceptance suite (eval/memory/compounding): the
  * frozen files are unchanged, the fixtures validate, the judges catch what
  * they should, capability gating reports pending checks with the contract
- * they wait on, and today's Tacit scores exactly as recorded below.
+ * they wait on, and today's Feynest scores exactly as recorded below.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -82,7 +82,7 @@ const proposal = (p: Partial<Proposal>): Proposal => ({
   scope: "folder",
   name: "dev-app-cli",
   description: "Run the dev CLI",
-  body: "## Use when\nTesting.\n\n## Steps\n1. env -u TACIT_API_URL pnpm tacit\n\n## Stop if\n- it reaches the real board",
+  body: "## Use when\nTesting.\n\n## Steps\n1. env -u FEYNEST_API_URL pnpm feynest\n\n## Stop if\n- it reaches the real board",
   evidence: ["record:r-1"],
   runner: "test",
   why: "seen twice",
@@ -144,7 +144,7 @@ test("claiming a capability without its method is a failure, not pending", async
 });
 
 /**
- * Today's Tacit fails exactly these, for these reasons. A fix or a regression
+ * Today's Feynest fails exactly these, for these reasons. A fix or a regression
  * changes the set, and this test says which. Fixing one is a stream's job,
  * which then deletes the line here.
  */
@@ -153,7 +153,7 @@ const KNOWN_TODAY_FAILURES: Record<string, string> = {
   "uc6.unrelated-near-miss": "today's recall never abstains: 'unit tests' returns the test-command note (contract 3: abstained)",
 };
 
-test("today's Tacit: per-check results", async (t) => {
+test("today's Feynest: per-check results", async (t) => {
   const results = await runFixtures(createToday(), fixtures);
   for (const r of results) {
     const name = `UC${r.useCase} ${r.check}`;
@@ -174,7 +174,7 @@ test("the held-out set loads, validates and covers every category", () => {
   assert.equal(questions.length, 58);
   assert.deepEqual(new Set(questions.map((q) => q.category)), new Set(["reworded", "decision", "superseded", "temporal", "howto", "session", "negative"]));
   assert.ok(docs.some((d) => d.status === "outdated") && docs.some((d) => d.status === "pending"));
-  for (const d of docs) assert.doesNotMatch(d.text + d.title, /\/Users\/|@gmail|\.tacit-memory-pilot/);
+  for (const d of docs) assert.doesNotMatch(d.text + d.title, /\/Users\/|@gmail|\.feynest-memory-pilot/);
 });
 
 const tiny: DataSet = (() => {

@@ -65,8 +65,8 @@ export function TaskNode({ data, positionAbsoluteX, positionAbsoluteY, width, he
         // Pressing anywhere in it is being on this task, as with a browser.
         onMouseDownCapture={activate}
         onFocus={activate}
-        onMouseEnter={() => window.dispatchEvent(new CustomEvent("tacit:node-hover", { detail: { kind: "note", id: task.id } }))}
-        onMouseLeave={() => window.dispatchEvent(new CustomEvent("tacit:node-hover", { detail: null }))}
+        onMouseEnter={() => window.dispatchEvent(new CustomEvent("feynest:node-hover", { detail: { kind: "note", id: task.id } }))}
+        onMouseLeave={() => window.dispatchEvent(new CustomEvent("feynest:node-hover", { detail: null }))}
       >
         <div className="flex flex-none items-center gap-2 border-b border-[var(--border)] px-2.5 py-1.5" data-scene-box-select-block>
           <Dot column={column} />

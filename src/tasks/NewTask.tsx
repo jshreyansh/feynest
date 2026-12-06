@@ -92,7 +92,7 @@ export function NewTask({ from }: { from: Partial<NewTaskInput> }) {
         e.preventDefault();
         e.stopPropagation();
         setDragging(false);
-        const fromPanel = e.dataTransfer.getData("application/x-tacit-file");
+        const fromPanel = e.dataTransfer.getData("application/x-feynest-file");
         if (fromPanel) attachments.addPaths(fromPanel.split("\n").filter(Boolean));
         else attachments.addFiles(Array.from(e.dataTransfer.files));
       }}

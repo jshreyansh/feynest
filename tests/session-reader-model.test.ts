@@ -58,8 +58,8 @@ test("terminal ids in an agent's text become chips by name; closed ones say so; 
   const describe = (id: string) => (id === "1792004559435-3" ? { label: "Opencode", open: true } : { label: "closed terminal", open: false });
   const text = "I sent hi to `1792004559435-3`, not 1792234561950-1.\n```\nid 1792004559435-3\n```";
   const out = linkNodeIds(text, describe);
-  assert.ok(out.includes('[Opencode](#tacit-node=1792004559435-3 "1792004559435-3")'));
-  assert.ok(out.includes('[closed terminal](#tacit-node=1792234561950-1 "1792234561950-1 (closed)")'));
+  assert.ok(out.includes('[Opencode](#feynest-node=1792004559435-3 "1792004559435-3")'));
+  assert.ok(out.includes('[closed terminal](#feynest-node=1792234561950-1 "1792234561950-1 (closed)")'));
   assert.ok(out.endsWith("```\nid 1792004559435-3\n```"));
   // Not an id: too short, or no count.
   assert.equal(linkNodeIds("pid 12345-1 and 1792004559435", describe), "pid 12345-1 and 1792004559435");
@@ -100,11 +100,11 @@ test("the reader opens after the side panel when it fits, over the panel when no
 });
 
 
-test("a session changed minutes ago and not open in Tacit may still be running elsewhere", () => {
+test("a session changed minutes ago and not open in Feynest may still be running elsewhere", () => {
   const now = Date.parse("2026-11-16T12:00:00Z");
   assert.equal(mayBeRunningElsewhere("2026-11-16T11:58:30Z", null, now), true);
   assert.equal(mayBeRunningElsewhere("2026-11-16T11:54:00Z", null, now), false);
-  // Open in a Tacit terminal: Tacit already knows where it runs.
+  // Open in a Feynest terminal: Feynest already knows where it runs.
   assert.equal(mayBeRunningElsewhere("2026-11-16T11:59:59Z", "term-1", now), false);
 });
 

@@ -6,7 +6,7 @@ import path from "node:path";
 import { BrowserObservationStore } from "../electron/browser-observation-store";
 
 function scratch(): { root: string; cleanup: () => void } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-observation-test-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-observation-test-"));
   return { root, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 

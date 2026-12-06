@@ -12,9 +12,9 @@ import assert from "node:assert/strict";
 const root = path.resolve(import.meta.dirname, "../..");
 const evidence = path.join(root, "docs/qa/t64-tray/evidence");
 // Runtime data stays in the repo's already ignored local state, never /tmp.
-mkdirSync(path.join(root, ".tacit/tray-e2e"), { recursive: true });
+mkdirSync(path.join(root, ".feynest/tray-e2e"), { recursive: true });
 mkdirSync(evidence, { recursive: true });
-const runtime = mkdtempSync(path.join(root, ".tacit/tray-e2e/run-"));
+const runtime = mkdtempSync(path.join(root, ".feynest/tray-e2e/run-"));
 const main = path.join(runtime, "main.mjs");
 await build({ entryPoints: [path.join(import.meta.dirname, "main.ts")], outfile: main, bundle: true, platform: "node", format: "esm", external: ["electron"] });
 const server = await createServer({ configFile: false, root, cacheDir: path.join(runtime, "vite"), plugins: [react(), tailwind()], server: { port: 0, fs: { allow: [root, realpathSync(path.join(root, "node_modules"))] } } });
@@ -22,7 +22,7 @@ let app;
 const checks = [];
 try {
   await server.listen();
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("TACIT_") && k !== "ELECTRON_RUN_AS_NODE"));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("FEYNEST_") && k !== "ELECTRON_RUN_AS_NODE"));
   app = await electron.launch({ timeout: 20000, executablePath: createRequire(import.meta.url)("electron"), args: [main], env: { ...env, QA_USER_DATA: path.join(runtime, "userdata"), QA_URL: server.resolvedUrls.local[0] + "tests/tray-e2e/index.html" } });
   const page = await app.firstWindow();
   page.setDefaultTimeout(12000);

@@ -1,5 +1,5 @@
 /**
- * Tacit Agent Runtime — public API.
+ * Feynest Agent Runtime — public API.
  */
 
 export type {

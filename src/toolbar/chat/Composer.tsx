@@ -63,7 +63,7 @@ export function useAttachments(terminalId: string | null): Attachments {
 }
 
 /** ↓ in an empty box, sent to what sits behind it (the job bar); handled when it's cancelled. */
-export const COMPOSER_DOWN_EVENT = "tacit:composer-down";
+export const COMPOSER_DOWN_EVENT = "feynest:composer-down";
 
 export function ComposerBox({
   value,
@@ -141,7 +141,7 @@ export function ComposerBox({
     return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
   }, []);
   useAutoGrow(textRef, value);
-  const takesDrop = (e: React.DragEvent) => e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes("application/x-tacit-file");
+  const takesDrop = (e: React.DragEvent) => e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes("application/x-feynest-file");
   // Running with nothing typed: the send button stops the turn instead.
   const stopping = running && !!onStop && !canSend;
 
@@ -219,8 +219,8 @@ export function ComposerBox({
         e.preventDefault();
         e.stopPropagation();
         setDragging(false);
-        // Tacit's Files panel gives paths; Finder gives files.
-        const fromPanel = e.dataTransfer.getData("application/x-tacit-file");
+        // Feynest's Files panel gives paths; Finder gives files.
+        const fromPanel = e.dataTransfer.getData("application/x-feynest-file");
         if (fromPanel) attachments.addPaths(fromPanel.split("\n").filter(Boolean));
         else attachments.addFiles(Array.from(e.dataTransfer.files));
       }}

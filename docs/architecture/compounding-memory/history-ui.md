@@ -27,7 +27,7 @@ Search covers everything by default, grouped by place with the picked folder fir
 
 ### What the record supports, and what is left out
 
-`HistoryItem` gained `place`, `status`, `participants`, `steps` (latest few plus total), `learnedScopes`, `corrections` and `workdesk`, all derived from the task store, the capture record, episodes and curator batches. `history.you()` lists work across workdesks. Everything reaches the renderer through `window.tacit.history`.
+`HistoryItem` gained `place`, `status`, `participants`, `steps` (latest few plus total), `learnedScopes`, `corrections` and `workdesk`, all derived from the task store, the capture record, episodes and curator batches. `history.you()` lists work across workdesks. Everything reaches the renderer through `window.feynest.history`.
 
 Left out, because nothing records them truthfully:
 
@@ -40,7 +40,7 @@ Where a run has no recorded place, its card is placed by the first participating
 
 ### Verification (T-66)
 
-`eval/memory/compounding/prove/history-check.mjs <run> flows` drives the isolated `panel.mjs` fixture, which has its own HOME. It adds one synthetic task in the `export-fix` worktree through `window.tacit.tasks`. After every step it asserts the header (“place · view”), the selected tab, the single highlighted row and the number of History cards. The expected counts come from `window.tacit.history`, not from the panel’s code.
+`eval/memory/compounding/prove/history-check.mjs <run> flows` drives the isolated `panel.mjs` fixture, which has its own HOME. It adds one synthetic task in the `export-fix` worktree through `window.feynest.tasks`. After every step it asserts the header (“place · view”), the selected tab, the single highlighted row and the number of History cards. The expected counts come from `window.feynest.history`, not from the panel’s code.
 
 On 4 December 2026 every flow passed, with zero renderer errors and zero console errors:
 
@@ -79,7 +79,7 @@ The panel follows the active workdesk after a switch, and stale data requests ca
 
 Pause and Resume control actual capture for the workdesk; they do not just end a recording group. The curator respects paused and forgotten evidence, including a run already in flight. The CLI may still keep its own native transcript.
 
-Forget asks for confirmation. It removes Tacit’s recorded evidence and derivative proposals and blocks reimport after restart. Already approved notes remain. The CLI’s own transcript is left alone. If multiple contexts share one retained Tacit transcript copy, forgetting removes the copy whole, so another context may show an evidence gap. A currently active recording must end first; missing end events from historical interrupted recordings do not alone make them active.
+Forget asks for confirmation. It removes Feynest’s recorded evidence and derivative proposals and blocks reimport after restart. Already approved notes remain. The CLI’s own transcript is left alone. If multiple contexts share one retained Feynest transcript copy, forgetting removes the copy whole, so another context may show an evidence gap. A currently active recording must end first; missing end events from historical interrupted recordings do not alone make them active.
 
 The backend details and scoped synthetic checks are in `electron/history-service.ts`, `electron/history-policy.ts` and `tests/history-service.test.ts`.
 

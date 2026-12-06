@@ -1,0 +1,123 @@
+/* Feynest's visual language for the T-61 mockups: tokens copied from src/index.css (dark theme), plus the
+   app chrome around the Memory page (left rail) so each mockup reads at real app size. */
+:root {
+  --bg: #1a1918;
+  --sidebar: #141312;
+  --surface: #222120;
+  --surface-hover: #2a2928;
+  --border: #333231;
+  --border-hover: #43423f;
+  --text-primary: #e4e2df;
+  --text-secondary: #918e89;
+  --text-muted: #7a7773;
+  --text-faint: #3e3c39;
+  --text-metadata: #a8a59f;
+  --accent: #c4c0b8;
+  --accent-soft: rgba(196, 192, 184, 0.14);
+  --accent-foreground: #1a1918;
+  --link: #93b4e6;
+  --red: #e87272;
+  --red-soft: rgba(232, 114, 114, 0.16);
+  --amber: #d4a24e;
+  --cyan: #6cc4b0;
+  --green: #4ade80;
+  --purple: #9b7ad8;
+  --pin: #e0b75b;
+  --shadow-color: #0a0908;
+  --scrim: rgba(0, 0, 0, 0.55);
+  --chrome-glass: rgba(34, 33, 32, 0.84);
+  --chrome-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --chrome-edge: rgba(236, 235, 231, 0.1);
+  --chrome-shadow: 0 18px 46px rgba(0, 0, 0, 0.46);
+
+  --text-tiny: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --leading-snug: 1.4;
+  --leading-normal: 1.55;
+  --tracking-title: -0.005em;
+  --tracking-display: -0.012em;
+  --duration-instant: 80ms;
+  --duration-quick: 140ms;
+  --duration-natural: 240ms;
+
+  /* Scope hues, the one colour system all three directions share. Taken from Feynest's palette:
+     purple, link blue, cyan, git-graph green. Amber is kept for "needs you". */
+  --s-you: #a98be0;
+  --s-desk: #93b4e6;
+  --s-folder: #6cc4b0;
+  --s-tree: #82d96d;
+  --need: var(--amber);
+  --need-soft: rgba(212, 162, 78, 0.13);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: "Geist Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: var(--text-base);
+  line-height: var(--leading-snug);
+  color: var(--text-primary);
+  background: #0f0e0e;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01" on;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; padding: 0; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 6px; }
+code, .mono { font-family: "Geist Mono", ui-monospace, monospace; font-size: 0.92em; }
+code { background: var(--surface-hover); padding: 1px 5px; border-radius: 5px; color: var(--text-primary); }
+svg.i { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.sq { corner-shape: squircle; }
+
+/* ── App frame: Feynest's left rail + the page ─────────────────────────────── */
+.app { display: grid; grid-template-columns: 56px 1fr; height: 100vh; min-width: 1100px; background: var(--bg); }
+.rail {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0;
+  background: var(--chrome-glass); box-shadow: var(--chrome-highlight); border-right: 1px solid var(--chrome-edge);
+}
+.rail button { width: 36px; height: 36px; display: grid; place-items: center; color: var(--text-secondary); border-radius: 10px; corner-shape: squircle; position: relative; }
+.rail button:hover { background: var(--surface-hover); color: var(--text-primary); }
+.rail button.on { background: var(--accent-soft); color: var(--text-primary); }
+.rail button .dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--need); box-shadow: 0 0 0 2px var(--bg); }
+.rail .gap { flex: 1; }
+.rail hr { width: 22px; border: 0; border-top: 1px solid var(--border); margin: 6px 0; }
+.page { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px;
+  border-radius: 8px; corner-shape: squircle; font-size: var(--text-sm); font-weight: 500;
+  color: var(--text-primary); background: var(--surface-hover); white-space: nowrap;
+  transition: background var(--duration-instant);
+}
+.btn:hover { background: #33312f; }
+.btn.primary { background: var(--accent); color: var(--accent-foreground); }
+.btn.primary:hover { background: #d6d2ca; }
+.btn.quiet { background: transparent; color: var(--text-secondary); }
+.btn.quiet:hover { background: var(--surface-hover); color: var(--text-primary); }
+.btn.danger { color: var(--red); background: transparent; }
+.btn.danger:hover { background: var(--red-soft); }
+.btn.small { height: 24px; padding: 0 8px; font-size: var(--text-xs); }
+.kbd { font-family: "Geist Mono", monospace; font-size: 10px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; line-height: 15px; }
+
+/* ── Scope marks ─────────────────────────────────────────────────────────── */
+.scope-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+.scope-tag { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--text-metadata); white-space: nowrap; }
+
+/* ── Toast with Undo ─────────────────────────────────────────────────────── */
+.toast {
+  position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
+  display: flex; align-items: center; gap: 14px; padding: 8px 8px 8px 14px; border-radius: 12px; corner-shape: squircle;
+  background: #2c2b29; border: 1px solid var(--chrome-edge); box-shadow: var(--chrome-shadow); font-size: var(--text-sm);
+  transition: opacity var(--duration-quick), transform var(--duration-quick); z-index: 50;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+
+/* Thin scrollbars like the app */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #2f2e2c; border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

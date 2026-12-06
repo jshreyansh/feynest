@@ -155,15 +155,15 @@ test("a nonsense scale cannot take the layer down with a NaN font size", () => {
 
 test("a wire's label names the role of the agent at its far end, and how its work is going", () => {
   const wire = { from: { id: "lead" }, to: { kind: "terminal", id: "worker" } };
-  // A Hydra worker: its assignment's role and status.
-  assert.deepEqual(wireRoleLabel({ connection: wire, hydra: { role: "qa", status: "in_progress" } }), {
+  // A Axiom worker: its assignment's role and status.
+  assert.deepEqual(wireRoleLabel({ connection: wire, axiom: { role: "qa", status: "in_progress" } }), {
     role: "qa",
-    status: "hydra_status_in_progress",
+    status: "axiom_status_in_progress",
   });
   // Waiting at a question in its terminal.
-  assert.deepEqual(wireRoleLabel({ connection: wire, hydra: { role: "qa", status: "in_progress", needsYou: true } }), {
+  assert.deepEqual(wireRoleLabel({ connection: wire, axiom: { role: "qa", status: "in_progress", needsYou: true } }), {
     role: "qa",
-    status: "hydra_status_needs_you",
+    status: "axiom_status_needs_you",
   });
   // A role given on the wire, before anything is handed off, and while a
   // tracked hand-off along it runs and when it ends.
@@ -186,7 +186,7 @@ test("every role and status the label can show has words in each language", asyn
   const keys = [
     "wire_label_handoff",
     ...["working", "done", "stuck", "error", "timed_out"].map((s) => `handoff_status_${s}`),
-    ...["pending", "claimed", "in_progress", "completed", "timed_out", "failed", "needs_you"].map((s) => `hydra_status_${s}`),
+    ...["pending", "claimed", "in_progress", "completed", "timed_out", "failed", "needs_you"].map((s) => `axiom_status_${s}`),
   ];
   for (const key of keys) {
     assert.equal(typeof (en as Record<string, unknown>)[key], "string", `en ${key}`);

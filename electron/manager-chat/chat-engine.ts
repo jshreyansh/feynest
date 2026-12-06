@@ -7,7 +7,7 @@ import { startClaudeDriver, startCodexDriver, startOpenCodeDriver, type ChatDriv
 
 /**
  * Chats with managers that run in chat mode (T6.2): one agent process per
- * manager terminal, under that terminal's id so Tacit's tools, hooks and
+ * manager terminal, under that terminal's id so Feynest's tools, hooks and
  * record treat it as the manager it is. The terminal's tile shows the
  * manager is in the chat; only one of the two runs the session at a time
  * (the renderer swaps them).
@@ -39,7 +39,7 @@ export interface ChatLaunch {
 
 export interface ChatEngineDeps {
   spawn: SpawnFn;
-  /** The command, Tacit's bridge wiring and environment for this manager. */
+  /** The command, Feynest's bridge wiring and environment for this manager. */
   prepare: (request: ChatStartRequest) => Promise<ChatLaunch>;
   onEvent: (terminalId: string, event: ChatEvent) => void;
   /** A turn ended: telemetry needs to hear it, since stream-json fires no Stop hook. */

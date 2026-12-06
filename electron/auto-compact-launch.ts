@@ -32,7 +32,7 @@ function ancestorFolders(cwd: string): string[] {
 }
 
 /**
- * Plans the agent's own auto-compact limit for a tile Tacit starts, after
+ * Plans the agent's own auto-compact limit for a tile Feynest starts, after
  * reading where the person could have set one (shared/auto-compact.ts).
  */
 export async function autoCompactLaunch(

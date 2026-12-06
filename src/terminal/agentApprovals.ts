@@ -1,5 +1,5 @@
 /**
- * Starting agents without approvals (T15.1). Hydra workers and agents the
+ * Starting agents without approvals (T15.1). Axiom workers and agents the
  * manager starts ask for it; a project allows it only once the person has
  * said so, and a tile that runs without approvals says which flags did it.
  * Pure, so the rules are tested without React.
@@ -33,7 +33,7 @@ const BYPASS_FLAGS = new Set([
 
 /**
  * The flags in a launch's arguments that run the agent without approvals,
- * whoever added them: Tacit for a worker, or the person's own command
+ * whoever added them: Feynest for a worker, or the person's own command
  * override in Settings.
  */
 export function bypassFlags(args: readonly string[]): string[] {

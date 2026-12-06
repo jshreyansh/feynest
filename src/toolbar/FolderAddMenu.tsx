@@ -36,7 +36,7 @@ export function FolderAddMenu({ project, git }: { project: ProjectData; git: boo
     if (!name || busy) return;
     setBusy(true);
     try {
-      const result = await window.tacit.project.createWorktree(project.path, name);
+      const result = await window.feynest.project.createWorktree(project.path, name);
       if (result.ok) {
         useProjectStore.getState().syncWorktrees(project.path, result.worktrees);
         useNotificationStore.getState().notify("info", t.panel_worktree_created(name));

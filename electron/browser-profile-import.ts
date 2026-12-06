@@ -188,7 +188,7 @@ export async function importChromeProfileCookies(
     unsupportedCookies: 0, expiredCookies: 0,
   };
 
-  const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-chrome-import-"));
+  const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-chrome-import-"));
   const copiedCookieDb = path.join(scratchDir, "Cookies");
   try {
     fs.copyFileSync(sourceCookieDb, copiedCookieDb);
@@ -386,8 +386,8 @@ export async function importChromeProfilesAsIdentities(
               ...(siteStorage.detail ? { detail: siteStorage.detail } : {}),
             }
           : unsupported("Portable staged storage adapter is not available yet"),
-        history: unsupported("Tacit browsing metadata import is not available yet"),
-        bookmarks: unsupported("Tacit bookmark import is not available yet"),
+        history: unsupported("Feynest browsing metadata import is not available yet"),
+        bookmarks: unsupported("Feynest bookmark import is not available yet"),
         savedPasswords: unsupported("Secure vault and explicit autofill are not available; passwords were not read"),
         openTabs: unsupported("Open-tab recreation is an optional follow-up"),
         cacheAndWorkers: unsupported("Caches and service workers rebuild after navigation"),
@@ -429,7 +429,7 @@ export async function importChromeProfilesAsIdentities(
             status: "failed",
             profileId,
             errorCode: "cleanup_failed",
-            error: "Chrome profile import failed. Automatic rollback was not completed because private-data cleanup failed. Restart Tacit and retry cleanup.",
+            error: "Chrome profile import failed. Automatic rollback was not completed because private-data cleanup failed. Restart Feynest and retry cleanup.",
             cleanup,
           });
     }

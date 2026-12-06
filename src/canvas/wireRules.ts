@@ -150,7 +150,7 @@ async function deliver(
     notify("warn", `A rule (${sentence}) didn't run: ${name(target)} isn't running.`);
     return false;
   }
-  const result = await window.tacit.wires.sendToTerminal({
+  const result = await window.feynest.wires.sendToTerminal({
     target: { terminalId: target.id, ptyId, terminalType: found.terminal.type, worktreePath: found.worktree.path },
     envelope: {
       from: { kind: source.kind, id: source.id, title: name(source), role: endpointRole(source) },
@@ -185,7 +185,7 @@ export async function agentTurnFinished(
   hopInto.delete(terminalId);
   for (const { wire, rule } of rulesFor(endpoint, "turn_finished")) {
     const target = rule.at === "from" ? wire.to : wire.from;
-    if (target.kind === "terminal" && (await window.tacit.wires.replyAnswered({ from: terminalId, to: target.id, key }))) {
+    if (target.kind === "terminal" && (await window.feynest.wires.replyAnswered({ from: terminalId, to: target.id, key }))) {
       continue;
     }
     await fire(wire, rule, reply, hop);

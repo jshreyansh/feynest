@@ -1,7 +1,7 @@
 /**
  * A flowchart written as Mermaid, read and laid out
  * (docs/architecture/workdesk-board.md, "Agents draw"). Agents write this
- * well and place boxes badly, so they send the words and Tacit places them.
+ * well and place boxes badly, so they send the words and Feynest places them.
  * Free of React and the DOM.
  */
 import type { BoardShapeKind } from "../types/board";
@@ -133,7 +133,7 @@ export function parseFlow(source: string): Flow | { error: string } {
       continue;
     }
     let rest = line;
-    const fail = () => ({ error: `This line isn't a flowchart line Tacit understands: "${line.slice(0, 120)}". Write nodes as A[Words] or A{Question?}, and arrows as A --> B or A -->|label| B.` });
+    const fail = () => ({ error: `This line isn't a flowchart line Feynest understands: "${line.slice(0, 120)}". Write nodes as A[Words] or A{Question?}, and arrows as A --> B or A -->|label| B.` });
     const node = (): string | null => {
       const id = ID.exec(rest)?.[0];
       if (!id) return null;

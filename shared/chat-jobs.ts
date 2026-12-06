@@ -1,12 +1,12 @@
 /**
  * What an agent in chat mode has running in the background (T-3): its own
- * shells, monitors and subagents, which it starts without Tacit and which
+ * shells, monitors and subagents, which it starts without Feynest and which
  * never become tiles by themselves.
  *
  * One shape for every agent. Each driver turns its CLI's own reports into
  * `job` and `jobs_running` chat events (shared/chat-events.ts): Claude's
  * task_* system messages, Codex's background terminals, the commands an ACP
- * agent asks Tacit to run. The chat folds them into a list with foldJobs,
+ * agent asks Feynest to run. The chat folds them into a list with foldJobs,
  * and the bar on the message box reads only that list, so it never knows
  * which agent it shows.
  */
@@ -45,13 +45,13 @@ export interface ChatJob {
   summary?: string;
   /** The tool call that started it, so the chat line and the job are the same thing. */
   toolCallId?: string;
-  /** Stop works for it: the agent offers a way, or Tacit runs it. */
+  /** Stop works for it: the agent offers a way, or Feynest runs it. */
   canStop: boolean;
-  /** Tacit runs it in a terminal it owns (an ACP agent's command): its tile is a live terminal. */
+  /** Feynest runs it in a terminal it owns (an ACP agent's command): its tile is a live terminal. */
   live?: boolean;
   /** Stop was asked and the agent hasn't said it ended yet. */
   stopping?: boolean;
-  /** It ended because the agent or Tacit stopped, not by itself. */
+  /** It ended because the agent or Feynest stopped, not by itself. */
   cutOff?: boolean;
   /** Observation ended without a confirmed final job state. */
   connectionLost?: "restart" | "agent";

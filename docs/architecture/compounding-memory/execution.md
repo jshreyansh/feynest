@@ -12,14 +12,14 @@ A change to a contract goes through the manager, not into one stream.
 - One worktree per stream, branch `cm/<stream>` from `compounding-memory`:
   `/Users/openclaw/tacit-cm-<stream>`. Do not touch `/Users/openclaw/tacit-memory-engine`
   (T-34) or `/Users/openclaw/tacit` (main, holds the user's pending T-35 work).
-- Never commit symlinked node_modules/agent/browse/eval/hydra/tacit-bridge.
+- Never commit symlinked node_modules/agent/browse/eval/axiom/feynest-bridge.
 - Commit on your own `cm/<stream>` branch freely; the manager reviews and merges.
 
 ## Rules for every stream
-- Platform boundary (CLAUDE.md): React only via `window.tacit`; narrow, validated IPC.
+- Platform boundary (CLAUDE.md): React only via `window.feynest`; narrow, validated IPC.
 - Markdown notes are the source of truth; everything else rebuilds from them plus the ledger.
 - Old notes must load unchanged (back-compat test required).
-- Read-only: `~/.tacit`, `~/.claude`, `~/.codex`. Tests use temp dirs or `~/.tacit-dev`.
+- Read-only: `~/.feynest`, `~/.claude`, `~/.codex`. Tests use temp dirs or `~/.feynest-dev`.
 - No hosted APIs or paid services. Testing agents are OpenCode (free Big Pickle) only.
 - Root cause first; no silent fallbacks; a degraded state is reported, not hidden.
 - `pnpm typecheck` and `pnpm test` pass; run tests unpiped.
@@ -71,7 +71,7 @@ search(query, {
   the app (arm64 and x64). Report the size added.
 
 ## Contract 4: episodes (phase 3)
-`<tacit data>/episodes/<workdesk>/<episodeId>.json`:
+`<feynest data>/episodes/<workdesk>/<episodeId>.json`:
 `{ id, scope:{workdesk,folder,worktree}, task?:{id,n,try,part}, chat?:{terminal,from,to},
    agents:[{terminal,cli,name}], outcome:"accepted"|"checked"|"dropped"|"unknown",
    corrections:[{at,text,ref}], decisions:[{at,text,ref}], checks:[{line,how:"saw"|"says"|"no",ref}],

@@ -29,7 +29,7 @@ function installCanvasProjectionGlobals() {
     innerWidth: 1440,
     navigator,
     localStorage,
-    tacit: undefined,
+    feynest: undefined,
   }) as Window;
 
   Object.defineProperty(globalThis, "localStorage", {

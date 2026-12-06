@@ -50,7 +50,7 @@ export const CAPTURE_MAX_TEXT_LENGTH = 4000;
  * instructions as you did, four of them machine blobs saying nothing about
  * intent.
  *
- *  - `app`     — Tacit injected it: a wire-up notice, the manager briefing.
+ *  - `app`     — Feynest injected it: a wire-up notice, the manager briefing.
  *  - `harness` — the CLI injected it: task notifications, system reminders.
  *  - `agent`   — another agent sent it through the bridge (the manager's
  *                send_prompt_to_node, emit_event). `by` names which one.
@@ -151,7 +151,7 @@ export type CaptureEvent =
       note_mode?: "send" | "reread";
       /** A rule added, changed or removed, in words. */
       rule?: string;
-      /** "off", "auto" or "always" when the Hydra tracking switch changed. */
+      /** "off", "auto" or "always" when the Axiom tracking switch changed. */
       track?: "off" | "auto" | "always";
       /** The role given to the head; "" when it was cleared. */
       role?: string;
@@ -159,7 +159,7 @@ export type CaptureEvent =
     }
   | {
       /**
-       * A hand-off along a wire tracked by Hydra's result contract
+       * A hand-off along a wire tracked by Axiom's result contract
        * (electron/tracked-handoff.ts): started, then its outcome.
        */
       kind: "tracked_handoff";
@@ -230,7 +230,7 @@ export type CaptureEvent =
        * is the join between the two tiers of the record: the choice point
        * stays here, and what was clicked and read on the way to it lives in
        * that profile's stream, referenced rather than copied in. Absent for
-       * connected tabs, which Tacit does not observe.
+       * connected tabs, which Feynest does not observe.
        */
       profile?: string;
     }
@@ -276,7 +276,7 @@ export type CaptureEvent =
       goal: string | null;
       started_by: "user" | "auto" | CaptureNodeRef;
       /**
-       * Set when Tacit made the goal up rather than anyone giving it: an
+       * Set when Feynest made the goal up rather than anyone giving it: an
        * automatic run is named from the prompt that opened it. Absent means
        * the goal is what the person or manager wrote.
        */
@@ -286,7 +286,7 @@ export type CaptureEvent =
       /**
        * A run was given a new goal: the manager called start_task just after
        * the prompt that opened an automatic run (so the instruction and the
-       * work stay one run), the person renamed it, or Tacit replaced a name
+       * work stay one run), the person renamed it, or Feynest replaced a name
        * made from the prompt with the agent's own session title.
        */
       kind: "run_named";
@@ -318,7 +318,7 @@ export type CaptureEvent =
     }
   | {
       /**
-       * Which agent session a terminal is running: written when Tacit finds
+       * Which agent session a terminal is running: written when Feynest finds
        * it, when it changes (/clear, a resumed session), and first in each
        * run; not again on each launch (electron/capture-service.ts). The join from the record to the
        * agent's own transcript, where its inner work (subagents included)
@@ -371,15 +371,15 @@ export type CaptureEvent =
        */
       kind: "handoff";
       /**
-       * A canvas node, `external` (another app: the copy happened while Tacit
-       * was in the background, or matched nothing), or `app` (Tacit's own
+       * A canvas node, `external` (another app: the copy happened while Feynest
+       * was in the background, or matched nothing), or `app` (Feynest's own
        * panels, outside any node).
        */
       from: CaptureNodeRef | "external" | "app";
       to: CaptureNodeRef;
       via: "paste" | "drop";
       /**
-       * `observed`: Tacit saw it happen (a copy command in the source node, a
+       * `observed`: Feynest saw it happen (a copy command in the source node, a
        * drop). `inferred`: the clipboard changed while the source had focus,
        * which a clipboard manager or quick app switch can fake. `unmatched`:
        * no copy matched, so `from` is `external`.
@@ -418,7 +418,7 @@ export const TRANSCRIPT_PROVIDERS: ReadonlySet<string> = new Set(["claude", "cod
 
 /**
  * Where a session's transcript copy goes, relative to the record directory,
- * or null when it can't be kept: an agent Tacit can't copy (Antigravity's
+ * or null when it can't be kept: an agent Feynest can't copy (Antigravity's
  * are binary), or an id that isn't a plain name and so can't be a file name.
  */
 export function transcriptPath(provider: string, sessionId: string): string | null {
@@ -437,7 +437,7 @@ export interface HandoffFile {
 
 /** Web content reaching an agent, for a journal write's taint (SHR-63). */
 export interface WebRead {
-  /** A Tacit browser tile the agent drove, or one of the agent's own tools. */
+  /** A Feynest browser tile the agent drove, or one of the agent's own tools. */
   kind: "browser" | "tool";
   /** The browser node, or the tool's name (WebFetch, mcp__…). */
   source: string;
@@ -673,7 +673,7 @@ export type RunGoalSource = "prompt" | "agent_title";
 export interface RunInfo {
   run_id: string;
   goal: string | null;
-  /** Set when Tacit made the goal up; absent when someone gave it. */
+  /** Set when Feynest made the goal up; absent when someone gave it. */
   goal_source?: RunGoalSource;
   started_by: "user" | "auto" | CaptureNodeRef;
   started_at: string;
@@ -787,7 +787,7 @@ const HARNESS_TEXT_PREFIXES = [
 ] as const;
 
 /**
- * Notices Tacit itself sends, matched by their opening words.
+ * Notices Feynest itself sends, matched by their opening words.
  *
  * Only ever used when READING records written before prompts carried an
  * author — live classification correlates on exact text instead, because
@@ -812,7 +812,7 @@ export function detectHarnessText(text: string): boolean {
 }
 
 /**
- * Tracks text Tacit itself just pushed into a terminal, so the prompt hook can
+ * Tracks text Feynest itself just pushed into a terminal, so the prompt hook can
  * recognise it coming back and record it as an injection rather than as
  * something the user said.
  *

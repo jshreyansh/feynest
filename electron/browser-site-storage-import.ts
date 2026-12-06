@@ -198,7 +198,7 @@ export function stageChromeLocalStorage(
   // Refusing a target that already holds a database is what keeps this
   // one-directional. Staging is only ever correct into a partition that has
   // never been opened; overwriting a populated one would discard whatever the
-  // user has since signed into inside Tacit.
+  // user has since signed into inside Feynest.
   try {
     if (fs.existsSync(targetDir) && fs.readdirSync(targetDir).length > 0) {
       return failedResult("This profile already has site storage; it was left untouched");

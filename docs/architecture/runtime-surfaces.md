@@ -1,6 +1,6 @@
 # Runtime surfaces and ownership
 
-Tacit ships two execution surfaces from one repository. They intentionally share domain code, but they do not own the same lifecycle.
+Feynest ships two execution surfaces from one repository. They intentionally share domain code, but they do not own the same lifecycle.
 
 ## Desktop runtime
 
@@ -12,12 +12,12 @@ Desktop entry points live primarily under `electron/`, `src/`, and `cli/`. Valid
 
 ## Headless runtime
 
-The headless process owns remote/server operation without Electron windows: authenticated HTTP control, project and worktree state, PTY workers, workflows, telemetry, artifacts, webhooks, and shutdown. It has its own container and persistence lifecycle. Deployment authentication comes from `TACIT_API_TOKEN`, not the desktop per-launch token.
+The headless process owns remote/server operation without Electron windows: authenticated HTTP control, project and worktree state, PTY workers, workflows, telemetry, artifacts, webhooks, and shutdown. It has its own container and persistence lifecycle. Deployment authentication comes from `FEYNEST_API_TOKEN`, not the desktop per-launch token.
 
-Headless entry points live primarily under `headless-runtime/`, `server/`, and the shared Hydra runtime. Validate this surface with `pnpm typecheck:headless` and the headless tests included in `pnpm test`.
+Headless entry points live primarily under `headless-runtime/`, `server/`, and the shared Axiom runtime. Validate this surface with `pnpm typecheck:headless` and the headless tests included in `pnpm test`.
 
 ## Shared boundary
 
-Code under `shared/`, selected services under `electron/`, and `hydra/src/` may be consumed by both surfaces. Shared modules must not assume that a browser window, Electron IPC, or a desktop filesystem layout exists. Surface-specific adapters should provide those capabilities at the edge.
+Code under `shared/`, selected services under `electron/`, and `axiom/src/` may be consumed by both surfaces. Shared modules must not assume that a browser window, Electron IPC, or a desktop filesystem layout exists. Surface-specific adapters should provide those capabilities at the edge.
 
 CI treats both type surfaces and the complete test/build path as one release gate. A change is not healthy if the desktop app compiles while the headless runtime is broken, or vice versa.

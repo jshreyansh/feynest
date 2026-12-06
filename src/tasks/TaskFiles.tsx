@@ -17,13 +17,13 @@ import { addTaskFiles, quickLookTaskFile, removeTaskFile, taskFileUrl } from "./
 
 const notify = (error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
 
-/** What a drop over a box carries: files from Finder, or paths from Tacit's Files panel. */
+/** What a drop over a box carries: files from Finder, or paths from Feynest's Files panel. */
 export function takesFiles(e: DragEvent): boolean {
   const types = e.dataTransfer.types;
-  return types.includes("Files") || types.includes("application/x-tacit-file");
+  return types.includes("Files") || types.includes("application/x-feynest-file");
 }
 export function droppedFiles(e: DragEvent): Promise<ChatAttachResult> {
-  const fromPanel = e.dataTransfer.getData("application/x-tacit-file");
+  const fromPanel = e.dataTransfer.getData("application/x-feynest-file");
   return fromPanel ? attachChatFiles({ paths: fromPanel.split("\n").filter(Boolean) }) : attachChatFiles(Array.from(e.dataTransfer.files));
 }
 

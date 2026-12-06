@@ -160,7 +160,7 @@ export class HistoryService {
       const actor = e.actor_identity.ref, prompt = e.kind === 'prompt';
       if (e.actor_identity.kind === 'user' || actor === 'user') add('you',{kind:'you',ref:null,name:null,cli:null},1,prompt);
       else if (actor.startsWith('terminal:')) add(actor,{kind:'agent',ref:actor,name:null,cli:e.actor_harness ?? null},1,prompt);
-      else if (actor === 'system' || e.actor_identity.kind === 'app' || e.actor_identity.kind === 'system') add('tacit',{kind:'tacit',ref:null,name:null,cli:null},1);
+      else if (actor === 'system' || e.actor_identity.kind === 'app' || e.actor_identity.kind === 'system') add('feynest',{kind:'feynest',ref:null,name:null,cli:null},1);
       if (e.node_ref?.startsWith('terminal:')) add(e.node_ref,{kind:'agent',ref:e.node_ref,name:null,cli:(e.kind === 'spawn' ? e.node_type : null) ?? e.harness ?? null});
     }
     if (task && (task.madeFrom?.kind === 'you' || task.history.some(h => h.by === 'user' || h.by === 'you'))) add('you',{kind:'you',ref:null,name:null,cli:null},0,task.madeFrom?.kind === 'you');

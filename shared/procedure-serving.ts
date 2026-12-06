@@ -1,6 +1,6 @@
 import type { AppliesTo, MemoryNote } from "./memory.js";
 
-/** Observed by Tacit, never asserted by a tool caller. Missing fields are unknown. */
+/** Observed by Feynest, never asserted by a tool caller. Missing fields are unknown. */
 export interface ProcedureEnvironment {
   branch?: string;
   tools?: Record<string, string>;

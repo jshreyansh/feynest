@@ -90,7 +90,7 @@ export function useManagerConversation(
     }
     setLoading(true);
     try {
-      setTimeline(await window.tacit.sessions.loadReplay(sessionFilePath));
+      setTimeline(await window.feynest.sessions.loadReplay(sessionFilePath));
     } catch {
       // A conversation that can't be read yet is not an error worth shouting
       // about — the file appears once the agent writes its first turn.
@@ -109,7 +109,7 @@ export function useManagerConversation(
   // finished, and refreshing it would yank the reader's scroll.
   useEffect(() => {
     if (!isLive) return;
-    return window.tacit.hooks.onTurnComplete((payload) => {
+    return window.feynest.hooks.onTurnComplete((payload) => {
       if (payload.terminalId !== terminalId) return;
       void load();
     });

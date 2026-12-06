@@ -38,12 +38,12 @@ function useEntries(cardId: string): [BrowserActionEntry[], () => void] {
       next[i] = e;
       return next;
     };
-    const off = window.tacit.browser.onAction((e) => {
+    const off = window.feynest.browser.onAction((e) => {
       if (e.cardId !== cardId || !live) return;
       if (!loaded) early.push(e);
       else setEntries((list) => upsert(list, e));
     });
-    void window.tacit.browser.actions(cardId).then((list) => {
+    void window.feynest.browser.actions(cardId).then((list) => {
       if (!live) return;
       loaded = true;
       setEntries(early.reduce(upsert, list));
@@ -89,7 +89,7 @@ function RecordPanel({ cardId }: { cardId: string }) {
             type="button"
             className="tc-br-driven-btn"
             onClick={() => {
-              void window.tacit.browser.clearActions(cardId);
+              void window.feynest.browser.clearActions(cardId);
               cleared();
             }}
           >
@@ -173,7 +173,7 @@ function Shot({ cardId, id, which, has, dropped, label, onBig }: { cardId: strin
       return;
     }
     let live = true;
-    void window.tacit.browser.actionPicture(cardId, id, which).then((p) => {
+    void window.feynest.browser.actionPicture(cardId, id, which).then((p) => {
       if (live) setUrl(p?.url ?? null);
     });
     return () => {

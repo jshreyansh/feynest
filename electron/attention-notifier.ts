@@ -15,11 +15,11 @@ import type { NodeEventKind } from "./node-events";
 
 /**
  * When to tell the person (T16): an agent is waiting for an approval,
- * finishes, or fails, or a task moves to Needs you. While Tacit isn't the
+ * finishes, or fails, or a task moves to Needs you. While Feynest isn't the
  * focused app that's a system notification; while it is, a toast, which the
  * window skips if they're already looking at that agent or task. Also keeps
  * the dock badge: how many things are waiting on the person, which the window
- * counts (src/attention/waitingCount.ts) so it's the number Tacit shows too.
+ * counts (src/attention/waitingCount.ts) so it's the number Feynest shows too.
  *
  * Main decides; the window writes the words, in the person's language,
  * for a notice main issued (`answer`), and main shows them. So the window
@@ -28,11 +28,11 @@ import type { NodeEventKind } from "./node-events";
  */
 
 export interface AttentionDeps {
-  /** Tacit's window has focus: the person is looking, so no notification. */
+  /** Feynest's window has focus: the person is looking, so no notification. */
   isFocused(): boolean;
   /** The agent a terminal runs, or null for a plain shell or unknown. */
   harnessOf(terminalId: string): string | null;
-  /** A manager or Hydra started it. */
+  /** A manager or Axiom started it. */
   startedByAgent(terminalId: string): boolean;
   /** Asks the window for the notice's words; it answers through `answer`. */
   requestText(notice: AttentionNotice): void;
@@ -72,7 +72,7 @@ export class AttentionNotifier {
   private readonly waiting = new Set<string>();
   /** Kinds already notified in each terminal's current turn. */
   private readonly notified = new Map<string, Set<AttentionKind>>();
-  /** The same for toasts, so one seen in Tacit doesn't use up the notification for when they've left. */
+  /** The same for toasts, so one seen in Feynest doesn't use up the notification for when they've left. */
   private readonly toasted = new Map<string, Set<AttentionKind>>();
   /** Terminals whose current turn is one the person typed. */
   private readonly typedTurns = new Set<string>();
@@ -201,7 +201,7 @@ export class AttentionNotifier {
     return !this.deps.startedByAgent(terminalId) || this.prefs.workersFinished || this.typedTurns.has(terminalId);
   }
 
-  /** One of each kind per turn: a toast while Tacit is focused, otherwise a notification. */
+  /** One of each kind per turn: a toast while Feynest is focused, otherwise a notification. */
   private raise(terminalId: string, kind: AttentionKind, detail?: string): void {
     const surface = this.deps.isFocused() ? "toast" : "banner";
     const seen = surface === "toast" ? this.toasted : this.notified;

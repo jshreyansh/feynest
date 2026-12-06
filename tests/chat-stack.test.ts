@@ -65,7 +65,7 @@ test("Claude hears what to do instead when a tool is denied with words; else the
   assert.equal(line.response.response.behavior, "deny");
   assert.match(line.response.response.message, /use pnpm instead/);
   const plain = JSON.parse(claudeApprovalLine("r2", false, undefined, claudeDenyMessage(undefined)));
-  assert.equal(plain.response.response.message, "The person declined this in Tacit.");
+  assert.equal(plain.response.response.message, "The person declined this in Feynest.");
 });
 
 import { buildChatList, folderDot, orderLive } from "../src/toolbar/chatListModel";

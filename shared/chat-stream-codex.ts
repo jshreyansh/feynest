@@ -50,7 +50,7 @@ export interface HeldApproval {
 
 /**
  * Asks that Full access answers by itself: Codex's sandbox asking to run a
- * command, change files or get more access. An MCP tool's prompt (Tacit's
+ * command, change files or get more access. An MCP tool's prompt (Feynest's
  * own tools ask on purpose) and questions for the person never are.
  */
 const SANDBOX_ASKS: ReadonlySet<string> = new Set([
@@ -104,7 +104,7 @@ export interface CodexStreamState {
   endedCommands: Set<string>;
   /** The latest output of running commands and of jobs, by item id. */
   output: Map<string, string>;
-  /** Processes Tacit asked Codex to terminate. */
+  /** Processes Feynest asked Codex to terminate. */
   stopRequested: Set<string>;
   /** What runs in the background may have changed: the driver asks Codex for its list. */
   wantJobs: boolean;
@@ -217,7 +217,7 @@ export function codexJobsListed(state: CodexStreamState, result: unknown, at?: s
   return events;
 }
 
-/** A background terminal's latest output, as Codex sent it, or null when Tacit holds none. */
+/** A background terminal's latest output, as Codex sent it, or null when Feynest holds none. */
 export function codexJobOutput(state: CodexStreamState, jobId: string): string | null {
   const itemId = state.jobs.get(jobId);
   return itemId ? (state.output.get(itemId) ?? null) : null;
@@ -600,7 +600,7 @@ export function codexApprovalResult(method: string, decision: ApprovalDecision, 
     return { permissions: granted, scope: decision === "allow_always" ? "session" : "turn" };
   }
   if (method === "execCommandApproval" || method === "applyPatchApproval") {
-    return { decision: decision === "deny" ? { denied: { rejection: "Declined in Tacit." } } : decision === "allow_always" ? "approved_for_session" : "approved" };
+    return { decision: decision === "deny" ? { denied: { rejection: "Declined in Feynest." } } : decision === "allow_always" ? "approved_for_session" : "approved" };
   }
   // "Always" with a rule Codex proposed keeps the rule, so commands that start the same way don't ask again.
   if (decision === "allow_always" && held.amendment && method === "item/commandExecution/requestApproval") {

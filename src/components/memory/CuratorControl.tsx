@@ -159,7 +159,7 @@ export function CuratorControl({ open, setOpen, agents, onChosen }: { open: bool
                   <span className="mp-hint">{w.curator.notOnDesk}</span>
                 )}
                 {curator.curator.state === "busy" && (
-                  <Btn size="sm" onClick={() => void window.tacit?.curator?.cancelRun?.().then((s) => onChosen(s ?? null))}>
+                  <Btn size="sm" onClick={() => void window.feynest?.curator?.cancelRun?.().then((s) => onChosen(s ?? null))}>
                     {w.curator.stopRun}
                   </Btn>
                 )}
@@ -170,7 +170,7 @@ export function CuratorControl({ open, setOpen, agents, onChosen }: { open: bool
                 <Btn
                   size="sm"
                   tone="quiet"
-                  onClick={() => void window.tacit?.curator?.choose?.({ runner: "none" }).then((r) => onChosen(r?.status ?? null))}
+                  onClick={() => void window.feynest?.curator?.choose?.({ runner: "none" }).then((r) => onChosen(r?.status ?? null))}
                 >
                   {w.curator.stopUsing}
                 </Btn>
@@ -217,7 +217,7 @@ function Assign({ agents, onChosen }: { agents: AgentChoice[]; onChosen: (s: Cur
             onClick={async () => {
               const a = can.find((x) => x.id === pick);
               if (!a) return;
-              const r = await window.tacit?.curator?.choose?.({ runner: "agent", terminal: a.id, cli: a.type as AgentCuratorCli });
+              const r = await window.feynest?.curator?.choose?.({ runner: "agent", terminal: a.id, cli: a.type as AgentCuratorCli });
               if (r && !r.ok) setError(w.curator.assignFailed(r.reason ?? ""));
               else setError(null);
               onChosen(r?.status ?? null);
@@ -244,7 +244,7 @@ function ChangeAgent({ agents, current, onChosen }: { agents: AgentChoice[]; cur
         onChange={async (e) => {
           const a = others.find((x) => x.id === e.target.value);
           if (!a) return;
-          const r = await window.tacit?.curator?.choose?.({ runner: "agent", terminal: a.id, cli: a.type as AgentCuratorCli });
+          const r = await window.feynest?.curator?.choose?.({ runner: "agent", terminal: a.id, cli: a.type as AgentCuratorCli });
           onChosen(r?.status ?? null);
         }}
         aria-label={w.curator.change}

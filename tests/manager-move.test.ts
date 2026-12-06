@@ -60,7 +60,7 @@ test("a tile goes to the chat with the session its terminal just reported, and b
   const previous = useProjectStore.getState();
   const started: Array<string | null> = [];
   let chatSession: string | null = null;
-  (window as unknown as { tacit: unknown }).tacit = {
+  (window as unknown as { feynest: unknown }).feynest = {
     chat: {
       start: async (req: { sessionId: string | null }) => {
         started.push(req.sessionId);

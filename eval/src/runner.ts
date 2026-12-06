@@ -10,7 +10,7 @@ import type {
   SWEBenchPrediction,
 } from "./types.ts";
 import { SingleClaudeRunner, SingleCodexRunner } from "./agents/single.ts";
-import { HydraRunner } from "./agents/hydra.ts";
+import { AxiomRunner } from "./agents/axiom.ts";
 import {
   setupTaskWorkdir,
   writePredictions,
@@ -24,8 +24,8 @@ function createRunner(config: EvalConfig): AgentRunner {
       return new SingleClaudeRunner();
     case "single-codex":
       return new SingleCodexRunner();
-    case "hydra":
-      return new HydraRunner();
+    case "axiom":
+      return new AxiomRunner();
     default:
       throw new Error(`Unknown mode: ${config.mode}`);
   }
@@ -144,9 +144,9 @@ export async function runEvaluation(
     console.log(`Model: ${config.models.claude_model}`);
   } else if (config.mode === "single-codex") {
     console.log(`Model: ${config.models.codex_model ?? "(codex default)"}`);
-  } else if (config.mode === "hydra") {
-    console.log(`Orchestrator: ${config.models.hydra_orchestrator_model}`);
-    console.log(`Sub-agents: claude=${config.models.hydra_sub_claude_model}, codex=${config.models.hydra_sub_codex_model ?? "(default)"}`);
+  } else if (config.mode === "axiom") {
+    console.log(`Orchestrator: ${config.models.axiom_orchestrator_model}`);
+    console.log(`Sub-agents: claude=${config.models.axiom_sub_claude_model}, codex=${config.models.axiom_sub_codex_model ?? "(default)"}`);
   }
   console.log(`========================================\n`);
 
@@ -199,7 +199,7 @@ export async function runEvaluation(
       .filter((t) => t.model_patch)
       .map((t) => ({
         instance_id: t.task_id,
-        model_name_or_path: `tacit-eval-${config.mode}`,
+        model_name_or_path: `feynest-eval-${config.mode}`,
         model_patch: t.model_patch,
       }));
 

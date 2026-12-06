@@ -7,7 +7,7 @@ import type { ProjectInstructionFile, ProjectInstructionsStatus } from "../../..
 
 /**
  * This session's answers that aren't kept: Not now (asks again next launch),
- * and projects where the Git tab's Hydra button asked to see the prompt even
+ * and projects where the Git tab's Axiom button asked to see the prompt even
  * after Don't ask here.
  */
 interface InstructionsPromptSession {
@@ -65,7 +65,7 @@ function GitTag({ file }: { file: ProjectInstructionFile }) {
 }
 
 /**
- * Asks whether agents in the panel's project should get Tacit's
+ * Asks whether agents in the panel's project should get Feynest's
  * instructions, saying exactly which files change and whether git tracks
  * them. Answers are per project. Never shown for the home folder.
  */
@@ -85,7 +85,7 @@ export function InstructionsPrompt({ projectPath, projectName }: { projectPath: 
   useEffect(() => {
     if (!wanted) return;
     let cancelled = false;
-    window.tacit.project
+    window.feynest.project
       .instructionsStatus(projectPath)
       .then((value) => {
         if (!cancelled) setStatus({ path: projectPath, value });
@@ -133,7 +133,7 @@ export function InstructionsPrompt({ projectPath, projectName }: { projectPath: 
 
   const setUp = () => {
     setBusy(true);
-    window.tacit.project
+    window.feynest.project
       .setUpInstructions(projectPath)
       .then((result) => {
         if (!result.ok) {

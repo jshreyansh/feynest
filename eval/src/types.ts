@@ -1,19 +1,19 @@
-export type AgentMode = "single-claude" | "single-codex" | "hydra";
+export type AgentMode = "single-claude" | "single-codex" | "axiom";
 
 export interface ModelConfig {
   claude_model: string;
   codex_model?: string;
-  hydra_orchestrator_model: string;
-  hydra_sub_claude_model: string;
-  hydra_sub_codex_model?: string;
+  axiom_orchestrator_model: string;
+  axiom_sub_claude_model: string;
+  axiom_sub_codex_model?: string;
 }
 
 export const DEFAULT_MODELS: ModelConfig = {
   claude_model: "sonnet",
   codex_model: undefined,
-  hydra_orchestrator_model: "sonnet", // NOT haiku — orchestrator needs strong reasoning
-  hydra_sub_claude_model: "sonnet",
-  hydra_sub_codex_model: undefined,
+  axiom_orchestrator_model: "sonnet", // NOT haiku — orchestrator needs strong reasoning
+  axiom_sub_claude_model: "sonnet",
+  axiom_sub_codex_model: undefined,
 };
 
 export interface EvalConfig {

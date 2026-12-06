@@ -329,8 +329,8 @@ function buildCapabilityHints(t: ReturnType<typeof useT>): CapabilityHint[] {
 
 function detectIsMac(): boolean {
   if (typeof window === "undefined") return false;
-  if (window.tacit?.app.platform) {
-    return window.tacit.app.platform === "darwin";
+  if (window.feynest?.app.platform) {
+    return window.feynest.app.platform === "darwin";
   }
   return /Mac|iPhone|iPad/.test(window.navigator.userAgent);
 }
@@ -428,7 +428,7 @@ function SectionShell({
   );
 }
 
-const TIPS_KEY = "tacit.hub.tipsOpen.v1";
+const TIPS_KEY = "feynest.hub.tipsOpen.v1";
 
 export function Hub() {
   const [tipsOpen, setTipsOpen] = useState(() => {

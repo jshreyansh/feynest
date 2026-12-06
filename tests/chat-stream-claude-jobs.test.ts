@@ -175,7 +175,7 @@ test("awaited only when Claude says the call waits on it", () => {
   assert.equal(waited.kind === "job" && waited.job.awaited, true);
 });
 
-/** A stand-in for the claude process: what Tacit writes is kept, what it prints is ours to feed. */
+/** A stand-in for the claude process: what Feynest writes is kept, what it prints is ours to feed. */
 class FakeClaude extends EventEmitter {
   stdout = new PassThrough();
   stderr = new PassThrough();
@@ -229,7 +229,7 @@ test("stopping a job sends Claude's stop_task, and the job ends when Claude says
   assert.deepEqual(stop?.request, { subtype: "stop_task", task_id: "b7mn5igj3" });
   assert.equal(engine.jobs("t1")[0].stopping, true);
 
-  // What Claude answered live, with the request id Tacit sent.
+  // What Claude answered live, with the request id Feynest sent.
   for (const line of recorded.slice(stopAt)) {
     const msg = JSON.parse(line);
     if (msg.type === "control_response") msg.response.request_id = stop?.request_id;

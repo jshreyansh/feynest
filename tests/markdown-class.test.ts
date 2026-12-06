@@ -102,7 +102,7 @@ test("full html documents get sandbox CSP while preserving local scripts", async
   assert.equal(isHtmlDocument(html), true);
   assert.ok(
     html.includes("connect-src 'none'"),
-    "sandbox document should receive Tacit CSP",
+    "sandbox document should receive Feynest CSP",
   );
   assert.ok(!html.includes("<base"), "base tags should be removed");
   assert.ok(!html.includes("default-src *"), "caller CSP should be replaced");
@@ -120,7 +120,7 @@ test("chat links keep their words and show their site; bare addresses don't repe
   assert.match(cited, /<li><a href="https:\/\/www\.developers\.openai\.com\/codex\/sandboxing" title="https:\/\/www\.developers\.openai\.com\/codex\/sandboxing">Codex: sandboxing<\/a><span class="tc-link-host">developers\.openai\.com<\/span><\/li>/);
   const bare = renderChatMarkdown("See https://example.com/a");
   assert.ok(!bare.includes("tc-link-host"), bare);
-  const chip = renderChatMarkdown("[Build](#tacit-node=t1)");
+  const chip = renderChatMarkdown("[Build](#feynest-node=t1)");
   assert.ok(!chip.includes("tc-link-host"), chip);
   const evil = renderChatMarkdown('[x](javascript:alert(1)) <img src=x onerror="alert(1)">');
   assert.ok(!evil.includes("javascript:") && !evil.includes("onerror"), evil);

@@ -49,17 +49,17 @@ let started = false;
 function take(list: CanvasRequest[]): void {
   useCanvasRequestStore.setState((x) => ({ requests: list, pin: list.some((r) => r.id === x.pin) ? x.pin : null, shown: list.some((r) => r.id === x.shown) ? x.shown : null }));
   // Its agent was closed: nobody's waiting for the answer.
-  for (const r of list) if (r.workdesk === activeWorkdesk() && !findTerminal(r.terminalId)) void window.tacit.canvasRequests.drop(r.id);
+  for (const r of list) if (r.workdesk === activeWorkdesk() && !findTerminal(r.terminalId)) void window.feynest.canvasRequests.drop(r.id);
 }
 
 export function startCanvasRequests(): () => void {
-  if (started || !window.tacit?.canvasRequests) return () => {};
+  if (started || !window.feynest?.canvasRequests) return () => {};
   started = true;
-  void window.tacit.canvasRequests.list().then(take);
-  void window.tacit.canvasRequests.unread().then((unread) => {
+  void window.feynest.canvasRequests.list().then(take);
+  void window.feynest.canvasRequests.unread().then((unread) => {
     if (unread) useNotificationStore.getState().notify("warn", getTranslations().canvas_ask_unread);
   });
-  const off = window.tacit.canvasRequests.onChanged(take);
+  const off = window.feynest.canvasRequests.onChanged(take);
   return () => {
     started = false;
     off();
@@ -77,7 +77,7 @@ export async function answerCanvasRequest(id: string, decision: CanvasDecision, 
   if (useCanvasRequestStore.getState().answering.has(id)) return;
   useCanvasRequestStore.setState((s) => ({ answering: new Set([...s.answering, id]) }));
   try {
-    const done = await window.tacit.canvasRequests.answer(id, decision, note);
+    const done = await window.feynest.canvasRequests.answer(id, decision, note);
     if (!done.ok) useNotificationStore.getState().notify("warn", done.error);
   } catch (err) {
     useNotificationStore.getState().notify("error", err instanceof Error ? err.message : String(err));

@@ -3,7 +3,7 @@
 Researched 31 Oct 2026 from each tool's current code (shallow clones of
 `main`) or official docs. Prompted by the T10 hand test: the project was
 opened at `~/scratch`, which isn't a git repo, and the agent edited files in
-`~/scratch/undo-hand`, which is. Tacit took no checkpoints, so there was no
+`~/scratch/undo-hand`, which is. Feynest took no checkpoints, so there was no
 Undo button.
 
 ## What each tool does
@@ -23,11 +23,11 @@ Undo button.
 
 * **No one captures nested repos from a parent folder.** Five of the eight
   (Codex, Cline, OpenCode, T3 Code, Conductor) need the agent's folder to be
-  in git, as Tacit does. The two with a shadow store for any folder (Gemini,
+  in git, as Feynest does. The two with a shadow store for any folder (Gemini,
   Hermes) still skip what's inside a nested repo. Hermes says so: "Recursive
   capture of nested repositories is not supported."
 * **Hermes gets around it only for its own file tools,** because it runs the
-  tools and can checkpoint before each write. Tacit doesn't run the tools;
+  tools and can checkpoint before each write. Feynest doesn't run the tools;
   it would need the agent's PreToolUse hook to wait until the snapshot is
   saved. Claude and Codex's Bash edits carry no file path, so they would
   still be missed. Claude Code avoids git entirely, but only tracks its own
@@ -35,7 +35,7 @@ Undo button.
 
 ## Workdesks with several folders
 
-In Tacit a workdesk can hold several projects (folders), mixing repos and
+In Feynest a workdesk can hold several projects (folders), mixing repos and
 plain folders. But **each agent runs in exactly one of them**: its terminal's
 folder is one project or one worktree, and checkpoints are kept per agent,
 scoped to that folder. So undo is per agent, not per workdesk:
@@ -63,7 +63,7 @@ How others handle several folders:
 * **Claude Code and Cursor** save copies of the files the agent edits, so
   they work across folders, but only for their own edit tools. [1, 10]
 
-Tacit is already in the safe position. Because an agent never spans folders,
+Feynest is already in the safe position. Because an agent never spans folders,
 a workdesk with several repos needs no limit and no special handling. The
 gaps are the two kinds of folder with no undo, and edits made outside the
 agent's own folder.
@@ -78,10 +78,10 @@ Claude sessions on this machine, by the folder they ran in (from
 | A git repo | 119 |
 | The home folder `~` (too broad to checkpoint anyway; Hermes skips it too) | 7 |
 | `~/scratch` (the hand test) | 2 |
-| `~/tacit test` (empty) | 1 |
+| `~/feynest test` (empty) | 1 |
 | Folder since deleted | 36 |
 
-The installed Tacit has only ever opened `~/tacit`, which is a repo. Apart
+The installed Feynest has only ever opened `~/feynest`, which is a repo. Apart
 from the hand test, the parent-folder case hasn't come up.
 
 ## Recommendation

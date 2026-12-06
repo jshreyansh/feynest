@@ -1,6 +1,6 @@
-# Hydra Evaluation Framework
+# Axiom Evaluation Framework
 
-Evaluation pipeline for measuring Hydra multi-agent orchestration effectiveness against single-agent baselines, using SWE-bench Docker test harness.
+Evaluation pipeline for measuring Axiom multi-agent orchestration effectiveness against single-agent baselines, using SWE-bench Docker test harness.
 
 ## Overview
 
@@ -11,7 +11,7 @@ Supported modes:
 ┌──────────────────────────────────────────────────┐
 │ single-claude  │ One Claude Code agent            │
 │ single-codex   │ One Codex agent                  │
-│ hydra          │ Hydra multi-agent orchestration   │
+│ axiom          │ Axiom multi-agent orchestration   │
 └──────────────────────────────────────────────────┘
 ```
 
@@ -65,15 +65,15 @@ node --experimental-strip-types --no-warnings src/cli.ts list
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `--mode` | Agent mode: `single-claude`, `single-codex`, `hydra` | `single-claude` |
+| `--mode` | Agent mode: `single-claude`, `single-codex`, `axiom` | `single-claude` |
 | `--tasks` | Path to task JSON file | auto-download |
 | `--prompt-version` | Prompt version tag for tracking | `v1` |
 | `--run-id` | Custom run identifier | auto-generated |
 | `--timeout` | Per-task timeout in seconds | `600` |
 | `--max-tasks` | Limit number of tasks to run | all |
 | `--max-workers` | Parallel task execution | `1` |
-| `--orchestrator` | Hydra orchestrator model | `claude` |
-| `--sub-agents` | Hydra sub-agent types (comma-separated) | `claude,codex` |
+| `--orchestrator` | Axiom orchestrator model | `claude` |
+| `--sub-agents` | Axiom sub-agent types (comma-separated) | `claude,codex` |
 
 ## Task Sets
 
@@ -106,7 +106,7 @@ eval/
     compare.ts          Cross-run comparison
     agents/
       single.ts         Claude Code / Codex single-agent runner
-      hydra.ts          Hydra multi-agent runner (direct + TermCanvas)
+      axiom.ts          Axiom multi-agent runner (direct + TermCanvas)
   scripts/
     download-dataset.py         Download SWE-bench from HuggingFace
     export-predictions.py       Convert results to SWE-bench JSONL

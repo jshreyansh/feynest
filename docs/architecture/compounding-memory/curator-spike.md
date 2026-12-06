@@ -9,7 +9,7 @@ Both local candidates were downloaded with the user's approval and matched the p
 
 The first pass scored all eight proposal checks. The retry constrained syntax and evidence references and reran the two positive cases, the web instruction case, and the forgotten-lesson case. Neither configuration reliably produced a grounded procedure or reproduced the explicit architecture decision. SmolLM3 still proposed the forgotten lesson in the retry. Rejections and malformed replies are failures in model coverage; a controller rejecting them does not count as a model pass. RSS is the local process measurement, not total GPU or app footprint.
 
-A llama.cpp conversation run echoes its prompt and prints a timing footer. The runner removes these before parsing. Both original captures were rescored with the same corrected parser. Synthetic response captures and the model files are in `/private/tmp/tacit-curator-eval` on the test machine; weights and raw outputs are outside the repo.
+A llama.cpp conversation run echoes its prompt and prints a timing footer. The runner removes these before parsing. Both original captures were rescored with the same corrected parser. Synthetic response captures and the model files are in `/private/tmp/feynest-curator-eval` on the test machine; weights and raw outputs are outside the repo.
 
 The OpenCode Big Pickle baseline returned a provider free-usage limit (HTTP 429) on the initial run and again after the manager's local permissions were restored. The retry window was about 6 h 23 min as of 17:34 UTC on Dec 2. No paid replacement was used. There is no qualifying local candidate yet. Keep the model-independent controller separable from the runner until the grounded proposal and abstention checks pass.
 
@@ -47,7 +47,7 @@ faster runs, and lower peak RSS. No runner is configured for production.
 
 Repeat the run with
 `pnpm exec tsx eval/memory/compounding/curator-evidence-spike.ts Qwen3-1.7B-Q4_K_M.gguf`.
-Set `TACIT_CURATOR_EVAL_CACHE` to the existing model cache. An optional fixture
+Set `FEYNEST_CURATOR_EVAL_CACHE` to the existing model cache. An optional fixture
 directory as the second argument lets a frozen independent set use the same
 runner. The earlier Big Pickle usage limit remains the measured baseline
 blocker.

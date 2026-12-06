@@ -62,12 +62,12 @@ test("a tool input that isn't an object is still shown, and an empty text part i
   assert.ok(tool.type === "tool-call" && JSON.stringify(tool.args) === '{"value":"just a string"}');
 });
 
-test("Tacit's spawn tool reads as a worker card, with the new terminal's id from its result", () => {
-  assert.deepEqual(workerSpawn("mcp__tacit__spawn_terminal", { type: "codex", prompt: "Make  auth.spec.ts\npass" }), {
+test("Feynest's spawn tool reads as a worker card, with the new terminal's id from its result", () => {
+  assert.deepEqual(workerSpawn("mcp__feynest__spawn_terminal", { type: "codex", prompt: "Make  auth.spec.ts\npass" }), {
     agent: "codex",
     title: "Make auth.spec.ts pass",
   });
-  assert.equal(workerSpawn("mcp__tacit__list_nodes", {}), null);
+  assert.equal(workerSpawn("mcp__feynest__list_nodes", {}), null);
   assert.equal(workerSpawn("Bash", { type: "x" }), null);
   assert.equal(spawnedTerminalId('{\n  "ok": true,\n  "id": "1792-3"\n}'), "1792-3");
   assert.equal(spawnedTerminalId("not json, but \"id\": \"t-9\" in it"), "t-9");
@@ -106,7 +106,7 @@ test("the manager briefing reads as a line, not as a reply", async () => {
 
 test("a saved note reads its result: what was saved, where, and whether it waits for the person", () => {
   const result = { content: [{ type: "text", text: JSON.stringify({ ok: true, action: "add", scope: "folder", name: "release-branch", status: "active", filePath: "/m/folders/x/release-branch.md" }) }] };
-  assert.deepEqual(memoryTool("mcp__tacit__remember", { name: "Release branch", description: "Releases go out from ship", scope: "folder" }, result), {
+  assert.deepEqual(memoryTool("mcp__feynest__remember", { name: "Release branch", description: "Releases go out from ship", scope: "folder" }, result), {
     kind: "remember",
     name: "release-branch",
     description: "Releases go out from ship",
@@ -116,12 +116,12 @@ test("a saved note reads its result: what was saved, where, and whether it waits
     filePath: "/m/folders/x/release-branch.md",
     replaces: null,
   });
-  const pending = memoryTool("mcp__tacit__remember", { name: "n", description: "d" }, '{"ok":true,"action":"add","scope":"workdesk","name":"n","status":"pending","filePath":"/f.md"}');
+  const pending = memoryTool("mcp__feynest__remember", { name: "n", description: "d" }, '{"ok":true,"action":"add","scope":"workdesk","name":"n","status":"pending","filePath":"/f.md"}');
   assert.equal(pending?.kind === "remember" && pending.status, "pending");
-  const running = memoryTool("mcp__tacit__remember", { name: "n", description: "d", scope: "you" });
+  const running = memoryTool("mcp__feynest__remember", { name: "n", description: "d", scope: "you" });
   assert.equal(running?.kind === "remember" && running.action, null);
-  assert.deepEqual(memoryTool("mcp__tacit__forget", { name: "old", scope: "folder" }), { kind: "forget", name: "old", scope: "folder" });
-  assert.equal(memoryTool("mcp__tacit__update_task", {}), null);
+  assert.deepEqual(memoryTool("mcp__feynest__forget", { name: "old", scope: "folder" }), { kind: "forget", name: "old", scope: "folder" });
+  assert.equal(memoryTool("mcp__feynest__update_task", {}), null);
 });
 
 test("note kinds read the same as given and as assistant-ui hands them on", () => {

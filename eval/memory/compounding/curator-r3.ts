@@ -13,7 +13,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 const base = path.join(repo, "eval/memory/compounding");
 const cache = path.join(repo, ".cache/curator-r3");
 const freeze = path.join(base, "curator-freeze-r3.json");
-const model = path.join(process.env.HOME!, "Library/Caches/tacit-curator-eval/Qwen3-1.7B-Q4_K_M.gguf");
+const model = path.join(process.env.HOME!, "Library/Caches/feynest-curator-eval/Qwen3-1.7B-Q4_K_M.gguf");
 const binary = path.join(repo, "resources/curator-runtime/darwin-arm64/llama-cli");
 const modelPin = "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5";
 const sha = (p: string) => createHash("sha256").update(fs.readFileSync(p)).digest("hex");

@@ -33,5 +33,5 @@ export function browserActionContext(cardId: string) {
  * into the record as the person's.
  */
 export function driveBrowserCard(id: string, action: string, params: Record<string, unknown> = {}) {
-  return window.tacit.browser.drive(id, action, params);
+  return window.feynest.browser.drive(id, action, params);
 }

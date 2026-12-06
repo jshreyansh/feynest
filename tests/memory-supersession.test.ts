@@ -10,7 +10,7 @@ import { buildBrief, type MemoryDraft, type MemoryNote, type MemoryScope } from 
 
 /**
  * T-55: an agent saves a correction with `remember` but no `replaces`.
- * Tacit links it to the note it corrects when it is sure (same scope only,
+ * Feynest links it to the note it corrects when it is sure (same scope only,
  * recorded in the ledger, undoable), and only suggests when it isn't.
  */
 
@@ -19,7 +19,7 @@ const T1 = "2026-12-03T11:00:00.000Z";
 const T2 = "2026-12-03T12:00:00.000Z";
 
 function setup() {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-supersession-"));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-supersession-"));
   return new MemoryStore(path.join(base, "memory"), path.join(base, "claude"), () => null);
 }
 const place = { folder: "/repo", workdeskId: "desk-1" };
@@ -234,7 +234,7 @@ test("the person restoring an outdated note from the Memory panel also unlinks i
   assert.equal(store.get("folder", place, "changelog-via-docs-changes")!.supersedes, null);
 });
 
-test("recall summaries and the brief name each Tacit note so agents can pass replaces", () => {
+test("recall summaries and the brief name each Feynest note so agents can pass replaces", () => {
   const store = setup();
   store.write("folder", place, OLD, T0);
   const notes: MemoryNote[] = store.list("folder", place);

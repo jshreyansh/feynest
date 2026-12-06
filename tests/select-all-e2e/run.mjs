@@ -1,4 +1,4 @@
-// Isolated Electron/menu/webview check. No Tacit app, backend or user data.
+// Isolated Electron/menu/webview check. No Feynest app, backend or user data.
 // node tests/select-all-e2e/run.mjs
 import { build } from "esbuild";
 import { _electron as electron } from "playwright";
@@ -9,13 +9,13 @@ import path from "node:path";
 import assert from "node:assert/strict";
 
 const root = path.resolve(import.meta.dirname, "../..");
-const tmp = mkdtempSync(path.join(tmpdir(), "tacit-select-all-e2e-"));
+const tmp = mkdtempSync(path.join(tmpdir(), "feynest-select-all-e2e-"));
 const main = path.join(tmp, "main.mjs"), preload = path.join(tmp, "preload.cjs");
 await build({ entryPoints: [path.join(import.meta.dirname, "main.ts")], outfile: main,
   bundle: true, platform: "node", format: "esm", external: ["electron"] });
 await build({ entryPoints: [path.join(import.meta.dirname, "preload.ts")], outfile: preload,
   bundle: true, platform: "node", format: "cjs", external: ["electron"] });
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("TACIT_") && k !== "ELECTRON_RUN_AS_NODE"));
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("FEYNEST_") && k !== "ELECTRON_RUN_AS_NODE"));
 const userData = path.join(tmp, "userdata"); mkdirSync(userData);
 let app;
 try {

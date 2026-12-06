@@ -57,8 +57,8 @@ function IconCommand({ size = 14 }: { size?: number }) {
 
 function detectIsMac(): boolean {
   if (typeof window === "undefined") return false;
-  if (window.tacit?.app.platform) {
-    return window.tacit.app.platform === "darwin";
+  if (window.feynest?.app.platform) {
+    return window.feynest.app.platform === "darwin";
   }
   return /Mac|iPhone|iPad/.test(window.navigator.userAgent);
 }

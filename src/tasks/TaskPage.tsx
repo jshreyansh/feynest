@@ -261,7 +261,7 @@ function DescriptionField({ task }: { task: Task }) {
   const pictures = useMemo(() => [...text.value.matchAll(PICTURE)].map((m) => ({ alt: m[1], name: m[2] })), [text.value]);
   useEffect(() => {
     if (pictures.length === 0 || base) return;
-    void window.tacit.tasks.attachments(task.workdesk, task.id).then((r) => r.ok && setBase(r.value));
+    void window.feynest.tasks.attachments(task.workdesk, task.id).then((r) => r.ok && setBase(r.value));
   }, [pictures.length, base, task.workdesk, task.id]);
   const attach = async (files: readonly File[]) => {
     const images = files.filter((f) => f.type.startsWith("image/"));
@@ -735,7 +735,7 @@ function TaskComposer({ task }: { task: Task }) {
           e.preventDefault();
           e.stopPropagation();
           setDragging(false);
-          const fromPanel = e.dataTransfer.getData("application/x-tacit-file");
+          const fromPanel = e.dataTransfer.getData("application/x-feynest-file");
           if (fromPanel) attachments.addPaths(fromPanel.split("\n").filter(Boolean));
           else attachments.addFiles(Array.from(e.dataTransfer.files));
         }}

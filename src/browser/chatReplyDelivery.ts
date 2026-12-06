@@ -254,7 +254,7 @@ async function deliverToBrowserCard(
  * Ask the user to point at the box, then remember it for that host.
  *
  * Armed automatically the moment a delivery cannot find the box, because that
- * is what the failure message promises — "click the box once and Tacit will
+ * is what the failure message promises — "click the box once and Feynest will
  * remember it" reads as a thing you do next, not as a mode you first have to
  * find. The toast that says so expires in seconds; the arming outlasts it.
  *
@@ -337,7 +337,7 @@ const CAPTURE_SCRIPT = `(async () => {
   const EDITABLE = 'textarea, input[type="text"], input[type="search"], [contenteditable="true"], [contenteditable=""]';
 
   const banner = document.createElement("div");
-  banner.textContent = "Tacit: click the box you type messages into (Esc to cancel)";
+  banner.textContent = "Feynest: click the box you type messages into (Esc to cancel)";
   banner.setAttribute("style", [
     "position:fixed", "left:50%", "top:16px", "transform:translateX(-50%)",
     "z-index:2147483647", "padding:8px 14px", "border-radius:999px",
@@ -591,7 +591,7 @@ async function deliverForTerminal(
     useTerminalRuntimeStore.getState().terminals[terminalId]?.telemetry ?? null;
   if (telemetrySaysBusy(telemetry)) return;
 
-  const reply = await window.tacit?.session?.finalReply?.({
+  const reply = await window.feynest?.session?.finalReply?.({
     sessionId: terminal.sessionId,
     provider,
     cwd,
@@ -672,14 +672,14 @@ async function deliverForTerminal(
  * Subscribe to both completion signals for the lifetime of the app.
  *
  * The hook fires only for the main agent, which is exactly right; the
- * transcript watcher is the fallback for a CLI running without Tacit's hooks
+ * transcript watcher is the fallback for a CLI running without Feynest's hooks
  * installed, and is less precise. Both are accepted and de-duplicated by the
  * text of the reply, because missing a handoff entirely is the worse failure.
  */
 export function installReplyDelivery(): () => void {
   const disposers: Array<() => void> = [];
 
-  const session = window.tacit?.session;
+  const session = window.feynest?.session;
   if (session?.onTurnComplete) {
     disposers.push(
       session.onTurnComplete((sessionId) => {
@@ -688,7 +688,7 @@ export function installReplyDelivery(): () => void {
     );
   }
 
-  const hooks = window.tacit?.hooks;
+  const hooks = window.feynest?.hooks;
   if (hooks?.onTurnComplete) {
     disposers.push(
       hooks.onTurnComplete((payload) => {

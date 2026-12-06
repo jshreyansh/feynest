@@ -26,7 +26,7 @@ import type { CaptureKind, CaptureNodeRef } from "./capture";
  */
 
 export interface RecallQuery {
-  /** Internal audience identity from Tacit; never supplied by an agent. */
+  /** Internal audience identity from Feynest; never supplied by an agent. */
   workdesk?: string | null;
   /** Free text. Absent means "everything matching the filters, newest first". */
   text?: string;
@@ -46,7 +46,7 @@ export interface RecallQuery {
 }
 
 /**
- * "memory" is a note from Tacit's memory (shared/memory.ts), searched alongside;
+ * "memory" is a note from Feynest's memory (shared/memory.ts), searched alongside;
  * "session" is a chunk of a past agent session, from a memory engine that indexes them.
  */
 export type RecallOrigin = "record" | "journal" | "memory" | "session";

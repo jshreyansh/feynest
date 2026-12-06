@@ -264,7 +264,7 @@ function recordRuleChange(connection: ConnectionData, rule: WireRule, what: stri
   });
 }
 
-/** The Hydra tracking switch for hand-offs along a wire. */
+/** The Axiom tracking switch for hand-offs along a wire. */
 export function setConnectionTrackingInScene(id: string, tracking: WireTracking, by: CaptureActor = "user"): void {
   if (!useConnectionStore.getState().setConnectionTracking(id, tracking)) return;
   const applied = useConnectionStore.getState().connections[id];
@@ -500,7 +500,7 @@ async function sendWireNotice(terminalId: string, text: string): Promise<void> {
     return;
   }
   const { terminal, worktree } = found;
-  const result = await window.tacit.browser.notifyWired(
+  const result = await window.feynest.browser.notifyWired(
     {
       terminalId: terminal.id,
       ptyId,

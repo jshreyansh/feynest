@@ -22,7 +22,7 @@ What actually happened.
 **Environment**
 - OS: [e.g. macOS 15.0]
 - Node.js: [e.g. 20.10.0]
-- Tacit version: [e.g. 0.1.0]
+- Feynest version: [e.g. 0.1.0]
 
 **Screenshots**
 If applicable, add screenshots.

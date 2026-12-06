@@ -4,9 +4,9 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import {
-  getTacitDataDir,
-  type TacitInstance,
-} from "../shared/tacit-instance";
+  getFeynestDataDir,
+  type FeynestInstance,
+} from "../shared/feynest-instance";
 import { shellIntegrationLaunch } from "./shell-integration";
 
 export interface PtyLaunchOptions {
@@ -38,7 +38,7 @@ function applyThemeHints(
 ): void {
   if (!theme) return;
 
-  env.TACIT_THEME = theme;
+  env.FEYNEST_THEME = theme;
   env.COLORFGBG = theme === "dark" ? "15;0" : "0;15";
 }
 
@@ -65,24 +65,24 @@ const LOGIN_SHELL_ENV_BLOCKED_PREFIXES = [
   "P9K_",
 ] as const;
 
-const TACIT_RUNTIME_ENV_BLOCKLIST = new Set([
-  "TACIT_SOCKET",
-  "TACIT_TERMINAL_ID",
-  "TACIT_TERMINAL_TOKEN",
-  "TACIT_TERMINAL_TYPE",
-  "TACIT_INSTANCE",
-  "TACIT_PORT_FILE",
-  "TACIT_PATH_FIRST",
-  "TACIT_USER_ZDOTDIR",
+const FEYNEST_RUNTIME_ENV_BLOCKLIST = new Set([
+  "FEYNEST_SOCKET",
+  "FEYNEST_TERMINAL_ID",
+  "FEYNEST_TERMINAL_TOKEN",
+  "FEYNEST_TERMINAL_TYPE",
+  "FEYNEST_INSTANCE",
+  "FEYNEST_PORT_FILE",
+  "FEYNEST_PATH_FIRST",
+  "FEYNEST_USER_ZDOTDIR",
   // Claude Code sets this on processes it spawns, and switches transcript
   // saving OFF when it sees it inherited — a nested agent shouldn't litter
-  // the user's session history. Launch Tacit from inside a Claude Code
+  // the user's session history. Launch Feynest from inside a Claude Code
   // session (or from any agent-spawned shell) and the whole app inherits the
   // marker, so every terminal it opens silently stops writing a transcript.
   // That breaks resume specifically: the session id is still captured and
   // still passed to `claude --resume`, but the transcript it points at was
   // never written, so there is nothing to restore and the agent comes back
-  // as a fresh session. Terminals Tacit opens are top-level user
+  // as a fresh session. Terminals Feynest opens are top-level user
   // sessions, not children of whatever launched the app, so the marker must
   // not carry into them.
   "CLAUDE_CODE_CHILD_SESSION",
@@ -200,7 +200,7 @@ export function sanitizeEnv(
     }
   }
 
-  for (const key of TACIT_RUNTIME_ENV_BLOCKLIST) {
+  for (const key of FEYNEST_RUNTIME_ENV_BLOCKLIST) {
     delete cleaned[key];
   }
 
@@ -440,7 +440,7 @@ const defaultDeps: LaunchResolverDeps = {
       )
       .catch((error) => {
         console.warn(
-          `[Tacit] Failed to capture login shell environment via ${shell}; falling back to process env.`,
+          `[Feynest] Failed to capture login shell environment via ${shell}; falling back to process env.`,
           error,
         );
         return baseEnv;
@@ -483,20 +483,20 @@ export async function buildLaunchSpec(
   const shellEnv = sanitizeEnv(await deps.getShellEnv(), deps);
 
   if (options.terminalId) {
-    shellEnv.TACIT_TERMINAL_ID = options.terminalId;
-    // Its own credential, so what it asks of Tacit can be told apart from
+    shellEnv.FEYNEST_TERMINAL_ID = options.terminalId;
+    // Its own credential, so what it asks of Feynest can be told apart from
     // another terminal's (electron/terminal-credentials.ts).
     shellEnv[TERMINAL_TOKEN_ENV] = terminalCredentials.tokenFor(options.terminalId);
   }
   if (options.terminalType) {
-    shellEnv.TACIT_TERMINAL_TYPE = options.terminalType;
+    shellEnv.FEYNEST_TERMINAL_TYPE = options.terminalType;
   }
-  const instance: TacitInstance = process.env.VITE_DEV_SERVER_URL
+  const instance: FeynestInstance = process.env.VITE_DEV_SERVER_URL
     ? "dev"
     : "prod";
-  shellEnv.TACIT_INSTANCE = instance;
-  shellEnv.TACIT_PORT_FILE = path.join(
-    getTacitDataDir(instance),
+  shellEnv.FEYNEST_INSTANCE = instance;
+  shellEnv.FEYNEST_PORT_FILE = path.join(
+    getFeynestDataDir(instance),
     "port",
   );
   applyThemeHints(shellEnv, options.theme);

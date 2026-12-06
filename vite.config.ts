@@ -7,7 +7,7 @@ import fs from "fs";
 import path from "path";
 import { build as esbuild, context as esbuildCtx, type Plugin as EsbuildPlugin } from "esbuild";
 import { ensureCliLauncher } from "./electron/cli-launchers";
-import { buildConnector } from "./tacit-bridge/native/build.mjs";
+import { buildConnector } from "./feynest-bridge/native/build.mjs";
 
 /**
  * `entry` is the app's own preload; `guest` is the observer injected into pages
@@ -94,9 +94,9 @@ function pruneStaleCliLaunchers(): Plugin {
 }
 
 function buildCli(): Plugin {
-  const outfile = "dist-cli/tacit.js";
+  const outfile = "dist-cli/feyn.js";
   const opts = {
-    entryPoints: ["cli/tacit.ts"],
+    entryPoints: ["cli/feynest.ts"],
     outfile,
     format: "esm" as const,
     platform: "node" as const,
@@ -118,15 +118,15 @@ function buildCli(): Plugin {
 }
 
 /**
- * Hydra's built-in roles (dev, reviewer, qa, designer, janitor, lead) are
+ * Axiom's built-in roles (dev, reviewer, qa, designer, janitor, lead) are
  * Markdown files its loader reads at run time, from `roles/builtin` next to
- * the bundle (hydra/src/roles/loader.ts). Bundling doesn't carry them, so
+ * the bundle (axiom/src/roles/loader.ts). Bundling doesn't carry them, so
  * they are copied; the app ships dist-cli whole, and its main process reads
- * the same copy (HYDRA_BUILTIN_ROLES_DIR in electron/main.ts). Without
- * this, a packaged Hydra knew no roles at all (0.40.0).
+ * the same copy (AXIOM_BUILTIN_ROLES_DIR in electron/main.ts). Without
+ * this, a packaged Axiom knew no roles at all (0.40.0).
  */
-function copyHydraRoles(): void {
-  const from = "hydra/src/roles/builtin";
+function copyAxiomRoles(): void {
+  const from = "axiom/src/roles/builtin";
   const to = "dist-cli/roles/builtin";
   fs.rmSync(to, { recursive: true, force: true });
   fs.mkdirSync(to, { recursive: true });
@@ -135,10 +135,10 @@ function copyHydraRoles(): void {
   }
 }
 
-function buildHydra(): Plugin {
-  const outfile = "dist-cli/hydra.js";
+function buildAxiom(): Plugin {
+  const outfile = "dist-cli/axiom.js";
   const opts = {
-    entryPoints: ["hydra/src/cli.ts"],
+    entryPoints: ["axiom/src/cli.ts"],
     outfile,
     format: "esm" as const,
     platform: "node" as const,
@@ -147,9 +147,9 @@ function buildHydra(): Plugin {
     plugins: [cliSymlinkPlugin(outfile)],
   };
   return {
-    name: "build-hydra",
+    name: "build-axiom",
     async buildStart() {
-      copyHydraRoles();
+      copyAxiomRoles();
       if (this.meta.watchMode) {
         const ctx = await esbuildCtx(opts);
         await ctx.watch();
@@ -186,21 +186,21 @@ function buildBrowse(): Plugin {
 }
 
 /**
- * The tacit-bridge MCP server. It has its own `pnpm build` in
- * tacit-bridge/build.ts, but nothing invoked it from the root build, so a
+ * The feynest-bridge MCP server. It has its own `pnpm build` in
+ * feynest-bridge/build.ts, but nothing invoked it from the root build, so a
  * clean checkout packaged an app whose bridge binary didn't exist — and
- * main.ts's getTacitBridgeCliPath() fails soft, leaving every Claude
- * terminal with no tacit-bridge tools and no error. Building it here, in
+ * main.ts's getFeynestBridgeCliPath() fails soft, leaving every Claude
+ * terminal with no feynest-bridge tools and no error. Building it here, in
  * the same place as the CLIs, means `pnpm build` alone is enough for
  * electron-builder to find everything it copies.
  *
  * No cliSymlinkPlugin: this is never on PATH, it's spawned by absolute path.
- * Nothing external either — see the note in tacit-bridge/build.ts.
+ * Nothing external either — see the note in feynest-bridge/build.ts.
  */
-function buildTacitBridge(): Plugin {
+function buildFeynestBridge(): Plugin {
   const opts = {
-    entryPoints: ["tacit-bridge/src/cli.ts"],
-    outfile: "tacit-bridge/dist/tacit-bridge.js",
+    entryPoints: ["feynest-bridge/src/cli.ts"],
+    outfile: "feynest-bridge/dist/feynest-bridge.js",
     format: "esm" as const,
     platform: "node" as const,
     bundle: true,
@@ -208,10 +208,10 @@ function buildTacitBridge(): Plugin {
     banner: { js: "#!/usr/bin/env node" },
   };
   return {
-    name: "build-tacit-bridge",
+    name: "build-feynest-bridge",
     async buildStart() {
-      // The native connector agents run in its place (tacit-bridge/native/tacit-mcp.c).
-      buildConnector("tacit-bridge/dist/tacit-mcp");
+      // The native connector agents run in its place (feynest-bridge/native/feynest-mcp.c).
+      buildConnector("feynest-bridge/dist/feynest-mcp");
       if (this.meta.watchMode) {
         const ctx = await esbuildCtx(opts);
         await ctx.watch();
@@ -267,9 +267,9 @@ export default defineConfig({
     // removed and then rebuilt in the same run.
     pruneStaleCliLaunchers(),
     buildCli(),
-    buildHydra(),
+    buildAxiom(),
     buildBrowse(),
-    buildTacitBridge(),
+    buildFeynestBridge(),
     buildAgentShims(),
     electron([
       {
@@ -307,8 +307,8 @@ export default defineConfig({
     exclude: ["@wterm/core", "@wterm/dom", "@wterm/ghostty", "@wterm/react"],
   },
   base: "./",
-  // Hydra writes worktrees, dispatch state, and result.json under
-  // .hydra/ + .worktrees/ at runtime. The dev server's chokidar
+  // Axiom writes worktrees, dispatch state, and result.json under
+  // .axiom/ + .worktrees/ at runtime. The dev server's chokidar
   // watcher would otherwise see those writes, decide a "source file"
   // changed, and trigger a full renderer reload (visible as a
   // Cmd+R-style flash whenever a child Claude is dispatched). The
@@ -316,10 +316,10 @@ export default defineConfig({
   server: {
     watch: {
       ignored: [
-        "**/.hydra/**",
+        "**/.axiom/**",
         "**/.worktrees/**",
-        "**/.hydra-result-*.md",
-        "**/.hydra-task-*.md",
+        "**/.axiom-result-*.md",
+        "**/.axiom-task-*.md",
       ],
     },
   },

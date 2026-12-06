@@ -465,7 +465,7 @@ function bumpCopiedNonce(terminalId: string) {
 
 function dispatchWorktreeActivity(worktreePath: string) {
   window.dispatchEvent(
-    new CustomEvent("tacit:worktree-activity", {
+    new CustomEvent("feynest:worktree-activity", {
       detail: worktreePath,
     }),
   );
@@ -498,13 +498,13 @@ export async function pollSessionId(
 
   let cachedPid: number | null = detectedCliPid ?? null;
   if (!cachedPid && cliType === "claude") {
-    cachedPid = (await window.tacit.terminal.getPid(ptyId)) ?? null;
+    cachedPid = (await window.feynest.terminal.getPid(ptyId)) ?? null;
   }
 
   let codexBaseline: string | null = null;
   if (cliType === "codex") {
     codexBaseline = await (codexBaselineAtStart ??
-      window.tacit.session.getCodexLatest());
+      window.feynest.session.getCodexLatest());
   }
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -512,7 +512,7 @@ export async function pollSessionId(
     // file after launch.  Polling immediately on the first attempt would
     // find the PREVIOUS session in the same cwd and lock onto it because
     // onFound returns after the first match.
-    await window.tacit.session.waitForDiscoveryPoll(cliType);
+    await window.feynest.session.waitForDiscoveryPoll(cliType);
     if (shouldCancel()) {
       return;
     }
@@ -522,7 +522,7 @@ export async function pollSessionId(
     if (cliType === "codex") {
       // With a baseline from before Codex started, startedAt is when its
       // session began, so an older thread is someone else's.
-      const candidate = await window.tacit.session.findCodex(
+      const candidate = await window.feynest.session.findCodex(
         worktreePath,
         startedAt,
         codexBaselineAtStart ? startedAt : undefined,
@@ -537,11 +537,11 @@ export async function pollSessionId(
       }
     } else if (cliType === "claude") {
       const pid =
-        cachedPid ?? (await window.tacit.terminal.getPid(ptyId)) ?? null;
+        cachedPid ?? (await window.feynest.terminal.getPid(ptyId)) ?? null;
       if (!cachedPid && pid) {
         cachedPid = pid;
       }
-      const candidate = await window.tacit.session.findClaude(
+      const candidate = await window.feynest.session.findClaude(
         worktreePath,
         startedAt,
         pid,
@@ -550,14 +550,14 @@ export async function pollSessionId(
       sessionId = candidate?.sessionId ?? null;
       confidence = candidate?.confidence;
     } else if (cliType === "kimi") {
-      const candidate = await window.tacit.session.findKimi(
+      const candidate = await window.feynest.session.findKimi(
         worktreePath,
         startedAt,
       );
       sessionId = candidate?.sessionId ?? null;
       confidence = candidate?.confidence;
     } else if (cliType === "wuu") {
-      const candidate = await window.tacit.session.findWuu(
+      const candidate = await window.feynest.session.findWuu(
         worktreePath,
         startedAt,
       );
@@ -565,12 +565,12 @@ export async function pollSessionId(
       confidence = candidate?.confidence;
     } else if (cliType === "antigravity") {
       const candidate = terminalId
-        ? await window.tacit.session.findAntigravity(terminalId)
+        ? await window.feynest.session.findAntigravity(terminalId)
         : null;
       sessionId = candidate?.sessionId ?? null;
       confidence = candidate?.confidence;
     } else if (cliType === "opencode") {
-      const candidate = await window.tacit.session.findOpenCode(
+      const candidate = await window.feynest.session.findOpenCode(
         worktreePath,
         startedAt,
         terminalId,
@@ -594,9 +594,9 @@ export async function pollSessionId(
   // over, it looks again each time OpenCode writes to its database.
   if (cliType === "opencode") {
     while (!shouldCancel()) {
-      await window.tacit.session.waitForOpenCodeWrite();
+      await window.feynest.session.waitForOpenCodeWrite();
       if (shouldCancel()) return;
-      const candidate = await window.tacit.session.findOpenCode(worktreePath, startedAt, terminalId);
+      const candidate = await window.feynest.session.findOpenCode(worktreePath, startedAt, terminalId);
       if (shouldCancel()) return;
       if (candidate?.sessionId && !sessionHeldByOtherTerminal(cliType, candidate.sessionId, terminalId)) {
         onFound({ sessionId: candidate.sessionId, confidence: candidate.confidence });
@@ -673,7 +673,7 @@ function startsAsleep(runtime: ManagedTerminalRuntime): boolean {
   const terminal = runtime.meta.terminal;
   if (!SLEEPS.has(terminal.type)) return false;
   if (usePreferencesStore.getState().agentSleep === null) return false;
-  if (typeof window.tacit.terminal.wake !== "function") return false;
+  if (typeof window.feynest.terminal.wake !== "function") return false;
   if (!terminal.sessionId || terminal.focused) return false;
   if (terminal.initialPrompt && !terminal.initialPromptSent) return false;
   if (!getTerminalLaunchOptions(terminal.type, terminal.sessionId, terminal.autoApprove, runtime.cliOverride)) return false;
@@ -699,7 +699,7 @@ export function sleepLaunchFor(terminalId: string): Record<string, unknown> | nu
     origin: terminal.origin ?? "user",
     theme: useThemeStore.getState().theme,
     autoCompactAt: usePreferencesStore.getState().agentAutoCompactAt,
-    ...(terminal.hydra ?? {}),
+    ...(terminal.axiom ?? {}),
     shell: launch.shell,
     args: launch.args,
   };
@@ -770,7 +770,7 @@ async function syncPermissionMode(
     let shouldBypass: boolean | null = false;
 
     if (type === "claude" || type === "codex") {
-      shouldBypass = await window.tacit.session.getBypassState(
+      shouldBypass = await window.feynest.session.getBypassState(
         type,
         sessionId,
         runtime.meta.worktreePath,
@@ -795,7 +795,7 @@ function clearWatchedSession(runtime: ManagedTerminalRuntime) {
   const sessionId = runtime.watchedSessionId;
   runtime.watchedSessionId = null;
   if (isSessionTelemetryProvider(runtime.meta.terminal.type)) {
-    void window.tacit.telemetry
+    void window.feynest.telemetry
       .detachSession(runtime.meta.terminal.id)
       .catch((error) => {
         console.error(
@@ -804,7 +804,7 @@ function clearWatchedSession(runtime: ManagedTerminalRuntime) {
         );
       });
   }
-  void window.tacit.session.unwatch(sessionId).catch((error) => {
+  void window.feynest.session.unwatch(sessionId).catch((error) => {
     console.error("[terminalRuntime] failed to unwatch session:", error);
   });
 }
@@ -825,7 +825,7 @@ function watchSession(
 
   runtime.watchedSessionId = sessionId;
   if (isSessionTelemetryProvider(type)) {
-    void window.tacit.telemetry
+    void window.feynest.telemetry
       .attachSession({
         terminalId: runtime.meta.terminal.id,
         provider: type,
@@ -837,7 +837,7 @@ function watchSession(
         console.error("[terminalRuntime] telemetry attach failed:", error);
       });
   }
-  void window.tacit.session
+  void window.feynest.session
     .watch(type, sessionId, runtime.meta.worktreePath)
     .then((result) => {
       if (runtime.disposed || runtime.watchedSessionId !== sessionId) {
@@ -1148,7 +1148,7 @@ function wireSelectionBindings(
     const copiedFrom = runtime.meta.terminal.id;
     void navigator.clipboard
       .writeText(text)
-      .then(() => window.tacit.handoff?.copied(`terminal:${copiedFrom}`))
+      .then(() => window.feynest.handoff?.copied(`terminal:${copiedFrom}`))
       .catch(() => {});
     bumpCopiedNonce(runtime.meta.terminal.id);
     runtime.attachOptions?.onCopy?.();
@@ -1257,7 +1257,7 @@ function startPtyResizer(runtime: ManagedTerminalRuntime, ptyId: number, started
   runtime.ptyResizer = createPtyResizer(
     (size) => {
       if (runtime.ptyId !== ptyId) return;
-      window.tacit.terminal.resize(ptyId, size.cols, size.rows);
+      window.feynest.terminal.resize(ptyId, size.cols, size.rows);
       rememberPtySize(runtime, size);
       recordRuntimeDiagnostic(runtime, "terminal_pty_resize", { cols: size.cols, rows: size.rows });
     },
@@ -1302,7 +1302,7 @@ function wireInteractiveBindings(runtime: ManagedTerminalRuntime) {
 
   runtime.inputDisposable = runtime.xterm.onData((data: string) => {
     if (runtime.ptyId !== null) {
-      window.tacit.terminal.input(runtime.ptyId, data);
+      window.feynest.terminal.input(runtime.ptyId, data);
     }
     if (data.includes("\r")) runtime.onSubmitCaptureSession?.();
   });
@@ -1478,7 +1478,7 @@ function createTerminalRenderer(
 
     if (event.type === "keydown" && event.metaKey) {
       if (event.key === "Backspace" && runtime.ptyId !== null) {
-        window.tacit.terminal.input(runtime.ptyId, "\x15");
+        window.feynest.terminal.input(runtime.ptyId, "\x15");
       }
       return false;
     }
@@ -1539,7 +1539,7 @@ function setupRuntimeSubscriptions(runtime: ManagedTerminalRuntime) {
     }
 
     if (runtime.ptyId !== null) {
-      window.tacit.terminal.notifyThemeChanged(runtime.ptyId);
+      window.feynest.terminal.notifyThemeChanged(runtime.ptyId);
     }
   });
 
@@ -1600,11 +1600,11 @@ function setupRuntimeSubscriptions(runtime: ManagedTerminalRuntime) {
 }
 
 function refreshTelemetry(runtime: ManagedTerminalRuntime) {
-  if (!window.tacit?.telemetry) {
+  if (!window.feynest?.telemetry) {
     return;
   }
 
-  void window.tacit.telemetry
+  void window.feynest.telemetry
     .getTerminal(runtime.meta.terminal.id)
     .then((snapshot) => {
       if (runtime.disposed) return;
@@ -1729,7 +1729,7 @@ function triggerDetection(runtime: ManagedTerminalRuntime) {
 
   let cancelled = false;
   runtime.detectCancel = () => { cancelled = true; };
-  void window.tacit.terminal.waitForCliDetection().then(() => {
+  void window.feynest.terminal.waitForCliDetection().then(() => {
     if (cancelled) return;
     runtime.detectCancel = null;
 
@@ -1739,7 +1739,7 @@ function triggerDetection(runtime: ManagedTerminalRuntime) {
 
     runtime.detectAttempts++;
     const ptyId = runtime.ptyId;
-    return window.tacit.terminal.detectCli(ptyId).then((result) => {
+    return window.feynest.terminal.detectCli(ptyId).then((result) => {
       if (cancelled || runtime.disposed || runtime.ptyId !== ptyId || runtime.meta.terminal.type !== "shell") return;
       const nextType = (result?.cliType ?? null) as TerminalType | null;
       if (!nextType || nextType === runtime.meta.terminal.type) {
@@ -1758,7 +1758,7 @@ function triggerDetection(runtime: ManagedTerminalRuntime) {
         void useCodexQuotaStore.getState().fetch();
       }
       if (isSessionTelemetryProvider(nextType)) {
-        void window.tacit.telemetry
+        void window.feynest.telemetry
           .updateTerminal({
             terminalId: runtime.meta.terminal.id,
             worktreePath: runtime.meta.worktreePath,
@@ -1781,7 +1781,7 @@ function triggerDetection(runtime: ManagedTerminalRuntime) {
         captureHookAgentSession(runtime, runtime.ptyId!, nextType, {
           launchedAt: new Date().toISOString(),
           codexBaseline:
-            nextType === "codex" ? window.tacit.session.getCodexLatest() : undefined,
+            nextType === "codex" ? window.feynest.session.getCodexLatest() : undefined,
           detectedCliPid: result?.pid,
         });
         return;
@@ -1956,15 +1956,15 @@ async function spawnPty(
     origin: runtime.meta.terminal.origin ?? "user",
     theme: useThemeStore.getState().theme,
     autoCompactAt: usePreferencesStore.getState().agentAutoCompactAt,
-    // A Hydra worker says so each time it starts, restarts included, so its
-    // wire keeps its role and status (electron/hydra-wire-status.ts).
-    ...(runtime.meta.terminal.hydra ?? {}),
+    // A Axiom worker says so each time it starts, restarts included, so its
+    // wire keeps its role and status (electron/axiom-wire-status.ts).
+    ...(runtime.meta.terminal.axiom ?? {}),
     ...(start.asleep && resumeSessionId ? { asleep: true } : {}),
   };
 
   let sendInitialPrompt = false;
   if (launch) {
-    // Once only: a relaunch without a session to resume (an agent Tacit
+    // Once only: a relaunch without a session to resume (an agent Feynest
     // can't discover sessions for, or one whose capture failed) would
     // otherwise start the task over from the top.
     sendInitialPrompt =
@@ -1987,12 +1987,12 @@ async function spawnPty(
     (runtime.meta.terminal.type === "claude" ||
       runtime.meta.terminal.type === "codex" ||
       runtime.meta.terminal.type === "shell") &&
-    !!window.tacit?.hooks;
+    !!window.feynest?.hooks;
 
   if (!resumeSessionId && launch && isHookEnabled) {
     runtime.removeHookSessionStarted?.();
     runtime.removeHookSessionStarted =
-      window.tacit!.hooks.onSessionStarted((payload) => {
+      window.feynest!.hooks.onSessionStarted((payload) => {
         if (payload.terminalId !== runtime.meta.terminal.id) return;
         if (runtime.disposed || hookSessionReceived) return;
         hookSessionReceived = true;
@@ -2008,7 +2008,7 @@ async function spawnPty(
           setTerminalType(runtime, "claude");
           useQuotaStore.getState().nudge();
           void window
-            .tacit!.telemetry.updateTerminal({
+            .feynest!.telemetry.updateTerminal({
               terminalId: runtime.meta.terminal.id,
               worktreePath: runtime.meta.worktreePath,
               provider: "claude",
@@ -2028,7 +2028,7 @@ async function spawnPty(
   // Read before Codex starts, so its newest thread can't be this one's.
   const codexBaseline =
     !resumeSessionId && launch && runtime.meta.terminal.type === "codex"
-      ? window.tacit.session.getCodexLatest()
+      ? window.feynest.session.getCodexLatest()
       : undefined;
   const launchedAt = new Date().toISOString();
 
@@ -2044,9 +2044,9 @@ async function spawnPty(
   });
 
   try {
-    const ptyId = await window.tacit.terminal.create(options);
+    const ptyId = await window.feynest.terminal.create(options);
     if (runtime.disposed) {
-      await window.tacit.terminal.destroy(ptyId);
+      await window.feynest.terminal.destroy(ptyId);
       return;
     }
 
@@ -2140,10 +2140,10 @@ async function spawnPty(
 async function reattachPty(runtime: ManagedTerminalRuntime): Promise<boolean> {
   const terminalId = runtime.meta.terminal.id;
   // A host without reattaching (tests, the headless server) always starts one.
-  if (typeof window.tacit.terminal.attach !== "function") return false;
+  if (typeof window.feynest.terminal.attach !== "function") return false;
   let found: TerminalAttachment | null;
   try {
-    found = await window.tacit.terminal.attach(terminalId);
+    found = await window.feynest.terminal.attach(terminalId);
   } catch (error) {
     console.warn(`[terminalRuntime] reattach failed for ${terminalId}:`, error);
     return false;
@@ -2153,7 +2153,7 @@ async function reattachPty(runtime: ManagedTerminalRuntime): Promise<boolean> {
     // A tile remounted meanwhile has its own runtime, which reattaches to
     // the same process; only a tile that's really gone takes it with it.
     if (!runtimeRegistry.has(terminalId)) {
-      await window.tacit.terminal.destroy(found.ptyId);
+      await window.feynest.terminal.destroy(found.ptyId);
     }
     return true;
   }
@@ -2212,7 +2212,7 @@ function installRenderRecoveryListeners() {
   renderRecoveryInstalled = true;
 
   const observer = getVisibilityObserver({
-    subscribeLifecycleIPC: window.tacit?.lifecycle?.onVisible,
+    subscribeLifecycleIPC: window.feynest?.lifecycle?.onVisible,
     recordDiagnostic: (event) => {
       recordRenderDiagnostic({ kind: event.kind, data: event.data });
     },
@@ -2236,7 +2236,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
   installRenderDiagnosticsListeners();
   installRenderRecoveryListeners();
 
-  if (runtime.started || runtime.disposed || !window.tacit) {
+  if (runtime.started || runtime.disposed || !window.feynest) {
     return;
   }
 
@@ -2258,9 +2258,9 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
   runtime.telemetryTimer = setInterval(telemetryTick, TELEMETRY_POLL_SLOW_MS);
 
   // Push-based telemetry: immediate updates from hook events
-  if (window.tacit.telemetry?.onSnapshotChanged) {
+  if (window.feynest.telemetry?.onSnapshotChanged) {
     let prevTurnState: string | undefined;
-    const removePush = window.tacit.telemetry.onSnapshotChanged(
+    const removePush = window.feynest.telemetry.onSnapshotChanged(
       (payload) => {
         if (payload.terminalId !== runtime.meta.terminal.id) return;
         if (runtime.disposed) return;
@@ -2284,7 +2284,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
     runtime.globalDisposers.push(removePush);
   }
 
-  runtime.outputUnsubscribe = window.tacit.terminal.onOutput(
+  runtime.outputUnsubscribe = window.feynest.terminal.onOutput(
     (ptyId, data) => {
       if (ptyId !== runtime.ptyId) {
         return;
@@ -2296,12 +2296,12 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
 
   // Sleep and wake happen in main (electron/pty-manager.ts); the tile follows.
   const sleepUnsubscribers = [
-    window.tacit.terminal.onSlept?.((ptyId) => {
+    window.feynest.terminal.onSlept?.((ptyId) => {
       if (ptyId !== runtime.ptyId) return;
       setAsleep(runtime, true);
       setStatus(runtime, "idle");
     }),
-    window.tacit.terminal.onWoke?.((ptyId) => {
+    window.feynest.terminal.onWoke?.((ptyId) => {
       if (ptyId !== runtime.ptyId) return;
       setAsleep(runtime, false);
       // It resumed its session: an early exit is a session that couldn't be.
@@ -2309,7 +2309,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
       runtime.hasRespawned = false;
       setStatus(runtime, "running");
     }),
-    window.tacit.terminal.onWakeFailed?.((ptyId, error) => {
+    window.feynest.terminal.onWakeFailed?.((ptyId, error) => {
       if (ptyId !== runtime.ptyId) return;
       const notice = `\r\n\x1b[31m[${getT().agent_wake_failed(error)}]\x1b[0m\r\n`;
       appendPreview(runtime, notice);
@@ -2318,7 +2318,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
   ];
   for (const unsubscribe of sleepUnsubscribers) if (unsubscribe) runtime.globalDisposers.push(unsubscribe);
 
-  const exitUnsubscribe = window.tacit.terminal.onExit(
+  const exitUnsubscribe = window.feynest.terminal.onExit(
     (ptyId, exitCode) => {
       if (ptyId !== runtime.ptyId) {
         return;
@@ -2400,7 +2400,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
     setStatus(runtime, "completed");
   };
 
-  runtime.removeTurnComplete = window.tacit.session.onTurnComplete(
+  runtime.removeTurnComplete = window.feynest.session.onTurnComplete(
     (sessionId) => {
       const terminal = lookupCurrentTerminal(runtime);
       if (terminal?.sessionId === sessionId) {
@@ -2409,8 +2409,8 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
     },
   );
 
-  if (window.tacit?.hooks) {
-    runtime.removeHookTurnComplete = window.tacit.hooks.onTurnComplete(
+  if (window.feynest?.hooks) {
+    runtime.removeHookTurnComplete = window.feynest.hooks.onTurnComplete(
       (payload) => {
         if (payload.terminalId !== runtime.meta.terminal.id) return;
         // Reject events from a stale CLI session: after a fallback-shell
@@ -2427,7 +2427,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
       },
     );
 
-    runtime.removeHookStopFailure = window.tacit.hooks.onStopFailure(
+    runtime.removeHookStopFailure = window.feynest.hooks.onStopFailure(
       (payload) => {
         if (payload.terminalId !== runtime.meta.terminal.id) return;
         if (
@@ -2820,7 +2820,7 @@ export function selectAllTerminalRuntime(terminalId: string): boolean {
 export function wakeTerminalRuntime(terminalId: string) {
   const runtime = runtimeRegistry.get(terminalId);
   if (!runtime || !runtime.asleep || runtime.ptyId === null) return;
-  void window.tacit.terminal.wake?.(runtime.ptyId);
+  void window.feynest.terminal.wake?.(runtime.ptyId);
 }
 
 export function touchTerminalRuntime(terminalId: string) {
@@ -2916,7 +2916,7 @@ export function destroyTerminalRuntime(
   if (runtime.ptyId !== null) {
     const ptyId = runtime.ptyId;
     setPtyId(runtime, null);
-    void window.tacit.terminal.destroy(ptyId).catch((error) => {
+    void window.feynest.terminal.destroy(ptyId).catch((error) => {
       console.error(`[terminalRuntime] failed to destroy PTY ${ptyId}:`, error);
     });
   }
@@ -2993,11 +2993,11 @@ export async function refreshClaudeSessionStates(): Promise<void> {
 
     tasks.push(
       (async () => {
-        const pid = await window.tacit.terminal.getPid(runtime.ptyId!);
+        const pid = await window.feynest.terminal.getPid(runtime.ptyId!);
         if (!pid || runtime.disposed) return;
 
         const latestSessionId =
-          await window.tacit.session.getClaudeByPid(pid);
+          await window.feynest.session.getClaudeByPid(pid);
         if (runtime.disposed) return;
 
         if (

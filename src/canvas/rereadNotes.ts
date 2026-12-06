@@ -10,7 +10,7 @@ import { noteEnd } from "./noteEnds";
 /**
  * Reread: a note wired into an agent as standing context.
  *
- * An agent can't be made to reread a note at the start of every turn; Tacit
+ * An agent can't be made to reread a note at the start of every turn; Feynest
  * doesn't sit inside its loop. What it can do is make sure the agent always
  * has the current text: the note is sent when the wire is switched to
  * Reread, and again, whole, whenever the note changes, labelled as standing

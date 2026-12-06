@@ -3,12 +3,12 @@ name: challenge
 description: >-
   Adversarial review skill. Use when the user wants to stress-test an idea,
   argument, proposal, or opinion from multiple independent angles. Spawns
-  parallel Hydra workers with orthogonal analytical methodologies.
+  parallel Axiom workers with orthogonal analytical methodologies.
 ---
 
 # Challenge
 
-Multi-angle adversarial review via isolated Hydra workers. Each worker attacks
+Multi-angle adversarial review via isolated Axiom workers. Each worker attacks
 the same input using a different analytical method, with no visibility into
 the others' reasoning.
 
@@ -33,7 +33,7 @@ be fair — biased summaries defeat the purpose.
 
 ## Step 2: Spawn 4 workers
 
-Use `hydra spawn` to launch 4 parallel workers. Each worker receives the
+Use `axiom spawn` to launch 4 parallel workers. Each worker receives the
 same summary but a different methodology prompt. Inherit the current
 terminal's provider via `--worker-type`.
 
@@ -128,7 +128,7 @@ only after the JSON is complete.
 
 ## Step 3: Watch
 
-For each spawned worker, run `hydra watch --agent <agentId>`. This polls
+For each spawned worker, run `axiom watch --agent <agentId>`. This polls
 the worker's assignment run result until it reaches a terminal state (completed,
 failed, or terminal dead).
 

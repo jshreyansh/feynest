@@ -22,11 +22,11 @@ const schema = arg("--json-schema");
 const backend = basename(arg("-m") ?? "");
 if (!prompt || !schema) { console.error("shim needs -p and --json-schema"); process.exit(64); }
 if (!["big-pickle", "claude-sonnet"].includes(backend)) { console.error(`unknown backend ${backend}`); process.exit(64); }
-const cache = resolve(process.env.TACIT_CURATOR_EVAL_CACHE ?? join(tmpdir(), "tacit-curator-eval"));
+const cache = resolve(process.env.FEYNEST_CURATOR_EVAL_CACHE ?? join(tmpdir(), "feynest-curator-eval"));
 const marker = join(cache, `${backend}-limited.json`);
 if (existsSync(marker)) { console.error(`skipped: provider limited earlier (${marker})`); process.exit(3); }
 
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("TACIT_") && key !== "CLAUDECODE" && !key.startsWith("CLAUDE_CODE_")));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("FEYNEST_") && key !== "CLAUDECODE" && !key.startsWith("CLAUDE_CODE_")));
 const full = `${prompt}\nRespond with only one JSON object matching this JSON Schema, and nothing else:\n${schema}`;
 const at = new Date().toISOString();
 let proc, text, error;

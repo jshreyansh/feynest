@@ -132,7 +132,7 @@ test("a part queued behind the same agent says which part it runs after (T-35)",
   const elsewhere = make(40, { tries: [run("x", "w2", null, "working")] });
   const waits = make(41, { tries: [run("q", "w2", null, "queued")] });
   assert.equal(trayRow(waits, input([elsewhere, waits])).agents[0].after, "T-40");
-  // Nothing ahead that Tacit knows of: no claim.
+  // Nothing ahead that Feynest knows of: no claim.
   assert.equal(trayRow(waits, input([waits])).agents[0].after, null);
 });
 

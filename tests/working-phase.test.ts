@@ -29,12 +29,12 @@ test("a running tool says what it's doing, with the file or site", () => {
   assert.deepEqual(toolPhase("Grep", { pattern: "x" }), { kind: "searching" });
   assert.deepEqual(toolPhase("WebSearch", { query: "x" }), { kind: "web_search" });
   assert.deepEqual(toolPhase("WebFetch", { url: "https://www.example.com/a" }), { kind: "web_page", host: "example.com" });
-  assert.deepEqual(toolPhase("mcp__tacit__spawn_browser", { url: "https://www.google.com/search?q=x" }), { kind: "browsing", host: "google.com" });
-  assert.deepEqual(toolPhase("mcp__tacit__browser_act", { browser: "b1" }), { kind: "browsing", host: null });
-  assert.deepEqual(toolPhase("mcp__tacit__request_agent", {}), { kind: "agent_start" });
-  assert.deepEqual(toolPhase("mcp__tacit__draw", {}), { kind: "canvas_draw" });
-  assert.deepEqual(toolPhase("mcp__tacit__recall", {}), { kind: "memory" });
-  assert.deepEqual(toolPhase("mcp__tacit__list_tasks", {}), { kind: "tasks" });
+  assert.deepEqual(toolPhase("mcp__feynest__spawn_browser", { url: "https://www.google.com/search?q=x" }), { kind: "browsing", host: "google.com" });
+  assert.deepEqual(toolPhase("mcp__feynest__browser_act", { browser: "b1" }), { kind: "browsing", host: null });
+  assert.deepEqual(toolPhase("mcp__feynest__request_agent", {}), { kind: "agent_start" });
+  assert.deepEqual(toolPhase("mcp__feynest__draw", {}), { kind: "canvas_draw" });
+  assert.deepEqual(toolPhase("mcp__feynest__recall", {}), { kind: "memory" });
+  assert.deepEqual(toolPhase("mcp__feynest__list_tasks", {}), { kind: "tasks" });
   assert.deepEqual(toolPhase("mcp__linear__get_issue", {}), { kind: "tool", tool: "get issue" });
 });
 

@@ -1,6 +1,6 @@
 // A real Claude Code woken from sleep takes what was written to it meanwhile.
 //
-//   env -u TACIT_PORT_FILE -u TACIT_SOCKET -u TACIT_TERMINAL_ID -u TACIT_TERMINAL_TOKEN \
+//   env -u FEYNEST_PORT_FILE -u FEYNEST_SOCKET -u FEYNEST_TERMINAL_ID -u FEYNEST_TERMINAL_TOKEN \
 //     -u CLAUDECODE npx tsx eval/perf/real-cli-wake.ts [claude|codex]
 //
 // sleep-e2e.mjs proves the plumbing with a fake agent; this checks the one
@@ -19,7 +19,7 @@ import { PtyManager } from "../../electron/pty-manager.ts";
 // (A fresh folder's dialog would take the prompt as its answer.)
 const dir = fs.mkdtempSync(path.join(path.dirname(new URL(import.meta.url).pathname), ".wake-"));
 process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TACIT_|CLAUDECODE|CLAUDE_CODE_)/.test(k))) as Record<string, string>;
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(FEYNEST_|CLAUDECODE|CLAUDE_CODE_)/.test(k))) as Record<string, string>;
 const cli = process.argv[2] === "codex" ? "codex" : "claude";
 let session: string;
 if (cli === "claude") {
@@ -57,6 +57,6 @@ while (Date.now() - started < 120_000) {
 }
 const result = { session, sleptQuietly, launches, answered, seconds: (Date.now() - started) / 1000 };
 console.log(answered && sleptQuietly ? "PASS" : "FAIL", JSON.stringify(result));
-fs.writeFileSync(path.join(os.homedir(), "Library", "Caches", "tacit-cm-e2e", `real-wake-${cli}-screen.txt`), plain());
+fs.writeFileSync(path.join(os.homedir(), "Library", "Caches", "feynest-cm-e2e", `real-wake-${cli}-screen.txt`), plain());
 await m.destroyAll();
 process.exit(answered && sleptQuietly ? 0 : 1);

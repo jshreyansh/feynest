@@ -1,7 +1,7 @@
 /**
  * Runs the seven use-case fixtures against a subject and prints per-case results.
  *
- *   pnpm eval:memory:acceptance                      # today's Tacit
+ *   pnpm eval:memory:acceptance                      # today's Feynest
  *   pnpm eval:memory:acceptance --subject <module>   # a stream's subject (default export: () => Subject)
  *   pnpm eval:memory:acceptance --json <file>        # also write the results as JSON
  *   pnpm eval:memory:acceptance --case 3             # one use case

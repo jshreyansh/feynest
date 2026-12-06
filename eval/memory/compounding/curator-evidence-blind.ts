@@ -24,7 +24,7 @@ import { validateProposal } from "../../../electron/memory-curator.ts";
 //  4. Admit checks run production validateProposal, as subjects/curator.ts does.
 // Synthetic fixture evaluation only. The executable drafts an excerpt and
 // cannot control proposal type, identity, scope, or application.
-const dir = resolve(process.env.TACIT_CURATOR_EVAL_CACHE ?? join(tmpdir(), "tacit-curator-eval"));
+const dir = resolve(process.env.FEYNEST_CURATOR_EVAL_CACHE ?? join(tmpdir(), "feynest-curator-eval"));
 const runDir = join(dir, "empty");
 const [model, setDir, executable = "llama-cli"] = process.argv.slice(2);
 const BASELINES = ["big-pickle", "claude-sonnet"];

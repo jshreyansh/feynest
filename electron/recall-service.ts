@@ -337,7 +337,7 @@ export function summarize(entry: CaptureEntry): string {
     case "journal_write":
       return `${entry.by} ${entry.tool === "forget" ? "marked outdated in" : "wrote to"} the ${entry.scope === "workspace" ? "workdesk journal" : entry.scope === "project" ? "project memory" : `${entry.scope} memory`} — ${entry.title.replace(/\s+/g, " ").slice(0, 160)}${entry.tainted ? ` (after reading web content: ${entry.taint_sources.map((read) => read.url ?? read.source).join(", ")})` : ""}`;
     case "handoff":
-      return `${entry.via === "paste" ? "pasted" : "dropped"} ${handoffWhat(entry)} into ${entry.to} from ${entry.from === "external" ? "outside Tacit" : entry.from === "app" ? "Tacit's panels" : entry.from}${entry.attribution === "inferred" ? " (inferred)" : ""}`;
+      return `${entry.via === "paste" ? "pasted" : "dropped"} ${handoffWhat(entry)} into ${entry.to} from ${entry.from === "external" ? "outside Feynest" : entry.from === "app" ? "Feynest's panels" : entry.from}${entry.attribution === "inferred" ? " (inferred)" : ""}`;
     case "run_started":
       return `task started${entry.started_by === "auto" ? " automatically" : entry.started_by === "user" ? "" : ` by ${entry.started_by}`}${entry.goal ? ` — ${entry.goal.replace(/\s+/g, " ").slice(0, 160)}` : ""}`;
     case "run_named":

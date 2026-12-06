@@ -9,7 +9,7 @@ module.exports = async function afterPack(context) {
   const arch = context.arch === 3 ? 'arm64' : context.arch === 1 ? 'x64' : null;
   if (!arch) throw new Error('curator runtime: unsupported Mac architecture');
   const root = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources', 'curator-runtime');
-  if (process.env.TACIT_EXPERIMENTAL_LOCAL_CURATOR !== '1') {
+  if (process.env.FEYNEST_EXPERIMENTAL_LOCAL_CURATOR !== '1') {
     checkAgentOnlyResources(path.dirname(root));
     console.log('packaged curator v1: agent-only, no llama.cpp or GGUF');
     return;

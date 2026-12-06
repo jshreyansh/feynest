@@ -226,7 +226,7 @@ for (const [name, mutate] of mutants) {
 need(mutantsRun === mutants.length, `only ${mutantsRun}/${mutants.length} mutants could be built`);
 
 // 5. Privacy and synthetic-only content.
-const PRIVATE = [/\/Users\//, /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i, /\.claude\b|\.codex\b|\.tacit\b/, /\b(sk|ghp|xox[bp])-[A-Za-z0-9]/];
+const PRIVATE = [/\/Users\//, /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i, /\.claude\b|\.codex\b|\.feynest\b/, /\b(sk|ghp|xox[bp])-[A-Za-z0-9]/];
 const caseFiles = fs.readdirSync(path.join(ROOT, "cases")).map((f) => path.join("cases", f));
 for (const f of caseFiles) {
   const text = fs.readFileSync(path.join(ROOT, f), "utf8");

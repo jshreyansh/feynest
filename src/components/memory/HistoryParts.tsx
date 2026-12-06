@@ -11,17 +11,17 @@ import { cliName } from "./parts";
 import { duration, learnState, locate, STATUS_TONE, type FolderInfo, type Place } from "./placesModel";
 
 /** A participant's name: what the record called them, a terminal still open, or their CLI. */
-export function participantName(p: HistoryParticipant, you: string, tacit: string, someone: string): string {
+export function participantName(p: HistoryParticipant, you: string, feynest: string, someone: string): string {
   if (p.kind === "you") return you;
-  if (p.kind === "tacit") return tacit;
+  if (p.kind === "feynest") return feynest;
   return p.name ?? (p.ref?.startsWith("terminal:") ? terminalName(p.ref.slice(9)) : null) ?? (p.cli ? cliName(p.cli) : someone);
 }
 
-/** An agent's logo from its CLI, a shell's glyph, you, or Tacit. */
+/** An agent's logo from its CLI, a shell's glyph, you, or Feynest. */
 export function Avatar({ p, size = 16 }: { p: HistoryParticipant; size?: number }) {
   const style = { width: size, height: size };
   if (p.kind === "you") return <span className="mh-av" data-who="you" style={style}><User size={size - 5} strokeWidth={2} /></span>;
-  if (p.kind === "tacit") return <span className="mh-av" data-who="tacit" style={style}><Monitor size={size - 6} strokeWidth={2} /></span>;
+  if (p.kind === "feynest") return <span className="mh-av" data-who="feynest" style={style}><Monitor size={size - 6} strokeWidth={2} /></span>;
   const agent = p.cli && findAgentAdapter(p.cli) ? p.cli : null;
   return <span className="mh-av" data-who="agent" style={style}>{agent ? <img src={agentIcon(agent)} alt="" draggable={false} /> : <span className="mh-av-shell">$</span>}</span>;
 }
@@ -35,7 +35,7 @@ export function Avatars({ people, max = 4 }: { people: readonly HistoryParticipa
 export function WhoLine({ item }: { item: HistoryItem }) {
   const { w } = usePanel();
   const agents = item.participants.filter((p) => p.kind === "agent");
-  const names = agents.map((p) => participantName(p, w.learned.you, w.pl.tacit, w.learned.someone));
+  const names = agents.map((p) => participantName(p, w.learned.you, w.pl.feynest, w.learned.someone));
   const withYou = item.participants.some((p) => p.kind === "you");
   if (!names.length && !withYou) return <span className="mh-who-text">{w.pl.nobodyRecorded}</span>;
   return <span className="mh-who-text">{w.pl.who(names, withYou)}</span>;
@@ -86,21 +86,21 @@ export function LearnChip({ item }: { item: HistoryItem }) {
   return <span className="mh-learn" data-state={state}>{icon}{text}</span>;
 }
 
-/** Who a step is by: the agent a worker update is about, you, Tacit, or the agent that acted. */
-export function stepActor(step: HistoryStep, item: Pick<HistoryItem, "participants">, words: { you: string; tacit: string; someone: string }): { name: string; who: HistoryParticipant | null } {
+/** Who a step is by: the agent a worker update is about, you, Feynest, or the agent that acted. */
+export function stepActor(step: HistoryStep, item: Pick<HistoryItem, "participants">, words: { you: string; feynest: string; someone: string }): { name: string; who: HistoryParticipant | null } {
   const ref = step.actorKind === "system" && step.nodes[0]?.startsWith("terminal:") ? step.nodes[0] : step.actor;
   if (!ref || ref === "user" || ref === "you" || step.actorKind === "user") return { name: words.you, who: { kind: "you", ref: null, name: null, cli: null, acted: 0, asked: false } };
-  if (ref === "system") return { name: words.tacit, who: { kind: "tacit", ref: null, name: null, cli: null, acted: 0, asked: false } };
+  if (ref === "system") return { name: words.feynest, who: { kind: "feynest", ref: null, name: null, cli: null, acted: 0, asked: false } };
   const known = item.participants.find((p) => p.ref === ref) ?? null;
   const who: HistoryParticipant = known ?? { kind: "agent", ref, name: null, cli: step.harness, acted: 0, asked: false };
-  return { name: participantName(who, words.you, words.tacit, words.someone), who };
+  return { name: participantName(who, words.you, words.feynest, words.someone), who };
 }
 
 /** One step as Activity shows it: its kind's glyph, then who and what, with nodes as chips. */
 export function StepLine({ step, item, full = false, cited = false }: { step: HistoryStep; item: Pick<HistoryItem, "participants">; full?: boolean; cited?: boolean }) {
   const { t, w } = usePanel();
   const color = KIND_COLOR[step.kind] ?? "var(--text-muted)";
-  const { name } = stepActor(step, item, { you: w.learned.you, tacit: w.pl.tacit, someone: w.learned.someone });
+  const { name } = stepActor(step, item, { you: w.learned.you, feynest: w.pl.feynest, someone: w.learned.someone });
   const isPrompt = step.kind === "prompt";
   // "terminal:x turn finished" reads "Claude 3 turn finished": the subject is named once, in bold.
   const subject = step.actorKind === "system" && step.nodes[0]?.startsWith("terminal:") ? step.nodes[0] : step.actor;

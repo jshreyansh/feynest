@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { useNavigationPreview } from "../src/workdesk/useNavigationPreview";
 
 test("mouse selection releases the preview on leave; keyboard focus retains it until Escape or blur", async () => {
-  const dom = new JSDOM('<div id="root"></div><button id="outside">Outside</button>', { url: "https://tacit.local" });
+  const dom = new JSDOM('<div id="root"></div><button id="outside">Outside</button>', { url: "https://feynest.local" });
   const previous = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({ window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
     previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));

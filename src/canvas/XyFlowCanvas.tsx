@@ -849,7 +849,7 @@ function XyFlowCanvasInner() {
       const at = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
 
       const file = files[0];
-      const dirPath = window.tacit.fs.getFilePath(file);
+      const dirPath = window.feynest.fs.getFilePath(file);
       if (!dirPath) {
         // A picture dragged out of a web page has no path, only its bytes.
         if (media.length > 0) await placeMediaFiles(media, at);
@@ -858,9 +858,9 @@ function XyFlowCanvasInner() {
 
       // A file from one of this workdesk's folders shows as a tile; a
       // folder is added to the workdesk.
-      const info = await window.tacit.fileTiles.inspect(dirPath).catch(() => null);
+      const info = await window.feynest.fileTiles.inspect(dirPath).catch(() => null);
       if (info?.ok) {
-        const paths = files.map((f) => window.tacit.fs.getFilePath(f)).filter((p): p is string => !!p);
+        const paths = files.map((f) => window.feynest.fs.getFilePath(f)).filter((p): p is string => !!p);
         await showFilesOnCanvas(paths, reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
         return;
       }
@@ -883,7 +883,7 @@ function XyFlowCanvasInner() {
   // A file dragged from the Files panel onto the canvas shows there as a
   // tile, where it's let go. Over a terminal, the terminal takes it.
   const isPanelFileDrag = (event: React.DragEvent) =>
-    Array.from(event.dataTransfer.types).includes("application/x-tacit-file") &&
+    Array.from(event.dataTransfer.types).includes("application/x-feynest-file") &&
     !(event.target as Element).closest?.("[data-handoff-terminal-id]");
   const handleContainerDragOver = (event: React.DragEvent) => {
     if (isPanelFileDrag(event)) {
@@ -896,7 +896,7 @@ function XyFlowCanvasInner() {
   const handleContainerDrop = (event: React.DragEvent) => {
     if (isPanelFileDrag(event)) {
       event.preventDefault();
-      const paths = event.dataTransfer.getData("application/x-tacit-file").split("\n").filter(Boolean);
+      const paths = event.dataTransfer.getData("application/x-feynest-file").split("\n").filter(Boolean);
       void showFilesOnCanvas(paths, reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
       return;
     }

@@ -58,7 +58,7 @@ export function useTaskText(task: Task, field: TextField): TaskTextControl {
       const at = ref.current;
       // Removed while it was open: there's nothing to save it to.
       if (!useTaskStore.getState().tasks[at.id]) return;
-      const result = await window.tacit.tasks.change(at.workdesk, at.id, { op: "text", field, value, ...(rev === undefined ? {} : { rev }) });
+      const result = await window.feynest.tasks.change(at.workdesk, at.id, { op: "text", field, value, ...(rev === undefined ? {} : { rev }) });
       if (result.ok) {
         useTaskStore.getState().put(result.value);
         if (ref.current.id === at.id) setConflict(false);

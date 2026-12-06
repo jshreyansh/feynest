@@ -12,7 +12,7 @@ import { previewKind, UNHELD_PREFIX, type PreviewKind } from "./attachmentPrevie
  * Files sent with a message, as assistant-ui shows them: an image as its
  * picture, any other file as a tile with its thumbnail (a PDF's first page,
  * a video frame), name and type. In the message box each can be removed.
- * Clicking one opens it: images, video, audio, Markdown and text in Tacit's
+ * Clicking one opens it: images, video, audio, Markdown and text in Feynest's
  * viewer, anything else (PDF, slides, documents) in the Mac's Quick Look.
  * The same tiles sit above a sent message.
  */

@@ -1,5 +1,5 @@
 export const RENDER_DIAGNOSTICS_SCHEMA_VERSION =
-  "tacit/render-diagnostics/v0.1" as const;
+  "feynest/render-diagnostics/v0.1" as const;
 
 export interface RenderDiagnosticEventInput {
   kind: string;

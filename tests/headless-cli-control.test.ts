@@ -22,7 +22,7 @@ function initRepo(repoPath: string): void {
     cwd: repoPath,
     stdio: "pipe",
   });
-  execFileSync("git", ["config", "user.name", "Tacit Test"], {
+  execFileSync("git", ["config", "user.name", "Feynest Test"], {
     cwd: repoPath,
     stdio: "pipe",
   });
@@ -34,7 +34,7 @@ function initRepo(repoPath: string): void {
 async function runCli(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
   const { stdout } = await execFileAsync(
     process.execPath,
-    ["--import", "tsx", "cli/tacit.ts", ...args],
+    ["--import", "tsx", "cli/feynest.ts", ...args],
     {
       cwd: repoRoot,
       env: {
@@ -48,11 +48,11 @@ async function runCli(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
   return stdout.trim();
 }
 
-test("tacit CLI preserves TACIT_URL path prefixes for remote routing", async () => {
+test("feynest CLI preserves FEYNEST_URL path prefixes for remote routing", async () => {
   const seenPaths: string[] = [];
   const server = http.createServer((req, res) => {
     seenPaths.push(req.url ?? "");
-    if (req.url === "/tacit/project/list") {
+    if (req.url === "/feynest/project/list") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end("[]");
       return;
@@ -71,11 +71,11 @@ test("tacit CLI preserves TACIT_URL path prefixes for remote routing", async () 
   try {
     const output = await runCli(
       ["project", "list", "--json"],
-      { TACIT_URL: `http://127.0.0.1:${port}/tacit` },
+      { FEYNEST_URL: `http://127.0.0.1:${port}/feynest` },
     );
 
     assert.equal(output, "[]");
-    assert.deepEqual(seenPaths, ["/tacit/project/list"]);
+    assert.deepEqual(seenPaths, ["/feynest/project/list"]);
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((err) => {
@@ -86,7 +86,7 @@ test("tacit CLI preserves TACIT_URL path prefixes for remote routing", async () 
   }
 });
 
-test("tacit workflow CLI drives a Lead-driven workflow init→dispatch→watch→approve→complete→cleanup", async () => {
+test("feyn workflow CLI drives a Lead-driven workflow init→dispatch→watch→approve→complete→cleanup", async () => {
   const workspaceDir = createWorkspaceFixture({});
   const repoPath = path.join(workspaceDir, "repo");
   fs.mkdirSync(repoPath, { recursive: true });
@@ -108,12 +108,12 @@ test("tacit workflow CLI drives a Lead-driven workflow init→dispatch→watch�
     },
   });
 
-  const cliEnv = { TACIT_URL: harness.baseUrl };
+  const cliEnv = { FEYNEST_URL: harness.baseUrl };
 
-  // Lead identity is read from process.env.TACIT_TERMINAL_ID inside the
+  // Lead identity is read from process.env.FEYNEST_TERMINAL_ID inside the
   // headless server (which runs in this test process), not the CLI subprocess.
-  const previousLead = process.env.TACIT_TERMINAL_ID;
-  process.env.TACIT_TERMINAL_ID = "terminal-cli-test-lead";
+  const previousLead = process.env.FEYNEST_TERMINAL_ID;
+  process.env.FEYNEST_TERMINAL_ID = "terminal-cli-test-lead";
 
   try {
     const init = JSON.parse(
@@ -168,7 +168,7 @@ test("tacit workflow CLI drives a Lead-driven workflow init→dispatch→watch�
       run.result_file,
       JSON.stringify(
         {
-          schema_version: "hydra/result/v0.1",
+          schema_version: "axiom/result/v0.1",
           workbench_id: workflowId,
           assignment_id: assignment.id,
           run_id: run.id,
@@ -212,20 +212,20 @@ test("tacit workflow CLI drives a Lead-driven workflow init→dispatch→watch�
     );
     assert.equal(cleaned.ok, true);
     assert.equal(
-      fs.existsSync(path.join(repoPath, ".hydra", "workbenches", workflowId)),
+      fs.existsSync(path.join(repoPath, ".axiom", "workbenches", workflowId)),
       false,
     );
   } finally {
     if (previousLead === undefined) {
-      delete process.env.TACIT_TERMINAL_ID;
+      delete process.env.FEYNEST_TERMINAL_ID;
     } else {
-      process.env.TACIT_TERMINAL_ID = previousLead;
+      process.env.FEYNEST_TERMINAL_ID = previousLead;
     }
     await stopHeadlessServer(harness);
   }
 });
 
-test("tacit workflow reset CLI sends a reset feedback to the headless server", async () => {
+test("feyn workflow reset CLI sends a reset feedback to the headless server", async () => {
   const workspaceDir = createWorkspaceFixture({});
   const repoPath = path.join(workspaceDir, "repo");
   fs.mkdirSync(repoPath, { recursive: true });
@@ -247,9 +247,9 @@ test("tacit workflow reset CLI sends a reset feedback to the headless server", a
     },
   });
 
-  const cliEnv = { TACIT_URL: harness.baseUrl };
-  const previousLead = process.env.TACIT_TERMINAL_ID;
-  process.env.TACIT_TERMINAL_ID = "terminal-cli-reset-test";
+  const cliEnv = { FEYNEST_URL: harness.baseUrl };
+  const previousLead = process.env.FEYNEST_TERMINAL_ID;
+  process.env.FEYNEST_TERMINAL_ID = "terminal-cli-reset-test";
 
   try {
     const init = JSON.parse(
@@ -287,7 +287,7 @@ test("tacit workflow reset CLI sends a reset feedback to the headless server", a
 
     // Verify the feedback file was actually written by the server
     const feedbackPath = path.join(
-      repoPath, ".hydra", "workbenches", workflowId, "dispatches", "dev", "feedback.md",
+      repoPath, ".axiom", "workbenches", workflowId, "dispatches", "dev", "feedback.md",
     );
     assert.ok(fs.existsSync(feedbackPath));
     assert.match(fs.readFileSync(feedbackPath, "utf-8"), /Try again with extra care/);
@@ -297,15 +297,15 @@ test("tacit workflow reset CLI sends a reset feedback to the headless server", a
     ], cliEnv);
   } finally {
     if (previousLead === undefined) {
-      delete process.env.TACIT_TERMINAL_ID;
+      delete process.env.FEYNEST_TERMINAL_ID;
     } else {
-      process.env.TACIT_TERMINAL_ID = previousLead;
+      process.env.FEYNEST_TERMINAL_ID = previousLead;
     }
     await stopHeadlessServer(harness);
   }
 });
 
-test("tacit worktree CLI creates, lists, and removes headless worktrees", async () => {
+test("feyn worktree CLI creates, lists, and removes headless worktrees", async () => {
   const workspaceDir = createWorkspaceFixture({});
   const repoPath = path.join(workspaceDir, "repo");
   fs.mkdirSync(repoPath, { recursive: true });
@@ -316,7 +316,7 @@ test("tacit worktree CLI creates, lists, and removes headless worktrees", async 
     projectScanner: new ProjectScanner(),
   });
 
-  const cliEnv = { TACIT_URL: harness.baseUrl };
+  const cliEnv = { FEYNEST_URL: harness.baseUrl };
 
   try {
     const created = JSON.parse(

@@ -53,7 +53,7 @@ const ALL_KINDS: readonly NodeEventKind[] = [
   "subagent_finished",
 ];
 
-/** Kinds that only exist for an agent whose turns Tacit tracks. */
+/** Kinds that only exist for an agent whose turns Feynest tracks. */
 const TURN_KINDS: ReadonlySet<NodeEventKind> = new Set([
   "turn_started",
   "turn_completed",
@@ -62,7 +62,7 @@ const TURN_KINDS: ReadonlySet<NodeEventKind> = new Set([
 ]);
 
 /**
- * Agents whose turns reach Tacit (hooks or session files). Antigravity and
+ * Agents whose turns reach Feynest (hooks or session files). Antigravity and
  * Gemini don't yet (SHR-108), and a shell has no turns.
  */
 const TURN_TRACKED: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "kimi", "wuu"]);
@@ -125,7 +125,7 @@ export async function waitForNodes(deps: NodeWaitDeps, body: unknown): Promise<N
         fail(
           400,
           "unsupported_harness",
-          `"${id}" is ${what}, and Tacit can't see its turns, so waiting for them would only time out. Wait for "closed" instead, check it with get_node_state, or have it tell you with emit_event when it's done.`,
+          `"${id}" is ${what}, and Feynest can't see its turns, so waiting for them would only time out. Wait for "closed" instead, check it with get_node_state, or have it tell you with emit_event when it's done.`,
         );
       }
     }

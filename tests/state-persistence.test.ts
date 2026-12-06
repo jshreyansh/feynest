@@ -5,9 +5,9 @@ import path from "path";
 import os from "os";
 import { StatePersistence } from "../electron/state-persistence.ts";
 import {
-  getTacitDataDir,
-  resolveTacitPortFile,
-} from "../shared/tacit-instance.ts";
+  getFeynestDataDir,
+  resolveFeynestPortFile,
+} from "../shared/feynest-instance.ts";
 
 test("save writes atomically via tmp+rename", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tc-state-"));
@@ -40,33 +40,33 @@ test("save with skipRestore flag", () => {
   fs.rmSync(dir, { recursive: true });
 });
 
-test("getTacitDataDir separates prod and dev state directories", () => {
+test("getFeynestDataDir separates prod and dev state directories", () => {
   assert.equal(
-    getTacitDataDir("prod"),
-    path.join(os.homedir(), ".tacit"),
+    getFeynestDataDir("prod"),
+    path.join(os.homedir(), ".feynest"),
   );
   assert.equal(
-    getTacitDataDir("dev"),
-    path.join(os.homedir(), ".tacit-dev"),
-  );
-});
-
-test("resolveTacitPortFile defaults to the prod instance port file", () => {
-  assert.equal(
-    resolveTacitPortFile({}),
-    path.join(os.homedir(), ".tacit", "port"),
+    getFeynestDataDir("dev"),
+    path.join(os.homedir(), ".feynest-dev"),
   );
 });
 
-test("resolveTacitPortFile respects TACIT_INSTANCE and TACIT_PORT_FILE", () => {
+test("resolveFeynestPortFile defaults to the prod instance port file", () => {
   assert.equal(
-    resolveTacitPortFile({ TACIT_INSTANCE: "dev" }),
-    path.join(os.homedir(), ".tacit-dev", "port"),
+    resolveFeynestPortFile({}),
+    path.join(os.homedir(), ".feynest", "port"),
+  );
+});
+
+test("resolveFeynestPortFile respects FEYNEST_INSTANCE and FEYNEST_PORT_FILE", () => {
+  assert.equal(
+    resolveFeynestPortFile({ FEYNEST_INSTANCE: "dev" }),
+    path.join(os.homedir(), ".feynest-dev", "port"),
   );
   assert.equal(
-    resolveTacitPortFile({
-      TACIT_INSTANCE: "prod",
-      TACIT_PORT_FILE: "/tmp/custom-port-file",
+    resolveFeynestPortFile({
+      FEYNEST_INSTANCE: "prod",
+      FEYNEST_PORT_FILE: "/tmp/custom-port-file",
     }),
     "/tmp/custom-port-file",
   );

@@ -17,8 +17,8 @@ if (!run.includes(`${path.sep}Library${path.sep}Caches${path.sep}`)) throw Error
 const ports = JSON.parse(fs.readFileSync(path.join(run, "ports.json"), "utf8"));
 const seeded = JSON.parse(fs.readFileSync(path.join(run, "seeded"), "utf8"));
 const { workdesk } = seeded;
-const tacitDir = path.join(run, "home", ".tacit-dev");
-const [apiPort, , auth] = fs.readFileSync(path.join(tacitDir, "port"), "utf8").trim().split("\n");
+const feynestDir = path.join(run, "home", ".feynest-dev");
+const [apiPort, , auth] = fs.readFileSync(path.join(feynestDir, "port"), "utf8").trim().split("\n");
 const out = path.join(run, "verify");
 fs.mkdirSync(out, { recursive: true });
 const state = path.join(out, "state.json");
@@ -78,7 +78,7 @@ async function pickLayer(name) {
   await page.locator('.mp-vtabs [role=tab][data-tab="notes"]').click();
   await page.waitForTimeout(400);
 }
-const view = () => page.evaluate((w) => window.tacit.memory.view({ workdeskId: w, worktrees: [] }), workdesk);
+const view = () => page.evaluate((w) => window.feynest.memory.view({ workdeskId: w, worktrees: [] }), workdesk);
 const noteByName = async (name) => {
   const v = await view();
   const all = JSON.stringify(v);
@@ -88,7 +88,7 @@ async function newAgent(where) {
   const t = await api("POST", "/terminal/create", { worktree: where, type: "codex" });
   const id = t.id ?? t.terminalId ?? t.terminal?.id;
   for (let i = 0; i < 120; i++) {
-    const b = await page.evaluate((x) => window.tacit.memory.launchBrief(x), id);
+    const b = await page.evaluate((x) => window.feynest.memory.launchBrief(x), id);
     if (b) return { id, brief: b };
     await page.waitForTimeout(1000);
   }
@@ -197,7 +197,7 @@ try {
     await openMemory();
     await pickLayer("Workdesk");
     const agent = remembered.freshAgent ?? agentMain;
-    const brief = await page.evaluate((x) => window.tacit.memory.launchBrief(x), agent);
+    const brief = await page.evaluate((x) => window.feynest.memory.launchBrief(x), agent);
     assert.ok(brief, "agent has no brief");
     await page.locator(".mp-seen select").selectOption(agent);
     await page.waitForTimeout(800);
@@ -216,7 +216,7 @@ try {
     await page.locator('.mp-npick[data-place="workdesk"]').click();
     await page.locator('.mp-vtabs [role=tab][data-tab="history"]').click();
     await page.locator(".mh-record").waitFor();
-    const recordDir = path.join(tacitDir, "record");
+    const recordDir = path.join(feynestDir, "record");
     const lines = () => fs.readdirSync(recordDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).flatMap((f) => fs.readFileSync(path.join(recordDir, f), "utf8").split("\n").filter(Boolean));
     const mention = (id) => lines().filter((l) => l.includes(id)).length;
     if (stage === "pause") {
@@ -236,7 +236,7 @@ try {
     }
     if (stage === "paused-after-restart") {
       await page.getByText("Recording paused for this workdesk", { exact: true }).waitFor();
-      assert.equal((await page.evaluate((w) => window.tacit.history.list(w), workdesk)).paused, true);
+      assert.equal((await page.evaluate((w) => window.feynest.history.list(w), workdesk)).paused, true);
       const muted = await newAgent(await mainPath());
       await page.waitForTimeout(3000);
       await shot("01-still-paused");
@@ -289,7 +289,7 @@ try {
     // A recorded session (a run with real capture entries) is findable by
     // recall, then Forget in History removes it from History and recall.
     const goal = `Quokka lantern probe ${Date.now()}`;
-    const started = await page.evaluate((g) => window.tacit.run.start(g), goal);
+    const started = await page.evaluate((g) => window.feynest.run.start(g), goal);
     assert.ok(started, "run did not start");
     const inRun = await newAgent(await mainPath());
     await page.waitForTimeout(2500);
@@ -309,7 +309,7 @@ try {
     if (await dialog.isVisible()) await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     assert.match(refusal, /End the active recording/, `active recording forget not refused: ${refusal}`);
     pass("an active recording can't be forgotten", { refusal });
-    await page.evaluate(() => window.tacit.run.end());
+    await page.evaluate(() => window.feynest.run.end());
     await page.waitForTimeout(2500);
     const before = await hit();
     assert.ok(before.length > 0, "recall does not find the recorded session");
@@ -323,7 +323,7 @@ try {
     assert.equal(await page.locator(".mh-row").filter({ hasText: goal }).count(), 0, "forgotten session still in History");
     const after = await hit();
     assert.equal(after.length, 0, `recall still finds the forgotten session: ${JSON.stringify(after).slice(0, 300)}`);
-    const list = await page.evaluate((w) => window.tacit.history.list(w), workdesk);
+    const list = await page.evaluate((w) => window.feynest.history.list(w), workdesk);
     assert.ok(!JSON.stringify(list).includes("Quokka"), "history.list still has it");
     keep("forgottenRun", { goal, agent: inRun.id });
     pass("Forget session removes it from History and recall", { goal });
@@ -334,9 +334,9 @@ try {
     assert.ok(goal, "run the forget-run stage first");
     const hits = (await recall(agentMain, goal.split(" ").slice(0, 3).join(" "), { limit: 20 })).results.filter((r) => JSON.stringify(r).includes("Quokka"));
     assert.equal(hits.length, 0, "forgotten session came back after restart");
-    const list = await page.evaluate((w) => window.tacit.history.list(w), workdesk);
+    const list = await page.evaluate((w) => window.feynest.history.list(w), workdesk);
     assert.ok(!JSON.stringify(list).includes("Quokka"), "forgotten session back in History after restart");
-    const recordText = fs.readdirSync(path.join(tacitDir, "record")).filter((f) => f.endsWith(".jsonl")).map((f) => fs.readFileSync(path.join(tacitDir, "record", f), "utf8")).join("");
+    const recordText = fs.readdirSync(path.join(feynestDir, "record")).filter((f) => f.endsWith(".jsonl")).map((f) => fs.readFileSync(path.join(feynestDir, "record", f), "utf8")).join("");
     assert.ok(!recordText.includes("Quokka"), "forgotten text still in the record files");
     pass("forgotten session stays out of recall, History and the record files after restart", { rows: list.items.length });
   }

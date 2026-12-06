@@ -5,7 +5,7 @@ import { briefingTitle, chatTitle, duration, filterChatHistory, projectName, rel
 const entry = (over: Partial<Parameters<typeof filterChatHistory>[0][number]>) => ({
   sessionId: "s",
   provider: "claude",
-  projectDir: "/Users/me/tacit",
+  projectDir: "/Users/me/feynest",
   filePath: "/x.jsonl",
   firstPrompt: "",
   startedAt: "2026-10-17T10:00:00Z",

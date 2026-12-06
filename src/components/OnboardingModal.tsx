@@ -25,7 +25,7 @@ import opencodeIcon from "../assets/dock-icons/opencode.png";
  *
  * It used to ask three, all singular: one space, one agent, one browser. Someone
  * who finished it had one folder and one agent open — which is a worse terminal.
- * What Tacit does that a terminal cannot is run several agents at once where you
+ * What Feynest does that a terminal cannot is run several agents at once where you
  * can see all of them, so both remaining steps ask for several, and the last
  * thing you press opens the canvas with everything on it. There is no summary
  * screen: the payoff is the view, not a list of what was configured.
@@ -162,7 +162,7 @@ export function OnboardingModal() {
 
   const addFolders = useCallback(
     async (mode: "create" | "open") => {
-      const api = window.tacit?.project;
+      const api = window.feynest?.project;
       if (!api) return;
       setBusy(true);
       try {
@@ -186,7 +186,7 @@ export function OnboardingModal() {
       // Read now: after the first await the drop's items are gone.
       const paths = [...event.dataTransfer.items].flatMap((item) => {
         const file = item.kind === "file" && item.webkitGetAsEntry()?.isDirectory ? item.getAsFile() : null;
-        const path = file && window.tacit.fs.getFilePath(file);
+        const path = file && window.feynest.fs.getFilePath(file);
         return path ? [path] : [];
       });
       if (paths.length === 0) {
@@ -231,7 +231,7 @@ export function OnboardingModal() {
 
   if (!open || closed.current) return null;
 
-  const home = window.tacit?.app.homePath ?? "";
+  const home = window.feynest?.app.homePath ?? "";
   const into = folders.find((f) => f.id === target) ?? folders[0] ?? null;
   const runs = manager && picked.includes(manager) ? manager : null;
   const noneInstalled = agents.every((a) => availability[a.id]?.installed === false);

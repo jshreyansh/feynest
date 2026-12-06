@@ -138,8 +138,8 @@ export function CantPreview({ path, info, reason }: { path: string; info: FileTi
         {info?.ok ? ` · ${formatFileSize(info.size)}` : ""}
       </span>
       <span className="mt-1 flex gap-1.5">
-        <FileActionButton label={t.file_tile_quick_look} onClick={() => void window.tacit.fileTiles.quickLook(path)} />
-        <FileActionButton label={t.file_tile_open_in_app} onClick={() => void window.tacit.fileTiles.openInApp(path)} />
+        <FileActionButton label={t.file_tile_quick_look} onClick={() => void window.feynest.fileTiles.quickLook(path)} />
+        <FileActionButton label={t.file_tile_open_in_app} onClick={() => void window.feynest.fileTiles.openInApp(path)} />
       </span>
     </div>
   );
@@ -219,7 +219,7 @@ export function TextPreview({
   useEffect(() => {
     if (dirtyRef.current) return;
     let cancelled = false;
-    window.tacit.fs
+    window.feynest.fs
       .readFile(path)
       .then((result) => {
         if (cancelled) return;
@@ -245,7 +245,7 @@ export function TextPreview({
     const next = contentRef.current;
     if (next === null || !dirtyRef.current) return;
     try {
-      await window.tacit.fs.writeFile(path, next);
+      await window.feynest.fs.writeFile(path, next);
       setSaved(next);
     } catch (err) {
       useNotificationStore.getState().notify("error", t.file_tile_save_failed(err instanceof Error ? err.message : String(err)));
@@ -288,7 +288,7 @@ export function TextPreview({
           path={`tile:${path}`}
           value={content}
           language={guessLanguage(path)}
-          theme={theme === "dark" ? "tacit-dark" : "tacit-light"}
+          theme={theme === "dark" ? "feynest-dark" : "feynest-light"}
           onChange={(v) => setContent(v ?? "")}
           onMount={(editor, monaco) => {
             editorRef.current = editor;

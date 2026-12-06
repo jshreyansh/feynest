@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Memory, direction B: Review desk</title>
 <link rel="stylesheet" href="shared/fonts.css">
-<link rel="stylesheet" href="shared/tacit.css">
+<link rel="stylesheet" href="shared/feynest.css">
 <style>
 /* Direction B: Memory is a work surface. A review queue for what changed, a table for what's kept,
    and a page for what each agent started with. */
@@ -208,7 +208,7 @@ function queue() {
       const its = items.filter((i) => i.group === g.id);
       if (!its.length) return "";
       return `<div class="grp"><div class="grp-h"><span class="ic">${icon(g.icon)}</span><b>${esc(g.title)}</b>${g.id.startsWith("run") && its.some((i) => !i.done) ? `<button class="all" data-saveall="${g.id}">Save all</button>` : "<span></span>"}<small>${esc(g.sub)}</small></div>` +
-        its.map((it) => `<button class="qi ${S.cur === it.id ? "on" : ""} ${it.done ? "done" : ""}" data-cur="${it.id}"><span class="scope-dot" style="background:${SCOPES[itemScope(it)].color}"></span><span><div class="t">${esc(itemTitle(it))}</div><div class="m">${it.type === "proposal" ? `<span>${KINDS[it.p.kind].one}</span><span>to ${SCOPES[it.p.scope].label}</span>` : it.type === "replaced" ? `<span>${it.n.inferred ? "Tacit guessed the replacement" : "Replaced"}</span><span>${esc(it.n.replacedAt)}</span>` : `<span>10 saved unchanged in a row</span>`}${it.done ? `<span class="res ${it.done}">${{ saved: "Saved", rejected: "Rejected", kept: "Kept", ok: "Left outdated", auto: "Switched on", no: "Still asking" }[it.done]}</span>` : ""}</div></span></button>`).join("") + "</div>";
+        its.map((it) => `<button class="qi ${S.cur === it.id ? "on" : ""} ${it.done ? "done" : ""}" data-cur="${it.id}"><span class="scope-dot" style="background:${SCOPES[itemScope(it)].color}"></span><span><div class="t">${esc(itemTitle(it))}</div><div class="m">${it.type === "proposal" ? `<span>${KINDS[it.p.kind].one}</span><span>to ${SCOPES[it.p.scope].label}</span>` : it.type === "replaced" ? `<span>${it.n.inferred ? "Feynest guessed the replacement" : "Replaced"}</span><span>${esc(it.n.replacedAt)}</span>` : `<span>10 saved unchanged in a row</span>`}${it.done ? `<span class="res ${it.done}">${{ saved: "Saved", rejected: "Rejected", kept: "Kept", ok: "Left outdated", auto: "Switched on", no: "Still asking" }[it.done]}</span>` : ""}</div></span></button>`).join("") + "</div>";
     }).join("") +
     `<div class="keys"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">S</span> save</span><span><span class="kbd">E</span> edit</span><span><span class="kbd">R</span> reject</span></div>`;
   document.querySelectorAll("[data-cur]").forEach((b) => (b.onclick = () => { S.cur = b.dataset.cur; queue(); desk(); }));
@@ -237,7 +237,7 @@ function desk() {
           <div><h3>${icon("layers")}What saving it changes</h3>
             <div class="effect">
               <div class="lane"><span>Joins</span><span><b>${SCOPES[p.scope].label}</b>, ${p.scope === "you" ? "every workdesk" : esc(SCOPES[p.scope].place)}. ${same ? `Sits with ${same} other decisions.` : ""}</span></div>
-              <div class="lane"><span>Who gets it</span><span>${p.scope === "worktree" ? "Agents on the compounding-memory branch" : p.scope === "folder" ? "Every agent working in tacit" : p.scope === "you" ? "Every agent, on every workdesk" : "Every agent on this workdesk"}, from their next start.</span></div>
+              <div class="lane"><span>Who gets it</span><span>${p.scope === "worktree" ? "Agents on the compounding-memory branch" : p.scope === "folder" ? "Every agent working in feynest" : p.scope === "you" ? "Every agent, on every workdesk" : "Every agent on this workdesk"}, from their next start.</span></div>
               <div class="lane"><span>Replaces</span><span>${p.replaces ? esc(byId[p.replaces].title) : "Nothing. No current note says otherwise."}</span></div>
               ${p.kind === "procedure" ? `<div class="lane"><span>Strength</span><span>Provisional. Proven after 2 verified uses on different tasks; then it can update on its own if you allow it.</span></div>` : ""}
             </div>
@@ -251,14 +251,14 @@ function desk() {
           ${p.kind !== "procedure" && p.reason !== "you-scope" ? `<label title="Rejecting or undoing one sends this kind back to asking"><input type="checkbox" data-autokind="${p.kind}" ${S.autoKind[p.kind] ? "checked" : ""}>Save ${KINDS[p.kind].many.toLowerCase()} without asking</label>` : `<span class="hint">${p.reason === "you-scope" ? "Notes about you always wait for you." : "Procedures wait until proven."}</span>`}
         </div>
       </article>
-      ${p.confirmations ? `<div class="after">${icon("history")}<span>You've saved ${p.confirmations} decisions unchanged in a row. At 10, Tacit will offer to stop asking.</span></div>` : ""}
+      ${p.confirmations ? `<div class="after">${icon("history")}<span>You've saved ${p.confirmations} decisions unchanged in a row. At 10, Feynest will offer to stop asking.</span></div>` : ""}
     </div>`;
   } else if (it.type === "replaced") {
     const o = it.n, n = byId[o.replacedBy];
     el.innerHTML = `<div class="sheet">
       <div class="crumbs">${icon("history")}<span>Replaced ${esc(o.replacedAt)}</span><span class="sep">/</span>${scopeLine(o.scope)}</div>
       <article class="big">
-        <div class="head"><div class="kind"><span class="pill out">Outdated</span><span class="pill">${KINDS[o.kind].one}</span>${o.inferred ? `<span class="pill" style="color:var(--need);background:var(--need-soft)">Tacit guessed this</span>` : ""}</div>
+        <div class="head"><div class="kind"><span class="pill out">Outdated</span><span class="pill">${KINDS[o.kind].one}</span>${o.inferred ? `<span class="pill" style="color:var(--need);background:var(--need-soft)">Feynest guessed this</span>` : ""}</div>
           <h2>Is “${esc(o.title)}” still true?</h2>
           <p class="rule" style="color:var(--text-secondary)">${esc(o.replacedHow)} New agents stop getting the old note. Nothing is deleted.</p>
         </div>
@@ -284,7 +284,7 @@ function decide(it, act) {
   if (act === "edit") { toast("Opens the editor in place; Save keeps your wording."); return; }
   it.done = act;
   let undo = () => { it.done = null; S.cur = it.id; render(); };
-  let msg = { saved: `Saved to ${SCOPES[itemScope(it)].label}. Agents get it from their next start.`, rejected: "Rejected. The curator won't propose it again.", ok: "Left outdated.", kept: "Kept. Both notes are current again.", auto: "Facts now save on their own.", no: "Tacit will keep asking." }[act];
+  let msg = { saved: `Saved to ${SCOPES[itemScope(it)].label}. Agents get it from their next start.`, rejected: "Rejected. The curator won't propose it again.", ok: "Left outdated.", kept: "Kept. Both notes are current again.", auto: "Facts now save on their own.", no: "Feynest will keep asking." }[act];
   if (act === "kept") { it.n.status = "active"; const u = undo; undo = () => { it.n.status = "outdated"; u(); }; }
   next(); toast(msg, undo);
 }
@@ -340,8 +340,8 @@ function drawer() {
   const led = ledger[n.id] || [
     { at: n.fromWhen, type: "proposed", by: n.learnedBy, text: `${n.learnedBy === "you" ? "You wrote it" : `${n.learnedBy} proposed it`} from ${n.from}.` },
     ...(n.learnedBy !== "you" ? [{ at: n.fromWhen, type: "admitted", by: "you", text: "You approved it." }] : []),
-    ...(n.status === "outdated" ? [{ at: n.replacedAt, type: "superseded", by: "Tacit", text: `Replaced by “${byId[n.replacedBy].title}”.` }] : []),
-    { at: n.lastUsed, type: "served", by: "Tacit", text: `Given to agents ${n.used} times.` },
+    ...(n.status === "outdated" ? [{ at: n.replacedAt, type: "superseded", by: "Feynest", text: `Replaced by “${byId[n.replacedBy].title}”.` }] : []),
+    { at: n.lastUsed, type: "served", by: "Feynest", text: `Given to agents ${n.used} times.` },
   ];
   const T = { note: "Note", why: "Why it exists", history: `History (${n.version})` };
   el.innerHTML = `<div class="dr"><button class="x" data-close aria-label="Close">${icon("x")}</button>
@@ -371,7 +371,7 @@ function agentsView() {
   const stale = a.got.filter((id) => byId[id]?.status === "outdated");
   const per = SCOPE_ORDER.map((s) => [s, a.got.filter((id) => byId[id]?.scope === s).length]);
   document.getElementById("brief").innerHTML = `<h2>What ${esc(a.name)} started with</h2>
-    <div class="sub">${a.cli}, started ${esc(a.started)}. ${a.words.toLocaleString()} words from Tacit's memory${a.native ? `, plus ${a.native} files of Claude's own memory that it loads itself` : ""}.</div>
+    <div class="sub">${a.cli}, started ${esc(a.started)}. ${a.words.toLocaleString()} words from Feynest's memory${a.native ? `, plus ${a.native} files of Claude's own memory that it loads itself` : ""}.</div>
     ${stale.length ? `<div class="warn">${stale.map((id) => `<b>“${esc(byId[id].title)}”</b> went outdated after it started.`).join(" ")} It may still act on it. <a href="#" style="color:var(--link)">Tell it in its chat</a></div>` : ""}
     <div class="budget">${per.map(([s, c]) => `<span style="flex:${c};background:${SCOPES[s].color}"></span>`).join("")}<span style="flex:${a.listed.length};background:#3a3836"></span></div>
     <div class="blegend">${per.map(([s, c]) => `<span><span class="scope-dot" style="background:${SCOPES[s].color}"></span>${SCOPES[s].label} ${c}</span>`).join("")}<span><span class="scope-dot" style="background:#3a3836"></span>Title only ${a.listed.length}</span>${a.omitted ? `<span>Left out for room ${a.omitted}</span>` : ""}</div>
@@ -403,7 +403,7 @@ if (params.get("cur")) S.cur = params.get("cur");
 if (params.get("agent")) S.agent = params.get("agent");
 if (params.get("dtab")) S.dtab = params.get("dtab");
 render();
-UI.positions("Review desk", {"A": "A chat counts as an episode for decisions and corrections only. Procedures come only from tasks with checks.", "B": "The curator reads corrections from the conversation. \"Remember this\" in a chat adds a card to Review straight away.", "C": "Search lives in Notes with layer, kind and status filters, by meaning. Each replacement arrives in Review as an old/new diff to accept or undo. The local model is offered in curator settings.", "D": "Visible while it runs: a tile on the canvas, like any agent. Memory shows its status strip, its history and Open its terminal.", "E": "One compact card per run in Needs you; it opens the Review tab, where every proposal gets a full card with its evidence.", "F": "Each card has \"Save decisions without asking\". After ten unchanged saves an \"Ask less often\" item offers it. A reject or undo turns it off again. Procedures become proven after 2 verified uses.", "G": "No SKILL.md in v1. Agents get memory through Tacit's tools; Tacit never writes into a CLI's own memory folder (shown read-only).", "H": "Four of the five seeds appear here as sample notes and proposals. You'd pick 2 or 3 to start with."});
+UI.positions("Review desk", {"A": "A chat counts as an episode for decisions and corrections only. Procedures come only from tasks with checks.", "B": "The curator reads corrections from the conversation. \"Remember this\" in a chat adds a card to Review straight away.", "C": "Search lives in Notes with layer, kind and status filters, by meaning. Each replacement arrives in Review as an old/new diff to accept or undo. The local model is offered in curator settings.", "D": "Visible while it runs: a tile on the canvas, like any agent. Memory shows its status strip, its history and Open its terminal.", "E": "One compact card per run in Needs you; it opens the Review tab, where every proposal gets a full card with its evidence.", "F": "Each card has \"Save decisions without asking\". After ten unchanged saves an \"Ask less often\" item offers it. A reject or undo turns it off again. Procedures become proven after 2 verified uses.", "G": "No SKILL.md in v1. Agents get memory through Feynest's tools; Feynest never writes into a CLI's own memory folder (shown read-only).", "H": "Four of the five seeds appear here as sample notes and proposals. You'd pick 2 or 3 to start with."});
 </script>
 </body>
 </html>

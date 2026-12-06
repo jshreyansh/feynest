@@ -25,7 +25,7 @@ function installGlobals(generateSummary: () => Promise<SummaryResult>) {
     },
   };
 
-  const tacit = {
+  const feynest = {
     app: {
       platform: "darwin" as const,
     },
@@ -37,8 +37,8 @@ function installGlobals(generateSummary: () => Promise<SummaryResult>) {
   const target = new EventTarget();
   const mockWindow = Object.assign(target, {
     navigator,
-    tacit,
-  }) as Window & { tacit: typeof tacit };
+    feynest,
+  }) as Window & { feynest: typeof feynest };
 
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,

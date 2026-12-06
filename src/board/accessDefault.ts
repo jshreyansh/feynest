@@ -1,7 +1,7 @@
 /** What your new drawings start as for agents: yours, on this Mac. */
 import type { BoardAgentAccess } from "../types/board";
 
-const KEY = "tacit.board.agents";
+const KEY = "feynest.board.agents";
 
 export function agentsDefault(): BoardAgentAccess {
   try {

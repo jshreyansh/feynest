@@ -1,17 +1,17 @@
-import { RESULT_SCHEMA_VERSION, validateRunResult, type RunResult } from "../hydra/src/protocol";
+import { RESULT_SCHEMA_VERSION, validateRunResult, type RunResult } from "../axiom/src/protocol";
 
 /**
- * A hand-off along a wire, tracked by Hydra's result contract.
+ * A hand-off along a wire, tracked by Axiom's result contract.
  *
- * The receiver gets a task sheet in its own worktree, under `.hydra/` like a
- * Hydra workbench, and is asked to finish by writing `report.md` and then a
- * `result.json` in Hydra's schema (hydra/src/protocol.ts): outcome completed,
- * stuck with a reason, or error. Tacit checks for the result, validates it
- * with Hydra's own validator, and sends the outcome and the start of the
+ * The receiver gets a task sheet in its own worktree, under `.axiom/` like a
+ * Axiom workbench, and is asked to finish by writing `report.md` and then a
+ * `result.json` in Axiom's schema (axiom/src/protocol.ts): outcome completed,
+ * stuck with a reason, or error. Feynest checks for the result, validates it
+ * with Axiom's own validator, and sends the outcome and the start of the
  * report back to whoever handed the work off. A stuck result is also put in
  * front of the user. Free text is never parsed for the outcome.
  *
- * What this doesn't do, and Hydra's own dispatch does: give the work a fresh
+ * What this doesn't do, and Axiom's own dispatch does: give the work a fresh
  * worktree and hold its merge for approval. The receiver here is an agent
  * the user wired up, already working in its own folder.
  */
@@ -66,7 +66,7 @@ export function taskSheet(input: {
   return [
     `# Hand-off from ${handoff.senderTitle}`,
     "",
-    `Handed off over a wire on the Tacit canvas, by ${handoff.senderTitle} (terminal ${handoff.senderId}) to ${handoff.targetTitle} (terminal ${handoff.targetId}). It is tracked because ${why}.`,
+    `Handed off over a wire on the Feynest canvas, by ${handoff.senderTitle} (terminal ${handoff.senderId}) to ${handoff.targetTitle} (terminal ${handoff.targetId}). It is tracked because ${why}.`,
     "",
     "## The work",
     "",
@@ -106,7 +106,7 @@ export function trackedNotice(handoff: TrackedHandoff, why: string): string {
 
 /** To the receiver after a restart, when its tracked hand-off has no result yet. */
 export function restartReminder(handoff: TrackedHandoff): string {
-  return `[Tacit restarted while you were on the tracked hand-off from ${handoff.senderTitle}. If it isn't finished, carry on. When you finish, or if you get stuck, write ${handoff.dir}/report.md and then ${handoff.dir}/result.json as your task sheet (${handoff.dir}/task.md) says.]`;
+  return `[Feynest restarted while you were on the tracked hand-off from ${handoff.senderTitle}. If it isn't finished, carry on. When you finish, or if you get stuck, write ${handoff.dir}/report.md and then ${handoff.dir}/result.json as your task sheet (${handoff.dir}/task.md) says.]`;
 }
 
 export function outcomeText(handoff: TrackedHandoff, result: RunResult, report: string | null): string {

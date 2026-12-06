@@ -1,5 +1,5 @@
 /**
- * Tacit at work, around the agent's own icon: three small tiles orbit it in
+ * Feynest at work, around the agent's own icon: three small tiles orbit it in
  * depth (passing behind it and in front), now and then line up evenly around
  * it, and once a round fly into it and merge (the icon swells for a beat)
  * before bursting back out. Everything is a function of time.

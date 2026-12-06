@@ -35,7 +35,7 @@ export type ChatEvent =
   /** The agent asks before using a tool; the turn waits for an answer. */
   | { kind: "approval_request"; requestId: string; toolName: string; input: unknown; toolCallId?: string }
   | { kind: "approval_settled"; requestId: string }
-  /** An ask Tacit answered itself because the person chose Full access; `what` is what it allowed. */
+  /** An ask Feynest answered itself because the person chose Full access; `what` is what it allowed. */
   | { kind: "auto_allowed"; id: string; what: string }
   | { kind: "turn_ended"; outcome: "success" | "error" | "interrupted"; error?: string; durationMs?: number; housekeeping?: boolean }
   /** How full the agent's context window is, in tokens; `window` when the agent says. */
@@ -95,7 +95,7 @@ export type ApprovalDecision = "allow_once" | "allow_always" | "deny";
 
 /** A file sent with a message; the agent reads it from its path. */
 export interface ChatAttachment {
-  /** Set while Tacit holds the file, so the chat can open it. */
+  /** Set while Feynest holds the file, so the chat can open it. */
   id?: string;
   name: string;
   path: string;

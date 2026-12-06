@@ -22,7 +22,7 @@ import { startTaskFromNote } from "../tasks/noteTask";
  */
 
 type RailTool = BoardTool | "select" | "hand" | "file";
-const isMac = (window.tacit?.app.platform ?? "darwin") === "darwin";
+const isMac = (window.feynest?.app.platform ?? "darwin") === "darwin";
 const MOD = isMac ? "⌘" : "Ctrl";
 
 export const RAIL_TOOLS: Array<{ id: RailTool; key: string; num: number }> = [

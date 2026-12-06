@@ -10,7 +10,7 @@ v1 is **confirm-only**: every proposal is held for the person's review. Automati
 | local | r2 selection + Qwen3 1.7B picks a procedure's command | the llama.cpp runtime exists **and** the model's SHA-256 matches |
 | agent | an open Claude or OpenCode terminal in the same workdesk | the terminal is open and runs the chosen CLI |
 
-Main owns the state in `electron/curator-setup.ts`. The renderer reaches it only through `window.tacit.curator`: status, choose, downloadModel, cancelDownload, removeModel, cancelRun and onChanged. The panel UI waits for T-31.
+Main owns the state in `electron/curator-setup.ts`. The renderer reaches it only through `window.feynest.curator`: status, choose, downloadModel, cancelDownload, removeModel, cancelRun and onChanged. The panel UI waits for T-31.
 
 ## Local runner
 
@@ -19,7 +19,7 @@ Main owns the state in `electron/curator-setup.ts`. The renderer reaches it only
   - The download is resumable with `Range` and lands in `userData/curator/models`.
   - It is removable. A digest mismatch deletes the download.
   - A file already on disk is hashed again whenever its size or modification time changes.
-  - In development, the cached copy in `~/Library/Caches/tacit-curator-eval` (or `TACIT_CURATOR_MODEL`; never under `/tmp`, which a restart wipes) is used in place and never removed.
+  - In development, the cached copy in `~/Library/Caches/feynest-curator-eval` (or `FEYNEST_CURATOR_MODEL`; never under `/tmp`, which a restart wipes) is used in place and never removed.
 - **What the model decides.** Only which exact command span of the person's correction a procedure runs. It uses the r2 flags and a JSON schema whose `command` is an enum of those spans. Anything else is rejected and the procedure is dropped.
 - **Sources.** These are durable capture entries (`EpisodeService.sources`). Only uninjected prompts typed by the person count as the person's words. Agent text, injected text and web reads never do.
 - **Process.** `execFile` with no shell. The environment is just `PATH`, `HOME` and `LANG`. The timeout is 3 minutes, and a cancel kills the process.
@@ -47,9 +47,9 @@ Main owns the state in `electron/curator-setup.ts`. The renderer reaches it only
 - **What is never bundled.** The model.
 - **Build and checks.** Build it with `node scripts/build-curator-runtime.mjs`, which needs git, cmake and Xcode CLT, plus network access for the clone.
   - `beforePack` refuses to package until that build exists and matches its manifest: hashes, `lipo` architecture, system-only links (no curl or TLS even from the system), and `--version` reporting the pinned commit (Intel through Rosetta).
-  - Scratch goes to `~/Library/Caches/tacit-llama-build`, never `/tmp` (`TACIT_LLAMA_WORK` overrides).
+  - Scratch goes to `~/Library/Caches/feynest-llama-build`, never `/tmp` (`FEYNEST_LLAMA_WORK` overrides).
   - `afterPack` checks that the packaged binary and licence match, that the other architecture is absent, and that no `.gguf` file is present.
-- **Development.** A development build may use `TACIT_LLAMA_CLI` or Homebrew's `llama-cli`. A packaged app uses only its bundled binary.
+- **Development.** A development build may use `FEYNEST_LLAMA_CLI` or Homebrew's `llama-cli`. A packaged app uses only its bundled binary.
 
 ## Unsigned packages with the engine and curator (T-53)
 
@@ -58,7 +58,7 @@ Built locally with signing and notarization off, the same way as the earlier eng
 ```sh
 CSC_IDENTITY_AUTO_DISCOVERY=false pnpm exec electron-builder --mac --dir --arm64   # then --x64
   --config.mac.identity=null --config.mac.notarize=false --config.npmRebuild=false
-  --config.directories.output=~/Library/Caches/tacit-t53-unsigned --publish never
+  --config.directories.output=~/Library/Caches/feynest-t53-unsigned --publish never
 ```
 
 Both packages passed `beforePack` (memory-engine resources and the curator runtime for that architecture) and `afterPack`. The `afterPack` checks confirmed:
@@ -98,7 +98,7 @@ The installed app, its data and the dev app weren't touched.
   - Utility PID 8471, separate from main PID 8467.
   - Cold 2,118 ms; warm p50 13.7 ms, p90 14.9 ms.
   - 4/4 unrelated queries were empty on both routes, the other-workdesk canary was withheld, and the known record was found.
-- **Curator runtime.** `resolveLlamaRuntime({ packaged: true })` resolved the packaged `curator-runtime/darwin-arm64/llama-cli` (sha256 `e5941dd3…6a65`). The GGUF came from outside the bundle, in `~/Library/Caches/tacit-curator-eval`, and was verified against its pin in 604 ms.
+- **Curator runtime.** `resolveLlamaRuntime({ packaged: true })` resolved the packaged `curator-runtime/darwin-arm64/llama-cli` (sha256 `e5941dd3…6a65`). The GGUF came from outside the bundle, in `~/Library/Caches/feynest-curator-eval`, and was verified against its pin in 604 ms.
   - Through the production `LocalCuratorRunner` and `MemoryCuratorService`, a synthetic correction produced state `review`.
   - It held one procedure, ``Run `prettier --write src/app`.``, from runner `local`. No note was admitted.
   - The run took 7,399 ms.

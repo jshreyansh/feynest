@@ -118,7 +118,7 @@ test("an agent's tab says the name you gave it, else the one it keeps; its first
   assert.equal(card("mgr")?.label, "Claude 2", "the manager keeps its name too");
   assert.equal(card("shell-1")?.label, "shell", "not sent anything");
   // An agent not named yet (it's named as it's added) shows what it is, never a prompt that would change.
-  const briefed = buildWorkdeskSections(inputs({ telemetry: new Map([["codex-1", snap({ first_user_prompt: "Tacit task T-9 (count-4b1), try 1. Count slowly" })]]) }));
+  const briefed = buildWorkdeskSections(inputs({ telemetry: new Map([["codex-1", snap({ first_user_prompt: "Feynest task T-9 (count-4b1), try 1. Count slowly" })]]) }));
   assert.equal(briefed.agents.find((c) => c.id === "codex-1")?.label, "Codex", "a task's brief isn't its name");
 });
 

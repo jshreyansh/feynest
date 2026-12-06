@@ -48,7 +48,7 @@ function withPlatform(
 ) {
   const previousWindow = (globalThis as { window?: unknown }).window;
   (globalThis as { window?: unknown }).window = {
-    tacit: {
+    feynest: {
       app: { platform },
     },
   };

@@ -49,7 +49,7 @@ export async function showFilesOnCanvas(paths: readonly string[], at?: { x: numb
       useNotificationStore.getState().notify("warn", t.file_tile_outside(path.split("/").pop() ?? path));
       continue;
     }
-    const info = await window.tacit.fileTiles.inspect(path).catch(() => null);
+    const info = await window.feynest.fileTiles.inspect(path).catch(() => null);
     if (!info?.ok) {
       const name = path.split("/").pop() ?? path;
       useNotificationStore

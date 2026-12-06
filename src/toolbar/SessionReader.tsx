@@ -101,7 +101,7 @@ function useOwnWidth<T extends HTMLElement>(): [React.RefObject<T | null>, numbe
 }
 
 /** The turns column folded away while there was room for it: the viewer's, per browser. */
-const TURNS_HIDDEN_KEY = "tacit.reader.turnsHidden.v1";
+const TURNS_HIDDEN_KEY = "feynest.reader.turnsHidden.v1";
 
 function loadTurnsHidden(): boolean {
   try {
@@ -222,7 +222,7 @@ function MoreMenu({ timeline, agent, t, onHidden }: { timeline: ReplayTimeline; 
             role="menuitem"
             className={item}
             onClick={() => {
-              void window.tacit.fs.reveal(timeline.filePath);
+              void window.feynest.fs.reveal(timeline.filePath);
               setOpen(false);
             }}
           >
@@ -237,7 +237,7 @@ function MoreMenu({ timeline, agent, t, onHidden }: { timeline: ReplayTimeline; 
               const hidden = loadHiddenSessions();
               hidden.add(timeline.sessionId);
               persistHiddenSessions(hidden);
-              window.dispatchEvent(new CustomEvent("tacit:history-hidden"));
+              window.dispatchEvent(new CustomEvent("feynest:history-hidden"));
               setOpen(false);
               onHidden();
             }}
@@ -354,7 +354,7 @@ function PastSession({ timeline, onClose, onLive, headerExtra }: { timeline: Rep
   const primary = `tc-rail-btn inline-flex h-8 shrink-0 items-center justify-center gap-1.5 bg-[var(--text-secondary)] text-[13px] text-[var(--bg)] hover:bg-[var(--text-primary)] hover:text-[var(--bg)] disabled:opacity-40 ${layout.compact ? "w-8" : "px-3"}`;
   const secondary = `tc-rail-btn inline-flex h-8 shrink-0 items-center justify-center border border-[var(--border-hover)] text-[13px] text-[var(--text-primary)] disabled:opacity-40 ${layout.compact ? "w-8" : "px-3"}`;
   const noTargetHint = target ? undefined : t.reader_no_worktree;
-  // Written to in the last few minutes and not open in Tacit: it may still be
+  // Written to in the last few minutes and not open in Feynest: it may still be
   // running in another terminal, where continuing here would make two agents
   // write to one session. Continuing asks first.
   const minutesSince = minutesSinceChange(timeline.endedAt);
@@ -700,7 +700,7 @@ export function PastSessionTab({ filePath }: { filePath: string }) {
     let cancelled = false;
     setTimeline(null);
     setError(null);
-    window.tacit.sessions
+    window.feynest.sessions
       .loadReplay(filePath)
       .then((loaded) => !cancelled && setTimeline(loaded))
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));

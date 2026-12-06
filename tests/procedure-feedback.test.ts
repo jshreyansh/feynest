@@ -17,7 +17,7 @@ const env = { branch: "dev", tools: { node: "24.3.0" } };
 const place = { workdeskId: "desk", folder: "/fixture/repo", worktree: null };
 const later = () => new Date(Date.now() + 10000).toISOString();
 function setup(t: test.TestContext, options = {}, draft = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-feedback-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-feedback-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const open = () => new MemoryStore(root, path.join(root, "no-native"), () => null, options);
   const store = open();
@@ -47,7 +47,7 @@ test("application is an idempotent claim; observed task success alone counts as 
   reconcileProcedureOutcomes(store, checked);
   const outcomes = store.readLedger().filter(e => e.type === "outcome");
   assert.equal(outcomes.length, 1);
-  assert.equal(outcomes[0].by, "tacit");
+  assert.equal(outcomes[0].by, "feynest");
   assert.equal(outcomes[0].detail?.verified, true);
   assert.equal(outcomes[0].detail?.ok, true);
   assert.ok(outcomes[0].evidence?.includes("check:task#line"));

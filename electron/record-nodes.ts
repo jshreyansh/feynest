@@ -32,7 +32,7 @@ export class RecordNodes {
     if (provider && provider !== "unknown") this.harness.set(terminalId, provider);
   }
 
-  /** A manager or Hydra started this terminal. */
+  /** A manager or Axiom started this terminal. */
   startedByAgent(terminalId: string): boolean {
     return this.agentStarted.has(terminalId);
   }

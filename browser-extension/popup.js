@@ -41,7 +41,7 @@ document.querySelector("#connect-tab").addEventListener("click", async () => {
     const tab = await activeTab();
     const result = await chrome.runtime.sendMessage({ type: "connect-tab", tab });
     if (!result?.ok) throw new Error(result?.error || "Could not connect tab");
-    status.textContent = "Connected. Return to Tacit to add it to the canvas.";
+    status.textContent = "Connected. Return to Feynest to add it to the canvas.";
   } catch (error) { status.textContent = error.message; }
 });
 

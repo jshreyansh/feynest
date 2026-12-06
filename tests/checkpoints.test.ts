@@ -433,7 +433,7 @@ test("ref segments from callers are checked", () => {
 });
 
 test("a parent folder names the repos inside it, two levels down, skipping hidden and dependency folders", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-parent-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-parent-"));
   try {
     for (const repo of ["undo-hand", "apps/web", "node_modules/pkg", ".cache/clone", "a/b/too-deep"]) {
       fs.mkdirSync(path.join(dir, repo, ".git"), { recursive: true });

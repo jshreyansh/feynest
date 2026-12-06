@@ -93,12 +93,12 @@ export function TerminalContextChip({
 
   const onCompact = async (): Promise<string | null> => {
     if (chat) {
-      const result = await window.tacit.chat.compact(terminal.id);
+      const result = await window.feynest.chat.compact(terminal.id);
       return result.ok ? null : result.reason ?? t.chat_compact_failed;
     }
     const ptyId = getLivePtyId(terminal.id);
     if (ptyId === null) return t.context_compact_detached;
-    const result = await window.tacit.composer.compactAgent(terminal.id, ptyId);
+    const result = await window.feynest.composer.compactAgent(terminal.id, ptyId);
     return result.ok ? null : reasonText(result.reason, result.detail);
   };
 

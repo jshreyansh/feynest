@@ -69,7 +69,7 @@ export type SpawnFn = (
 
 export interface DriverOptions {
   command: string;
-  /** Extra arguments: Tacit's bridge wiring from the agent's adapter. */
+  /** Extra arguments: Feynest's bridge wiring from the agent's adapter. */
   bridgeArgs: readonly string[];
   cwd: string;
   env: Record<string, string>;
@@ -98,11 +98,11 @@ export interface ChatDriver {
    * agent gives no way to; the job's end arrives as a chat event, as any end does.
    */
   stopJob?(jobId: string): void;
-  /** A job's latest output when the driver holds it itself (a command Tacit runs for an ACP agent). */
+  /** A job's latest output when the driver holds it itself (a command Feynest runs for an ACP agent). */
   jobOutput?(jobId: string): string | null;
 }
 
-const INIT_REQUEST = "tacit-initialize";
+const INIT_REQUEST = "feynest-initialize";
 
 /** Splits a stream into lines, keeping a partial last line for the next chunk. */
 function lineReader(onLine: (line: string) => void): (chunk: Buffer | string) => void {
@@ -140,7 +140,7 @@ export function allowKey(toolName: string, input: unknown): string {
 
 /**
  * The rules an Always allow keeps: Claude's own suggestion when it made
- * one; for an MCP tool without one (Tacit's tools come without), that
+ * one; for an MCP tool without one (Feynest's tools come without), that
  * tool by name, in the folder's local settings. Null when there's neither,
  * so the allow holds for this chat only.
  */
@@ -159,7 +159,7 @@ export function claudeArgs(sessionId: string | null, bridgeArgs: readonly string
     "stream-json",
     "--include-partial-messages",
     "--verbose",
-    // Permission asks come to Tacit as control requests and show as cards.
+    // Permission asks come to Feynest as control requests and show as cards.
     "--permission-prompt-tool",
     "stdio",
     ...(sessionId ? ["--resume", sessionId] : []),
@@ -183,7 +183,7 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
   const pendingStops = new Map<string, string>();
   let interrupting = false;
   let exited = false;
-  /** Stopped by Tacit (moved to the terminal, closed): not a failure. */
+  /** Stopped by Feynest (moved to the terminal, closed): not a failure. */
   let stopping = false;
   const err = stderrTail();
 
@@ -274,7 +274,7 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
   };
   let settings: ChatSettings = { model: null, effort: null, mode: null };
   let controlSeq = 0;
-  const control = (request: Record<string, unknown>) => write(claudeControlLine(`tacit-control-${++controlSeq}`, request));
+  const control = (request: Record<string, unknown>) => write(claudeControlLine(`feynest-control-${++controlSeq}`, request));
   write(claudeControlLine(INIT_REQUEST, { subtype: "initialize" }));
 
   return {
@@ -333,7 +333,7 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
     // task_updated (killed) and task_notification (stopped) follow, then its
     // list, and an empty success answers the request.
     stopJob: (jobId) => {
-      const requestId = `tacit-stop-${++controlSeq}`;
+      const requestId = `feynest-stop-${++controlSeq}`;
       pendingStops.set(requestId, jobId);
       write(claudeControlLine(requestId, { subtype: "stop_task", task_id: jobId }));
     },
@@ -351,7 +351,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   const state = createCodexStreamState();
   let nextId = 0;
   let exited = false;
-  /** Stopped by Tacit (moved to the terminal, closed): not a failure. */
+  /** Stopped by Feynest (moved to the terminal, closed): not a failure. */
   let stopping = false;
   let ready = false;
   const queued: Array<{ text: string; attachments: readonly ChatAttachment[] }> = [];
@@ -531,7 +531,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
       // A request from Codex we can't show must still be answered, or its
       // turn waits forever.
       if ("method" in message && "id" in message && events.length === 0) {
-        writeMessage({ id: message.id, error: { code: -32601, message: "Tacit doesn't handle this request." } });
+        writeMessage({ id: message.id, error: { code: -32601, message: "Feynest doesn't handle this request." } });
         return;
       }
       for (const event of events) {
@@ -566,7 +566,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   void (async () => {
     // Experimental API for plan mode (collaboration modes and plan items).
     const init = await request("initialize", {
-      clientInfo: { name: "tacit", title: "Tacit", version: "1" },
+      clientInfo: { name: "feynest", title: "Feynest", version: "1" },
       capabilities: { experimentalApi: true, requestAttestation: false },
     });
     if (init.error) return fail(init.error.message ?? "Codex didn't start.");
@@ -715,7 +715,7 @@ function withoutNulls(settings: ChatSettings): Partial<ChatSettings> {
  * replays comes as one `history` event that replaces what the chat held,
  * as Claude's and Codex's do from their session files. A prompt runs one
  * turn and there's no steering one, so a message sent mid-turn waits for
- * it. OpenCode gets Tacit's tools from its environment (the adapter's
+ * it. OpenCode gets Feynest's tools from its environment (the adapter's
  * OPENCODE_CONFIG_CONTENT), so the session is opened with no MCP servers
  * of its own.
  */
@@ -737,7 +737,7 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
   const state = createAcpStreamState();
   let nextId = 0;
   let exited = false;
-  /** Tacit asked it to stop: OpenCode leaves with code 130 then, which isn't a failure. */
+  /** Feynest asked it to stop: OpenCode leaves with code 130 then, which isn't a failure. */
   let stopping = false;
   let ready = false;
   let running = false;
@@ -771,8 +771,8 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
   const jobEvent = (job: ChatJobPatch) => options.emit({ kind: "job", job, at: new Date().toISOString() });
 
   /**
-   * The commands OpenCode asks Tacit to run (ACP terminal/*), offered at
-   * initialize: each is a job Tacit owns, so it can always be stopped.
+   * The commands OpenCode asks Feynest to run (ACP terminal/*), offered at
+   * initialize: each is a job Feynest owns, so it can always be stopped.
    */
   const terminals = new AcpTerminals({
     root: options.cwd,
@@ -789,7 +789,7 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
         state: endedBy ? "stopped" : status.exitCode === 0 ? "done" : "failed",
         exitCode: status.exitCode,
         // Ended because the agent went, not by itself or by a Stop.
-        ...(endedBy === "tacit" && (stopping || exited) ? { cutOff: true } : {}),
+        ...(endedBy === "feynest" && (stopping || exited) ? { cutOff: true } : {}),
       }),
   });
   const answerTerminal = async (rpcId: number | string, method: string, params: unknown) => {
@@ -802,7 +802,7 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
         : method === "terminal/release" ? terminals.release(params)
         : null;
       if (result) writeMessage({ id: rpcId, result });
-      else writeMessage({ id: rpcId, error: { code: -32601, message: "Tacit doesn't handle this request." } });
+      else writeMessage({ id: rpcId, error: { code: -32601, message: "Feynest doesn't handle this request." } });
     } catch (error) {
       const known = error instanceof AcpTerminalError;
       if (!known) options.log?.(`opencode ${method} failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -950,7 +950,7 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
         return;
       }
       // Anything else OpenCode asks (file access we didn't offer) is refused, not left hanging.
-      if ("method" in message && "id" in message) writeMessage({ id: message.id, error: { code: -32601, message: "Tacit doesn't handle this request." } });
+      if ("method" in message && "id" in message) writeMessage({ id: message.id, error: { code: -32601, message: "Feynest doesn't handle this request." } });
     }),
   );
   child.stderr.on("data", (chunk) => err.push(chunk));
@@ -1058,13 +1058,13 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
     stop: () => {
       if (exited) return;
       stopping = true;
-      // What Tacit ran for it ends with it.
+      // What Feynest ran for it ends with it.
       terminals.releaseAll();
       stopShellChecks();
       child.stdin.end();
       child.kill("SIGTERM");
     },
-    // A command Tacit runs for it; OpenCode's own shells can't be stopped from outside it.
+    // A command Feynest runs for it; OpenCode's own shells can't be stopped from outside it.
     stopJob: (jobId) => {
       terminals.stop(jobId);
     },

@@ -91,7 +91,7 @@ async function engine() {
     value: {
       innerHeight: 900, innerWidth: 1440, localStorage,
       addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true,
-      tacit: {
+      feynest: {
         app: { platform: "darwin", setQuitOnLastWindowClosed() {} },
         workspace: { setTitle() {} },
         capture: { record: () => {}, setCanvas: () => {}, getHealth: () => Promise.resolve(null) },

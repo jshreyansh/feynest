@@ -1,7 +1,7 @@
 # Proposals from the gap analysis (P0 and P1)
 
 Source: `comparison.md` (Claude's and Codex's analyses merged). Each item
-says what it helps with, what Tacit has today (from the code), what we'd
+says what it helps with, what Feynest has today (from the code), what we'd
 build, and its size. Existing Linear issues are named where they overlap.
 Nothing here is filed yet.
 
@@ -15,7 +15,7 @@ knowing that Claude alone has `/rewind` in its own terminal. With undo, a
 bad turn costs one click, so people let agents try things.
 
 **Today:**
-- Tacit knows when each turn starts and ends: telemetry keeps
+- Feynest knows when each turn starts and ends: telemetry keeps
   `turn_started_at` per terminal (`electron/telemetry-service.ts:1131`).
 - The Git panel can discard or stash the whole worktree
   (`src/components/RightPanel/GitContent.tsx`, `electron/git-info.ts`).
@@ -26,7 +26,7 @@ bad turn costs one click, so people let agents try things.
 **Plan:**
 1. At each turn start, the main process saves the worktree's files
    (tracked and untracked, not ignored) as a git commit under a private
-   ref (`refs/tacit/checkpoints/<terminal>/<n>`), using a temporary index,
+   ref (`refs/feynest/checkpoints/<terminal>/<n>`), using a temporary index,
    so the branch, index and stash are untouched. Keep the last N.
 2. "Undo last turn" on the tile, and a list of turns in the Git panel. It
    shows which files will change, then restores them.
@@ -63,18 +63,18 @@ agent's terminal using each agent's settings in `src/terminal/cliConfig.ts`.
 ### G3 · An agent in its own worktree, from the dock
 
 **Helps with:** two agents in one folder overwrite each other's files and
-mix their changes into one diff. Running agents side by side is Tacit's
-point, but the safe way, a worktree each, is automatic only for Hydra
+mix their changes into one diff. Running agents side by side is Feynest's
+point, but the safe way, a worktree each, is automatic only for Axiom
 workers.
 
-**Today:** Hydra workers get worktrees. `tacit worktree` and the file tree
+**Today:** Axiom workers get worktrees. `feyn worktree` and the file tree
 make them by hand (`headless-runtime/worktree-control.ts`). An agent added
 from the dock (`src/toolbar/dockEntries.tsx`) starts in the project folder.
 Worktree labels on tiles have bugs (SHR-97, SHR-98).
 
 **Plan:**
 1. New agent: "Same folder" or "Own worktree", remembered per project.
-   Own worktree makes branch `tacit/<short-name>` from the current HEAD.
+   Own worktree makes branch `feynest/<short-name>` from the current HEAD.
 2. The manager's `spawn_terminal` gets the same option.
 3. When the agent is done or the tile closes: Merge, Open PR (G8), Keep
    or Discard. Discard shows uncommitted changes, then removes the
@@ -115,7 +115,7 @@ ties a worktree to a dev server or a port.
 
 **Plan:**
 1. Run on a worktree or tile opens a shell tile beside it running `run`,
-   with `PORT` set to a free port Tacit picked.
+   with `PORT` set to a free port Feynest picked.
 2. When the port answers, open a browser node at `localhost:PORT`, wired
    to that worktree.
 3. Stop and restart; one run per worktree.
@@ -125,7 +125,7 @@ ties a worktree to a dev server or a port.
 ### G6 · Show what an agent may do before it starts; no silent bypass
 
 **Helps with:** two day-one failures. An agent that isn't signed in fails
-inside its terminal with a vendor error. And Hydra workers run with every
+inside its terminal with a vendor error. And Axiom workers run with every
 approval and sandbox switched off, without the developer being told.
 People need to trust the tool before leaving agents unattended.
 
@@ -135,7 +135,7 @@ People need to trust the tool before leaving agents unattended.
 - `src/terminal/cliConfig.ts` defines `autoApproveArgs`: Claude
   `--dangerously-skip-permissions`, Codex
   `--dangerously-bypass-approvals-and-sandbox`.
-- `hydra/src/cli-commands.ts:104` sets `autoApprove: true` unless
+- `axiom/src/cli-commands.ts:104` sets `autoApprove: true` unless
   `--no-auto-approve` is passed.
 - Chat nodes already have modes and approval cards
   (`electron/manager-chat/chat-modes.ts`, `drivers.ts`).
@@ -144,7 +144,7 @@ People need to trust the tool before leaving agents unattended.
 
 **Plan:**
 1. (S, first) Auto-approve becomes a visible choice: asked once on the
-   first Hydra run, explaining what it turns off. Tiles running in bypass
+   first Axiom run, explaining what it turns off. Tiles running in bypass
    show a badge.
 2. An Agents section in Settings: per agent, installed, version, signed in
    as whom, and a Sign in button that opens a terminal running its login.
@@ -169,9 +169,9 @@ terminal's status (`derived_status`, `electron/telemetry-service.ts`).
 **Plan:**
 1. The main process watches for: waiting on approval or input, turn
    finished, a task in Needs you.
-2. If Tacit isn't focused, show a macOS notification (agent, workdesk, one
+2. If Feynest isn't focused, show a macOS notification (agent, workdesk, one
    line), once per turn.
-3. Clicking it focuses Tacit, switches workdesk and focuses that tile.
+3. Clicking it focuses Feynest, switches workdesk and focuses that tile.
 4. Dock badge with the count waiting on you. On/off per kind in Settings.
 
 **Size:** S.
@@ -181,7 +181,7 @@ terminal's status (`derived_status`, `electron/telemetry-service.ts`).
 ### G8 · Open a PR and see CI
 
 **Helps with:** work isn't done until it's a PR with green checks. Today
-you commit and push in Tacit, then go to GitHub to open the PR and watch
+you commit and push in Feynest, then go to GitHub to open the PR and watch
 CI, and copy failing logs back to the agent by hand.
 
 **Today:** commit, push and branches in `GitContent.tsx`,
@@ -201,19 +201,19 @@ CI, and copy failing logs back to the agent by hand.
 ### G9 · Skills in one place, for every agent (SHR-84, SHR-89)
 
 **Helps with:** developers already have skills in `~/.claude/skills` or
-`~/.codex/skills`. Switch agent in Tacit and they're gone, and no screen
-shows what each agent has. Tacit's own skills reach only Claude and Codex.
+`~/.codex/skills`. Switch agent in Feynest and they're gone, and no screen
+shows what each agent has. Feynest's own skills reach only Claude and Codex.
 No competitor shares skills across vendors, so this would be new.
 
-**Today:** `electron/skill-manager.ts` copies Tacit's bundled skills into
+**Today:** `electron/skill-manager.ts` copies Feynest's bundled skills into
 `~/.claude/skills` and `~/.codex/skills` at each start, tracked in
-`.tacit-skills.json`. `electron/slash-commands.ts` finds slash commands.
+`.feynest-skills.json`. `electron/slash-commands.ts` finds slash commands.
 Nothing for OpenCode or Antigravity; no UI. Planned as T9 in M3.
 
 **Plan:**
 1. A Skills panel: every skill found, where it lives (global or project,
    which agent's folder), and which agents can see it.
-2. "Available to all agents": one copy in a Tacit folder, linked into
+2. "Available to all agents": one copy in a Feynest folder, linked into
    each agent's skills folder; agents that can't load skills are marked.
 3. Add a skill from a folder or a git URL.
 
@@ -222,9 +222,9 @@ Nothing for OpenCode or Antigravity; no UI. Planned as T9 in M3.
 ### G10 · Connectors (MCP) in one place (SHR-90)
 
 **Helps with:** connecting Linear, a database or docs means a different
-config file per agent. Add once in Tacit and every agent has it.
+config file per agent. Add once in Feynest and every agent has it.
 
-**Today:** Tacit adds its own MCP server to each agent at launch through
+**Today:** Feynest adds its own MCP server to each agent at launch through
 the adapter registry (SHR-50). Other servers are whatever each CLI already
 has. No UI.
 
@@ -232,14 +232,14 @@ has. No UI.
 1. List the servers each agent already has, read-only.
 2. Add a server once (command or URL, env, global or project). It's
    passed to each agent at launch through the adapter registry, like
-   Tacit's own, without editing the user's files.
+   Feynest's own, without editing the user's files.
 3. Per-agent status: connected, failed, needs sign-in.
 
 **Size:** M.
 
 ### G11 · Memory that every agent reads
 
-**Helps with:** Tacit has workdesk memory, but only Claude reads it on its
+**Helps with:** Feynest has workdesk memory, but only Claude reads it on its
 own; Codex and OpenCode only if they think to call `query_memory`. Switch
 agent and you lose what the project learned, and you can't tell what an
 agent will remember.
@@ -272,7 +272,7 @@ stops spending.
 **Plan:**
 1. A daily budget per workdesk, and overall, in Settings.
 2. Warn at 80%.
-3. At 100% the manager and Hydra can't start workers (admission refuses,
+3. At 100% the manager and Axiom can't start workers (admission refuses,
    with the reason); running agents get a Needs you, they aren't killed.
 4. Labelled as an estimate; on subscription plans show tokens and quota.
 
@@ -284,7 +284,7 @@ stops spending.
 prompt, and nothing goes back when it's done.
 
 **Today:** tasks store links, including GitHub issues
-(`electron/pin-store.ts`, `tacit pin add --link-type github_issue`). No
+(`electron/pin-store.ts`, `feyn pin add --link-type github_issue`). No
 fetching, no status back.
 
 **Plan:**

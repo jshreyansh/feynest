@@ -282,7 +282,7 @@ export function ConnectionLayer() {
   const [waitingMenu, setWaitingMenu] = useState<{ x: number; y: number; terminalId: string } | null>(null);
   const waitingMail = useWireMailboxStore((s) => s.waiting);
   const heldMail = useWireMailboxStore((s) => s.held);
-  const hydraStatus = useWireMailboxStore((s) => s.hydra);
+  const axiomStatus = useWireMailboxStore((s) => s.axiom);
   const handoffStatus = useWireMailboxStore((s) => s.handoffs);
   // Opened by clicking a wire's type label — a separate piece of state from
   // `menu` (the right-click one) so the two can never fight over one anchor.
@@ -308,11 +308,11 @@ export function ConnectionLayer() {
       const endpoint = (event as CustomEvent<ConnectionEndpoint | null>).detail;
       setHoveredKey(endpoint ? endpointKey(endpoint) : null);
     };
-    window.addEventListener("tacit:terminal-hover", handleTerminal);
-    window.addEventListener("tacit:node-hover", handleNode);
+    window.addEventListener("feynest:terminal-hover", handleTerminal);
+    window.addEventListener("feynest:node-hover", handleNode);
     return () => {
-      window.removeEventListener("tacit:terminal-hover", handleTerminal);
-      window.removeEventListener("tacit:node-hover", handleNode);
+      window.removeEventListener("feynest:terminal-hover", handleTerminal);
+      window.removeEventListener("feynest:node-hover", handleNode);
     };
   }, []);
 
@@ -950,17 +950,17 @@ export function ConnectionLayer() {
               connection,
               tailAbilities: abilitiesFor(connection, connection.from),
             });
-            // A Hydra worker's wire, or a wire that gives a role, says what
+            // A Axiom worker's wire, or a wire that gives a role, says what
             // the agent at its far end is and how its work is going.
             const roleLabel = wireRoleLabel({
               connection,
-              hydra: connection.to.kind === "terminal" ? hydraStatus[connection.to.id] : undefined,
+              axiom: connection.to.kind === "terminal" ? axiomStatus[connection.to.id] : undefined,
               handoffForward: handoffStatus[handoffKey(connection.from.id, connection.to.id)],
               handoffBack: twoWay ? handoffStatus[handoffKey(connection.to.id, connection.from.id)] : undefined,
             });
             const labelText = roleLabel
               ? roleLabel.status
-                ? t.wire_label_hydra
+                ? t.wire_label_axiom
                     .replace("{role}", roleLabel.role ?? t.wire_label_handoff)
                     .replace("{status}", t[roleLabel.status as keyof typeof t] as string)
                 : roleLabel.role!
@@ -1149,13 +1149,13 @@ export function ConnectionLayer() {
             items={[
               {
                 label: t.wire_waiting_deliver,
-                onClick: () => void window.tacit.wires.flushWaiting(waitingMenu.terminalId),
+                onClick: () => void window.feynest.wires.flushWaiting(waitingMenu.terminalId),
               },
               { type: "separator" },
               {
                 label: t.wire_waiting_discard,
                 danger: true,
-                onClick: () => void window.tacit.wires.discardWaiting(waitingMenu.terminalId),
+                onClick: () => void window.feynest.wires.discardWaiting(waitingMenu.terminalId),
               },
             ]}
             onClose={() => setWaitingMenu(null)}

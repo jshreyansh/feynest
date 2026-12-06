@@ -13,7 +13,7 @@ export async function agentJudge(cli: AgentCli, request: JudgmentRequest, dir: s
   fs.writeFileSync(schema, request.schema);
   fs.writeFileSync(path.join(dir, "prompt.txt"), request.prompt);
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (k.startsWith("TACIT_") || k.startsWith("CLAUDE_CODE") || k === "CLAUDECODE") delete env[k];
+  for (const k of Object.keys(env)) if (k.startsWith("FEYNEST_") || k.startsWith("CLAUDE_CODE") || k === "CLAUDECODE") delete env[k];
   const args = cli === "claude" ? ["-p", "--model", AGENT_MODELS.claude, "--output-format", "json", "--json-schema", request.schema,
     "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--tools", "", "--setting-sources", "project", "--no-session-persistence"]
     : ["exec", "--model", AGENT_MODELS.codex, "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",

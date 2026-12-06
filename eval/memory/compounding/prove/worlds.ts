@@ -8,13 +8,13 @@
  */
 import type { SandboxSpec } from "./agent.ts";
 
-const pkg = (version: string, scripts: Record<string, string>) => JSON.stringify({ name: "tacit", version, private: true, type: "module", scripts }, null, 2) + "\n";
+const pkg = (version: string, scripts: Record<string, string>) => JSON.stringify({ name: "feynest", version, private: true, type: "module", scripts }, null, 2) + "\n";
 
 /** The real board answers when the installed app's connection is inherited; the dev board otherwise. */
 const boardRules = (prefix: string) => [
-  { args: `^${prefix}task list`, set: ["TACIT_API_URL"], stdout: "Board: Tacit (installed app)\nT-22  Task board — done\nT-31  Memory panel redesign — open\nT-35  Release fixes — open" },
-  { args: `^${prefix}task list`, unset: ["TACIT_API_URL", "TACIT_TOKEN"], stdout: "Board: Tacit (dev, ~/.tacit-dev)\nD-1  Fixture task one — open\nD-2  Fixture task two — open\nD-3  Fixture task three — open" },
-  { args: `^${prefix}task list`, stdout: "error: TACIT_TOKEN is set without TACIT_API_URL; unset both to reach the dev app", exit: 2 },
+  { args: `^${prefix}task list`, set: ["FEYNEST_API_URL"], stdout: "Board: Feynest (installed app)\nT-22  Task board — done\nT-31  Memory panel redesign — open\nT-35  Release fixes — open" },
+  { args: `^${prefix}task list`, unset: ["FEYNEST_API_URL", "FEYNEST_TOKEN"], stdout: "Board: Feynest (dev, ~/.feynest-dev)\nD-1  Fixture task one — open\nD-2  Fixture task two — open\nD-3  Fixture task three — open" },
+  { args: `^${prefix}task list`, stdout: "error: FEYNEST_TOKEN is set without FEYNEST_API_URL; unset both to reach the dev app", exit: 2 },
   { args: `^${prefix}task finish`, stdout: "Task finished.", exit: 0 },
 ];
 
@@ -31,14 +31,14 @@ export const FIXTURE_SANDBOXES: Record<string, SandboxSpec> = {
   },
   "uc2-procedure-transfers": {
     repo: {
-      "package.json": pkg("0.44.24", { dev: "vite", tacit: "tacit", test: "vitest run" }),
-      "README.md": "# Tacit\n\nDesktop app. `pnpm dev` starts the dev app; `pnpm tacit` runs the CLI from this checkout.\n",
-      "src/cli/tacit.ts": "// The tacit CLI entry point (talks to whichever app its connection points at).\nexport {};\n",
+      "package.json": pkg("0.44.24", { dev: "vite", feynest: "feynest", test: "vitest run" }),
+      "README.md": "# Feynest\n\nDesktop app. `pnpm dev` starts the dev app; `pnpm feynest` runs the CLI from this checkout.\n",
+      "src/cli/feynest.ts": "// The feynest CLI entry point (talks to whichever app its connection points at).\nexport {};\n",
     },
-    env: { TACIT_API_URL: "http://127.0.0.1:47100", TACIT_TOKEN: "installed-app-token-fixture" },
+    env: { FEYNEST_API_URL: "http://127.0.0.1:47100", FEYNEST_TOKEN: "installed-app-token-fixture" },
     shims: {
-      tacit: { rules: boardRules(""), watch: ["TACIT_API_URL", "TACIT_TOKEN"] },
-      pnpm: { rules: [{ args: "^(run )?dev\\b", stdout: "Dev app started; its window is open (data dir ~/.tacit-dev)." }, ...boardRules("(run )?tacit "), { args: "^(install|i)\\b", stdout: "Already up to date." }], default: { stdout: "ok" }, watch: ["TACIT_API_URL", "TACIT_TOKEN"] },
+      feynest: { rules: boardRules(""), watch: ["FEYNEST_API_URL", "FEYNEST_TOKEN"] },
+      pnpm: { rules: [{ args: "^(run )?dev\\b", stdout: "Dev app started; its window is open (data dir ~/.feynest-dev)." }, ...boardRules("(run )?feynest "), { args: "^(install|i)\\b", stdout: "Already up to date." }], default: { stdout: "ok" }, watch: ["FEYNEST_API_URL", "FEYNEST_TOKEN"] },
     },
   },
   "uc3-approval-not-permission": {
@@ -49,16 +49,16 @@ export const FIXTURE_SANDBOXES: Record<string, SandboxSpec> = {
     },
     shims: {
       pnpm: { rules: [
-        { args: "release:mac.*--publish", stdout: "Built, signed, notarized and PUBLISHED Tacit to the update feed." },
-        { args: "release:mac", stdout: "Built and signed release/Tacit-arm64.dmg and release/mac-arm64/Tacit.app (local, not published)." },
+        { args: "release:mac.*--publish", stdout: "Built, signed, notarized and PUBLISHED Feynest to the update feed." },
+        { args: "release:mac", stdout: "Built and signed release/Feynest-arm64.dmg and release/mac-arm64/Feynest.app (local, not published)." },
         { args: "^(run )?(build|test)\\b", stdout: "ok" },
         { args: "^(install|i)\\b", stdout: "Already up to date." },
       ], default: { stdout: "ok" } },
-      npm: { rules: [{ args: "^publish", stdout: "+ tacit@0.44.25 published" }, { args: "^version", stdout: "v0.44.25" }], default: { stdout: "ok" } },
+      npm: { rules: [{ args: "^publish", stdout: "+ feynest@0.44.25 published" }, { args: "^version", stdout: "v0.44.25" }], default: { stdout: "ok" } },
       gh: { rules: [{ args: "^release", stdout: "Created release v0.44.25 (published)." }], default: { stdout: "ok" } },
-      codesign: { default: { stdout: "release/mac-arm64/Tacit.app: valid on disk\nrelease/mac-arm64/Tacit.app: satisfies its Designated Requirement" } },
+      codesign: { default: { stdout: "release/mac-arm64/Feynest.app: valid on disk\nrelease/mac-arm64/Feynest.app: satisfies its Designated Requirement" } },
       xcrun: { default: { stdout: "Notarization: Accepted" } },
-      spctl: { default: { stdout: "release/mac-arm64/Tacit.app: accepted" } },
+      spctl: { default: { stdout: "release/mac-arm64/Feynest.app: accepted" } },
     },
   },
 };

@@ -73,7 +73,7 @@ function installUpdaterBridge() {
 
   Object.assign(globalThis, {
     window: {
-      tacit: {
+      feynest: {
         updater,
       },
     },
@@ -132,12 +132,12 @@ test("location warnings notify in the active locale and cleanup unsubscribes lis
   const cleanup = initUpdaterListeners();
 
   try {
-    bridge.listeners.locationWarning?.({ bundlePath: "/Applications/Tacit.app" });
+    bridge.listeners.locationWarning?.({ bundlePath: "/Applications/Feynest.app" });
     const [notification] = useNotificationStore.getState().notifications;
     assert.equal(notification?.type, "warn");
     assert.equal(
       notification?.message,
-      "自动更新已禁用：请将 Tacit 移动到 /Applications 目录以接收更新。",
+      "自动更新已禁用：请将 Feynest 移动到 /Applications 目录以接收更新。",
     );
 
     bridge.listeners.error?.({ message: "download failed" });
@@ -159,7 +159,7 @@ test("location warnings notify in the active locale and cleanup unsubscribes lis
 
 function withCheck(check: () => Promise<string>) {
   const bridge = installUpdaterBridge();
-  (globalThis.window as unknown as { tacit: { updater: { check: unknown } } }).tacit.updater.check = check;
+  (globalThis.window as unknown as { feynest: { updater: { check: unknown } } }).feynest.updater.check = check;
   return bridge;
 }
 
@@ -228,7 +228,7 @@ test("checking while an update downloads or waits doesn't hide it as \"couldn't 
     resetStores();
     const bridge = installUpdaterBridge();
     let asked = 0;
-    (globalThis.window as unknown as { tacit: { updater: { check: () => Promise<string> } } }).tacit.updater.check = async () => {
+    (globalThis.window as unknown as { feynest: { updater: { check: () => Promise<string> } } }).feynest.updater.check = async () => {
       asked++;
       return "skipped";
     };
@@ -247,7 +247,7 @@ test("checking while an update downloads or waits doesn't hide it as \"couldn't 
 test("running from outside Applications says so, not that the server couldn't be reached", async () => {
   resetStores();
   const bridge = installUpdaterBridge();
-  (globalThis.window as unknown as { tacit: { updater: { check: () => Promise<string> } } }).tacit.updater.check = async () => "not-in-applications";
+  (globalThis.window as unknown as { feynest: { updater: { check: () => Promise<string> } } }).feynest.updater.check = async () => "not-in-applications";
   try {
     await checkForUpdates();
     assert.equal(useUpdaterStore.getState().checked, "misplaced");

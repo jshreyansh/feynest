@@ -5,7 +5,7 @@
 // worktrees); every place has Notes | History tabs. After every step this
 // asserts the page header ("place · view"), the selected tab, the highlighted
 // row and the number of History cards, against counts worked out here from
-// window.tacit.history, not from the panel's own code.
+// window.feynest.history, not from the panel's own code.
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -63,16 +63,16 @@ try {
 
  // A task in the worktree, made through the real task store, so the worktree has recorded work.
  {
-   const already=(await page.evaluate(w=>window.tacit.history.list(w),workdesk)).items.some(i=>i.title.startsWith('Tidy the export dialog'));
-   if(!already) await page.evaluate(async([w,folder])=>{const r=await window.tacit.tasks.create(w,{title:'Tidy the export dialog',body:'Synthetic fixture task for T-66, in the export-fix worktree.',kind:'build',priority:'none',folder,doneWhen:['Dialog matches the export path']});if(!r.ok)throw Error(JSON.stringify(r));},[workdesk,wt.path]);
+   const already=(await page.evaluate(w=>window.feynest.history.list(w),workdesk)).items.some(i=>i.title.startsWith('Tidy the export dialog'));
+   if(!already) await page.evaluate(async([w,folder])=>{const r=await window.feynest.tasks.create(w,{title:'Tidy the export dialog',body:'Synthetic fixture task for T-66, in the export-fix worktree.',kind:'build',priority:'none',folder,doneWhen:['Dialog matches the export path']});if(!r.ok)throw Error(JSON.stringify(r));},[workdesk,wt.path]);
  }
 
  // Independent counts: an item belongs where the record puts it, else where its first known terminal is.
  const termAt=new Map();
  for(const p of fixture.projects)for(const w of p.worktrees)for(const t of w.terminals)termAt.set(`terminal:${t}`,{folder:p.path,worktree:w.isPrimary||real(w.path)===real(p.path)?null:w.path});
  const counts=async()=>{
-   const list=await page.evaluate(w=>window.tacit.history.list(w),workdesk);
-   const you=await page.evaluate(()=>window.tacit.history.you());
+   const list=await page.evaluate(w=>window.feynest.history.list(w),workdesk);
+   const you=await page.evaluate(()=>window.feynest.history.you());
    const at=i=>i.place??i.participants.map(p=>p.ref&&termAt.get(p.ref)).find(Boolean)??null;
    const inFolder=i=>{const a=at(i);return !!a&&(real(a.folder)===real(project.path)||(a.worktree&&real(a.worktree)===real(wt.path)));};
    const inTree=i=>{const a=at(i);return !!a?.worktree&&real(a.worktree)===real(wt.path);};
@@ -202,14 +202,14 @@ try {
    // The T-63 flows, in the workdesk's History.
    await page.getByRole('button',{name:'Pause',exact:true}).click();
    await page.getByText('Recording paused for this workdesk',{exact:true}).waitFor();
-   assert.equal((await page.evaluate(w=>window.tacit.history.list(w),workdesk)).paused,true);
+   assert.equal((await page.evaluate(w=>window.feynest.history.list(w),workdesk)).paused,true);
    await shot('10-paused.png');
    await page.getByRole('button',{name:'Resume',exact:true}).click();
    await page.getByText('Recording this workdesk',{exact:true}).waitFor();
    await page.getByRole('button',{name:'What is recorded?',exact:true}).click();
    await page.getByText('No screen recording.',{exact:false}).waitFor();
    passed.push('pause, resume, recording disclosure');
-   const made=await page.evaluate(async w=>{const r=await window.tacit.tasks.create(w,{title:`Check History source links ${Date.now()}`,body:'Synthetic fixture task for T-63',kind:'build',priority:'none',folder:null,doneWhen:['Source timeline readable']});if(!r.ok)throw Error(JSON.stringify(r));const task=r.task??r.value;await window.tacit.tasks.say(w,task.id,'The timeline keeps the user’s actual words.');return task;},workdesk);
+   const made=await page.evaluate(async w=>{const r=await window.feynest.tasks.create(w,{title:`Check History source links ${Date.now()}`,body:'Synthetic fixture task for T-63',kind:'build',priority:'none',folder:null,doneWhen:['Source timeline readable']});if(!r.ok)throw Error(JSON.stringify(r));const task=r.task??r.value;await window.feynest.tasks.say(w,task.id,'The timeline keeps the user’s actual words.');return task;},workdesk);
    const taskRow=page.locator('.mh-row').filter({hasText:made.title}).last();
    await taskRow.waitFor({timeout:20000});
    await expectState('g1 a new task shows live',{header:`${deskName} · History`,tab:'history',row:'workdesk',cards:c.all+1});
@@ -235,11 +235,11 @@ try {
    await page.getByRole('button',{name:'Forget session',exact:true}).click();
    await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).waitFor();
    await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).getByRole('button',{name:'Cancel',exact:true}).click();
-   assert.ok((await page.evaluate(([w,id])=>window.tacit.history.detail(w,`task:${id}`),[workdesk,made.id])));
+   assert.ok((await page.evaluate(([w,id])=>window.feynest.history.detail(w,`task:${id}`),[workdesk,made.id])));
    await page.getByRole('button',{name:'Forget session',exact:true}).click();
    await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).getByRole('button',{name:'Forget session',exact:true}).click();
    await page.getByRole('dialog',{name:'Forget this recorded session?',exact:true}).waitFor({state:'hidden'});
-   assert.equal(await page.evaluate(([w,id])=>window.tacit.history.detail(w,`task:${id}`),[workdesk,made.id]),null);
+   assert.equal(await page.evaluate(([w,id])=>window.feynest.history.detail(w,`task:${id}`),[workdesk,made.id]),null);
    await expectState('g3 forgotten',{header:`${deskName} · History`,tab:'history',row:'workdesk',cards:c.all});
    passed.push('forget cancel and confirm');
 

@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="docs/icon.png" width="128" alt="Tacit app icon" />
+<img src="docs/icon.png" width="128" alt="Feynest app icon" />
 
-# Tacit
+# Feynest
 
 **Your terminals, on an infinite canvas.**
 
-[![GitHub release](https://img.shields.io/github/v/release/jshreyansh/tacit)](https://github.com/jshreyansh/tacit/releases)
-[![Downloads](https://img.shields.io/github/downloads/jshreyansh/tacit/total?label=downloads)](https://github.com/jshreyansh/tacit/releases)
+[![GitHub release](https://img.shields.io/github/v/release/jshreyansh/feynest)](https://github.com/jshreyansh/feynest/releases)
+[![Downloads](https://img.shields.io/github/downloads/jshreyansh/feynest/total?label=downloads)](https://github.com/jshreyansh/feynest/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)]()
 [![Website](https://img.shields.io/badge/website-termcanvas-e8b840)](https://website-ten-mu-37.vercel.app)
@@ -16,46 +16,46 @@
 
 <br>
 
-<img src="docs/demo.gif" alt="Tacit in action — canvas navigation, focus, zoom, and panel switching" />
+<img src="docs/demo.gif" alt="Feynest in action — canvas navigation, focus, zoom, and panel switching" />
 
 <br>
 
-<img src="docs/hero-canvas.png" alt="Tacit — multiple AI agents arranged on an infinite canvas" />
+<img src="docs/hero-canvas.png" alt="Feynest — multiple AI agents arranged on an infinite canvas" />
 
 <br><br>
 
-<img src="docs/hero-hub.png" alt="Tacit Hub — knowledge graph view with sessions sidebar" />
+<img src="docs/hero-hub.png" alt="Feynest Hub — knowledge graph view with sessions sidebar" />
 
 </div>
 
 <br>
 
-Tacit spreads all your terminals across an infinite spatial canvas — no more tabs, no more split panes. Drag them around, zoom in to focus, zoom out to see the big picture.
+Feynest spreads all your terminals across an infinite spatial canvas — no more tabs, no more split panes. Drag them around, zoom in to focus, zoom out to see the big picture.
 
-It organizes everything in a **Project → Worktree → Terminal** hierarchy that mirrors how you actually use git. Add a project, and Tacit auto-detects its worktrees. Create a new worktree from the terminal, and it appears on the canvas instantly.
+It organizes everything in a **Project → Worktree → Terminal** hierarchy that mirrors how you actually use git. Add a project, and Feynest auto-detects its worktrees. Create a new worktree from the terminal, and it appears on the canvas instantly.
 
 <p align="right"><a href="./README.zh-CN.md">中文文档 →</a></p>
 
-> **New to Tacit?** Read the full [**User Guide**](./docs/user-guide.md) — every interaction explained, every keyboard shortcut, plus the non-obvious tricks (⌘E focus chain, drag-to-stash, session replay, etc.).
+> **New to Feynest?** Read the full [**User Guide**](./docs/user-guide.md) — every interaction explained, every keyboard shortcut, plus the non-obvious tricks (⌘E focus chain, drag-to-stash, session replay, etc.).
 
 ---
 
 ## Quick Start
 
-**Download** — grab the latest build from [GitHub Releases](https://github.com/jshreyansh/tacit/releases).
+**Download** — grab the latest build from [GitHub Releases](https://github.com/jshreyansh/feynest/releases).
 
 > [!IMPORTANT]
 > **Apple Silicon (M-series) Macs — pick the file with `arm64` in its name**
-> Files **with** `arm64` in the filename (e.g. `Tacit-X.Y.Z-arm64.dmg`, `Tacit-X.Y.Z-arm64-mac.zip`) are native Apple Silicon builds. Files **without** `arm64` are Intel (x64) builds — they'll still launch on M-series Macs via Rosetta 2, but you'll see noticeable lag when panning/zooming the canvas.
+> Files **with** `arm64` in the filename (e.g. `Feynest-X.Y.Z-arm64.dmg`, `Feynest-X.Y.Z-arm64-mac.zip`) are native Apple Silicon builds. Files **without** `arm64` are Intel (x64) builds — they'll still launch on M-series Macs via Rosetta 2, but you'll see noticeable lag when panning/zooming the canvas.
 >
-> To verify after install: open **Activity Monitor**, find Tacit, and check the **Kind** column — it should say **Apple**, not **Intel**. If it says Intel, delete the app and redownload the `arm64` variant.
+> To verify after install: open **Activity Monitor**, find Feynest, and check the **Kind** column — it should say **Apple**, not **Intel**. If it says Intel, delete the app and redownload the `arm64` variant.
 
 > [!WARNING]
 > **macOS note for unsigned builds**
-> If macOS says Tacit is damaged or blocks launch because the app is unsigned, clear the quarantine attribute and try again:
+> If macOS says Feynest is damaged or blocks launch because the app is unsigned, clear the quarantine attribute and try again:
 >
 > ```bash
-> xattr -cr /Applications/Tacit.app
+> xattr -cr /Applications/Feynest.app
 > ```
 >
 > If you installed the app somewhere else, replace the path with the actual app location.
@@ -65,15 +65,15 @@ It organizes everything in a **Project → Worktree → Terminal** hierarchy tha
 This workspace uses `pnpm`, and `pnpm-lock.yaml` is the canonical lockfile.
 
 ```bash
-git clone https://github.com/jshreyansh/tacit.git
-cd tacit
+git clone https://github.com/jshreyansh/feynest.git
+cd feynest
 pnpm install
 pnpm dev
 ```
 
-**Install CLI tools** — after launching the app, go to Settings → General → Command line interface and click Register. This adds `termcanvas` and `hydra` to your PATH.
+**Install CLI tools** — after launching the app, go to Settings → General → Command line interface and click Register. This adds `termcanvas` and `axiom` to your PATH.
 
-Registration also installs Tacit skills and lifecycle hooks for Claude/Codex. For Codex 0.129.0 and newer, Tacit writes the required hook trust state in `~/.codex/config.toml` so the generated hooks are reviewed/trusted and continue to emit terminal lifecycle and telemetry events.
+Registration also installs Feynest skills and lifecycle hooks for Claude/Codex. For Codex 0.129.0 and newer, Feynest writes the required hook trust state in `~/.codex/config.toml` so the generated hooks are reviewed/trusted and continue to emit terminal lifecycle and telemetry events.
 
 ---
 
@@ -131,7 +131,7 @@ Groups:
   project        add | list | remove | rescan
   worktree       list | create | remove
   terminal       create | list | status | output | destroy | set-title
-  workflow       Lead-driven Hydra workflow over HTTP (init / dispatch / watch …)
+  workflow       Lead-driven Axiom workflow over HTTP (init / dispatch / watch …)
   telemetry      get | events
   pin            add | list | show | update | rm
   diff           <worktree-path> [--summary]
@@ -166,60 +166,60 @@ For Claude/Codex task automation, start a fresh terminal with `termcanvas termin
 <br>
 
 <div align="center">
-<img src="docs/hydra-icon.png" width="80" alt="Hydra icon" />
+<img src="docs/axiom-icon.png" width="80" alt="Axiom icon" />
 
-### hydra
+### axiom
 </div>
 
 <br>
 
-Hydra is Tacit's terminal orchestration toolkit for Lead-driven workflows and isolated direct workers. It coordinates **git worktrees**, **assignment/run file contracts**, and the **telemetry truth layer** without taking control away from the agent sessions themselves.
+Axiom is Feynest's terminal orchestration toolkit for Lead-driven workflows and isolated direct workers. It coordinates **git worktrees**, **assignment/run file contracts**, and the **telemetry truth layer** without taking control away from the agent sessions themselves.
 
-Hydra is now **Lead-driven**. One main terminal owns the workbench, reads the codebase, and decides what to do at each decision point. Worker terminals stay autonomous. Workbench state lives under repo-local `.hydra/workbenches/`, and the authoritative contract is on disk: `inputs/intent.md`, `dispatches/<dispatchId>/intent.md`, `report.md`, `result.json`, and `ledger.jsonl`. Terminal prose is advisory only; validated `result.json` is the machine gate.
+Axiom is now **Lead-driven**. One main terminal owns the workbench, reads the codebase, and decides what to do at each decision point. Worker terminals stay autonomous. Workbench state lives under repo-local `.axiom/workbenches/`, and the authoritative contract is on disk: `inputs/intent.md`, `dispatches/<dispatchId>/intent.md`, `report.md`, `result.json`, and `ledger.jsonl`. Terminal prose is advisory only; validated `result.json` is the machine gate.
 
-Role-driven workflows currently target **Claude/Codex** through the Hydra role registry. If you only need one isolated worker without a Lead-driven DAG, use `hydra spawn` instead.
+Role-driven workflows currently target **Claude/Codex** through the Axiom role registry. If you only need one isolated worker without a Lead-driven DAG, use `axiom spawn` instead.
 
 This design is inspired by [Anthropic's harness design research](https://www.anthropic.com/engineering/harness-design-long-running-apps) on long-running agent orchestration, adapted for terminal-based agents where each process is naturally isolated. For the theoretical foundations behind this approach, see [Harness Design from a Distribution Perspective](harness-design-essay.md).
 
 #### Getting started
 
-Run `hydra init-repo` in your project (or click **Enable Hydra** in the worktree header) to sync the Hydra instructions into `CLAUDE.md` / `AGENTS.md`. Then either talk to your main agent, or drive the workflow yourself:
+Run `axiom init-repo` in your project (or click **Enable Axiom** in the worktree header) to sync the Axiom instructions into `CLAUDE.md` / `AGENTS.md`. Then either talk to your main agent, or drive the workflow yourself:
 
 > *Write a PRD or describe your requirements clearly, then tell the agent:*
 >
-> *"Read the Hydra skill. I want you to choose the right mode and autonomously complete this task based on the PRD in `docs/prd/auth-redesign.md`."*
+> *"Read the Axiom skill. I want you to choose the right mode and autonomously complete this task based on the PRD in `docs/prd/auth-redesign.md`."*
 
 The main agent should classify the task and pick the lightest fitting path:
 
 - **Stay in current agent** — simple or local tasks, no orchestration overhead
-- **`hydra spawn`** — a direct isolated worker when the task is clear and self-contained
-- **`hydra init` + `dispatch` + `watch`** — Lead-driven workflow for ambiguous, risky, parallel, or multi-step work
+- **`axiom spawn`** — a direct isolated worker when the task is clear and self-contained
+- **`axiom init` + `dispatch` + `watch`** — Lead-driven workflow for ambiguous, risky, parallel, or multi-step work
 
 ```bash
-hydra init-repo
+axiom init-repo
 
-hydra init --intent "Add OAuth login" --repo .
+axiom init --intent "Add OAuth login" --repo .
 
-hydra dispatch --workbench <id> --dispatch dev --role dev \
+axiom dispatch --workbench <id> --dispatch dev --role dev \
   --intent "Implement OAuth login and the tests that cover it" --repo .
 
-hydra watch --workbench <id> --repo .
+axiom watch --workbench <id> --repo .
 
-hydra dispatch --workbench <id> --dispatch review --role reviewer \
+axiom dispatch --workbench <id> --dispatch review --role reviewer \
   --intent "Independent review of the OAuth change" \
   --depends-on dev --repo .
 
-hydra watch --workbench <id> --repo .
-hydra complete --workbench <id> --repo .
+axiom watch --workbench <id> --repo .
+axiom complete --workbench <id> --repo .
 ```
 
-Role files choose the CLI / model / reasoning profile. The caller chooses the `role`; Hydra resolves the terminal from that role definition.
+Role files choose the CLI / model / reasoning profile. The caller chooses the `role`; Axiom resolves the terminal from that role definition.
 
 <details>
 <summary>Full command reference</summary>
 
 ```
-Usage: hydra <command> [options]
+Usage: axiom <command> [options]
 
 Lead-driven workbench:
   init        Create a workbench context
@@ -242,7 +242,7 @@ Inspection:
 Housekeeping:
   spawn      Create one direct isolated worker terminal
   cleanup    Clean up workbench state or direct spawned workers
-  init-repo  Sync Hydra instructions into CLAUDE.md and AGENTS.md
+  init-repo  Sync Axiom instructions into CLAUDE.md and AGENTS.md
 ```
 
 </details>
@@ -252,44 +252,44 @@ Housekeeping:
 
 ```bash
 # Repo setup
-hydra init-repo
+axiom init-repo
 
 # Start a Lead-driven workbench
-hydra init --intent "fix the login bug" --repo .
+axiom init --intent "fix the login bug" --repo .
 
 # Dispatch a unit of work and wait for the decision point
-hydra dispatch --workbench <id> --dispatch dev --role dev \
+axiom dispatch --workbench <id> --dispatch dev --role dev \
   --intent "Fix the login bug and add regression coverage" --repo .
-hydra watch --workbench <id> --repo .
+axiom watch --workbench <id> --repo .
 
 # Ask a completed dispatch a follow-up question without re-running it
-hydra ask --workbench <id> --dispatch dev \
+axiom ask --workbench <id> --dispatch dev \
   --message "Why did you change the session validation path?" --repo .
 
 # Send a dispatch back for rework
-hydra reset --workbench <id> --dispatch dev \
+axiom reset --workbench <id> --dispatch dev \
   --feedback "The fix regressed the refresh-token path. Rework it." --repo .
-hydra redispatch --workbench <id> --dispatch dev --repo .
+axiom redispatch --workbench <id> --dispatch dev --repo .
 
 # Direct isolated worker
-hydra spawn --task "investigate the flaky CI failure" --repo .
+axiom spawn --task "investigate the flaky CI failure" --repo .
 
 # Inspection
-hydra status --workbench <id> --repo .
-hydra ledger --workbench <id> --repo .
-hydra list --workbenches --repo .
-hydra list-roles --repo .
+axiom status --workbench <id> --repo .
+axiom ledger --workbench <id> --repo .
+axiom list --workbenches --repo .
+axiom list-roles --repo .
 
 # Cleanup
-hydra cleanup --workbench <id> --repo . --force
-hydra cleanup <agent-id> --force
+axiom cleanup --workbench <id> --repo . --force
+axiom cleanup <agent-id> --force
 ```
 
 </details>
 
-Lead-driven workbenches advance through validated `result.json` evidence inside `.hydra/workbenches/`. The telemetry truth layer provides real-time `turn_state`, `last_meaningful_progress_at`, `derived_status`, and session attachment data — used by both the UI and Hydra's watch / retry / health-check paths.
+Lead-driven workbenches advance through validated `result.json` evidence inside `.axiom/workbenches/`. The telemetry truth layer provides real-time `turn_state`, `last_meaningful_progress_at`, `derived_status`, and session attachment data — used by both the UI and Axiom's watch / retry / health-check paths.
 
-**Typical workflow:** write a PRD → run `hydra init-repo` once → let the Lead choose direct work vs `spawn` vs `init/dispatch/watch` → monitor via `hydra watch` or the canvas UI → read `report.md` before approving / resetting / completing. See [Hydra Orchestration Guide](docs/hydra-orchestration.md) for the control-plane details, and the [Hydra Panoramic Flowchart](docs/hydra-panorama-flow.md) for the updated state / file model.
+**Typical workflow:** write a PRD → run `axiom init-repo` once → let the Lead choose direct work vs `spawn` vs `init/dispatch/watch` → monitor via `axiom watch` or the canvas UI → read `report.md` before approving / resetting / completing. See [Axiom Orchestration Guide](docs/axiom-orchestration.md) for the control-plane details, and the [Axiom Panoramic Flowchart](docs/axiom-panorama-flow.md) for the updated state / file model.
 
 ---
 
@@ -371,7 +371,7 @@ A short map of where each major feature lives. Every shortcut here is rebindable
 
 ## Roadmap
 
-Tacit is evolving from a local desktop tool into a **cloud-native AI development platform**. Here's what's coming:
+Feynest is evolving from a local desktop tool into a **cloud-native AI development platform**. Here's what's coming:
 
 ### Cloud Runtime
 
@@ -379,7 +379,7 @@ Move task execution from your local machine to the cloud. Spin up AI agents on r
 
 - **Hosted agent execution** — delegate Claude, Codex, and other agent tasks to cloud workers with on-demand compute
 - **Persistent remote sessions** — close your laptop, come back later, your agents are still working
-- **Parallel cloud workers** — scale out Hydra workflows across multiple cloud instances instead of local terminals
+- **Parallel cloud workers** — scale out Axiom workflows across multiple cloud instances instead of local terminals
 
 ### Automated Vibe Pipeline
 
@@ -392,7 +392,7 @@ End-to-end automation from idea to shipped code, powered by cloud runtime:
 
 ### Vision
 
-The goal is simple: **you describe intent, Tacit handles the rest.** Your canvas becomes a mission control for autonomous AI development — monitor progress, review results, intervene when needed, and let the cloud do the heavy lifting.
+The goal is simple: **you describe intent, Feynest handles the rest.** Your canvas becomes a mission control for autonomous AI development — monitor progress, review results, intervene when needed, and let the cloud do the heavy lifting.
 
 ---
 
@@ -400,7 +400,7 @@ The goal is simple: **you describe intent, Tacit handles the rest.** Your canvas
 
 ## Credits
 
-Tacit began as a fork of [TermCanvas](https://github.com/blueberrycongee/termcanvas)
+Feynest began as a fork of [TermCanvas](https://github.com/blueberrycongee/termcanvas)
 by blueberrycongee, and is distributed under the same MIT license. The upstream
 copyright notice is preserved in [LICENSE](LICENSE).
 
@@ -408,6 +408,6 @@ copyright notice is preserved in [LICENSE](LICENSE).
 
 <img src="docs/QQ.jpg" width="240" alt="QQ Group" />
 
-[![Star History Chart](https://api.star-history.com/svg?repos=jshreyansh/tacit&type=Date)](https://star-history.com/#jshreyansh/tacit&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=jshreyansh/feynest&type=Date)](https://star-history.com/#jshreyansh/feynest&Date)
 
 </div>

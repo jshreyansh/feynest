@@ -30,7 +30,7 @@ const T2 = "2026-12-02T12:00:00.000Z";
 const T3 = "2026-12-02T13:00:00.000Z";
 
 function setup(options = {}) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-memory-v2-"));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-memory-v2-"));
   const root = path.join(base, "memory");
   return { base, root, store: new MemoryStore(root, path.join(base, "claude"), () => null, options) };
 }

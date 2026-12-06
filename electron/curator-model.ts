@@ -27,10 +27,10 @@ export const QWEN3_CURATOR: PinnedModel = {
 
 /**
  * Development only: where the evaluation copy of the model is cached, outside
- * /tmp (a restart wipes /tmp). TACIT_CURATOR_MODEL overrides it.
+ * /tmp (a restart wipes /tmp). FEYNEST_CURATOR_MODEL overrides it.
  */
 export function developmentModelPath(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
-  return env.TACIT_CURATOR_MODEL || path.join(home, "Library", "Caches", "tacit-curator-eval", QWEN3_CURATOR.file);
+  return env.FEYNEST_CURATOR_MODEL || path.join(home, "Library", "Caches", "feynest-curator-eval", QWEN3_CURATOR.file);
 }
 
 import type { ModelState, ModelStatus } from "../shared/curator";

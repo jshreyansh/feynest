@@ -10,7 +10,7 @@ export interface EngineProcess {
 /** No Electron or SQLite import in main's client. Factory also permits a
  * deterministic transport test for crashes, timeouts, and concurrent calls. */
 export class BuiltinMemoryEngine implements MemoryEngine {
-  readonly name = 'tacit-hybrid';
+  readonly name = 'feynest-hybrid';
   readonly isDefault = false;
   readonly ranksRecord = true;
   private child: EngineProcess | null = null;

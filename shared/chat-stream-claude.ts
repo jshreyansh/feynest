@@ -598,7 +598,7 @@ export function claudeInterruptLine(requestId: string): string {
 export function claudeApprovalLine(requestId: string, allow: boolean, input: unknown, message?: string): string {
   const response = allow
     ? { behavior: "allow", updatedInput: input ?? {} }
-    : { behavior: "deny", message: message ?? "The person declined this in Tacit." };
+    : { behavior: "deny", message: message ?? "The person declined this in Feynest." };
   return `${JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: requestId, response } })}\n`;
 }
 
@@ -608,7 +608,7 @@ export function claudeApprovalLine(requestId: string, allow: boolean, input: unk
  */
 export function claudeDenyMessage(note?: string): string | undefined {
   const said = note?.trim();
-  return said ? `The person declined this in Tacit and said what to do instead:\n\n${said}` : undefined;
+  return said ? `The person declined this in Feynest and said what to do instead:\n\n${said}` : undefined;
 }
 
 /**

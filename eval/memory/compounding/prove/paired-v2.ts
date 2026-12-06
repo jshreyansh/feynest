@@ -117,14 +117,14 @@ async function setUpArm(arm: Arm): Promise<Searcher> {
   const root = path.join(dir, "memory");
   if (arm === "today") { const s = new TodaySubject(); await s.setUp(fixture, dir); return { search: (q, o) => s.search(q, o), root }; }
   if (arm === "engine" || arm === "keyword") {
-    if (arm === "keyword") process.env.TACIT_ENGINE_MODE = "keyword"; else delete process.env.TACIT_ENGINE_MODE;
+    if (arm === "keyword") process.env.FEYNEST_ENGINE_MODE = "keyword"; else delete process.env.FEYNEST_ENGINE_MODE;
     const s = new EngineSubject();
     await s.setUp(fixture, dir);
-    delete process.env.TACIT_ENGINE_MODE;
+    delete process.env.FEYNEST_ENGINE_MODE;
     return { search: (q, o) => s.search(q, o), root };
   }
   // engine r3 + agent curator r3, confirm-only, on the set's own sources
-  delete process.env.TACIT_ENGINE_MODE;
+  delete process.env.FEYNEST_ENGINE_MODE;
   const s = new EngineSubject();
   await s.setUp(fixture, dir);
   const memory = new MemoryStore(root, path.join(dir, "no-claude-projects"), () => null);

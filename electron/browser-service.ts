@@ -3,7 +3,7 @@
  * (docs/architecture/browser-agents.md).
  *
  * The window says which tile is which (its page, its backend, whether its
- * profile lets agents act); main checks the page really is a guest of Tacit's
+ * profile lets agents act); main checks the page really is a guest of Feynest's
  * own window and does the action itself: on the page through its driver
  * (electron/browser-driver.ts), or through the connected-browser broker.
  *
@@ -59,7 +59,7 @@ export interface GuestPage {
   readonly id?: number;
   isDestroyed(): boolean;
   getType(): string;
-  /** The window that embeds it; must be Tacit's own. */
+  /** The window that embeds it; must be Feynest's own. */
   readonly hostWebContents: unknown;
   loadURL(url: string): Promise<void>;
   getURL(): string;
@@ -317,7 +317,7 @@ function downloadNote(e: DownloadEvent) {
 const OPENED_AS = {
   tile: "a new browser tile (browser_list shows it; it's now your default browser)",
   window: "a separate window (a sign-in or a pop-up): the person finishes what's in it",
-  outside: "the person's own browser, outside Tacit",
+  outside: "the person's own browser, outside Feynest",
 } as const;
 
 /** How long an act waits at its end for a download its steps started to finish. */
@@ -574,7 +574,7 @@ export interface BrowserServiceDeps extends Partial<ManagedDeps> {
   context(cardId: string): Promise<BrowserTileContext>;
   /** A webContents by id, if it exists. */
   pageById(id: number): GuestPage | null;
-  /** Tacit's own window's webContents: a tile's page must be its guest. */
+  /** Feynest's own window's webContents: a tile's page must be its guest. */
   hostWebContents(): unknown;
   connected(bindingId: string, action: BrowserActionName, params: Record<string, unknown>): Promise<unknown>;
   /** Into the record (shared/capture.ts browser_action). */
@@ -597,7 +597,7 @@ export interface BrowserServiceDeps extends Partial<ManagedDeps> {
   /** How long an agent's call waits for the person's answer (shorter in tests). */
   askWaitMs?: number;
   /**
-   * Keeps Tacit's window drawing at full rate a while longer: its background throttling is
+   * Keeps Feynest's window drawing at full rate a while longer: its background throttling is
    * one switch, kept by the render throttling coordinator (electron/render-throttling-coordinator.ts).
    */
   windowActive?(): void;
@@ -607,7 +607,7 @@ export interface BrowserServiceDeps extends Partial<ManagedDeps> {
   wake?(cardId: string): Promise<void>;
   sleep?(cardId: string): Promise<void>;
   makeDriver?(page: GuestPage): Driver;
-  /** Whether Tacit's window has its keyboard on this page (its focused element is this tile). */
+  /** Whether Feynest's window has its keyboard on this page (its focused element is this tile). */
   pageHasKeyboard?(pageId: number): Promise<boolean>;
   /** A screenshot's PNG (base64) on white, as a JPEG at most this wide: it comes at the screen's density. */
   jpegOf?(pngBase64: string, width: number, quality: number): { data: string; width: number; height: number };
@@ -624,12 +624,12 @@ export class BrowserActionError extends Error {
  * Who a browser action is done for: only a terminal that proved who it is
  * (electron/terminal-credentials.ts), and only as itself. The launch token
  * alone says nothing about which terminal is asking, so a call without a
- * proven terminal is refused rather than treated as Tacit's own.
+ * proven terminal is refused rather than treated as Feynest's own.
  */
 export function checkBrowserCaller(caller: string | null, claimed: unknown): string {
   if (!caller) {
     throw new BrowserActionError(
-      "This call didn't come with its terminal's credential, so Tacit can't tell which terminal is asking. Browser tools work from an agent's terminal in Tacit.",
+      "This call didn't come with its terminal's credential, so Feynest can't tell which terminal is asking. Browser tools work from an agent's terminal in Feynest.",
       401,
       "unverified_terminal",
     );
@@ -718,7 +718,7 @@ export class BrowserService {
     return this.deps.now?.() ?? Date.now();
   }
 
-  /** A tile's page, only if it is a guest of Tacit's own window. */
+  /** A tile's page, only if it is a guest of Feynest's own window. */
   private guest(id: number | null): GuestPage | null {
     if (id === null || !Number.isInteger(id)) return null;
     const page = this.deps.pageById(id);
@@ -857,7 +857,7 @@ export class BrowserService {
 
   /**
    * Keeps a tile drawn while it's driven: a hidden one drops input and gives no picture.
-   * Off screen or behind the grid, the window places it where it still draws; with Tacit's
+   * Off screen or behind the grid, the window places it where it still draws; with Feynest's
    * window covered or in the background, Chromium stops drawing the whole window, so its
    * background throttling is off for as long as a tile is kept awake.
    */

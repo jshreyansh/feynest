@@ -11,11 +11,11 @@ import type { PtyManager } from "./pty-manager";
 import type { ProjectScanner } from "./project-scanner";
 import { getApiDiff } from "./git-diff";
 import type { TelemetryService } from "./telemetry-service";
-import { buildGitWorktreeRemoveArgs } from "../hydra/src/cleanup";
+import { buildGitWorktreeRemoveArgs } from "../axiom/src/cleanup";
 import {
   buildGitWorktreeAddArgs,
   validateWorktreePath,
-} from "../hydra/src/spawn";
+} from "../axiom/src/spawn";
 import type { TaskStore } from "./task-store";
 import type { TaskRunner, TaskTerminal } from "./task-runner";
 import { REQUESTS_MAX, type CanvasRequests } from "./canvas-requests";
@@ -38,7 +38,7 @@ import { READ_ONLY_BROWSER_ACTIONS } from "../shared/browser-controller";
 import { TERMINAL_ID_HEADER, TERMINAL_TOKEN_HEADER, terminalCredentials } from "./terminal-credentials";
 import { CONNECTED_BROWSER_PROTOCOL_VERSION } from "../shared/browser-connection";
 import { NodePromptSender, type PromptTargetNode } from "./node-prompt";
-import { BridgeEndpoint, bridgeCallerFrom } from "../tacit-bridge/src/endpoint";
+import { BridgeEndpoint, bridgeCallerFrom } from "../feynest-bridge/src/endpoint";
 import {
   askAlongWire,
   handOffAlongWire,
@@ -52,10 +52,10 @@ import { WireAsks, interruptedText, questionText, type PendingAsk } from "./wire
 import { notManagerText } from "../shared/manager-role";
 import { TrackedHandoffs, restartReminder, trackedNotice, type TrackedHandoff } from "./tracked-handoff";
 import { WireStateFile, WIRE_STATE_VERSION, type WireState } from "./wire-state";
-import { trustHydraFolder } from "./agent-folder-trust";
+import { trustAxiomFolder } from "./agent-folder-trust";
 import { folderKey, notAFolderHere, pickFolder } from "../shared/workdesk-folders";
-import { loadRole } from "../hydra/src/roles/loader";
-import { HydraStatusFeed, readHydraStatus, workerNeedsYou } from "./hydra-wire-status";
+import { loadRole } from "../axiom/src/roles/loader";
+import { AxiomStatusFeed, readAxiomStatus, workerNeedsYou } from "./axiom-wire-status";
 import { readFinalAssistantReply } from "./reply-transcript";
 import type { Reach } from "../shared/task";
 import { canReadFinalReply } from "../shared/agent-reply";
@@ -111,7 +111,7 @@ interface ApiServerDeps {
   pageById: (id: number) => GuestPage | null;
   /** Puts text on the clipboard for an agent's paste; returns how to put back what was there. */
   clipboardFor: (text: string) => () => void;
-  /** An agent is driving a browser tile: Tacit's window keeps drawing at full rate a while. */
+  /** An agent is driving a browser tile: Feynest's window keeps drawing at full rate a while. */
   markWindowActive?: () => void;
   holdWindowActive?: () => () => void;
   /** Whether the window's keyboard is on this tile's page: its focused element is that tile. */
@@ -162,7 +162,7 @@ interface ApiServerDeps {
    * (electron/wire-state.ts).
    */
   wireStatePath: string;
-  /** Tacit's memory (shared/memory.ts, electron/memory-store.ts). */
+  /** Feynest's memory (shared/memory.ts, electron/memory-store.ts). */
   memoryStore: MemoryStore;
   /**
    * The engine behind recall and query_memory (electron/memory-engine.ts).
@@ -239,9 +239,9 @@ export class ApiServer {
   readonly wireMailbox: WireMailbox;
   /** Questions asked over wires whose answers go back (electron/wire-asks.ts). */
   private readonly wireAsks: WireAsks;
-  /** Hand-offs tracked by Hydra's result contract (electron/tracked-handoff.ts). */
+  /** Hand-offs tracked by Axiom's result contract (electron/tracked-handoff.ts). */
   private readonly trackedHandoffs: TrackedHandoffs;
-  private readonly hydraStatus = new HydraStatusFeed();
+  private readonly axiomStatus = new AxiomStatusFeed();
   private readonly mailboxSweep: ReturnType<typeof setInterval>;
   /** Last turn state seen per terminal, to notice a turn ending. */
   private readonly lastTurnState = new Map<string, string | undefined>();
@@ -399,20 +399,20 @@ export class ApiServer {
       void this.trackedHandoffs.sweep().catch((err) => console.warn("[tracked-handoff] sweep failed", err));
       const now = Date.now();
       const statuses = this.deps.telemetryService
-        .hydraWorkers()
+        .axiomWorkers()
         .map((worker) => {
-          const status = readHydraStatus(worker);
+          const status = readAxiomStatus(worker);
           if (!status) return null;
           const needsYou = workerNeedsYou(
             status.status,
             this.deps.telemetryService.getTerminalSnapshot(worker.terminalId),
-            this.hydraStatus.seenFor(worker.terminalId, now),
+            this.axiomStatus.seenFor(worker.terminalId, now),
           );
           return needsYou ? { ...status, needsYou } : status;
         })
         .filter((s) => s !== null);
-      for (const status of this.hydraStatus.changes(statuses)) {
-        sendToWindow(this.deps.getWindow(), "wire:hydra-status", status);
+      for (const status of this.axiomStatus.changes(statuses)) {
+        sendToWindow(this.deps.getWindow(), "wire:axiom-status", status);
       }
     }, 3_000);
     this.mailboxSweep.unref?.();
@@ -499,8 +499,8 @@ export class ApiServer {
   }
 
   /**
-   * The tools an agent's native connector asks for (tacit-bridge/src/endpoint.ts).
-   * A tool's call to Tacit is routed in-process, as the terminal the
+   * The tools an agent's native connector asks for (feynest-bridge/src/endpoint.ts).
+   * A tool's call to Feynest is routed in-process, as the terminal the
    * connector proved it is: the same routes, refusals and errors the Node
    * bridge met over HTTP.
    */
@@ -517,7 +517,7 @@ export class ApiServer {
         const status = err?.status ?? 500;
         const code = err?.status && typeof err.code === "string" ? err.code : undefined;
         const text = JSON.stringify({ error: err?.message ?? "Internal error", ...(code ? { code } : {}) });
-        throw new Error(`Tacit API ${method} ${apiPath} failed: ${status} ${text}`);
+        throw new Error(`Feynest API ${method} ${apiPath} failed: ${status} ${text}`);
       }
     },
   });
@@ -1036,9 +1036,9 @@ export class ApiServer {
       throw Object.assign(new Error("Say which of this workdesk's folders it opens in (--folder)"), {
         status: 400,
       });
-    // An agent running `tacit terminal create` is held to what its tools are:
+    // An agent running `feyn terminal create` is held to what its tools are:
     // the manager only, and within the limit. A person's own shell isn't, and
-    // Hydra's workers are its Lead's (workflow, assignment and repo).
+    // Axiom's workers are its Lead's (workflow, assignment and repo).
     const requester = typeof body?.requester === "string" ? await this.taskTerminal(body.requester) : null;
     const byAgent = requester !== null && findAgentAdapter(requester.type) !== null && !(workflowId && assignmentId && repoPath);
     if (byAgent) await this.requireWorkspaceManager(requester.id);
@@ -1055,11 +1055,11 @@ export class ApiServer {
     }
     const { projectId, worktreeId, path: dir } = picked;
 
-    // A Hydra worker starts in a folder its agent hasn't seen, and would sit
+    // A Axiom worker starts in a folder its agent hasn't seen, and would sit
     // at the agent's "trust this folder?" question (electron/agent-folder-trust.ts).
     const folderTrust =
       workflowId && assignmentId && repoPath && (type === "claude" || type === "codex")
-        ? trustHydraFolder({ agent: type, repo: repoPath, folder: dir })
+        ? trustAxiomFolder({ agent: type, repo: repoPath, folder: dir })
         : null;
     if (folderTrust?.status === "failed") {
       console.warn(`[folder-trust] couldn't trust ${dir} for ${type}: ${folderTrust.detail}`);
@@ -1299,7 +1299,7 @@ export class ApiServer {
         this.wireAsks.register(ask);
         this.wireAsks.started(ask.id);
       }
-      return `${what.name} is open as terminal ${id}, wired from you, and has your message. ${back ? "Its answer arrives here as a message." : what.answer ? "Tacit can't read this kind of agent's answer, so it won't come back by itself." : ""}`.trim();
+      return `${what.name} is open as terminal ${id}, wired from you, and has your message. ${back ? "Its answer arrives here as a message." : what.answer ? "Feynest can't read this kind of agent's answer, so it won't come back by itself." : ""}`.trim();
     }
     const to = what.to!;
     const wired = (await this.execRenderer(`window.__tcApi.wireForTask(${JSON.stringify(requester)}, ${JSON.stringify(to)})`)) as { ok: boolean; error?: string };
@@ -1426,7 +1426,7 @@ export class ApiServer {
     const patch = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     const unknown = Object.keys(patch).filter((k) => !["x", "y", "w", "h", "url"].includes(k));
     if (unknown.length) {
-      throw Object.assign(new Error(`Only x, y, w, h and url can be changed here, not ${unknown.join(", ")}. A tile's profile is changed by the person in Tacit.`), { status: 400, code: "field_not_allowed" });
+      throw Object.assign(new Error(`Only x, y, w, h and url can be changed here, not ${unknown.join(", ")}. A tile's profile is changed by the person in Feynest.`), { status: 400, code: "field_not_allowed" });
     }
     const place: Record<string, number> = {};
     for (const k of ["x", "y", "w", "h"]) {
@@ -1649,7 +1649,7 @@ export class ApiServer {
   }
 
   /**
-   * Backs the emit_event MCP tool (tacit-bridge/src/mcp-server.ts): fans a
+   * Backs the emit_event MCP tool (feynest-bridge/src/mcp-server.ts): fans a
    * named event out to every node connected to `kind`/`id` on the canvas,
    * applying each target's built-in reaction — terminals get it as a new
    * prompt (reusing the same submitComposerRequest pipeline the wire-up
@@ -1832,7 +1832,7 @@ export class ApiServer {
   }
 
   /**
-   * Backs the remember MCP tool: a note in Tacit's memory, in the scope the
+   * Backs the remember MCP tool: a note in Feynest's memory, in the scope the
    * agent picks (folder by default), updated in place when the name is
    * reused. Who wrote it and whether web content reached them first go on
    * the note and in the record; a note shaped by the web, or an agent's
@@ -1890,7 +1890,7 @@ export class ApiServer {
         replaces: typeof body?.replaces === "string" && body.replaces.trim() ? body.replaces : null,
       },
       undefined,
-      // An agent's new note without `replaces` may correct another: Tacit guesses, and says so below.
+      // An agent's new note without `replaces` may correct another: Feynest guesses, and says so below.
       { ...(expected === undefined ? {} : { expectedVersion: expected }), inferReplaces: !keep },
     );
     if (result.action === "add" || result.action === "update") {
@@ -2085,7 +2085,7 @@ export class ApiServer {
   /** Agents read and draw on their own workdesk's canvas, and it has to be the open one. */
   private async requireOpenWorkdesk(terminalId: string): Promise<void> {
     const { here } = (await this.execRenderer(`window.__tcApi.workdeskManager(${JSON.stringify(terminalId)})`)) as { here: boolean };
-    if (!here) throw Object.assign(new Error("Your workdesk isn't open in Tacit, so its canvas can't be reached."), { status: 403 });
+    if (!here) throw Object.assign(new Error("Your workdesk isn't open in Feynest, so its canvas can't be reached."), { status: 403 });
   }
 
   /**
@@ -2647,7 +2647,7 @@ export class ApiServer {
       if (!this.wireStateSaveFailed) {
         this.wireStateSaveFailed = true;
         sendToWindow(this.deps.getWindow(), "wire:notice", {
-          message: `Tacit couldn't save what its wires are waiting on (${err instanceof Error ? err.message : String(err)}); if it restarts now, that is lost.`,
+          message: `Feynest couldn't save what its wires are waiting on (${err instanceof Error ? err.message : String(err)}); if it restarts now, that is lost.`,
         });
       }
     }
@@ -2797,19 +2797,19 @@ export class ApiServer {
             senderTitle: sender.title,
             targetId: end.id,
             targetTitle: end.title ?? end.id,
-            dir: path.join(end.worktreePath!, ".hydra", "handoffs", id),
+            dir: path.join(end.worktreePath!, ".axiom", "handoffs", id),
             startedAt: Date.now(),
           };
           let role: { name: string; description: string; body: string } | null = null;
           let roleProblem: string | undefined;
-          if (end.hydraRole) {
+          if (end.axiomRole) {
             try {
-              const definition = loadRole(end.hydraRole, end.worktreePath!);
+              const definition = loadRole(end.axiomRole, end.worktreePath!);
               role = { name: definition.name, description: definition.description, body: definition.body };
             } catch (err) {
               // The work still goes, without the role; the sender is told.
-              console.warn(`[tracked-handoff] role ${end.hydraRole} couldn't be loaded`, err);
-              roleProblem = `The wire's role "${end.hydraRole}" couldn't be loaded (${err instanceof Error ? err.message : String(err)}), so the task sheet doesn't include it.`;
+              console.warn(`[tracked-handoff] role ${end.axiomRole} couldn't be loaded`, err);
+              roleProblem = `The wire's role "${end.axiomRole}" couldn't be loaded (${err instanceof Error ? err.message : String(err)}), so the task sheet doesn't include it.`;
             }
           }
           this.trackedHandoffs.start({ handoff, work, why, role });
@@ -2882,7 +2882,7 @@ export class ApiServer {
             })})`,
           );
           // A terminal's close arrives from telemetry when its process exits;
-          // a browser has no process Tacit watches, so it is noted here.
+          // a browser has no process Feynest watches, so it is noted here.
           if (result?.ok && input.kind === "browser") {
             this.deps.nodeEvents.append(`browser:${input.id}`, "closed");
           }

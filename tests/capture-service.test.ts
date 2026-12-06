@@ -15,7 +15,7 @@ import {
 } from "../shared/capture";
 
 function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "tacit-capture-"));
+  return fs.mkdtempSync(path.join(os.tmpdir(), "feynest-capture-"));
 }
 
 /** Raw lines, for a file a test has deliberately damaged. */
@@ -269,8 +269,8 @@ test("entries land in a file named for their own local day", () => {
 
 test("record dir sits beside the instance's other artifacts", () => {
   assert.equal(
-    getCaptureDir("/Users/someone/.tacit"),
-    path.join("/Users/someone/.tacit", "record"),
+    getCaptureDir("/Users/someone/.feynest"),
+    path.join("/Users/someone/.feynest", "record"),
   );
 });
 

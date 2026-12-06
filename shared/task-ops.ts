@@ -213,7 +213,17 @@ export function makeTask(input: NewTask, at: { id: string; n: number; workdesk: 
 }
 
 /** A saved task, read back: what's missing or malformed gets its empty value, so one bad field doesn't lose the rest. */
-export function readTask(v: unknown): Task | null {
+/** Tasks saved before the rename say the app did something as "tacit". */
+function renamedActor(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(renamedActor);
+  if (!isObject(v)) return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) out[k] = k === "by" && x === "tacit" ? "feynest" : renamedActor(x);
+  return out;
+}
+
+export function readTask(raw: unknown): Task | null {
+  const v = renamedActor(raw);
   if (!isObject(v) || typeof v.id !== "string" || typeof v.workdesk !== "string" || typeof v.title !== "string" || typeof v.n !== "number") return null;
   const list = (x: unknown) => (Array.isArray(x) ? x.filter(isObject) : []);
   const str = (x: unknown, d = "") => (typeof x === "string" ? x : d);

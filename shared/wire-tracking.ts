@@ -1,9 +1,9 @@
 /**
- * When a hand-off along a wire is tracked by Hydra's result contract.
+ * When a hand-off along a wire is tracked by Axiom's result contract.
  *
  * Light by default: most traffic between agents is a quick question or a
  * note. A tracked hand-off is heavier: the receiver gets a task sheet and
- * writes a report and a typed result (Hydra's `result.json`: completed,
+ * writes a report and a typed result (Axiom's `result.json`: completed,
  * stuck with a reason, or error), which comes back to the sender and, when
  * stuck, to the user. The wire's switch decides, and Auto tracks only on
  * concrete signals, never on an agent's sense of importance (decision of
@@ -13,12 +13,12 @@
  *  - the wire gives the receiver a role (dev, reviewer, qa, ...);
  *  - the sender asks for a typed result.
  *
- * (A Hydra Lead's own dispatch is always tracked, by Hydra itself.)
+ * (A Axiom Lead's own dispatch is always tracked, by Axiom itself.)
  */
 
 export type WireTracking = "off" | "auto" | "always";
 
-/** Hydra's built-in roles (hydra/src/roles/builtin), offered on a wire. */
+/** Axiom's built-in roles (axiom/src/roles/builtin), offered on a wire. */
 export const WIRE_ROLES = ["dev", "reviewer", "qa", "designer", "janitor"] as const;
 export type WireRole = (typeof WIRE_ROLES)[number];
 

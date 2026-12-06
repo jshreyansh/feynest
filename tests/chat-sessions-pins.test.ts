@@ -7,11 +7,11 @@ function item(terminalId: string, title: string, worktreeName = "main"): CanvasT
   return {
     terminalId,
     projectId: "p",
-    projectName: "tacit",
+    projectName: "feynest",
     worktreeId: worktreeName,
     worktreeName,
     title,
-    locationLabel: `tacit / ${worktreeName}`,
+    locationLabel: `feynest / ${worktreeName}`,
     focused: false,
     state: "idle",
   };
@@ -23,11 +23,11 @@ function tree(): ProjectGroup[] {
   return [
     {
       projectId: "p",
-      projectName: "tacit",
-      projectPath: "/repo/tacit",
+      projectName: "feynest",
+      projectPath: "/repo/feynest",
       statusSummary: summary,
       worktrees: [
-        { worktreeId: "main", worktreeName: "main", worktreePath: "/repo/tacit", isPrimary: true, statusSummary: summary, terminals: [item("a", "Fix the search ranking")] },
+        { worktreeId: "main", worktreeName: "main", worktreePath: "/repo/feynest", isPrimary: true, statusSummary: summary, terminals: [item("a", "Fix the search ranking")] },
         { worktreeId: "t7", worktreeName: "t7-workdesk-views", worktreePath: "/repo/t7", isPrimary: false, statusSummary: summary, terminals: [item("b", "Terminal", "t7-workdesk-views"), item("c", "Opencode", "t7-workdesk-views")] },
       ],
     },

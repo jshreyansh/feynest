@@ -20,7 +20,7 @@ import type { CSSProperties } from "react";
 // already does for right-panel toggles); the user only sees the
 // "shrink / grow" part of the animation.
 
-// The panel move from Tacit's motion rules (utils/motion.ts): 260ms on a
+// The panel move from Feynest's motion rules (utils/motion.ts): 260ms on a
 // decelerating curve with no overshoot.
 export const PANEL_TRANSITION_DURATION_MS = 260;
 

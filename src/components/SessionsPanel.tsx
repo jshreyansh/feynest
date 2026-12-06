@@ -509,7 +509,7 @@ export function StashedSection({
   );
 }
 
-const HIDDEN_HISTORY_STORAGE_KEY = "tacit:history:hidden:v1";
+const HIDDEN_HISTORY_STORAGE_KEY = "feynest:history:hidden:v1";
 
 export function loadHiddenSessions(): Set<string> {
   if (typeof window === "undefined" || !window.localStorage) return new Set();
@@ -535,7 +535,7 @@ export function persistHiddenSessions(hidden: Set<string>): void {
   } catch {}
 }
 
-const PINNED_HISTORY_STORAGE_KEY = "tacit:history:pinned:v1";
+const PINNED_HISTORY_STORAGE_KEY = "feynest:history:pinned:v1";
 
 export function loadPinnedSessions(): Set<string> {
   if (typeof window === "undefined" || !window.localStorage) return new Set();

@@ -282,7 +282,7 @@ export function IdentityManagerModal() {
   const refreshAuthorizedTabs = useCallback(async () => {
     setLoadingBrowsers(true);
     try {
-      setAuthorizedTabs(await window.tacit.browserConnection.listTabs());
+      setAuthorizedTabs(await window.feynest.browserConnection.listTabs());
       setBrowserStatus(null);
     } catch (error) {
       setBrowserStatus(error instanceof Error ? error.message : "Could not read connected tabs");
@@ -294,7 +294,7 @@ export function IdentityManagerModal() {
   const refreshImportProfiles = useCallback(async () => {
     setLoadingImportProfiles(true);
     try {
-      const profiles = await window.tacit.browserIdentity.listImportProfiles();
+      const profiles = await window.feynest.browserIdentity.listImportProfiles();
       setImportProfiles(profiles);
       setSelectedProfileIds(profiles.map((profile) => profile.profileId));
     } catch (error) {
@@ -354,10 +354,10 @@ export function IdentityManagerModal() {
   const beginBrowserPairing = useCallback(async () => {
     setBrowserStatus("Creating a private connection…");
     try {
-      const offer = await window.tacit.browserConnection.beginPairing();
+      const offer = await window.feynest.browserConnection.beginPairing();
       setPairingOffer(offer);
       setPairingNow(Date.now());
-      setBrowserStatus("Fresh connection created. Copy it into the Tacit browser extension.");
+      setBrowserStatus("Fresh connection created. Copy it into the Feynest browser extension.");
     } catch (error) {
       setBrowserStatus(error instanceof Error ? error.message : "Could not start browser pairing");
     }
@@ -370,7 +370,7 @@ export function IdentityManagerModal() {
       return;
     }
     await navigator.clipboard.writeText(`${pairingOffer.endpoint}#${pairingOffer.code}`);
-    setBrowserStatus("Connection copied. Open the Tacit extension in your browser and paste it there.");
+    setBrowserStatus("Connection copied. Open the Feynest extension in your browser and paste it there.");
   }, [pairingOffer]);
 
   const addConnectedTab = useCallback((entry: AuthorizedBrowserTab) => {
@@ -384,7 +384,7 @@ export function IdentityManagerModal() {
     setImporting(true);
     setBrowserStatus(`Importing ${profileIds.length} Chrome profile${profileIds.length === 1 ? "" : "s"} into fresh profiles…`);
     try {
-      const batch = await window.tacit.browserIdentity.importChromeProfiles({
+      const batch = await window.feynest.browserIdentity.importChromeProfiles({
         profileIds,
         existingIdentityNames: identities.map((identity) => identity.name),
       });
@@ -436,7 +436,7 @@ export function IdentityManagerModal() {
     const name = identities.find((i) => i.id === confirmDeleteId)?.name ?? "";
     setDeleting(true);
     try {
-      const result = await window.tacit.browserIdentity.clearData(confirmDeleteId);
+      const result = await window.feynest.browserIdentity.clearData(confirmDeleteId);
       deleteIdentity(confirmDeleteId);
       setConfirmDeleteId(null);
       // The data is gone either way; only the folder can lag, and saying so is
@@ -730,7 +730,7 @@ export function IdentityManagerModal() {
                   Import from Chrome
                 </span>
                 <p className="tc-meta mt-1 leading-relaxed" style={{ color: "var(--text-muted)" }}>
-                  Each selected Chrome profile becomes its own persistent Tacit profile. Guest and your existing profiles stay unchanged. Quit Chrome first; Tacit snapshots source data read-only.
+                  Each selected Chrome profile becomes its own persistent Feynest profile. Guest and your existing profiles stay unchanged. Quit Chrome first; Feynest snapshots source data read-only.
                 </p>
                 <p className="tc-meta mt-1 leading-relaxed" style={{ color: "var(--text-secondary)" }}>
                   Portable cookies and site storage are imported, so signed-in sessions and per-site app state carry over. A profile that is signed out in Chrome stays signed out here. History, bookmarks, and saved passwords are reported as unsupported in this version; passwords are never read.
@@ -821,7 +821,7 @@ export function IdentityManagerModal() {
                       type="button"
                       onClick={async () => {
                         try {
-                          const folder = await window.tacit.browserConnection.openExtensionFolder();
+                          const folder = await window.feynest.browserConnection.openExtensionFolder();
                           await navigator.clipboard.writeText(folder);
                           setBrowserStatus("Extension folder opened and its path copied. In your browser’s Extensions page, choose “Load unpacked” and select it.");
                         } catch (error) {
@@ -830,7 +830,7 @@ export function IdentityManagerModal() {
                       }}
                       className="tc-meta mt-1 underline decoration-[var(--border-hover)] underline-offset-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     >
-                      Install the optional Tacit browser extension
+                      Install the optional Feynest browser extension
                     </button>
 
                     {authorizedTabs.length > 0 && (

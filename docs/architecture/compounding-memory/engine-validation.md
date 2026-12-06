@@ -22,7 +22,7 @@ proof and live OpenCode agent acceptance remain pending.
 
 Aggregates and category scores are in [engine-scores.json](engine-scores.json).
 They contain no private query text or returned passages. The private detailed
-outputs remain under `/private/tmp/tacit-engine-eval/` on this machine.
+outputs remain under `/private/tmp/feynest-engine-eval/` on this machine.
 
 | Corpus / engine | hit@5 | Unrelated questions empty |
 | --- | ---: | ---: |
@@ -75,7 +75,7 @@ The optional reranker interface remains available for future measured trials.
 - Recall record candidates are gated by exact workdesk and privacy, then passed
   through engine abstention. Legacy record fusion cannot reintroduce a rejected
   hit. Unknown workdesk denies record candidates.
-- Sessions come only from Tacit's masked record copies. Complete record
+- Sessions come only from Feynest's masked record copies. Complete record
   provenance, one workdesk, one folder, exact worktree and closed workspace run
   windows are required. Only timestamped user/assistant text inside those windows
   is indexed. Private, ambiguous, incomplete or malformed provenance is withheld.
@@ -145,9 +145,9 @@ was launched. Product-agent proof belongs to the OpenCode-only prove stream.
   runtime trees match their pinned hashes; no runtime download is performed.
 - `git diff --check`: pass. Symlinked dependency directories remain untracked.
 
-Full-suite logs: `/private/tmp/tacit-engine-final-tests.log` (unrestricted),
-`/private/tmp/tacit-engine-bounded-tests.log` (bounded); acceptance:
-`/private/tmp/tacit-engine-final-acceptance-2.json`.
+Full-suite logs: `/private/tmp/feynest-engine-final-tests.log` (unrestricted),
+`/private/tmp/feynest-engine-bounded-tests.log` (bounded); acceptance:
+`/private/tmp/feynest-engine-final-acceptance-2.json`.
 
 ## Unsigned packaging
 
@@ -156,7 +156,7 @@ Local packages use the following explicit release-disabled command:
 ```sh
 CSC_IDENTITY_AUTO_DISCOVERY=false pnpm exec electron-builder --mac --dir --arm64 --x64 \
   --config.mac.identity=null --config.mac.notarize=false --config.npmRebuild=false \
-  --config.directories.output=/private/tmp/tacit-engine-unsigned --publish never
+  --config.directories.output=/private/tmp/feynest-engine-unsigned --publish never
 ```
 
 Dependency rebuild is disabled to preserve the shared development dependency
@@ -196,7 +196,7 @@ retrieved, and the other-workdesk canary was withheld. This validates packaged
 assets without starting the installed app or writing its data. It does not prove
 the complete unsigned application launches or Intel runtime execution.
 
-Artifacts: `/private/tmp/tacit-engine-unsigned/mac{,-arm64}/Tacit.app`; package log
-`/private/tmp/tacit-engine-package.log`, packaged API log
-`/private/tmp/tacit-engine-packaged-api.log`. These are local unsigned validation
+Artifacts: `/private/tmp/feynest-engine-unsigned/mac{,-arm64}/Feynest.app`; package log
+`/private/tmp/feynest-engine-package.log`, packaged API log
+`/private/tmp/feynest-engine-packaged-api.log`. These are local unsigned validation
 artifacts of version 0.44.24; nothing was republished.

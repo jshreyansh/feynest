@@ -19,7 +19,7 @@ import {
  */
 
 /**
- * Tacit's own mark for "all nodes": nine small tiles in the dock's palette.
+ * Feynest's own mark for "all nodes": nine small tiles in the dock's palette.
  * Drawn here rather than borrowed, since the obvious reference (macOS's app
  * grid) is someone else's icon.
  */

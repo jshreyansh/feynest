@@ -48,7 +48,7 @@ export function TasksView() {
   const open = useTask(openId);
   const here = open && open.workdesk === workdesk ? open : null;
   useEffect(() => {
-    void window.tacit.tasks.landed(workdesk);
+    void window.feynest.tasks.landed(workdesk);
     clearTaskToasts();
   }, [workdesk]);
   if (composing)

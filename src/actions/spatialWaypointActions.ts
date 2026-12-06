@@ -44,9 +44,9 @@ export interface WaypointEventDetail {
   projectId: string;
 }
 
-export const WAYPOINT_SAVED_EVENT = "tacit:waypoint-saved";
-export const WAYPOINT_RECALLED_EVENT = "tacit:waypoint-recalled";
-export const WAYPOINT_NOOP_EVENT = "tacit:waypoint-noop";
+export const WAYPOINT_SAVED_EVENT = "feynest:waypoint-saved";
+export const WAYPOINT_RECALLED_EVENT = "feynest:waypoint-recalled";
+export const WAYPOINT_NOOP_EVENT = "feynest:waypoint-noop";
 
 function emitWaypointEvent(
   type: typeof WAYPOINT_SAVED_EVENT | typeof WAYPOINT_RECALLED_EVENT,

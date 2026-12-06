@@ -282,11 +282,11 @@ export function AgentRenderer({
   const subscribedRef = useRef(false);
 
   useEffect(() => {
-    if (!window.tacit?.agent) return;
+    if (!window.feynest?.agent) return;
 
     if (!startedRef.current) {
       startedRef.current = true;
-      window.tacit.agent
+      window.feynest.agent
         .start(sessionId, {
           type: "claude-code",
           baseURL: "",
@@ -305,7 +305,7 @@ export function AgentRenderer({
 
     if (!subscribedRef.current) {
       subscribedRef.current = true;
-      window.tacit.agent.onEvent(
+      window.feynest.agent.onEvent(
         (evtSessionId: string, event: AgentStreamEvent) => {
           if (evtSessionId !== sessionIdRef.current) return;
           if (
@@ -351,10 +351,10 @@ export function AgentRenderer({
 
   const handleSend = useCallback(
     (text: string) => {
-      if (!window.tacit?.agent) return;
+      if (!window.feynest?.agent) return;
       setSegments((prev) => [...prev, { kind: "user", text }]);
       lastSegmentRef.current = null;
-      window.tacit.agent.send(sessionId, text, {
+      window.feynest.agent.send(sessionId, text, {
         type: "claude-code",
         baseURL: "",
         apiKey: "",
@@ -367,16 +367,16 @@ export function AgentRenderer({
   );
 
   const handleAbort = useCallback(() => {
-    if (!window.tacit?.agent) return;
-    window.tacit.agent.abort(sessionId);
+    if (!window.feynest?.agent) return;
+    window.feynest.agent.abort(sessionId);
   }, [sessionId]);
 
   const handleApprove = useCallback((sid: string, requestId: string) => {
-    window.tacit?.agent?.approve(sid, requestId);
+    window.feynest?.agent?.approve(sid, requestId);
   }, []);
 
   const handleDeny = useCallback((sid: string, requestId: string) => {
-    window.tacit?.agent?.deny(sid, requestId);
+    window.feynest?.agent?.deny(sid, requestId);
   }, []);
 
   return (

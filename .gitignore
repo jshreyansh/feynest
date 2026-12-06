@@ -21,9 +21,11 @@ Thumbs.db
 .worktrees/
 thirdparty/
 
-# Hydra temp files
-.hydra-result-*.md
-.hydra-task-*.md
+# Axiom temp files
+.axiom-result-*.md
+.axiom-task-*.md
+.axiom/
+# Folders from before the rename (Hydra, Tacit)
 .hydra/
 
 # Agent config for other runtimes
@@ -40,8 +42,9 @@ docs/plans/
 git-harness-snapshot.md
 
 # Local workspace state
+.feynest/
 .tacit/
-*.tacit
+*.feynest
 
 # Local-only archives
 .local-archive/
@@ -49,10 +52,10 @@ docs/research/harness-articles-2026/
 
 # Locally-installed third-party skills (not project-managed). The
 # project's own skill plugin lives at /skills/skills and is exposed
-# under .agents/skills/tacit via a tracked symlink, so we ignore
+# under .agents/skills/feynest via a tracked symlink, so we ignore
 # every other entry under .agents/skills/ instead of the whole tree.
 /.agents/skills/*/
-!/.agents/skills/tacit
+!/.agents/skills/feynest
 /skills-lock.json
 
 # Memory engine model and ONNX runtime (scripts/fetch-memory-engine.mjs)

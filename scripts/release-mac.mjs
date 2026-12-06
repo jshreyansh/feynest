@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Builds a macOS release of Tacit, signed and notarized, checks it the way a
+ * Builds a macOS release of Feynest, signed and notarized, checks it the way a
  * stranger's Mac and the updater will, and (with --publish) publishes it.
  *
  *   pnpm release:mac             build, notarize, verify; publishes nothing
@@ -65,7 +65,7 @@ function read(file, args, options = {}) {
 
 // ── Before building ─────────────────────────────────────────────────────────
 
-step(`Checking Tacit ${version} can be ${local ? "built for this Mac" : "released"}`);
+step(`Checking Feynest ${version} can be ${local ? "built for this Mac" : "released"}`);
 if (process.platform !== "darwin") fail("Mac releases are built on a Mac.");
 if (local && publish) fail("--local builds aren't notarized, so they can't be published.");
 
@@ -158,24 +158,24 @@ function verifyApp(app, where) {
 }
 
 for (const dir of fs.readdirSync(OUT).filter((name) => name.startsWith("mac"))) {
-  verifyApp(path.join(OUT, dir, "Tacit.app"), `out/${dir}/Tacit.app`);
+  verifyApp(path.join(OUT, dir, "Feynest.app"), `out/${dir}/Feynest.app`);
 }
 
 // The updater installs from the zips, and people from the disk images: check
 // the app inside each, not only the one electron-builder left in out/.
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-release-"));
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-release-"));
 try {
   for (const zip of zips) {
     const dest = path.join(scratch, zip);
     run("ditto", ["-xk", path.join(OUT, zip), dest]);
-    verifyApp(path.join(dest, "Tacit.app"), zip);
+    verifyApp(path.join(dest, "Feynest.app"), zip);
   }
   for (const dmg of fs.readdirSync(OUT).filter((name) => name.endsWith(".dmg"))) {
     const mount = path.join(scratch, `mnt-${dmg}`);
     fs.mkdirSync(mount);
     run("hdiutil", ["attach", "-nobrowse", "-readonly", "-quiet", "-mountpoint", mount, path.join(OUT, dmg)]);
     try {
-      verifyApp(path.join(mount, "Tacit.app"), dmg);
+      verifyApp(path.join(mount, "Feynest.app"), dmg);
     } finally {
       run("hdiutil", ["detach", "-quiet", mount]);
     }
@@ -203,7 +203,7 @@ const files = fs
   .sort();
 
 if (!publish) {
-  console.log(`\n✓ Tacit ${version} is built, notarized and verified. Nothing was published.`);
+  console.log(`\n✓ Feynest ${version} is built, notarized and verified. Nothing was published.`);
   console.log(`  Files in out/: ${files.join(", ")}`);
   console.log("  To publish it: pnpm release:mac --publish");
   process.exit(0);
@@ -214,12 +214,12 @@ if (!publish) {
 step(`Publishing ${tag}`);
 // A draft first, with every file, then public: the updater reads the latest
 // release's latest-mac.yml, which must never point at a zip still uploading.
-const notesFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tacit-notes-")), "notes.md");
+const notesFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "feynest-notes-")), "notes.md");
 fs.writeFileSync(notesFile, `${notes}\n`);
-run("gh", ["release", "create", tag, "--draft", "--target", head, "--title", `Tacit ${version}`, "--notes-file", notesFile, ...files.map((name) => path.join(OUT, name))]);
+run("gh", ["release", "create", tag, "--draft", "--target", head, "--title", `Feynest ${version}`, "--notes-file", notesFile, ...files.map((name) => path.join(OUT, name))]);
 run("gh", ["release", "edit", tag, "--draft=false", "--latest"]);
 const url = read("gh", ["release", "view", tag, "--json", "url", "-q", ".url"])?.trim();
-console.log(`\n✓ Tacit ${version} is published: ${url}`);
+console.log(`\n✓ Feynest ${version} is published: ${url}`);
 console.log("  Installed copies find it the next time they check for updates.");
 
 // ── This Mac only (--local) ─────────────────────────────────────────────────
@@ -237,23 +237,23 @@ function buildLocal() {
   const dmgs = fs.readdirSync(OUT).filter((name) => name.endsWith(".dmg"));
   if (dmgs.length !== 1) fail(`Expected one disk image; found ${dmgs.join(", ") || "none"}.`);
   const dmg = path.join(OUT, dmgs[0]);
-  if (read("pgrep", ["-f", "/Applications/Tacit.app/Contents/MacOS/"]) !== null) fail("Tacit is running; quit it, then run this again.");
+  if (read("pgrep", ["-f", "/Applications/Feynest.app/Contents/MacOS/"]) !== null) fail("Feynest is running; quit it, then run this again.");
 
-  const mount = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-local-"));
+  const mount = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-local-"));
   run("hdiutil", ["attach", "-nobrowse", "-readonly", "-quiet", "-mountpoint", mount, dmg]);
   try {
-    const app = path.join(mount, "Tacit.app");
+    const app = path.join(mount, "Feynest.app");
     verifySigned(app, dmgs[0]);
     console.log(`  ✓ ${dmgs[0]}: ${version}, Developer ID, hardened runtime (not notarized)`);
 
     step("Installing into /Applications");
-    const installed = "/Applications/Tacit.app";
+    const installed = "/Applications/Feynest.app";
     if (fs.existsSync(installed)) {
       // Kept in the Trash, not deleted: dragging it back undoes the install.
       const old = read("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleShortVersionString", path.join(installed, "Contents", "Info.plist")])?.trim() ?? "old";
-      const trashed = path.join(os.homedir(), ".Trash", `Tacit ${old} (${Date.now()}).app`);
+      const trashed = path.join(os.homedir(), ".Trash", `Feynest ${old} (${Date.now()}).app`);
       fs.renameSync(installed, trashed);
-      console.log(`  The previous Tacit ${old} is in the Trash.`);
+      console.log(`  The previous Feynest ${old} is in the Trash.`);
     }
     run("ditto", [app, installed]);
     verifySigned(installed, installed);
@@ -262,6 +262,6 @@ function buildLocal() {
     fs.rmSync(mount, { recursive: true, force: true });
   }
 
-  console.log(`\n✓ Tacit ${version} is installed in /Applications, built from ${head.slice(0, 8)}. Nothing was published.`);
+  console.log(`\n✓ Feynest ${version} is installed in /Applications, built from ${head.slice(0, 8)}. Nothing was published.`);
   console.log(`  ${path.relative(ROOT, dmg)} installs on this Mac only: it isn't notarized, so another Mac refuses it.`);
 }

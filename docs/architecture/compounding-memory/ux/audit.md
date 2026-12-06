@@ -29,7 +29,7 @@ The mockup is `mockups/memory-panel-t31.html` (I only read it). It has three pan
 | # | Hypothesis | Evidence in the user's notes | Verdict |
 |---|---|---|---|
 | 1 | It was a generic mail client with three panes, so it was still a list of titles plus paragraphs | "Memory views need a designed structure, not text lists"; "don't build from the T-31 mockup" | Likely the main cause |
-| 2 | It didn't look like Tacit: its own palette and header | Overview feedback asks for one coherent hierarchy; Tacit's rail and tokens are fixed | Likely |
+| 2 | It didn't look like Feynest: its own palette and header | Overview feedback asks for one coherent hierarchy; Feynest's rail and tokens are fixed | Likely |
 | 3 | Scope was only a filter in the sidebar. Nothing showed how the layers stack into what an agent gets | Request for "scope, … meaningful hierarchy" | Likely |
 | 4 | It left out the v1 ideas: curator runs, replaced notes, versions, procedures, the ledger, what an agent started with | These became v1 on 3 Dec, after T-31. It could not have had them | Partly. It fails today's needs, but that isn't why it was rejected |
 | 5 | The handover was still paragraphs | "rather than long handover paragraphs" | Likely |
@@ -37,7 +37,7 @@ The mockup is `mockups/memory-panel-t31.html` (I only read it). It has three pan
 
 **What we learn.** A new layout is not enough. The direction has to:
 - make scope and provenance into structure you can see;
-- use Tacit's own visual language;
+- use Feynest's own visual language;
 - give the handover a shape.
 
 ## 3. The user's rules for this UI
@@ -49,7 +49,7 @@ From the feedback notes, with the date each was given:
 3. **Requests must not block the chat** (1 Dec). Anything Memory puts in Needs you or the manager chat stays compact, bounded and scrollable.
 4. **Say "workdesk"** in everything people see.
 5. **Ask before anything that can't be undone.** Every action in Memory gets an Undo. Forget asks first.
-6. **Prove it in the real app at real size.** Screenshots are 1440×900 inside Tacit's frame.
+6. **Prove it in the real app at real size.** Screenshots are 1440×900 inside Feynest's frame.
 
 ## 4. Reference products and what to take from each
 
@@ -67,7 +67,7 @@ This comes from my own knowledge of these products as of mid-2026. I did no new 
 ## 5. The three directions
 
 All three use:
-- Tacit's tokens from `src/index.css`, the glass rail, and Geist;
+- Feynest's tokens from `src/index.css`, the glass rail, and Geist;
 - one colour per scope: You purple, Workdesk blue, Folder teal, Worktree green;
 - amber only for "needs you";
 - the same realistic sample data (`shared/data.js`: real note shapes, no secrets, no blind-eval text);
@@ -79,7 +79,7 @@ Each mockup has an "A–H answers" button for its positions on the canvas questi
 
 ```
 ┌rail┬─ Memory ── [Find a note in every layer ⌘K] ── Show what an agent started with [▾] ─ (Curator idle)┐
-│    │ ┌You──────────┐   │ Workdesk: Tacit development           │ You › Workdesk › tacit › branch │
+│    │ ┌You──────────┐   │ Workdesk: Feynest development           │ You › Workdesk › feynest › branch │
 │    │ │▔▔▔▔▔▔ 4     │   │ ┌ Waiting to join this layer ──────┐ │ Memory v1 is engine r3…         │
 │    │ └┬Workdesk────┴┐  │ └───────────────── Save / Reject ──┘ │ Why it exists  "quote"          │
 │    │  │▔▔ ▔▔▔▔ 6     │  │ Handover  Now | Waiting | Paused | Don't │ What happened to it ○─○─○   │

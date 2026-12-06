@@ -27,7 +27,7 @@ import "./memory/memory.css";
 import "./memory/places.css";
 
 /**
- * Tacit's memory, by place (T-66). The left list holds places only: You,
+ * Feynest's memory, by place (T-66). The left list holds places only: You,
  * this workdesk, and its folders, each opening to its linked worktrees.
  * The place picked there is the one on the right, as Notes (what an agent
  * there starts with, and what waits to join) or History (the recorded work
@@ -46,7 +46,7 @@ function useAllMemory(workdeskId: string | null, specs: FolderSpec[]): { views: 
   const key = `${workdeskId}|${JSON.stringify(specs)}`;
   const generation = useRef(0);
   const reload = useCallback(() => {
-    const api = window.tacit?.memory;
+    const api = window.feynest?.memory;
     if (!api?.view) return;
     const current = ++generation.current;
     void Promise.all(
@@ -57,7 +57,7 @@ function useAllMemory(workdeskId: string | null, specs: FolderSpec[]): { views: 
   useEffect(() => {
     setViews(null);
     reload();
-    const off = window.tacit?.memory?.onStoreChanged?.(reload);
+    const off = window.feynest?.memory?.onStoreChanged?.(reload);
     return () => { ++generation.current; off?.(); };
   }, [reload]);
   return { views, reload };
@@ -68,7 +68,7 @@ function useCurator(workdeskId: string | null): { status: CuratorSetupStatus | n
   const [reviews, setReviews] = useState<CuratorReviews | null>(null);
   const generation = useRef(0);
   const reload = useCallback(() => {
-    const api = window.tacit?.curator;
+    const api = window.feynest?.curator;
     if (!api) return;
     void api
       .status?.()
@@ -84,8 +84,8 @@ function useCurator(workdeskId: string | null): { status: CuratorSetupStatus | n
   useEffect(() => {
     setReviews(null);
     reload();
-    const offA = window.tacit?.curator?.onChanged?.(reload);
-    const offB = window.tacit?.memory?.onStoreChanged?.(reload);
+    const offA = window.feynest?.curator?.onChanged?.(reload);
+    const offB = window.feynest?.memory?.onStoreChanged?.(reload);
     return () => {
       ++generation.current;
       offA?.();
@@ -100,7 +100,7 @@ function useBriefs(ids: string[]): Record<string, LaunchBrief | null> {
   const [briefs, setBriefs] = useState<Record<string, LaunchBrief | null>>({});
   const key = ids.join("|");
   useEffect(() => {
-    const api = window.tacit?.memory;
+    const api = window.feynest?.memory;
     if (!api?.launchBrief) return;
     let alive = true;
     const load = (id: string) =>
@@ -300,7 +300,7 @@ export function MemoryView({ target, initialHistory = false }: { target: MemoryV
 
   const act = useCallback(
     async (action: MemoryAction, done?: string, undo?: () => Promise<unknown>): Promise<ActResult> => {
-      const api = window.tacit?.memory;
+      const api = window.feynest?.memory;
       if (!api?.act) return { ok: false, reason: "unavailable" };
       const r = await api.act(action);
       if (!r.ok) {
@@ -691,7 +691,7 @@ export function useMemoryPendingCount(workdeskId: string | null): number {
   const [pending, setPending] = useState(0);
   const [held, setHeld] = useState(0);
   useEffect(() => {
-    const api = window.tacit?.memory;
+    const api = window.feynest?.memory;
     if (!workdeskId || !api?.view) return;
     let alive = true;
     const load = () => {
@@ -699,14 +699,14 @@ export function useMemoryPendingCount(workdeskId: string | null): number {
         .view({ workdeskId })
         .then((data) => alive && setPending(data?.pending.length ?? 0))
         .catch(() => {});
-      void window.tacit?.curator
+      void window.feynest?.curator
         ?.reviews?.(workdeskId)
         .then((r) => alive && setHeld(r ? heldCount(r.items) : 0))
         .catch(() => {});
     };
     load();
     const off = api.onStoreChanged?.(load);
-    const offCurator = window.tacit?.curator?.onChanged?.(load);
+    const offCurator = window.feynest?.curator?.onChanged?.(load);
     return () => {
       alive = false;
       off?.();

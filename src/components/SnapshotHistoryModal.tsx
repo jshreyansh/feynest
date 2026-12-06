@@ -170,7 +170,7 @@ export function SnapshotHistoryModal() {
       setDiffLoading(false);
       return;
     }
-    if (!selectedEntry || !fromEntry || !window.tacit?.snapshots) {
+    if (!selectedEntry || !fromEntry || !window.feynest?.snapshots) {
       setDiffEntries([]);
       setDiffLoading(false);
       return;
@@ -179,8 +179,8 @@ export function SnapshotHistoryModal() {
     let cancelled = false;
     setDiffLoading(true);
     Promise.all([
-      window.tacit.snapshots.read(fromEntry.id),
-      window.tacit.snapshots.read(selectedEntry.id),
+      window.feynest.snapshots.read(fromEntry.id),
+      window.feynest.snapshots.read(selectedEntry.id),
     ])
       .then(([fromBody, toBody]) => {
         if (cancelled) return;
@@ -210,7 +210,7 @@ export function SnapshotHistoryModal() {
   );
 
   const performRestore = useCallback(async () => {
-    if (!pendingRestoreId || !window.tacit?.snapshots) return;
+    if (!pendingRestoreId || !window.feynest?.snapshots) return;
     setRestoring(true);
     try {
       // Always capture the current canvas before replacing it. Two reasons:
@@ -219,7 +219,7 @@ export function SnapshotHistoryModal() {
       // state is just one row up in the same list.
       await appendSnapshotToHistory({ force: true });
 
-      const body = await window.tacit.snapshots.read(pendingRestoreId);
+      const body = await window.feynest.snapshots.read(pendingRestoreId);
       if (!body) {
         useNotificationStore
           .getState()

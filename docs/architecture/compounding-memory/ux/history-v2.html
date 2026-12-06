@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Memory · History v2</title>
-<link rel="stylesheet" href="shared/fonts.css"><link rel="stylesheet" href="shared/tacit.css">
+<link rel="stylesheet" href="shared/fonts.css"><link rel="stylesheet" href="shared/feynest.css">
 <style>
 /* T-65 mockup (rev 2): Memory with one left list (layers + every folder and worktree + History), History rich like Activity.
    Tokens are src/index.css (dark + [data-theme=light]); layout follows a-layers.html and history.html. */
@@ -171,7 +171,7 @@ body{background:var(--frame)}
 .av.claude{--av-bg:var(--av-claude)}.av.codex{--av-bg:var(--av-codex)}.av.codex img{width:86%;height:86%}
 .av.opencode{--av-bg:var(--av-open)}.av.opencode img{width:70%;height:84%}
 .av.you{--av-bg:var(--av-you);color:var(--s-you)}.av.you svg{width:62%;height:62%}
-.av.tacit{--av-bg:var(--accent-soft);color:var(--text-secondary)}.av.tacit svg{width:60%;height:60%}
+.av.feynest{--av-bg:var(--accent-soft);color:var(--text-secondary)}.av.feynest svg{width:60%;height:60%}
 .wh{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px 0 5px;border-radius:6px;background:var(--bg);border:1px solid var(--line);font-size:var(--text-xs);color:var(--text-metadata);white-space:nowrap;max-width:100%;overflow:hidden}
 .wh svg.i{width:12px;height:12px}
 .wh .f{color:var(--s-folder)}.wh .t{color:var(--s-tree)}
@@ -482,7 +482,7 @@ mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 1px}
 <button class="dn-btn" id="dn-btn">Design notes</button>
 <aside class="dn" id="dn" aria-label="Design notes"><h2>T-65 · what this mockup proposes (revision 4)</h2><ol>
 <li><b>The left list holds places only.</b> You, Workdesk, then every folder, each opening inline to its worktrees. The highlighted row is always the place on the right. No History row, no hidden mode.</li>
-<li><b>Notes and History are two views of that place.</b> Every page reads “place · view” (“tacit · History”) with a Notes | History tab bar under it. Pick another place and the tab you were on stays. Notes is the default.</li>
+<li><b>Notes and History are two views of that place.</b> Every page reads “place · view” (“feynest · History”) with a Notes | History tab bar under it. Pick another place and the tab you were on stays. Notes is the default.</li>
 <li><b>Each level says what its History covers.</b> Workdesk: all work, in every folder, with the recording control; each session shows folder › worktree and clicking either goes there. Folder: work across its worktrees, with chips to narrow to one. Worktree: this branch only. You: where Memory learned about you, across all workdesks. Each level has an honest empty state.</li>
 <li><b>Notes keeps a short look back.</b> “Recent work here” shows the latest three; “See all in History” switches the tab.</li>
 <li><b>What an agent gets, shown plainly.</b> The layers an agent in the picked place starts with get a check; the box at the top sums them up.</li>
@@ -527,28 +527,28 @@ const glyph=k=>`<span class="kg" style="--k:${KIND[k][0]}" title="${KIND[k][1]}"
 
 /* ── People ── */
 const PEOPLE={
-  you:{name:'You',type:'you'}, tacit:{name:'Tacit',type:'tacit'},
+  you:{name:'You',type:'you'}, feynest:{name:'Feynest',type:'feynest'},
   c8:{name:'Claude 8',type:'claude'}, hm:{name:'History mockup',type:'claude'}, c3:{name:'Claude 3',type:'claude'},
   x4:{name:'Codex 4',type:'codex'}, x1:{name:'Codex 1',type:'codex'}, o2:{name:'OpenCode 2',type:'opencode'},
 };
 function av(id,s){const p=PEOPLE[id];const st=s?` style="--s:${s}px"`:'';
   if(p.type==='you')return `<span class="av you"${st} title="You">${ic('user')}</span>`;
-  if(p.type==='tacit')return `<span class="av tacit"${st} title="Tacit">${ic('layers')}</span>`;
+  if(p.type==='feynest')return `<span class="av feynest"${st} title="Feynest">${ic('layers')}</span>`;
   return `<span class="av ${p.type}"${st} title="${esc(p.name)}"><img src="${LOGO[p.type]}" alt=""></span>`;}
 const avs=(ids,s)=>`<span class="avs">${ids.map(i=>av(i,s)).join('')}</span>`;
 function names(ids){const n=ids.filter(i=>i!=='you').map(i=>PEOPLE[i].name);const you=ids.includes('you');
   if(!n.length)return 'You';const list=n.length>2?`${n.slice(0,2).join(', ')} +${n.length-2}`:n.join(' and ');return you?`${list} with you`:list;}
 
 /* ── Places: 3 folders × 5–6 worktrees, with their notes ("?" = waiting to join) ── */
-const SCOPES={you:['You','var(--s-you)','Every workdesk'],workdesk:['Workdesk','var(--s-desk)','Tacit development'],folder:['Folder','var(--s-folder)'],worktree:['Worktree','var(--s-tree)']};
+const SCOPES={you:['You','var(--s-you)','Every workdesk'],workdesk:['Workdesk','var(--s-desk)','Feynest development'],folder:['Folder','var(--s-folder)'],worktree:['Worktree','var(--s-tree)']};
 const NOTES={
   you:['Keep task requests compact so the manager chat stays usable','Memory views need a designed structure, not text lists','Say “workdesk” in everything you see','Use Full access for managers and coding workers','?Show screenshots before asking me to review','?Put caches in ~/Library/Caches, not /tmp','?Ask with options and a recommendation'],
   workdesk:['Memory v1 is engine r3, supersession and an agent curator','History replaces Activity as the place to look back','Local commits only; no push without your say','Memory UI is direction A (Layers) with B’s proposal card','Release flow: bump the version, then release:mac --local','Run one local Qwen job at a time on this Mac','The curator suggests; you confirm'],
 };
 const FOLDERS=[
-  {id:'tacit',name:'tacit',path:'~/tacit',notes:['Stop the dev app before editing; hot reload can wipe saved state','Capabilities reach React only through window.tacit','Screenshot mockups with headless Chrome at app size','Release with release:mac --local after each batch','?Restart the dev app after store edits before screenshotting','i18n edits reset hot reload in the dev app only','No speculative Rust or Tauri code','Prove the focused terminal before typing over CDP','?Keep the record append-only; forgetting writes a tombstone','Browser agents switch windows when one is covered','Agents always read the board','Use Geist on every product surface'],
+  {id:'feynest',name:'feynest',path:'~/feynest',notes:['Stop the dev app before editing; hot reload can wipe saved state','Capabilities reach React only through window.feynest','Screenshot mockups with headless Chrome at app size','Release with release:mac --local after each batch','?Restart the dev app after store edits before screenshotting','i18n edits reset hot reload in the dev app only','No speculative Rust or Tauri code','Prove the focused terminal before typing over CDP','?Keep the record append-only; forgetting writes a tombstone','Browser agents switch windows when one is covered','Agents always read the board','Use Geist on every product surface'],
    trees:[
-    {id:'main',name:'main',notes:['main is the release branch; worktrees merge back by hand','Don’t run evals from main','The installed app reads ~/.tacit, the dev app ~/.tacit-dev','Ask before touching the 1.4 tag']},
+    {id:'main',name:'main',notes:['main is the release branch; worktrees merge back by hand','Don’t run evals from main','The installed app reads ~/.feynest, the dev app ~/.feynest-dev','Ask before touching the 1.4 tag']},
     {id:'compounding-memory',name:'compounding-memory',here:true,who:['hm'],notes:['Frozen eval data lives in t57-freeze-r3.json; never edit it','History polls every 15 s instead of watching files','Sentence fan-out kept; passage key-word gate rejected','Mockups go in docs/architecture/compounding-memory/ux','?Show who acted in History rows, with agent logos']},
     {id:'browser-agents',name:'browser-agents',notes:['Cross-site frames need the frame’s own origin','Google sign-in hops stay inside the browser node','Real-site fixes shipped in 0.44.17']},
     {id:'release-0.45',name:'release-0.45',notes:['0.45 freezes on Friday; only fixes after that']},
@@ -563,7 +563,7 @@ const FOLDERS=[
     {id:'csv-import',name:'csv-import',notes:[]},
     {id:'release-1.5',name:'release-1.5',notes:['The 1.5 changelog is drafted; wording review left','Pick the release day for 1.5 with you','Don’t touch the 1.4 tag']},
   ]},
-  {id:'tacit-website',name:'tacit-website',path:'~/code/tacit-website',notes:['The site builds with Astro; every branch gets a preview','Launch film: no cropped chrome, no cartoon sounds','Pricing copy is yours to write','Images go through the optimise script'],
+  {id:'feynest-website',name:'feynest-website',path:'~/code/feynest-website',notes:['The site builds with Astro; every branch gets a preview','Launch film: no cropped chrome, no cartoon sounds','Pricing copy is yours to write','Images go through the optimise script'],
    trees:[
     {id:'main',name:'main',notes:['main is live; preview every change first']},
     {id:'launch-film',name:'launch-film',notes:['Render to ~/Movies, not the repo','Each shot is one whole action, no cut in the middle','Memory gets its own explainer shot','The film is 1080p at 60 fps']},
@@ -581,21 +581,21 @@ const treeCount=FOLDERS.reduce((n,f)=>n+f.trees.length,0);
 
 /* ── Recorded work ── */
 const H=[
- {id:'t65',n:'T-65',day:'today',start:'05:02',end:'now',dur:'24m',status:'live',place:['tacit','compounding-memory'],people:['you','c8','hm'],
+ {id:'t65',n:'T-65',day:'today',start:'05:02',end:'now',dur:'24m',status:'live',place:['feynest','compounding-memory'],people:['you','c8','hm'],
   roles:{you:'Asked for it',c8:'Manager · started it',hm:'Building the mockup · 22 min'},
   title:'Mockup: richer Memory History and folder navigation',summary:'A design mockup for History rows that say who did what, and a place tree for folders and worktrees.',
   files:{n:1,add:0,del:0,note:'so far'},checks:null,learned:{state:'live'},
-  tl:[['05:01','prompt','you','Should I make that mockup now, with the agent logos and every folder?',{to:'c8'}],['05:02','run_started','c8','created {task:T-65} and started recording it'],['05:03','spawn','c8','opened {@hm} in {place:tacit/compounding-memory}'],['05:03','handoff','c8','handed {task:T-65} to {@hm}'],['05:14','worker_state','hm','read HistoryView, ActivityRow and the approved Layers mockup'],['05:24','worker_state','hm','writing history-v2.html']]},
- {id:'t64',n:'T-64',day:'today',start:'03:10',end:'04:22',dur:'1h 12m',status:'done',place:['tacit','compounding-memory'],people:['you','c8','x4','o2'],
+  tl:[['05:01','prompt','you','Should I make that mockup now, with the agent logos and every folder?',{to:'c8'}],['05:02','run_started','c8','created {task:T-65} and started recording it'],['05:03','spawn','c8','opened {@hm} in {place:feynest/compounding-memory}'],['05:03','handoff','c8','handed {task:T-65} to {@hm}'],['05:14','worker_state','hm','read HistoryView, ActivityRow and the approved Layers mockup'],['05:24','worker_state','hm','writing history-v2.html']]},
+ {id:'t64',n:'T-64',day:'today',start:'03:10',end:'04:22',dur:'1h 12m',status:'done',place:['feynest','compounding-memory'],people:['you','c8','x4','o2'],
   roles:{you:'Asked · approved the fix',c8:'Manager',x4:'Ran the checks · 58 min',o2:'Reviewed the fix · 14 min'},
   title:'Verify Memory v1 and History end to end',summary:'Codex 4 drove the dev app through every Memory and History control. One check failed, was fixed, and all 14 pass. The fix was reviewed by OpenCode 2.',
   files:{n:8,add:412,del:96},checks:[14,14],learned:{state:'saved',n:1,scope:'folder',notes:[['folder','Restart the dev app after store edits before screenshotting']]},
-  tl:[['03:10','run_started','you','You started {task:T-64} from the board'],['03:10','prompt','you','Verify everything end to end, in the real app, not mocks. Pause and forget too.',{to:'c8',decision:true}],['03:11','spawn','c8','opened {@x4} in {place:tacit/compounding-memory}'],['03:11','handoff','c8','handed {task:T-64} to {@x4}'],['03:24','browser_action','x4','went to {site:localhost|localhost:9339 · Tacit dev} in {@x4}'],['03:41','worker_state','x4','ran 14 checks: 13 passed, “paused survives restart” failed'],['03:52','spawn','c8','opened {@o2} to review the fix'],['04:05','wire','c8','wired {@o2} to {@x4}'],['04:12','worker_state','x4','fixed composer tray scrolling; 14 of 14 checks pass'],['04:18','journal_write','x4','saved a note to Folder: {note:folder|Restart the dev app after store edits}'],['04:22','run_ended','c8','reported done with commit 8dc0e7ac']]},
- {id:'t63',n:'T-63',day:'today',start:'01:15',end:'02:40',dur:'1h 25m',status:'done',place:['tacit','compounding-memory'],people:['you','c8','x4','o2'],
+  tl:[['03:10','run_started','you','You started {task:T-64} from the board'],['03:10','prompt','you','Verify everything end to end, in the real app, not mocks. Pause and forget too.',{to:'c8',decision:true}],['03:11','spawn','c8','opened {@x4} in {place:feynest/compounding-memory}'],['03:11','handoff','c8','handed {task:T-64} to {@x4}'],['03:24','browser_action','x4','went to {site:localhost|localhost:9339 · Feynest dev} in {@x4}'],['03:41','worker_state','x4','ran 14 checks: 13 passed, “paused survives restart” failed'],['03:52','spawn','c8','opened {@o2} to review the fix'],['04:05','wire','c8','wired {@o2} to {@x4}'],['04:12','worker_state','x4','fixed composer tray scrolling; 14 of 14 checks pass'],['04:18','journal_write','x4','saved a note to Folder: {note:folder|Restart the dev app after store edits}'],['04:22','run_ended','c8','reported done with commit 8dc0e7ac']]},
+ {id:'t63',n:'T-63',day:'today',start:'01:15',end:'02:40',dur:'1h 25m',status:'done',place:['feynest','compounding-memory'],people:['you','c8','x4','o2'],
   roles:{you:'Approved the History mockup',c8:'Manager',x4:'Built History · 1h 10m',o2:'Wrote the scoped history API'},
   title:'Move Activity into Memory History',summary:'History now sits under the four layers, with recording controls, Forget and links from notes back to their task.',
   files:{n:14,add:1208,del:342},checks:[22,22],learned:{state:'waiting',n:2,scope:'workdesk',notes:[['workdesk','History replaces Activity as the place to look back',1],['you','Show screenshots before asking me to review',1]]},
-  tl:[['01:15','run_started','c8','started {task:T-63} after you said “Build this direction”'],['01:16','spawn','c8','opened {@x4} and {@o2} in {place:tacit/compounding-memory}'],['01:58','worker_state','o2','added scoped history and durable recording controls'],['02:31','worker_state','x4','moved Activity into Memory History; 22 checks pass'],['02:38','journal_write','tacit','suggested 2 notes; they wait for you in Workdesk and You'],['02:40','run_ended','c8','reported done with commit 861771f4']]},
+  tl:[['01:15','run_started','c8','started {task:T-63} after you said “Build this direction”'],['01:16','spawn','c8','opened {@x4} and {@o2} in {place:feynest/compounding-memory}'],['01:58','worker_state','o2','added scoped history and durable recording controls'],['02:31','worker_state','x4','moved Activity into Memory History; 22 checks pass'],['02:38','journal_write','feynest','suggested 2 notes; they wait for you in Workdesk and You'],['02:40','run_ended','c8','reported done with commit 861771f4']]},
  {id:'conv',n:null,day:'today',start:'00:40',end:'00:48',dur:'8m',status:'talk',place:null,people:['you','c8'],
   roles:{you:'Asked',c8:'Manager'},
   title:'Where Activity belongs',summary:'You asked whether Activity is used, and the manager proposed History as the foundation under Memory.',
@@ -605,17 +605,17 @@ const H=[
   roles:{you:'Needs to check the PR',x1:'Fixed the export · 1h 05m',c3:'Wrote the 50k-row test'},
   title:'Fix CSV export on long sheets',summary:'Export now streams rows, so the 50k-row sheet exports in 4 s. The pull request is open and waits for your check.',
   files:{n:5,add:88,del:20},checks:[9,9],learned:{state:'waiting',n:1,scope:'folder',notes:[['folder','CSV export streams rows; never build the sheet in memory',1]]},
-  tl:[['22:05','run_started','you','You started {task:T-12}'],['22:06','spawn','tacit','opened {@x1} in {place:harbor-notes/export-fix}'],['22:30','spawn','x1','asked for a helper; opened {@c3}'],['23:02','worker_state','x1','export streams rows; 50k rows in 4 s'],['23:21','browser_action','x1','opened {site:github|github.com · harbor-notes PR #212} in {@x1}'],['23:30','worker_state','x1','asked you to check the PR before merging']]},
- {id:'s9',n:'T-9',day:'yesterday',start:'19:10',end:'19:52',dur:'42m',status:'fail',failText:'ffmpeg ran out of disk',place:['tacit-website','launch-film'],people:['c8','o2'],
+  tl:[['22:05','run_started','you','You started {task:T-12}'],['22:06','spawn','feynest','opened {@x1} in {place:harbor-notes/export-fix}'],['22:30','spawn','x1','asked for a helper; opened {@c3}'],['23:02','worker_state','x1','export streams rows; 50k rows in 4 s'],['23:21','browser_action','x1','opened {site:github|github.com · harbor-notes PR #212} in {@x1}'],['23:30','worker_state','x1','asked you to check the PR before merging']]},
+ {id:'s9',n:'T-9',day:'yesterday',start:'19:10',end:'19:52',dur:'42m',status:'fail',failText:'ffmpeg ran out of disk',place:['feynest-website','launch-film'],people:['c8','o2'],
   roles:{c8:'Manager',o2:'Rendered shot 4 · 40 min'},
   title:'Render launch film shot 4',summary:'The render filled the repo’s disk partition and stopped at 71%. Nothing was committed.',
   files:{n:0,add:0,del:0},checks:[0,1],learned:{state:'saved',n:1,scope:'worktree',notes:[['worktree','Render to ~/Movies, not the repo']]},
-  tl:[['19:10','run_started','c8','started {task:T-9}'],['19:11','spawn','c8','opened {@o2} in {place:tacit-website/launch-film}'],['19:12','browser_action','o2','went to {site:figma|figma.com · Launch film boards} in {@o2}'],['19:49','worker_state','o2','ffmpeg stopped at 71%: no space left on device'],['19:50','spawn_refused','c8','couldn’t open a second renderer: usage limit'],['19:52','journal_write','tacit','saved a note to Worktree: {note:worktree|Render to ~/Movies, not the repo}']]},
- {id:'t58',n:'T-58',day:'yesterday',start:'16:40',end:'17:18',dur:'38m',status:'done',place:['tacit','main'],people:['you','c3'],
+  tl:[['19:10','run_started','c8','started {task:T-9}'],['19:11','spawn','c8','opened {@o2} in {place:feynest-website/launch-film}'],['19:12','browser_action','o2','went to {site:figma|figma.com · Launch film boards} in {@o2}'],['19:49','worker_state','o2','ffmpeg stopped at 71%: no space left on device'],['19:50','spawn_refused','c8','couldn’t open a second renderer: usage limit'],['19:52','journal_write','feynest','saved a note to Worktree: {note:worktree|Render to ~/Movies, not the repo}']]},
+ {id:'t58',n:'T-58',day:'yesterday',start:'16:40',end:'17:18',dur:'38m',status:'done',place:['feynest','main'],people:['you','c3'],
   roles:{you:'Stopped the local curator',c3:'Tried the local curator'},
   title:'Try the local curator',summary:'Part of this work points to a transcript that is no longer on this computer. The task record is shown with that gap made clear.',
   files:{n:3,add:61,del:12},checks:[4,5],learned:{state:'gap'},
-  tl:[['16:40','run_started','you','You started {task:T-58}'],['16:41','spawn','tacit','opened {@c3} in {place:tacit/main}'],['17:02','worker_state','c3','Qwen3 run took 11 min on this Mac; 4 of 5 checks pass'],['17:18','run_ended','you','You ended it: “one local job at a time”']]},
+  tl:[['16:40','run_started','you','You started {task:T-58}'],['16:41','spawn','feynest','opened {@c3} in {place:feynest/main}'],['17:02','worker_state','c3','Qwen3 run took 11 min on this Mac; 4 of 5 checks pass'],['17:18','run_ended','you','You ended it: “one local job at a time”']]},
 ];
 H.find(h=>h.id==='t63').you=true;   /* suggested a You note */
 H.push(
@@ -623,7 +623,7 @@ H.push(
   roles:{you:'Corrected the agent',x1:'Triaged 14 tickets · 30 min'},
   title:'Triage weekend support tickets',summary:'Codex 1 sorted 14 tickets. When it asked an open question, you asked it to give options and a recommendation instead. The curator suggested keeping that.',
   files:null,checks:null,learned:{state:'waiting',n:1,scope:'you',notes:[['you','Ask with options and a recommendation',1]]},
-  tl:[['11:20','run_started','you','You started {task:T-8}'],['11:21','spawn','tacit','opened {@x1}'],['11:34','worker_state','x1','asked “How should I group these?”'],['11:36','prompt','you','Give me two or three options and say which one you’d pick.',{to:'x1',decision:true}],['11:52','run_ended','you','ended it: “good, 14 sorted”']]},
+  tl:[['11:20','run_started','you','You started {task:T-8}'],['11:21','spawn','feynest','opened {@x1}'],['11:34','worker_state','x1','asked “How should I group these?”'],['11:36','prompt','you','Give me two or three options and say which one you’d pick.',{to:'x1',decision:true}],['11:52','run_ended','you','ended it: “good, 14 sorted”']]},
  {id:'w3',n:null,day:'mon',start:'21:05',end:'21:09',dur:'4m',status:'talk',place:null,other:true,ws:'Personal site',you:true,people:['you','c3'],
   roles:{you:'Set the rule',c3:'Moved the build cache'},
   title:'Where build caches go',summary:'Claude 3 put a build cache in /tmp. You asked for ~/Library/Caches instead, every time. The curator suggested a You note.',
@@ -636,7 +636,7 @@ const DAYS={today:['Today','Thu 4 Dec'],yesterday:['Yesterday','Wed 3 Dec'],mon:
    place: 'you' | 'workdesk' | '<folder>' | '<folder>/<worktree>'. It is the one highlighted row on the left.
    tab:   'notes' | 'history'. Two views of that place. The tab stays when you pick another place. */
 const S={theme:P.get('theme')||'dark',place:P.get('place')||'workdesk',tab:P.get('tab')||'notes',wt:P.get('wt')||null,
-  expanded:new Set(['tacit']),sheet:P.get('sheet')==='1',sel:P.get('sel')||null,
+  expanded:new Set(['feynest']),sheet:P.get('sheet')==='1',sel:P.get('sel')||null,
   reader:P.get('reader')?P.get('reader')==='1':innerWidth>1240,q:P.get('q')||'',qIn:null,
   filter:P.get('filter')||'all',paused:false,help:false};
 const parsePlace=s=>{if(!s)return null;const [f,t]=s.split('/');return t?{f,t}:{f};};
@@ -691,7 +691,7 @@ function navList(){
         inc:S.place===k,on:S.place===k});}).join('')}</div>`:'';
     return row+trees;}).join('');
   return `<div class="cap"><div class="cap-k">${ic('layers')}What an agent gets</div><div class="cap-t">${cap}</div></div>
-  ${scope('you','Every workdesk')}${scope('workdesk','Tacit development')}
+  ${scope('you','Every workdesk')}${scope('workdesk','Feynest development')}
   <div class="nsec">Folders<span class="rt">${FOLDERS.length} · ${treeCount} worktrees</span></div>${folders}
   <div class="legend"><span><span class="inc">${ic('check')}</span>given to an agent there</span><span><span class="wdot"></span>waiting for you</span><span>${av('hm')}working there now</span></div>`;}
 const KIND_LABEL={you:'Layer',workdesk:'Layer',folder:'Folder',worktree:'Worktree'};
@@ -712,7 +712,7 @@ const placeChip=(p,inline)=>p?`<span class="wh"${inline?' style="vertical-align:
 /* where a session ran, said once per level: the workdesk shows folder › worktree, a folder shows the worktree,
    a worktree says nothing (it's all here), You shows the workdesk. Each part is a button that picks that place. */
 function whereChip(h){const K=kindOf(S.place);
-  if(K==='you'||h.other)return h.other?`<span class="wh ws" title="Another workdesk">${ic('desk')}${esc(h.ws)}</span>`:`<button class="whb ws" data-pick="workdesk" title="Open this workdesk">${ic('desk')}Tacit development</button>`;
+  if(K==='you'||h.other)return h.other?`<span class="wh ws" title="Another workdesk">${ic('desk')}${esc(h.ws)}</span>`:`<button class="whb ws" data-pick="workdesk" title="Open this workdesk">${ic('desk')}Feynest development</button>`;
   if(!h.place)return `<span class="wh desk">${ic('chat')}Manager chat</span>`;
   const [f,t]=h.place,tb=`<button class="whb" data-pick="${f}/${t}" title="Open worktree ${esc(t)}"><span class="t">${ic('branch')}</span>${esc(t)}</button>`;
   if(K==='workdesk')return `<span class="wh pick"><button class="whb" data-pick="${f}" title="Open folder ${esc(f)}"><span class="f">${ic('folder')}</span>${esc(f)}</button><span class="sep">›</span>${tb}</span>`;
@@ -755,7 +755,7 @@ function reader(){const h=H.find(x=>x.id===S.sel);if(!h)return '<p class="no-hit
     ['Learned',h.learned.n?String(h.learned.n):'—',{saved:'saved',waiting:'waiting for you',unreviewed:'not reviewed yet',gap:'evidence missing',live:'after it ends',none:'nothing new'}[h.learned.state]]];
   const made=h.learned.notes?h.learned.notes.map(([sc,t,w])=>`<button class="notecard ${w?'waiting':''}" style="--c:${SCOPES[sc][1]}" data-note="${sc}"><span class="sd"></span><span><b>${esc(t)}</b><small>${w?`${ic('sparkle')}Suggested for ${SCOPES[sc][0]} · waiting for you`:`Saved in ${SCOPES[sc][0]} ${ic('chevron')}`}</small></span>${w?`<span class="acts2"><span class="btn small primary" data-fake="Saved to ${SCOPES[sc][0]} (mockup)">Save</span></span>`:''}</button>`).join('')
     :h.learned.state==='unreviewed'?`<div class="honest"><b>Not reviewed yet</b>The curator hasn’t read this conversation. That doesn’t mean nothing was learned.</div>`
-    :h.learned.state==='gap'?`<div class="honest"><b>Some evidence missing</b>A transcript this task points to is no longer on this computer. Tacit shows the task record and marks the gap; it never fills it in.</div>`
+    :h.learned.state==='gap'?`<div class="honest"><b>Some evidence missing</b>A transcript this task points to is no longer on this computer. Feynest shows the task record and marks the gap; it never fills it in.</div>`
     :h.learned.state==='live'?`<div class="honest"><b>Learns when it ends</b>The curator reads this task after it ends and suggests what is worth keeping.</div>`:'';
   const evs=h.tl.map(([tm,k,who,text,o={}])=>`<li class="${o.decision?'decision':''}">${glyph(k)}<div class="eb"><div class="eh" style="--k:${KIND[k][0]}"><span class="kl">${KIND[k][1]}</span><span class="by">${av(who)}${esc(PEOPLE[who].name)}${o.to?` <span style="color:var(--text-muted)">to</span> ${av(o.to)}${esc(PEOPLE[o.to].name)}`:''}</span><time>${tm}</time></div>${k==='prompt'?`<blockquote>${esc(text)}</blockquote>`:`<div class="et">${sentence(text)}</div>`}</div></li>`).join('');
   return `<button class="btn quiet small reader-close" data-close>${ic('x')}Close</button><div class="crumb">${h.n?`${h.n} <span>/</span>`:''} ${DAYS[h.day][0]}, ${h.start}${h.status==='live'?'':`–${h.end}`}</div>
@@ -779,7 +779,7 @@ function getsRow(me){const g=gets(),p=pf(S.place);
   return `<div class="gets"><span class="gets-l">An agent here starts with</span>${g.layers.map(lp).join('<span class="lp-plus">+</span>')}<span class="lp-eq">= <b>${g.total}</b> notes</span></div>`;}
 
 function pageHead(){const K=kindOf(S.place),p=pf(S.place),c=kColor(K);
-  const crumb=K==='you'?'Layer · follows you to every workdesk':K==='workdesk'?'Layer · Tacit development':K==='folder'?`Folder · ${esc(F(p.f).path)}`:`Worktree in ${esc(F(p.f).name)}`;
+  const crumb=K==='you'?'Layer · follows you to every workdesk':K==='workdesk'?'Layer · Feynest development':K==='folder'?`Folder · ${esc(F(p.f).path)}`:`Worktree in ${esc(F(p.f).name)}`;
   const t=p&&p.t?T(p.f,p.t):null;
   const who=t&&t.who?`<span class="who">${t.who.map(x=>av(x)).join('')}${esc(names(t.who))} working here now</span>`:'';
   const nN=saved(notesOf(S.place)).length,nH=levelH(S.place).length;
@@ -823,7 +823,7 @@ function historyTab(){const K=kindOf(S.place),p=pf(S.place),base=levelH(S.place)
     you:'Sessions that saved or changed a You note, and your corrections.'}[K];
   let html=`<div class="scopeline" style="--c:${kColor(K)}">${ic(K==='you'?'user':K==='workdesk'?'desk':K==='folder'?'folder':'branch')}<span>${scope}</span><small>${sub}</small></div>`;
   if(K==='workdesk')html+=`<div class="record ${S.paused?'paused':''}"><span class="rec-ic"><span class="pip"></span></span><div class="grow"><b>${S.paused?'Recording paused for this workdesk':'Recording this workdesk'}</b><small>${S.paused?'New work won’t enter History until you resume.':`Now: <span class="live-task">${live.n} · ${esc(live.title)}</span> · ${live.start}–now · ${live.dur} ${avs(live.people,16)}`}</small></div><button class="btn quiet" id="help" aria-expanded="${S.help}">What is recorded?</button><button class="btn" id="pause">${ic(S.paused?'play':'pause')}${S.paused?'Resume':'Pause'}</button></div>
-  ${S.help?`<div class="record-copy"><p>Tacit records what you ask, who opened and wired which agents, task progress, browser pages agents visited, and what was saved to Memory. It links to agent conversations stored on your computer.</p><p>No screen recording. Pausing stops new history for this workdesk; agents keep working.</p></div>`:''}`;
+  ${S.help?`<div class="record-copy"><p>Feynest records what you ask, who opened and wired which agents, task progress, browser pages agents visited, and what was saved to Memory. It links to agent conversations stored on your computer.</p><p>No screen recording. Pausing stops new history for this workdesk; agents keep working.</p></div>`:''}`;
   if(K==='folder'&&base.length){const f=F(p.f);
     const withWork=f.trees.filter(t=>base.some(h=>h.place[1]===t.id)),quiet=f.trees.length-withWork.length;
     html+=`<div class="wtchips" role="group" aria-label="Narrow to a worktree"><span class="wtl">Worktree</span><button class="wtc all" data-wt="*" aria-pressed="${!S.wt}">All ${f.trees.length}<span class="n">${base.length}</span></button>${withWork.map(t=>{const n=base.filter(h=>h.place[1]===t.id).length;
@@ -832,7 +832,7 @@ function historyTab(){const K=kindOf(S.place),p=pf(S.place),base=levelH(S.place)
   const cnt=k=>nar.filter(h=>passFilter(h,k)).length;
   html+=`<div class="toolbar"><div class="tabs" role="group" aria-label="Show">${[['all','All',nar.length],['wait','Waiting on you',cnt('wait'),1],['sugg','Suggestions',cnt('sugg'),1],['fail','Failed',cnt('fail')],['gap','Evidence gaps',cnt('gap')]].map(([k,l,n,need])=>`<button data-filter="${k}" aria-pressed="${S.filter===k}">${l}<span class="n ${need&&n?'need':''}">${n}</span></button>`).join('')}</div>
   <span class="of">${v.length===base.length?`${v.length} session${v.length===1?'':'s'}`:`${v.length} of ${base.length} sessions`}</span></div>`;
-  html+=v.length?Object.keys(DAYS).map(d=>{const items=v.filter(h=>h.day===d);if(!items.length)return '';const ppl=new Set(items.flatMap(h=>h.people.filter(x=>x!=='you'&&x!=='tacit')));
+  html+=v.length?Object.keys(DAYS).map(d=>{const items=v.filter(h=>h.day===d);if(!items.length)return '';const ppl=new Set(items.flatMap(h=>h.people.filter(x=>x!=='you'&&x!=='feynest')));
     return `<div class="day"><h3>${DAYS[d][0]}</h3><span class="date">${DAYS[d][1]}</span><span class="sum">${items.length} session${items.length>1?'s':''} · ${ppl.size} agent${ppl.size>1?'s':''}</span></div><div class="rows">${items.map(row).join('')}</div>`;}).join('')
     :`<div class="empty-layer" style="margin-top:18px">Nothing here matches this filter. <button class="btn small" data-filter="all" style="margin-left:6px">Show all</button></div>`;
   return html;}
@@ -848,7 +848,7 @@ function searchView(){const q=S.q.toLowerCase(),hl=t=>esc(t).replace(new RegExp(
   const group=(head,body)=>{if(!body)return;total+=cnt(body);groups.push(`<div class="sgroup"><div class="sg-head">${head}</div>${body}</div>`);};
   if(!n){
     group(`${tile('user','var(--s-you)')}<b>You</b><span>every workdesk</span>`,noteHits(NOTES.you,'you'));
-    group(`${tile('desk','var(--s-desk)')}<b>Workdesk</b><span>Tacit development</span>`,noteHits(NOTES.workdesk,'workdesk')+histHits(h=>!h.place));}
+    group(`${tile('desk','var(--s-desk)')}<b>Workdesk</b><span>Feynest development</span>`,noteHits(NOTES.workdesk,'workdesk')+histHits(h=>!h.place));}
   const order=n?[F(n.f)]:cur?[F(cur.f),...FOLDERS.filter(f=>f.id!==cur.f)]:FOLDERS;
   order.forEach(f=>{let body='';
     if(!n||!n.t){const fh=noteHits(f.notes,'folder');if(fh)body+=`<div class="sg-sub whole">${ic('folder')}<b>Whole folder</b></div>`+fh;}

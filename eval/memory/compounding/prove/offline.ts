@@ -29,7 +29,7 @@ import { MEMORY_BUDGET, renderHits } from "./render.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SET = path.join(HERE, "future-v1");
-const E2E_CACHE = path.join(os.homedir(), "Library", "Caches", "tacit-cm-e2e");
+const E2E_CACHE = path.join(os.homedir(), "Library", "Caches", "feynest-cm-e2e");
 const { values } = parseArgs({ options: { arms: { type: "string" }, "curator-root": { type: "string" }, compare: { type: "string" }, out: { type: "string" }, quiet: { type: "boolean" } } });
 type Arm = "today" | "engine" | "curator" | "keyword";
 const ARMS = (values.arms ?? "today,engine,curator,keyword").split(",") as Arm[];
@@ -90,11 +90,11 @@ async function setUp(arm: Arm): Promise<Searcher> {
   let subject: TodaySubject;
   if (arm === "today") subject = new TodaySubject();
   else {
-    if (arm === "keyword") process.env.TACIT_ENGINE_MODE = "keyword"; else delete process.env.TACIT_ENGINE_MODE;
+    if (arm === "keyword") process.env.FEYNEST_ENGINE_MODE = "keyword"; else delete process.env.FEYNEST_ENGINE_MODE;
     subject = new EngineSubject();
   }
   await subject.setUp(fixture, dir);
-  delete process.env.TACIT_ENGINE_MODE;
+  delete process.env.FEYNEST_ENGINE_MODE;
   if (arm === "curator") {
     const from = path.join(values["curator-root"] ?? newestCuratorRoot(), "memory");
     for (const file of walk(from)) {

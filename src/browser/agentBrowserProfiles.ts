@@ -162,7 +162,7 @@ export async function decideSpawnProfile(options: {
 /**
  * May an agent act on this node right now?
  *
- * Connected-browser nodes (a real Chrome the user paired) carry no Tacit
+ * Connected-browser nodes (a real Chrome the user paired) carry no Feynest
  * profile, so there is nothing here to allow or withhold; their own pairing is
  * the permission. Only managed nodes are gated.
  */

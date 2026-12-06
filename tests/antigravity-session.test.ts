@@ -32,9 +32,9 @@ function deps(files: Record<string, string>, overrides: Partial<AntigravitySessi
 test("each terminal's agy logs to a file of its own, named by the terminal", () => {
   assert.equal(
     antigravityLogPath(HOME, "1790489784638-1"),
-    `${HOME}/.gemini/antigravity-cli/log/tacit-1790489784638-1.log`,
+    `${HOME}/.gemini/antigravity-cli/log/feynest-1790489784638-1.log`,
   );
-  assert.equal(antigravityLogPath(HOME, "../x y"), `${HOME}/.gemini/antigravity-cli/log/tacit-___x_y.log`);
+  assert.equal(antigravityLogPath(HOME, "../x y"), `${HOME}/.gemini/antigravity-cli/log/feynest-___x_y.log`);
 });
 
 test("a log names its conversation; before the first message it names none", () => {

@@ -199,7 +199,7 @@ export function withChromeHeaders(
 /**
  * Sign-in origins whose hint requests are known before the first visit.
  * Chrome remembers an origin's `Accept-CH` across restarts, so a returning
- * Chrome sends these on its first request to sign-in; Tacit learns them per
+ * Chrome sends these on its first request to sign-in; Feynest learns them per
  * launch, and this keeps a sign-in from being its first, hint-less request.
  * The list is Google's own `Accept-CH`, as its sign-in pages sent it on
  * 21 Oct 2026.

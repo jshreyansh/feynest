@@ -33,14 +33,14 @@ shipped.
 3. Note → agent wires have two modes, Send (once) and Reread (standing
    context). New wires start on Send.
 4. The workdesk manager has implicit reach to every node in its workdesk.
-5. Hydra tracking switch per wire: Off / Auto / Always, default Auto. Auto
+5. Axiom tracking switch per wire: Off / Auto / Always, default Auto. Auto
    tracks a hand-off that will change code, goes to a role, asks for a typed
    result, or comes from a Lead.
 
 Added 24 Nov 2026, with the task board: an agent that isn't the manager can ask
 for another to be opened or wired (`request_agent`), and you approve each one.
-Opening freely stays the manager's. `tacit terminal create` from an agent's
-terminal follows the same rule and the worker limit, except Hydra's workers.
+Opening freely stays the manager's. `feyn terminal create` from an agent's
+terminal follows the same rule and the worker limit, except Axiom's workers.
 
 ## Steps
 
@@ -64,8 +64,8 @@ and hand tests.
    wired to a task logs steps into it. Note wires get Send / Reread.
 4. **Rules.** When → send, with first-time approval, hourly and hop limits.
    `sends-replies-to` and `writes-to` become rules.
-5. **Hydra on the wires.** The tracking switch; a tracked hand-off uses
-   Hydra's result contract; dispatch labels its worker's wire with role and
+5. **Axiom on the wires.** The tracking switch; a tracked hand-off uses
+   Axiom's result contract; dispatch labels its worker's wire with role and
    status.
 
 ## Before the week (2026-10-29)
@@ -75,7 +75,7 @@ week. Same rules as the steps: unit tests, a live check, hand tests.
 
 6. **Wires survive a restart.** What is waiting for an agent (its mailbox),
    questions still being answered, and tracked hand-offs are kept on disk
-   in the Tacit data folder (`wire-state.json`, readable only by the user)
+   in the Feynest data folder (`wire-state.json`, readable only by the user)
    and restored when the app starts.
    - A restored message is not typed in until the agent is known to be at
      its prompt again: its first turn after the restart ends, or the user
@@ -98,20 +98,20 @@ week. Same rules as the steps: unit tests, a live check, hand tests.
    finished turns run rules, and its replies go to chats and notes like
    Claude's and Codex's. Its turn state already comes from the database, so
    its messages wait in the mailbox like the others' (checked live).
-8. **Roles, tested for real.** Each of Hydra's roles (dev, reviewer, qa,
+8. **Roles, tested for real.** Each of Axiom's roles (dev, reviewer, qa,
    designer, janitor) is checked twice: given to a wire, where a tracked
-   hand-off's task sheet carries the role, and dispatched by a real Hydra
+   hand-off's task sheet carries the role, and dispatched by a real Axiom
    Lead, where the worker's wire shows "role · status". A wire with a role
    shows the role on its label, and a tracked hand-off along it shows how
-   it's going (working, done, stuck), as a Hydra worker's wire does.
-   - Found while testing: the packaged app's Hydra knew no roles (the role
+   it's going (working, done, stuck), as a Axiom worker's wire does.
+   - Found while testing: the packaged app's Axiom knew no roles (the role
      files weren't copied into its build); they ship with it now.
-   - Every Hydra workbench is a new folder, and Claude and Codex ask
+   - Every Axiom workbench is a new folder, and Claude and Codex ask
      whether to trust each new folder, so workers stopped at that question.
-     Decided 29 Oct: Tacit trusts a workbench folder for an agent when the
+     Decided 29 Oct: Feynest trusts a workbench folder for an agent when the
      folder is inside the repo and that agent already trusts the repo
      (electron/agent-folder-trust.ts); otherwise the agent asks. A worker
      waiting at a question shows "<role> · needs you".
-   - Hydra closes a worker's terminal once the Lead collects its result, so
+   - Axiom closes a worker's terminal once the Lead collects its result, so
      a worker's wire shows "working" (or "needs you") and then goes; "done"
      is seen only on wires whose worker stays open (tracked hand-offs).

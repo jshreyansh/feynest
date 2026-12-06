@@ -13,7 +13,7 @@ import { captureFileNameFor, runNameFromPrompt, type CaptureEntry, type RunChang
 function setup(
   options: { busy?: () => boolean; statePath?: string; start?: number; sessions?: Record<string, string>; kept?: RunSession[][] } = {},
 ) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-run-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-run-"));
   const statePath = options.statePath ?? path.join(dir, "current-run.json");
   let now = options.start ?? Date.parse("2026-10-11T10:00:00.000Z");
   let timer: { fn: () => void; at: number } | null = null;

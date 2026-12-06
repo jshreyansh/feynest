@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { listBridgeTools } from "../tacit-bridge/src/list-tools.ts";
+import { listBridgeTools } from "../feynest-bridge/src/list-tools.ts";
 import {
   WORKSPACE_MANAGER_BRIEFING,
   WORKSPACE_MANAGER_CATCH_UP,

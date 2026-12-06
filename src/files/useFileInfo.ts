@@ -13,7 +13,7 @@ export function useFileInfo(path: string): { info: FileTileInfo | null; refresh:
 
   useEffect(() => {
     let cancelled = false;
-    window.tacit.fileTiles
+    window.feynest.fileTiles
       .inspect(path)
       .then((next) => {
         if (cancelled) return;
@@ -30,7 +30,7 @@ export function useFileInfo(path: string): { info: FileTileInfo | null; refresh:
 
   useEffect(() => {
     const dir = path.slice(0, path.lastIndexOf("/"));
-    const offDir = window.tacit.fs.onDirChanged((changed) => {
+    const offDir = window.feynest.fs.onDirChanged((changed) => {
       if (changed === dir || dir.startsWith(changed + "/") || path === changed) refresh();
     });
     window.addEventListener("focus", refresh);

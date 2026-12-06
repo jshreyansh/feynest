@@ -52,7 +52,7 @@ export function useGitLog(worktreePath: string | null): UseGitLogResult {
 
   const fetchData = useCallback(
     async (mode: "initial" | "refresh" | "load-more" = "refresh", requestedCount?: number) => {
-      if (!worktreePath || !window.tacit) {
+      if (!worktreePath || !window.feynest) {
         return;
       }
 
@@ -64,7 +64,7 @@ export function useGitLog(worktreePath: string | null): UseGitLogResult {
         .beginGitLogLoad(worktreePath, mode, countToLoad);
 
       try {
-        const repoState = await window.tacit.git.isRepo(worktreePath);
+        const repoState = await window.feynest.git.isRepo(worktreePath);
         if (requestSeq !== requestSeqRef.current) {
           return;
         }
@@ -75,8 +75,8 @@ export function useGitLog(worktreePath: string | null): UseGitLogResult {
         }
 
         const [nextBranches, nextLog] = await Promise.all([
-          window.tacit.git.branches(worktreePath),
-          window.tacit.git.log(worktreePath, countToLoad),
+          window.feynest.git.branches(worktreePath),
+          window.feynest.git.log(worktreePath, countToLoad),
         ]);
 
         if (requestSeq !== requestSeqRef.current) {
@@ -100,7 +100,7 @@ export function useGitLog(worktreePath: string | null): UseGitLogResult {
   );
 
   useEffect(() => {
-    if (!worktreePath || !window.tacit) {
+    if (!worktreePath || !window.feynest) {
       return;
     }
 
@@ -109,7 +109,7 @@ export function useGitLog(worktreePath: string | null): UseGitLogResult {
   }, [fetchData, worktreePath]);
 
   useEffect(() => {
-    if (!worktreePath || !window.tacit) {
+    if (!worktreePath || !window.feynest) {
       return;
     }
 
@@ -117,15 +117,15 @@ export function useGitLog(worktreePath: string | null): UseGitLogResult {
       void fetchData("refresh");
     };
 
-    void window.tacit.git.watch(worktreePath);
+    void window.feynest.git.watch(worktreePath);
 
-    const removeLogChanged = window.tacit.git.onLogChanged((changedPath) => {
+    const removeLogChanged = window.feynest.git.onLogChanged((changedPath) => {
       if (changedPath === worktreePath) {
         void fetchData("refresh");
       }
     });
 
-    const removePresenceChanged = window.tacit.git.onPresenceChanged(
+    const removePresenceChanged = window.feynest.git.onPresenceChanged(
       (changedPath, payload) => {
         if (changedPath !== worktreePath) {
           return;
@@ -145,7 +145,7 @@ export function useGitLog(worktreePath: string | null): UseGitLogResult {
 
     return () => {
       requestSeqRef.current += 1;
-      void window.tacit.git.unwatch(worktreePath);
+      void window.feynest.git.unwatch(worktreePath);
       removeLogChanged();
       removePresenceChanged();
       window.removeEventListener("focus", handleFocus);

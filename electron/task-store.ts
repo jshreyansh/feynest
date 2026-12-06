@@ -1,6 +1,6 @@
 /**
  * Tasks, saved (docs/architecture/task-board.md): a folder for each workdesk
- * in `~/.tacit/tasks`, a file for each task in that, its whole history beside
+ * in `~/.feynest/tasks`, a file for each task in that, its whole history beside
  * it in `<id>.events.jsonl`, never rewritten. Read and changed only here, in
  * the main process; every change goes through `change`.
  */
@@ -57,7 +57,7 @@ export class TaskStore extends EventEmitter<TaskStoreEvents> {
   private attachments(workdesk: string, id: string): string {
     return this.file(workdesk, id).replace(/\.json$/, ".attachments");
   }
-  /** The task's own folder of files Tacit keeps for it (pasted pictures, copies). */
+  /** The task's own folder of files Feynest keeps for it (pasted pictures, copies). */
   filesDir(workdesk: string, id: string): string {
     return this.attachments(workdesk, id);
   }

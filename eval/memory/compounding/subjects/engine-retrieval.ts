@@ -11,14 +11,14 @@ import type { RetrievalEngine } from '../retrieval.ts';
 export default function create(): RetrievalEngine {
   let engine: MemorySearchEngine;
   let dirs: string[] = [];
-  const keyword = process.env.TACIT_ENGINE_MODE === 'keyword';
+  const keyword = process.env.FEYNEST_ENGINE_MODE === 'keyword';
   return {
-    name: keyword ? 'tacit-keyword' : 'tacit-hybrid',
+    name: keyword ? 'feynest-keyword' : 'feynest-hybrid',
     async index(docs: MemoryDoc[]) {
       const resources = path.resolve('resources/memory-engine');
       const model = keyword ? null : await loadModel({ runtimeDir: bundledRuntimeDir(resources), files: bundledModelFiles(resources) });
-      const ranker = !keyword && process.env.TACIT_ENGINE_RERANKER === 'bundled' ? (await loadReranker({ runtimeDir: bundledRuntimeDir(resources), files: bundledRerankerFiles(resources) })).reranker : null;
-      engine = new MemorySearchEngine({ reranker: ranker, dbPath: process.env.TACIT_ENGINE_EVAL_INDEX ?? ':memory:', embedder: model?.embedder ?? null, modelId: model?.modelId ?? 'none', embedderProblem: keyword ? 'keyword comparison' : null, tuning: { rerankOrder: false, ...(process.env.TACIT_ENGINE_TUNING ? JSON.parse(process.env.TACIT_ENGINE_TUNING) : {}) } });
+      const ranker = !keyword && process.env.FEYNEST_ENGINE_RERANKER === 'bundled' ? (await loadReranker({ runtimeDir: bundledRuntimeDir(resources), files: bundledRerankerFiles(resources) })).reranker : null;
+      engine = new MemorySearchEngine({ reranker: ranker, dbPath: process.env.FEYNEST_ENGINE_EVAL_INDEX ?? ':memory:', embedder: model?.embedder ?? null, modelId: model?.modelId ?? 'none', embedderProblem: keyword ? 'keyword comparison' : null, tuning: { rerankOrder: false, ...(process.env.FEYNEST_ENGINE_TUNING ? JSON.parse(process.env.FEYNEST_ENGINE_TUNING) : {}) } });
       const notes: EngineNote[] = [], sessions: EngineSessionChunk[] = [];
       for (const d of docs) {
         if (d.source === 'note') {
@@ -33,7 +33,7 @@ export default function create(): RetrievalEngine {
     },
     async search(query, limit) {
       const result = await engine.search(query, { audience: { workdesk: 'eval', folder: '/eval', worktree: null, noteDirs: dirs }, limit });
-      if (process.env.TACIT_ENGINE_SIGNALS) fs.appendFileSync(process.env.TACIT_ENGINE_SIGNALS, JSON.stringify({ query, ...result.signals, abstained: result.abstained }) + '\n', { mode: 0o600 });
+      if (process.env.FEYNEST_ENGINE_SIGNALS) fs.appendFileSync(process.env.FEYNEST_ENGINE_SIGNALS, JSON.stringify({ query, ...result.signals, abstained: result.abstained }) + '\n', { mode: 0o600 });
       return result.hits.map(h => ({ doc: h.doc, score: h.score }));
     },
     close() { engine?.close(); },

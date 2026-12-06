@@ -520,7 +520,7 @@ test("dropping or accepting stops the agent", async (t) => {
   assert.deepEqual(x.interrupted, ["a"], "nobody on it");
 });
 
-test("tokens and where it landed are counted from what Tacit sees", async (t) => {
+test("tokens and where it landed are counted from what Feynest sees", async (t) => {
   const x = world(t as unknown as Ctx);
   const task = x.make();
   await x.give(task.id);

@@ -44,7 +44,7 @@ const bridge = { app: { setQuitOnLastWindowClosed() {} }, chat: {
   openJobTile: async (...args: unknown[]) => { calls.push(["openJobTile", ...args]); return { ok: true }; },
   jobOutput: async () => Array.from({ length: 35 }, (_, i) => `Output line ${i + 1}: ${"readable output ".repeat(8)}`).join("\n"),
 }, tasks: { answer: async (...args: unknown[]) => { calls.push(["answerTask", ...args]); return { ok: true, value: task }; } } };
-window.tacit = bridge as unknown as typeof window.tacit;
+window.feynest = bridge as unknown as typeof window.feynest;
 useProjectStore.setState({ projects: [{ id: "project", name: "Fixture", path: "/fixture", worktrees: [{ id: "worktree", path: "/fixture", branch: "fixture", terminals: [
   { id: "mgr", type: "claude", title: "Manager", chatMode: true },
   { id: "worker", type: "codex", title: "Worker", customTitle: "Worker with a deliberately long descriptive name", origin: "agent", parentTerminalId: "mgr", chatMode: true },

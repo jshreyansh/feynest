@@ -27,7 +27,7 @@ function initRepo(repoPath: string): void {
     cwd: repoPath,
     stdio: "pipe",
   });
-  execFileSync("git", ["config", "user.name", "Tacit Test"], {
+  execFileSync("git", ["config", "user.name", "Feynest Test"], {
     cwd: repoPath,
     stdio: "pipe",
   });

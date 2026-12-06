@@ -4,7 +4,7 @@
  *
  *   pnpm exec tsx eval/memory/compounding/prove/acceptance.ts [--case N] [--out <dir>]
  *
- * Results go to ~/Library/Caches/tacit-cm-e2e/results/acceptance-<time>/ by default.
+ * Results go to ~/Library/Caches/feynest-cm-e2e/results/acceptance-<time>/ by default.
  */
 import fs from "node:fs";
 import path from "node:path";

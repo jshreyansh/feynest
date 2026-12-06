@@ -9,7 +9,7 @@
  *  - **It gives the page nothing.** There is no `contextBridge` call here and
  *    no global is assigned. With `contextIsolation` on, the page cannot reach
  *    `ipcRenderer` or anything else in this scope. A page that wants to talk to
- *    Tacit has no channel to do it on.
+ *    Feynest has no channel to do it on.
  *  - **It never changes what the page does.** Every listener is passive and in
  *    the capture phase, nothing calls `preventDefault` or `stopPropagation`,
  *    and every handler is wrapped so a throw inside observation cannot surface

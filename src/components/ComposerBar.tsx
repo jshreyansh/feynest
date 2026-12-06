@@ -275,10 +275,10 @@ export function ComposerBar() {
   useEffect(() => {
     const handleFocusComposer = () =>
       requestAnimationFrame(() => textareaRef.current?.focus());
-    window.addEventListener("tacit:focus-composer", handleFocusComposer);
+    window.addEventListener("feynest:focus-composer", handleFocusComposer);
     return () =>
       window.removeEventListener(
-        "tacit:focus-composer",
+        "feynest:focus-composer",
         handleFocusComposer,
       );
   }, []);
@@ -533,7 +533,7 @@ export function ComposerBar() {
     setSubmitting(true);
     setError(null);
     try {
-      const result = await window.tacit.composer.submit(request);
+      const result = await window.feynest.composer.submit(request);
       if (!result.ok) {
         const message = formatComposerFailure(t, targetTerminal.title, result);
         setError(message);
@@ -816,7 +816,7 @@ export function ComposerBar() {
                   );
                   if (seq !== null) {
                     event.preventDefault();
-                    window.tacit.terminal.input(targetTerminal.ptyId, seq);
+                    window.feynest.terminal.input(targetTerminal.ptyId, seq);
                     return;
                   }
                 }

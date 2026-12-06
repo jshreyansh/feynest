@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 const root = path.resolve(import.meta.dirname, "../..");
-const tmp = mkdtempSync(path.join(tmpdir(), "tacit-context-e2e-"));
+const tmp = mkdtempSync(path.join(tmpdir(), "feynest-context-e2e-"));
 const main = path.join(tmp, "main.cjs"), preload = path.join(tmp, "preload.cjs");
 const require = createRequire(import.meta.url);
 await build({ entryPoints: [path.join(root, "tests/context-e2e/main.ts")], outfile: main, bundle: true, platform: "node", format: "esm", external: ["electron"], banner: { js: "import {createRequire as qaCreateRequire} from 'node:module';const require=qaCreateRequire(import.meta.url);" }, outExtension: { ".js": ".mjs" } });
@@ -20,7 +20,7 @@ const server = await createServer({ configFile: false, root, plugins: [react(), 
 await server.listen();
 let app;
 try {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("TACIT_") && k !== "ELECTRON_RUN_AS_NODE"));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("FEYNEST_") && k !== "ELECTRON_RUN_AS_NODE"));
   const userData = path.join(tmp, "userdata"); mkdirSync(userData);
   app = await electron.launch({ timeout: 20000, executablePath: require("electron"), args: [path.join(tmp, "main.mjs")], env: { ...env, QA_USER_DATA: userData, QA_PRELOAD: preload, QA_URL: server.resolvedUrls.local[0] + "tests/context-e2e/index.html" } });
   let nativeLog = "";
@@ -69,7 +69,7 @@ try {
     await page.screenshot({ path: path.join(tmp, `${theme}-${width}.png`) });
     assert.ok(await policy.isVisible());
   }
-  const refused = await page.evaluate(() => window.tacit.chat.configureContext("qa", { mode: "auto", threshold: 1 }));
+  const refused = await page.evaluate(() => window.feynest.chat.configureContext("qa", { mode: "auto", threshold: 1 }));
   assert.equal(refused.ok, false);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ ok: true, checked: ["real preload + IPC + engine + native-protocol fixture", "manual compaction", "automatic compaction", "renderer reload retains policy", "invalid policy refused", "dark + light/narrow", "size chip at 400k, gone after compaction"], artifacts: tmp }));

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Agents driving browser tiles, end to end, in a throwaway Tacit: real input
+// Agents driving browser tiles, end to end, in a throwaway Feynest: real input
 // into real pages, checked against what the pages say happened.
 //
-//   pnpm test:browser-e2e            (macOS; opens a Tacit window for a few minutes)
+//   pnpm test:browser-e2e            (macOS; opens a Feynest window for a few minutes)
 //   pnpm test:browser-e2e --keep     leaves the temp folder for a look afterwards
 //
-// It starts its own Tacit (own home, data, ports) from this checkout, so a dev
+// It starts its own Feynest (own home, data, ports) from this checkout, so a dev
 // app or the installed one is never touched. An agent here is the built tool
-// server (tacit-bridge) run as one of the throwaway's terminals, with that
+// server (feynest-bridge) run as one of the throwaway's terminals, with that
 // terminal's own credential, exactly as Claude or Codex run it.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, realpathSync } from "node:fs";
@@ -20,7 +20,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "../..");
-const BRIDGE = join(ROOT, "tacit-bridge/dist/tacit-bridge.js");
+const BRIDGE = join(ROOT, "feynest-bridge/dist/feynest-bridge.js");
 const keep = process.argv.includes("--keep");
 
 const results = [];
@@ -32,7 +32,7 @@ const section = (s) => console.log(`\n${s}`);
 const codeOf = (r) => (/\[([a-z_]+)\]\s*(\(Quoted|$)/m.exec(r.text) ?? [])[1] ?? null;
 const stepReason = (r) => actResult(r)?.steps?.find((s) => !s.ok)?.reason ?? null;
 
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "tacit-browser-e2e-")));
+const tmp = realpathSync(mkdtempSync(join(tmpdir(), "feynest-browser-e2e-")));
 const home = join(tmp, "home");
 const workdesk = join(tmp, "workdesk");
 let app = null;
@@ -40,10 +40,10 @@ let site = null;
 const agents = [];
 
 async function main() {
-  if (process.platform !== "darwin") throw new Error("This run needs macOS (it opens Tacit's window).");
+  if (process.platform !== "darwin") throw new Error("This run needs macOS (it opens Feynest's window).");
 
   // The tool server agents run, as built from this checkout.
-  execFileSync("npm", ["run", "build"], { cwd: join(ROOT, "tacit-bridge"), stdio: "ignore" });
+  execFileSync("npm", ["run", "build"], { cwd: join(ROOT, "feynest-bridge"), stdio: "ignore" });
 
   // A workdesk: a git folder with a file a page may be given.
   mkdirSync(home, { recursive: true });
@@ -59,7 +59,7 @@ async function main() {
   site = await serveSite(join(here, "site"));
   const forms = `${site.pageOrigin}/forms.html`;
 
-  // A throwaway Tacit.
+  // A throwaway Feynest.
   const vitePort = await freePort();
   const cdpPort = await freePort();
   const logFile = join(tmp, "app.log");
@@ -68,14 +68,14 @@ async function main() {
     cwd: ROOT,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, HOME: home, TACIT_DEV_USER_DATA: join(tmp, "userdata"), TACIT_SKIP_LOCK: "1", TACIT_DEV_UI_CDP_PORT: String(cdpPort), NODE_OPTIONS: "--inspect=0" },
+    env: { ...process.env, HOME: home, FEYNEST_DEV_USER_DATA: join(tmp, "userdata"), FEYNEST_SKIP_LOCK: "1", FEYNEST_DEV_UI_CDP_PORT: String(cdpPort), NODE_OPTIONS: "--inspect=0" },
   });
   let log = "";
   for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { log += d; writeFileSync(logFile, log); });
   const ui = (expr) => evaluate(cdpPort, `:${vitePort}`, expr);
-  const portFile = join(home, ".tacit-dev", "port");
-  await until("Tacit's window", async () => (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${vitePort}`)), 180_000, 1000);
-  await until("Tacit's API", () => existsSync(portFile) && readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 60_000);
+  const portFile = join(home, ".feynest-dev", "port");
+  await until("Feynest's window", async () => (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${vitePort}`)), 180_000, 1000);
+  await until("Feynest's API", () => existsSync(portFile) && readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 60_000);
   await until("the app to be ready", () => ui("!!window.__tcApi && typeof window.__tcApi.getProjects === 'function'"), 60_000);
   const [apiPort, , auth] = readFileSync(portFile, "utf8").trim().split("\n");
   const api = async (method, path, body) => {
@@ -108,13 +108,13 @@ async function main() {
     const file = join(tmp, `token-${id}`);
     const pty = await until(`terminal ${id}'s shell`, () => ui(`window.__tcApi.getTerminal(${JSON.stringify(id)})?.ptyId ?? null`), 30_000);
     await wait(1500);
-    await ui(`window.tacit.terminal.input(${pty}, ${JSON.stringify(`printf %s "$TACIT_TERMINAL_TOKEN" > '${file}'\r`)}), true`);
+    await ui(`window.feynest.terminal.input(${pty}, ${JSON.stringify(`printf %s "$FEYNEST_TERMINAL_TOKEN" > '${file}'\r`)}), true`);
     return until(`terminal ${id}'s credential`, () => existsSync(file) && readFileSync(file, "utf8").trim(), 20_000);
   };
   const tokenA = await tokenOf(idA);
   const tokenB = await tokenOf(idB);
-  const A = await agent(BRIDGE, { TACIT_TERMINAL_ID: idA, TACIT_TERMINAL_TOKEN: tokenA, TACIT_PORT_FILE: portFile });
-  const B = await agent(BRIDGE, { TACIT_TERMINAL_ID: idB, TACIT_TERMINAL_TOKEN: tokenB, TACIT_PORT_FILE: portFile });
+  const A = await agent(BRIDGE, { FEYNEST_TERMINAL_ID: idA, FEYNEST_TERMINAL_TOKEN: tokenA, FEYNEST_PORT_FILE: portFile });
+  const B = await agent(BRIDGE, { FEYNEST_TERMINAL_ID: idB, FEYNEST_TERMINAL_TOKEN: tokenB, FEYNEST_PORT_FILE: portFile });
   agents.push(A, B);
   const page = (expr) => evaluate(cdpPort, "/forms.html", expr);
   const grid = (expr) => evaluate(cdpPort, "/grid.html", expr);
@@ -135,8 +135,8 @@ async function main() {
     return (await A.call("browser_snapshot", { browser: tile })).text;
   };
 
-  // 1. A page, with Tacit's window covered by another.
-  section("A page, with Tacit's window covered");
+  // 1. A page, with Feynest's window covered by another.
+  section("A page, with Feynest's window covered");
   await cover(true);
   let snap = await fresh();
   const r = (re) => refOf(snap, re);
@@ -239,11 +239,11 @@ async function main() {
     check("Escape is refused", stepReason(res) === "no_keyboard", res.text);
     res = await A.call("browser_act", { browser: tile, steps: [{ do: "type", text: "zz" }] });
     check("typing is refused", stepReason(res) === "no_keyboard", res.text);
-    check("no key reached Tacit's window", (await ui("window.__e2eKeys.splice(0).length")) === 0);
+    check("no key reached Feynest's window", (await ui("window.__e2eKeys.splice(0).length")) === 0);
     check("the keyboard is still in the terminal", await ui("document.activeElement?.classList.contains('xterm-helper-textarea') === true"));
     res = await A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: refOf(snap, /textbox "Email"/) }, { do: "type", text: "a@b.c" }, { do: "press", keys: ["Escape"] }] });
     check("after a click in the page, typing and Escape go to it", actResult(res)?.ok === true && (await page("document.querySelector('[name=email]').value")) === "a@b.c", res.text);
-    check("and none reached Tacit's window", (await ui("window.__e2eKeys.splice(0).length")) === 0);
+    check("and none reached Feynest's window", (await ui("window.__e2eKeys.splice(0).length")) === 0);
     if (covered) await cover(false);
   }
 
@@ -262,10 +262,10 @@ async function main() {
   await wait(300);
   res = await A.call("browser_act", { browser: tile, steps: [{ do: "press", keys: ["Tab"] }] });
   check("after the person clicks in the page, agents wait", codeOf(res) === "user_driving", res.text);
-  await ui(`window.tacit.browser.stopDriver(${JSON.stringify(tile)})`);
+  await ui(`window.feynest.browser.stopDriver(${JSON.stringify(tile)})`);
   res = await A.call("browser_act", { browser: tile, steps: [{ do: "fill", ref: refOf(snap, /textbox "Full name"/), text: "after stop" }] });
   check("after Stop, agents are kept off", res.isError && (await page("document.querySelector('[name=name]').value")) === "from A", res.text);
-  await ui(`window.tacit.browser.resumeDriver(${JSON.stringify(tile)})`);
+  await ui(`window.feynest.browser.resumeDriver(${JSON.stringify(tile)})`);
   res = await A.call("browser_act", { browser: tile, steps: [{ do: "fill", ref: refOf(snap, /textbox "Full name"/), text: "after resume" }] });
   check("after Resume, they're back", actResult(res)?.ok === true && (await page("document.querySelector('[name=name]').value")) === "after resume", res.text);
   snap = (await A.call("browser_snapshot", { browser: tile })).text;
@@ -349,10 +349,10 @@ async function main() {
   check("an agent kept to Look only asks for any click, though the tile is Full access", res.isError && /didn't allow/.test(res.text) && (await count("saved")) === "1", `${asked} ${res.text}`);
   pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Save draft"/) }] });
   await until("the ask on the tile", () => ui(`!!document.querySelector(${JSON.stringify(askSel)})`), 15_000).catch(() => null);
-  await ui(`window.tacit.browser.stopDriver(${JSON.stringify(tile)})`);
+  await ui(`window.feynest.browser.stopDriver(${JSON.stringify(tile)})`);
   res = await pending;
   check("Stop answers an ask: no", res.isError && (await count("saved")) === "1" && (await noAsk()), res.text);
-  await ui(`window.tacit.browser.resumeDriver(${JSON.stringify(tile)})`);
+  await ui(`window.feynest.browser.resumeDriver(${JSON.stringify(tile)})`);
   await setLevel("agent", null, idA);
   await setLevel("tile", null, tile);
 
@@ -373,14 +373,14 @@ async function main() {
 
   // The tile's record of what agents did on it, with pictures before and after (T-8 part 4).
   section("The tile's record of agents' actions");
-  const record = await ui(`window.tacit.browser.actions(${JSON.stringify(tile)})`);
+  const record = await ui(`window.feynest.browser.actions(${JSON.stringify(tile)})`);
   const brief = (e) => e && `${e.kind}/${e.action}/${e.state}/${e.reason ?? ""}/${e.answer ?? ""}: ${e.what.join("; ")} [${e.pictures.before ? "B" : ""}${e.pictures.after ? "A" : ""}]`;
   // The first batch Don't allow stopped (typing, then Send); later single Sends are refused too.
   const denied = record.find((e) => e.kind === "change" && e.action === "act" && e.reason === "not_allowed" && e.what.some((l) => /Send/.test(l)) && e.what.some((l) => /type "Hello"/.test(l)));
   check("a change Don't allow stopped is in the record, its steps named", !!denied && denied.state === "failed" && denied.what.some((l) => /type "Hello"/.test(l)), record.slice(0, 12).map(brief).join(" | "));
   const sent = record.find((e) => e.kind === "change" && e.state === "done" && e.what.length === 1 && /click .*Send/.test(e.what[0]));
   check("an allowed Send is in it with pictures before and after", !!sent?.pictures.before && !!sent?.pictures.after, brief(sent));
-  const shot = sent ? await ui(`window.tacit.browser.actionPicture(${JSON.stringify(tile)}, ${JSON.stringify(sent.id)}, "after").then((p) => p && p.url.slice(0, 40))`) : null;
+  const shot = sent ? await ui(`window.feynest.browser.actionPicture(${JSON.stringify(tile)}, ${JSON.stringify(sent.id)}, "after").then((p) => p && p.url.slice(0, 40))`) : null;
   check("its pictures are small JPEGs", /^data:image\/jpeg;base64,/.test(shot ?? ""), shot);
   check("the person's answers are in it", record.some((e) => e.kind === "ask" && e.answer === "deny") && record.some((e) => e.kind === "ask" && e.answer && e.answer !== "deny"), record.filter((e) => e.kind === "ask").map(brief).join(" | "));
   check("reads aren't in it", !record.some((e) => ["read", "snapshot", "find", "screenshot", "wait"].includes(e.action)));

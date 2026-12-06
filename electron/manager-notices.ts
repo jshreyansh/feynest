@@ -123,8 +123,8 @@ export function noticeLine(n: Notice, task: Task): string {
 
 /** The message for one terminal: one line, or a short list. */
 export function noticeText(lines: readonly string[]): string {
-  if (lines.length === 1) return `[Tacit] A task you handed out: ${lines[0]}`;
-  return `[Tacit] Tasks you handed out:\n${lines.map((l) => `- ${l}`).join("\n")}`;
+  if (lines.length === 1) return `[Feynest] A task you handed out: ${lines[0]}`;
+  return `[Feynest] Tasks you handed out:\n${lines.map((l) => `- ${l}`).join("\n")}`;
 }
 
 interface Saved {

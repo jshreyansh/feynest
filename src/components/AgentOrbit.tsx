@@ -4,7 +4,7 @@ import { orbitAt, orbitStill, type OrbitFrame } from "./agentOrbitModel";
 const ORBIT_FPS = 20;
 
 /**
- * The agent's icon with Tacit's tiles orbiting it while the agent works
+ * The agent's icon with Feynest's tiles orbiting it while the agent works
  * (agentOrbitModel). The tiles pass behind the icon and in front of it, so
  * each frame moves every tile into the layer it belongs in. Drawn straight
  * onto the SVG; React doesn't re-render for it. `still` (or reduced motion)

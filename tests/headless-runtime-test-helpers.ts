@@ -9,7 +9,7 @@ import { TelemetryService } from "../electron/telemetry-service.ts";
 import {
   WORKBENCH_STATE_SCHEMA_VERSION,
   type WorkbenchRecord as WorkflowRecord,
-} from "../hydra/src/workflow-store.ts";
+} from "../axiom/src/workflow-store.ts";
 
 type PtyDataListener = (data: string) => void;
 type PtyExitListener = (exitCode: number) => void;
@@ -112,7 +112,7 @@ export function createWorkspaceFixture(
   files: Record<string, string>,
 ): string {
   const workspaceDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), "tacit-headless-workspace-"),
+    path.join(os.tmpdir(), "feynest-headless-workspace-"),
   );
 
   for (const [relativePath, content] of Object.entries(files)) {
@@ -176,7 +176,7 @@ export function writeWorkflowFixture(
   overrides: Partial<WorkflowRecord> = {},
 ): WorkflowRecord {
   const workflowId = overrides.id ?? `workflow-${generateId()}`;
-  const workflowDir = path.join(repoPath, ".hydra", "workbenches", workflowId);
+  const workflowDir = path.join(repoPath, ".axiom", "workbenches", workflowId);
   fs.mkdirSync(workflowDir, { recursive: true });
 
   const workflow: WorkflowRecord = {

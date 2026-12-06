@@ -70,7 +70,7 @@ test("a message reopened from history shows its files again, as assistant-ui att
 });
 
 test("only files the person chose can be sent, by id; a pasted image is saved as a file", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-attach-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-attach-"));
   try {
     const file = path.join(dir, "notes.md");
     fs.writeFileSync(file, "hello");

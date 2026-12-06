@@ -65,7 +65,7 @@ export class OpenCodeActivity {
         const watcher = fs.watch(dir, (_event, changed) => {
           const name = changed ? String(changed) : "";
           if (name && !name.startsWith(basename)) return;
-          // SQLite touches -shm on every read, Tacit's own included.
+          // SQLite touches -shm on every read, Feynest's own included.
           if (name.endsWith("-shm")) return;
           if (name === `${basename}-wal` && !this.walWatcher) this.watchWal();
           this.wake();

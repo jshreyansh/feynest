@@ -24,7 +24,7 @@ const userMessages = (t: ChatTranscript) => t.messages.flatMap((m) => (m.role ==
 
 /** A session file in a temporary home, loaded the way the chat loads history. */
 async function history(dir: string, name: string, lines: unknown[]): Promise<ChatTranscript> {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-asked-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-asked-"));
   const folder = path.join(home, dir);
   fs.mkdirSync(folder, { recursive: true });
   const file = path.join(folder, name);

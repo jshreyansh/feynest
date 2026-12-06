@@ -45,6 +45,6 @@ export const noteEndTitle = (id: string): string | null => noteById(id)?.title ?
 export async function logToTask(id: string, text: string, from: { terminal: string; name: string } | null): Promise<boolean> {
   const task = taskById(id);
   if (!task) return false;
-  const result = from ? await window.tacit.tasks.log(task.workdesk, task.id, text, from.terminal, from.name) : await window.tacit.tasks.say(task.workdesk, task.id, text);
+  const result = from ? await window.feynest.tasks.log(task.workdesk, task.id, text, from.terminal, from.name) : await window.feynest.tasks.say(task.workdesk, task.id, text);
   return result.ok;
 }

@@ -1,7 +1,7 @@
 /**
- * How each agent CLI is handed Tacit's workspace tools.
+ * How each agent CLI is handed Feynest's workspace tools.
  *
- * Every agent Tacit launches — the workspace manager, a worker dropped on the
+ * Every agent Feynest launches — the workspace manager, a worker dropped on the
  * canvas, a worker the manager spawns — gets the same MCP server, the bridge.
  * What differs is only how each CLI is told about it: Claude reads a config
  * file named by a flag, Codex takes dotted overrides on the command line,
@@ -10,8 +10,8 @@
  *
  * It used to be two hand-written copies — electron/main.ts for terminals made
  * from the dock, cli/agent-shims/run.ts for `claude` typed in a plain shell —
- * and they had already drifted: one registered the server as `tacit`, the
- * other as `tacit-bridge`, so the same agent saw differently named tools
+ * and they had already drifted: one registered the server as `feynest`, the
+ * other as `feynest-bridge`, so the same agent saw differently named tools
  * depending on how it was started.
  *
  * Pure on purpose: nothing here touches the filesystem or the process. An
@@ -26,38 +26,38 @@
 
 /**
  * The key the bridge is registered under. It becomes the prefix on every tool
- * name the agent sees (mcp__tacit__spawn_browser). Deliberately not the
- * workspace directory's name, `tacit-bridge`: the packaged resource path is
+ * name the agent sees (mcp__feynest__spawn_browser). Deliberately not the
+ * workspace directory's name, `feynest-bridge`: the packaged resource path is
  * keyed on the directory, and renaming it is churn nobody can see.
  */
-export const TACIT_MCP_SERVER_NAME = "tacit";
+export const FEYNEST_MCP_SERVER_NAME = "feynest";
 
 /**
- * Tacit's memory tools, which a Claude agent may use without asking, as
+ * Feynest's memory tools, which a Claude agent may use without asking, as
  * Codex, OpenCode and Antigravity already do: they only read and write
- * Tacit's own notes, and web-sourced notes still wait for the person.
+ * Feynest's own notes, and web-sourced notes still wait for the person.
  * Allowed per launch (--allowedTools); the person's Claude settings are
  * never written.
  */
-export const TACIT_MEMORY_TOOLS: readonly string[] = ["recall", "remember", "forget", "update_handover", "query_memory", "get_procedure", "report_procedure_applied", "curation_job", "submit_curation"];
+export const FEYNEST_MEMORY_TOOLS: readonly string[] = ["recall", "remember", "forget", "update_handover", "query_memory", "get_procedure", "report_procedure_applied", "curation_job", "submit_curation"];
 
 /**
- * The task tools it may use the same way: they only change Tacit's own board,
+ * The task tools it may use the same way: they only change Feynest's own board,
  * and asking you a question shouldn't need your permission first. Not
  * `hand_over_task`, which sets another agent to work.
  */
-export const TACIT_TASK_TOOLS: readonly string[] = ["list_tasks", "get_task", "create_task", "take_part", "report_part", "finish_task", "ask_user", "ask_approval", "request_agent", "withdraw_question", "suggest_task_text"];
+export const FEYNEST_TASK_TOOLS: readonly string[] = ["list_tasks", "get_task", "create_task", "take_part", "report_part", "finish_task", "ask_user", "ask_approval", "request_agent", "withdraw_question", "suggest_task_text"];
 
 /** What's on the workdesk, only read. Asking to reach another agent starts with looking. */
-export const TACIT_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_state", "read_canvas"];
+export const FEYNEST_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_state", "read_canvas"];
 /** Drawing on the canvas, which touches only what that agent drew and can be undone. */
-export const TACIT_CANVAS_TOOLS: readonly string[] = ["draw", "change_drawing", "delete_drawing"];
+export const FEYNEST_CANVAS_TOOLS: readonly string[] = ["draw", "change_drawing", "delete_drawing"];
 /**
  * Using a browser the person wired to it: the wire is their yes, as it is for
  * Codex, whose tools run without asking. Running a script (browser_eval) still
  * asks, in every agent.
  */
-export const TACIT_BROWSER_TOOLS: readonly string[] = ["browser_list", "browser_snapshot", "browser_find", "browser_screenshot", "browser_act", "browser_wait", "browser_dialog", "browser_navigate", "browser_read", "browser_click"];
+export const FEYNEST_BROWSER_TOOLS: readonly string[] = ["browser_list", "browser_snapshot", "browser_find", "browser_screenshot", "browser_act", "browser_wait", "browser_dialog", "browser_navigate", "browser_read", "browser_click"];
 
 /** One MCP server as every agent format needs it: what to run, with what. */
 export interface BridgeDescriptor {
@@ -69,30 +69,30 @@ export interface BridgeDescriptor {
 export function makeBridgeDescriptor(options: {
   /** The binary that runs the bridge script. */
   execPath: string;
-  /** Absolute path to the built tacit-bridge.js. */
+  /** Absolute path to the built feynest-bridge.js. */
   serverPath: string;
   /**
-   * The native connector (tacit-bridge/native/tacit-mcp.c), when there is
-   * one: run in place of the script, it passes each message to Tacit, which
+   * The native connector (feynest-bridge/native/feynest-mcp.c), when there is
+   * one: run in place of the script, it passes each message to Feynest, which
    * serves the tools in its own process. ~1 MB a terminal instead of ~75 MB.
    */
   connectorPath?: string | null;
   terminalId: string;
   portFile: string;
-  /** The terminal's own credential, so its calls to Tacit are believed (electron/terminal-credentials.ts). */
+  /** The terminal's own credential, so its calls to Feynest are believed (electron/terminal-credentials.ts). */
   terminalToken?: string;
 }): BridgeDescriptor {
   return {
     command: options.connectorPath ?? options.execPath,
     args: options.connectorPath ? [] : [options.serverPath],
     env: {
-      TACIT_TERMINAL_ID: options.terminalId,
-      TACIT_PORT_FILE: options.portFile,
-      ...(options.terminalToken ? { TACIT_TERMINAL_TOKEN: options.terminalToken } : {}),
+      FEYNEST_TERMINAL_ID: options.terminalId,
+      FEYNEST_PORT_FILE: options.portFile,
+      ...(options.terminalToken ? { FEYNEST_TERMINAL_TOKEN: options.terminalToken } : {}),
       // In the app, execPath is the Electron binary, and a PACKAGED Electron
       // app ignores an app path in argv — it boots its own bundled asar. So
       // without this every terminal would silently start a second copy of
-      // Tacit instead of the MCP server. Unpackaged Electron happens to honour
+      // Feynest instead of the MCP server. Unpackaged Electron happens to honour
       // argv[1], which is why dev never caught it. Harmless under plain node,
       // which is what the shim runs on.
       ELECTRON_RUN_AS_NODE: "1",
@@ -157,7 +157,7 @@ export interface AgentAdapter {
   /** Matches the terminal type (src/types TerminalType). */
   id: string;
   displayName: string;
-  /** The executable Tacit launches for this agent, unless Settings overrides it. */
+  /** The executable Feynest launches for this agent, unless Settings overrides it. */
   command: string;
   /** Prints the CLI's version, for detection. */
   versionArgs: readonly string[];
@@ -196,7 +196,7 @@ export interface LaunchContext {
   /** The version of the CLI being launched, for an adapter with `launchDependsOnVersion`. */
   version?: string;
   /**
-   * Tacit's memory brief for this agent (shared/memory.ts), given to it the
+   * Feynest's memory brief for this agent (shared/memory.ts), given to it the
    * strongest way its CLI allows, so every CLI starts knowing the same things.
    */
   memoryBrief?: string | null;
@@ -226,10 +226,10 @@ const claude: AgentAdapter = {
   // pattern was abandoned.
   mcpInjection: "config-file-flag",
   planBridgeLaunch(bridge, { terminalId, tempFile }) {
-    const configPath = tempFile(`tacit-mcp-${terminalId}.json`);
+    const configPath = tempFile(`feynest-mcp-${terminalId}.json`);
     const config = {
       mcpServers: {
-        [TACIT_MCP_SERVER_NAME]: {
+        [FEYNEST_MCP_SERVER_NAME]: {
           type: "stdio",
           command: bridge.command,
           args: bridge.args,
@@ -238,7 +238,7 @@ const claude: AgentAdapter = {
       },
     };
     return {
-      args: ["--mcp-config", configPath, `--allowedTools=${[...TACIT_MEMORY_TOOLS, ...TACIT_TASK_TOOLS, ...TACIT_READ_TOOLS, ...TACIT_CANVAS_TOOLS, ...TACIT_BROWSER_TOOLS].map((tool) => `mcp__${TACIT_MCP_SERVER_NAME}__${tool}`).join(",")}`],
+      args: ["--mcp-config", configPath, `--allowedTools=${[...FEYNEST_MEMORY_TOOLS, ...FEYNEST_TASK_TOOLS, ...FEYNEST_READ_TOOLS, ...FEYNEST_CANVAS_TOOLS, ...FEYNEST_BROWSER_TOOLS].map((tool) => `mcp__${FEYNEST_MCP_SERVER_NAME}__${tool}`).join(",")}`],
       // --mcp-config is variadic and consumes whatever positional value
       // follows it, including a `--`-separated initial prompt (see
       // getTerminalPromptArgs in src/terminal/cliConfig.ts), so it must land
@@ -265,15 +265,15 @@ function tomlString(value: string): string {
 const TOML_BARE_KEY = /^[A-Za-z0-9_-]+$/;
 
 /**
- * Tacit tools that still ask the person before Codex runs them. Codex asks
+ * Feynest tools that still ask the person before Codex runs them. Codex asks
  * before every MCP tool call by default, which makes a workspace manager —
- * calling tools constantly — unusable. The canvas tools only touch Tacit's
- * own canvas, and browser profiles already pass Tacit's own permission check,
+ * calling tools constantly — unusable. The canvas tools only touch Feynest's
+ * own canvas, and browser profiles already pass Feynest's own permission check,
  * so they run without asking. browser_eval runs arbitrary JavaScript in a
  * page you may be signed in to; that one keeps a human yes.
  *
- * Applies to Tacit's server only: the user's own MCP servers keep whatever
- * approval they have. Emptying this list approves all of Tacit's tools.
+ * Applies to Feynest's server only: the user's own MCP servers keep whatever
+ * approval they have. Emptying this list approves all of Feynest's tools.
  */
 export const CODEX_TOOLS_REQUIRING_APPROVAL: readonly string[] = ["browser_eval"];
 
@@ -288,15 +288,15 @@ const codex: AgentAdapter = {
   // codex-cli 0.153.4 and 0.157.1 with `codex mcp list`).
   mcpInjection: "config-overrides",
   planBridgeLaunch(bridge) {
-    const key = `mcp_servers.${TACIT_MCP_SERVER_NAME}`;
+    const key = `mcp_servers.${FEYNEST_MCP_SERVER_NAME}`;
     const overrides = [
       `${key}.command=${tomlString(bridge.command)}`,
       `${key}.args=[${bridge.args.map(tomlString).join(", ")}]`,
       // The terminal's credential isn't passed as a value: Codex's arguments are
       // visible to other processes and copied into telemetry. Codex forwards it
-      // from its own environment, where Tacit put it.
-      ...(bridge.env.TACIT_TERMINAL_TOKEN ? [`${key}.env_vars=[${tomlString("TACIT_TERMINAL_TOKEN")}]`] : []),
-      ...Object.entries(bridge.env).filter(([name]) => name !== "TACIT_TERMINAL_TOKEN").map(([name, value]) => {
+      // from its own environment, where Feynest put it.
+      ...(bridge.env.FEYNEST_TERMINAL_TOKEN ? [`${key}.env_vars=[${tomlString("FEYNEST_TERMINAL_TOKEN")}]`] : []),
+      ...Object.entries(bridge.env).filter(([name]) => name !== "FEYNEST_TERMINAL_TOKEN").map(([name, value]) => {
         if (!TOML_BARE_KEY.test(name)) {
           throw new AgentCapabilityError(
             "codex",
@@ -339,14 +339,14 @@ function parseExistingConfig(
     throw new AgentCapabilityError(
       agentId,
       "mcpInjection",
-      `${what} could not be read as JSON, so Tacit's tools were not added rather than risk replacing it.`,
+      `${what} could not be read as JSON, so Feynest's tools were not added rather than risk replacing it.`,
     );
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new AgentCapabilityError(
       agentId,
       "mcpInjection",
-      `${what} is not a JSON object, so Tacit's tools were not added to it.`,
+      `${what} is not a JSON object, so Feynest's tools were not added to it.`,
     );
   }
   return parsed as Record<string, unknown>;
@@ -404,7 +404,7 @@ const opencode: AgentAdapter = {
   // OpenCode merges OPENCODE_CONFIG_CONTENT over its config files, so the
   // bridge rides in the environment and nothing is written. Verified against
   // opencode 1.18.29 with `opencode mcp list`, which starts the server:
-  // "tacit connected". OpenCode runs MCP tools without asking by default.
+  // "feynest connected". OpenCode runs MCP tools without asking by default.
   //
   // OpenCode 2 runs sessions on one shared background service, started once
   // with its own environment, so a launch's OPENCODE_CONFIG_CONTENT never
@@ -437,13 +437,13 @@ const opencode: AgentAdapter = {
     let config = existing
       ? parseExistingConfig(existing, "opencode", "OPENCODE_CONFIG_CONTENT")
       : {};
-    const { [TACIT_MCP_SERVER_NAME]: _ours, ...mcp } = objectOrEmpty(config.mcp);
+    const { [FEYNEST_MCP_SERVER_NAME]: _ours, ...mcp } = objectOrEmpty(config.mcp);
     const withoutTools: Record<string, string> = existing ? { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config, mcp }) } : {};
     config = {
       ...config,
       mcp: {
         ...mcp,
-        [TACIT_MCP_SERVER_NAME]: {
+        [FEYNEST_MCP_SERVER_NAME]: {
           type: "local",
           command: [bridge.command, ...bridge.args],
           enabled: true,
@@ -494,7 +494,7 @@ const gemini: AgentAdapter = {
   // its settings layers, and GEMINI_CLI_SYSTEM_SETTINGS_PATH names the
   // system layer. So the bridge goes in a system settings file of our own,
   // and ~/.gemini/settings.json is never touched (verified against gemini
-  // 0.46.0: `gemini mcp list` shows the user's servers and tacit together).
+  // 0.46.0: `gemini mcp list` shows the user's servers and feynest together).
   //
   // Two things the env var would otherwise break, both handled here:
   // - It replaces the system file an administrator may have set to enforce
@@ -503,7 +503,7 @@ const gemini: AgentAdapter = {
   //   moving the file would silently move the defaults too. The original
   //   defaults path is pinned explicitly.
   //
-  // `trust: true` skips Gemini's per-call confirmation for Tacit's tools.
+  // `trust: true` skips Gemini's per-call confirmation for Feynest's tools.
   // Gemini can only trust a whole server, not one tool, so unlike Codex this
   // includes browser_eval (chosen by the user, 26 Sep). Gemini's own
   // folder-trust gate still applies: in a folder the person has not trusted,
@@ -527,7 +527,7 @@ const gemini: AgentAdapter = {
       ...settings,
       mcpServers: {
         ...servers,
-        [TACIT_MCP_SERVER_NAME]: {
+        [FEYNEST_MCP_SERVER_NAME]: {
           command: bridge.command,
           args: bridge.args,
           env: bridge.env,
@@ -536,7 +536,7 @@ const gemini: AgentAdapter = {
       },
     };
 
-    const file = tempFile(`tacit-gemini-system-${terminalId}.json`);
+    const file = tempFile(`feynest-gemini-system-${terminalId}.json`);
     return {
       args: [],
       placement: "prepend",
@@ -556,14 +556,14 @@ function withEntries(values: unknown, extra: readonly string[]): string[] {
 }
 
 /**
- * The log Tacit gives each agy it launches (`--log-file`), where the
+ * The log Feynest gives each agy it launches (`--log-file`), where the
  * terminal's conversation id is read from (electron/antigravity-session.ts).
  * agy's own default is named after the second it started, so terminals
  * launched together shared a log and were handed each other's conversation.
  */
 export function antigravityLogPath(homeDir: string, terminalId: string): string {
   const safeId = terminalId.replace(/[^A-Za-z0-9_-]/g, "_");
-  return `${homeDir}/.gemini/antigravity-cli/log/tacit-${safeId}.log`;
+  return `${homeDir}/.gemini/antigravity-cli/log/feynest-${safeId}.log`;
 }
 
 const antigravity: AgentAdapter = {
@@ -575,15 +575,15 @@ const antigravity: AgentAdapter = {
   // from ~/.gemini/config/mcp_config.json, which the Antigravity IDE shares;
   // it has no per-run flag or variable for another file, and a project-local
   // file is ignored (google-antigravity/antigravity-cli#60). So the bridge is
-  // one shared `tacit` entry, merged in beside the person's own servers.
+  // one shared `feynest` entry, merged in beside the person's own servers.
   //
   // One entry serves every terminal because agy passes its own environment
   // to the servers it starts, merged with the entry's `env` (verified against
-  // agy 1.2.12): TACIT_TERMINAL_ID and TACIT_PORT_FILE are set on the agy
-  // process below, and the child inherits them. Run outside Tacit, the
+  // agy 1.2.12): FEYNEST_TERMINAL_ID and FEYNEST_PORT_FILE are set on the agy
+  // process below, and the child inherits them. Run outside Feynest, the
   // bridge has no terminal id and its tools say so. ELECTRON_RUN_AS_NODE is
   // in the entry itself, since the IDE starting it without that would boot a
-  // second Tacit.
+  // second Feynest.
   //
   // Approval lives in ~/.gemini/antigravity-cli/settings.json: allow the
   // server, and ask for the tools that need it, as with Codex. Ask beats
@@ -608,13 +608,13 @@ const antigravity: AgentAdapter = {
     const mcpConfig = readJson(mcpPath, `Antigravity's MCP config at ${mcpPath}`);
     // The shared file every terminal uses keeps no terminal's id or credential:
     // those come from agy's own environment.
-    const { TACIT_TERMINAL_ID, TACIT_PORT_FILE, TACIT_TERMINAL_TOKEN, ...entryEnv } = bridge.env;
+    const { FEYNEST_TERMINAL_ID, FEYNEST_PORT_FILE, FEYNEST_TERMINAL_TOKEN, ...entryEnv } = bridge.env;
     const servers = objectOrEmpty(mcpConfig.mcpServers);
     const nextMcp = {
       ...mcpConfig,
       mcpServers: {
         ...servers,
-        [TACIT_MCP_SERVER_NAME]: {
+        [FEYNEST_MCP_SERVER_NAME]: {
           command: bridge.command,
           args: bridge.args,
           env: entryEnv,
@@ -629,10 +629,10 @@ const antigravity: AgentAdapter = {
       ...settings,
       permissions: {
         ...permissions,
-        allow: withEntries(permissions.allow, [`mcp(${TACIT_MCP_SERVER_NAME}/*)`]),
+        allow: withEntries(permissions.allow, [`mcp(${FEYNEST_MCP_SERVER_NAME}/*)`]),
         ask: withEntries(
           permissions.ask,
-          CODEX_TOOLS_REQUIRING_APPROVAL.map((tool) => `mcp(${TACIT_MCP_SERVER_NAME}/${tool})`),
+          CODEX_TOOLS_REQUIRING_APPROVAL.map((tool) => `mcp(${FEYNEST_MCP_SERVER_NAME}/${tool})`),
         ),
       },
     };
@@ -640,7 +640,7 @@ const antigravity: AgentAdapter = {
     return {
       args: ["--log-file", antigravityLogPath(homeDir, terminalId)],
       placement: "prepend",
-      env: { TACIT_TERMINAL_ID, TACIT_PORT_FILE, ...(TACIT_TERMINAL_TOKEN ? { TACIT_TERMINAL_TOKEN } : {}) },
+      env: { FEYNEST_TERMINAL_ID, FEYNEST_PORT_FILE, ...(FEYNEST_TERMINAL_TOKEN ? { FEYNEST_TERMINAL_TOKEN } : {}) },
       files: [
         { path: mcpPath, contents: `${JSON.stringify(nextMcp, null, 2)}\n`, keep: true },
         { path: settingsPath, contents: `${JSON.stringify(nextSettings, null, 2)}\n`, keep: true },
@@ -674,7 +674,7 @@ export function planBridgeLaunch(
     throw new AgentCapabilityError(
       adapter.id,
       "mcpInjection",
-      `${adapter.displayName} has no way to receive Tacit's workspace tools at launch.`,
+      `${adapter.displayName} has no way to receive Feynest's workspace tools at launch.`,
     );
   }
   return withMemoryBrief(adapter, adapter.planBridgeLaunch(bridge, context), context);
@@ -683,11 +683,11 @@ export function planBridgeLaunch(
 /**
  * Where an agent with no way to take extra instructions at launch finds its
  * memory brief: the bridge reads it and gives it as its MCP server
- * instructions (tacit-bridge/src/mcp-server.ts).
+ * instructions (feynest-bridge/src/mcp-server.ts).
  */
-export const MEMORY_BRIEF_ENV = "TACIT_MEMORY_BRIEF_FILE";
+export const MEMORY_BRIEF_ENV = "FEYNEST_MEMORY_BRIEF_FILE";
 /** The brief already reached the agent through native launch instructions. */
-export const MEMORY_DELIVERED_ENV = "TACIT_MEMORY_DELIVERED";
+export const MEMORY_DELIVERED_ENV = "FEYNEST_MEMORY_DELIVERED";
 
 /** A Codex config's settings outside any [table], where developer_instructions would be set. */
 function codexTopLevel(config: string): string {
@@ -718,7 +718,7 @@ export function withMemoryBrief(adapter: AgentAdapter, plan: AgentLaunchPlan, co
   const text = context.memoryBrief?.trim();
   if (!text) return plan;
   const safeId = context.terminalId.replace(/[^A-Za-z0-9._-]/g, "_");
-  const file = context.tempFile(`tacit-memory-${safeId}.md`);
+  const file = context.tempFile(`feynest-memory-${safeId}.md`);
   const files = [...plan.files, { path: file, contents: `${text}\n` }];
   plan = { ...plan, env: { ...plan.env, [MEMORY_DELIVERED_ENV]: "1" } };
   const viaBridge = (): AgentLaunchPlan => {
@@ -740,7 +740,7 @@ export function withMemoryBrief(adapter: AgentAdapter, plan: AgentLaunchPlan, co
       const ownInstructions = config && /^[ \t]*developer_instructions[ \t]*=/m.test(codexTopLevel(config));
       const base = ownInstructions ? viaBridge() : { ...plan, args: [...plan.args, "-c", `developer_instructions=${tomlString(text)}`] };
       const metadata = { [MEMORY_DELIVERED_ENV]: ownInstructions ? "0" : "1", ...(ownInstructions ? { [MEMORY_BRIEF_ENV]: file } : {}) };
-      return { ...base, args: [...base.args, ...Object.entries(metadata).flatMap(([key, value]) => ["-c", `mcp_servers.${TACIT_MCP_SERVER_NAME}.env.${key}=${tomlString(value)}`])] };
+      return { ...base, args: [...base.args, ...Object.entries(metadata).flatMap(([key, value]) => ["-c", `mcp_servers.${FEYNEST_MCP_SERVER_NAME}.env.${key}=${tomlString(value)}`])] };
     }
     case "opencode": {
       const env = { ...plan.env, [MEMORY_DELIVERED_ENV]: "1", OPENCODE_CONFIG_CONTENT: withOpenCodeInstructions(plan.env.OPENCODE_CONFIG_CONTENT ?? context.inheritedEnv?.OPENCODE_CONFIG_CONTENT, file) };

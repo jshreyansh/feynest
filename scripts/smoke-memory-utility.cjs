@@ -2,7 +2,7 @@
  * node_modules/.bin/electron scripts/smoke-memory-utility.cjs */
 const { app, utilityProcess } = require('electron');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tacit-memory-utility-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'feynest-memory-utility-'));
 app.setPath('userData', path.join(root, 'electron'));
 app.whenReady().then(() => {
   const child = utilityProcess.fork(path.resolve('dist-electron/memory-worker.cjs'), [JSON.stringify({ resources: path.resolve('resources/memory-engine'), index: path.join(root,'index.sqlite'), record: path.join(root,'record') })], { serviceName: 'Memory utility smoke', stdio: 'pipe' });

@@ -17,7 +17,7 @@ export const CHAT_LIST_WIDTH = 248;
 /** How narrow and wide its edge can drag it: wide enough for deep file paths. */
 export const CHAT_LIST_MIN_WIDTH = 220;
 export const CHAT_LIST_MAX_WIDTH = 520;
-const LIST_WIDTH_KEY = "tacit.navigator.width.v1";
+const LIST_WIDTH_KEY = "feynest.navigator.width.v1";
 
 export function clampListWidth(width: number): number {
   if (!Number.isFinite(width)) return CHAT_LIST_WIDTH;
@@ -36,7 +36,7 @@ function loadListWidth(): number {
 /** Below this window width the navigator folds into the rail, and opens over the rest when asked. */
 export const CHAT_LIST_MIN_WINDOW = 1180;
 
-const LIST_KEY = "tacit.chatDock.list.v1";
+const LIST_KEY = "feynest.chatDock.list.v1";
 
 function loadListOpen(): boolean {
   try {
@@ -46,7 +46,7 @@ function loadListOpen(): boolean {
   }
 }
 
-const WIDTH_KEY = "tacit.chatDock.width.v1";
+const WIDTH_KEY = "feynest.chatDock.width.v1";
 
 export function clampChatWidth(width: number): number {
   if (!Number.isFinite(width)) return CHAT_DOCK_DEFAULT_WIDTH;
@@ -75,7 +75,7 @@ export function loadChatWidth(): number {
 /**
  * Where the manager's chat lives, one place at a time:
  * - `dock`: full height beside the left bar; panels and the grid open after it.
- * - `float`: a window over everything in Tacit, moved by its header and
+ * - `float`: a window over everything in Feynest, moved by its header and
  *   resized from its edges; it pushes nothing aside.
  * - `full`: over everything right of the bar, the conversation in one
  *   readable column.
@@ -83,8 +83,8 @@ export function loadChatWidth(): number {
  */
 export type ChatPlacement = "dock" | "float" | "full";
 
-const PLACEMENT_KEY = "tacit.chatDock.placement.v1";
-const FLOAT_KEY = "tacit.chatDock.float.v1";
+const PLACEMENT_KEY = "feynest.chatDock.placement.v1";
+const FLOAT_KEY = "feynest.chatDock.float.v1";
 
 export interface FloatRect {
   x: number;

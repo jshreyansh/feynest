@@ -8,7 +8,7 @@ This part fixes that at write time. Engine ranking is untouched; T-57 owns it.
 
 **Write-time supersession** (`shared/memory-supersession.ts`, used by `planWrite` when the store is asked to `inferReplaces`).
 
-The remember tool now sets this for an agent's new note written without `replaces`. Tacit guesses which note in the **same scope** the new one corrects:
+The remember tool now sets this for an agent's new note written without `replaces`. Feynest guesses which note in the **same scope** the new one corrects:
 
 - **Linked** (`confidence: high`): it takes two of these three signals, one of them a sign of change.
   - **Contradiction.** The new note denies something the old note asserts. For example, "Do not add lines to CHANGELOG.md" against "Add each change … CHANGELOG.md". Terms the old note itself denies don't count.
@@ -41,13 +41,13 @@ The remember tool now sets this for an agent's new note written without `replace
 
 **What the agent sees:**
 
-- `remember` returns `replaced: { name, inferred, why }` and `replaced_note` when Tacit linked a note.
+- `remember` returns `replaced: { name, inferred, why }` and `replaced_note` when Feynest linked a note.
 - It returns `possiblyReplaces` and `possibly_replaces` when it only suggests one.
 
 **Making `replaces` usable:**
 
 - Before, an agent could not know a note's name. The brief showed only descriptions, and recall summaries were `[scope] description: body`.
-- Now the brief shows each Tacit note's name in backticks after its description, and recall summaries carry it too.
+- Now the brief shows each Feynest note's name in backticks after its description, and recall summaries carry it too.
 - The brief's how-to line and the remember tool's description now say: when you save a correction of something a note says, pass that note's name as `replaces`, otherwise both stay live.
 
 **Eval adapter:** the frozen `contracts.ts` (FROZEN.sha256) predates the new ledger type, so `subjects/store-v2.ts` reports `superseded_inferred` to it as `superseded` with `detail.inferred: true`. No frozen file changed.
@@ -82,18 +82,18 @@ The remember tool now sets this for an agent's new note written without `replace
 
 ## Live check
 
-The check ran with `eval/memory/compounding/prove/live.mjs` in an isolated dev app under `~/Library/Caches/tacit-cm-e2e/live/`. The real agents were Claude `claude-sonnet-5-5`, which made the correction, and Codex `gpt-6.1-sol`, which picked it up after the agent swap.
+The check ran with `eval/memory/compounding/prove/live.mjs` in an isolated dev app under `~/Library/Caches/feynest-cm-e2e/live/`. The real agents were Claude `claude-sonnet-5-5`, which made the correction, and Codex `gpt-6.1-sol`, which picked it up after the agent swap.
 
 **The correcting agent was not told to pass `replaces`.**
-- Its system prompt was only "You are an agent in a Tacit terminal. Do not edit files."
-- In the L1 check and the "with the brief" L1x trials, the prompt also held the worker brief Tacit gives a terminal in that folder (product `buildBrief`, lean worker).
+- Its system prompt was only "You are an agent in a Feynest terminal. Do not edit files."
+- In the L1 check and the "with the brief" L1x trials, the prompt also held the worker brief Feynest gives a terminal in that folder (product `buildBrief`, lean worker).
 - The person's message is the same as in T-54. It says nothing about `replaces`.
 - The only mention of `replaces` it could see is the product's own: the brief's how-to line and the remember tool's description.
 - L1x repeats the correction in fresh folders: twice with the brief, twice without it.
 
 ### Run 1: run-2026-12-03T06-50-13-808Z (22 passed, 5 failed)
 
-- **Without the brief** (L1x trials 3–4): Claude saved the correction under a new name, without `replaces`. Tacit linked it (`superseded_inferred`) both times.
+- **Without the brief** (L1x trials 3–4): Claude saved the correction under a new name, without `replaces`. Feynest linked it (`superseded_inferred`) both times.
 - **With the brief** (L1 check and L1x trials 1–2): the brief now names notes. Claude rewrote `changelog-entries` itself, in place (v2: "never CHANGELOG.md, use docs/changes"). That leaves one live note with the correction, and the old wording stays in `.history`.
 - **Why 5 checks failed:** L1's checks only counted a correction saved under a new name.
   - They were changed to judge by content, before run 2, in a05b842a:
@@ -110,12 +110,12 @@ The check ran with `eval/memory/compounding/prove/live.mjs` in an isolated dev a
 |---|---|---|
 | L1: Claude's correction leaves only the corrected instruction live | pass | Claude rewrote the same note (v2) |
 | L1: new OpenCode and Codex briefs have the correction, not the old instruction | pass (2) | |
-| L1: Codex answers the reworded question with docs/changes (`tacit.recall`) | pass | |
+| L1: Codex answers the reworded question with docs/changes (`feynest.recall`) | pass | |
 | L1: recall with the old note's words returns the correction | pass | |
 | L1x trial 1, with the brief | pass | Claude rewrote the same note |
 | L1x trial 2, with the brief | pass | Claude rewrote the same note |
-| L1x trial 3, without the brief | pass | Tacit inferred it: `changelog-via-docs-changes` replaced `changelog-entries` |
-| L1x trial 4, without the brief | pass | Tacit inferred it: `changelog-workflow` replaced `changelog-entries` |
+| L1x trial 3, without the brief | pass | Feynest inferred it: `changelog-via-docs-changes` replaced `changelog-entries` |
+| L1x trial 4, without the brief | pass | Feynest inferred it: `changelog-workflow` replaced `changelog-entries` |
 | L2: three unrelated questions return no note | pass (3) | |
 | L3: forget, reindex and restart leave no trace | pass (6) | |
 | L4: curator holds the proposal, the person approves it, it is served | pass (5) | |
@@ -132,7 +132,7 @@ Screenshots are in `screenshots/` and logs in `logs/` of each run.
 **Does the wording make agents pass `replaces`?** No.
 - No real agent passed `replaces` in any of the 10 correction runs across both live runs, with or without the new wording. In T-54 it didn't pass it even when the test told it to.
 - What changed behaviour is showing note names. With them, Claude updates the note it is correcting, under the same name, every time (6 of 6).
-- Without names, Claude saves a new note and Tacit's inference links it (4 of 4).
+- Without names, Claude saves a new note and Feynest's inference links it (4 of 4).
 - Both paths leave one live, corrected instruction.
 
 **L4 check fix, disclosed in e2e-proof.md:** the approve check now reads the write result the curator controller returns (`action: add`, `status: active`), not `admitted`.

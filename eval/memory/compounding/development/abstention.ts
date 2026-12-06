@@ -1,5 +1,5 @@
 /** Development-only abstention calibration (T-47 round 2). Never loads a held-out
- * or blind set. Runs the engine with its default tuning (or TACIT_ENGINE_TUNING)
+ * or blind set. Runs the engine with its default tuning (or FEYNEST_ENGINE_TUNING)
  * over three development corpora and their unrelated questions:
  *   small  — note-paraphrases.json notes and questions, plus unrelated.json "small"
  *   mixed  — mixed-corpus.json notes, sessions and questions, plus unrelated.json "mixed"
@@ -105,7 +105,7 @@ async function main() {
   const { values } = parseArgs({ options: { sets: { type: 'string', default: 'small,mixed' }, out: { type: 'string' }, 'pilot-index': { type: 'string' }, features: { type: 'boolean', default: false } } });
   const resources = path.resolve('resources/memory-engine');
   const model = await loadModel({ runtimeDir: bundledRuntimeDir(resources), files: bundledModelFiles(resources) });
-  const tuning = process.env.TACIT_ENGINE_TUNING ? JSON.parse(process.env.TACIT_ENGINE_TUNING) : undefined;
+  const tuning = process.env.FEYNEST_ENGINE_TUNING ? JSON.parse(process.env.FEYNEST_ENGINE_TUNING) : undefined;
   const out: Record<string, unknown> = {};
   for (const name of values.sets!.split(',')) {
     const corpus = name === 'small' ? small() : name === 'mixed' ? mixed() : name === 'pilot' ? pilot() : null;

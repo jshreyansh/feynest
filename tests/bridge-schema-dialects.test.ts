@@ -7,7 +7,7 @@ import {
   listToolsOf,
   McpServer,
   type ListedTool,
-} from "../tacit-bridge/src/list-tools.ts";
+} from "../feynest-bridge/src/list-tools.ts";
 
 /**
  * Every bridge tool's input schema, checked against what each vendor's model
@@ -16,12 +16,12 @@ import {
  *
  * Why: an MCP server that works in Claude can fail in another agent because
  * each vendor rejects different schema shapes, and the failure shows up on a
- * user's machine, not here. Tacit's tools now reach Claude, Codex, OpenCode and
+ * user's machine, not here. Feynest's tools now reach Claude, Codex, OpenCode and
  * Gemini (T1), so one careless schema, or an SDK/zod update that changes the
  * output, would break every non-Claude agent at once.
  *
  * Each rule names where we know it from. **Enforced** rules cover the agents
- * Tacit ships and fail the suite. **Advisory** rules cover vendors not shipped
+ * Feynest ships and fail the suite. **Advisory** rules cover vendors not shipped
  * yet (Kimi, local llama.cpp models); they're printed on every run so the gaps
  * are known when those are picked up, and never fail it.
  */
@@ -84,7 +84,7 @@ const NO_ARGUMENT_TOOLS = new Set([
 const PROPERTY_KEY = /^[a-zA-Z0-9_.-]{1,64}$/;
 const TOOL_NAME = /^[a-zA-Z0-9_-]+$/;
 /** The longest prefix an agent adds before the tool name (Claude Code's). */
-const LONGEST_TOOL_PREFIX = "mcp__tacit__";
+const LONGEST_TOOL_PREFIX = "mcp__feynest__";
 
 const RULES: Rule[] = [
   {
@@ -213,7 +213,7 @@ test("the bridge lists its tools in-process, as an agent receives them", () => {
   }
 });
 
-test("every bridge tool passes every rule for the agents Tacit ships", () => {
+test("every bridge tool passes every rule for the agents Feynest ships", () => {
   assert.deepEqual(violations(bridgeTools, "enforced"), []);
 });
 

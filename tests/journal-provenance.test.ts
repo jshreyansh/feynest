@@ -46,12 +46,12 @@ test("only browser actions that hand page text back count", () => {
   }
 });
 
-test("an agent's own web tools count; its other tools and Tacit's own MCP tools don't", () => {
+test("an agent's own web tools count; its other tools and Feynest's own MCP tools don't", () => {
   for (const tool of ["WebFetch", "WebSearch", "web_search", "webfetch", "websearch", "mcp__claude-in-chrome__get_page_text", "mcp__playwright__browser_navigate", "mcp__firecrawl__scrape"]) {
     assert.equal(isWebTool(tool), true, tool);
   }
-  // Tacit's own browser tools are recorded as browser actions, with what they did.
-  for (const tool of ["Read", "Bash", "Edit", "grep", "shell", "mcp__tacit__browser_read", "mcp__tacit__log_activity", "mcp__linear__list_issues"]) {
+  // Feynest's own browser tools are recorded as browser actions, with what they did.
+  for (const tool of ["Read", "Bash", "Edit", "grep", "shell", "mcp__feynest__browser_read", "mcp__feynest__log_activity", "mcp__linear__list_issues"]) {
     assert.equal(isWebTool(tool), false, tool);
   }
   const reads = new WebReadTracker();
@@ -98,8 +98,8 @@ test("telemetry reports an agent's tools from hooks and session reading, not fro
     assert.deepEqual(tools, ["t1:WebFetch", "t1:web_search"]);
 
     // A session attached later replays its history: a WebFetch already in it
-    // happened before Tacit was looking.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-tool-replay-"));
+    // happened before Feynest was looking.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-tool-replay-"));
     try {
       const sessionFile = path.join(dir, "s-2.jsonl");
       fs.writeFileSync(sessionFile, `${JSON.stringify({
@@ -125,7 +125,7 @@ function provenanceOf(reads: WebReadTracker, terminalId: string): JournalProvena
 
 function withMemoryDir(run: (memoryDir: string) => void): () => void {
   return () => {
-    const memoryDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-journal-"));
+    const memoryDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-journal-"));
     try {
       run(memoryDir);
     } finally {

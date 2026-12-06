@@ -226,14 +226,14 @@ function TileMenu({ path, tileId, canSave, onSave }: { path: string; tileId: str
           <button type="button" role="menuitem" className={item} onClick={run(() => openFileInView(path))}>
             {t.file_tile_open_full}
           </button>
-          <button type="button" role="menuitem" className={item} onClick={run(() => void window.tacit.fileTiles.quickLook(path))}>
+          <button type="button" role="menuitem" className={item} onClick={run(() => void window.feynest.fileTiles.quickLook(path))}>
             {t.file_tile_quick_look}
           </button>
-          <button type="button" role="menuitem" className={item} onClick={run(() => void window.tacit.fileTiles.openInApp(path))}>
+          <button type="button" role="menuitem" className={item} onClick={run(() => void window.feynest.fileTiles.openInApp(path))}>
             {t.file_tile_open_in_app}
           </button>
-          <button type="button" role="menuitem" className={item} onClick={run(() => void window.tacit.fs.reveal(path))}>
-            {t.ctx_reveal(window.tacit?.app.platform ?? "darwin")}
+          <button type="button" role="menuitem" className={item} onClick={run(() => void window.feynest.fs.reveal(path))}>
+            {t.ctx_reveal(window.feynest?.app.platform ?? "darwin")}
           </button>
           <div className="mx-1 my-1 h-px bg-[var(--border)]" />
           <button type="button" role="menuitem" className={item} onClick={run(() => removeFileTile(tileId))} title={t.file_tile_remove_hint}>

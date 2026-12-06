@@ -1,9 +1,9 @@
 packages:
   - agent
   - browse
-  - tacit-bridge
+  - feynest-bridge
   - eval
-  - hydra
+  - axiom
   - website
 
 allowBuilds:

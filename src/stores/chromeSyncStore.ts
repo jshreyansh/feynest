@@ -6,7 +6,7 @@ import type { ChromeSyncResult } from "../../shared/browser-profile-sync";
 /**
  * Sync from Chrome (SHR-132). Google signs in only in a real Chrome, and a
  * copied Google session lapses after a while, so imported profiles are copied
- * from their Chrome profiles again: from the sync button, when Tacit starts,
+ * from their Chrome profiles again: from the sync button, when Feynest starts,
  * when the Mac wakes, every few hours, and as soon as a Chrome profile gets a
  * new login (main watches them).
  */
@@ -57,7 +57,7 @@ export const useChromeSyncStore = create<ChromeSyncState>((set, get) => ({
 
     set({ syncing: true });
     try {
-      const batch = await window.tacit.browserIdentity.syncFromChrome({
+      const batch = await window.feynest.browserIdentity.syncFromChrome({
         profiles: profiles.map((p) => ({ identityId: p.id, sourceProfileId: p.provenance!.sourceProfileId })),
       });
       const synced = batch.results.filter((r) => r.status === "synced").map((r) => r.identityId);
@@ -108,7 +108,7 @@ function sourcesKey(): string {
 }
 
 /**
- * Starts the automatic syncs: once after Tacit's profiles load, and whenever
+ * Starts the automatic syncs: once after Feynest's profiles load, and whenever
  * main says one is due. Returns the cleanup.
  */
 export function startChromeAutoSync(): () => void {
@@ -131,14 +131,14 @@ export function startChromeAutoSync(): () => void {
     const key = sourcesKey();
     if (key === sentSources) return;
     sentSources = key;
-    window.tacit.browserIdentity.setSyncSources({ profiles: JSON.parse(key) }).catch((error) => {
+    window.feynest.browserIdentity.setSyncSources({ profiles: JSON.parse(key) }).catch((error) => {
       sentSources = "";
       console.warn("[chrome-sync] couldn't report profile sources", error);
     });
   };
   sendSources();
   const offSources = useIdentityStore.subscribe(sendSources);
-  const offDue = window.tacit.browserIdentity.onSyncDue((due) => {
+  const offDue = window.feynest.browserIdentity.onSyncDue((due) => {
     void useChromeSyncStore.getState().sync(due.reason, due.reason === "chrome-login" ? due.identityIds : undefined);
   });
   return () => {

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { HydraWireStatus, TrackedHandoffStatus, WireMailboxChange, WireRestartSummary } from "../types";
+import type { AxiomWireStatus, TrackedHandoffStatus, WireMailboxChange, WireRestartSummary } from "../types";
 import { useNotificationStore } from "./notificationStore";
 import { findTerminal, terminalName } from "../actions/terminalLookup";
 
@@ -12,9 +12,9 @@ interface WireMailboxStore {
   /** Agents whose waiting messages are kept from before a restart. */
   held: Record<string, boolean>;
   apply: (change: WireMailboxChange) => void;
-  /** Hydra workers' role and status, by terminal, for their wires' labels. */
-  hydra: Record<string, HydraWireStatus>;
-  applyHydra: (status: HydraWireStatus) => void;
+  /** Axiom workers' role and status, by terminal, for their wires' labels. */
+  axiom: Record<string, AxiomWireStatus>;
+  applyAxiom: (status: AxiomWireStatus) => void;
   /** The latest tracked hand-off between two agents, by `sender>target`. */
   handoffs: Record<string, TrackedHandoffStatus["status"]>;
   applyHandoff: (status: TrackedHandoffStatus) => void;
@@ -35,18 +35,18 @@ export const useWireMailboxStore = create<WireMailboxStore>((set) => ({
       else delete nextHeld[terminalId];
       return { waiting: next, held: nextHeld };
     }),
-  hydra: {},
-  applyHydra: (status) => set((state) => ({ hydra: { ...state.hydra, [status.terminalId]: status } })),
+  axiom: {},
+  applyAxiom: (status) => set((state) => ({ axiom: { ...state.axiom, [status.terminalId]: status } })),
   handoffs: {},
   applyHandoff: ({ senderId, targetId, status }) =>
     set((state) => ({ handoffs: { ...state.handoffs, [handoffKey(senderId, targetId)]: status } })),
 }));
 
 export function installWireMailbox(): () => void {
-  const offMail = window.tacit.wires.onMailboxChanged((change) => useWireMailboxStore.getState().apply(change));
+  const offMail = window.feynest.wires.onMailboxChanged((change) => useWireMailboxStore.getState().apply(change));
   // A tracked hand-off that came back stuck needs the user, not only the
   // agent that handed it off.
-  const offFlag = window.tacit.wires.onTrackedFlag((flag) => {
+  const offFlag = window.feynest.wires.onTrackedFlag((flag) => {
     const what =
       flag.outcome === "stuck"
         ? `is stuck${flag.reason ? ` (${flag.reason.replace(/_/g, " ")})` : ""}`
@@ -55,9 +55,9 @@ export function installWireMailbox(): () => void {
       .getState()
       .notify("warn", `${flag.targetTitle} ${what} on the work ${flag.senderTitle} handed off. Its report: ${flag.report}`);
   });
-  const offHydra = window.tacit.wires.onHydraStatus((status) => {
-    const before = useWireMailboxStore.getState().hydra[status.terminalId];
-    useWireMailboxStore.getState().applyHydra(status);
+  const offAxiom = window.feynest.wires.onAxiomStatus((status) => {
+    const before = useWireMailboxStore.getState().axiom[status.terminalId];
+    useWireMailboxStore.getState().applyAxiom(status);
     // Said once as it starts: the worker's tile may be off screen.
     if (status.needsYou && !before?.needsYou) {
       useNotificationStore
@@ -68,13 +68,13 @@ export function installWireMailbox(): () => void {
         );
     }
   });
-  const offSummary = window.tacit.wires.onRestartSummary((summary) => void tellRestartSummary(summary));
-  const offHandoff = window.tacit.wires.onHandoffStatus((status) => useWireMailboxStore.getState().applyHandoff(status));
-  const offNotice = window.tacit.wires.onNotice(({ message }) => useNotificationStore.getState().notify("warn", message));
+  const offSummary = window.feynest.wires.onRestartSummary((summary) => void tellRestartSummary(summary));
+  const offHandoff = window.feynest.wires.onHandoffStatus((status) => useWireMailboxStore.getState().applyHandoff(status));
+  const offNotice = window.feynest.wires.onNotice(({ message }) => useNotificationStore.getState().notify("warn", message));
   return () => {
     offMail();
     offFlag();
-    offHydra();
+    offAxiom();
     offSummary();
     offHandoff();
     offNotice();
@@ -87,7 +87,7 @@ export function installWireMailbox(): () => void {
  * (App.tsx calls this once the saved workdesk has been restored).
  */
 export function wiresWindowReady(): Promise<void> {
-  return window.tacit.wires.windowReady();
+  return window.feynest.wires.windowReady();
 }
 
 /**
@@ -103,7 +103,7 @@ export async function tellRestartSummary(summary: WireRestartSummary): Promise<v
   let dropped = 0;
   for (const { terminalId, waiting } of summary.held) {
     if (!findTerminal(terminalId)) {
-      dropped += (await window.tacit.wires.discardWaiting(terminalId)).discarded;
+      dropped += (await window.feynest.wires.discardWaiting(terminalId)).discarded;
       continue;
     }
     kept.push(`${waiting} for ${terminalName(terminalId) ?? terminalId}`);
@@ -111,7 +111,7 @@ export async function tellRestartSummary(summary: WireRestartSummary): Promise<v
   if (kept.length > 0) {
     notify(
       "info",
-      `Kept from before Tacit restarted: ${kept.join(", ")}. Each agent gets its messages after its next turn, or click ✉ on it to deliver them now.`,
+      `Kept from before Feynest restarted: ${kept.join(", ")}. Each agent gets its messages after its next turn, or click ✉ on it to deliver them now.`,
     );
   }
   if (dropped > 0) {

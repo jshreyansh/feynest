@@ -227,11 +227,11 @@ export interface TerminalData {
   origin?: TerminalOrigin;
   parentTerminalId?: string;
   /**
-   * The Hydra assignment this terminal is the worker for, when Hydra
+   * The Axiom assignment this terminal is the worker for, when Axiom
    * dispatched it. Kept so its wire still shows its role and status after
-   * a restart (electron/hydra-wire-status.ts).
+   * a restart (electron/axiom-wire-status.ts).
    */
-  hydra?: HydraIdentity;
+  axiom?: AxiomIdentity;
   scrollback?: string;
   sessionId?: string;
   initialPrompt?: string;
@@ -247,7 +247,7 @@ export interface TerminalData {
   stashedAt?: number;
   /**
    * The workdesk manager runs in the docked chat instead of this tile (T6).
-   * The tile keeps its place and id, since Tacit knows the manager by this
+   * The tile keeps its place and id, since Feynest knows the manager by this
    * terminal, but starts no process: one owner of the session at a time.
    */
   chatMode?: boolean;
@@ -602,7 +602,7 @@ export type AgentStreamEvent =
       num_turns?: number;
     };
 
-export interface TacitAPI {
+export interface FeynestAPI {
   terminal: {
     create: (options: {
       cwd: string;
@@ -640,10 +640,10 @@ export interface TacitAPI {
     notifyThemeChanged: (ptyId: number) => void;
     onOutput: (callback: (ptyId: number, data: string) => void) => () => void;
     onExit: (callback: (ptyId: number, exitCode: number) => void) => () => void;
-    /** Tacit's optional compaction override was skipped; native agent settings still apply. */
+    /** Feynest's optional compaction override was skipped; native agent settings still apply. */
     onCompactionUnavailable: (callback: (notice: { terminalId: string; reason: string }) => void) => () => void;
     /**
-     * An agent terminal started without Tacit's workspace tools, and why.
+     * An agent terminal started without Feynest's workspace tools, and why.
      * The terminal itself still opens.
      */
     onToolsUnavailable: (
@@ -848,13 +848,13 @@ export interface TacitAPI {
     send: (terminalId: string, text: string, attachmentIds?: string[]) => Promise<boolean>;
     /** The open dialog, starting in the chat's folder. */
     pickAttachments: (terminalId: string) => Promise<import("../../shared/chat-events").ChatAttachResult>;
-    /** Files dragged from Tacit's own Files panel, by path. */
+    /** Files dragged from Feynest's own Files panel, by path. */
     attachPaths: (paths: string[]) => Promise<import("../../shared/chat-events").ChatAttachResult>;
     /** An attached file in the Mac's Quick Look (elsewhere, its default app). */
     quickLook: (attachmentId: string) => Promise<void>;
     /** Files dropped or pasted on the message box. */
     attachFiles: (files: File[]) => Promise<import("../../shared/chat-events").ChatAttachResult>;
-    /** Part of Tacit's own window, as an image for the message (CSS px, clamped to the window). */
+    /** Part of Feynest's own window, as an image for the message (CSS px, clamped to the window). */
     attachScreenshot: (rect: { x: number; y: number; width: number; height: number }) => Promise<import("../../shared/chat-events").ChatAttachResult>;
     interrupt: (terminalId: string) => Promise<void>;
     /** `note`: what the person said with a deny; keeping on planning, what they'd change. */
@@ -876,7 +876,7 @@ export interface TacitAPI {
     onEvent: (callback: (payload: { terminalId: string; event: ChatEvent }) => void) => () => void;
   };
   handoff: {
-    /** A node ref (`terminal:…`, `browser:…`, `note:…`), or null for Tacit's panels. */
+    /** A node ref (`terminal:…`, `browser:…`, `note:…`), or null for Feynest's panels. */
     focus: (node: string | null) => Promise<void>;
     copied: (node: string) => Promise<void>;
     pasted: (terminalId: string) => Promise<void>;
@@ -980,7 +980,7 @@ export interface TacitAPI {
     ) => Promise<{ ok: true } | { ok: false; error: string }>;
     /** Whether to offer agent instructions for this project folder, and what they'd change. Only reads. */
     instructionsStatus: (dirPath: string) => Promise<ProjectInstructionsStatus>;
-    /** Adds or updates Tacit's agent instructions: AGENTS.md, and CLAUDE.md importing it. */
+    /** Adds or updates Feynest's agent instructions: AGENTS.md, and CLAUDE.md importing it. */
     setUpInstructions: (dirPath: string) => Promise<SetUpProjectInstructionsResult>;
     diff: (worktreePath: string) => Promise<{
       diff: string;
@@ -1251,7 +1251,7 @@ export interface TacitAPI {
     quickLook: (filePath: string) => Promise<void>;
     /**
      * Save a picture, video, sound or PDF pasted or dropped from outside in
-     * `<folder>/.tacit/media/`; `folder` must be one of this workdesk's.
+     * `<folder>/.feynest/media/`; `folder` must be one of this workdesk's.
      */
     saveMedia: (
       folder: string,
@@ -1333,7 +1333,7 @@ export interface TacitAPI {
     }) => Promise<CaptureEntryView[]>;
   };
   memory: {
-    /** Tacit's memory for a workdesk or a folder (shared/memory.ts). */
+    /** Feynest's memory for a workdesk or a folder (shared/memory.ts). */
     view: (request: import("../../shared/memory").MemoryViewRequest) => Promise<import("../../shared/memory").MemoryViewData | null>;
     /** A saved note's status now, or null when it's gone. */
     noteStatus: (filePath: string) => Promise<import("../../shared/memory").MemoryNote["status"] | null>;
@@ -1343,7 +1343,7 @@ export interface TacitAPI {
     detail: (filePath: string) => Promise<import("../../shared/memory").MemoryNoteDetail | null>;
     launchBrief: (terminalId: string) => Promise<import("../../shared/memory").LaunchBrief | null>;
     onLaunchBrief: (callback: (terminalId: string) => void) => () => void;
-    /** Anything in Tacit's memory changed. */
+    /** Anything in Feynest's memory changed. */
     onStoreChanged: (callback: () => void) => () => void;
   };
   history: import('../../shared/history').HistoryApi;
@@ -1480,7 +1480,7 @@ export interface TacitAPI {
   wires: {
     onMailboxChanged: (callback: (payload: WireMailboxChange) => void) => () => void;
     onTrackedFlag: (callback: (payload: TrackedHandoffFlag) => void) => () => void;
-    onHydraStatus: (callback: (payload: HydraWireStatus) => void) => () => void;
+    onAxiomStatus: (callback: (payload: AxiomWireStatus) => void) => () => void;
     onRestartSummary: (callback: (payload: WireRestartSummary) => void) => () => void;
     onHandoffStatus: (callback: (payload: TrackedHandoffStatus) => void) => () => void;
     /** Something about the wires the user should know, e.g. saving failed. */
@@ -1631,7 +1631,7 @@ export interface TacitAPI {
     say: (workdesk: string, id: string, text: string, tryId?: string, attachmentIds?: string[]) => Promise<TaskResult<Task>>;
     /** Files attached in the window (the chat's attachment ids), added to the task. */
     addFiles: (workdesk: string, id: string, attachmentIds: string[]) => Promise<TaskResult<Task>>;
-    /** Takes a file off the task; a copy Tacit kept is deleted, a picked file stays where it is. */
+    /** Takes a file off the task; a copy Feynest kept is deleted, a picked file stays where it is. */
     removeFile: (workdesk: string, id: string, fileId: string) => Promise<TaskResult<Task>>;
     quickLookFile: (workdesk: string, id: string, fileId: string) => Promise<TaskResult<void>>;
     log: (workdesk: string, id: string, text: string, terminal: string, name: string) => Promise<TaskResult<Task>>;
@@ -1669,7 +1669,7 @@ export interface UpdateEventInfo {
 
 declare global {
   interface Window {
-    tacit: TacitAPI;
+    feynest: FeynestAPI;
   }
 }
 
@@ -1721,15 +1721,15 @@ export interface TrackedHandoffFlag {
   report: string;
 }
 
-/** Which Hydra assignment a worker terminal belongs to. */
-export interface HydraIdentity {
+/** Which Axiom assignment a worker terminal belongs to. */
+export interface AxiomIdentity {
   workflowId: string;
   assignmentId: string;
   repoPath: string;
 }
 
-/** A Hydra worker's role and assignment status (electron/hydra-wire-status.ts). */
-export interface HydraWireStatus {
+/** A Axiom worker's role and assignment status (electron/axiom-wire-status.ts). */
+export interface AxiomWireStatus {
   terminalId: string;
   role: string;
   status: "pending" | "claimed" | "in_progress" | "completed" | "timed_out" | "failed";

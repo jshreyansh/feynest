@@ -10,7 +10,7 @@
  *              sources; every proposal is held (confirm-only), then the run
  *              approves the ones approve.json marks correct and rejects the
  *              rest, exactly as the person would; then the engine serves
- *   keyword  – the engine with no embedding model (TACIT_ENGINE_MODE=keyword)
+ *   keyword  – the engine with no embedding model (FEYNEST_ENGINE_MODE=keyword)
  *
  * The agent gets only the memory its arm retrieved for the task prompt,
  * pre-injected (no recall tool), so arms differ only in what they retrieve.
@@ -91,14 +91,14 @@ async function setUpArm(arm: Arm): Promise<Searcher> {
   const root = path.join(dir, "memory");
   if (arm === "today") { const s = new TodaySubject(); await s.setUp(fixture, dir); return { search: (q, o) => s.search(q, o), root }; }
   if (arm === "engine" || arm === "keyword") {
-    if (arm === "keyword") process.env.TACIT_ENGINE_MODE = "keyword"; else delete process.env.TACIT_ENGINE_MODE;
+    if (arm === "keyword") process.env.FEYNEST_ENGINE_MODE = "keyword"; else delete process.env.FEYNEST_ENGINE_MODE;
     const s = new EngineSubject();
     await s.setUp(fixture, dir);
-    delete process.env.TACIT_ENGINE_MODE;
+    delete process.env.FEYNEST_ENGINE_MODE;
     return { search: (q, o) => s.search(q, o), root };
   }
   // engine + curator, confirm-only, on the set's own sources
-  delete process.env.TACIT_ENGINE_MODE;
+  delete process.env.FEYNEST_ENGINE_MODE;
   const s = new IntegratedSubject();
   await s.setUp(fixture, dir);
   const episodes = await s.assemble(fixture.sources!);

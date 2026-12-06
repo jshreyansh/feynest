@@ -286,7 +286,7 @@ export async function runFixtures(subject: Subject, fixtures: Fixture[], opts: {
         out.push({ ...base, status: "pending", waitsOn: missing.map((capability) => ({ capability, contract: CAPABILITIES[capability] })), problems: [], ms: 0 });
         continue;
       }
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-cm-eval-"));
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-cm-eval-"));
       const start = performance.now();
       let problems: string[];
       try {

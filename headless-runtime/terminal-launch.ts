@@ -24,7 +24,7 @@ export interface CliAdapter {
   modelArgs(model: string): string[];
   /**
    * Per-CLI native effort flag. Each CLI uses its own vocabulary
-   * (claude: low/medium/high/max; codex: low/medium/high/xhigh) — Hydra
+   * (claude: low/medium/high/max; codex: low/medium/high/xhigh) — Axiom
    * does not normalize between them; the role file uses the value the
    * target CLI actually understands.
    */
@@ -60,7 +60,7 @@ const CODEX_ADAPTER: CliAdapter = {
   promptArgs: defaultPromptArgs,
 };
 
-// Non-Hydra terminal types — kept here so tacit can still spawn them
+// Non-Axiom terminal types — kept here so feynest can still spawn them
 // directly. They do not participate in the role registry, so model and
 // reasoning_effort are stubbed out.
 const KIMI_ADAPTER: CliAdapter = {

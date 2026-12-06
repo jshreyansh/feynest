@@ -5,8 +5,8 @@ import { readableSessionSnippet } from "../src/components/SearchModal/sessionSni
 
 test("a matched message shows its words, not the JSON around them", () => {
   assert.equal(
-    readableSessionSnippet('[{"type":"text","text":"I created **X2** in the Tacit task list\\n(id x2)."}]'),
-    "I created **X2** in the Tacit task list (id x2).",
+    readableSessionSnippet('[{"type":"text","text":"I created **X2** in the Feynest task list\\n(id x2)."}]'),
+    "I created **X2** in the Feynest task list (id x2).",
   );
   assert.equal(readableSessionSnippet("plain words from a prompt"), "plain words from a prompt");
 });

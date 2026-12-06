@@ -90,13 +90,13 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
 
     set({ loading: true, date: target, pendingDate: null });
 
-    if (!window.tacit?.usage) {
+    if (!window.feynest?.usage) {
       set({ loading: false });
       return;
     }
 
     try {
-      const summary = await window.tacit.usage.query(target);
+      const summary = await window.feynest.usage.query(target);
       const hasData = summary.sessions > 0 || summary.totalCost > 0;
       set((state) => ({
         summary: state.date === target ? summary : state.summary,
@@ -125,14 +125,14 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
       return;
     }
 
-    if (!window.tacit?.usage?.queryRange) {
+    if (!window.feynest?.usage?.queryRange) {
       set({ rangeSummary: null });
       return;
     }
 
     set({ rangeLoading: true });
     try {
-      const rangeSummary = await window.tacit.usage.queryRange(
+      const rangeSummary = await window.feynest.usage.queryRange(
         startDate,
         endDate,
       );
@@ -161,7 +161,7 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
       return;
     }
 
-    if (!window.tacit?.usage?.heatmap) {
+    if (!window.feynest?.usage?.heatmap) {
       set({ heatmapError: true });
       return;
     }
@@ -169,7 +169,7 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
     set({ heatmapLoading: true, heatmapError: false });
 
     try {
-      const data = await window.tacit.usage.heatmap();
+      const data = await window.feynest.usage.heatmap();
       set({ heatmapData: data, heatmapLoading: false, heatmapFetchedAt: Date.now() });
     } catch {
       set({ heatmapLoading: false, heatmapError: true });
@@ -192,12 +192,12 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
     ) {
       return;
     }
-    if (!window.tacit?.usage?.queryCloud) {
+    if (!window.feynest?.usage?.queryCloud) {
       set({ cloudSummary: null });
       return;
     }
     try {
-      const data = await window.tacit.usage.queryCloud(target);
+      const data = await window.feynest.usage.queryCloud(target);
       set({ cloudSummary: data ?? null, cloudSummaryFetchedAt: Date.now() });
     } catch {
       set({ cloudSummary: null });
@@ -212,12 +212,12 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
     ) {
       return;
     }
-    if (!window.tacit?.usage?.queryRangeCloud) {
+    if (!window.feynest?.usage?.queryRangeCloud) {
       set({ cloudRangeSummary: null });
       return;
     }
     try {
-      const data = await window.tacit.usage.queryRangeCloud(
+      const data = await window.feynest.usage.queryRangeCloud(
         startDate,
         endDate,
       );
@@ -237,12 +237,12 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
     ) {
       return;
     }
-    if (!window.tacit?.usage?.heatmapCloud) {
+    if (!window.feynest?.usage?.heatmapCloud) {
       set({ cloudHeatmapData: null });
       return;
     }
     try {
-      const data = await window.tacit.usage.heatmapCloud();
+      const data = await window.feynest.usage.heatmapCloud();
       set({ cloudHeatmapData: data ?? null, cloudHeatmapFetchedAt: Date.now() });
     } catch {
       set({ cloudHeatmapData: null });

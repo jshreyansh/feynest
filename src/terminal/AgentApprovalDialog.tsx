@@ -5,7 +5,7 @@ import { usePreferencesStore } from "../stores/preferencesStore";
 import type { AgentApprovalChoice } from "./agentApprovals";
 
 /**
- * Asks once per project whether agents started for the person (Hydra
+ * Asks once per project whether agents started for the person (Axiom
  * workers, the manager's) may run without approvals (T15.1). Their
  * launches wait until it's answered; the answer is kept for the project.
  */

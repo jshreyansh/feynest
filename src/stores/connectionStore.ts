@@ -81,10 +81,10 @@ export interface ConnectionData {
   /** When something happens at one end, send something to the other
    * (shared/wire-rules.ts). */
   rules?: WireRule[];
-  /** Hydra tracking for hand-offs along it (shared/wire-tracking.ts).
+  /** Axiom tracking for hand-offs along it (shared/wire-tracking.ts).
    * Absent means Auto. */
   track?: "off" | "always";
-  /** A Hydra role the head plays for the tail (dev, reviewer, ...). */
+  /** A Axiom role the head plays for the tail (dev, reviewer, ...). */
   role?: WireRole;
 }
 

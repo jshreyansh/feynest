@@ -2,14 +2,14 @@
 // Sleeping agents, end to end: restored asleep, woken by whatever reaches
 // them, put to sleep again when idle, and nothing lost on the way.
 //
-//   env -u TACIT_PORT_FILE -u TACIT_SOCKET -u TACIT_TERMINAL_ID -u TACIT_TERMINAL_TOKEN \
+//   env -u FEYNEST_PORT_FILE -u FEYNEST_SOCKET -u FEYNEST_TERMINAL_ID -u FEYNEST_TERMINAL_TOKEN \
 //     -u CLAUDECODE node eval/perf/sleep-e2e.mjs
 //
-// An isolated dev Tacit (eval/perf/harness.mjs) with a manager and three
+// An isolated dev Feynest (eval/perf/harness.mjs) with a manager and three
 // workers, all fake `claude` terminals. The workers are given sessions to
-// resume (in the saved workdesk, while Tacit is closed), so on the next start
+// resume (in the saved workdesk, while Feynest is closed), so on the next start
 // they qualify to wait asleep. The idle time is shortened to seconds with
-// TACIT_AGENT_SLEEP_AFTER_MS. Checks:
+// FEYNEST_AGENT_SLEEP_AFTER_MS. Checks:
 //   - restore: the manager starts, the workers don't;
 //   - a manager's send_prompt_to_node wakes a worker, resuming its session,
 //     and the prompt arrives exactly once;
@@ -28,7 +28,7 @@ const h = createHarness("sleep");
 const { check, list, failed } = checks();
 const results = { checks: list, phases: [] };
 const IDLE_MS = 15_000;
-const sleepEnv = { TACIT_AGENT_SLEEP_AFTER_MS: String(IDLE_MS), TACIT_AGENT_SLEEP_CHECK_MS: "2000" };
+const sleepEnv = { FEYNEST_AGENT_SLEEP_AFTER_MS: String(IDLE_MS), FEYNEST_AGENT_SLEEP_CHECK_MS: "2000" };
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 /** The fake's current process for a terminal, or null when it isn't running. */
@@ -41,7 +41,7 @@ function running(id) {
   }
 }
 function debugLog() {
-  try { return fs.readFileSync(path.join(h.tacitDir, "session-debug.log"), "utf8"); } catch { return ""; }
+  try { return fs.readFileSync(path.join(h.feynestDir, "session-debug.log"), "utf8"); } catch { return ""; }
 }
 async function ptyOf(id) {
   return until(`${id}'s terminal`, async () => {
@@ -51,7 +51,7 @@ async function ptyOf(id) {
 }
 async function type(id, text) {
   const ptyId = await ptyOf(id);
-  await h.ui(`window.tacit.terminal.input(${ptyId}, ${JSON.stringify(`${text}\r`)})`);
+  await h.ui(`window.feynest.terminal.input(${ptyId}, ${JSON.stringify(`${text}\r`)})`);
 }
 const typedLines = (id, needle) => h.fakeLog(id).filter((e) => e.event === "typed" && e.text.includes(needle));
 function snapshot(label, ids) {
@@ -75,7 +75,7 @@ try {
   await h.stop();
 
   // Give the workers sessions to resume, as real agents would have, and focus none.
-  const stateFile = path.join(h.tacitDir, "state.json");
+  const stateFile = path.join(h.feynestDir, "state.json");
   const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
   const sessionOf = Object.fromEntries(workers.map((id, i) => [id, `fake-session-${i + 1}`]));
   const walk = (o) => {
@@ -110,7 +110,7 @@ try {
   check("wake by prompt: the manager's send succeeded", sent && !sent.isError, sent?.text?.slice(0, 120));
   check("wake by prompt: w1 resumed its own session", (() => { const a = h.fakeEnv(w1).args; return a.includes("--resume") && a[a.indexOf("--resume") + 1] === sessionOf[w1]; })(), h.fakeEnv(w1).args.join(" ").slice(0, 160));
   check("wake by prompt: the prompt arrived exactly once", typedLines(w1, "task one for w1").length === 1, typedLines(w1, "task one for w1").length);
-  check("wake by prompt: w1 has its tools again", await until("w1's tools", () => h.fakeMcp(w1), 30_000).then((m) => m.serverInfo?.name === "tacit").catch(() => false));
+  check("wake by prompt: w1 has its tools again", await until("w1's tools", () => h.fakeMcp(w1), 30_000).then((m) => m.serverInfo?.name === "feynest").catch(() => false));
 
   // 3. Typing into w2 wakes it; the line arrives once.
   await type(w2, "typed while asleep");
@@ -120,7 +120,7 @@ try {
 
   // 4. The window wakes w3 (as focusing its tile does), with nothing typed.
   const w3pty = await ptyOf(w3);
-  const woke = await h.ui(`window.tacit.terminal.wake(${w3pty})`);
+  const woke = await h.ui(`window.feynest.terminal.wake(${w3pty})`);
   await until("w3 running", () => running(w3), 60_000);
   await wait(2000);
   check("wake from the window: w3 started", woke === true && !!running(w3));
@@ -152,7 +152,7 @@ try {
   await h.stop();
   await wait(2000);
   check("quit: no agent process left behind", before.every((pid) => !alive(pid)));
-  check("quit: no connector left behind", processes(/tacit-bridge\/(dist\/)?tacit-mcp$/).filter((p) => !p.command.includes("/Applications/")).length === 0);
+  check("quit: no connector left behind", processes(/feynest-bridge\/(dist\/)?feynest-mcp$/).filter((p) => !p.command.includes("/Applications/")).length === 0);
   for (const id of all) fs.rmSync(path.join(h.fake, `env-${id}.json`), { force: true });
   await h.launch("restart", sleepEnv);
   await until("the manager started again", () => running(mgr), 60_000);
@@ -178,7 +178,7 @@ try {
   // 9. The composer (the box under a tile) wakes w2 and its message arrives once.
   const w2pty = await ptyOf(w2);
   const request = { terminalId: w2, ptyId: w2pty, terminalType: "claude", worktreePath: cwd, text: "sent from the composer", images: [] };
-  const submitted = await h.ui(`window.tacit.composer.submit(${JSON.stringify(request)})`);
+  const submitted = await h.ui(`window.feynest.composer.submit(${JSON.stringify(request)})`);
   check("composer: accepted for a sleeping agent", submitted?.ok === true, submitted);
   await until("w2 to get the composer message", () => typedLines(w2, "sent from the composer").length > 0, 60_000).catch(() => null);
   await wait(2000);

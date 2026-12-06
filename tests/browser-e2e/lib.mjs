@@ -1,5 +1,5 @@
 // Helpers for the browser end-to-end run (run.mjs): the test site, a throwaway
-// Tacit, an agent's view through the real tool server, and the app's window.
+// Feynest, an agent's view through the real tool server, and the app's window.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -133,7 +133,7 @@ export async function inMain(inspectorUrls, expression) {
   throw new Error("No inspector for the app's main process");
 }
 
-/** A plain window over Tacit's, so Tacit's is covered; and taking it away. */
+/** A plain window over Feynest's, so Feynest's is covered; and taking it away. */
 export function coverWindow(repoRoot, on) {
   const electron = `process.getBuiltinModule("module").createRequire(${JSON.stringify(repoRoot + "/")})("electron")`;
   return on

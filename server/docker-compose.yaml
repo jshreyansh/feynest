@@ -1,21 +1,21 @@
 services:
-  tacit:
+  feynest:
     build:
       context: ..
       dockerfile: server/Dockerfile
       args:
-        TACIT_AGENT_CLI_PACKAGE: ${TACIT_AGENT_CLI_PACKAGE:-@openai/codex}
+        FEYNEST_AGENT_CLI_PACKAGE: ${FEYNEST_AGENT_CLI_PACKAGE:-@openai/codex}
     ports:
-      - "${TACIT_PORT:-7080}:7080"
+      - "${FEYNEST_PORT:-7080}:7080"
     env_file:
       - .env
     environment:
-      - TACIT_HOST=0.0.0.0
-      - TACIT_PORT=7080
-      - TACIT_INSTANCE=${TACIT_INSTANCE:-prod}
+      - FEYNEST_HOST=0.0.0.0
+      - FEYNEST_PORT=7080
+      - FEYNEST_INSTANCE=${FEYNEST_INSTANCE:-prod}
       - WORKSPACE_DIR=${WORKSPACE_DIR:-/workspace}
     volumes:
-      - tacit-data:/home/tacit/.tacit
+      - feynest-data:/home/feynest/.feynest
       - "${HOST_WORKSPACE_DIR:-./_workspace}:${WORKSPACE_DIR:-/workspace}"
     security_opt:
       - no-new-privileges:true
@@ -25,4 +25,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  tacit-data:
+  feynest-data:

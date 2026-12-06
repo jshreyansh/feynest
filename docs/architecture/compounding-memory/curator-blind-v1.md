@@ -2,7 +2,7 @@
 
 This is the independent check of the two local curator candidates on the
 held-out blind set. It holds aggregates only: no case text, quotes or
-per-case output. Per-case results are in `/private/tmp/tacit-curator-eval`
+per-case output. Per-case results are in `/private/tmp/feynest-curator-eval`
 on the test machine.
 
 ## What ran

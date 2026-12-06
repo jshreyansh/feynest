@@ -72,7 +72,7 @@ function about(ask: PendingAsk): string {
 
 /** To the asker, when the agent it asked restarted before answering. */
 export function interruptedText(ask: PendingAsk): string {
-  return `[${ask.targetTitle} (terminal ${ask.targetId}) was restarted with Tacit before it finished answering ${about(ask)}. Ask again if you still need the answer.]`;
+  return `[${ask.targetTitle} (terminal ${ask.targetId}) was restarted with Feynest before it finished answering ${about(ask)}. Ask again if you still need the answer.]`;
 }
 
 export function answerText(ask: PendingAsk, reply: string): string {

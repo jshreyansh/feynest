@@ -88,7 +88,7 @@ export const NODE_CONTRACTS: Readonly<Record<NodeRole, NodeContract>> = {
     emits: ["turn_finished", "needs_you", "failed"],
     gives: ["reply", "text"],
   },
-  // A shell starts things because a person, or a script calling the tacit
+  // A shell starts things because a person, or a script calling the feynest
   // CLI, is typing in it.
   shell: {
     role: "shell",
@@ -130,7 +130,7 @@ export function nodeContract(role: NodeRole): NodeContract {
 
 /**
  * The role of a node from what the canvas knows about it. A terminal is an
- * agent when its type is an agent CLI Tacit knows; anything else running in
+ * agent when its type is an agent CLI Feynest knows; anything else running in
  * a terminal is a shell. The "note" kind of end is a
  * note or a task's tile.
  */

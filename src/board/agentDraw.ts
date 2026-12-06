@@ -511,7 +511,7 @@ export function buildDrawing(req: CanvasDraw, ctx: DrawContext): Drawing | { err
 
   const refOf = (ref: string): string | null => keys[ref] ?? flowKeys[ref] ?? realId(ref, ctx);
   const inFrame = new Set(inside.map((e) => e.id));
-  /** Arrows it left the way of to Tacit. */
+  /** Arrows it left the way of to Feynest. */
   const freeArrows = new Set<string>();
   for (const item of req.items) {
     if (item.type === "arrow") {

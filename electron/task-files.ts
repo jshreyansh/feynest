@@ -71,7 +71,7 @@ export class TaskFiles {
     }
   }
 
-  /** Takes a file off the task. A copy Tacit kept is deleted; a picked file is left where it is. */
+  /** Takes a file off the task. A copy Feynest kept is deleted; a picked file is left where it is. */
   remove(workdesk: string, id: string, fileId: string, by: Actor): Task {
     const dir = this.deps.store.filesDir(workdesk, id);
     const file = this.deps.store.get(workdesk, id)?.files.find((f) => f.id === fileId);

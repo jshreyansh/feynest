@@ -10,7 +10,7 @@
  *   runtime/darwin-x64/      the same for Intel Macs
  *
  * 1.22.0 is the last onnxruntime-node release with an Intel Mac build.
- * Each Mac build of Tacit takes the model and its own architecture's runtime
+ * Each Mac build of Feynest takes the model and its own architecture's runtime
  * (electron-builder.yml, extraResources). Nothing is fetched at run time.
  *
  *   node scripts/fetch-memory-engine.mjs [--check]
@@ -105,7 +105,7 @@ function check() {
 }
 
 async function fetchAll() {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-memory-engine-"));
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-memory-engine-"));
   const staging = path.join(temp, "out");
   try {
     for (const file of MODEL_FILES) {

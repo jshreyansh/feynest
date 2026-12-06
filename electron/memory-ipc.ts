@@ -19,7 +19,7 @@ import type { MemoryChange, MemoryStore } from "./memory-store";
  *
  * Narrow on purpose. Reads take a workdesk id and folder paths (absolute,
  * existing folders); actions on a note take its file, which the store
- * refuses outside Tacit's memory folder. Nothing here writes a CLI's own
+ * refuses outside Feynest's memory folder. Nothing here writes a CLI's own
  * memory.
  */
 
@@ -146,7 +146,7 @@ export function applyMemoryAction(store: MemoryStore, raw: unknown): { ok: boole
 }
 
 /**
- * Registers the handlers, and tells the window when anything in Tacit's
+ * Registers the handlers, and tells the window when anything in Feynest's
  * memory changes (an agent's write, the person's edit), so an open Memory
  * view stays current.
  */
@@ -169,7 +169,7 @@ export function registerMemoryIpc(options: {
   });
   // Whether a note an agent saved is still there, and as what: a chat's
   // "Saved" card asks so it doesn't offer Undo for a note already gone.
-  // Only files inside Tacit's memory are read.
+  // Only files inside Feynest's memory are read.
   ipcMain.handle("memory:note-status", (event, filePath: unknown) => {
     if (!isAppSender(event)) return null;
     if (typeof filePath !== "string" || filePath.length > 4096) return null;

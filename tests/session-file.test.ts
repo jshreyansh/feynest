@@ -6,7 +6,7 @@ import path from "node:path";
 import { findSessionFile, isSessionFile } from "../electron/manager-chat/session-file";
 
 function home() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-session-file-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-session-file-"));
   const write = (rel: string) => {
     const file = path.join(dir, rel);
     fs.mkdirSync(path.dirname(file), { recursive: true });

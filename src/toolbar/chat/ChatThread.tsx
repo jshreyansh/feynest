@@ -40,8 +40,8 @@ import { SentAttachments } from "./Attachments";
  * The docked chat's conversation with a manager in chat mode (T6), drawn by
  * assistant-ui's thread primitives over our own store (its external-store
  * runtime): the library handles the scrolling thread and message parts, and
- * these components give them Tacit's look. Text renders as markdown, tool
- * calls as cards (a Tacit worker it started as a worker card with Show on
+ * these components give them Feynest's look. Text renders as markdown, tool
+ * calls as cards (a Feynest worker it started as a worker card with Show on
  * canvas), thinking as a quiet line.
  */
 
@@ -380,7 +380,7 @@ function MemoryToolCard({ props, view, t }: { props: ToolCardProps; view: Memory
   const [now, setNow] = useState<MemoryNote["status"] | null | undefined>(undefined);
   const filePath = view.kind === "remember" ? view.filePath : null;
   useEffect(() => {
-    const api = window.tacit?.memory;
+    const api = window.feynest?.memory;
     if (!filePath || !api?.noteStatus) return;
     let alive = true;
     const load = () =>
@@ -396,9 +396,9 @@ function MemoryToolCard({ props, view, t }: { props: ToolCardProps; view: Memory
     };
   }, [filePath]);
   const act = (action: "approve" | "delete", outcome: "undone" | "approved" | "discarded") => {
-    if (view.kind !== "remember" || !view.filePath || !window.tacit?.memory?.act) return;
+    if (view.kind !== "remember" || !view.filePath || !window.feynest?.memory?.act) return;
     setBusy(true);
-    void window.tacit.memory
+    void window.feynest.memory
       .act({ action, filePath: view.filePath })
       .then((res) => {
         if (res.ok) setDone(outcome);
@@ -658,7 +658,7 @@ const UserMessage: FC = () => (
 
 /**
  * The foot of the chat while its agent works, under whatever it is writing
- * or doing: its icon with Tacit's tiles orbiting it, a word for what it's up
+ * or doing: its icon with Feynest's tiles orbiting it, a word for what it's up
  * to, and how long this turn has run.
  */
 function WorkingLine({ agent, transcript }: { agent: string; transcript: ChatTranscript }) {
@@ -749,7 +749,7 @@ function NoteMessage() {
   );
 }
 
-/** An ask Tacit answered because Full access is on: what it allowed, on one quiet line. */
+/** An ask Feynest answered because Full access is on: what it allowed, on one quiet line. */
 function AllowedLine({ text }: { text?: string }) {
   const t = useT();
   const line = text ? `${t.chat_auto_allowed} · ${text}` : t.chat_auto_allowed;
@@ -775,7 +775,7 @@ function BackgroundReportLine({ text }: { text?: string }) {
   );
 }
 
-/** The role briefing Tacit sent when the agent took the seat: a line, opened to read it. */
+/** The role briefing Feynest sent when the agent took the seat: a line, opened to read it. */
 function BriefingLine({ text }: { text: string }) {
   const t = useT();
   return (

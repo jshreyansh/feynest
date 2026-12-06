@@ -1,6 +1,6 @@
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
 
-const platform = window.tacit?.app.platform ?? "darwin";
+const platform = window.feynest?.app.platform ?? "darwin";
 const isMac = platform === "darwin";
 
 /**

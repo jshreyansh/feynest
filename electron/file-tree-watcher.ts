@@ -55,7 +55,7 @@ export class FileTreeWatcher {
       return { ok: true };
     }
     if (this.watchers.size >= this.limit) {
-      return { ok: false, reason: "limit", message: `Tacit is already watching ${this.limit} folders` };
+      return { ok: false, reason: "limit", message: `Feynest is already watching ${this.limit} folders` };
     }
 
     let watcher: fs.FSWatcher;

@@ -12,7 +12,7 @@ ranking, limits and multiword AND matching. Sessions cannot match the baseline.
 No new dependency is needed; baseline incremental install footprint is zero,
 excluding the shared Node runtime and repository code.
 
-Private inputs and outputs are in `~/.tacit-memory-pilot/`, never in git:
+Private inputs and outputs are in `~/.feynest-memory-pilot/`, never in git:
 
 - `corpus.jsonl`: frozen note/session documents following the pilot contract.
 - `questions.jsonl`: 72 human-authored queries with verified expected evidence.

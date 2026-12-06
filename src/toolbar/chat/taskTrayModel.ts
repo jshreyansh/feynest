@@ -81,7 +81,7 @@ export interface TrayInput {
   names: ReadonlyMap<string, string>;
   /** Each terminal's type; missing when it's gone. */
   types: ReadonlyMap<string, string>;
-  /** Whether a terminal is busy now; undefined when Tacit can't tell. */
+  /** Whether a terminal is busy now; undefined when Feynest can't tell. */
   busy: (terminal: string) => boolean | undefined;
 }
 

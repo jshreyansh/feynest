@@ -52,7 +52,7 @@ export interface RunTrackerOptions {
   isBusy: () => boolean;
   /** Told whenever the open run changes, and what changed, for the canvas. */
   onChange?: (run: RunInfo | null, change: RunChange | null) => void;
-  /** The agent session a terminal is running now, if Tacit knows it. */
+  /** The agent session a terminal is running now, if Feynest knows it. */
   sessionOf?: (node: CaptureNodeRef) => Omit<RunSession, "node"> | null;
   /** Copies the transcripts of the sessions a run used, when it ends. */
   keepTranscripts?: (sessions: RunSession[]) => void;

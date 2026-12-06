@@ -22,7 +22,7 @@ test("kept messages are named by agent; ones for gone terminals are dropped and 
     value: {
       innerHeight: 900, innerWidth: 1440, localStorage: globalThis.localStorage,
       addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true,
-      tacit: {
+      feynest: {
         app: { platform: "darwin", setQuitOnLastWindowClosed() {} },
         workspace: { setTitle() {} },
         capture: { record: () => {}, setCanvas: () => {}, getHealth: () => Promise.resolve(null) },
@@ -59,13 +59,13 @@ test("kept messages are named by agent; ones for gone terminals are dropped and 
   });
   assert.deepEqual(discarded, ["gone"]);
   assert.deepEqual(notes, [
-    ["info", "Kept from before Tacit restarted: 2 for Reviewer, 1 for claude. Each agent gets its messages after its next turn, or click ✉ on it to deliver them now."],
+    ["info", "Kept from before Feynest restarted: 2 for Reviewer, 1 for claude. Each agent gets its messages after its next turn, or click ✉ on it to deliver them now."],
     ["warn", "2 waiting messages were for terminals no longer on this workdesk, so they were dropped."],
   ]);
 
   notes.length = 0;
-  await tellRestartSummary({ held: [], problem: "Tacit couldn't use what its wires were waiting on before it closed (not JSON), so nothing was kept." });
-  assert.deepEqual(notes, [["warn", "Tacit couldn't use what its wires were waiting on before it closed (not JSON), so nothing was kept."]]);
+  await tellRestartSummary({ held: [], problem: "Feynest couldn't use what its wires were waiting on before it closed (not JSON), so nothing was kept." });
+  assert.deepEqual(notes, [["warn", "Feynest couldn't use what its wires were waiting on before it closed (not JSON), so nothing was kept."]]);
 });
 
 test("a wire can only be drawn by an agent between nodes that are on the canvas", async () => {

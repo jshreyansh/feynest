@@ -14,7 +14,7 @@ import "./history.css";
 
 export function HistoryTimeline({ detail, empty, focusRef, renderEvent }: { detail: HistoryDetail; empty: string; focusRef?: string | null; renderEvent?: (event: HistoryDetail["timeline"][number]) => ReactNode }) {
   const words = useT().mp;
-  const actorName = (actor: string) => actor === "user" || actor === "you" ? words.learned.you : actor === "system" || actor === "tacit" ? "Tacit" : actor.startsWith("terminal:") ? terminalName(actor.slice(9)) ?? words.learned.someone : actor;
+  const actorName = (actor: string) => actor === "user" || actor === "you" ? words.learned.you : actor === "system" || actor === "feynest" ? "Feynest" : actor.startsWith("terminal:") ? terminalName(actor.slice(9)) ?? words.learned.someone : actor;
   return detail.timeline.length ? <ol className="mh-timeline">{detail.timeline.map((event, i) => <li key={`${event.at}:${i}`} data-ref={event.ref} data-source={!!focusRef && event.ref === focusRef || undefined}>
     <time dateTime={event.at}>{historyTime(event.at)}</time>
     <div>{renderEvent?.(event) ?? <>{event.actor && <b>{actorName(event.actor)}: </b>}{event.text}</>}</div>
@@ -32,7 +32,7 @@ export function useHistoryDetail(workdeskId: string | null, id: string | null, r
     if (detailKey.current !== key) { setDetail(null); setLoading(!!id && !!workdeskId); detailKey.current = key; }
     setError(false);
     if (!id || !workdeskId) return;
-    const api = window.tacit?.history;
+    const api = window.feynest?.history;
     if (!api) { setLoading(false); setError(true); return; }
     void api.detail(workdeskId, id).then(next => { if (alive) { setDetail(next); setLoading(false); } }).catch(() => { if (alive) { setError(true); setLoading(false); } });
     return () => { alive = false; };
@@ -51,8 +51,8 @@ export function useHistoryList(workdeskId: string | null) {
   const generation = useRef(0);
   const reload = useCallback(() => {
     const current = ++generation.current;
-    if (!workdeskId || !window.tacit?.history) { setError(true); return; }
-    void window.tacit.history.list(workdeskId).then(next => {
+    if (!workdeskId || !window.feynest?.history) { setError(true); return; }
+    void window.feynest.history.list(workdeskId).then(next => {
       if (generation.current !== current) return;
       setSnapshot(next); setError(false); setRevision(n => n + 1);
     }).catch(() => { if (generation.current === current) setError(true); });
@@ -61,15 +61,15 @@ export function useHistoryList(workdeskId: string | null) {
     setSnapshot(null); reload();
     const interval = window.setInterval(reload, 15_000);
     let taskRefresh: number | undefined;
-    const offTasks = window.tacit?.tasks?.subscribe?.(event => {
+    const offTasks = window.feynest?.tasks?.subscribe?.(event => {
       const desk = event.type === "changed" ? event.task.workdesk : event.workdesk;
       if (desk !== workdeskId) return;
       window.clearTimeout(taskRefresh);
       taskRefresh = window.setTimeout(reload, 250);
     });
-    const offHistory = window.tacit?.history?.onChanged?.(reload);
-    const offA = window.tacit?.memory?.onStoreChanged?.(reload);
-    const offB = window.tacit?.curator?.onChanged?.(reload);
+    const offHistory = window.feynest?.history?.onChanged?.(reload);
+    const offA = window.feynest?.memory?.onStoreChanged?.(reload);
+    const offB = window.feynest?.curator?.onChanged?.(reload);
     return () => { ++generation.current; window.clearInterval(interval); offA?.(); offB?.(); offHistory?.(); offTasks?.(); window.clearTimeout(taskRefresh); };
   }, [reload]);
   return { snapshot, error, reload, revision };
@@ -82,16 +82,16 @@ export function useYouHistory(enabled: boolean) {
   const generation = useRef(0);
   const reload = useCallback(() => {
     const current = ++generation.current;
-    const api = window.tacit?.history;
+    const api = window.feynest?.history;
     if (!api?.you) { setError(true); return; }
     void api.you().then(next => { if (generation.current === current) { setYou(next); setError(false); } }).catch(() => { if (generation.current === current) setError(true); });
   }, []);
   useEffect(() => {
     if (!enabled) return;
     reload();
-    const offHistory = window.tacit?.history?.onChanged?.(reload);
-    const offA = window.tacit?.memory?.onStoreChanged?.(reload);
-    const offB = window.tacit?.curator?.onChanged?.(reload);
+    const offHistory = window.feynest?.history?.onChanged?.(reload);
+    const offA = window.feynest?.memory?.onStoreChanged?.(reload);
+    const offB = window.feynest?.curator?.onChanged?.(reload);
     return () => { ++generation.current; offHistory?.(); offA?.(); offB?.(); };
   }, [enabled, reload]);
   return { you, error, reload };
@@ -163,7 +163,7 @@ function RecordBox({ snapshot, workdeskId, busy, change, live }: { snapshot: His
       <span className="mh-led" aria-hidden="true" />
       <div className="mh-record-name"><b>{snapshot.paused ? w.paused : w.recording}</b><small>{snapshot.paused ? w.pausedHint : live ? words.pl.nowRecording(live.task ? `${w.task(live.task.n)} · ${live.title}` : live.title || w.untitled, historyTime(live.startedAt)) : w.recordingHint}</small></div>
       <Btn tone="quiet" size="sm" aria-expanded={help} onClick={() => setHelp(v => !v)}>{w.recordingHelp}</Btn>
-      <Btn size="sm" disabled={busy || !workdeskId} onClick={() => workdeskId && change(() => window.tacit.history.setPaused(workdeskId, !snapshot.paused))}>{snapshot.paused ? <Play size={13} /> : <Pause size={13} />}{snapshot.paused ? w.resume : w.pause}</Btn>
+      <Btn size="sm" disabled={busy || !workdeskId} onClick={() => workdeskId && change(() => window.feynest.history.setPaused(workdeskId, !snapshot.paused))}>{snapshot.paused ? <Play size={13} /> : <Pause size={13} />}{snapshot.paused ? w.resume : w.pause}</Btn>
     </div>
     {help && <div className="mh-record-help"><p>{w.recordingBody}</p><p>{w.privacyBody}</p><p>{w.forgetKept}</p></div>}
   </>;
@@ -294,7 +294,7 @@ function HistoryReader({ selection, shared, revision, onClose, onNote, onForgott
     if (!selection || !detail || busy) return;
     setBusy(true); setActionError("");
     try {
-      const result = await window.tacit.history.forget(selection.workdesk, detail.id);
+      const result = await window.feynest.history.forget(selection.workdesk, detail.id);
       if (!result.ok) { setActionError(result.reason ?? w.actionFailed); return; }
       setForgetting(false); onForgotten();
     } catch { setActionError(w.actionFailed); } finally { setBusy(false); }
@@ -319,7 +319,7 @@ function HistoryReader({ selection, shared, revision, onClose, onNote, onForgott
           <div data-state={ls ?? undefined}><span>{words.pl.learned}</span><b>{detail.learning.saved + detail.learning.waiting || "–"}</b><small>{ls === "saved" || ls === "waiting" ? words.pl.learnShort[ls] : words.pl.learn[ls ?? "unknown"]}</small></div>
         </div>
         <h3>{words.pl.involved}<span>{detail.participants.length}</span></h3>
-        {detail.participants.length ? <div className="mh-people">{detail.participants.map((p, i) => <div key={`${p.ref ?? p.kind}:${i}`}><Avatar p={p} size={26} /><span><b>{participantName(p, words.learned.you, words.pl.tacit, words.learned.someone)}</b><small>{p.kind === "you" ? (p.asked ? words.pl.role.asked : words.pl.role.part) : p.kind === "tacit" ? words.pl.role.tacit : p.acted > 0 ? words.pl.role.steps(p.acted) : words.pl.role.part}</small></span></div>)}</div> : <p className="mp-hint">{words.pl.nobodyRecorded}</p>}
+        {detail.participants.length ? <div className="mh-people">{detail.participants.map((p, i) => <div key={`${p.ref ?? p.kind}:${i}`}><Avatar p={p} size={26} /><span><b>{participantName(p, words.learned.you, words.pl.feynest, words.learned.someone)}</b><small>{p.kind === "you" ? (p.asked ? words.pl.role.asked : words.pl.role.part) : p.kind === "feynest" ? words.pl.role.feynest : p.acted > 0 ? words.pl.role.steps(p.acted) : words.pl.role.part}</small></span></div>)}</div> : <p className="mp-hint">{words.pl.nobodyRecorded}</p>}
         <h3>{w.notes}</h3>
         {detail.notes.length > 0 ? <section className="mh-note-links" aria-label={w.notes}>{detail.notes.map(note => <button type="button" key={`${note.scope}:${note.name}`} data-scope={note.scope} onClick={() => onNote(note.filePath, note.scope, note.place)}><b>{note.title}</b><small>{words.layer[note.scope]}{note.state === "waiting" ? ` · ${w.waiting}` : ` · ${words.pl.saved}`}<ChevronRight size={12} /></small></button>)}</section>
           : <div className="mh-outcome" data-state={ls ?? undefined}><b>{words.pl.learn[ls ?? "unknown"]}</b><p>{words.pl.learnHint[ls ?? "unknown"]}</p></div>}

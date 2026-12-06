@@ -1,20 +1,20 @@
 # Platform boundary: Electron now, portable where it's cheap
 
-Decided 26 Sep 2026, after reviewing a proposal to put Tacit's React code
-behind a "TACIT Platform API" and keep Tauri as an option. This records what we
+Decided 26 Sep 2026, after reviewing a proposal to put Feynest's React code
+behind a "FEYNEST Platform API" and keep Tauri as an option. This records what we
 found in the code, what we're doing, and what we deliberately aren't.
 
 ## The rule
 
 Every system capability (files, processes, terminals, windows, browsers,
-network, OS integration) reaches React through **`window.tacit`**, the typed
+network, OS integration) reaches React through **`window.feynest`**, the typed
 preload API. React and product code never import `electron`, `ipcRenderer`,
 Node built-ins (`fs`, `child_process`, `path`, `os`), or anything that only
 runs in the main process.
 
 When adding a capability, ask:
 
-> Can this live behind `window.tacit` without leaking Electron or Node into
+> Can this live behind `window.feynest` without leaking Electron or Node into
 > the React / product layer?
 
 If yes, build it that way. If the answer seems to be no, say so and discuss it
@@ -30,10 +30,10 @@ scoped one will do.
 - Renderer isolation is Electron's recommended setup: `contextIsolation: true`,
   `nodeIntegration: false`, sandboxed; a strict CSP (`script-src 'self'`).
 - No file under `src/` imports Electron or Node.
-- The platform API exists: `window.tacit.*`, about 40 namespaces (`fs`,
+- The platform API exists: `window.feynest.*`, about 40 namespaces (`fs`,
   `terminal`, `git`, `browser`, …), declared in `electron/preload.ts` and typed
   in `src/types/index.ts`. That **is** the platform contract; there is no need
-  for a separate `@tacit/platform` package or extra adapter layers.
+  for a separate `@feynest/platform` package or extra adapter layers.
 
 ## Follow-up work
 

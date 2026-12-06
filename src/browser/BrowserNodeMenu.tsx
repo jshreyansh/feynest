@@ -117,7 +117,7 @@ export function BrowserNodeMenu({ cardId, connected }: { cardId: string; connect
               useNotificationStore.getState().notify("info", t.browser_menu_link_copied);
             })}
           />
-          <Item label={t.browser_menu_open_default} onClick={run(() => void window.tacit.browser.openInDefaultBrowser(card.url))} />
+          <Item label={t.browser_menu_open_default} onClick={run(() => void window.feynest.browser.openInDefaultBrowser(card.url))} />
           {!connected && downloads.length > 0 && (
             <>
               <Divider />
@@ -127,7 +127,7 @@ export function BrowserNodeMenu({ cardId, connected }: { cardId: string; connect
                   key={d.revealToken}
                   label={d.filename}
                   hint={t.browser_menu_show_in_finder}
-                  onClick={run(() => void window.tacit.browser.revealDownload(d.revealToken))}
+                  onClick={run(() => void window.feynest.browser.revealDownload(d.revealToken))}
                 />
               ))}
             </>

@@ -4,31 +4,31 @@ Supersedes Profile Adoption v2. v2 was a data-migration plan; this is not.
 
 ## Purpose
 
-Tacit's value is the record: the canvas already observes terminals, agents, and
+Feynest's value is the record: the canvas already observes terminals, agents, and
 the choices made between them, and that record is what makes work repeatable and
 compoundable. A knowledge worker's day is not only terminals. When the browser
 part of that day happens in Chrome, it is invisible, and the record has a hole in
 it exactly where the work was.
 
-The browser inside Tacit exists to close that hole. Profile adoption is not the
+The browser inside Feynest exists to close that hole. Profile adoption is not the
 goal; it is the removal of the reasons to leave. Every feature below is justified
 by one of two things: it makes staying cheaper than leaving, or it makes what
 happens while you stay legible to the record.
 
 The success test is a single unbroken sentence: **open the canvas, open a browser
 node, switch to the profile I work as, go to the site I always use, find I am
-already signed in, do the work — and afterwards Tacit knows what that work was.**
+already signed in, do the work — and afterwards Feynest knows what that work was.**
 Every step of that sentence is currently broken somewhere.
 
 ## Product contract
 
 Chrome profiles are import sources, not bags of cookies to merge into an existing
-profile. Each selected Chrome profile creates one independent, persistent Tacit
+profile. Each selected Chrome profile creates one independent, persistent Feynest
 browser profile. The built-in empty profile is never an import destination.
 Importing all selected sources creates one profile per source, and every managed
 browser node can switch to any of them.
 
-The source remains read-only. Tacit snapshots the required Chrome files into a
+The source remains read-only. Feynest snapshots the required Chrome files into a
 private temporary directory, imports into a fresh partition, flushes it, and only
 then publishes the profile to renderer state. A failed import clears the fresh
 partition and leaves no visible profile. Re-importing the same source is either a
@@ -141,7 +141,7 @@ Every result carries a truthful per-category status (`imported`, `partial`,
 | Local Storage | **Copy the LevelDB directory into the fresh partition, behind a format gate.** *Shipped.* Measured as portable: identical comparator, identical schema version, values are plain UTF-8 with no V8 serialization. This is where SPA and OIDC auth tokens live, so cookies alone do not restore a logged-in state for token-based sites. |
 | IndexedDB | **Not copied.** Measured as destructive: Chrome writes a newer V8 wire format than the pinned Electron, and opening such a store wipes and rebuilds it silently, with no error raised. Reported `unsupported`. |
 | Session Storage | Not copied. Keyed by per-session namespace GUIDs that mean nothing in the destination. |
-| History, favicons, bookmarks | Imported into Tacit-owned browsing metadata that powers address-bar suggestions. Read-only: Tacit never becomes a second place to maintain bookmarks. |
+| History, favicons, bookmarks | Imported into Feynest-owned browsing metadata that powers address-bar suggestions. Read-only: Feynest never becomes a second place to maintain bookmarks. |
 | Cache, code cache, service workers | Not copied; they rebuild after navigation. |
 | Quota manager / storage buckets | Not copied; only carries what we are not copying. |
 | Chrome `Preferences` | Never copied. Electron's file of the same name is an unrelated three-key file. |
@@ -231,13 +231,13 @@ sessions.
 
 The unit of re-adoption is a **site**. Within a site, replace wholesale; across
 sites, only what the user explicitly selects; default selection empty. Sites the
-user signed out of in Tacit are recorded as such at the time — an explicit cookie
+user signed out of in Feynest are recorded as such at the time — an explicit cookie
 removal is distinguishable from an expiry — and are suppressed from the default
 proposal, requiring individual confirmation, because silently re-authenticating a
 deliberate sign-out is a privacy failure, not a convenience.
 
 Chrome-side deletions are never propagated: absence in Chrome is as ambiguous as
-absence in Tacit.
+absence in Feynest.
 
 **Transaction shape.** Risky work — snapshotting, Keychain access, decryption,
 parsing — happens in a fresh scratch partition, so the existing create-then-commit
@@ -465,7 +465,7 @@ together rather than in sequence.
 | Propagating Chrome-side deletions | Indistinguishable from never-imported; would silently sign the user out. |
 | IndexedDB migration | Measured silent data loss. A record-level migration would require driving a Chromium of the source version. |
 | Full replayable session capture | Deterministic replay needs stable element targeting and breaks when pages change. Re-running a workflow is done by an agent re-performing it from the record, using the existing click-by-selector and script-evaluation primitives — not by a player replaying a DOM. |
-| History page, bookmark manager, bookmark editing | Tacit consumes this data for suggestions; it never becomes a second place to maintain it. |
+| History page, bookmark manager, bookmark editing | Feynest consumes this data for suggestions; it never becomes a second place to maintain it. |
 | Background watcher on Chrome's profile directory | Holds a read handle on another app's data; every actionable case is discoverable when the manager opens. |
 | Time-based staleness nagging | Trains dismissal. Prompt on an observed sign-in failure instead. |
 | Auto-deleting unused profiles | They hold real credentials. Suggest, never act. |

@@ -185,7 +185,7 @@ export const DEFAULT_CODEX_STALL_MS = 180_000;
 export const DEFAULT_KIMI_STALL_MS = 60_000;
 
 /**
- * Advisory stall thresholds used by the hydra watch loop when deciding
+ * Advisory stall thresholds used by the axiom watch loop when deciding
  * whether to surface a stall_advisory DecisionPoint. The *_STALL_MS
  * constants drive UI status ("stall_candidate"), which is deliberately
  * aggressive so the canvas can flag slow agents early. Promoting that
@@ -319,7 +319,7 @@ export const AUTO_SUMMARY_SWEEP_MS = 10 * 60_000;
 // ---------------------------------------------------------------------------
 
 /**
- * Hydra workflow-state refresh cadence for the pet event bridge.
+ * Axiom workflow-state refresh cadence for the pet event bridge.
  * Workflows don't push to the renderer, so the pet pulls at this rate
  * to know whether to play the "commanding" pose. Keep well below the
  * TURN_COMPLETE_DEDUP window.

@@ -26,7 +26,7 @@ const SCROLLBACK_LIMIT = 50_000;
 // xterm's ITheme exposes 16 ANSI colors via separate fields. wterm reads
 // them off CSS vars. Bridge the two so the wterm path inherits the same
 // palette we ship for xterm — otherwise wterm falls back to its built-in
-// VS Code blue/purple defaults and Tacit turns into two visually
+// VS Code blue/purple defaults and Feynest turns into two visually
 // disjoint terminals depending on which engine is on.
 function buildPaletteVars(themeName: "dark" | "light"): CSSProperties {
   const t = XTERM_THEMES[themeName];
@@ -131,7 +131,7 @@ export function WtermTile({ terminal }: Props) {
 
   useEffect(() => {
     if (ptyId === null) return;
-    return window.tacit.terminal.onOutput((id, data) => {
+    return window.feynest.terminal.onOutput((id, data) => {
       if (id !== ptyId) return;
       handleRef.current?.write(data);
     });
@@ -146,7 +146,7 @@ export function WtermTile({ terminal }: Props) {
   const handleData = useCallback(
     (data: string) => {
       if (ptyId === null) return;
-      window.tacit.terminal.input(ptyId, data);
+      window.feynest.terminal.input(ptyId, data);
     },
     [ptyId],
   );
@@ -154,7 +154,7 @@ export function WtermTile({ terminal }: Props) {
   const handleResize = useCallback(
     (cols: number, rows: number) => {
       if (ptyId === null) return;
-      window.tacit.terminal.resize(ptyId, cols, rows);
+      window.feynest.terminal.resize(ptyId, cols, rows);
     },
     [ptyId],
   );

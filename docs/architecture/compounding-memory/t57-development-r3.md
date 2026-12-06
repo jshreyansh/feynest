@@ -51,7 +51,7 @@ Measured restatements and corrections range from 0.73 to 0.88. The live L1 corre
 
 ## future-v1, offline, 2400-character budget
 
-`pnpm exec tsx eval/memory/compounding/prove/offline.ts --compare ~/Library/Caches/tacit-cm-e2e/results/paired-run1`
+`pnpm exec tsx eval/memory/compounding/prove/offline.ts --compare ~/Library/Caches/feynest-cm-e2e/results/paired-run1`
 
 | arm | positives with memory | notes | curator | session | trap | mean chars | unrelated queries empty | unrelated tasks empty | forbidden | canary leaks |
 |---|---|---|---|---|---|---|---|---|---|---|

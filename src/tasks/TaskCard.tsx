@@ -15,7 +15,7 @@ import { COLUMN_COLOR, PRIORITY_COLOR, ago, partTry, runLines, sortRequests, wai
 import { useNow } from "./useNow";
 import { AgentLabel } from "./ManagerMark";
 
-export const TASK_DRAG = "application/x-tacit-task";
+export const TASK_DRAG = "application/x-feynest-task";
 
 /** The name a folder goes by on this workdesk; its last part when it isn't here. */
 export function useFolderName(path: string | null): string {

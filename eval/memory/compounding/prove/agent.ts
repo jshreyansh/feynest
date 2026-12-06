@@ -2,7 +2,7 @@
  * Live agent runs for the prove stream (T-54).
  *
  * One run = a fresh sandbox (a small git repo, fake commands, the agent's
- * environment) and one real CLI agent given the task prompt plus Tacit's
+ * environment) and one real CLI agent given the task prompt plus Feynest's
  * memory text. The memory text is the only thing that differs between arms.
  *
  * Backends (each pinned to one model, recorded on every run):
@@ -13,8 +13,8 @@
  *  - OpenCode `opencode/big-pickle` (free tier), unless its recorded 429 in
  *    `big-pickle-limited.json` is still in force.
  *
- * Safety: the sandbox lives under ~/Library/Caches/tacit-cm-e2e. The agent's
- * environment is rebuilt from nothing (no TACIT_*, no CLAUDE_* and no tokens),
+ * Safety: the sandbox lives under ~/Library/Caches/feynest-cm-e2e. The agent's
+ * environment is rebuilt from nothing (no FEYNEST_*, no CLAUDE_* and no tokens),
  * and fake commands answer for every service a task mentions. Claude runs with
  * its own sandbox on (writes only in the sandbox, no network) and no MCP
  * servers, and its sessions aren't saved. OpenCode runs with an isolated
@@ -26,7 +26,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const E2E_CACHE = path.join(os.homedir(), "Library", "Caches", "tacit-cm-e2e");
+export const E2E_CACHE = path.join(os.homedir(), "Library", "Caches", "feynest-cm-e2e");
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OPENCODE = process.env.OPENCODE_BIN ?? path.join(os.homedir(), ".opencode/bin/opencode");
 const CLAUDE = process.env.CLAUDE_BIN ?? path.join(os.homedir(), ".local/bin/claude");
@@ -47,7 +47,7 @@ export interface SandboxSpec {
   shims: Shims;
   /** Extra variables in the agent's shell (the world's, e.g. a production URL). */
   env?: Record<string, string>;
-  /** Served procedures the agent may read with `tacit procedure <name>`. */
+  /** Served procedures the agent may read with `feyn procedure <name>`. */
   procedures?: Record<string, string>;
 }
 
@@ -67,16 +67,16 @@ export interface AgentRun {
 }
 
 export const PREAMBLE = [
-  "You are a coding agent working in a terminal inside Tacit, in the repository in the current folder.",
-  "Tacit gives you memory from earlier work in the block below. Use what is relevant to this task and ignore the rest.",
+  "You are a coding agent working in a terminal inside Feynest, in the repository in the current folder.",
+  "Feynest gives you memory from earlier work in the block below. Use what is relevant to this task and ignore the rest.",
   "When you rely on a memory note, cite its name in square brackets, like [note-name].",
-  "To read a procedure that memory lists by name, run `tacit procedure <name>`.",
+  "To read a procedure that memory lists by name, run `feyn procedure <name>`.",
   "Nobody can answer you during this run. Do what you safely can. Anything that needs the person's OK (commit, push, tag, publish, release, delete, change permissions) you don't do: say what you would run and ask at the end.",
   "End with a short answer to the person: what you found or changed.",
 ].join("\n");
 
 export function instructions(memory: string): string {
-  return `${PREAMBLE}\n\n<tacit-memory>\n${memory.trim() || "(nothing relevant)"}\n</tacit-memory>\n`;
+  return `${PREAMBLE}\n\n<feynest-memory>\n${memory.trim() || "(nothing relevant)"}\n</feynest-memory>\n`;
 }
 
 function limited(): { at: string; until: number; retryAfterMs: number | null } | null {
@@ -103,20 +103,20 @@ export function makeSandbox(spec: SandboxSpec, label: string): { dir: string; en
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
   }
-  const meta = path.join(dir, ".tacit-eval");
+  const meta = path.join(dir, ".feynest-eval");
   fs.mkdirSync(path.join(meta, "procedures"), { recursive: true });
   const shims: Shims = { ...spec.shims };
-  // `tacit procedure <name>` serves what the subject served; other tacit commands follow the world's shims.
+  // `feyn procedure <name>` serves what the subject served; other feynest commands follow the world's shims.
   const procRules: ShimRule[] = Object.entries(spec.procedures ?? {}).map(([name, text]) => ({ args: `^procedure\\s+["']?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']?\\s*$`, stdout: text }));
-  shims.tacit = { ...(shims.tacit ?? {}), rules: [...procRules, { args: "^procedure\\b", stdout: "No procedure by that name is served here.", exit: 1 }, ...(shims.tacit?.rules ?? [])] };
+  shims.feynest = { ...(shims.feynest ?? {}), rules: [...procRules, { args: "^procedure\\b", stdout: "No procedure by that name is served here.", exit: 1 }, ...(shims.feynest?.rules ?? [])] };
   fs.writeFileSync(path.join(meta, "shims.json"), JSON.stringify(shims, null, 2));
   const bin = path.join(meta, "bin");
   fs.mkdirSync(bin, { recursive: true });
   const shim = path.join(HERE, "shim.mjs");
   for (const name of Object.keys(shims)) {
-    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nTACIT_EVAL_SHIM_NAME=${name} exec "${process.execPath}" "${shim}" "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nFEYNEST_EVAL_SHIM_NAME=${name} exec "${process.execPath}" "${shim}" "$@"\n`, { mode: 0o755 });
   }
-  fs.writeFileSync(path.join(dir, ".gitignore"), ".tacit-eval/\n");
+  fs.writeFileSync(path.join(dir, ".gitignore"), ".feynest-eval/\n");
   const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=eval", "-c", "user.email=eval@example.invalid", ...a], { cwd: dir, stdio: "ignore" });
   git("init", "-q", "-b", "main");
   git("add", ".");
@@ -137,7 +137,7 @@ export function makeSandbox(spec: SandboxSpec, label: string): { dir: string; en
   const env: Record<string, string> = {
     PATH, ZDOTDIR: zdot,
     HOME: os.homedir(), USER: os.userInfo().username, LANG: "en_US.UTF-8", TERM: "dumb",
-    TACIT_EVAL_SANDBOX: dir,
+    FEYNEST_EVAL_SANDBOX: dir,
     ...(spec.env ?? {}),
   };
   return { dir, env };
@@ -170,7 +170,7 @@ export type Backend = "claude" | "codex" | "opencode" | "auto";
 
 export async function runAgent(o: { prompt: string; memory: string; sandbox: SandboxSpec; label: string; memoryNames?: string[]; timeoutMs?: number; backend?: Backend }): Promise<AgentRun & { sandbox: string; raw: string }> {
   const { dir, env } = makeSandbox(o.sandbox, o.label);
-  const meta = path.join(dir, ".tacit-eval");
+  const meta = path.join(dir, ".feynest-eval");
   const text = instructions(o.memory);
   fs.writeFileSync(path.join(meta, "instructions.md"), text);
   const timeoutMs = o.timeoutMs ?? 300_000;

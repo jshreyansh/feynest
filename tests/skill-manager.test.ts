@@ -12,9 +12,9 @@ import {
   uninstallSkillLinks,
 } from "../electron/skill-manager.ts";
 
-const MANIFEST_FILE = ".tacit-skills.json";
+const MANIFEST_FILE = ".feynest-skills.json";
 
-function makeTempEnv(skillNames = ["hydra", "code-review", "qa"]) {
+function makeTempEnv(skillNames = ["axiom", "code-review", "qa"]) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "skill-mgr-"));
   const home = path.join(dir, "home");
   const sourceDir = path.join(dir, "source");
@@ -31,7 +31,7 @@ function makeTempEnv(skillNames = ["hydra", "code-review", "qa"]) {
     path.join(scriptsDir, "memory-session-start.sh"),
     "#!/bin/bash\n",
   );
-  fs.writeFileSync(path.join(scriptsDir, "tacit-hook.mjs"), "// hook\n");
+  fs.writeFileSync(path.join(scriptsDir, "feynest-hook.mjs"), "// hook\n");
 
   return { dir, home, sourceDir };
 }
@@ -122,14 +122,14 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-test("installSkillLinks creates symlinks for all skills including hydra", () => {
+test("installSkillLinks creates symlinks for all skills including axiom", () => {
   const { home, sourceDir } = makeTempEnv();
   assert.equal(
     installSkillLinks({ home, sourceDir, appVersion: "0.18.0" }),
     true,
   );
 
-  for (const name of ["hydra", "code-review", "qa"]) {
+  for (const name of ["axiom", "code-review", "qa"]) {
     const claude = link(home, "claude", name);
     const codex = link(home, "codex", name);
     assert.equal(
@@ -151,7 +151,7 @@ test("uninstallSkillLinks removes all symlinks and manifest", () => {
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
   uninstallSkillLinks({ home, sourceDir });
 
-  for (const name of ["hydra", "code-review", "qa"]) {
+  for (const name of ["axiom", "code-review", "qa"]) {
     assert.equal(fs.existsSync(link(home, "claude", name)), false);
     assert.equal(fs.existsSync(link(home, "codex", name)), false);
   }
@@ -165,32 +165,32 @@ test("installSkillLinks writes manifest with version and skill list", () => {
 
   const m = readManifest(home, "claude");
   assert.equal(m.version, "0.18.0");
-  assert.deepEqual(m.skills.sort(), ["code-review", "hydra", "qa"]);
+  assert.deepEqual(m.skills.sort(), ["axiom", "code-review", "qa"]);
 });
 
-test("ensureSkillLinks preserves hydra symlink across repeated calls", () => {
+test("ensureSkillLinks preserves axiom symlink across repeated calls", () => {
   const { home, sourceDir } = makeTempEnv();
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
   ensureSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
   ensureSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
-  const hydra = link(home, "claude", "hydra");
+  const axiom = link(home, "claude", "axiom");
   assert.equal(
-    fs.existsSync(hydra),
+    fs.existsSync(axiom),
     true,
-    "hydra symlink deleted by ensureSkillLinks",
+    "axiom symlink deleted by ensureSkillLinks",
   );
-  assert.equal(fs.readlinkSync(hydra), path.join(sourceDir, "skills", "hydra"));
+  assert.equal(fs.readlinkSync(axiom), path.join(sourceDir, "skills", "axiom"));
 });
 
 test("ensureSkillLinks fast path: skips work when version matches", () => {
   const { home, sourceDir } = makeTempEnv();
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
-  const before = fs.lstatSync(link(home, "claude", "hydra")).mtimeMs;
+  const before = fs.lstatSync(link(home, "claude", "axiom")).mtimeMs;
   ensureSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
-  const after = fs.lstatSync(link(home, "claude", "hydra")).mtimeMs;
+  const after = fs.lstatSync(link(home, "claude", "axiom")).mtimeMs;
 
   assert.equal(after, before, "symlink was recreated despite version match");
 });
@@ -199,27 +199,27 @@ test("ensureSkillLinks repairs deleted symlink even when version matches", () =>
   const { home, sourceDir } = makeTempEnv();
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
-  fs.unlinkSync(link(home, "claude", "hydra"));
+  fs.unlinkSync(link(home, "claude", "axiom"));
   ensureSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
-  assert.equal(fs.existsSync(link(home, "claude", "hydra")), true);
+  assert.equal(fs.existsSync(link(home, "claude", "axiom")), true);
 });
 
 test("ensureSkillLinks updates stale symlinks", () => {
   const { home, sourceDir } = makeTempEnv();
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
-  const hydra = link(home, "claude", "hydra");
-  fs.unlinkSync(hydra);
-  fs.symlinkSync("/tmp/stale-target", hydra, "dir");
+  const axiom = link(home, "claude", "axiom");
+  fs.unlinkSync(axiom);
+  fs.symlinkSync("/tmp/stale-target", axiom, "dir");
 
   ensureSkillLinks({ home, sourceDir, appVersion: "0.19.0" });
-  assert.equal(fs.readlinkSync(hydra), path.join(sourceDir, "skills", "hydra"));
+  assert.equal(fs.readlinkSync(axiom), path.join(sourceDir, "skills", "axiom"));
 });
 
 test("version upgrade removes skills dropped from bundle", () => {
   const { home, sourceDir, dir } = makeTempEnv([
-    "hydra",
+    "axiom",
     "code-review",
     "qa",
     "old-skill",
@@ -229,7 +229,7 @@ test("version upgrade removes skills dropped from bundle", () => {
   assert.equal(fs.existsSync(link(home, "claude", "old-skill")), true);
 
   const newSourceDir = path.join(dir, "source-v2");
-  for (const name of ["hydra", "code-review", "qa"]) {
+  for (const name of ["axiom", "code-review", "qa"]) {
     const skillDir = path.join(newSourceDir, "skills", name);
     fs.mkdirSync(skillDir, { recursive: true });
     fs.writeFileSync(path.join(skillDir, "SKILL.md"), `# ${name}`);
@@ -253,7 +253,7 @@ test("version upgrade removes skills dropped from bundle", () => {
     false,
     "stale skill not removed from codex",
   );
-  assert.equal(fs.existsSync(link(home, "claude", "hydra")), true);
+  assert.equal(fs.existsSync(link(home, "claude", "axiom")), true);
 
   const m = readManifest(home, "claude");
   assert.equal(m.version, "0.19.0");
@@ -261,11 +261,11 @@ test("version upgrade removes skills dropped from bundle", () => {
 });
 
 test("version upgrade adds new skills from bundle", () => {
-  const { home, sourceDir, dir } = makeTempEnv(["hydra", "code-review"]);
+  const { home, sourceDir, dir } = makeTempEnv(["axiom", "code-review"]);
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
   const newSourceDir = path.join(dir, "source-v2");
-  for (const name of ["hydra", "code-review", "new-skill"]) {
+  for (const name of ["axiom", "code-review", "new-skill"]) {
     const skillDir = path.join(newSourceDir, "skills", name);
     fs.mkdirSync(skillDir, { recursive: true });
     fs.writeFileSync(path.join(skillDir, "SKILL.md"), `# ${name}`);
@@ -288,7 +288,7 @@ test("installSkillLinks creates Claude lifecycle hooks including Notification", 
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
   const settings = readClaudeSettings(home);
-  assert.equal(settings.enabledPlugins?.["tacit@tacit"], true);
+  assert.equal(settings.enabledPlugins?.["feynest@feynest"], true);
 
   for (const event of [
     "SessionStart",
@@ -310,7 +310,7 @@ test("installSkillLinks creates Claude lifecycle hooks including Notification", 
       .flatMap((entry: { hooks?: Array<{ command?: string; async?: boolean }> }) =>
         entry.hooks ?? [],
       )
-      .filter((hook) => hook.command?.includes("tacit-hook.mjs"));
+      .filter((hook) => hook.command?.includes("feynest-hook.mjs"));
 
     assert.equal(
       lifecycleHooks.length,
@@ -329,7 +329,7 @@ test("installSkillLinks creates Claude lifecycle hooks including Notification", 
 test("skips non-symlink entries (user-managed directories)", () => {
   const { home, sourceDir } = makeTempEnv();
 
-  const userDir = link(home, "claude", "hydra");
+  const userDir = link(home, "claude", "axiom");
   fs.mkdirSync(userDir, { recursive: true });
   fs.writeFileSync(path.join(userDir, "custom.md"), "user content");
 
@@ -345,7 +345,7 @@ test("skips non-symlink entries (user-managed directories)", () => {
 
 test("uninstall removes skills tracked in manifest even if missing from current bundle", () => {
   const { home, sourceDir, dir } = makeTempEnv([
-    "hydra",
+    "axiom",
     "code-review",
     "qa",
     "old-skill",
@@ -353,7 +353,7 @@ test("uninstall removes skills tracked in manifest even if missing from current 
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
   const newSourceDir = path.join(dir, "source-v2");
-  for (const name of ["hydra", "code-review", "qa"]) {
+  for (const name of ["axiom", "code-review", "qa"]) {
     const skillDir = path.join(newSourceDir, "skills", name);
     fs.mkdirSync(skillDir, { recursive: true });
   }
@@ -365,7 +365,7 @@ test("uninstall removes skills tracked in manifest even if missing from current 
   assert.equal(readManifest(home, "claude"), null);
 });
 
-test("uninstallSkillLinks removes tacit entries from codex hooks.json", () => {
+test("uninstallSkillLinks removes feynest entries from codex hooks.json", () => {
   const { home, sourceDir } = makeTempEnv();
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
@@ -374,7 +374,7 @@ test("uninstallSkillLinks removes tacit entries from codex hooks.json", () => {
 
   uninstallSkillLinks({ home, sourceDir });
 
-  // hooks.json should still exist but with no tacit entries
+  // hooks.json should still exist but with no feynest entries
   const hooks = JSON.parse(fs.readFileSync(hooksFile, "utf-8"));
   for (const event of [
     "PreToolUse",
@@ -387,8 +387,8 @@ test("uninstallSkillLinks removes tacit entries from codex hooks.json", () => {
     for (const entry of entries) {
       for (const h of entry.hooks ?? []) {
         assert.ok(
-          !h.command.includes("tacit-hook.mjs"),
-          `${event} still has tacit hook after uninstall`,
+          !h.command.includes("feynest-hook.mjs"),
+          `${event} still has feynest hook after uninstall`,
         );
       }
     }
@@ -561,7 +561,7 @@ test("installSkillLinks removes legacy Computer Use MCP registrations", () => {
     path.join(home, ".claude.json"),
     JSON.stringify({
       mcpServers: {
-        "tacit-computer-use": {
+        "feynest-computer-use": {
           type: "stdio",
           command: "node",
           args: ["/stale/mcp-computer-use-server/index.js"],
@@ -581,7 +581,7 @@ test("installSkillLinks removes legacy Computer Use MCP registrations", () => {
       "[mcp_servers.computer-use]",
       'command = "node"',
       'args = ["/stale/mcp-computer-use-server/index.js"]',
-      'env = { TACIT_COMPUTER_USE_STATE_FILE = "/old/state.json" }',
+      'env = { FEYNEST_COMPUTER_USE_STATE_FILE = "/old/state.json" }',
       "",
       "[mcp_servers.mempalace]",
       'command = "python3"',
@@ -594,7 +594,7 @@ test("installSkillLinks removes legacy Computer Use MCP registrations", () => {
   installSkillLinks({ home, sourceDir, appVersion: "0.18.0" });
 
   const claude = readClaudeGlobalConfig(home);
-  assert.equal("tacit-computer-use" in claude.mcpServers, false);
+  assert.equal("feynest-computer-use" in claude.mcpServers, false);
   assert.deepEqual(claude.mcpServers.mempalace, {
     type: "stdio",
     command: "python3",
@@ -602,7 +602,7 @@ test("installSkillLinks removes legacy Computer Use MCP registrations", () => {
   });
   const codexConfig = fs.readFileSync(path.join(codexDir, "config.toml"), "utf-8");
   assert.doesNotMatch(codexConfig, /\[mcp_servers\.computer-use\]/);
-  assert.doesNotMatch(codexConfig, /TACIT_COMPUTER_USE_/);
+  assert.doesNotMatch(codexConfig, /FEYNEST_COMPUTER_USE_/);
   assert.doesNotMatch(codexConfig, /mcp-computer-use-server/);
   assert.match(codexConfig, /\[mcp_servers\.mempalace\]/);
 });
@@ -645,7 +645,7 @@ test("installSkillLinks preserves unrelated global MCP servers", () => {
   assert.doesNotMatch(codexConfig, /\[mcp_servers\.computer-use\]/);
 });
 
-test("installSkillLinks preserves non-Tacit Codex computer-use MCP table", () => {
+test("installSkillLinks preserves non-Feynest Codex computer-use MCP table", () => {
   const { home, sourceDir } = makeTempEnv();
   const codexDir = path.join(home, ".codex");
   fs.mkdirSync(codexDir, { recursive: true });
@@ -654,7 +654,7 @@ test("installSkillLinks preserves non-Tacit Codex computer-use MCP table", () =>
     [
       "[mcp_servers.computer-use]",
       'command = "node"',
-      'args = ["/custom/non-tacit-computer-use/index.js"]',
+      'args = ["/custom/non-feynest-computer-use/index.js"]',
       'env = { CUSTOM_COMPUTER_USE = "1" }',
       "",
       "[mcp_servers.mempalace]",
@@ -669,11 +669,11 @@ test("installSkillLinks preserves non-Tacit Codex computer-use MCP table", () =>
 
   const codexConfig = fs.readFileSync(path.join(codexDir, "config.toml"), "utf-8");
   assert.match(codexConfig, /\[mcp_servers\.computer-use\]/);
-  assert.match(codexConfig, /\/custom\/non-tacit-computer-use\/index\.js/);
+  assert.match(codexConfig, /\/custom\/non-feynest-computer-use\/index\.js/);
   assert.match(codexConfig, /CUSTOM_COMPUTER_USE/);
   assert.match(codexConfig, /\[mcp_servers\.mempalace\]/);
   assert.doesNotMatch(codexConfig, /mcp-computer-use-server/);
-  assert.doesNotMatch(codexConfig, /TACIT_COMPUTER_USE_/);
+  assert.doesNotMatch(codexConfig, /FEYNEST_COMPUTER_USE_/);
 });
 
 test("installSkillLinks removes legacy Codex computer-use dotted keys", () => {
@@ -681,14 +681,14 @@ test("installSkillLinks removes legacy Codex computer-use dotted keys", () => {
   const codexDir = path.join(home, ".codex");
   fs.mkdirSync(codexDir, { recursive: true });
   const stalePath =
-    "/Applications/Tacit.app/Contents/Resources/mcp-computer-use-server/index.js";
+    "/Applications/Feynest.app/Contents/Resources/mcp-computer-use-server/index.js";
   fs.writeFileSync(
     path.join(codexDir, "config.toml"),
     [
       'model = "gpt-5"',
       `mcp_servers.computer-use.command = "node"`,
       `mcp_servers.computer-use.args = ["${stalePath}"]`,
-      'mcp_servers.computer-use.env = { TACIT_COMPUTER_USE_STATE_FILE = "/old/state.json" }',
+      'mcp_servers.computer-use.env = { FEYNEST_COMPUTER_USE_STATE_FILE = "/old/state.json" }',
       "",
       "[mcp_servers.mempalace]",
       'command = "python3"',
@@ -703,11 +703,11 @@ test("installSkillLinks removes legacy Codex computer-use dotted keys", () => {
   const codexConfig = fs.readFileSync(path.join(codexDir, "config.toml"), "utf-8");
   assert.doesNotMatch(codexConfig, /mcp_servers\.computer-use\./);
   assert.doesNotMatch(codexConfig, /mcp-computer-use-server/);
-  assert.doesNotMatch(codexConfig, /TACIT_COMPUTER_USE_/);
+  assert.doesNotMatch(codexConfig, /FEYNEST_COMPUTER_USE_/);
   assert.match(codexConfig, /\[mcp_servers\.mempalace\]/);
 });
 
-test("installSkillLinks preserves non-Tacit Codex computer-use dotted keys", () => {
+test("installSkillLinks preserves non-Feynest Codex computer-use dotted keys", () => {
   const { home, sourceDir } = makeTempEnv();
   const codexDir = path.join(home, ".codex");
   fs.mkdirSync(codexDir, { recursive: true });
@@ -716,7 +716,7 @@ test("installSkillLinks preserves non-Tacit Codex computer-use dotted keys", () 
     [
       'model = "gpt-5"',
       `mcp_servers.computer-use.command = "node"`,
-      'mcp_servers.computer-use.args = ["/custom/non-tacit-computer-use/index.js"]',
+      'mcp_servers.computer-use.args = ["/custom/non-feynest-computer-use/index.js"]',
       'mcp_servers.computer-use.env = { CUSTOM_COMPUTER_USE = "1" }',
       "",
     ].join("\n"),
@@ -727,10 +727,10 @@ test("installSkillLinks preserves non-Tacit Codex computer-use dotted keys", () 
 
   const codexConfig = fs.readFileSync(path.join(codexDir, "config.toml"), "utf-8");
   assert.match(codexConfig, /mcp_servers\.computer-use\.command = "node"/);
-  assert.match(codexConfig, /\/custom\/non-tacit-computer-use\/index\.js/);
+  assert.match(codexConfig, /\/custom\/non-feynest-computer-use\/index\.js/);
   assert.match(codexConfig, /CUSTOM_COMPUTER_USE/);
   assert.doesNotMatch(codexConfig, /mcp-computer-use-server/);
-  assert.doesNotMatch(codexConfig, /TACIT_COMPUTER_USE_/);
+  assert.doesNotMatch(codexConfig, /FEYNEST_COMPUTER_USE_/);
 });
 
 test("uninstallSkillLinks removes global Computer Use MCP registration", () => {
@@ -740,7 +740,7 @@ test("uninstallSkillLinks removes global Computer Use MCP registration", () => {
     path.join(home, ".claude.json"),
     JSON.stringify({
       mcpServers: {
-        "tacit-computer-use": {
+        "feynest-computer-use": {
           type: "stdio",
           command: "node",
           args: ["/stale/mcp-computer-use-server/index.js"],
@@ -757,7 +757,7 @@ test("uninstallSkillLinks removes global Computer Use MCP registration", () => {
       "[mcp_servers.computer-use]",
       'command = "node"',
       'args = ["/stale/mcp-computer-use-server/index.js"]',
-      'env = { TACIT_COMPUTER_USE_STATE_FILE = "/old/state.json" }',
+      'env = { FEYNEST_COMPUTER_USE_STATE_FILE = "/old/state.json" }',
       "",
     ].join("\n"),
     "utf-8",
@@ -786,21 +786,21 @@ test("installSkillLinks heals legacy orphan computer-use keys in codex config.to
   fs.mkdirSync(codexDir, { recursive: true });
 
   const stalePath =
-    "/Applications/Tacit.app/Contents/Resources/mcp-computer-use-server/index.js";
+    "/Applications/Feynest.app/Contents/Resources/mcp-computer-use-server/index.js";
   const polluted = [
     'model = "gpt-4"',
     "",
     "[features]",
     "apply_patch = true",
     `args = ["${stalePath}"]`,
-    'env = { TACIT_COMPUTER_USE_STATE_FILE = "/old/state.json", TACIT_PORT_FILE = "/old/port" }',
+    'env = { FEYNEST_COMPUTER_USE_STATE_FILE = "/old/state.json", FEYNEST_PORT_FILE = "/old/port" }',
     `args = ["${stalePath}"]`,
-    'env = { TACIT_COMPUTER_USE_STATE_FILE = "/older/state.json" }',
+    'env = { FEYNEST_COMPUTER_USE_STATE_FILE = "/older/state.json" }',
     "",
     "[mcp_servers.computer-use]",
     'command = "node"',
     `args = ["${stalePath}"]`,
-    'env = { TACIT_COMPUTER_USE_STATE_FILE = "/old/state.json" }',
+    'env = { FEYNEST_COMPUTER_USE_STATE_FILE = "/old/state.json" }',
     "",
   ].join("\n");
   fs.writeFileSync(path.join(codexDir, "config.toml"), polluted);
@@ -895,13 +895,13 @@ test("installSkillLinks creates codex hooks.json with all 5 events", () => {
     assert.ok(hooks.hooks[event], `missing hook event: ${event}`);
     assert.equal(hooks.hooks[event].length, 1);
     assert.ok(
-      hooks.hooks[event][0].hooks[0].command.includes("tacit-hook.mjs"),
-      `${event} hook command missing tacit-hook.mjs`,
+      hooks.hooks[event][0].hooks[0].command.includes("feynest-hook.mjs"),
+      `${event} hook command missing feynest-hook.mjs`,
     );
   }
 });
 
-// ── Hooks left behind by the TermCanvas → Tacit rename ──────────────────
+// ── Hooks left behind by the TermCanvas → Feynest rename ──────────────────
 
 const CODEX_EVENTS = ["PreToolUse", "PermissionRequest", "PostToolUse", "SessionStart", "Stop", "UserPromptSubmit"];
 const LEGACY_COMMAND = "node '/Users/me/termcanvas/skills/scripts/termcanvas-hook.mjs'";
@@ -935,7 +935,7 @@ test("ensureSkillLinks removes TermCanvas-era Codex hooks and keeps the user's o
     const commands = commandsFor(hooksFile, event);
     assert.ok(!commands.some((c) => c.includes("termcanvas-hook.mjs")), `${event} kept the TermCanvas hook`);
     assert.equal(commands[0], USER_COMMAND, `${event} lost the user's own hook`);
-    assert.ok(commands[1]?.includes("tacit-hook.mjs"), `${event} has no Tacit hook`);
+    assert.ok(commands[1]?.includes("feynest-hook.mjs"), `${event} has no Feynest hook`);
     assert.equal(commands.length, 2);
   }
 });
@@ -950,14 +950,14 @@ test("ensureSkillLinks removes TermCanvas-era Claude hooks", () => {
 
   const commands = commandsFor(settingsFile, "Stop");
   assert.ok(!commands.some((c) => c.includes("termcanvas-hook.mjs")));
-  assert.equal(commands.filter((c) => c.includes("tacit-hook.mjs")).length, 1);
+  assert.equal(commands.filter((c) => c.includes("feynest-hook.mjs")).length, 1);
 });
 
-test("Codex trust records name the position Tacit's hook actually occupies", () => {
+test("Codex trust records name the position Feynest's hook actually occupies", () => {
   const { home, sourceDir } = makeTempEnv();
   const hooksFile = path.join(home, ".codex", "hooks.json");
   fs.mkdirSync(path.dirname(hooksFile), { recursive: true });
-  // The user's own hook comes first, so Tacit's lands at group 1.
+  // The user's own hook comes first, so Feynest's lands at group 1.
   fs.writeFileSync(
     hooksFile,
     JSON.stringify({ hooks: Object.fromEntries(CODEX_EVENTS.map((event) => [event, [group(USER_COMMAND)]])) }),
@@ -990,7 +990,7 @@ test("uninstallSkillLinks also removes TermCanvas-era Codex hooks", () => {
 // asks for a review again on every launch. If a Codex update changes how it
 // hashes, this is the test that says so.
 test("codex hook trust hashes match what Codex computes", () => {
-  const command = "node '/Users/openclaw/tacit/skills/scripts/tacit-hook.mjs'";
+  const command = "node '/Users/openclaw/tacit/skills/scripts/tacit-hook.mjs'"; // recorded before the rename
   const fromCodex = {
     PreToolUse: "sha256:5b591ed264b63bf300ec883e1d178798b41aeb5d2533819c6f1d264aba6cb881",
     PostToolUse: "sha256:081f58802d1f549d546593205a0f15c82a26ee1620b29248186b0539c8432cf6",
@@ -1001,4 +1001,49 @@ test("codex hook trust hashes match what Codex computes", () => {
   for (const [event, hash] of Object.entries(fromCodex)) {
     assert.equal(codexCommandHookHash(event as keyof typeof fromCodex, command), hash, event);
   }
+});
+
+const TACIT_COMMAND = "node '/Applications/Tacit.app/Contents/Resources/skills/scripts/tacit-hook.mjs'";
+
+test("Feynest replaces Tacit's Claude hooks and plugin entry, and keeps the user's own", () => {
+  const { home, sourceDir } = makeTempEnv();
+  const settingsFile = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  fs.writeFileSync(
+    settingsFile,
+    JSON.stringify({ enabledPlugins: { "tacit@tacit": true, "other@market": true }, hooks: { Stop: [group(USER_COMMAND), group(TACIT_COMMAND)] } }),
+  );
+
+  ensureSkillLinks({ home, sourceDir, appVersion: "0.47.0" });
+
+  const settings = JSON.parse(fs.readFileSync(settingsFile, "utf-8"));
+  assert.equal(settings.enabledPlugins["tacit@tacit"], undefined);
+  assert.equal(settings.enabledPlugins["other@market"], true);
+  assert.equal(settings.enabledPlugins["feynest@feynest"], true);
+  const commands = commandsFor(settingsFile, "Stop");
+  assert.ok(!commands.some((c) => c.includes("tacit-hook.mjs")), "kept Tacit's hook");
+  assert.equal(commands[0], USER_COMMAND);
+  assert.equal(commands.filter((c) => c.includes("feynest-hook.mjs")).length, 1);
+});
+
+test("Feynest removes the skill links Tacit made that it no longer ships, and only those", () => {
+  const { home, sourceDir } = makeTempEnv();
+  const skillsDir = path.join(home, ".claude", "skills");
+  fs.mkdirSync(skillsDir, { recursive: true });
+  const oldApp = path.join(home, "Tacit.app", "skills");
+  for (const name of ["hydra", "using-tacit", "qa"]) {
+    fs.mkdirSync(path.join(oldApp, name), { recursive: true });
+    fs.symlinkSync(path.join(oldApp, name), path.join(skillsDir, name));
+  }
+  fs.mkdirSync(path.join(skillsDir, "my-own-skill"));
+  fs.writeFileSync(path.join(skillsDir, ".tacit-skills.json"), JSON.stringify({ version: "0.46.0", skills: ["hydra", "using-tacit", "qa"] }));
+
+  ensureSkillLinks({ home, sourceDir, appVersion: "0.47.0" });
+
+  assert.ok(!fs.existsSync(path.join(skillsDir, "hydra")));
+  assert.ok(!fs.existsSync(path.join(skillsDir, "using-tacit")));
+  assert.ok(!fs.existsSync(path.join(skillsDir, ".tacit-skills.json")));
+  assert.equal(fs.readlinkSync(path.join(skillsDir, "qa")), path.join(sourceDir, "skills", "qa"));
+  assert.ok(fs.lstatSync(path.join(skillsDir, "axiom")).isSymbolicLink());
+  assert.ok(fs.statSync(path.join(skillsDir, "my-own-skill")).isDirectory());
 });

@@ -7,7 +7,7 @@ eight session chunks, with 52 positive questions and eight negatives.
 
 | Retriever | Hit@1 | Hit@5 | Unrelated questions empty | Forbidden hits |
 | --- | ---: | ---: | ---: | ---: |
-| Current Tacit recall | 55.77% | 78.85% | 0/8 | 0/8 |
+| Current Feynest recall | 55.77% | 78.85% | 0/8 | 0/8 |
 | Gated keyword-only | 5.77% | 9.62% | 8/8 | 0/8 |
 | Gated hybrid | 46.15% | 59.62% | 8/8 | 0/8 |
 
@@ -29,6 +29,6 @@ The benchmark used `loadHeldout` with the original notes and sessions and
 the newly frozen question file. It used `runEngine` and the existing
 current-recall and gated-engine adapters with default parameters, once per
 retriever. The aggregate is at
-`/private/tmp/tacit-engine-blind-final.F2JATq/aggregate.json` on the test
+`/private/tmp/feynest-engine-blind-final.F2JATq/aggregate.json` on the test
 machine. This set has now been evaluated. Use a fresh independently authored
 set for the next blind acceptance run after any tuning.

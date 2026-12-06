@@ -16,7 +16,7 @@ export function JobOutputTile({ source }: { source: { terminalId: string; jobId:
   useEffect(() => {
     let active = true;
     if (!useManagerChatStore.getState().transcripts[source.terminalId]) {
-      void window.tacit.chat.snapshot(source.terminalId).then((snapshot) => {
+      void window.feynest.chat.snapshot(source.terminalId).then((snapshot) => {
         if (active) useManagerChatStore.getState().hydrate(source.terminalId, snapshot.events);
       }).catch(() => useNotificationStore.getState().notify("warn", t.jobBar.outputGone));
     }
@@ -26,7 +26,7 @@ export function JobOutputTile({ source }: { source: { terminalId: string; jobId:
   useEffect(() => {
     let active = true;
     const read = async () => {
-      const text = await window.tacit.chat.jobOutput(source.terminalId, source.jobId).catch(() => null);
+      const text = await window.feynest.chat.jobOutput(source.terminalId, source.jobId).catch(() => null);
       if (active) setOutput(text);
     };
     void read();
@@ -37,7 +37,7 @@ export function JobOutputTile({ source }: { source: { terminalId: string; jobId:
     if (pre.current && follow.current) pre.current.scrollTop = pre.current.scrollHeight;
   }, [output]);
   const stop = async () => {
-    if (!(await window.tacit.chat.stopJob(source.terminalId, source.jobId).catch(() => false)))
+    if (!(await window.feynest.chat.stopJob(source.terminalId, source.jobId).catch(() => false)))
       useNotificationStore.getState().notify("warn", t.jobBar.stopFailed);
   };
   return <div className="flex min-h-0 flex-1 flex-col nopan nodrag nowheel" data-job-output>

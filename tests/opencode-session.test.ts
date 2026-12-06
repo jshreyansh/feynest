@@ -54,7 +54,7 @@ function writeOpenCodeV2Db(dbPath: string): DatabaseSync {
 }
 
 function withV2Db(run: (dbPath: string, homeDir: string, db: DatabaseSync) => void): void {
-  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-opencode-v2-"));
+  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-opencode-v2-"));
   const previousXdgData = process.env.XDG_DATA_HOME;
   process.env.XDG_DATA_HOME = path.join(homeDir, ".local", "share");
   const dbPath = path.join(homeDir, ".local", "share", "opencode", "opencode.db");

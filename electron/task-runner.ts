@@ -142,7 +142,7 @@ export class TaskRunner {
   /** Edits waiting to be told, with the task as its agents know it. */
   /** What each chat waits on you for. */
   private readonly chatWaits = new Map<string, Set<string>>();
-  /** Requests Tacit is acting on now. */
+  /** Requests Feynest is acting on now. */
   private readonly reaching = new Set<string>();
   private readonly telling = new Map<string, { from: Task; timer: ReturnType<typeof setTimeout> }>();
   /** Started again with the app: nothing is typed into one until it has had a turn. */
@@ -221,7 +221,7 @@ export class TaskRunner {
   private signal(task: Task, tryId: string, s: T.Signal): Task {
     const before = this.deps.store.get(task.workdesk, task.id);
     if (!before) return task;
-    const after = this.change(before, "tacit", (t, ctx) => T.signal(t, ctx, tryId, s));
+    const after = this.change(before, "feynest", (t, ctx) => T.signal(t, ctx, tryId, s));
     const ended = (t: Task) => !T.isActive(T.tryOf(t, tryId)?.state ?? "stopped");
     if (ended(after) && !ended(before)) this.over(after, tryId);
     return after;
@@ -233,7 +233,7 @@ export class TaskRunner {
     const began = this.tokensAt.get(tryId);
     const now = this.deps.tokens(t.terminal);
     this.tokensAt.delete(tryId);
-    if (began !== undefined && now !== null && now > began) this.change(task, "tacit", (x) => ({ ...x, tries: x.tries.map((y) => (y.id === tryId ? { ...y, tokens: (y.tokens ?? 0) + now - began } : y)) }));
+    if (began !== undefined && now !== null && now > began) this.change(task, "feynest", (x) => ({ ...x, tries: x.tries.map((y) => (y.id === tryId ? { ...y, tokens: (y.tokens ?? 0) + now - began } : y)) }));
     setTimeout(() => void this.pump(t.terminal), 0).unref?.();
   }
 
@@ -270,7 +270,7 @@ export class TaskRunner {
     const saved = this.change(task, req.by, (t, ctx) => {
       const next = T.handOver(t, ctx, { part, terminal: to.id, name: to.name, queued, ...(to.worktree ? { worktree: to.worktree } : {}), ...(shared ? { shared } : {}), ...(req.note?.trim() ? { note: req.note.trim().slice(0, 2000) } : {}), ...(req.allowed !== undefined ? { allowed: req.allowed } : {}) });
       // Said on the task, so nobody reads the work as done in the task's folder.
-      return outside ? { ...next, history: [...next.history, { at: ctx.at, by: "tacit" as const, text: `${to.name} works in ${to.worktree ?? "no folder"}, not the task's folder ${t.folder}` }] } : next;
+      return outside ? { ...next, history: [...next.history, { at: ctx.at, by: "feynest" as const, text: `${to.name} works in ${to.worktree ?? "no folder"}, not the task's folder ${t.folder}` }] } : next;
     });
     const tryId = saved.tries.at(-1)!.id;
     if (had) void this.halt(had.terminal);
@@ -297,7 +297,7 @@ export class TaskRunner {
   private isAbout(terminal: string, task: Pick<Task, "workdesk" | "id">): void {
     this.about.set(terminal, { task: `${task.workdesk}/${task.id}`, at: this.deps.now() });
   }
-  /** Tacit is typing something in that's about no task: another agent's question, say. */
+  /** Feynest is typing something in that's about no task: another agent's question, say. */
   spokenTo(terminal: string): void {
     this.about.set(terminal, { task: "", at: this.deps.now() });
   }
@@ -400,13 +400,13 @@ export class TaskRunner {
       // Whoever asked has gone. Anyone on it now is told; nobody, and it waits for the next brief.
       const live = T.activeTries(saved).filter((t) => T.isLive(t.state) && (!asked.part || t.part === null || t.part === asked.part));
       for (const t of live) void this.tell(t.terminal, `Task T-${saved.n}. Decided: ${one(asked.text, 500)} ${text.trim()}`, saved);
-      if (live.length) this.change(saved, "tacit", (t) => ({ ...t, decisions: t.decisions.map((d) => (d.id === requestId ? { ...d, pending: false } : d)) }));
+      if (live.length) this.change(saved, "feynest", (t) => ({ ...t, decisions: t.decisions.map((d) => (d.id === requestId ? { ...d, pending: false } : d)) }));
     }
     return this.deps.store.get(workdesk, id) ?? saved;
   }
-  /** You said Go ahead: Tacit does it, once. Refused, the request stays as it was. */
+  /** You said Go ahead: Feynest does it, once. Refused, the request stays as it was. */
   private async doReach(workdesk: string, id: string, r: TaskRequest): Promise<string> {
-    if (this.reaching.has(r.id)) throw new T.TaskError("Tacit is doing it", 409);
+    if (this.reaching.has(r.id)) throw new T.TaskError("Feynest is doing it", 409);
     const task = this.deps.store.get(workdesk, id);
     const t = task && T.tryOf(task, r.try);
     const asker = t && (await this.deps.terminal(t.terminal));
@@ -428,8 +428,8 @@ export class TaskRunner {
     const sent = await this.tell(t.terminal, `Task T-${task.n}. ${text}`, task, `answer|${r.id}`);
     if (sent.waiting) return;
     // It isn't there to be told, and nothing says it will be.
-    if (!sent.ok && !T.isLive(t.state)) this.change(task, "tacit", (x) => T.keepForBrief(x, r.id));
-    else this.change(task, "tacit", (x, ctx) => T.answered(x, ctx, r.id, sent.ok ? undefined : (sent.detail ?? "It couldn't be typed in")));
+    if (!sent.ok && !T.isLive(t.state)) this.change(task, "feynest", (x) => T.keepForBrief(x, r.id));
+    else this.change(task, "feynest", (x, ctx) => T.answered(x, ctx, r.id, sent.ok ? undefined : (sent.detail ?? "It couldn't be typed in")));
   }
 
   async say(workdesk: string, id: string, text: string, by: T.Actor, byName: string, tryId?: string, fileIds: readonly string[] = []): Promise<Task> {
@@ -442,7 +442,7 @@ export class TaskRunner {
     const words = [text.trim() ? `The user says: ${text.trim()}` : "The user sent files.", files.length ? `Attached (also on the task):\n${T.filesText(files)}` : ""].filter(Boolean).join("\n\n");
     // It starts again with what you say, so a stop you've answered isn't one any more.
     const sent = await this.tell(t.terminal, `Task T-${saved.n}. ${words}`, saved, `say|${m.id}`, imagesOf(files));
-    if (!sent.waiting) return this.deps.store.change(workdesk, id, "tacit", (x) => T.posted(x, m.id, sent.ok));
+    if (!sent.waiting) return this.deps.store.change(workdesk, id, "feynest", (x) => T.posted(x, m.id, sent.ok));
     return saved;
   }
 
@@ -452,16 +452,16 @@ export class TaskRunner {
     if (!what || !this.deps.store.get(workdesk, id)) return;
     if (terminal) this.isAbout(terminal, { workdesk, id });
     if (kind === "brief") this.delivered({ workdesk, id }, what);
-    else if (kind === "answer") this.deps.store.change(workdesk, id, "tacit", (t, ctx) => T.answered(t, ctx, what));
-    else if (kind === "say") this.deps.store.change(workdesk, id, "tacit", (t) => T.posted(t, what, true));
+    else if (kind === "answer") this.deps.store.change(workdesk, id, "feynest", (t, ctx) => T.answered(t, ctx, what));
+    else if (kind === "say") this.deps.store.change(workdesk, id, "feynest", (t) => T.posted(t, what, true));
   }
   mailFailed(tag: string, why: string): void {
     const [kind, workdesk, id, what] = tag.split("|");
     const task = what ? this.deps.store.get(workdesk, id) : null;
     if (!task) return;
     if (kind === "brief") this.signal(task, what, { saw: "undelivered", why });
-    else if (kind === "answer") this.change(task, "tacit", (t, ctx) => T.answered(t, ctx, what, why));
-    else if (kind === "say") this.change(task, "tacit", (t) => T.posted(t, what, false));
+    else if (kind === "answer") this.change(task, "feynest", (t, ctx) => T.answered(t, ctx, what, why));
+    else if (kind === "say") this.change(task, "feynest", (t) => T.posted(t, what, false));
   }
 
   /** You changed the brief: whoever's on it hears what changed, once you've stopped typing. */
@@ -887,7 +887,7 @@ export class TaskRunner {
     const task = this.back(found, me);
     const t = this.speaking(task, me);
     if (me.manager) throw new T.TaskError("You're the workdesk manager: use spawn_terminal, or send_prompt_to_node.", 409);
-    if (!me.here) throw new T.TaskError("Your workdesk isn't the one open in Tacit, so nothing can be opened on it now.", 409);
+    if (!me.here) throw new T.TaskError("Your workdesk isn't the one open in Feynest, so nothing can be opened on it now.", 409);
     const body = (raw ?? {}) as Record<string, unknown>;
     const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
     const message = str(body.message);
@@ -968,7 +968,7 @@ export class TaskRunner {
     if (!task.report || !t?.worktree || task.report.files.length === 0 || task.landed?.state === "pushed") return;
     const state = await this.deps.landed(t.worktree, task.report.files.map((f) => f.path), Date.parse(t.at)).catch(() => null);
     if (!state || state === this.deps.store.get(task.workdesk, task.id)?.landed?.state) return;
-    this.change(task, "tacit", (x, ctx) => ({ ...x, landed: { state, at: ctx.at } }));
+    this.change(task, "feynest", (x, ctx) => ({ ...x, landed: { state, at: ctx.at } }));
   }
   /** The board opened: finished work that hasn't been pushed is looked at again. */
   async refreshLanded(workdesk: string): Promise<void> {

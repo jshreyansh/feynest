@@ -1,6 +1,6 @@
 # Agent context and token efficiency
 
-Tacit adds coordination to native agents. It must not turn display history into
+Feynest adds coordination to native agents. It must not turn display history into
 model context, replay full worker logs into managers, or treat cached input as
 fresh input or as account allowance.
 
@@ -11,7 +11,7 @@ them using each agent's native instruction mechanism, or MCP server instructions
 when native injection is unavailable. Both terminal and chat launches use this
 path. Native CLI memory and repository instructions remain owned by the CLI.
 
-Worker launches defer Tacit fact/reference bodies to `recall`; titles and lookup
+Worker launches defer Feynest fact/reference bodies to `recall`; titles and lookup
 references stay available. Preferences, decisions, how-tos, handover and native
 memory retain the existing briefing treatment and budget. This is progressive
 retrieval, not deletion of task requirements. `shared/task.ts` retains the full
@@ -19,7 +19,7 @@ assignment, checks, permissions and decisions; other parts may be abbreviated,
 and `get_task` retains the full record. The manager briefing recommends direct
 work for small tasks and bounded delegation with concise reports.
 
-`TACIT_MEMORY_DELIVERED` prevents the MCP server repeating memory guidance that
+`FEYNEST_MEMORY_DELIVERED` prevents the MCP server repeating memory guidance that
 already reached the agent through native instructions. Codex's MCP environment
 is filtered: both this marker and the fallback memory file must be forwarded
 explicitly through its MCP configuration. Its user's developer instructions are
@@ -35,7 +35,7 @@ initialization; ACP advertises available commands. Codex uses its native
 `thread/compact/start` operation and withdraws support on an unknown-method
 response. Future drivers can omit compaction and keep ordinary chat working.
 
-`window.tacit.chat.compact(terminalId)` reaches narrowly validated main-process
+`window.feynest.chat.compact(terminalId)` reaches narrowly validated main-process
 handlers in `electron/manager-chat/context-ipc.ts`. It cannot accept arbitrary
 commands or paths. Only the app's own window may invoke these operations.
 
@@ -80,7 +80,7 @@ zero right after compaction) it is unknown and nothing is shown.
   composer. It offers Compact now and Start fresh (the manager: a new manager
   of the same agent, which starts from the handover note; a worker: a new
   agent in its folder with a short follow-up).
-- Compact now in a terminal goes through `window.tacit.composer.compactAgent`
+- Compact now in a terminal goes through `window.feynest.composer.compactAgent`
   → `terminal:compact-agent`, which types the fixed `/compact` through the
   composer submit path only when: the PTY belongs to that terminal; the
   agent is Claude or Codex; the agent process is live (the PTY's own process
@@ -106,19 +106,19 @@ not disable the CLI's own compaction or change an already running process.
 Chats retain their separate context policy described above; OpenCode and
 agents typed manually into a shell keep their native defaults.
 
-The renderer sends the choice through the typed `window.tacit.terminal.create`
+The renderer sends the choice through the typed `window.feynest.terminal.create`
 API. Main validates the choice and the calling window/frame, then uses
 `electron/auto-compact-launch.ts` to inspect existing provider settings. Explicit
 environment settings, compaction arguments and settings files take priority;
 ancestor project settings are checked too. A matching setting in any scanned
-Codex profile conservatively preserves that config. If inspection fails (including malformed Claude JSON), Tacit skips its optional
+Codex profile conservatively preserves that config. If inspection fails (including malformed Claude JSON), Feynest skips its optional
 override for that launch and shows a warning naming the file. Native agent
 settings still apply, and the debug log records the reason.
 
 `shared/auto-compact.ts` adds Claude's `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or
 Codex's global `-c model_auto_compact_token_limit=...` before its command,
 including `resume`. The CLIs decide when to compact during their own work;
-Tacit does not inject `/compact` into a busy terminal. Claude reserves a
+Feynest does not inject `/compact` into a busy terminal. Claude reserves a
 summary buffer inside its window (33k in the tested 2.1.332 build), so the
 target is not an exact trigger. Model limits may also cause earlier compaction.
 See [Claude's window rules](https://code.claude.com/docs/en/model-config#context-window-and-auto-compaction)
@@ -168,7 +168,7 @@ benchmark remain separate validation from fixture-based UI/protocol tests.
 
 ## Sources of the design
 
-The integration is implemented within Tacit's existing layers. Patterns checked:
+The integration is implemented within Feynest's existing layers. Patterns checked:
 
 - [T3 Claude adapter](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts)
   and [Codex adapter](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts):

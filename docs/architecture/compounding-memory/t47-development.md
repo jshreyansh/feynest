@@ -84,7 +84,7 @@ independent evaluator to assess.
 pnpm exec tsx --test --test-concurrency=2 tests/memory-search.test.ts \
   tests/memory-engine.test.ts tests/recall.test.ts tests/compounding-memory-eval.test.ts
 pnpm exec tsx eval/memory/compounding/development/notes.ts /private/tmp/t47-notes.json
-TACIT_ENGINE_EVAL_INDEX=/private/tmp/t47-pilot.sqlite pnpm exec tsx \
+FEYNEST_ENGINE_EVAL_INDEX=/private/tmp/t47-pilot.sqlite pnpm exec tsx \
   eval/memory/compounding/retrieval.ts --sets pilot --engines today-recall \
   --engine ./eval/memory/compounding/subjects/engine-retrieval.ts \
   --out /private/tmp/t47-pilot-results

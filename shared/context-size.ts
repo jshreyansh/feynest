@@ -48,7 +48,7 @@ export function formatContextTokens(n: number): string {
 }
 
 /**
- * Whether Tacit may type the agent's own /compact into its terminal now, and
+ * Whether Feynest may type the agent's own /compact into its terminal now, and
  * if not, why. Only between turns (never mid-turn, never at a permission
  * prompt, which typing would answer) and never over something the person
  * has typed and not sent.

@@ -9,7 +9,7 @@ import { TranscriptKeeper } from "../electron/transcript-keeper";
 import { transcriptPath } from "../shared/capture";
 
 function tempDir(name: string): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `tacit-transcripts-${name}-`));
+  return fs.mkdtempSync(path.join(os.tmpdir(), `feynest-transcripts-${name}-`));
 }
 
 test("a Claude transcript and its subagents are copied under the record, masked", async () => {

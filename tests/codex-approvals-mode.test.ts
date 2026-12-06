@@ -68,7 +68,7 @@ test("Full access answers sandbox asks, never an MCP tool's prompt", () => {
   const state = createCodexStreamState();
   parseCodexMessage(state, commandAsk(1));
   parseCodexMessage(state, { id: 2, method: "item/permissions/requestApproval", params: { permissions: { network: { enabled: true } }, reason: "network" } });
-  parseCodexMessage(state, { id: 3, method: "mcpServer/elicitation/request", params: { serverName: "tacit", message: 'Allow tool "browser_eval"?', _meta: { codex_approval_kind: "mcp_tool_call" } } });
+  parseCodexMessage(state, { id: 3, method: "mcpServer/elicitation/request", params: { serverName: "feynest", message: 'Allow tool "browser_eval"?', _meta: { codex_approval_kind: "mcp_tool_call" } } });
   assert.equal(fullAccessAllows(state.approvals.get("codex-1")!), true);
   assert.equal(fullAccessAllows(state.approvals.get("codex-2")!), true);
   assert.equal(fullAccessAllows(state.approvals.get("codex-3")!), false);
@@ -146,7 +146,7 @@ test("picking Full access mid-turn allows the card showing and the turn's next a
   assert.deepEqual(shown?.kind === "settings" && [shown.settings.mode, shown.settings.appliedMode], ["full-access", "auto"]);
 
   fake.send(commandAsk(8));
-  fake.send({ id: 9, method: "mcpServer/elicitation/request", params: { serverName: "tacit", message: 'Allow tool "browser_eval"?', _meta: { codex_approval_kind: "mcp_tool_call" } } });
+  fake.send({ id: 9, method: "mcpServer/elicitation/request", params: { serverName: "feynest", message: 'Allow tool "browser_eval"?', _meta: { codex_approval_kind: "mcp_tool_call" } } });
   await tick();
   assert.deepEqual(answerTo(fake.sent, 8), { decision: "accept" }, "the turn's next ask is allowed too");
   assert.ok(!events.some((e) => e.kind === "approval_request" && e.requestId === "codex-8"), "and never shown");
@@ -183,7 +183,7 @@ test("Always on a card with a rule sends the rule to Codex", async () => {
 });
 
 test("a chat keeps the mode picked for it, Full access too, across a restart; Plan isn't kept", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-chat-modes-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-chat-modes-"));
   try {
     const file = path.join(dir, "chat-modes.json");
     fs.writeFileSync(file, JSON.stringify({ codex: "auto" }));

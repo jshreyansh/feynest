@@ -7,8 +7,8 @@
 window.MEM = (() => {
   const SCOPES = {
     you: { label: "You", place: "Every workdesk", hint: "Your preferences. They follow you to every workdesk.", color: "var(--s-you)" },
-    workdesk: { label: "Workdesk", place: "Tacit development", hint: "Goals and decisions for this workdesk.", color: "var(--s-desk)" },
-    folder: { label: "Folder", place: "tacit", hint: "What every agent should know about this repository.", color: "var(--s-folder)" },
+    workdesk: { label: "Workdesk", place: "Feynest development", hint: "Goals and decisions for this workdesk.", color: "var(--s-desk)" },
+    folder: { label: "Folder", place: "feynest", hint: "What every agent should know about this repository.", color: "var(--s-folder)" },
     worktree: { label: "Worktree", place: "compounding-memory", hint: "True on this branch only.", color: "var(--s-tree)" },
   };
   const SCOPE_ORDER = ["you", "workdesk", "folder", "worktree"];
@@ -99,15 +99,15 @@ window.MEM = (() => {
     },
     {
       id: "w-qwen", scope: "workdesk", kind: "decision", status: "outdated", version: 1,
-      title: "The curator runs on a local Qwen3 model that Tacit downloads",
+      title: "The curator runs on a local Qwen3 model that Feynest downloads",
       rule: "Offer one local model as a one-click download; it runs only when the Mac is idle.",
       why: "From the 2 Dec plan: try a local model and OpenCode side by side.",
       learnedBy: "Alex", from: "T-38", fromWhen: "2 Dec, 16:17", updated: "2 Dec", used: 7, lastUsed: "3 Dec, 07:58",
-      replacedBy: "w-curator", replacedHow: "Tacit inferred it: the newer decision covers the same choice. Check it's right.", replacedAt: "3 Dec, 08:30", inferred: true,
+      replacedBy: "w-curator", replacedHow: "Feynest inferred it: the newer decision covers the same choice. Check it's right.", replacedAt: "3 Dec, 08:30", inferred: true,
     },
     {
       id: "w-engine", scope: "workdesk", kind: "decision", status: "active", version: 1,
-      title: "Memory engine: the Node hybrid built into Tacit",
+      title: "Memory engine: the Node hybrid built into Feynest",
       rule: "Keyword search (SQLite FTS5) plus local meaning search, in-process. No Python sidecar.",
       why: "Pilot hit@5 77% vs MemPalace 67%; 7 ms per query; the embedding model can be swapped as open models improve.",
       learnedBy: "you", from: "T-34", fromWhen: "2 Dec, 06:26", updated: "2 Dec", used: 11, lastUsed: "Today",
@@ -116,7 +116,7 @@ window.MEM = (() => {
       id: "w-open", scope: "workdesk", kind: "decision", status: "active", version: 1,
       title: "Any memory engine must be open source and self-hostable",
       rule: "No paid SDK or hosted memory service. Look at Supermemory, Mem0 and MemPalace for ideas.",
-      why: "Memory is core to Tacit; it should improve as those projects improve.",
+      why: "Memory is core to Feynest; it should improve as those projects improve.",
       learnedBy: "Alex", from: "Manager chat", fromWhen: "2 Dec, 16:48", updated: "2 Dec", used: 8, lastUsed: "Today",
     },
     {
@@ -127,10 +127,10 @@ window.MEM = (() => {
       learnedBy: "Claude 7", from: "Manager chat", fromWhen: "3 Dec, 05:40", updated: "3 Dec", used: 3, lastUsed: "12 min ago",
     },
 
-    // ── Folder: tacit ──────────────────────────────────────────────────────
+    // ── Folder: feynest ──────────────────────────────────────────────────────
     {
       id: "f-boundary", scope: "folder", kind: "decision", status: "active", version: 3,
-      title: "System access reaches React only through window.tacit",
+      title: "System access reaches React only through window.feynest",
       rule: "React never imports Electron, IPC or Node. Every capability goes through the typed preload API, one narrow handler each.",
       why: "Least-privilege IPC; read docs/architecture/platform-boundary.md before adding a capability.",
       learnedBy: "you", from: "CLAUDE.md", fromWhen: "14 Nov", updated: "28 Nov", used: 58, lastUsed: "Today",
@@ -149,7 +149,7 @@ window.MEM = (() => {
     {
       id: "f-devtest", scope: "folder", kind: "procedure", status: "active", version: 1, strength: "provisional", verified: 1,
       title: "Test a UI change in the dev app",
-      steps: ["Stop the dev app before editing source", "Start it with TACIT_DEV_UI_CDP_PORT=9339 pnpm dev", "Prove the focused terminal is your test terminal", "Screenshot at real window size"],
+      steps: ["Stop the dev app before editing source", "Start it with FEYNEST_DEV_UI_CDP_PORT=9339 pnpm dev", "Prove the focused terminal is your test terminal", "Screenshot at real window size"],
       useWhen: "Checking a UI change before it ships.",
       dontUse: "Checking the installed app.",
       stopIf: "The dev app loses its saved state.",
@@ -166,7 +166,7 @@ window.MEM = (() => {
     {
       id: "f-port", scope: "folder", kind: "fact", status: "active", version: 1,
       title: "The dev app's DevTools port is 9339",
-      rule: "Start the dev app with TACIT_DEV_UI_CDP_PORT=9339.",
+      rule: "Start the dev app with FEYNEST_DEV_UI_CDP_PORT=9339.",
       why: "9229 clashes with the Node inspector of the installed app.",
       learnedBy: "Claude 6", from: "T-40", fromWhen: "2 Dec", updated: "2 Dec", used: 6, lastUsed: "Today",
       supersedes: "f-port-old",
@@ -230,11 +230,11 @@ window.MEM = (() => {
           proof: "Your own words, quoted from the chat.", confirmations: 7,
         },
         {
-          id: "p-envu", scope: "folder", kind: "procedure", strength: "provisional", title: "Run the Tacit CLI against the dev app, not the real board",
-          steps: ["Start the dev app", "Run the CLI as env -u TACIT_SOCKET tacit …", "Check the task appears on the dev board, not yours"],
+          id: "p-envu", scope: "folder", kind: "procedure", strength: "provisional", title: "Run the Feynest CLI against the dev app, not the real board",
+          steps: ["Start the dev app", "Run the CLI as env -u FEYNEST_SOCKET feynest …", "Check the task appears on the dev board, not yours"],
           useWhen: "Testing CLI changes in the dev app.", dontUse: "Working on your real board.",
           why: "Without env -u the CLI reached your real board twice during T-40.", source: "T-40, try 2",
-          proof: "T-40's check “dev board shows the task” passed, seen by Tacit. Needs one more verified use before it can save on its own.",
+          proof: "T-40's check “dev board shows the task” passed, seen by Feynest. Needs one more verified use before it can save on its own.",
         },
         {
           id: "p-ok", scope: "you", kind: "preference", title: "Never commit, push or republish without your OK",
@@ -302,10 +302,10 @@ window.MEM = (() => {
     "w-v1": [
       { at: "3 Dec, 12:04", type: "proposed", by: "Claude 7", text: "Proposed from the T-55 manager chat.", quote: "complete the good-enough parts, close the engine work here, and start the UI/UX work properly" },
       { at: "3 Dec, 12:06", type: "admitted", by: "you", text: "You approved it." },
-      { at: "3 Dec, 12:06", type: "superseded", by: "Tacit", text: "Marked “T-54 gate failed: fix round and retest” outdated.", ref: "w-gate" },
-      { at: "3 Dec, 12:06", type: "served", by: "Tacit", text: "Given to Memory designer and Memory closer at launch." },
+      { at: "3 Dec, 12:06", type: "superseded", by: "Feynest", text: "Marked “T-54 gate failed: fix round and retest” outdated.", ref: "w-gate" },
+      { at: "3 Dec, 12:06", type: "served", by: "Feynest", text: "Given to Memory designer and Memory closer at launch." },
       { at: "3 Dec, 13:20", type: "edited", by: "you", text: "You edited it (v2): added the known gap." },
-      { at: "Today, 13:52", type: "served", by: "Tacit", text: "Found by recall for Memory closer: “what ships in v1?”" },
+      { at: "Today, 13:52", type: "served", by: "Feynest", text: "Found by recall for Memory closer: “what ships in v1?”" },
     ],
     "f-release": [
       { at: "26 Nov", type: "proposed", by: "Curator (Claude)", text: "Learned from T-35, whose release check passed." },

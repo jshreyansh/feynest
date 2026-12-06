@@ -5,7 +5,7 @@ import { Activity, Brain } from "lucide-react";
  * The left rail's own glyphs (T-29), drawn on lucide's 24px grid at the rail's
  * one size and stroke so they sit beside the lucide Brain and Activity
  * without looking borrowed. Each draws its own page: a side panel holding a
- * list, the manager's chat (the crown is how Tacit marks the manager, as on
+ * list, the manager's chat (the crown is how Feynest marks the manager, as on
  * its Activity entries), and the board of work to be checked off.
  *
  * The two panel switches (Navigator, Manager chat) say they're open by

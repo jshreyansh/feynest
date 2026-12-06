@@ -1,18 +1,18 @@
 #!/usr/bin/env node
-// Agents' Tacit tools through the native connector, end to end.
+// Agents' Feynest tools through the native connector, end to end.
 //
-//   env -u TACIT_PORT_FILE -u TACIT_SOCKET -u TACIT_TERMINAL_ID -u TACIT_TERMINAL_TOKEN \
+//   env -u FEYNEST_PORT_FILE -u FEYNEST_SOCKET -u FEYNEST_TERMINAL_ID -u FEYNEST_TERMINAL_TOKEN \
 //     -u CLAUDECODE node eval/perf/bridge-e2e.mjs
 //
-// An isolated dev Tacit (eval/perf/harness.mjs) with three fake `claude`
+// An isolated dev Feynest (eval/perf/harness.mjs) with three fake `claude`
 // terminals. The fake starts the MCP server from its --mcp-config exactly as
 // Claude Code does, so this checks what an agent really gets:
 //   - the server it's handed is the native connector, not Electron as Node;
 //   - the handshake and the full tool list come through it;
 //   - tool calls act as the right terminal: the manager's succeed, a worker's
 //     manager-only call is refused, a prompt reaches a worker, memory is saved;
-//   - closing a terminal ends its connector, and quitting Tacit ends them all;
-//   - what each costs in memory, against the Node bridge (TACIT_BRIDGE_NODE=1).
+//   - closing a terminal ends its connector, and quitting Feynest ends them all;
+//   - what each costs in memory, against the Node bridge (FEYNEST_BRIDGE_NODE=1).
 import fs from "node:fs";
 import path from "node:path";
 import { createHarness, processes, footprintMb, checks, wait, until } from "./harness.mjs";
@@ -20,8 +20,8 @@ import { createHarness, processes, footprintMb, checks, wait, until } from "./ha
 const h = createHarness("bridge");
 const { check, list, failed } = checks();
 const results = { checks: list };
-const connectorRe = /tacit-bridge\/(dist\/)?tacit-mcp$/;
-const nodeBridgeRe = /tacit-bridge\/(dist\/)?tacit-bridge\.js$/;
+const connectorRe = /feynest-bridge\/(dist\/)?feynest-mcp$/;
+const nodeBridgeRe = /feynest-bridge\/(dist\/)?feynest-bridge\.js$/;
 
 async function ptyOf(id) {
   return until(`${id}'s terminal process`, async () => {
@@ -31,7 +31,7 @@ async function ptyOf(id) {
 }
 async function type(id, text) {
   const ptyId = await ptyOf(id);
-  await h.ui(`window.tacit.terminal.input(${ptyId}, ${JSON.stringify(`${text}\r`)})`);
+  await h.ui(`window.feynest.terminal.input(${ptyId}, ${JSON.stringify(`${text}\r`)})`);
 }
 async function toolResult(id, tool, after) {
   return until(`${id}'s ${tool} result`, () => h.fakeLog(id).find((e, i) => i >= after && e.event === "mcp" && e.tool === tool) ?? null, 30_000);
@@ -62,10 +62,10 @@ try {
   for (const id of ids) {
     const m = h.fakeMcp(id);
     check(`${id}: handed the native connector`, connectorRe.test(m.command) && m.args.length === 0, m.command);
-    check(`${id}: handshake through it`, m.serverInfo?.name === "tacit" && !m.initError, m.serverInfo);
+    check(`${id}: handshake through it`, m.serverInfo?.name === "feynest" && !m.initError, m.serverInfo);
     check(`${id}: full tool list`, m.tools.length >= 40 && ["list_nodes", "remember", "recall", "browser_snapshot", "send_prompt_to_node"].every((t) => m.tools.includes(t)), m.tools.length);
   }
-  check("no agent got Electron running the Node bridge", processes(nodeBridgeRe).filter((p) => p.command.includes(h.RUN) || p.command.includes("tacit-cm")).length === 0);
+  check("no agent got Electron running the Node bridge", processes(nodeBridgeRe).filter((p) => p.command.includes(h.RUN) || p.command.includes("feynest-cm")).length === 0);
 
   // 2. Calls act as the right terminal.
   let mark = h.fakeLog(mgr).length;
@@ -105,18 +105,18 @@ try {
   const gone = await until("the closed terminal's connector to exit", () => !processes(/./).some((p) => p.pid === w2Server), 20_000).catch(() => false);
   check("closing a terminal ends its connector", gone);
 
-  // 5. Quitting Tacit ends the rest.
+  // 5. Quitting Feynest ends the rest.
   const left = [mgr, w1].map((id) => h.fakeMcp(id).serverPid);
   await h.stop();
   await wait(2000);
   const orphans = processes(/./).filter((p) => left.includes(p.pid));
-  check("quitting Tacit leaves no connector behind", orphans.length === 0, orphans);
+  check("quitting Feynest leaves no connector behind", orphans.length === 0, orphans);
 
   // 6. The same agents on the Node bridge, for comparison.
   for (const id of [mgr, w1]) fs.rmSync(path.join(h.fake, `mcp-${id}.json`), { force: true });
-  await h.launch("node-bridge", { TACIT_BRIDGE_NODE: "1" });
+  await h.launch("node-bridge", { FEYNEST_BRIDGE_NODE: "1" });
   await until("the restored agents' handshakes", () => [mgr, w1].every((id) => h.fakeMcp(id)), 90_000);
-  for (const id of [mgr, w1]) check(`${id} with TACIT_BRIDGE_NODE=1: the Node bridge`, !connectorRe.test(h.fakeMcp(id).command) && h.fakeMcp(id).args.some((a) => nodeBridgeRe.test(a)), h.fakeMcp(id).command);
+  for (const id of [mgr, w1]) check(`${id} with FEYNEST_BRIDGE_NODE=1: the Node bridge`, !connectorRe.test(h.fakeMcp(id).command) && h.fakeMcp(id).args.some((a) => nodeBridgeRe.test(a)), h.fakeMcp(id).command);
   await wait(3000);
   results.nodeBridge = serverMemory([mgr, w1]);
   console.log("node bridge memory:", JSON.stringify(results.nodeBridge));

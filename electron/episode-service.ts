@@ -13,7 +13,7 @@ const terminalRef = (id: string) => id.startsWith("terminal:") ? id : `terminal:
 const episodeId = (key: string) => `ep-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
 const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
 
-/** Reads only Tacit's durable record and masked transcript copies, never CLI homes. */
+/** Reads only Feynest's durable record and masked transcript copies, never CLI homes. */
 export class EpisodeService {
   constructor(
     private readonly recordDir: string,
@@ -145,7 +145,7 @@ export class EpisodeService {
       const text = e.kind === "prompt" ? e.text ?? "" : "";
       if (e.kind === "prompt" && !e.source && e.actor_identity.kind === "user") {
         record.push({ id: e.event_id, at: e.at, kind: e.provenance.intent_explicit && e.intent === "decision" ? "decision" : "user-message", actor: "you", text });
-      } else if (e.kind === "browser_action") record.push({ id: e.event_id, at: e.at, kind: "web-read", actor: "tacit", text: "", injected: true });
+      } else if (e.kind === "browser_action") record.push({ id: e.event_id, at: e.at, kind: "web-read", actor: "feynest", text: "", injected: true });
       else record.push({ id: e.event_id, at: e.at, kind: e.actor_identity.kind === "agent" ? "agent-message" : "notice", actor: e.actor_identity.ref, text, injected: true });
     }
     return { tasks: [], record, transcripts: [] };

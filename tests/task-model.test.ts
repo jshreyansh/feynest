@@ -19,7 +19,7 @@ function make(parts: string[] = [], doneWhen: string[] = []): T.Task {
 }
 const give = (t: T.Task, terminal = "a", part: string | null = null) => T.handOver(t, ctx(), { terminal, name: terminal.toUpperCase(), part });
 const last = (t: T.Task) => t.tries.at(-1)!.id;
-const see = (t: T.Task, saw: T.Signal, id = last(t)) => T.signal(t, ctx("tacit"), id, saw);
+const see = (t: T.Task, saw: T.Signal, id = last(t)) => T.signal(t, ctx("feynest"), id, saw);
 const working = (t: T.Task, terminal = "a", part: string | null = null) => see(see(give(t, terminal, part), { saw: "delivered" }), { saw: "working" });
 const agent = (id = "a") => ctx(`terminal:${id}`);
 const report = (t: T.Task, over: Partial<T.FinishInput> = {}, seen = PASSED, id = last(t)) =>
@@ -32,7 +32,7 @@ test("handed over isn't working: it's delivered, then seen to start", () => {
   assert.equal(t.tries[0].state, "has");
   t = see(t, { saw: "working" });
   assert.equal(t.tries[0].state, "working");
-  assert.ok(t.history.some((h) => h.text === "A started" && h.by === "tacit"));
+  assert.ok(t.history.some((h) => h.text === "A started" && h.by === "feynest"));
 });
 
 test("a turn ending is never Done: asked once, then stuck; not asked while it waits for an answer", () => {
@@ -110,9 +110,9 @@ test("a question waits, the rest carries on, and it leaves Needs you when its an
   t = T.answer(t, ctx(), t.requests[0].id, "X");
   assert.equal(T.columnOf(t), "needs");
   assert.equal(t.decisions[0].answer, "X");
-  const failed = T.answered(t, ctx("tacit"), t.requests[0].id, "terminal is busy");
+  const failed = T.answered(t, ctx("feynest"), t.requests[0].id, "terminal is busy");
   assert.equal(failed.requests[0].answer?.failed, "terminal is busy");
-  t = T.answered(t, ctx("tacit"), t.requests[0].id);
+  t = T.answered(t, ctx("feynest"), t.requests[0].id);
   assert.equal(T.columnOf(t), "working");
 });
 
@@ -137,7 +137,7 @@ test("two agents asking at once: both show, and answering one leaves the other",
   const b = last(t);
   t = T.askPerson(t, agent("a"), { kind: "decide", try: a, byName: "A", text: "List or board?" });
   t = T.askPerson(t, agent("b"), { kind: "decide", try: b, byName: "B", text: "Keep colours?" });
-  t = T.answered(T.answer(t, ctx(), t.requests[0].id, "Board"), ctx("tacit"), t.requests[0].id);
+  t = T.answered(T.answer(t, ctx(), t.requests[0].id, "Board"), ctx("feynest"), t.requests[0].id);
   assert.deepEqual(t.requests.map((r) => r.text), ["Keep colours?"]);
 });
 
@@ -177,7 +177,7 @@ test("news of a try that's over changes nothing, and its agent can't update it",
 test("every line checked goes to Done; each reason alone brings it to you", () => {
   const fresh = () => working(make([], ["It works", "It undoes"]));
   const ok = report(fresh());
-  assert.deepEqual([T.columnOf(ok), ok.closed?.how, ok.seen], ["done", "Tacit saw the tests pass", false]);
+  assert.deepEqual([T.columnOf(ok), ok.closed?.how, ok.seen], ["done", "Feynest saw the tests pass", false]);
   const why = (over: Partial<T.FinishInput>, seen: Partial<T.Observed> = {}, t = fresh()) => {
     const r = report(t, over, { ...PASSED, ...seen });
     assert.equal(T.columnOf(r), "needs", JSON.stringify(over));
@@ -229,9 +229,9 @@ test("Stuck carries what the agent said as it stopped", () => {
   assert.deepEqual([t.requests[0].kind, t.requests[0].said], ["stuck", "The task says not to use tools"]);
 });
 
-test("an agent can't write Tacit saw, loosen a check, or finish while it waits on you", () => {
+test("an agent can't write Feynest saw, loosen a check, or finish while it waits on you", () => {
   let t = working(make([], ["It works"]));
-  const r = report(t, { lines: [{ line: t.doneWhen[0].id, checked: true, how: "Tacit saw it pass" }] }, NOTHING);
+  const r = report(t, { lines: [{ line: t.doneWhen[0].id, checked: true, how: "Feynest saw it pass" }] }, NOTHING);
   assert.equal(r.doneWhen[0].proof?.src, "says");
   assert.ok(r.report!.facts.every((f) => f.src !== "saw" || f.text === "No files changed"));
   assert.throws(() => T.setSettings(t, agent(), { check: "never" }), /Only you/);
@@ -367,10 +367,10 @@ test("two hundred thousand random steps: never Working with something waiting, n
       const part = t.parts.length && rand(2) ? pick(t.parts).id : null;
       const moves: Array<() => T.Task> = [
         () => T.handOver(t, ctx(), { terminal: pick(["a", "b", "c"]), name: "X", part, queued: rand(3) === 0 }),
-        ...Array.from({ length: 10 }, () => () => T.signal(t, ctx("tacit"), tryId, pick<T.Signal>([{ saw: "sent" }, { saw: "delivered" }, { saw: "delivered" }, { saw: "delivered" }, { saw: "undelivered", why: "x" }, { saw: "working" }, { saw: "working" }, { saw: "working" }, { saw: "permission" }, { saw: "turn-ended" }, { saw: "turn-ended" }, { saw: "quiet" }, { saw: "still-quiet", minutes: 10 }, { saw: "limit" }, { saw: "failed" }, { saw: "closed" }, { saw: "restarted" }]))),
+        ...Array.from({ length: 10 }, () => () => T.signal(t, ctx("feynest"), tryId, pick<T.Signal>([{ saw: "sent" }, { saw: "delivered" }, { saw: "delivered" }, { saw: "delivered" }, { saw: "undelivered", why: "x" }, { saw: "working" }, { saw: "working" }, { saw: "working" }, { saw: "permission" }, { saw: "turn-ended" }, { saw: "turn-ended" }, { saw: "quiet" }, { saw: "still-quiet", minutes: 10 }, { saw: "limit" }, { saw: "failed" }, { saw: "closed" }, { saw: "restarted" }]))),
         () => T.askPerson(t, agent(), { kind: pick(["decide", "approve"]), try: tryId, byName: "X", text: "Q" }),
         () => (req ? T.answer(t, ctx(), req.id, "yes") : t),
-        () => (req ? T.answered(t, ctx("tacit"), req.id, rand(3) ? undefined : "busy") : t),
+        () => (req ? T.answered(t, ctx("feynest"), req.id, rand(3) ? undefined : "busy") : t),
         () => (req ? T.withdraw(t, ctx(req.by), req.id) : t),
         () => (req ? T.dismissStuck(t, ctx(), req.id) : t),
         () => T.finish(t, agent(), tryId, { summary: "s", lines: rand(2) ? t.doneWhen.map((l) => ({ line: l.id, checked: true, how: "x" })) : [], wantsCheck: rand(3) === 0 }, rand(2) ? PASSED : NOTHING),
@@ -406,7 +406,7 @@ test("two hundred thousand random steps: never Working with something waiting, n
       for (const r of t.requests) {
         // Each has a way out that the person, or the agent they're sent to, can take now.
         const out: T.Task =
-          r.kind === "decide" || r.kind === "approve" ? T.answered(T.answer(t, ctx(), r.id, "yes"), ctx("tacit"), r.id)
+          r.kind === "decide" || r.kind === "approve" ? T.answered(T.answer(t, ctx(), r.id, "yes"), ctx("feynest"), r.id)
           : r.kind === "stuck" ? T.dismissStuck(t, ctx(), r.id)
           : r.kind === "allow" ? T.stopTry(t, ctx(), r.try!)
           : T.accept(t, ctx());
@@ -419,7 +419,7 @@ test("two hundred thousand random steps: never Working with something waiting, n
   assert.ok(steps > 60_000, String(steps));
 });
 
-test("a line that asks for the command Tacit saw pass is Tacit saw; others stay the agent's word", () => {
+test("a line that asks for the command Feynest saw pass is Feynest saw; others stay the agent's word", () => {
   const src = (line: string, tests: T.Observed["tests"] = { passed: true, after: true, command: "npm test" }) => report(working(make([], [line])), {}, { ...PASSED, tests }).doneWhen[0].proof?.src;
   for (const line of ["npm test passes", "`npm test` passes", "Run npm test passes.", "NPM test passed"]) assert.equal(src(line), "saw", line);
   for (const line of ["npm test:e2e passes", "npm test is fast", "It works and npm test passes", "npm test doesn't pass"]) assert.equal(src(line), "says", line);

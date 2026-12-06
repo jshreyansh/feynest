@@ -29,11 +29,11 @@
     "module": "eval/memory/compounding/subjects/engine-retrieval.ts",
     "mode": "default quantized MiniLM, no reranker, no tuning overrides",
     "unset": [
-      "TACIT_ENGINE_TUNING",
-      "TACIT_ENGINE_MODE",
-      "TACIT_ENGINE_RERANKER"
+      "FEYNEST_ENGINE_TUNING",
+      "FEYNEST_ENGINE_MODE",
+      "FEYNEST_ENGINE_RERANKER"
     ],
-    "index": "fresh task-private SQLite path via TACIT_ENGINE_EVAL_INDEX; no preexisting held-out cache"
+    "index": "fresh task-private SQLite path via FEYNEST_ENGINE_EVAL_INDEX; no preexisting held-out cache"
   },
   "tuning": {
     "abstainBelow": 0.25,
@@ -164,7 +164,7 @@
     }
   },
   "futureV1Offline": {
-    "runner": "pnpm exec tsx eval/memory/compounding/prove/offline.ts --compare ~/Library/Caches/tacit-cm-e2e/results/paired-run1",
+    "runner": "pnpm exec tsx eval/memory/compounding/prove/offline.ts --compare ~/Library/Caches/feynest-cm-e2e/results/paired-run1",
     "budget": 2400,
     "reproduction": "r2 source reproduced paired-run1 for all four arms (32/32 tasks each); r3 differs only where intended",
     "compareR3ToPairedRun1": {

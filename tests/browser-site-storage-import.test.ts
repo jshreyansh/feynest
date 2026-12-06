@@ -43,7 +43,7 @@ function levelDbFixture(
 }
 
 function scratch(): { profile: string; partition: string; cleanup: () => void } {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-site-storage-test-"));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-site-storage-test-"));
   const profile = path.join(base, "Profile 1");
   const partition = path.join(base, "Partitions", "identity-identity-abc");
   fs.mkdirSync(profile, { recursive: true });
@@ -140,7 +140,7 @@ test("a partition that already holds site storage is refused and left untouched"
 
     assert.equal(result.status, "failed");
     assert.match(result.detail ?? "", /already has site storage/);
-    // Whatever the user signed into inside Tacit survives verbatim.
+    // Whatever the user signed into inside Feynest survives verbatim.
     assert.deepEqual(stagedNames(partition), ["CURRENT"]);
     assert.equal(fs.readFileSync(path.join(existing, "CURRENT"), "utf8"), "MANIFEST-000009\n");
   } finally {
@@ -206,7 +206,7 @@ test("a copy that fails part way leaves no half-written database behind", () => 
 });
 
 test("site storage is staged before the session opens the partition", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-chrome-order-test-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-chrome-order-test-"));
   try {
     fs.writeFileSync(path.join(root, "Local State"), JSON.stringify({
       profile: { info_cache: { Default: { name: "Personal" } } },
@@ -251,7 +251,7 @@ test("site storage is staged before the session opens the partition", async () =
 });
 
 test("site storage that cannot be staged does not fail the cookie import", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-chrome-degrade-test-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-chrome-degrade-test-"));
   try {
     fs.writeFileSync(path.join(root, "Local State"), JSON.stringify({
       profile: { info_cache: { Default: { name: "Personal" } } },

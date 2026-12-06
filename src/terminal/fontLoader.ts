@@ -8,7 +8,7 @@ import { FONT_REGISTRY, type FontEntry } from "./fontRegistry";
 export async function loadFont(entry: FontEntry): Promise<boolean> {
   if (entry.source === "builtin") return true;
   try {
-    const bytes = await window.tacit.fonts.read(entry.fileName);
+    const bytes = await window.feynest.fonts.read(entry.fileName);
     const face = new FontFace(entry.cssFamily.replace(/"/g, ""), bytes);
     await face.load();
     document.fonts.add(face);
@@ -20,11 +20,11 @@ export async function loadFont(entry: FontEntry): Promise<boolean> {
 }
 
 export async function loadAllDownloadedFonts(): Promise<void> {
-  if (!window.tacit?.fonts) {
+  if (!window.feynest?.fonts) {
     return;
   }
 
-  const downloaded = new Set(await window.tacit.fonts.listDownloaded());
+  const downloaded = new Set(await window.feynest.fonts.listDownloaded());
   for (const entry of FONT_REGISTRY) {
     if (entry.source === "builtin") continue;
     if (downloaded.has(entry.fileName)) {

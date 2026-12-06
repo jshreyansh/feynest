@@ -31,7 +31,7 @@ const past = (over: Partial<ChatHistoryEntry>): ChatHistoryEntry => ({
 
 const folders = [
   { id: "p1", name: "lantern", path: "/code/lantern", worktreePaths: ["/code/lantern", "/code/lantern-wt"] },
-  { id: "p2", name: "tacit", path: "/code/tacit", worktreePaths: ["/code/tacit"] },
+  { id: "p2", name: "feynest", path: "/code/feynest", worktreePaths: ["/code/feynest"] },
 ];
 
 test("chats are grouped by folder, live first, finished newest first", () => {
@@ -43,7 +43,7 @@ test("chats are grouped by folder, live first, finished newest first", () => {
       past({ sessionId: "new", projectDir: "/code/lantern-wt", lastActivityAt: "2026-11-15T00:00:00Z" }),
     ],
   );
-  assert.deepEqual(list.map((f) => f.name), ["lantern", "tacit"]);
+  assert.deepEqual(list.map((f) => f.name), ["lantern", "feynest"]);
   assert.deepEqual(list[0].live.map((i) => i.terminalId), ["t1"]);
   assert.deepEqual(list[0].past.map((e) => e.sessionId), ["new", "old"]);
   assert.deepEqual(list[1].live.map((i) => i.terminalId), ["t2"]);
@@ -84,22 +84,22 @@ test("a live row's dot: running, needs you, or none", () => {
 });
 
 test("history recorded with a bare folder name joins the folder of that name", () => {
-  const list = buildChatList(folders, [], [past({ projectDir: "tacit" })]);
+  const list = buildChatList(folders, [], [past({ projectDir: "feynest" })]);
   assert.deepEqual(list.map((f) => [f.key, f.past.length]), [["p2", 1]]);
 });
 
-const sources = [{ id: "p1", name: "tacit", path: "/code/tacit", worktreePaths: ["/code/tacit"] }];
+const sources = [{ id: "p1", name: "feynest", path: "/code/feynest", worktreePaths: ["/code/feynest"] }];
 const titleOf = (e: ChatHistoryEntry) => (e.firstPrompt.startsWith("You've been assigned") ? "Manager session" : e.firstPrompt.split("\n")[0]);
 
 test("search matches what the row shows and what was typed, never the folder, agent or a briefing", () => {
   const entries = [
-    past({ sessionId: "a", projectDir: "/code/tacit", firstPrompt: "hey" }),
-    past({ sessionId: "b", projectDir: "/code/tacit", firstPrompt: "You've been assigned the workdesk manager role. Help the user." }),
-    past({ sessionId: "c", projectDir: "/code/tacit", provider: "claude", firstPrompt: "Fix the footer\nthen ship the header too" }),
+    past({ sessionId: "a", projectDir: "/code/feynest", firstPrompt: "hey" }),
+    past({ sessionId: "b", projectDir: "/code/feynest", firstPrompt: "You've been assigned the workdesk manager role. Help the user." }),
+    past({ sessionId: "c", projectDir: "/code/feynest", provider: "claude", firstPrompt: "Fix the footer\nthen ship the header too" }),
   ];
   const ids = (q: string) => searchChats(sources, [], entries, { query: q, pastTitle: titleOf }).map((h) => (h.kind === "past" ? h.entry.sessionId : h.item.terminalId));
   assert.deepEqual(ids("he").sort(), ["a", "c"]);
-  assert.deepEqual(ids("tacit"), []);
+  assert.deepEqual(ids("feynest"), []);
   assert.deepEqual(ids("claude"), []);
   assert.deepEqual(ids("help"), []);
   assert.deepEqual(ids("manager"), ["b"]);
@@ -110,17 +110,17 @@ test("search matches what the row shows and what was typed, never the folder, ag
 test("search results: live first, needing you on top, then finished newest first, each with its folder", () => {
   const hits = searchChats(
     sources,
-    [live({ terminalId: "t1", title: "Hero copy", state: "idle", sessionId: "s-live" }), live({ terminalId: "t2", title: "Hero image", state: "attention", projectName: "tacit" }), live({ terminalId: "m", title: "Hero manager" })],
+    [live({ terminalId: "t1", title: "Hero copy", state: "idle", sessionId: "s-live" }), live({ terminalId: "t2", title: "Hero image", state: "attention", projectName: "feynest" }), live({ terminalId: "m", title: "Hero manager" })],
     [
-      past({ sessionId: "old", projectDir: "/code/tacit", firstPrompt: "hero old", lastActivityAt: "2026-11-01T00:00:00Z" }),
+      past({ sessionId: "old", projectDir: "/code/feynest", firstPrompt: "hero old", lastActivityAt: "2026-11-01T00:00:00Z" }),
       past({ sessionId: "new", projectDir: "/elsewhere/site", firstPrompt: "hero new", lastActivityAt: "2026-11-10T00:00:00Z" }),
-      past({ sessionId: "s-live", projectDir: "/code/tacit", firstPrompt: "hero again" }),
+      past({ sessionId: "s-live", projectDir: "/code/feynest", firstPrompt: "hero again" }),
     ],
     { query: "hero", hidden: new Set(["m"]), pastTitle: titleOf },
   );
   assert.deepEqual(
     hits.map((h) => (h.kind === "live" ? `live:${h.item.terminalId}` : `past:${h.entry.sessionId}:${h.folder}`)),
-    ["live:t2", "live:t1", "past:new:site", "past:old:tacit"],
+    ["live:t2", "live:t1", "past:new:site", "past:old:feynest"],
   );
 });
 

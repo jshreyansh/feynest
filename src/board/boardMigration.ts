@@ -3,7 +3,7 @@
  * (docs/architecture/workdesk-board.md, "Data model"):
  * - a workdesk saved before the board opens with its drawings as board elements;
  * - the board is also written the old way, as far as it can be, so an older
- *   Tacit build still shows the pen strokes, text, boxes and loose arrows;
+ *   Feynest build still shows the pen strokes, text, boxes and loose arrows;
  * - a saved board is checked element by element, and anything malformed is
  *   dropped rather than breaking the workdesk.
  */
@@ -108,7 +108,7 @@ export function coerceBoardElements(raw: unknown): BoardElement[] {
     } else {
       if (!hasBox(r)) continue;
       if ((r.type === "text" || r.type === "shape" || r.type === "sticky") && !isStr(r.text)) base.text = "";
-      // A size from a newer Tacit, or nobody's: the middle one.
+      // A size from a newer Feynest, or nobody's: the middle one.
       if (r.type === "text") base.size = oneOf(r.size, SIZE_STEPS, "M");
       if (r.label !== undefined) base.label = oneOf(r.label, SIZE_STEPS, "M");
       if ((r.type === "section" || r.type === "frame") && !isStr(r.title)) base.title = "";

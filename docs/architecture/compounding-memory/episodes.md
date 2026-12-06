@@ -3,7 +3,7 @@
 Contract 4 lives in `shared/episodes.ts`. `EpisodeService` reads the local decision
 record, board task objects, and **kept, masked** transcript files. It never reads
 native CLI homes. `EpisodeStore` atomically writes private JSON manifests under
-`<tacit data>/episodes/<workdesk>/<episodeId>.json`; repeat assembly replaces the
+`<feynest data>/episodes/<workdesk>/<episodeId>.json`; repeat assembly replaces the
 same stable task-try or run-terminal manifest.
 
 Main-process lifecycle hooks assemble on board changes (coalesced for 250 ms) and

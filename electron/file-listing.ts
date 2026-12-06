@@ -80,7 +80,7 @@ export async function listWorktreeFiles(
 /** Why a folder couldn't be listed, in words. */
 export function describeFsError(err: unknown): string {
   const code = (err as NodeJS.ErrnoException)?.code;
-  if (code === "EPERM") return "macOS doesn't allow Tacit to read it (Privacy & Security)";
+  if (code === "EPERM") return "macOS doesn't allow Feynest to read it (Privacy & Security)";
   if (code === "EACCES") return "permission denied";
   if (code === "ENOENT") return "it no longer exists";
   if (code === "ENOTDIR") return "it isn't a folder";

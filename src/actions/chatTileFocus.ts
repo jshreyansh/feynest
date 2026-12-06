@@ -7,7 +7,7 @@ import { panToTerminal } from "../utils/panToTerminal";
  * waits until it is.
  */
 
-export const FOCUS_CHAT_TILE_EVENT = "tacit:focus-chat-tile";
+export const FOCUS_CHAT_TILE_EVENT = "feynest:focus-chat-tile";
 
 let pending: string | null = null;
 

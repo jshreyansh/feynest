@@ -114,7 +114,7 @@ test("a pasted picture is copied into the task's folder; a picked file stays whe
   assert.equal(twice.files[0].id, ref.id);
 });
 
-test("taking a file off deletes Tacit's copy and its picture, never the person's own file", async (t) => {
+test("taking a file off deletes Feynest's copy and its picture, never the person's own file", async (t) => {
   const x = place(t);
   const task = x.store.create("w", parseNewTask({ title: "Look" }), "user");
   const picked = x.write(x.elsewhere, "mine.png");
@@ -124,7 +124,7 @@ test("taking a file off deletes Tacit's copy and its picture, never the person's
   assert.ok(!fs.existsSync(files[0].preview!));
   const after = x.files.remove("w", task.id, files[1].id, "user");
   assert.ok(fs.existsSync(picked.path), "the picked file is still there");
-  assert.ok(!fs.existsSync(files[1].preview!), "its picture, Tacit's own, is gone");
+  assert.ok(!fs.existsSync(files[1].preview!), "its picture, Feynest's own, is gone");
   assert.deepEqual(after.files, []);
 });
 
@@ -146,7 +146,7 @@ test("the window reads a file by ids; an image without a picture shows itself", 
   assert.equal(x.files.pathOf("w", task.id, files[0].id)!.served, files[0].path);
   assert.equal(x.files.pathOf("w", task.id, files[0].id, "preview"), null);
   assert.equal(x.files.pathOf("w", task.id, "nope"), null);
-  // Removing the task removes Tacit's copies with it.
+  // Removing the task removes Feynest's copies with it.
   const kept = (await x.files.attach("w", task.id, [x.write(x.pasted, "k.png")], "user")).files[0];
   x.store.remove("w", task.id);
   assert.ok(!fs.existsSync(kept.path));

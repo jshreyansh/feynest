@@ -9,7 +9,7 @@ import type { TrackedHandoff } from "./tracked-handoff";
  * lose it: messages waiting for busy agents, questions waiting for answers,
  * and tracked hand-offs waiting for results.
  *
- * One small JSON file in the Tacit data folder, written whole (to a temporary
+ * One small JSON file in the Feynest data folder, written whole (to a temporary
  * file, then renamed over the old one) whenever any of it changes, and
  * readable only by the user: the messages are the user's agents' words.
  * A file that can't be read or doesn't match is set aside, the user is told,
@@ -121,7 +121,7 @@ export class WireStateFile {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return { state: EMPTY_WIRE_STATE };
       console.warn(`[wire-state] couldn't read ${this.file}`, err);
-      return { state: EMPTY_WIRE_STATE, problem: `Tacit couldn't read what its wires were waiting on before it closed (${(err as Error).message}), so nothing was kept.` };
+      return { state: EMPTY_WIRE_STATE, problem: `Feynest couldn't read what its wires were waiting on before it closed (${(err as Error).message}), so nothing was kept.` };
     }
     const parsed = parseWireState(raw);
     if (parsed.ok) return { state: parsed.state };
@@ -134,7 +134,7 @@ export class WireStateFile {
     }
     return {
       state: EMPTY_WIRE_STATE,
-      problem: `Tacit couldn't use what its wires were waiting on before it closed (${parsed.reason}), so nothing was kept. The file is at ${aside}.`,
+      problem: `Feynest couldn't use what its wires were waiting on before it closed (${parsed.reason}), so nothing was kept. The file is at ${aside}.`,
     };
   }
 

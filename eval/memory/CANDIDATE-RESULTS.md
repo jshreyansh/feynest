@@ -93,7 +93,7 @@ claim. This is a retrieval pilot, not a production integration or scaling proof.
   offline settings and language hooks. A native socket test returned
   `PermissionError`; complete indexing/search succeeded under this policy.
 - All private corpus, questions, sample notes, installations, model assets,
-  indexes and raw results remain under `~/.tacit-memory-pilot/`. No writes to
+  indexes and raw results remain under `~/.feynest-memory-pilot/`. No writes to
   source notes/session directories, installed app, or running dev app. Final
   free disk was about **1.8 GiB**, above the 1.5 GiB floor.
 - Index measurements are a warm rebuild. MemPalace's persistent Chroma store

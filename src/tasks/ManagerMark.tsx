@@ -7,7 +7,7 @@ import { agentNames, agentsIn } from "./agentNames";
 
 /**
  * The workdesk manager, wherever tasks name agents (T-35): "Manager · Alex"
- * with the crown Tacit marks the manager by (as on the rail's manager chat),
+ * with the crown Feynest marks the manager by (as on the rail's manager chat),
  * not just its name. Names are the agent's current one, so a rename shows
  * here too, not the name it had when it took the task.
  */

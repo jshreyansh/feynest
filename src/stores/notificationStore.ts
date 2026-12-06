@@ -65,7 +65,7 @@ export const useNotificationStore = create<NotificationStore>((set) => ({
         : type === "warn"
           ? console.warn
           : console.info;
-    logFn(`[Tacit] ${message}`);
+    logFn(`[Feynest] ${message}`);
 
     set((state) => ({
       notifications: [...state.notifications, notification],

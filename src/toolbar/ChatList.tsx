@@ -62,7 +62,7 @@ function usePastSessions(dirs: string[]): ChatHistoryEntry[] {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    const api = window.tacit?.search?.listSessionsPage;
+    const api = window.feynest?.search?.listSessionsPage;
     if (!api || dirs.length === 0) {
       setEntries([]);
       return;
@@ -83,8 +83,8 @@ function usePastSessions(dirs: string[]): ChatHistoryEntry[] {
 
   // New activity in one of these folders refreshes the list.
   useEffect(() => {
-    if (!window.tacit?.sessions?.onHistoryChanged) return;
-    const off = window.tacit.sessions.onHistoryChanged((payload) => {
+    if (!window.feynest?.sessions?.onHistoryChanged) return;
+    const off = window.feynest.sessions.onHistoryChanged((payload) => {
       if (!shouldRefreshHistorySection(dirs, payload.projectDirs)) return;
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setVersion((v) => v + 1), 150);
@@ -98,8 +98,8 @@ function usePastSessions(dirs: string[]): ChatHistoryEntry[] {
   // A session hidden from the reader's menu leaves the list too.
   useEffect(() => {
     const reload = () => setHidden(loadHiddenSessions());
-    window.addEventListener("tacit:history-hidden", reload);
-    return () => window.removeEventListener("tacit:history-hidden", reload);
+    window.addEventListener("feynest:history-hidden", reload);
+    return () => window.removeEventListener("feynest:history-hidden", reload);
   }, []);
 
   return useMemo(() => entries.filter((e) => !hidden.has(e.sessionId)), [entries, hidden]);
@@ -657,7 +657,7 @@ function useInsideFileSearch(query: string | null, roots: ReadonlyArray<{ path: 
   const [state, setState] = useState<InsideSearch>({ kind: "idle" });
   const key = roots.map((r) => r.path).join("\n");
   useEffect(() => {
-    const search = window.tacit?.search;
+    const search = window.feynest?.search;
     if (query === null || !search || roots.length === 0) {
       setState({ kind: "idle" });
       return;
@@ -984,9 +984,9 @@ function FolderTools({
           onClick={() => {
             if (settingUp || !primary) return;
             setSettingUp(true);
-            void window.tacit.git
+            void window.feynest.git
               .init(primary.path)
-              .then(() => window.dispatchEvent(new CustomEvent("tacit:git-changed", { detail: { path: project.path } })))
+              .then(() => window.dispatchEvent(new CustomEvent("feynest:git-changed", { detail: { path: project.path } })))
               .catch((error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)))
               .finally(() => setSettingUp(false));
           }}
@@ -1075,13 +1075,13 @@ function useGitFolders(paths: readonly string[]): Record<string, boolean> {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const again = () => setTick((n) => n + 1);
-    window.addEventListener("tacit:git-changed", again);
-    return () => window.removeEventListener("tacit:git-changed", again);
+    window.addEventListener("feynest:git-changed", again);
+    return () => window.removeEventListener("feynest:git-changed", again);
   }, []);
   useEffect(() => {
-    if (!window.tacit?.git?.isRepo) return;
+    if (!window.feynest?.git?.isRepo) return;
     let live = true;
-    void Promise.all(paths.map(async (p) => [p, await window.tacit.git.isRepo(p).catch(() => false)] as const)).then((pairs) => {
+    void Promise.all(paths.map(async (p) => [p, await window.feynest.git.isRepo(p).catch(() => false)] as const)).then((pairs) => {
       if (live) setKnown(Object.fromEntries(pairs));
     });
     return () => {
@@ -1095,20 +1095,20 @@ function useGitFolders(paths: readonly string[]): Record<string, boolean> {
 function useFolderChanges(path: string | null): DiffTotals | null {
   const [totals, setTotals] = useState<DiffTotals | null>(null);
   useEffect(() => {
-    if (!path || !window.tacit?.project?.diff) {
+    if (!path || !window.feynest?.project?.diff) {
       setTotals(null);
       return;
     }
     let live = true;
     const read = () =>
-      window.tacit.project
+      window.feynest.project
         .diff(path)
         .then((r) => live && setTotals(diffTotals(r.files)))
         .catch(() => live && setTotals(null));
     void read();
     // Again when something in the folder changes, a moment after.
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = window.tacit.fs?.onDirChanged?.((changed) => {
+    const off = window.feynest.fs?.onDirChanged?.((changed) => {
       if (!changed.startsWith(path)) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void read(), 800);

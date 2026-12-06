@@ -24,9 +24,9 @@ export function getHookSocketPath(
   tmpDir: string = os.tmpdir(),
 ): string {
   if (platform === "win32") {
-    return `\\\\.\\pipe\\tacit-${pid}`;
+    return `\\\\.\\pipe\\feynest-${pid}`;
   }
-  return `${tmpDir}/tacit-${pid}.sock`;
+  return `${tmpDir}/feynest-${pid}.sock`;
 }
 
 export class HookReceiver {

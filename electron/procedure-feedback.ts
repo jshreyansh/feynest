@@ -9,7 +9,7 @@ export interface AppliedProcedure {
   scope: MemoryScope; name: string; version: number; receipt: string; task: string; attempt: string;
 }
 
-/** An agent may claim use, never success. Task and audience come from Tacit. */
+/** An agent may claim use, never success. Task and audience come from Feynest. */
 export function reportProcedureApplied(store: MemoryStore, place: MemoryPlace, terminal: string,
   input: AppliedProcedure, task: Task | null, environment: ProcedureEnvironment) {
   const attempt = task?.tries.find(t => t.id === input.attempt);

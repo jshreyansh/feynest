@@ -8,7 +8,7 @@ import { loadModel, bundledModelFiles, bundledRuntimeDir, loadReranker, bundledR
 import type { Capability, Fixture, SearchOptions, SearchResponse } from '../contracts.ts';
 
 export class EngineSubject extends TodaySubject {
-  readonly name = 'tacit-engine';
+  readonly name = 'feynest-engine';
   readonly capabilities: ReadonlySet<Capability> = new Set(['notes','search','search.sessions','search.history','search.environment']);
   private data!: Fixture;
   private storeV2!: MemoryStore;
@@ -17,8 +17,8 @@ export class EngineSubject extends TodaySubject {
     await super.setUp(fixture,dir); this.data=fixture;
     this.storeV2=new MemoryStore(path.join(dir,'memory'),path.join(dir,'no-native'),()=>null);
     const resources=path.resolve('resources/memory-engine');
-    const m=process.env.TACIT_ENGINE_MODE==='keyword'?null:await loadModel({runtimeDir:bundledRuntimeDir(resources),files:bundledModelFiles(resources)});
-    const ranker=m && process.env.TACIT_ENGINE_RERANKER==='bundled' ? (await loadReranker({runtimeDir:bundledRuntimeDir(resources),files:bundledRerankerFiles(resources)})).reranker : null;
+    const m=process.env.FEYNEST_ENGINE_MODE==='keyword'?null:await loadModel({runtimeDir:bundledRuntimeDir(resources),files:bundledModelFiles(resources)});
+    const ranker=m && process.env.FEYNEST_ENGINE_RERANKER==='bundled' ? (await loadReranker({runtimeDir:bundledRuntimeDir(resources),files:bundledRerankerFiles(resources)})).reranker : null;
     this.engine=new MemorySearchEngine({reranker:ranker,dbPath:':memory:',embedder:m?.embedder??null,modelId:m?.modelId??'none'});
   }
   async search(query: string, opts: SearchOptions): Promise<SearchResponse> {

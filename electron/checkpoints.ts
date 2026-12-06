@@ -6,12 +6,12 @@ import type { CheckpointFileChange, CheckpointFileKind, CheckpointSkipReason } f
 
 /**
  * Snapshots of an agent's folder, kept as git commits under private refs
- * (`refs/tacit/checkpoints/...`), so an agent's turn can be undone (T10).
+ * (`refs/feynest/checkpoints/...`), so an agent's turn can be undone (T10).
  * How other tools do this, and why this one works the way it does:
  * docs/research/gap-analysis/g1-checkpoints-research.md.
  *
  * - Nothing touches the person's branch, staging area or stash. Snapshots
- *   go through Tacit's own index file in the git dir, never the real one,
+ *   go through Feynest's own index file in the git dir, never the real one,
  *   and the commits are reachable only from refs `git push` doesn't send.
  * - A snapshot covers the agent's folder, not the whole repo, so in a
  *   monorepo undo never reaches a sibling package.
@@ -26,7 +26,7 @@ import type { CheckpointFileChange, CheckpointFileKind, CheckpointSkipReason } f
  * Plain Node, no Electron, so the headless runtime can use it too.
  */
 
-export const CHECKPOINT_REF_ROOT = "refs/tacit/checkpoints";
+export const CHECKPOINT_REF_ROOT = "refs/feynest/checkpoints";
 
 export type { CheckpointFileChange, CheckpointFileKind, CheckpointSkipReason } from "../shared/turns";
 
@@ -99,15 +99,15 @@ interface Scope {
 }
 
 const MAX_BUFFER = 64 * 1024 * 1024;
-const INDEX_FILE = "tacit-checkpoints.index";
+const INDEX_FILE = "feynest-checkpoints.index";
 
 // A fixed identity, so a snapshot works in a repo without user.name set
 // and nothing in it looks like the person's own commit.
 const IDENTITY_ENV = {
-  GIT_AUTHOR_NAME: "Tacit",
-  GIT_AUTHOR_EMAIL: "checkpoints@tacit.local",
-  GIT_COMMITTER_NAME: "Tacit",
-  GIT_COMMITTER_EMAIL: "checkpoints@tacit.local",
+  GIT_AUTHOR_NAME: "Feynest",
+  GIT_AUTHOR_EMAIL: "checkpoints@feynest.local",
+  GIT_COMMITTER_NAME: "Feynest",
+  GIT_COMMITTER_EMAIL: "checkpoints@feynest.local",
 };
 
 // Paths passed one by one are names, not patterns: a file called `a*.txt`

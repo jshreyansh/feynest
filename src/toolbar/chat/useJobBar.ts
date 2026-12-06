@@ -23,7 +23,7 @@ interface JobBarUi {
   dismiss: (terminalId: string, keys: readonly string[]) => void;
 }
 
-/** Open or closed and what was dismissed, per chat; for this run of Tacit only. */
+/** Open or closed and what was dismissed, per chat; for this run of Feynest only. */
 export const useJobBarUi = create<JobBarUi>((set) => ({
   open: {},
   showAll: {},

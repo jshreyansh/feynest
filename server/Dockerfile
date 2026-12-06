@@ -1,4 +1,4 @@
-# Tacit Cloud — Headless Server
+# Feynest Cloud — Headless Server
 FROM node:22-slim AS builder
 
 ENV PNPM_HOME=/pnpm
@@ -15,7 +15,7 @@ RUN pnpm install --frozen-lockfile --ignore-scripts
 # Copy source
 COPY tsconfig.headless.build.json ./
 COPY headless-runtime/ headless-runtime/
-COPY hydra/ hydra/
+COPY axiom/ axiom/
 COPY electron/pty-manager.ts electron/pty-launch.ts electron/telemetry-service.ts \
      electron/process-detector.ts electron/session-watcher.ts electron/project-scanner.ts \
      electron/git-diff.ts electron/memory-service.ts electron/memory-index-generator.ts \
@@ -50,7 +50,7 @@ RUN pnpm install --prod --frozen-lockfile --ignore-scripts \
 # --- Runtime ---
 FROM node:22-slim
 
-ARG TACIT_AGENT_CLI_PACKAGE=@openai/codex
+ARG FEYNEST_AGENT_CLI_PACKAGE=@openai/codex
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
@@ -64,19 +64,19 @@ COPY package.json pnpm-lock.yaml ./
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/dist-headless/ dist-headless/
 
-RUN npm install -g "$TACIT_AGENT_CLI_PACKAGE" \
-  && groupadd --gid 10001 tacit \
-  && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin tacit \
-  && mkdir -p /workspace /home/tacit/.tacit \
-  && chown -R tacit:tacit /app /workspace /home/tacit
+RUN npm install -g "$FEYNEST_AGENT_CLI_PACKAGE" \
+  && groupadd --gid 10001 feynest \
+  && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin feynest \
+  && mkdir -p /workspace /home/feynest/.feynest \
+  && chown -R feynest:feynest /app /workspace /home/feynest
 
-USER tacit
+USER feynest
 
-ENV HOME=/home/tacit
+ENV HOME=/home/feynest
 ENV NODE_ENV=production
-ENV TACIT_INSTANCE=prod
-ENV TACIT_HOST=0.0.0.0
-ENV TACIT_PORT=7080
+ENV FEYNEST_INSTANCE=prod
+ENV FEYNEST_HOST=0.0.0.0
+ENV FEYNEST_PORT=7080
 ENV WORKSPACE_DIR=/workspace
 
 EXPOSE 7080

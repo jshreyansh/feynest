@@ -253,7 +253,7 @@ test("ledger events read as plain sentences", () => {
   assert.equal(eventLine(e("admitted"), w, nameOf, titleOf), "You saved it.");
   assert.equal(eventLine(e("proposed", { by: "terminal:t7" }), w, nameOf, titleOf), "Suggested by Claude 7.");
   assert.equal(eventLine(e("superseded", { detail: { replacedBy: "new" } }), w, nameOf, titleOf), "Replaced by “The new rule”.");
-  assert.equal(eventLine(e("superseded_inferred", { detail: { replacedBy: "new" } }), w, nameOf, titleOf), "Tacit guessed it was replaced by “The new rule”.");
+  assert.equal(eventLine(e("superseded_inferred", { detail: { replacedBy: "new" } }), w, nameOf, titleOf), "Feynest guessed it was replaced by “The new rule”.");
   assert.equal(eventLine(e("edited"), w, nameOf, titleOf), "Edited (v2).");
   assert.equal(eventLine(e("restored"), w, nameOf, titleOf), "Made current again.");
   assert.equal(eventLine(e("restored", { version: 3, detail: { fromVersion: 1 } }), w, nameOf, titleOf), "Restored v1 as v3.");
@@ -264,7 +264,7 @@ test("ledger events read as plain sentences", () => {
 // The reads and actions the panel uses
 
 function setup() {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-memory-panel-"));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-memory-panel-"));
   const root = path.join(base, "memory");
   const repo = path.join(base, "repo");
   fs.mkdirSync(repo);

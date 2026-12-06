@@ -1493,7 +1493,7 @@ a.tc-kbd[data-dragover="true"] {
 }
 
 /* The working line at the foot of a chat: a word with a light passing
-   through it, beside the agent's icon with Tacit's tiles orbiting it (AgentOrbit). Under reduced motion both
+   through it, beside the agent's icon with Feynest's tiles orbiting it (AgentOrbit). Under reduced motion both
    hold still; the words still say it's working. */
 @keyframes tc-working-shimmer {
   from { background-position: 100% 0; }
@@ -1523,7 +1523,7 @@ a.tc-kbd[data-dragover="true"] {
 }
 
 /* A terminal named in an agent's text, drawn as a chip (linkNodeIds). */
-.tc-node-chips a[href^="#tacit-node="] {
+.tc-node-chips a[href^="#feynest-node="] {
   display: inline-flex;
   align-items: center;
   padding: 0 7px;
@@ -1537,10 +1537,10 @@ a.tc-kbd[data-dragover="true"] {
   word-break: normal;
   vertical-align: baseline;
 }
-.tc-node-chips a[href^="#tacit-node="]:hover {
+.tc-node-chips a[href^="#feynest-node="]:hover {
   border-color: var(--border-hover);
 }
-.tc-node-chips a[href^="#tacit-node="][title$="(closed)"] {
+.tc-node-chips a[href^="#feynest-node="][title$="(closed)"] {
   opacity: 0.55;
   cursor: default;
 }
@@ -1666,7 +1666,7 @@ a.tc-kbd[data-dragover="true"] {
 /* Floating chrome.
    `corner-shape: squircle` is Apple's actual corner geometry — a superellipse,
    not a circular arc, which is why a plain border-radius never quite reads as
-   macOS. It is Chromium-only on the open web; Tacit ships its own Chromium, so
+   macOS. It is Chromium-only on the open web; Feynest ships its own Chromium, so
    here it is simply available. It needs a non-zero border-radius to do
    anything, hence the pairing below. */
 .tc-float {
@@ -1918,7 +1918,7 @@ a.tc-kbd[data-dragover="true"] {
    cross-fading always reads as two things, because it is two things.
 
    Height animates to content rather than to a hard-coded pixel value:
-   `interpolate-size` makes `height: auto` interpolable, and Tacit ships
+   `interpolate-size` makes `height: auto` interpolable, and Feynest ships
    its own Chromium (Electron 41 = Chrome 146) so it is simply available
    here rather than a progressive enhancement. */
 :root { interpolate-size: allow-keywords; }
@@ -2719,7 +2719,7 @@ button.tc-br-in:hover { background: color-mix(in srgb, var(--text-primary) 9%, t
 @keyframes tc-br-load { from { transform: translateX(-100%); } to { transform: translateX(320%); } }
 @media (prefers-reduced-motion: reduce) { .tc-br-loading::after { width: 100%; animation: none; opacity: 0.5; } }
 
-/* Dropdown chip and menu (Dropdown in parts.tsx): Tacit's own, not the
+/* Dropdown chip and menu (Dropdown in parts.tsx): Feynest's own, not the
    system's <select> menu. Menus share the overlay glass. */
 .tc-dropdown {
   display: inline-flex;

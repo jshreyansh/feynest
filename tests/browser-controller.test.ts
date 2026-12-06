@@ -70,7 +70,7 @@ test("malformed persisted backend bindings fall back to the safe managed identit
 
 // --- The service in main: which page, whose profile, what's recorded. ---
 
-const HOST = { id: "tacit-window" };
+const HOST = { id: "feynest-window" };
 function page(over: Partial<GuestPage> = {}): GuestPage & { loaded: string[]; ran: string[] } {
   const loaded: string[] = [];
   const ran: string[] = [];
@@ -104,7 +104,7 @@ function fakeDriver(over: Partial<Driver> = {}): Driver & { inputs: string[] } {
     snapshot: async () => ({ url: "https://example.com/", title: "Example", text: "- button \"Save\" [e1]", lines: ['- button "Save" [e1]'], truncated: false }),
     find: async () => [],
     screenshot: async () => ({ id: "s1", data: "", mimeType: "image/jpeg", width: 10, height: 10, scale: 1 }),
-    readText: async () => ({ url: "https://tacit.test/", title: "Example", text: "Hello", page: 1, pages: 1 }),
+    readText: async () => ({ url: "https://feynest.test/", title: "Example", text: "Hello", page: 1, pages: 1 }),
     waitFor: async () => "ok",
     handleDialog: async () => "ok",
     pointOf: async () => ({ x: 10, y: 20 }),
@@ -157,16 +157,16 @@ function service(opts: { ctx?: Partial<BrowserTileContext>; pages?: Record<numbe
 test("a tile's action runs on its page in main, and is recorded with who asked", async () => {
   const p = page();
   const { s, records } = service({ pages: { 7: p } });
-  assert.deepEqual(await s.drive("browser-1", "navigate", { url: "https://tacit.test/" }, "terminal:t1"), { url: "https://tacit.test/", title: "Example" });
-  assert.deepEqual(p.loaded, ["https://tacit.test/"]);
-  assert.deepEqual(await s.drive("browser-1", "read", {}, "terminal:t1"), { url: "https://tacit.test/", title: "Example", text: "Hello", page: 1, pages: 1 });
+  assert.deepEqual(await s.drive("browser-1", "navigate", { url: "https://feynest.test/" }, "terminal:t1"), { url: "https://feynest.test/", title: "Example" });
+  assert.deepEqual(p.loaded, ["https://feynest.test/"]);
+  assert.deepEqual(await s.drive("browser-1", "read", {}, "terminal:t1"), { url: "https://feynest.test/", title: "Example", text: "Hello", page: 1, pages: 1 });
   assert.deepEqual(records.map((r) => [r.node, r.action, r.by, r.ok]), [
     ["browser:browser-1", "navigate", "terminal:t1", true],
     ["browser:browser-1", "read", "terminal:t1", true],
   ]);
 });
 
-test("only a guest of Tacit's own window is acted on: another page, a destroyed one, or no window are refused", async () => {
+test("only a guest of Feynest's own window is acted on: another page, a destroyed one, or no window are refused", async () => {
   for (const [label, pages, host] of [
     ["another window's page", { 7: page({ hostWebContents: { id: "elsewhere" } }) }, HOST],
     ["not a guest page", { 7: page({ getType: () => "window" }) }, HOST],
@@ -289,7 +289,7 @@ test("a tile off screen is woken before it's driven, and refused plainly if it c
   await assert.rejects(never.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:a"), (e: { code: string }) => e.code === "hidden");
 });
 
-test("while a tile is driven, it and Tacit's window keep drawing though the window is covered", async () => {
+test("while a tile is driven, it and Feynest's window keep drawing though the window is covered", async () => {
   const calls: string[] = [];
   const host = {};
   const guest = page({ hostWebContents: host, setBackgroundThrottling: (on: boolean) => void calls.push(`page ${on}`) });
@@ -655,9 +655,9 @@ test("Ask for every step asks once for the whole batch, listing its steps; navig
   s.answer(ask.id, "once");
   assert.equal(((await run) as { ok: boolean }).ok, true);
   assert.equal(driver.inputs.length, 2);
-  const nav = s.drive("browser-1", "navigate", { url: "https://tacit.test/" }, "terminal:t1");
+  const nav = s.drive("browser-1", "navigate", { url: "https://feynest.test/" }, "terminal:t1");
   const navAsk = await asked();
-  assert.match(navAsk.what, /^Go to https:\/\/tacit\.test\//);
+  assert.match(navAsk.what, /^Go to https:\/\/feynest\.test\//);
   s.answer(navAsk.id, "deny");
   await assert.rejects(nav, (e: { status: number; code: string }) => e.status === 403 && e.code === "not_allowed");
 });

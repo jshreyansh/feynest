@@ -12,7 +12,7 @@ import "./jobBar.css";
 /**
  * The bar of background jobs on a chat's message box (T-3): what the agent
  * left running (its shells, monitors and sub-agents) and what this chat
- * started through Tacit (workers, board tasks). Closed it's one line of
+ * started through Feynest (workers, board tasks). Closed it's one line of
  * counts; open, the jobs in groups, each with its last lines, Stop and Tile.
  * It reads only jobBarModel's items, so nothing here knows which agent it is.
  */
@@ -239,12 +239,12 @@ function JobRow({ item, terminalId, agentName, now, t }: { item: BarItem; termin
   const running = item.state === "running";
   const stop = async () => {
     if (!job) return;
-    const ok = await window.tacit.chat.stopJob(terminalId, job.id).catch(() => false);
+    const ok = await window.feynest.chat.stopJob(terminalId, job.id).catch(() => false);
     if (!ok) warn(t.jobBar.stopFailed);
   };
   const tile = async () => {
     if (!job) return;
-    const result = await window.tacit.chat.openJobTile(terminalId, job.id).catch(() => ({ ok: false }));
+    const result = await window.feynest.chat.openJobTile(terminalId, job.id).catch(() => ({ ok: false }));
     if (!result.ok) warn(t.jobBar.tileFailed);
   };
   const activate = () => {
@@ -318,7 +318,7 @@ function JobPeek({ terminalId, jobId, running, summary, t }: { terminalId: strin
   useEffect(() => {
     let live = true;
     const read = () =>
-      void window.tacit.chat
+      void window.feynest.chat
         .jobOutput(terminalId, jobId)
         .catch(() => null)
         .then((out) => {

@@ -29,7 +29,7 @@ import { validateProposal, type ValidationContext } from "../../../electron/memo
 //
 // Synthetic data only. Model "none" runs without inference (commands that
 // need excerpting are then skipped and reported).
-const dir = resolve(process.env.TACIT_CURATOR_EVAL_CACHE ?? join(tmpdir(), "tacit-curator-eval"));
+const dir = resolve(process.env.FEYNEST_CURATOR_EVAL_CACHE ?? join(tmpdir(), "feynest-curator-eval"));
 const runDir = join(dir, "empty");
 
 // Freeze (curator-freeze-r2.json): the runner refuses to run when the code
@@ -57,7 +57,7 @@ if (process.argv[2] === "--freeze") {
 if (!existsSync(FREEZE)) throw new Error("curator-freeze-r2.json is missing: run with --freeze first");
 const frozen = JSON.parse(readFileSync(FREEZE, "utf8")) as { code: Record<string, string>; models: Record<string, string> };
 const drift = FROZEN_CODE.filter(f => frozen.code[f] !== sha(join(repo, f)));
-if (drift.length && process.env.TACIT_CURATOR_UNFROZEN !== "1") throw new Error(`Runner is frozen; changed since the freeze: ${drift.join(", ")}`);
+if (drift.length && process.env.FEYNEST_CURATOR_UNFROZEN !== "1") throw new Error(`Runner is frozen; changed since the freeze: ${drift.join(", ")}`);
 if (drift.length) console.warn(`UNFROZEN run: ${drift.join(", ")} changed since the freeze`);
 
 const [model, setDir, executable = "llama-cli"] = process.argv.slice(2);

@@ -53,9 +53,9 @@ const draft = (partial: Partial<MemoryDraft> & { name: string }): MemoryDraft =>
 });
 
 test("Claude's project folder names turn every non-alphanumeric character into a dash", () => {
-  assert.equal(claudeProjectDirName("/Users/me/tacit"), "-Users-me-tacit");
+  assert.equal(claudeProjectDirName("/Users/me/feynest"), "-Users-me-feynest");
   // The old naming left "." alone, so worktree memory never matched Claude's.
-  assert.equal(claudeProjectDirName("/Users/me/tacit/.worktrees/wb-1"), "-Users-me-tacit--worktrees-wb-1");
+  assert.equal(claudeProjectDirName("/Users/me/feynest/.worktrees/wb-1"), "-Users-me-feynest--worktrees-wb-1");
   assert.equal(claudeProjectDirName("C:\\Users\\me\\proj"), "C--Users-me-proj");
 });
 
@@ -143,9 +143,9 @@ function briefInput(partial: Partial<BriefInput> = {}): BriefInput {
     folder: [note({ name: "run-tests", kind: "howto", description: "Run tests with pnpm test" })],
     worktree: [],
     native: {
-      "claude-memory": [note({ name: "platform-boundary", native: "claude-memory", author: "claude-memory", description: "Capabilities go through window.tacit" })],
+      "claude-memory": [note({ name: "platform-boundary", native: "claude-memory", author: "claude-memory", description: "Capabilities go through window.feynest" })],
     },
-    folderLabel: "tacit",
+    folderLabel: "feynest",
     worktreeLabel: null,
     ...partial,
   };
@@ -161,9 +161,9 @@ test("the brief gives every scope, handover and preferences first", () => {
 
 test("a CLI's own memory is left out of its brief and given to every other CLI", () => {
   const forClaude = buildBrief(briefInput({ harness: "claude" }));
-  assert.doesNotMatch(forClaude.text, /window\.tacit/);
+  assert.doesNotMatch(forClaude.text, /window\.feynest/);
   const forCodex = buildBrief(briefInput({ harness: "codex" }));
-  assert.match(forCodex.text, /Capabilities go through window\.tacit/);
+  assert.match(forCodex.text, /Capabilities go through window\.feynest/);
   assert.match(forCodex.text, /from Claude's own memory/);
 });
 
@@ -200,7 +200,7 @@ test("the brief stays within its budget, listing what didn't fit by title", () =
   assert.match(brief.text, /More, by title/);
 });
 
-test("a newer note from a CLI's memory wins over an older Tacit note of the same name", () => {
+test("a newer note from a CLI's memory wins over an older Feynest note of the same name", () => {
   const brief = buildBrief(
     briefInput({
       harness: "codex",

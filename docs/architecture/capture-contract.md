@@ -1,6 +1,6 @@
 # Canonical capture contract
 
-Tacit's record is an append-only JSONL event stream owned by the user. Schema version 2 is the common envelope for human actions, agents, terminals, browsers, and system observations. The original event payload remains at the top level so existing prompt and canvas-topology provenance is not discarded.
+Feynest's record is an append-only JSONL event stream owned by the user. Schema version 2 is the common envelope for human actions, agents, terminals, browsers, and system observations. The original event payload remains at the top level so existing prompt and canvas-topology provenance is not discarded.
 
 Every entry carries:
 

@@ -92,7 +92,7 @@ function NewWorktreeInput({
     }
     setBusy(true);
     try {
-      const result = await window.tacit.project.createWorktree(
+      const result = await window.feynest.project.createWorktree(
         projectPath,
         branch,
       );
@@ -213,7 +213,7 @@ function WorktreeRow({
   const performRemove = async (force: boolean) => {
     setRemoveBusy(true);
     try {
-      const result = await window.tacit.project.removeWorktree(
+      const result = await window.feynest.project.removeWorktree(
         projectPath,
         group.worktreePath,
         force,
@@ -519,7 +519,7 @@ function ProjectRow({
     if (deleteInput !== project.projectName) return;
     setDeleting(true);
     try {
-      const result = await window.tacit.project.deleteFolder(
+      const result = await window.feynest.project.deleteFolder(
         project.projectPath,
       );
       if (result.ok) {

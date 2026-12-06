@@ -13,9 +13,9 @@ export const memoryWords = {
     find: "Find past work", all: "All work", waiting: "Suggestions waiting", gaps: "Evidence gaps", thisDesk: "This workdesk",
     recording: "Recording this workdesk", paused: "Recording paused for this workdesk", recordingHint: "Tasks, decisions and linked conversations",
     pausedHint: "New work won’t enter History until you resume.", pause: "Pause", resume: "Resume", recordingHelp: "What is recorded?",
-    recordingBody: "Tacit records what you ask, task progress, decisions and which agents worked together. It links to agent conversations stored on your computer.",
+    recordingBody: "Feynest records what you ask, task progress, decisions and which agents worked together. It links to agent conversations stored on your computer.",
     privacyBody: "No screen recording. Pausing stops new history capture for this workdesk. Agents keep working, and their CLIs may still keep their own transcripts.",
-    forgetBody: "Remove this recorded session from Tacit’s history and future recall. The curator won’t learn from it again.",
+    forgetBody: "Remove this recorded session from Feynest’s history and future recall. The curator won’t learn from it again.",
     forgetKept: "Saved notes are kept. The agent CLI’s own transcript is separate and stays on your computer.",
     forget: "Forget session", forgetTitle: "Forget this recorded session?", forgotten: "Session forgotten.",
     loading: "Loading history…", unavailable: "History couldn’t be loaded.", retry: "Try again", empty: "No recorded work yet",
@@ -30,7 +30,7 @@ export const memoryWords = {
     source: "View source history", noTimeline: "No recorded moments are available for this task.", recordUnavailable: "Recording controls are unavailable.",
   },
   pl: {
-    tacit: "Tacit", nobodyRecorded: "Nobody is named in the record",
+    feynest: "Feynest", nobodyRecorded: "Nobody is named in the record",
     who: (names: string[], withYou: boolean) => {
       const shown = names.slice(0, 2).join(" and ") + (names.length > 2 ? ` +${names.length - 2}` : "");
       return shown ? (withYou ? `${shown} with you` : shown) : "You";
@@ -83,7 +83,7 @@ export const memoryWords = {
     folderHistory: (name: string) => `${name}'s History`,
     now: "now", close: "Close", goneHint: "It may have been forgotten.",
     time: "Time", steps: "Steps", recorded: "recorded", learned: "Learned", involved: "Who was involved",
-    role: { asked: "Asked for it", part: "Took part", tacit: "Recorded it", steps: (n: number) => s(n, "step", "steps") },
+    role: { asked: "Asked for it", part: "Took part", feynest: "Recorded it", steps: (n: number) => s(n, "step", "steps") },
     saved: "saved", stepsOldest: (n: number) => `${s(n, "step", "steps")}, oldest first`, openTask: (n: number) => `Open T-${n}`,
     recent: "Recent work here", recentYou: "Recent work that taught Memory about you",
     nOf: (n: number, of: number) => `${n} of ${of}`, seeAll: "See all in History", noRecent: "No recorded work here yet.",
@@ -150,7 +150,7 @@ export const memoryWords = {
   kindCount: (n: number, one: string, many: string) => `${n} ${(n === 1 ? one : many).toLowerCase()}`,
   emptyLayerMeta: "Empty",
   nativeTitle: (cli: string, folder: string) => `${cli}'s own memory for ${folder}`,
-  nativeBody: (n: number, cli: string) => `${s(n, "file", "files")}. ${cli} loads them itself; Tacit shows them read-only and doesn't give them to other agents twice.`,
+  nativeBody: (n: number, cli: string) => `${s(n, "file", "files")}. ${cli} loads them itself; Feynest shows them read-only and doesn't give them to other agents twice.`,
   nativeOpen: "Show them",
   nativeHide: "Hide them",
 
@@ -307,7 +307,7 @@ export const memoryWords = {
   forgetBody: "Agents stop getting it and it leaves this layer. It stays under Forgotten, where you can bring it back.",
   forgetYes: "Forget it",
   approve: "Save",
-  readOnly: "Read-only. The CLI that wrote it keeps it; Tacit doesn't change it.",
+  readOnly: "Read-only. The CLI that wrote it keeps it; Feynest doesn't change it.",
 
   ev: {
     proposed: (who: string) => `Suggested by ${who}.`,
@@ -324,7 +324,7 @@ export const memoryWords = {
     restored: "Made current again.",
     restoredVersion: (from: number, to: number) => `Restored v${from} as v${to}.`,
     superseded: (by: string) => (by ? `Replaced by “${by}”.` : "Marked outdated."),
-    supersededInferred: (by: string) => `Tacit guessed it was replaced by “${by}”.`,
+    supersededInferred: (by: string) => `Feynest guessed it was replaced by “${by}”.`,
     forgotten: "Forgotten for good.",
     autoOn: "Saving on its own turned on.",
     autoOff: "Saving on its own turned off.",

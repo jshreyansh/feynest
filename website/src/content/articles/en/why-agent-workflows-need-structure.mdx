@@ -3,10 +3,10 @@ title: "Why AI Agent Workflows Need Structure"
 seoTitle: "Why AI Agent Workflows Need Structure"
 date: 2026-04-27
 locale: en
-translationKey: hydra-design-philosophy
+translationKey: axiom-design-philosophy
 tag: "Workflow"
 summary: "AI coding agents are useful because they can keep working, but long-running work needs structure: clear handoffs, visible decision points, and evidence that is stronger than a terminal message saying done."
-cover: /hydra-architecture.png
+cover: /axiom-architecture.png
 ---
 
 A coding agent can feel surprisingly capable when the task is small. Ask it to change a component, fix a test, or explain a file, and the interaction is close to a normal conversation.
@@ -67,7 +67,7 @@ A useful handoff says:
 - What remains uncertain.
 - What the next decision should be.
 
-This is one reason Tacit treats structured workflow state as important. In Hydra, agent work is routed through explicit dispatches and decision points. The lead watches for a result, reads the report, and decides what to do next.
+This is one reason Feynest treats structured workflow state as important. In Axiom, agent work is routed through explicit dispatches and decision points. The lead watches for a result, reads the report, and decides what to do next.
 
 The exact tooling matters less than the principle: long-running AI work should leave behind durable context, not just terminal prose.
 
@@ -105,11 +105,11 @@ The better goal is visible structure. Let agents do useful work, but keep the im
 
 This is the difference between automation and orchestration. Automation tries to make the user disappear. Orchestration helps the user manage work that is too broad to hold in one terminal window.
 
-## A practical way to think about Hydra
+## A practical way to think about Axiom
 
-Hydra is Tacit's answer to this problem: a lead-driven workflow for AI agents.
+Axiom is Feynest's answer to this problem: a lead-driven workflow for AI agents.
 
-Instead of treating an agent's final message as the source of truth, Hydra expects a structured result and a readable report. Instead of assuming the next step automatically, it returns to the lead at decision points. Instead of letting parallel work collide in one place, it encourages isolated branches of work that can be reviewed and merged deliberately.
+Instead of treating an agent's final message as the source of truth, Axiom expects a structured result and a readable report. Instead of assuming the next step automatically, it returns to the lead at decision points. Instead of letting parallel work collide in one place, it encourages isolated branches of work that can be reviewed and merged deliberately.
 
 The important idea is simple:
 

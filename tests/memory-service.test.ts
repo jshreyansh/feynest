@@ -101,16 +101,16 @@ test("scanMemoryDir returns graph with nodes and edges from MEMORY.md", async ()
 
   fs.writeFileSync(
     path.join(tmpDir, "MEMORY.md"),
-    `- [Hydra watch](feedback_hydra_watch.md) — always poll after dispatch
-- [Hydra approve](feedback_hydra_approve.md) — need --auto-approve
+    `- [Axiom watch](feedback_axiom_watch.md) — always poll after dispatch
+- [Axiom approve](feedback_axiom_approve.md) — need --auto-approve
 `,
   );
 
   fs.writeFileSync(
-    path.join(tmpDir, "feedback_hydra_watch.md"),
+    path.join(tmpDir, "feedback_axiom_watch.md"),
     `---
-name: hydra-auto-watch
-description: After launching Hydra workflows, immediately enter watch polling loop
+name: axiom-auto-watch
+description: After launching Axiom workflows, immediately enter watch polling loop
 type: feedback
 ---
 
@@ -119,9 +119,9 @@ Watch after dispatch.
   );
 
   fs.writeFileSync(
-    path.join(tmpDir, "feedback_hydra_approve.md"),
+    path.join(tmpDir, "feedback_axiom_approve.md"),
     `---
-name: Hydra must use --auto-approve
+name: Axiom must use --auto-approve
 description: Spawned CLIs need --auto-approve
 type: feedback
 ---
@@ -140,7 +140,7 @@ Always pass --auto-approve.
   assert.equal(graph.edges.length, 2);
   assert.ok(graph.edges.every((e) => e.source === "MEMORY.md"));
   const targets = graph.edges.map((e) => e.target).sort();
-  assert.deepEqual(targets, ["feedback_hydra_approve.md", "feedback_hydra_watch.md"]);
+  assert.deepEqual(targets, ["feedback_axiom_approve.md", "feedback_axiom_watch.md"]);
 
   fs.rmSync(tmpDir, { recursive: true });
 });
@@ -169,8 +169,8 @@ test("getMemoryDirForWorktree derives correct Claude Code memory path", async ()
   const { getMemoryDirForWorktree } = await import(
     `../electron/memory-service.ts?derive-${Date.now()}`
   );
-  const result = getMemoryDirForWorktree("/Users/zzzz/tacit");
-  assert.ok(result.endsWith("/-Users-zzzz-tacit/memory"));
+  const result = getMemoryDirForWorktree("/Users/zzzz/feynest");
+  assert.ok(result.endsWith("/-Users-zzzz-feynest/memory"));
   assert.ok(result.includes(".claude/projects"));
 });
 

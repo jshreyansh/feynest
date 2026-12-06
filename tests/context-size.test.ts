@@ -119,7 +119,7 @@ test("telemetry tracks unsent typing per terminal for the compact gate", () => {
   assert.equal(service.terminalCompactBlocker("nobody", true), "not_attached");
 });
 
-test("a /compact Tacit typed counts as running until its boundary arrives, or five minutes pass", () => {
+test("a /compact Feynest typed counts as running until its boundary arrives, or five minutes pass", () => {
   let now = Date.parse("2026-11-30T10:00:00.000Z");
   const service = new TelemetryService({ processPollIntervalMs: 0, now: () => now } as ConstructorParameters<typeof TelemetryService>[0]);
   service.registerTerminal({ terminalId: "t", worktreePath: "/tmp/p", provider: "claude" });
@@ -136,7 +136,7 @@ test("a /compact Tacit typed counts as running until its boundary arrives, or fi
 });
 
 test("OpenCode: a finished step's tokens give the size; an unfinished one gives none", () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tacit-ctx-oc-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-ctx-oc-"));
   const dbPath = path.join(home, "opencode.db");
   const db = new DatabaseSync(dbPath);
   try {
@@ -156,9 +156,9 @@ test("OpenCode: a finished step's tokens give the size; an unfinished one gives 
 });
 
 test("usage per session: all input read, the cached part, and the largest single context", () => {
-  const record = (ts: string, input: number, cacheRead: number, cacheCreate5m = 0): UsageRecord => ({ ts, msgId: ts, model: "claude-opus-5-5", input, output: 1, cacheRead, cacheCreate5m, cacheCreate1h: 0, projectPath: "/Users/x/tacit" });
+  const record = (ts: string, input: number, cacheRead: number, cacheCreate5m = 0): UsageRecord => ({ ts, msgId: ts, model: "claude-opus-5-5", input, output: 1, cacheRead, cacheCreate5m, cacheCreate1h: 0, projectPath: "/Users/x/feynest" });
   const s = summarizeSessionUsage("abc", "claude", [record("2026-11-30T09:00:00Z", 10, 100_000, 5_000), record("2026-11-30T10:00:00Z", 20, 300_000)]);
-  assert.deepEqual(s, { id: "abc", provider: "claude", projectPath: "/Users/x/tacit", input: 405_030, cached: 400_000, calls: 2, largestContext: 300_020, lastAt: "2026-11-30T10:00:00Z" });
+  assert.deepEqual(s, { id: "abc", provider: "claude", projectPath: "/Users/x/feynest", input: 405_030, cached: 400_000, calls: 2, largestContext: 300_020, lastAt: "2026-11-30T10:00:00Z" });
   assert.equal(summarizeSessionUsage("none", "codex", []), null);
 });
 

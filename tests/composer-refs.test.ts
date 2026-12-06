@@ -18,12 +18,12 @@ test("picking replaces what was typed and puts the caret after it", () => {
 test("the workdesk's chats, pages, files and tasks become things to mention", () => {
   const refs = workdeskRefs({
     terminals: [
-      { id: "t1", title: "Fix footer", type: "claude", folder: "tacit", agent: true },
-      { id: "t2", title: "zsh", type: "shell", folder: "tacit", agent: false },
+      { id: "t1", title: "Fix footer", type: "claude", folder: "feynest", agent: true },
+      { id: "t2", title: "zsh", type: "shell", folder: "feynest", agent: false },
     ],
     pages: [{ id: "b1", title: "Lantern", url: "http://localhost:5173" }],
-    files: [{ id: "f1", path: "/code/tacit/README.md" }],
-    tasks: [{ id: "p1", title: "Launch Brewline", folder: "tacit" }],
+    files: [{ id: "f1", path: "/code/feynest/README.md" }],
+    tasks: [{ id: "p1", title: "Launch Brewline", folder: "feynest" }],
   });
   assert.deepEqual(refs.map((r) => [r.kind, r.label]), [
     ["chat", "Fix footer"],
@@ -35,10 +35,10 @@ test("the workdesk's chats, pages, files and tasks become things to mention", ()
   assert.deepEqual(refs[0].insert, { text: '@"Fix footer"' });
   assert.deepEqual(refs[1].insert, { text: "@zsh" });
   assert.deepEqual(refs[2].insert, { text: "http://localhost:5173" });
-  assert.deepEqual(refs[3].insert, { path: "/code/tacit/README.md" });
+  assert.deepEqual(refs[3].insert, { path: "/code/feynest/README.md" });
   assert.deepEqual(refs[4].insert, { text: 'the task "Launch Brewline"' });
   assert.deepEqual(filterRefs(refs, "foot").map((r) => r.key), ["terminal:t1"]);
-  assert.deepEqual(filterRefs(refs, "tacit launch").map((r) => r.key), ["task:p1"]);
+  assert.deepEqual(filterRefs(refs, "feynest launch").map((r) => r.key), ["task:p1"]);
 });
 
 test("a chat offers only the commands that work through its agent's SDK", () => {

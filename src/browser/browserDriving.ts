@@ -50,7 +50,7 @@ export async function answerBrowserAsk(askId: string, answer: BrowserAnswer): Pr
   if (useBrowserDrivingStore.getState().answering[askId]) return false;
   useBrowserDrivingStore.setState((s) => ({ answering: { ...s.answering, [askId]: true } }));
   try {
-    return await window.tacit.browser.answerAsk(askId, answer);
+    return await window.feynest.browser.answerAsk(askId, answer);
   } finally {
     useBrowserDrivingStore.setState((s) => {
       const { [askId]: _done, ...rest } = s.answering;
@@ -61,9 +61,9 @@ export async function answerBrowserAsk(askId: string, answer: BrowserAnswer): Pr
 
 let started = false;
 export function startBrowserDriving(): () => void {
-  if (started || !window.tacit?.browser?.onDriver) return () => {};
+  if (started || !window.feynest?.browser?.onDriver) return () => {};
   started = true;
-  const off = window.tacit.browser.onDriver(({ cardId, driver, held, asks }) => {
+  const off = window.feynest.browser.onDriver(({ cardId, driver, held, asks }) => {
     useBrowserDrivingStore.setState((s) => ({ byCard: { ...s.byCard, [cardId]: { driver, held, asks: asks?.length ? asks : NO_ASKS } } }));
   });
   return () => {

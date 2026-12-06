@@ -6,7 +6,7 @@ This checks the Memory panel (T-62, 4401903f) and History (T-63: 861771f4, 4ebee
 
 ## How it was run
 
-- **Fixture:** `eval/memory/compounding/prove/panel.mjs` starts an isolated app with its own HOME and user data under `~/Library/Caches/tacit-cm-e2e/panel/verify-t64`. It does not touch the installed app, the dev app on 9339 or the main checkout.
+- **Fixture:** `eval/memory/compounding/prove/panel.mjs` starts an isolated app with its own HOME and user data under `~/Library/Caches/feynest-cm-e2e/panel/verify-t64`. It does not touch the installed app, the dev app on 9339 or the main checkout.
 - **Driver:** `eval/memory/compounding/prove/verify-v1.mjs <run> <stage>` connects over CDP. For each stage it writes `<run>/verify/<stage>.json` (what passed, plus any renderer errors) and screenshots. The script refuses to run on a path that isn't under `~/Library/Caches`.
 - **Restart stages:** `paused-after-restart` and `forgotten-after-restart` ran after the fixture was stopped and started again on the same run.
 - **History flows:** T-63's own `history-check.mjs <run> flows` was rerun on its own. Result: 13 checks passed, 0 errors.
@@ -54,7 +54,7 @@ The script changed, not the app:
 
 Notes on the rerun:
 
-- The first forget-run attempt stopped on the old selector. It left a "Quokka" session behind, which made the next attempt fail its "nothing left" check. That leftover was forgotten through `window.tacit.history.forget`, and the stage then passed cleanly.
+- The first forget-run attempt stopped on the old selector. It left a "Quokka" session behind, which made the next attempt fail its "nothing left" check. That leftover was forgotten through `window.feynest.history.forget`, and the stage then passed cleanly.
 - The visual stage logged two 403s for Geist fonts. The same 403s showed up in T-64 (see Limits). This worktree's `node_modules` links into the main checkout, and Vite refuses to serve files from outside its root. No Memory request failed.
 
 ## Results
@@ -63,7 +63,7 @@ Notes on the rerun:
 
 **Approved suggestion**
 - While "Ask before pushing a release tag" was still waiting, neither `query_memory` nor `recall` served it.
-- After Save to Workdesk, it came first in `query_memory`. `recall` returned it first, marked "ranked by the tacit-hybrid memory engine".
+- After Save to Workdesk, it came first in `query_memory`. `recall` returned it first, marked "ranked by the feynest-hybrid memory engine".
 
 **Note added in the panel**
 - "Demo builds go to the harbor demo bucket" came first in both `query_memory` and `recall`.

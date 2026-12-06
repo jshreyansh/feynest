@@ -11,13 +11,13 @@ me, what's running, what's next.
 **Built** 24 Nov 2026, all six steps, in 0.44.11. Changed on the way, by
 the user: no migration (nobody was using the old tasks and notes), no Tasks
 under each folder, and the old tasks and notes are gone from the app. Their
-files (`~/.tacit/pins`) are left where they are.
+files (`~/.feynest/pins`) are left where they are.
 
 ## What it replaces
 
 One record, `Pin` (`shared/pin.ts`), is both a task and a note, told apart by
 `kind`. It's saved per folder (`electron/pin-store.ts`,
-`~/.tacit/pins/<hash>/<id>.md`).
+`~/.feynest/pins/<hash>/<id>.md`).
 
 What's wrong with it today:
 
@@ -31,14 +31,14 @@ What's wrong with it today:
 - **One question** (`ask`). A second replaces the first, and an answer is
   saved before it's delivered (`answerTask`).
 - **Lost edits.** Steps and owners are saved as whole lists with no revision,
-  and `tacit task step` reads then writes.
+  and `feyn task step` reads then writes.
 - **A folder at a time.** All tasks shows one folder (`TasksView`), and a task
   can't have none: `repo` is required, and an agent's scope comes from its
   terminal's folder (`ApiServer.terminalTasks`).
 - **Three look-alikes:** a note, a board sticky and a task.
 
 Kept: wires to tasks and notes, tiles on the canvas, and sections that hold
-them. `tacit pin` still adds a task. `tacit pin render` is gone.
+them. `feyn pin` still adds a task. `feyn pin render` is gone.
 
 ## What becomes a task
 
@@ -99,14 +99,14 @@ before it starts.
 | Works in: same folder or own worktree, per part | you | set at hand over |
 | Check it: when there's a reason, Always, Never unless I ask | you | yours alone; an agent may only ask for more |
 | Parts: name, terminal, state, requests | you, manager, agents | one part at a time |
-| Tries: who, when, why it ended, what it left | Tacit | never edited |
-| Requests, any number | agents and Tacit | answered, withdrawn, or closed with the task |
+| Tries: who, when, why it ended, what it left | Feynest | never edited |
+| Requests, any number | agents and Feynest | answered, withdrawn, or closed with the task |
 | Decisions: what was asked, the options, what you chose | you | a new answer replaces it and says so |
-| What changed | Tacit | never edited; says when others shared the folder |
-| Where it landed: not committed, committed, pushed, released | Tacit | updates by itself, after Done too |
-| Finish report | agent and Tacit | a later change marks its proof out of date |
+| What changed | Feynest | never edited; says when others shared the folder |
+| Where it landed: not committed, committed, pushed, released | Feynest | updates by itself, after Done too |
+| Finish report | agent and Feynest | a later change marks its proof out of date |
 | Conversation | you and agents | each message waiting, delivered or failed |
-| History, Made from, Led to, Seen, Time and use | Tacit | never edited |
+| History, Made from, Led to, Seen, Time and use | Feynest | never edited |
 
 Left for later: due dates, labels, links between tasks. Left out: estimates,
 sprints, watchers, votes, custom fields.
@@ -134,7 +134,7 @@ A part's try: queued, handed over, has the brief, working, paused, quiet,
 stopped (and why), reported. "Has the brief" isn't "working": that's seen
 from its first action.
 
-- **A turn ending is never Done.** Tacit asks once: finished, stuck, or still
+- **A turn ending is never Done.** Feynest asks once: finished, stuck, or still
   going? No answer makes it Stuck, with the last thing it said (where its hooks
   carry that).
 - **Ending a turn to wait for your answer** is right: it shows as waiting for
@@ -161,7 +161,7 @@ from its first action.
 ## Finishing
 
 A finish is a report: what was done, each Done when line, what's left. Every
-line is marked **Tacit saw**, **Agent says** or **Not checked**. Only Tacit can
+line is marked **Feynest saw**, **Agent says** or **Not checked**. Only Feynest can
 write the first. With no Done when lines, the agent says how it checked the
 whole.
 
@@ -175,7 +175,7 @@ Straight to Done, unless:
   or data;
 - you asked to check it, or always check this kind.
 
-What Tacit can tell, and what it can't:
+What Feynest can tell, and what it can't:
 
 - **Tests** (`electron/task-evidence.ts`): from each agent's tool hooks, the
   command and how it ended. Counted only when the command's own exit is the
@@ -210,7 +210,7 @@ arrows, undo and selecting are the board's. Wires end at them as at tiles
 
 ## How it's saved
 
-- Tasks: `TaskStore`, `~/.tacit/tasks/workdesk-<id>/<id>.json`, with
+- Tasks: `TaskStore`, `~/.feynest/tasks/workdesk-<id>/<id>.json`, with
   `<id>.events.jsonl` beside it, append-only, and `<id>.attachments/`. Changed
   only in the main process. T-numbers are counted on each workdesk and never
   given twice.
@@ -234,13 +234,13 @@ arrows, undo and selecting are the board's. Wires end at them as at tiles
 - Always the agent's own workdesk, and only its own try. An agent can't set what
   it's allowed, or loosen a check; changing a brief is a suggestion.
 - `request_agent`: one that isn't the manager asks for another, opened or where
-  it is. It's an Approve first that Tacit acts on (`TaskRequest.does`): you see
+  it is. It's an Approve first that Feynest acts on (`TaskRequest.does`): you see
   the exact words, nothing happens until you pick Go ahead, and it happens once
   (`TaskRunner.doReach`). Agents only, never a shell; within the worker limit;
   the wire stays. A guardrail, not a sandbox: an agent's own shell can do what
   its CLI allows.
 - **Where a worker works** (`shared/workdesk-folders.ts`). `spawn_terminal`
-  takes `folder` and `tacit terminal create` takes `--folder`: one of the
+  takes `folder` and `feyn terminal create` takes `--folder`: one of the
   workdesk's folders or worktrees, or a folder inside one (it opens in the
   deepest that holds it), never any other path; main checks it's a plain
   absolute path, the renderer that it's the workdesk's. A try records the
@@ -251,15 +251,15 @@ arrows, undo and selecting are the board's. Wires end at them as at tiles
   way the task says the worker isn't in its folder. `take_part` from another
   folder answers with where changes will be read from. Telling a worker to `cd`
   elsewhere isn't seen: its changes there aren't read.
-- `tacit task` does the same from a terminal. In a plain shell it reads and adds.
-- Claude uses them without asking (`TACIT_TASK_TOOLS`, allowed per launch), all
-  but `hand_over_task`, and reads the workdesk (`TACIT_READ_TOOLS`). Codex already ran Tacit's tools without asking.
+- `feyn task` does the same from a terminal. In a plain shell it reads and adds.
+- Claude uses them without asking (`FEYNEST_TASK_TOOLS`, allowed per launch), all
+  but `hand_over_task`, and reads the workdesk (`FEYNEST_READ_TOOLS`). Codex already ran Feynest's tools without asking.
 - Instructions are `electron/task-instructions.ts`; projects set up before are
   offered the new section.
 
 ## Platform boundary
 
-- `window.tacit.tasks` (`electron/task-ipc.ts`): only the app's own window,
+- `window.feynest.tasks` (`electron/task-ipc.ts`): only the app's own window,
   arguments checked, refusals as words to show.
 - `electron/task-runner.ts` is told what it needs (send, interrupt, snapshot,
   git) and is tested without Electron.
@@ -272,12 +272,12 @@ Note** (T22.3), 4. **Handing over** (T22.4), 5. **Parts and requests** (T22.5),
 
 Not done from the plan: Draft the rest by an agent (they can suggest); choosing
 the worktree when handing over (it's advised, and a worktree is made from the
-folder's +); Tacit's own sentences in a task's history are in English only.
+folder's +); Feynest's own sentences in a task's history are in English only.
 
 ## Risks
 
 - **A form nobody keeps up** (Codex's first point). Only the name is required;
-  Tacit fills in what it can; nothing asks an agent for running updates. After
+  Feynest fills in what it can; nothing asks an agent for running updates. After
   step 2, count how many tasks have Done when, and cut what's unused.
 - **Needs you gets ignored.** Every request says what to do and how long it has
   waited. A part waiting on another part doesn't count.

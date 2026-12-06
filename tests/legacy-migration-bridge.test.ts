@@ -146,8 +146,8 @@ test("v2 restore repairs invalid managed browser identity references", () => {
   assert.deepEqual(restored.scene.browserCards.unsafe.backend, { kind: "managed", engine: "legacy-webview", identityId: "identity-default" });
 });
 
-test("a Hydra worker keeps which assignment it is across a restart; a broken record is dropped", () => {
-  const worker = (hydra: unknown) => ({
+test("a Axiom worker keeps which assignment it is across a restart; a broken record is dropped", () => {
+  const worker = (axiom: unknown) => ({
     version: 2,
     scene: {
       version: 2,
@@ -160,7 +160,7 @@ test("a Hydra worker keeps which assignment it is across a restart; a broken rec
           id: "w1", name: "main", path: "/app",
           terminals: [{
             id: "t1", title: "claude", type: "claude", minimized: false, focused: false, ptyId: null, status: "idle",
-            x: 0, y: 0, width: 800, height: 600, tags: [], hydra,
+            x: 0, y: 0, width: 800, height: 600, tags: [], axiom,
           }],
         }],
       }],
@@ -169,13 +169,13 @@ test("a Hydra worker keeps which assignment it is across a restart; a broken rec
   const ids = { workflowId: "workbench-1", assignmentId: "check-dev", repoPath: "/app" };
   const restored = readWorkspaceSnapshot(worker(ids));
   assert.ok(restored && "scene" in restored);
-  assert.deepEqual(restored.scene.projects[0].worktrees[0].terminals[0].hydra, ids);
+  assert.deepEqual(restored.scene.projects[0].worktrees[0].terminals[0].axiom, ids);
   const broken = readWorkspaceSnapshot(worker({ workflowId: "workbench-1" }));
   assert.ok(broken && "scene" in broken);
-  assert.equal(broken.scene.projects[0].worktrees[0].terminals[0].hydra, undefined);
+  assert.equal(broken.scene.projects[0].worktrees[0].terminals[0].axiom, undefined);
 });
 
-test("after a restart, a Hydra worker that never started gets its task again; others don't", () => {
+test("after a restart, a Axiom worker that never started gets its task again; others don't", () => {
   const saved = (terminal: Record<string, unknown>) => ({
     version: 2,
     scene: {
@@ -191,13 +191,13 @@ test("after a restart, a Hydra worker that never started gets its task again; ot
     assert.ok(restored && "scene" in restored);
     return restored.scene.projects[0].worktrees[0].terminals[0].initialPromptSent;
   };
-  const hydra = { workflowId: "workbench-1", assignmentId: "check-dev", repoPath: "/app" };
+  const axiom = { workflowId: "workbench-1", assignmentId: "check-dev", repoPath: "/app" };
   // Stuck at "trust this folder?" when the app closed: no session, task never arrived.
-  assert.equal(sent({ hydra }), undefined);
-  assert.equal(sent({ hydra, type: "codex" }), undefined);
+  assert.equal(sent({ axiom }), undefined);
+  assert.equal(sent({ axiom, type: "codex" }), undefined);
   // It started: the task went out, and isn't sent twice.
-  assert.equal(sent({ hydra, sessionId: "s-1" }), true);
-  // Not a Hydra worker, or an agent whose sessions Tacit can't always see: as before.
+  assert.equal(sent({ axiom, sessionId: "s-1" }), true);
+  // Not a Axiom worker, or an agent whose sessions Feynest can't always see: as before.
   assert.equal(sent({}), true);
-  assert.equal(sent({ hydra, type: "opencode" }), true);
+  assert.equal(sent({ axiom, type: "opencode" }), true);
 });

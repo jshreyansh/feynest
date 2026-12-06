@@ -12,7 +12,7 @@ import { startCodexDriver } from "../electron/manager-chat/drivers";
 /*
  * Codex's background terminals (T-3), from what codex-cli 0.172.0 sent
  * live (tests/fixtures/chat-jobs/codex-*.jsonl: the server's lines, with
- * the answers to Tacit's thread/backgroundTerminals/* requests).
+ * the answers to Feynest's thread/backgroundTerminals/* requests).
  */
 
 type Json = Record<string, unknown>;
@@ -71,7 +71,7 @@ test("background terminals become jobs once the turn ends without them, and end 
   assert.deepEqual(feed(state, [lines[firstList + 1]]), []);
   assert.match(codexJobOutput(state, "66027") ?? "", /Serving HTTP/);
 
-  // The rest: sleep 25 ends by itself, Tacit terminates sleep 600, clean ends the server.
+  // The rest: sleep 25 ends by itself, Feynest terminates sleep 600, clean ends the server.
   const rest = feed(state, lines.slice(firstList + 2), (line) => {
     if ((line.result as Json | undefined)?.terminated === true) state.stopRequested.add("94990");
   });
@@ -145,7 +145,7 @@ test("a job missing from the list has ended; an older list doesn't bring it back
   assert.deepEqual(codexJobsListed(busy, { data: [{ ...entry, itemId: "exec-b", processId: "12" }] }), []);
 });
 
-/** A stand-in for `codex app-server`: lines Tacit writes, and lines to send back. */
+/** A stand-in for `codex app-server`: lines Feynest writes, and lines to send back. */
 function fakeCodex() {
   const child = new EventEmitter() as EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: () => boolean };
   child.stdin = new PassThrough();
@@ -206,7 +206,7 @@ test("the driver lists background terminals after the turn, stops one with termi
 
   const turnEnd = lines.findIndex((l) => l.method === "turn/completed");
   for (const line of lines.slice(0, turnEnd + 1)) if (typeof line.method === "string") fake.send(line);
-  // Shortly after the turn's end, Tacit asks for the list.
+  // Shortly after the turn's end, Feynest asks for the list.
   const firstList = lines.findIndex((l, i) => i > turnEnd && isList(l));
   const asked = await fake.answer("thread/backgroundTerminals/list", lines[firstList].result);
   assert.deepEqual(asked.params, { threadId: "01a228bf-d401-7042-a449-15ff37627864" });
