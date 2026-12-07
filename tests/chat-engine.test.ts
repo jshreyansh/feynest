@@ -5,7 +5,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { ChatEngine, appendEvent, chatSettingsChange, keptMode, type ChatEngineDeps } from "../electron/manager-chat/chat-engine";
+import { ChatEngine, appendEvent, chatAgentCommand, chatSettingsChange, keptMode, type ChatEngineDeps } from "../electron/manager-chat/chat-engine";
 import type { ChatEvent } from "../shared/chat-events";
 import type { ChatJob } from "../shared/chat-jobs";
 import { replayChat } from "../shared/chat-transcript";
@@ -1156,4 +1156,12 @@ test("T-16: a per-chat setting overrides the manager default, and a role move re
   engine.refreshContextPolicy("t1");
   assert.deepEqual(policy(), { kind: "context_policy", policy: { mode: "auto", threshold: 500_000 } }, "the chat's own setting wins");
   engine.stop("t1");
+});
+
+// Run by its id, Antigravity's chat failed: "Executable not found: antigravity" (T-92).
+test("a chat runs each agent's own program, which for Antigravity is agy", () => {
+  assert.equal(chatAgentCommand("antigravity"), "agy");
+  assert.equal(chatAgentCommand("claude"), "claude");
+  assert.equal(chatAgentCommand("codex"), "codex");
+  assert.equal(chatAgentCommand("opencode"), "opencode");
 });

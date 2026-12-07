@@ -6,6 +6,7 @@ import { JOB_ID, readableAgentLog, cutOffAll, patchJob, settleRunning, type Chat
 import { startClaudeDriver, startCodexDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
 import { findViewedImage } from "../../shared/viewed-image";
 import { startAntigravityDriver } from "./antigravity-driver";
+import { findAgentAdapter } from "../../shared/agent-adapters";
 
 /**
  * Chats with managers that run in chat mode (T6.2): one agent process per
@@ -21,6 +22,15 @@ import { startAntigravityDriver } from "./antigravity-driver";
  */
 
 export type ChatAgent = "claude" | "codex" | "opencode" | "antigravity";
+
+/**
+ * The program a chat runs for its agent: the adapter's command, which is not
+ * always the agent's id. Antigravity's is `agy`; run by its id, its chat
+ * failed with "Executable not found: antigravity" (T-92).
+ */
+export function chatAgentCommand(agent: ChatAgent): string {
+  return findAgentAdapter(agent)?.command ?? agent;
+}
 
 /** Agents whose driver replays a session's history itself as it opens it, so none is read from a file. */
 const REPLAYS_HISTORY: ReadonlySet<ChatAgent> = new Set(["opencode", "antigravity"]);

@@ -147,7 +147,7 @@ import {
 import { buildLaunchSpec, getLoginShellEnv } from "./pty-launch.js";
 import { spawn as spawnChild } from "node:child_process";
 import { registerContextIpc } from "./manager-chat/context-ipc";
-import { ChatEngine, chatSettingsChange, type ChatAgent } from "./manager-chat/chat-engine";
+import { ChatEngine, chatAgentCommand, chatSettingsChange, type ChatAgent } from "./manager-chat/chat-engine";
 import { chatJobStore } from "./manager-chat/job-store";
 import { JOB_ID } from "../shared/chat-jobs";
 import { findSessionFile, isSessionFile } from "./manager-chat/session-file";
@@ -689,7 +689,7 @@ const chatEngine = new ChatEngine({
     });
     const spec = await buildLaunchSpec({
       cwd,
-      shell: agent,
+      shell: chatAgentCommand(agent),
       args: [],
       terminalId,
       terminalType: agent,
