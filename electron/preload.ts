@@ -1120,6 +1120,9 @@ contextBridge.exposeInMainWorld("feynest", {
   codexQuota: {
     fetch: () => ipcRenderer.invoke("codex-quota:fetch"),
   },
+  antigravityQuota: {
+    fetch: () => ipcRenderer.invoke("antigravity-quota:fetch"),
+  },
   summary: {
     generate: (input: {
       terminalId: string;

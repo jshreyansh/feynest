@@ -42,7 +42,7 @@ The surrounding UI is there so you don't have to leave the canvas for the usual 
 - **Left panel** — project management + session history
 - **Right panel** — Files / Diff / Git / Memory for the focused worktree
 - **Monaco editor drawer** — full-width code editor, slides over the canvas when you click a file
-- **Usage dashboard** — real cost + quota tracking across Claude and Codex
+- **Usage dashboard** — real cost + quota tracking across Claude, Codex and Antigravity
 - **Sessions replay drawer** — watch any past conversation unfold step-by-step, and resume it with one click
 
 ---
@@ -199,12 +199,12 @@ Two things to know:
 
 `⌘⇧U` opens the Usage dashboard. It's **not** a modal — it renders in the canvas gap between the two side panels, so both panels stay visible underneath it. Press `⌘⇧U` again or hit `Esc` to dismiss.
 
-The dashboard has five rows, all real data (read from `~/.claude/projects/*/usage-*.json` and Codex's telemetry feed):
+The dashboard has five rows, all real data (read from `~/.claude/projects/*/usage-*.json`, Codex's telemetry feed and Antigravity's step logs in `~/.gemini/antigravity-cli/brain/`):
 
 1. **Stat strip** — Today / MTD / Daily average / Projected end-of-month. The projection uses your current daily average for the remaining days of the month.
 2. **Two charts** — 24-hour sparkline (today) + 30-day daily trend.
-3. **Three bar lists** — Cache rate (Overall / Claude / Codex), Projects (your most-used), Models (opus / sonnet / haiku / codex with the canonical colours).
-4. **Quotas** — Claude 5-hour + 7-day + Codex 5-hour meters. Green below 50%, amber between 50-80%, red above 80%. The countdown to the next reset is on the right.
+3. **Three bar lists** — Cache rate (Overall / Claude / Codex / Antigravity), Projects (your most-used), Models (opus / sonnet / haiku / codex with the canonical colours; Antigravity's appear as `antigravity:<model>`).
+4. **Quotas** — Claude 5-hour + 7-day, Codex 5-hour + 7-day, and Antigravity's 5-hour + weekly limits for each of its model groups (Gemini; Claude and GPT), from `agy usage`. Green below 50%, amber between 50-80%, red above 80%. The countdown to the next reset is on the right.
 5. **Heatmap** — year-at-a-glance calendar grid. Each square is one day; colour intensity follows token count that day.
 
 If you've dragged both side panels very wide and there isn't enough room left for Usage to render, the dashboard yields the space silently. Narrow a panel and it comes back.

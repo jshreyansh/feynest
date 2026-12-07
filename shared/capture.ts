@@ -413,13 +413,16 @@ export interface RunTranscript {
   path: string;
 }
 
-/** Agents whose transcripts are copied: a text file, or OpenCode's database. */
-export const TRANSCRIPT_PROVIDERS: ReadonlySet<string> = new Set(["claude", "codex", "opencode"]);
+/**
+ * Agents whose transcripts are copied: a text file, OpenCode's database, or
+ * Antigravity's step log (its conversations themselves are binary).
+ */
+export const TRANSCRIPT_PROVIDERS: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "antigravity"]);
 
 /**
  * Where a session's transcript copy goes, relative to the record directory,
- * or null when it can't be kept: an agent Feynest can't copy (Antigravity's
- * are binary), or an id that isn't a plain name and so can't be a file name.
+ * or null when it can't be kept: an agent Feynest can't copy, or an id that
+ * isn't a plain name and so can't be a file name.
  */
 export function transcriptPath(provider: string, sessionId: string): string | null {
   if (!TRANSCRIPT_PROVIDERS.has(provider) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(sessionId)) return null;

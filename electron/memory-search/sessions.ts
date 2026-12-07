@@ -87,6 +87,8 @@ export async function readRecordedSessions(record: string, limits: { maxRecordBy
         let role = '', content = '';
         if (link.provider === 'claude' && ['user','assistant'].includes(e.type)) { role = e.message?.role; content = text(e.message?.content); }
         if (link.provider === 'codex' && e.type === 'response_item' && p.type === 'message') { role = p.role; content = text(p.content); }
+        // agy's step log, as transcript-keeper exports it (electron/antigravity-transcript.ts).
+        if (link.provider === 'antigravity' && ['user','assistant'].includes(e.type)) { role = e.message?.role; content = text(e.message?.content); }
         if (link.provider === 'opencode') {
           if (e.type === 'message') roles.set(e.id, e.data?.role);
           if (['user','assistant'].includes(e.type)) { role = e.type; content = text(e.data?.content ?? e.data?.text ?? e.data?.parts); }

@@ -381,7 +381,7 @@ export interface ModelUsage {
 /** T-16: one agent session's input on the day; `cached` is the part of `input` read from cache. */
 export interface SessionUsage {
   id: string;
-  provider: "claude" | "codex" | "kimi" | "wuu";
+  provider: "claude" | "codex" | "kimi" | "wuu" | "antigravity";
   projectPath: string;
   input: number;
   cached: number;
@@ -443,6 +443,17 @@ export interface QuotaData {
 
 export type QuotaFetchResult =
   | { ok: true; data: QuotaData }
+  | { ok: false; rateLimited: boolean };
+
+/** One of Antigravity's model groups that share a 5-hour and a weekly limit. */
+export interface AntigravityQuotaGroup {
+  /** agy's name for it, e.g. "Gemini Models" or "Claude and GPT models". */
+  name: string;
+  quota: QuotaData;
+}
+
+export type AntigravityQuotaFetchResult =
+  | { ok: true; groups: AntigravityQuotaGroup[] }
   | { ok: false; rateLimited: boolean };
 
 export interface DeviceUsage {
@@ -1413,6 +1424,9 @@ export interface FeynestAPI {
   };
   codexQuota: {
     fetch: () => Promise<QuotaFetchResult>;
+  };
+  antigravityQuota: {
+    fetch: () => Promise<AntigravityQuotaFetchResult>;
   };
   summary: {
     generate: (input: {

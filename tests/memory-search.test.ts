@@ -252,6 +252,31 @@ test('recorded sessions read only masked Feynest copies and withhold ambiguous w
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('a recorded Antigravity conversation is searchable through the same gates as the other agents',async()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'feynest-recorded-agy-'));
+  try {
+    fs.mkdirSync(path.join(root,'transcripts/antigravity'),{recursive:true});
+    const start='2026-12-02T10:00:00.000Z', end='2026-12-02T10:15:00.000Z';
+    fs.writeFileSync(path.join(root,'2026-12-02.jsonl'),[
+      {kind:'run_started',canvas:'desk-a',run_id:'run-a',at:start,privacy_scope:'workspace'},
+      {kind:'session',provider:'antigravity',session_id:'conv-1',canvas:'desk-a'},
+      {kind:'run_ended',canvas:'desk-a',run_id:'run-a',at:end,privacy_scope:'workspace',transcripts:[{provider:'antigravity',session_id:'conv-1'}]},
+    ].map(e=>JSON.stringify(e)).join('\n'));
+    // As transcript-keeper writes agy's step log (electron/antigravity-transcript.ts).
+    const step=(type:string,role:string,content:string,timestamp:string)=>({type,step:0,timestamp,cwd:'/nonexistent-repo',message:{role,content}});
+    fs.writeFileSync(path.join(root,'transcripts/antigravity/conv-1.jsonl'),[
+      step('user','user','PRIVATE BEFORE WINDOW','2026-12-02T09:59:00Z'),
+      step('user','user','neon retrieval','2026-12-02T10:01:00Z'),
+      step('assistant','assistant','found the neon index','2026-12-02T10:02:00Z'),
+      step('tool','tool','TOOL OUTPUT NOT A TURN','2026-12-02T10:03:00Z'),
+    ].map(e=>JSON.stringify(e)).join('\n'));
+    const r=await readRecordedSessions(root);
+    assert.deepEqual(r.chunks.map(c=>c.id),['session:antigravity:conv-1#0']);
+    assert.equal(r.chunks[0].folder,'/nonexistent-repo');
+    assert.equal(r.chunks[0].text,'user: neon retrieval\n\nassistant: found the neon index');
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('private documents cannot alter FTS relevance statistics or visible ordering',async()=>{
   const e=new MemorySearchEngine({dbPath:':memory:',embedder:null,modelId:'none',tuning:{keywordOnlyCoverage:0}});
   const visible=[note('alpha',{description:'alpha',body:'alpha'}),note('beta',{description:'beta',body:'beta'})];

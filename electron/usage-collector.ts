@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import { FEYNEST_DIR } from "./state-persistence.ts";
+import { antigravityConversationFolder } from "./antigravity-transcript.ts";
 
 interface Pricing {
   input: number;
@@ -139,7 +140,7 @@ export interface ModelUsage {
  */
 export interface SessionUsage {
   id: string;
-  provider: "claude" | "codex" | "kimi" | "wuu";
+  provider: "claude" | "codex" | "kimi" | "wuu" | "antigravity";
   projectPath: string;
   input: number;
   cached: number;
@@ -267,7 +268,15 @@ function perfLog(label: string, details: Record<string, unknown>) {
   console.log(`[Perf] ${label}`, details);
 }
 
+/**
+ * Antigravity runs other makers' models (Claude, Gemini), so its records name
+ * the model under this prefix: kept apart from the Claude and Codex CLIs'
+ * usage, and priced as the model itself.
+ */
+export const ANTIGRAVITY_MODEL_PREFIX = "antigravity:";
+
 function matchPricing(model: string) {
+  if (model.startsWith(ANTIGRAVITY_MODEL_PREFIX)) model = model.slice(ANTIGRAVITY_MODEL_PREFIX.length);
   if (PRICING[model]) return PRICING[model];
   for (const key of Object.keys(PRICING)
     .filter((candidate) => candidate !== "default")
@@ -673,6 +682,87 @@ export function parseKimiWireFile(
   return { records, projectPath: "" };
 }
 
+/**
+ * agy's step logs: `brain/<conversation>/.system_generated/logs/transcript.jsonl`
+ * under ~/.gemini/antigravity-cli, one per conversation (agy 1.5.25).
+ */
+export function findAntigravityTranscriptFiles(agyDir = path.join(os.homedir(), ".gemini", "antigravity-cli")): string[] {
+  const brain = path.join(agyDir, "brain");
+  const files: string[] = [];
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(brain);
+  } catch {
+    return files;
+  }
+  for (const entry of entries) {
+    const filePath = path.join(brain, entry, ".system_generated", "logs", "transcript.jsonl");
+    try {
+      if (fs.statSync(filePath).isFile()) files.push(filePath);
+    } catch { /* no step log for this conversation */ }
+  }
+  return files;
+}
+
+/**
+ * Token counts from an agy step log. Each model call's step carries
+ * `input_tokens` (uncached), `cache_read_tokens` and `output_tokens`, and
+ * usually `model`; a step without one ran on the conversation's last model.
+ * The folder comes from agy's summaries database beside `brain/`.
+ */
+export function parseAntigravityTranscript(
+  filePath: string,
+  utcStart: string,
+  utcEnd: string,
+): { records: UsageRecord[]; projectPath: string } {
+  let content: string;
+  try {
+    content = fs.readFileSync(filePath, "utf-8");
+  } catch {
+    return { records: [], projectPath: "" };
+  }
+
+  const conversationId = path.basename(path.resolve(filePath, "..", "..", ".."));
+  const records: UsageRecord[] = [];
+  let model = "antigravity";
+
+  for (const line of content.split("\n")) {
+    if (!line) continue;
+    let obj: Record<string, unknown>;
+    try {
+      obj = JSON.parse(line);
+    } catch { continue; }
+
+    const stepModel = getString(obj.model);
+    if (stepModel) model = stepModel;
+    if (typeof obj.input_tokens !== "number" && typeof obj.output_tokens !== "number") continue;
+
+    const at = getString(obj.created_at);
+    if (!at) continue;
+    const tsClean = at.replace("Z", "").split(".")[0];
+    if (tsClean < utcStart || tsClean >= utcEnd) continue;
+
+    const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+    records.push({
+      ts: tsClean,
+      msgId: `${conversationId}:step:${String(obj.step_index ?? records.length)}`,
+      model: `${ANTIGRAVITY_MODEL_PREFIX}${model}`,
+      input: count(obj.input_tokens),
+      output: count(obj.output_tokens),
+      cacheRead: count(obj.cache_read_tokens),
+      cacheCreate5m: 0,
+      cacheCreate1h: 0,
+      projectPath: "",
+    });
+  }
+
+  if (!records.length) return { records, projectPath: "" };
+  const summariesDb = path.resolve(filePath, "..", "..", "..", "..", "..", "conversation_summaries.db");
+  const projectPath = antigravityConversationFolder(summariesDb, conversationId) ?? "";
+  for (const record of records) record.projectPath = projectPath;
+  return { records, projectPath };
+}
+
 export function findWuuSessionFiles(): string[] {
   const home = os.homedir();
   const sessionsDir = path.join(home, ".wuu", "sessions");
@@ -972,6 +1062,7 @@ export async function collectHeatmapData(): Promise<Record<string, { tokens: num
   const codexFiles = findCodexJsonlFiles();
   const kimiWireFiles = findKimiWireFiles();
   const wuuFiles = findWuuSessionFiles();
+  const antigravityFiles = findAntigravityTranscriptFiles();
   const diskCache = loadHeatmapDiskCache();
   let cacheDirty = false;
   const livePaths = new Set<string>();
@@ -1114,6 +1205,32 @@ export async function collectHeatmapData(): Promise<Record<string, { tokens: num
     cacheDirty = true;
   }
 
+  for (let i = 0; i < antigravityFiles.length; i++) {
+    if (i > 0) await yieldToEventLoop();
+    const f = antigravityFiles[i];
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(f);
+      livePaths.add(f);
+      const mtimeLocal = new Date(stat.mtimeMs + tzOffsetHours * 3600_000);
+      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
+      if (mtimeDate < startDateStr) continue;
+    } catch { continue; }
+
+    const cached = diskCache.files[f];
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      mergeHeatmapDays(result, cached.days);
+      reusedFiles += 1;
+      continue;
+    }
+
+    const entry = buildHeatmapEntry(f, parseAntigravityTranscript, utcStart, utcEnd, tzOffsetHours, stat);
+    diskCache.files[f] = entry;
+    mergeHeatmapDays(result, entry.days);
+    parsedFiles += 1;
+    cacheDirty = true;
+  }
+
   for (const filePath of Object.keys(diskCache.files)) {
     if (!livePaths.has(filePath)) {
       delete diskCache.files[filePath];
@@ -1132,6 +1249,7 @@ export async function collectHeatmapData(): Promise<Record<string, { tokens: num
     codexFiles: codexFiles.length,
     kimiFiles: kimiWireFiles.length,
     wuuFiles: wuuFiles.length,
+    antigravityFiles: antigravityFiles.length,
     reusedFiles,
     parsedFiles,
   });
@@ -1237,6 +1355,27 @@ export async function collectUsage(
       allRecords.push(...records);
       sessionPaths.add(f);
       const session = summarizeSessionUsage(path.basename(f).replace(/\.[^.]+$/, ""), "wuu", records);
+      if (session) sessionUsage.push(session);
+    }
+  }
+
+  const antigravityFiles = findAntigravityTranscriptFiles();
+  for (let i = 0; i < antigravityFiles.length; i++) {
+    if (i > 0) await yieldToEventLoop();
+    const f = antigravityFiles[i];
+    try {
+      const mtime = fs.statSync(f).mtimeMs;
+      const mtimeLocal = new Date(mtime + tzOffsetHours * 3600_000);
+      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
+      if (mtimeDate < dateStr) continue;
+    } catch { continue; }
+
+    const { records } = parseAntigravityTranscript(f, utcStart, utcEnd);
+    if (records.length > 0) {
+      allRecords.push(...records);
+      sessionPaths.add(f);
+      // The conversation id is the folder three levels up, not the file's name.
+      const session = summarizeSessionUsage(path.basename(path.resolve(f, "..", "..", "..")), "antigravity", records);
       if (session) sessionUsage.push(session);
     }
   }
@@ -1372,6 +1511,7 @@ async function collectUsageRecordsInRange(
   await scanFiles(findWuuSessionFiles(), (filePath, start, end) =>
     parseWuuSession(filePath, start, end),
   );
+  await scanFiles(findAntigravityTranscriptFiles(), parseAntigravityTranscript);
 
   return { records, sessionPaths };
 }

@@ -6,6 +6,8 @@ import os from "node:os";
 
 import {
   computeCost,
+  findAntigravityTranscriptFiles,
+  parseAntigravityTranscript,
   parseClaudeSession,
   parseCodexSession,
   parseKimiWireFile,
@@ -14,6 +16,7 @@ import {
   shouldReuseUsageSummary,
 } from "../electron/usage-collector.ts";
 import { parseCodexQuotaFromContent } from "../electron/codex-quota-fetcher.ts";
+import { parseAntigravityUsage } from "../electron/antigravity-quota-fetcher.ts";
 
 test("shouldReuseUsageSummary keeps historical dates hot indefinitely in-process", () => {
   const now = new Date("2026-03-21T12:00:00Z").getTime();
@@ -360,6 +363,100 @@ test("parseCodexQuotaFromContent reads primary and secondary rate limits", () =>
   assert.equal(quota.sevenDay.utilization, 0.61);
   assert.equal(quota.fiveHour.resetsAt, "2026-03-24T22:14:07.000Z");
   assert.equal(quota.sevenDay.resetsAt, "2026-03-30T14:34:42.000Z");
+});
+
+// The shape `agy usage --json` printed on agy 1.5.25 (descriptions trimmed).
+const AGY_USAGE_REPLY = JSON.stringify({
+  conversation_id: "",
+  status: "SUCCESS",
+  response: "Gemini Models\tWeekly Limit Remaining\t100%\t2026-12-14T14:51:38Z\n",
+  num_turns: 0,
+  command: {
+    name: "usage",
+    data: {
+      groups: [
+        {
+          name: "Gemini Models",
+          buckets: [
+            { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.75, reset_time: "2026-12-14T14:51:38Z" },
+            { id: "gemini-5h", window: "5h", remaining_fraction: 1, reset_time: "2026-12-07T19:51:38Z" },
+          ],
+        },
+        {
+          name: "Claude and GPT models",
+          buckets: [
+            { id: "3p-weekly", window: "weekly", remaining_fraction: 0.96, reset_time: "2026-12-14T14:42:44Z" },
+            { id: "3p-5h", window: "5h", remaining_fraction: 0.08, reset_time: "2026-12-07T19:42:44Z" },
+          ],
+        },
+      ],
+    },
+  },
+});
+
+test("parseAntigravityUsage turns each model group's remaining fractions into used fractions", () => {
+  const groups = parseAntigravityUsage(AGY_USAGE_REPLY, 1_000);
+
+  assert.ok(groups);
+  assert.deepEqual(groups.map((g) => g.name), ["Gemini Models", "Claude and GPT models"]);
+  assert.equal(groups[0].quota.fiveHour.utilization, 0);
+  assert.equal(groups[0].quota.sevenDay.utilization, 0.25);
+  assert.equal(groups[0].quota.sevenDay.resetsAt, "2026-12-14T14:51:38Z");
+  assert.equal(Math.round(groups[1].quota.fiveHour.utilization * 100), 92);
+  assert.equal(groups[1].quota.fiveHour.resetsAt, "2026-12-07T19:42:44Z");
+  assert.equal(groups[1].quota.fetchedAt, 1_000);
+});
+
+test("parseAntigravityUsage skips a group missing a window and refuses a failed or foreign reply", () => {
+  const partial = JSON.parse(AGY_USAGE_REPLY);
+  partial.command.data.groups[0].buckets = partial.command.data.groups[0].buckets.filter((b: { window: string }) => b.window !== "5h");
+  assert.deepEqual(parseAntigravityUsage(JSON.stringify(partial))?.map((g) => g.name), ["Claude and GPT models"]);
+
+  assert.equal(parseAntigravityUsage(JSON.stringify({ ...JSON.parse(AGY_USAGE_REPLY), status: "ERROR" })), null);
+  assert.equal(parseAntigravityUsage(JSON.stringify({ status: "SUCCESS", command: { name: "conversations", data: {} } })), null);
+  assert.equal(parseAntigravityUsage("Failed to start: not signed in"), null);
+});
+
+test("parseAntigravityTranscript counts each model call's tokens under Antigravity, with the conversation's folder", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const agyDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-usage-"));
+  try {
+    const db = new DatabaseSync(path.join(agyDir, "conversation_summaries.db"));
+    db.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL)");
+    db.prepare("INSERT INTO conversation_summaries VALUES (?, ?)").run("conv-1", JSON.stringify(["file:///Users/me/app"]));
+    db.close();
+    const logs = path.join(agyDir, "brain", "conv-1", ".system_generated", "logs");
+    fs.mkdirSync(logs, { recursive: true });
+    fs.mkdirSync(path.join(agyDir, "brain", "no-log"), { recursive: true });
+    const file = path.join(logs, "transcript.jsonl");
+    // Step shapes from agy 1.5.25.
+    fs.writeFileSync(file, [
+      { step_index: 0, type: "USER_INPUT", created_at: "2026-12-07T09:00:00Z", content: "hi" },
+      { step_index: 1, type: "PLANNER_RESPONSE", created_at: "2026-12-07T09:00:05Z", model: "claude-opus-5-5-medium", input_tokens: 18_047, cache_read_tokens: 8_689, output_tokens: 518 },
+      { step_index: 2, type: "GENERIC", created_at: "2026-12-07T09:00:06Z", content: "tool output" },
+      // No model on this call: it ran on the last one named.
+      { step_index: 3, type: "PLANNER_RESPONSE", created_at: "2026-12-07T09:00:09Z", input_tokens: 1_919, cache_read_tokens: 28_842, output_tokens: 233 },
+      { step_index: 4, type: "PLANNER_RESPONSE", created_at: "2026-12-08T09:00:00Z", model: "gemini-4-hydrogen-high", input_tokens: 5, output_tokens: 5 },
+    ].map((s) => JSON.stringify(s)).join("\n") + "\nnot json\n");
+
+    assert.deepEqual(findAntigravityTranscriptFiles(agyDir), [file]);
+    const { records, projectPath } = parseAntigravityTranscript(file, "2026-12-07T00:00:00", "2026-12-08T00:00:00");
+    assert.equal(projectPath, "/Users/me/app");
+    assert.deepEqual(records.map((r) => [r.msgId, r.model, r.input, r.cacheRead, r.output, r.ts]), [
+      ["conv-1:step:1", "antigravity:claude-opus-5-5-medium", 18_047, 8_689, 518, "2026-12-07T09:00:05"],
+      ["conv-1:step:3", "antigravity:claude-opus-5-5-medium", 1_919, 28_842, 233, "2026-12-07T09:00:09"],
+    ]);
+    assert.ok(records.every((r) => r.projectPath === "/Users/me/app"));
+  } finally {
+    fs.rmSync(agyDir, { recursive: true, force: true });
+  }
+});
+
+test("computeCost prices an Antigravity record as the model it ran", () => {
+  assert.equal(
+    computeCost("antigravity:gpt-5.4", 20_000, 5_000, 80_000, 0, 0),
+    computeCost("gpt-5.4", 20_000, 5_000, 80_000, 0, 0),
+  );
 });
 
 function writeClaudeJsonl(dirName: string, lines: object[]): { filePath: string; dir: string } {

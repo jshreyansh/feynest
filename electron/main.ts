@@ -4733,6 +4733,16 @@ function setupIpc() {
     return result;
   });
 
+  // Takes no arguments and runs only `agy usage --json`: no path or command from the renderer.
+  ipcMain.handle("antigravity-quota:fetch", async (event) => {
+    if (!isMainWindowSender(event)) return { ok: false, rateLimited: false };
+    const { fetchAntigravityQuota } = await import("./antigravity-quota-fetcher");
+    const startedAt = Date.now();
+    const result = await fetchAntigravityQuota();
+    perfLog("antigravity-quota:fetch", { ms: Date.now() - startedAt, ok: result.ok });
+    return result;
+  });
+
   ipcMain.handle(
     "summary:generate",
     async (

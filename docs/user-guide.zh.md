@@ -204,7 +204,7 @@ terminal **标题栏**右键:
 1. **Stat 条** — Today / MTD / Daily avg / Projected 月底预估。预估用的是你当前的日均乘以月剩余天数。
 2. **两张图** — 今日 24 小时 sparkline + 30 天日趋势。
 3. **三列 bar 列表** — 缓存率(Overall / Claude / Codex)、项目(你用得最多的)、模型(opus / sonnet / haiku / codex,各自用规范配色)。
-4. **Quota** — Claude 5 小时 + 7 天 + Codex 5 小时用量条。50% 以下绿,50–80% 琥珀,80% 以上红。右边是下次重置倒计时。
+4. **Quota** — Claude 5 小时 + 7 天、Codex 5 小时 + 7 天,以及 Antigravity 每个模型组(Gemini;Claude 和 GPT)的 5 小时 + 每周额度(来自 `agy usage`)。50% 以下绿,50–80% 琥珀,80% 以上红。右边是下次重置倒计时。
 5. **Heatmap** — 整年日历网格。每格是一天,色深随那天 token 数。
 
 如果你把两栏拖得很宽,中间留给 Usage 的空间不够,仪表盘会静默让出。缩回任一栏它立刻回来。

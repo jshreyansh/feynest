@@ -1504,6 +1504,7 @@ export const zh = {
   usage_heatmap_error: "热力图加载失败",
   usage_quota: "Claude 额度",
   usage_quota_codex: "Codex 额度",
+  usage_quota_antigravity: "Antigravity",
   usage_quota_5h: "5h",
   usage_quota_7d: "7d",
   usage_quota_resets: "重置",

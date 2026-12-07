@@ -20,6 +20,7 @@ import { QuotaSection } from "./usage/QuotaSection";
 import { mergeUsageHeatmaps } from "./usage/heatmap-utils";
 import { useQuotaStore } from "../stores/quotaStore";
 import { useCodexQuotaStore } from "../stores/codexQuotaStore";
+import { useAntigravityQuotaStore } from "../stores/antigravityQuotaStore";
 import type {
   UsageSummary,
   UsageRangeSummary,
@@ -369,6 +370,8 @@ export function CacheRateSection({
 }) {
   const isKimiModel = (model: string) => model === "kimi";
   const isWuuModel = (model: string) => model === "wuu";
+  // Antigravity's records name the model it ran under this prefix (electron/usage-collector.ts).
+  const isAntigravityModel = (model: string) => model.startsWith("antigravity:") || model === "antigravity";
   const isClaudeModel = (model: string) => model === "claude" || model.startsWith("claude-");
   const isCodexModel = (model: string) =>
     model === "codex" ||
@@ -393,10 +396,17 @@ export function CacheRateSection({
   let wuuInput = 0,
     wuuCacheRead = 0,
     wuuCacheCreate = 0;
+  let antigravityInput = 0,
+    antigravityCacheRead = 0,
+    antigravityCacheCreate = 0;
 
   for (const m of summary.models) {
     const cc = m.cacheCreate5m + m.cacheCreate1h;
-    if (isCodexModel(m.model)) {
+    if (isAntigravityModel(m.model)) {
+      antigravityInput += m.input;
+      antigravityCacheRead += m.cacheRead;
+      antigravityCacheCreate += cc;
+    } else if (isCodexModel(m.model)) {
       codexInput += m.input;
       codexCacheRead += m.cacheRead;
       codexCacheCreate += cc;
@@ -445,6 +455,14 @@ export function CacheRateSection({
       input: wuuInput,
       cacheRead: wuuCacheRead,
       cacheCreate: wuuCacheCreate,
+    });
+  }
+  if (antigravityInput + antigravityCacheRead + antigravityCacheCreate > 0) {
+    clients.push({
+      label: "Antigravity",
+      input: antigravityInput,
+      cacheRead: antigravityCacheRead,
+      cacheCreate: antigravityCacheCreate,
     });
   }
 
@@ -807,6 +825,7 @@ export function UsagePanel() {
   const quotaFetch = useQuotaStore((s) => s.fetch);
   const quotaOnCostChanged = useQuotaStore((s) => s.onCostChanged);
   const codexQuotaFetch = useCodexQuotaStore((s) => s.fetch);
+  const antigravityQuotaFetch = useAntigravityQuotaStore((s) => s.fetch);
 
   const isLoggedIn = user !== null;
 
@@ -833,6 +852,7 @@ export function UsagePanel() {
     void fetchUsage();
     void quotaFetch();
     void codexQuotaFetch();
+    void antigravityQuotaFetch();
     if (isLoggedIn) {
       void fetchCloud();
     }
@@ -840,6 +860,7 @@ export function UsagePanel() {
       lastFetchRef.current = Date.now();
       void fetchUsage();
       void codexQuotaFetch();
+      void antigravityQuotaFetch();
       if (isLoggedIn) {
         void fetchCloud();
         void fetchCloudHeatmap();
@@ -851,6 +872,7 @@ export function UsagePanel() {
     fetchUsage,
     quotaFetch,
     codexQuotaFetch,
+    antigravityQuotaFetch,
     fetchCloud,
     fetchCloudHeatmap,
   ]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -9,6 +9,7 @@ import {
 import { useAuthStore } from "../stores/authStore";
 import { useQuotaStore } from "../stores/quotaStore";
 import { useCodexQuotaStore } from "../stores/codexQuotaStore";
+import { useAntigravityQuotaStore } from "../stores/antigravityQuotaStore";
 import { useT } from "../i18n/useT";
 import { DateNavigator } from "./usage/DateNavigator";
 import { SparklineChart } from "./usage/SparklineChart";
@@ -421,6 +422,7 @@ export function UsageOverlay() {
   const quotaFetch = useQuotaStore((s) => s.fetch);
   const quotaOnCostChanged = useQuotaStore((s) => s.onCostChanged);
   const codexQuotaFetch = useCodexQuotaStore((s) => s.fetch);
+  const antigravityQuotaFetch = useAntigravityQuotaStore((s) => s.fetch);
 
   const isLoggedIn = user !== null;
   const [periodMode, setPeriodMode] = useState<UsagePeriodMode>("day");
@@ -471,6 +473,7 @@ export function UsageOverlay() {
     void fetchUsage();
     void quotaFetch();
     void codexQuotaFetch();
+    void antigravityQuotaFetch();
     if (isLoggedIn) void fetchCloud();
     void fetchHeatmap();
     if (isLoggedIn) void fetchCloudHeatmap();
@@ -478,6 +481,7 @@ export function UsageOverlay() {
       lastFetchRef.current = Date.now();
       void fetchUsage();
       void codexQuotaFetch();
+      void antigravityQuotaFetch();
       if (isLoggedIn) {
         void fetchCloud();
         void fetchCloudHeatmap();
@@ -491,6 +495,7 @@ export function UsageOverlay() {
     fetchHeatmap,
     quotaFetch,
     codexQuotaFetch,
+    antigravityQuotaFetch,
     fetchCloud,
     fetchCloudHeatmap,
   ]); // eslint-disable-line react-hooks/exhaustive-deps

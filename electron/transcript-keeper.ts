@@ -6,6 +6,7 @@ import { finished } from "node:stream/promises";
 import { transcriptPath } from "../shared/capture";
 import { maskSecrets } from "../shared/secret-mask";
 import { exportOpenCodeSession } from "./opencode-session";
+import { exportAntigravitySession } from "./antigravity-transcript";
 import { RECORD_DIR_MODE, RECORD_FILE_MODE } from "./capture-service";
 import { endStream, watchFailure, writeChunk } from "./stream-safety";
 
@@ -25,7 +26,7 @@ export interface TranscriptSource {
   workdesk?: string;
   provider: string;
   sessionId: string;
-  /** Claude's and Codex's transcript file; OpenCode's database. */
+  /** Claude's and Codex's transcript file; OpenCode's database; agy's summaries database. */
   sessionFile: string | null;
 }
 
@@ -65,6 +66,13 @@ export class TranscriptKeeper {
     if (source.provider === "opencode") {
       const lines = exportOpenCodeSession(source.sessionFile, source.sessionId);
       if (!lines) throw new Error("OpenCode's database couldn't be read");
+      writeMasked(target, lines.filter(allowed));
+      return;
+    }
+    if (source.provider === "antigravity") {
+      // Its conversations are binary; agy's step log beside the database is read instead.
+      const lines = exportAntigravitySession(source.sessionFile, source.sessionId);
+      if (!lines) throw new Error("Antigravity kept no step log for this conversation");
       writeMasked(target, lines.filter(allowed));
       return;
     }

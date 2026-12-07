@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuotaStore } from "../../stores/quotaStore";
 import { useCodexQuotaStore } from "../../stores/codexQuotaStore";
+import { useAntigravityQuotaStore } from "../../stores/antigravityQuotaStore";
 import { useT } from "../../i18n/useT";
-import type { QuotaData } from "../../types";
+import type { AntigravityQuotaGroup, QuotaData } from "../../types";
 
 function formatCountdown(resetsAt: string): string {
   const diff = new Date(resetsAt).getTime() - Date.now();
@@ -159,19 +160,60 @@ function ProviderQuotaStatus({
   );
 }
 
-export function QuotaStatus(): React.ReactElement | null {
+type QuotaError = "rate_limited" | "unavailable" | null;
+
+interface QuotaEntry {
+  key: string;
+  title: string;
+  quota: QuotaData | null;
+  loading: boolean;
+  error: QuotaError;
+}
+
+/**
+ * Antigravity's quota as entries: one per model group agy reports (they have
+ * separate limits), or a single one while loading or unavailable.
+ */
+function antigravityEntries(
+  title: string,
+  groups: AntigravityQuotaGroup[] | null,
+  loading: boolean,
+  error: QuotaError,
+): QuotaEntry[] {
+  if (groups && groups.length > 0) {
+    return groups.map((group) => ({
+      key: `antigravity:${group.name}`,
+      title: `${title} · ${group.name}`,
+      quota: group.quota,
+      loading,
+      error,
+    }));
+  }
+  return [{ key: "antigravity", title, quota: null, loading, error }];
+}
+
+function useQuotaEntries(): QuotaEntry[] {
+  const t = useT();
   const claudeQuota = useQuotaStore((s) => s.quota);
   const claudeLoading = useQuotaStore((s) => s.loading);
   const claudeError = useQuotaStore((s) => s.error);
   const codexQuota = useCodexQuotaStore((s) => s.quota);
   const codexLoading = useCodexQuotaStore((s) => s.loading);
   const codexError = useCodexQuotaStore((s) => s.error);
-  const t = useT();
-  const hasAnyQuota = claudeQuota || codexQuota;
-  const hasAnyError = claudeError || codexError;
-  const isLoading = claudeLoading || codexLoading;
+  const agyGroups = useAntigravityQuotaStore((s) => s.groups);
+  const agyLoading = useAntigravityQuotaStore((s) => s.loading);
+  const agyError = useAntigravityQuotaStore((s) => s.error);
+  return [
+    { key: "claude", title: t.usage_quota, quota: claudeQuota, loading: claudeLoading, error: claudeError },
+    { key: "codex", title: t.usage_quota_codex, quota: codexQuota, loading: codexLoading, error: codexError },
+    ...antigravityEntries(t.usage_quota_antigravity, agyGroups, agyLoading, agyError),
+  ].filter((entry) => entry.quota || entry.loading || entry.error);
+}
 
-  if (!hasAnyQuota && !isLoading && !hasAnyError) return null;
+export function QuotaStatus(): React.ReactElement | null {
+  const entries = useQuotaEntries();
+
+  if (entries.length === 0) return null;
 
   return (
     <div className="relative group min-w-0 max-w-full">
@@ -180,22 +222,17 @@ export function QuotaStatus(): React.ReactElement | null {
         className="max-w-full overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[10px] tc-mono tc-num text-left cursor-default"
       >
         <span className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap">
-          <ProviderQuotaStatus
-            title={t.usage_quota}
-            quota={claudeQuota}
-            loading={claudeLoading}
-            error={claudeError}
-          />
-          {(claudeQuota || claudeLoading || claudeError) &&
-            (codexQuota || codexLoading || codexError) && (
-              <span className="text-[var(--text-muted)] shrink-0">·</span>
-            )}
-          <ProviderQuotaStatus
-            title={t.usage_quota_codex}
-            quota={codexQuota}
-            loading={codexLoading}
-            error={codexError}
-          />
+          {entries.map((entry, index) => (
+            <span key={entry.key} className="contents">
+              {index > 0 && <span className="text-[var(--text-muted)] shrink-0">·</span>}
+              <ProviderQuotaStatus
+                title={entry.title}
+                quota={entry.quota}
+                loading={entry.loading}
+                error={entry.error}
+              />
+            </span>
+          ))}
         </span>
       </button>
       <div className="absolute right-0 top-full z-30 mt-1 hidden w-[min(520px,calc(100vw-32px))] group-hover:block group-focus-within:block">
@@ -212,18 +249,10 @@ export function QuotaSection({
   inline?: boolean;
   framed?: boolean;
 }): React.ReactElement | null {
-  const claudeQuota = useQuotaStore((s) => s.quota);
-  const claudeLoading = useQuotaStore((s) => s.loading);
-  const claudeError = useQuotaStore((s) => s.error);
-  const codexQuota = useCodexQuotaStore((s) => s.quota);
-  const codexLoading = useCodexQuotaStore((s) => s.loading);
-  const codexError = useCodexQuotaStore((s) => s.error);
+  const entries = useQuotaEntries();
   const [, setTick] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval>>(null);
-  const t = useT();
-  const hasAnyQuota = claudeQuota || codexQuota;
-  const hasAnyError = claudeError || codexError;
-  const isLoading = claudeLoading || codexLoading;
+  const hasAnyQuota = entries.some((entry) => entry.quota);
 
   useEffect(() => {
     if (!hasAnyQuota) return;
@@ -233,7 +262,7 @@ export function QuotaSection({
     };
   }, [hasAnyQuota]);
 
-  if (!hasAnyQuota && !isLoading && !hasAnyError) return null;
+  if (entries.length === 0) return null;
 
   return (
     <div
@@ -245,20 +274,16 @@ export function QuotaSection({
         }`
       }
     >
-      <ProviderQuotaSection
-        title={t.usage_quota}
-        quota={claudeQuota}
-        loading={claudeLoading}
-        error={claudeError}
-        inline={inline}
-      />
-      <ProviderQuotaSection
-        title={t.usage_quota_codex}
-        quota={codexQuota}
-        loading={codexLoading}
-        error={codexError}
-        inline={inline}
-      />
+      {entries.map((entry) => (
+        <ProviderQuotaSection
+          key={entry.key}
+          title={entry.title}
+          quota={entry.quota}
+          loading={entry.loading}
+          error={entry.error}
+          inline={inline}
+        />
+      ))}
     </div>
   );
 }

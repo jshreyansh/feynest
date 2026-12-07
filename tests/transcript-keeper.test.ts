@@ -62,8 +62,40 @@ test("an OpenCode session is exported from its database, oldest first", async ()
   assert.equal(fs.statSync(path.join(recordDir, "transcripts/opencode/ses_1.jsonl")).mode & 0o777, 0o600);
 });
 
+test("an Antigravity conversation is exported from agy's step log, with the folder its summary names", async () => {
+  const agyHome = tempDir("antigravity");
+  const dbPath = path.join(agyHome, "conversation_summaries.db");
+  const db = new DatabaseSync(dbPath);
+  db.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL)");
+  db.prepare("INSERT INTO conversation_summaries VALUES (?, ?)").run("6a011ef0-aaaa", JSON.stringify(["file:///Users/me/my%20project"]));
+  db.close();
+  const logs = path.join(agyHome, "brain", "6a011ef0-aaaa", ".system_generated", "logs");
+  fs.mkdirSync(logs, { recursive: true });
+  // The step shapes agy 1.5.25 writes.
+  fs.writeFileSync(path.join(logs, "transcript.jsonl"), [
+    { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: "2026-12-07T14:42:37Z", content: "<USER_REQUEST>\nfix login, my password is hunter2\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>" },
+    { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-12-07T14:42:40Z", model: "gemini-4", input_tokens: 10, output_tokens: 5, content: "Looking at the login code.", thinking: "private reasoning", tool_calls: [{ name: "run_command", args: { CommandLine: "ls" } }] },
+    { step_index: 2, source: "MODEL", type: "GENERIC", status: "DONE", created_at: "2026-12-07T14:42:41Z", content: "Command output: src" },
+    { step_index: 3, source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", created_at: "2026-12-07T14:42:42Z", content: "server restarted" },
+  ].map((s) => JSON.stringify(s)).join("\n") + "\nnot json\n");
+
+  const recordDir = tempDir("record");
+  await new TranscriptKeeper(recordDir).keep([{ provider: "antigravity", sessionId: "6a011ef0-aaaa", sessionFile: dbPath }]);
+
+  const file = path.join(recordDir, "transcripts/antigravity/6a011ef0-aaaa.jsonl");
+  const lines = fs.readFileSync(file, "utf-8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((l) => `${l.type}:${l.message.role}`), ["user:user", "assistant:assistant", "tool:tool"]);
+  assert.equal(lines[0].message.content, "fix login, my password is [masked:password]", "the typed request only, masked");
+  assert.equal(lines[0].timestamp, "2026-12-07T14:42:37Z");
+  assert.ok(lines.every((l) => l.cwd === "/Users/me/my project"));
+  assert.equal(lines[1].tool_calls[0].name, "run_command");
+  assert.ok(!JSON.stringify(lines).includes("private reasoning"), "thinking is left out");
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+});
+
 test("a session that can't be kept is skipped, and the others still are", async () => {
-  assert.equal(transcriptPath("antigravity", "6a011ef0"), null, "binary conversations");
+  assert.equal(transcriptPath("antigravity", "6a011ef0"), "transcripts/antigravity/6a011ef0.jsonl");
+  assert.equal(transcriptPath("kimi", "6a011ef0"), null, "not an agent Feynest copies");
   assert.equal(transcriptPath("claude", "../../etc/passwd"), null);
   assert.equal(transcriptPath("claude", ".hidden"), null);
 
@@ -75,7 +107,10 @@ test("a session that can't be kept is skipped, and the others still are", async 
     { provider: "codex", sessionId: "gone", sessionFile: path.join(agentDir, "missing.jsonl") },
     { provider: "claude", sessionId: "../x", sessionFile: good },
     { provider: "codex", sessionId: "good", sessionFile: good },
+    // agy kept no step log for it: skipped, not a crash.
+    { provider: "antigravity", sessionId: "no-log", sessionFile: path.join(agentDir, "conversation_summaries.db") },
   ]);
   assert.deepEqual(fs.readdirSync(path.join(recordDir, "transcripts/codex")), ["good.jsonl"]);
   assert.ok(!fs.existsSync(path.join(recordDir, "transcripts/claude")));
+  assert.ok(!fs.existsSync(path.join(recordDir, "transcripts/antigravity")));
 });
