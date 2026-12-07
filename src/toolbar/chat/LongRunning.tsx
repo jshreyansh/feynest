@@ -291,11 +291,15 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
   const usedTone = used !== undefined ? (limitTone(used) === "muted" ? "var(--accent)" : TONE_COLOR[limitTone(used)]) : tone;
   const resets = resetLabel(limit?.resetsAt);
   const windowMinutes = limitWindowMinutes(limit?.window);
+  const secondaryUsed = limit?.secondary?.usedPercent;
+  const secondaryResets = resetLabel(limit?.secondary?.resetsAt);
+  const secondaryMinutes = limitWindowMinutes(limit?.secondary?.window);
   const icon = agentIcon(agent) ?? null;
   const agentName = agent ? (findAgentAdapter(agent)?.displayName ?? agent) : null;
   const summary = context ? (percent !== null ? t.chat_context_detail(percent, formatTokens(context.used), formatTokens(context.window ?? 0)) : `${formatTokens(context.used)} ${t.chat_context}`) : null;
   const limitTitle = windowMinutes ? t.chat_limit_window_title(t.chat_limit_window(windowMinutes)) : t.chat_usage_limit;
-  const label = [used !== undefined ? `${limitTitle}: ${used}%` : null, summary, consumption ? t.chat_tokens_reported : null].filter(Boolean).join(" · ");
+  const secondaryTitle = secondaryMinutes ? t.chat_limit_window_title(t.chat_limit_window(secondaryMinutes)) : t.chat_usage_limit;
+  const label = [used !== undefined ? `${limitTitle}: ${used}%` : null, secondaryUsed !== undefined ? `${secondaryTitle}: ${secondaryUsed}%` : null, summary, consumption ? t.chat_tokens_reported : null].filter(Boolean).join(" · ");
   return (
     <span className="relative flex shrink-0" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <button
@@ -320,7 +324,7 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
           {agentName && (
             <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-primary)]">
               {icon && <img src={icon} alt="" className="h-3.5 w-3.5 object-contain" draggable={false} />}
-              <span>{agentName}</span>
+              <span className="min-w-0 truncate">{limit?.group ? `${agentName} · ${limit.group}` : agentName}</span>
             </div>
           )}
           {used !== undefined && (
@@ -329,6 +333,14 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
                 {limitTitle}: <span className="tabular-nums" style={{ color: limitTone(used) === "muted" ? undefined : usedTone }}>{used}%</span>
               </span>
               {resets && <span className="text-[12px] text-[var(--text-muted)]">{t.chat_limit_resets(resets)}</span>}
+            </div>
+          )}
+          {secondaryUsed !== undefined && (
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[12px] text-[var(--text-secondary)]">
+                {secondaryTitle}: <span className="tabular-nums" style={{ color: limitTone(secondaryUsed) === "muted" ? undefined : TONE_COLOR[limitTone(secondaryUsed)] }}>{secondaryUsed}%</span>
+              </span>
+              {secondaryResets && <span className="text-[11px] text-[var(--text-muted)]">{t.chat_limit_resets(secondaryResets)}</span>}
             </div>
           )}
           {consumption && <div className="flex flex-col gap-0.5 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-secondary)]">

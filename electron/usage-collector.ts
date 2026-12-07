@@ -53,10 +53,31 @@ function openaiPricing(
 }
 
 const PRICING: Record<string, Pricing> = {
+  "claude-opus-5": claudePricing(5.00, 25.00, 0.50, 6.25, 10.00),
+  "claude-sonnet-5": claudePricing(3.00, 15.00, 0.30, 3.75, 6.00),
   "claude-opus-4-7": claudePricing(5.00, 25.00, 0.50, 6.25, 10.00),
   "claude-opus-4-6": claudePricing(5.00, 25.00, 0.50, 6.25, 10.00),
   "claude-sonnet-4-6": claudePricing(3.00, 15.00, 0.30, 3.75, 6.00),
   "claude-haiku-4-5": claudePricing(1.00, 5.00, 0.10, 1.25, 2.00),
+  "gemini-4-flash": openaiPricing(0.50, 0.05, 3.00),
+  "gemini-4": openaiPricing(2.00, 0.20, 12.00, {
+    long_context_threshold_tokens: 200_000,
+    long_context_input_multiplier: 2,
+    long_context_output_multiplier: 1.5,
+  }),
+  "gemini-3-flash": openaiPricing(0.50, 0.05, 3.00),
+  "gemini-3": openaiPricing(2.00, 0.20, 12.00, {
+    long_context_threshold_tokens: 200_000,
+    long_context_input_multiplier: 2,
+    long_context_output_multiplier: 1.5,
+  }),
+  "gemini-2.5-flash": openaiPricing(0.30, 0.03, 2.50),
+  "gemini-2.5-pro": openaiPricing(1.25, 0.125, 10.00, {
+    long_context_threshold_tokens: 200_000,
+    long_context_input_multiplier: 2,
+    long_context_output_multiplier: 1.5,
+  }),
+  "gpt-6.1-sol": openaiPricing(2.00, 0.10, 10.00),
   "gpt-5.5": openaiPricing(5.00, 0.50, 30.00),
   "gpt-5.4": openaiPricing(2.50, 0.25, 15.00, {
     long_context_threshold_tokens: 272_000,

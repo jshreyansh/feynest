@@ -92,7 +92,14 @@ export interface ChatTranscript {
   /** The plan of the running or last turn. */
   plan: PlanStep[] | null;
   /** Where the account stands against its usage limit, once the agent has said. */
-  limit: { status: "ok" | "warning" | "limited"; resetsAt?: string; usedPercent?: number; window?: string } | null;
+  limit: {
+    status: "ok" | "warning" | "limited";
+    resetsAt?: string;
+    usedPercent?: number;
+    window?: string;
+    group?: string;
+    secondary?: { resetsAt?: string; usedPercent?: number; window?: string };
+  } | null;
   /** Questions the agent waits on the person to answer. */
   questions: PendingQuestion[];
   /** The models and modes this agent offers, once it has said. */
@@ -278,7 +285,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
 
     case "rate_limit": {
       // A reading of the same window without a figure keeps the last figure.
-      const same = t.limit && (!event.window || t.limit.window === event.window);
+      const same = t.limit && (!event.window || t.limit.window === event.window) && (!event.group || t.limit.group === event.group);
       return {
         ...t,
         limit: {
@@ -287,6 +294,8 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
           ...(event.resetsAt ? { resetsAt: event.resetsAt } : {}),
           ...(event.usedPercent !== undefined ? { usedPercent: event.usedPercent } : {}),
           ...(event.window ? { window: event.window } : {}),
+          ...(event.group ? { group: event.group } : {}),
+          ...(event.secondary ? { secondary: event.secondary } : {}),
         },
       };
     }

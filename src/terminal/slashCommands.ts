@@ -37,6 +37,18 @@ const CODEX_COMMANDS: readonly SlashCommand[] = [
   { command: "/skills", description: "Use skills to improve how Codex performs specific tasks" },
 ] as const;
 
+const ANTIGRAVITY_COMMANDS: readonly SlashCommand[] = [
+  { command: "/compact", description: "Compact conversation history" },
+  { command: "/plan", description: "Plan carefully before executing" },
+  { command: "/goal", description: "Run until the goal is finished" },
+  { command: "/schedule", description: "Set a timer or recurring schedule" },
+  { command: "/browser", description: "Browse or interact with web pages" },
+  { command: "/boost", description: "Deep thinking and thorough verification" },
+  { command: "/teamwork", description: "Run a team of agents together" },
+  { command: "/grill-me", description: "Align on design decisions first" },
+  { command: "/learn", description: "Persist a setup or correction" },
+] as const;
+
 const NO_COMMANDS: readonly SlashCommand[] = [];
 
 const COMMANDS_BY_TYPE: Record<TerminalType, readonly SlashCommand[]> = {
@@ -44,7 +56,7 @@ const COMMANDS_BY_TYPE: Record<TerminalType, readonly SlashCommand[]> = {
   codex: CODEX_COMMANDS,
   shell: NO_COMMANDS,
   kimi: NO_COMMANDS,
-  antigravity: NO_COMMANDS,
+  antigravity: ANTIGRAVITY_COMMANDS,
   opencode: NO_COMMANDS,
   wuu: NO_COMMANDS,
   lazygit: NO_COMMANDS,

@@ -457,6 +457,11 @@ test("computeCost prices an Antigravity record as the model it ran", () => {
     computeCost("antigravity:gpt-5.4", 20_000, 5_000, 80_000, 0, 0),
     computeCost("gpt-5.4", 20_000, 5_000, 80_000, 0, 0),
   );
+  // Gemini 4 models use Gemini pricing rather than falling back to Claude Opus default ($5/$25).
+  assert.ok(
+    computeCost("antigravity:gemini-4-neon-high", 100_000, 10_000, 0, 0, 0) <
+      computeCost("claude-opus-4-7", 100_000, 10_000, 0, 0, 0),
+  );
 });
 
 function writeClaudeJsonl(dirName: string, lines: object[]): { filePath: string; dir: string } {

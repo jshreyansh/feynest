@@ -42,7 +42,7 @@ function Chip({
   /** The container width under which only the icon shows. */
   hideLabelClass: string;
   /** Shown at the start of each item in the menu: the model chip's provider mark. */
-  itemIcon?: ReactNode;
+  itemIcon?: ReactNode | ((item: Item) => ReactNode);
   /** What the chip says, when it's more than its label (the model with its effort). */
   labelNode?: ReactNode;
   /** Under the items: the effort switch in the model's menu. */
@@ -103,7 +103,7 @@ function Chip({
               }}
             >
               {/* Level with the name's line. */}
-              {itemIcon && <span className="mt-[3px] flex shrink-0 items-center">{itemIcon}</span>}
+              {itemIcon && <span className="mt-[3px] flex shrink-0 items-center">{typeof itemIcon === "function" ? itemIcon(item) : itemIcon}</span>}
               <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                 <span className="text-[13px] text-[var(--text-primary)]">{item.label}</span>
                 {item.description && <span className="tc-menu-option-detail">{item.description}</span>}
@@ -127,8 +127,17 @@ function Chip({
  */
 const MODEL_ICON: Record<string, string> = { claude: claudeModelIcon, codex: openaiModelIcon, opencode: AGENT_ICON.opencode, antigravity: AGENT_ICON.antigravity };
 
-function ModelIcon({ agent }: { agent?: string }) {
-  const src = agent ? MODEL_ICON[agent] : undefined;
+/** Resolves the model's vendor mark when a multi-model harness runs another maker's model (T-95). */
+function modelIconSrc(agent?: string, modelId?: string | null): string | undefined {
+  const id = (modelId ?? "").toLowerCase();
+  if (id.includes("claude")) return claudeModelIcon;
+  if (id.includes("gpt") || /\bo[134](?:[-.]|$)/.test(id)) return openaiModelIcon;
+  if (id.includes("gemini")) return AGENT_ICON.antigravity;
+  return agent ? MODEL_ICON[agent] : undefined;
+}
+
+function ModelIcon({ agent, modelId }: { agent?: string; modelId?: string | null }) {
+  const src = modelIconSrc(agent, modelId);
   if (src) return <img src={src} alt="" width={13} height={13} className="h-[13px] w-[13px] shrink-0 object-contain" aria-hidden="true" />;
   return (
     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
@@ -147,6 +156,7 @@ function ModeIcon({ mode }: { mode: string | null }) {
         </svg>
       );
     case "acceptEdits":
+    case "accept-edits":
       return (
         <svg {...common}>
           <path d="M3 13h3l7-7-3-3-7 7z" />
@@ -215,8 +225,8 @@ export function ComposerSettings({ terminalId, transcript, agent }: { terminalId
       <span className="min-w-1 flex-1" />
       {view.models.length > 0 && (
         <Chip
-          icon={<ModelIcon agent={agent} />}
-          itemIcon={agent && MODEL_ICON[agent] ? <ModelIcon agent={agent} /> : undefined}
+          icon={<ModelIcon agent={agent} modelId={view.model?.id} />}
+          itemIcon={(item) => modelIconSrc(agent, item.id) ? <ModelIcon agent={agent} modelId={item.id} /> : null}
           label={view.model ? (view.model.short ?? view.model.label) : t.chat_settings_model}
           title={t.chat_settings_model}
           items={view.models}

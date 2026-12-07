@@ -32,7 +32,18 @@ export function codexUsage(id: string, raw: unknown): ChatUsage | null {
 export function acpUsage(id: string, raw: unknown): ChatUsage | null {
   const u = object(raw), input = tokenCount(u.inputTokens), output = tokenCount(u.outputTokens);
   if (input === undefined || output === undefined) return null;
-  return { id: `acp:${id}`, source: "acp", scope: "main", input, output, completeness: "partial" };
+  const cacheRead = tokenCount(u.cachedReadTokens) ?? tokenCount(u.cacheReadTokens) ?? tokenCount(u.cachedInputTokens);
+  const cacheWrite = tokenCount(u.cachedWriteTokens) ?? tokenCount(u.cacheWriteTokens);
+  return {
+    id: `acp:${id}`,
+    source: "acp",
+    scope: "main",
+    input,
+    output,
+    ...(cacheRead === undefined ? {} : { cacheRead }),
+    ...(cacheWrite === undefined ? {} : { cacheWrite }),
+    completeness: cacheRead === undefined ? "partial" : "complete",
+  };
 }
 export function totalChatUsage(readings: Record<string, ChatUsage>) {
   const values = Object.values(readings);

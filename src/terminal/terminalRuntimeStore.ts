@@ -2481,7 +2481,8 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
       !!runtime.meta.terminal.autoApprove,
       hasBypassArgs(runtime.meta.terminal.type),
       answered ?? usePreferencesStore.getState().agentApprovals[projectPath] ??
-        (runtime.meta.terminal.type === "codex" && usePreferencesStore.getState().codexFullAccess === true ? "bypass" : undefined),
+        (runtime.meta.terminal.type === "codex" && usePreferencesStore.getState().codexFullAccess === true ? "bypass" : undefined) ??
+        (runtime.meta.terminal.type === "antigravity" && usePreferencesStore.getState().antigravityFullAccess === true ? "bypass" : undefined),
     );
     if (approval === "needs-answer") {
       void requestAgentApproval(projectPath, project?.name ?? projectPath).then((choice) => doSpawn(choice));

@@ -21,7 +21,7 @@ export function chatLimitStore(file: string) {
     get: (agent: ChatAgent): ChatLimitEvent | null => kept[agent] ?? null,
     set: (agent: ChatAgent, limit: ChatLimitEvent): void => {
       const before = kept[agent];
-      const sameWindow = before && (!limit.window || before.window === limit.window);
+      const sameWindow = before && (!limit.window || before.window === limit.window) && (!limit.group || before.group === limit.group);
       const next: ChatLimitEvent = sameWindow ? { ...before, ...limit } : limit;
       kept = { ...kept, [agent]: next };
       try {

@@ -730,6 +730,7 @@ const chatEngine = new ChatEngine({
     telemetryService.recordHookEvent(terminalId, { hook_event_name: "Stop", ...(sessionId ? { session_id: sessionId } : {}) }),
   limits: chatLimitStore(path.join(FEYNEST_DIR, "chat-limits.json")),
   modes: chatModeStore(path.join(FEYNEST_DIR, "chat-modes.json")),
+  fetchAntigravityQuota: async () => (await import("./antigravity-quota-fetcher")).fetchAntigravityQuota(),
   // T-16: the workdesk manager's chat compacts from 150k; other chats from 300k.
   defaultContext: (terminalId) => managerRoleLog.getCurrent()?.terminalId === terminalId ? MANAGER_CONTEXT_POLICY : DEFAULT_CONTEXT_POLICY,
   // The agent's own record of the session, so the chat shows what was said

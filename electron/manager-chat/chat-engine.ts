@@ -6,6 +6,7 @@ import { JOB_ID, readableAgentLog, cutOffAll, patchJob, settleRunning, type Chat
 import { startClaudeDriver, startCodexDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
 import { findViewedImage } from "../../shared/viewed-image";
 import { startAntigravityDriver } from "./antigravity-driver";
+import type { AntigravityQuotaFetchResult } from "../../src/types";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 
 /**
@@ -100,6 +101,8 @@ export interface ChatEngineDeps {
     set(terminalId: string, jobs: readonly ChatJob[]): void;
     delete(terminalId: string): void;
   };
+  /** Optional zero-cost Antigravity quota reader (`agy usage --json`) for the composer meter. */
+  fetchAntigravityQuota?: () => Promise<AntigravityQuotaFetchResult>;
 }
 
 /** How much of a job's output the chat shows: its latest lines. */
@@ -287,28 +290,33 @@ export class ChatEngine {
       return;
     }
     if (!ownsSession()) return;
-    const start =
-      request.agent === "codex" ? startCodexDriver
-      : request.agent === "opencode" ? startOpenCodeDriver
-      : request.agent === "antigravity" ? startAntigravityDriver
-      : startClaudeDriver;
-    const driver = start({
+    const driverOptions = {
       command: launch.command,
       bridgeArgs: launch.bridgeArgs,
       cwd: request.cwd,
       env: launch.env,
       sessionId: session.sessionId,
       spawn: this.deps.spawn,
-      emit: (event) => {
+      emit: (event: ChatEvent) => {
         if (ownsSession()) this.record(request.terminalId, event);
       },
       log: this.deps.log,
-    });
+    };
+    const driver =
+      request.agent === "codex" ? startCodexDriver(driverOptions)
+      : request.agent === "opencode" ? startOpenCodeDriver(driverOptions)
+      : request.agent === "antigravity" ? startAntigravityDriver(driverOptions, { fetchQuota: this.deps.fetchAntigravityQuota })
+      : startClaudeDriver(driverOptions);
     // A synchronous spawn failure may already have ended this generation.
     if (!ownsSession()) return;
     session.driver = driver;
+    const remembered = keptMode(this.deps.modes?.get(request.agent));
     const startMode = chatMode(this.deps.modes?.getChat?.(request.terminalId)) ??
-      (request.agent === "codex" && request.fullAccess !== undefined ? (request.fullAccess ? "full-access" : "auto") : keptMode(this.deps.modes?.get(request.agent)));
+      (request.agent === "codex" && request.fullAccess !== undefined
+        ? (request.fullAccess ? "full-access" : "auto")
+        : request.agent === "antigravity" && request.fullAccess !== undefined
+          ? (request.fullAccess ? "full-access" : remembered === "full-access" ? "auto" : remembered)
+          : remembered);
     const chosen = { ...(startMode ? { mode: startMode } : {}), ...session.chosen };
     if (Object.keys(chosen).length > 0) driver.configure(chosen);
     this.releaseHeld(request.terminalId, session);

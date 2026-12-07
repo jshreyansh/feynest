@@ -1174,3 +1174,43 @@ test("a chat runs each agent's own program, which for Antigravity is agy", () =>
   assert.equal(chatAgentCommand("codex"), "codex");
   assert.equal(chatAgentCommand("opencode"), "opencode");
 });
+
+test("T-95: Antigravity chat inherits Full access from tile, downgrades remembered Full access when false, and keeps non-full modes", async () => {
+  const modeSent = async (remembered: string | null, fullAccess: boolean | undefined) => {
+    const child = new FakeChild();
+    const events: ChatEvent[] = [];
+    const engine = new ChatEngine({
+      spawn: () => child as unknown as ChildProcessWithoutNullStreams,
+      prepare: async () => ({ command: "agy", bridgeArgs: [], env: {} }),
+      onEvent: (_id, e) => events.push(e),
+      modes: { get: () => remembered, set: () => {} },
+    });
+    const configOptions = [
+      { id: "model", category: "model", type: "select", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }] },
+      { id: "mode", category: "mode", type: "select", currentValue: "default", options: ["default", "accept-edits", "auto", "plan"].map((v) => ({ value: v, name: v })) },
+    ];
+    child.stdin.on("finish", () => {});
+    const originalWrite = child.stdin._write.bind(child.stdin);
+    child.stdin._write = (chunk: Buffer, enc: BufferEncoding, done: (err?: Error | null) => void) => {
+      for (const line of chunk.toString().split("\n").filter(Boolean)) {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") child.print({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+        if (msg.method === "session/new") child.print({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy-s1", configOptions } });
+        if (msg.method === "session/set_config_option") {
+          const next = configOptions.map((o) => (o.id === msg.params.configId ? { ...o, currentValue: msg.params.value } : o));
+          child.print({ jsonrpc: "2.0", id: msg.id, result: { configOptions: next } });
+        }
+      }
+      originalWrite(chunk, enc, done);
+    };
+    await engine.start({ terminalId: "t-agy", agent: "antigravity", cwd: "/tmp", sessionId: null, ...(fullAccess !== undefined ? { fullAccess } : {}) });
+    await new Promise((r) => setTimeout(r, 20));
+    const mode = events.filter((e): e is Extract<ChatEvent, { kind: "settings" }> => e.kind === "settings").at(-1)?.settings.mode ?? null;
+    engine.stop("t-agy");
+    return mode;
+  };
+  assert.equal(await modeSent(null, true), "full-access");
+  assert.equal(await modeSent("full-access", false), "auto");
+  assert.equal(await modeSent("accept-edits", false), "accept-edits");
+  assert.equal(await modeSent(null, undefined), "default");
+});

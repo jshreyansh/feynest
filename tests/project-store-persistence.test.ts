@@ -109,3 +109,22 @@ test("new user and manager Codex terminals inherit the remembered choice; explic
     assert.equal(createTerminal("codex").autoApprove, undefined);
   } finally { usePreferencesStore.setState({ codexFullAccess: old, defaultTerminalSize: oldSize }); }
 });
+
+test("new user and manager Antigravity terminals inherit the remembered choice; explicit overrides win (T-95)", async () => {
+  const { usePreferencesStore } = await import("../src/stores/preferencesStore.ts");
+  const { createTerminal } = await import("../src/stores/projectStore.ts");
+  const old = usePreferencesStore.getState().antigravityFullAccess;
+  const oldSize = usePreferencesStore.getState().defaultTerminalSize;
+  usePreferencesStore.setState({ defaultTerminalSize: { w: 640, h: 480 } });
+  try {
+    usePreferencesStore.setState({ antigravityFullAccess: null });
+    assert.equal(createTerminal("antigravity").autoApprove, undefined);
+    usePreferencesStore.setState({ antigravityFullAccess: true });
+    assert.equal(createTerminal("antigravity").autoApprove, true);
+    assert.equal(createTerminal("antigravity", undefined, "test", undefined, "agent", "manager").autoApprove, true);
+    assert.equal(createTerminal("antigravity", undefined, undefined, false).autoApprove, undefined);
+    assert.equal(createTerminal("claude").autoApprove, undefined);
+    usePreferencesStore.setState({ antigravityFullAccess: false });
+    assert.equal(createTerminal("antigravity").autoApprove, undefined);
+  } finally { usePreferencesStore.setState({ antigravityFullAccess: old, defaultTerminalSize: oldSize }); }
+});

@@ -56,9 +56,19 @@ export type ChatEvent =
   | { kind: "plan"; steps: PlanStep[] }
   /**
    * Where the account stands against its usage limit: fine, close to it, or
-   * out until `resetsAt` (ISO time).
+   * out until `resetsAt` (ISO time). `secondary` carries a companion window
+   * (e.g. weekly alongside 5-hour) and `group` names the model bucket when
+   * an agent splits quota by model family (Antigravity).
    */
-  | { kind: "rate_limit"; status: "ok" | "warning" | "limited"; resetsAt?: string; usedPercent?: number; window?: string }
+  | {
+      kind: "rate_limit";
+      status: "ok" | "warning" | "limited";
+      resetsAt?: string;
+      usedPercent?: number;
+      window?: string;
+      group?: string;
+      secondary?: { resetsAt?: string; usedPercent?: number; window?: string };
+    }
   /**
    * The agent asks the person something (Claude's AskUserQuestion, Codex's
    * request_user_input): one or more questions, answered together.

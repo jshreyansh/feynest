@@ -91,6 +91,8 @@ interface PreferencesStore {
   agentApprovals: Record<string, AgentApprovalChoice>;
   /** Last explicit Codex permission choice; null keeps the new-user default. */
   codexFullAccess: boolean | null;
+  /** Last explicit Antigravity permission choice; null keeps the new-user default (T-95). */
+  antigravityFullAccess: boolean | null;
   /** Which system notifications to show (T16). */
   attentionPrefs: AttentionPrefs;
   /** The editor "Open in" offers first (T20); null means the first one found. */
@@ -103,6 +105,7 @@ interface PreferencesStore {
   newAgentMode: NewAgentMode;
   setNewAgentMode: (mode: NewAgentMode) => void;
   setCodexFullAccess: (value: boolean) => void;
+  setAntigravityFullAccess: (value: boolean) => void;
   /** Claude and Codex tiles compact themselves at this many tokens; null leaves the agent's own default (shared/auto-compact.ts). */
   agentAutoCompactAt: number | null;
   setAgentAutoCompactAt: (value: number | null) => void;
@@ -180,6 +183,8 @@ interface SavedPrefs {
   agentApprovals: Record<string, AgentApprovalChoice>;
   /** Last explicit Codex permission choice; null keeps the new-user default. */
   codexFullAccess: boolean | null;
+  /** Last explicit Antigravity permission choice; null keeps the new-user default (T-95). */
+  antigravityFullAccess: boolean | null;
   /** Which system notifications to show (T16). */
   attentionPrefs: AttentionPrefs;
   defaultEditor: string | null;
@@ -402,6 +407,7 @@ function loadPreferences(): SavedPrefs {
         instructionsDeclined,
         agentApprovals,
         codexFullAccess: typeof parsed.codexFullAccess === "boolean" ? parsed.codexFullAccess : null,
+        antigravityFullAccess: typeof parsed.antigravityFullAccess === "boolean" ? parsed.antigravityFullAccess : null,
         attentionPrefs: sanitizeAttentionPrefs(parsed.attentionPrefs),
         defaultEditor: typeof parsed.defaultEditor === "string" ? parsed.defaultEditor : null,
         lastManagerAgent: typeof parsed.lastManagerAgent === "string" ? parsed.lastManagerAgent : null,
@@ -443,6 +449,7 @@ function loadPreferences(): SavedPrefs {
     instructionsDeclined: [],
     agentApprovals: {},
     codexFullAccess: null,
+    antigravityFullAccess: null,
     attentionPrefs: DEFAULT_ATTENTION_PREFS,
     defaultEditor: null,
     lastManagerAgent: null,
@@ -563,6 +570,7 @@ function getSaveState(state: PreferencesStore): SavedPrefs {
     instructionsDeclined: state.instructionsDeclined,
     agentApprovals: state.agentApprovals,
     codexFullAccess: state.codexFullAccess,
+    antigravityFullAccess: state.antigravityFullAccess,
     attentionPrefs: state.attentionPrefs,
     defaultEditor: state.defaultEditor,
     lastManagerAgent: state.lastManagerAgent,
@@ -609,6 +617,12 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
     if (get().codexFullAccess === codexFullAccess) return;
     set({ codexFullAccess });
     savePreferences(getSaveState({ ...get(), codexFullAccess }));
+  },
+  antigravityFullAccess: initialPrefs.antigravityFullAccess,
+  setAntigravityFullAccess: (antigravityFullAccess) => {
+    if (get().antigravityFullAccess === antigravityFullAccess) return;
+    set({ antigravityFullAccess });
+    savePreferences(getSaveState({ ...get(), antigravityFullAccess }));
   },
   attentionPrefs: initialPrefs.attentionPrefs,
   defaultEditor: initialPrefs.defaultEditor,

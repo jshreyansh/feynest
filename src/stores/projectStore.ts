@@ -246,6 +246,7 @@ export function createTerminal(
   // size on first launch.
   const preferences = usePreferencesStore.getState();
   if (type === "codex" && autoApprove === undefined && preferences.codexFullAccess !== null) autoApprove = preferences.codexFullAccess;
+  if (type === "antigravity" && autoApprove === undefined && preferences.antigravityFullAccess !== null) autoApprove = preferences.antigravityFullAccess;
   const stored = preferences.defaultTerminalSize;
   let w: number;
   let h: number;

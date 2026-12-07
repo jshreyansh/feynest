@@ -293,3 +293,15 @@ test("Codex permission default is unset for new users and explicit choices persi
   reloaded.usePreferencesStore.getState().setCodexFullAccess(false);
   assert.equal(JSON.parse(localStorage.getItem(STORAGE_KEY)!).codexFullAccess, false);
 });
+
+test("Antigravity permission default is unset for new users and explicit choices persist (T-95)", async () => {
+  installLocalStorage();
+  const { usePreferencesStore } = await loadPreferencesStoreModule("agy-default-t95");
+  assert.equal(usePreferencesStore.getState().antigravityFullAccess, null);
+  usePreferencesStore.getState().setAntigravityFullAccess(true);
+  assert.equal(JSON.parse(localStorage.getItem(STORAGE_KEY)!).antigravityFullAccess, true);
+  const reloaded = await loadPreferencesStoreModule("agy-reloaded-t95");
+  assert.equal(reloaded.usePreferencesStore.getState().antigravityFullAccess, true);
+  reloaded.usePreferencesStore.getState().setAntigravityFullAccess(false);
+  assert.equal(JSON.parse(localStorage.getItem(STORAGE_KEY)!).antigravityFullAccess, false);
+});
