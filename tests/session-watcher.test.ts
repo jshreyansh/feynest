@@ -612,3 +612,35 @@ test("opencode: a turn's end is noticed when only the database's -wal file chang
   assert.equal(turnsEnded, 1, "the turn's end wasn't noticed within one poll");
   logs.mock.restore();
 });
+
+test("Codex's own thread name counts, its preview of the first message doesn't (T-87)", async () => {
+  const { codexOwnTitle, readCodexThreadTitle } = await import("../electron/session-watcher.ts");
+  const first = "Lantern is a plain static site in this folder (index.html, styles.css, app.js), served at http://127.0.0.1:5393.";
+  // Codex CLI names a new thread with the start of its first message.
+  assert.equal(codexOwnTitle("Lantern is a plain static site in this folder (index.html,…", first), null);
+  assert.equal(codexOwnTitle("Reply with only: ok", "Reply with only: ok"), null);
+  // A rename, or a title Codex's app generated, is a name.
+  assert.equal(codexOwnTitle("Lantern dark mode", first), "Lantern dark mode");
+  assert.equal(codexOwnTitle("  Debug daily\ncron job ", "can you check why the cron that post 4 times"), "Debug daily cron job");
+  assert.equal(codexOwnTitle(null, first), null);
+  assert.equal(codexOwnTitle("   ", first), null);
+
+  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-title-home-"));
+  try {
+    assert.equal(readCodexThreadTitle("t1", homeDir), null, "no Codex state database");
+    fs.mkdirSync(path.join(homeDir, ".codex"));
+    const db = new DatabaseSync(path.join(homeDir, ".codex", "state_5.sqlite"));
+    db.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, title TEXT NOT NULL, first_user_message TEXT NOT NULL DEFAULT '', name TEXT)");
+    const insert = db.prepare("INSERT INTO threads (id, rollout_path, title, first_user_message, name) VALUES (?, ?, ?, ?, ?)");
+    insert.run("t1", "/r1", first, first, "Lantern is a plain static site in this folder (index.html,…");
+    insert.run("t2", "/r2", first, first, "Lantern dark mode");
+    insert.run("t3", "/r3", first, first, null);
+    db.close();
+    assert.equal(readCodexThreadTitle("t1", homeDir), null);
+    assert.equal(readCodexThreadTitle("t2", homeDir), "Lantern dark mode");
+    assert.equal(readCodexThreadTitle("t3", homeDir), null);
+    assert.equal(readCodexThreadTitle("missing", homeDir), null);
+  } finally {
+    fs.rmSync(homeDir, { recursive: true, force: true });
+  }
+});

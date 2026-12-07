@@ -20,7 +20,7 @@ test("a numbered name is one past the highest ever given, so a closed agent's nu
   assert.equal(claimName("Reviewer", ["Claude 1"]), "Reviewer");
 });
 
-test("a short name from the first prompt, as chats are named", () => {
+test("a short name from a request_agent message, for the worker another agent asks for", () => {
   assert.equal(nameFromPrompt("please fix the login redirect on Safari. It loops."), "Fix the login redirect on Safari");
   assert.equal(nameFromPrompt("You are a T-22 worker (stable agent names). Wait for the brief."), "T-22 worker (stable agent names)");
   const long = nameFromPrompt("Investigate why the overview grid flickers whenever a terminal tile is resized quickly");
@@ -32,10 +32,9 @@ test("a short name from the first prompt, as chats are named", () => {
   assert.equal(nameFromPrompt("ok"), null);
 });
 
-test("a new agent: the manager's role name, else its prompt, else the next number", () => {
-  assert.deepEqual(nameNewAgent({ type: "codex", role: "  Reviewer\n", prompt: "review the diff" }, []), { agentName: "Reviewer", agentNameFrom: "role" });
+test("a new agent: the manager's role name, else the next number; never a name made from its prompt (T-87)", () => {
+  assert.deepEqual(nameNewAgent({ type: "codex", role: "  Reviewer\n" }, []), { agentName: "Reviewer", agentNameFrom: "role" });
   assert.deepEqual(nameNewAgent({ type: "codex", role: "Reviewer" }, ["Reviewer"]), { agentName: "Reviewer 2", agentNameFrom: "role" });
-  assert.deepEqual(nameNewAgent({ type: "claude", prompt: "Write the release notes" }, []), { agentName: "Write the release notes", agentNameFrom: "prompt" });
   assert.deepEqual(nameNewAgent({ type: "claude" }, ["Claude 1", "Claude 2"]), { agentName: "Claude 3", agentNameFrom: "number" });
   assert.deepEqual(nameNewAgent({ type: "codex" }, ["Claude 1"]), { agentName: "Codex 1", agentNameFrom: "number" });
 });
@@ -59,6 +58,7 @@ test("agents from before stable names are named once, keeping the number they we
     agent("b", "claude"),
     agent("c", "codex", { customTitle: "Board" }),
     agent("d", "codex"),
+    // A prompt it started with doesn't name it any more (T-87).
     agent("e", "claude", { initialPrompt: "Write the docs for the tray" }),
   ];
   const changes = settleAgentNames(before, [], new Map());
@@ -67,28 +67,64 @@ test("agents from before stable names are named once, keeping the number they we
     ["b", "Claude 2", "number"],
     ["c", "Codex 1", "number"],
     ["d", "Codex 2", "number"],
-    ["e", "Write the docs for the tray", "prompt"],
+    ["e", "Claude 3", "number"],
   ]);
   // Once named, nothing changes again.
   const after = before.map((a) => ({ ...a, ...changes.find((c) => c.id === a.id)! }));
   assert.deepEqual(settleAgentNames(after, changes.map((c) => c.agentName), new Map()), []);
 });
 
-test("a numbered agent is named by its first prompt once, and never after", () => {
-  const a = agent("a", "claude", { agentName: "Claude 3", agentNameFrom: "number" as const });
-  const first = settleAgentNames([a], ["Claude 3"], new Map([["a", "fix the flaky upload test"]]));
-  assert.deepEqual(first, [{ id: "a", agentName: "Fix the flaky upload test", agentNameFrom: "prompt" }]);
-  const named = { ...a, ...first[0] };
-  assert.deepEqual(settleAgentNames([named], ["Claude 3", named.agentName], new Map([["a", "something else entirely"]])), []);
-  // A task brief or the manager's briefing doesn't name it.
-  assert.deepEqual(settleAgentNames([a], [], new Map([["a", "Feynest task T-9 (x), try 1. Do it"]])), []);
-  // A role name is never replaced by a prompt.
+const settle = (agents: Parameters<typeof settleAgentNames>[0], used: string[], titles: Record<string, string | undefined>) =>
+  settleAgentNames(agents, used, new Map(Object.entries(titles)));
+
+test("a numbered agent keeps its number until it names its session, then goes by the agent's own title (T-87)", () => {
+  const a = agent("a", "claude", { agentName: "Claude 12", agentNameFrom: "number" as const });
+  assert.deepEqual(settle([a], ["Claude 12"], {}), []);
+  assert.deepEqual(settle([a], ["Claude 12"], { a: "  Fix flaky\nupload test " }), [
+    { id: "a", agentName: "Fix flaky upload test", agentNameFrom: "session", agentNameBasis: "Fix flaky upload test" },
+  ]);
+  // A new agent whose title is already known is named by it straight away.
+  assert.deepEqual(settle([agent("n", "codex")], [], { n: "Port the parser" }), [
+    { id: "n", agentName: "Port the parser", agentNameFrom: "session", agentNameBasis: "Port the parser" },
+  ]);
+});
+
+test("the agent renaming its session (Claude's /rename) renames the tile; the same title again changes nothing", () => {
+  const named = agent("a", "claude", { agentName: "Fix flaky upload test", agentNameFrom: "session" as const, agentNameBasis: "Fix flaky upload test" });
+  assert.deepEqual(settle([named], ["Claude 12", "Fix flaky upload test"], { a: "Fix flaky upload test" }), []);
+  assert.deepEqual(settle([named], ["Claude 12", "Fix flaky upload test"], { a: "Upload retries" }), [
+    { id: "a", agentName: "Upload retries", agentNameFrom: "session", agentNameBasis: "Upload retries" },
+  ]);
+  // Numbered by a clash, it still knows the title it came from: no rename loop.
+  const second = agent("b", "claude", { agentName: "Upload retries 2", agentNameFrom: "session" as const, agentNameBasis: "Upload retries" });
+  assert.deepEqual(settle([second], ["Upload retries", "Upload retries 2"], { b: "Upload retries" }), []);
+});
+
+test("a name you typed, or the manager's role name, is kept when the agent's title arrives or changes", () => {
+  const yours = agent("y", "claude", { agentName: "Claude 4", agentNameFrom: "number" as const, customTitle: "Board polish" });
   const role = agent("r", "codex", { agentName: "Reviewer", agentNameFrom: "role" as const });
-  assert.deepEqual(settleAgentNames([role], [], new Map([["r", "look at the diff"]])), []);
+  const yoursFromTitle = agent("z", "opencode", { agentName: "Old title", agentNameFrom: "session" as const, agentNameBasis: "Old title", customTitle: "Mine" });
+  assert.deepEqual(settle([yours, role, yoursFromTitle], [], { y: "Polish the board", r: "Review the diff", z: "New title" }), []);
+  // A new agent you've already named isn't given the title's name either.
+  const unnamedYours = agent("u", "claude", { customTitle: "Scratch" });
+  assert.deepEqual(settle([unnamedYours], [], { u: "Some title" }).map((c) => [c.agentName, c.agentNameFrom]), [["Claude 1", "number"]]);
+});
+
+test("a name made from a prompt before T-87 gives way to the agent's own title", () => {
+  const old = agent("p", "claude", { agentName: "Fix the login redirect", agentNameFrom: "prompt" as const });
+  assert.deepEqual(settle([old], [], {}), []);
+  assert.deepEqual(settle([old], ["Fix the login redirect"], { p: "Login redirect loop" }).map((c) => [c.agentName, c.agentNameFrom]), [["Login redirect loop", "session"]]);
 });
 
 test("a name never comes back on the workdesk, even after its agent closed", () => {
   const used = ["Claude 1", "Claude 2", "Fix the upload test"];
-  const changes = settleAgentNames([agent("n", "claude"), agent("m", "claude", { initialPrompt: "fix the upload test" })], used, new Map());
+  const changes = settle([agent("n", "claude"), agent("m", "claude", { agentName: "Claude 2", agentNameFrom: "number" as const })], used, { m: "Fix the upload test" });
   assert.deepEqual(changes.map((c) => c.agentName), ["Claude 3", "Fix the upload test 2"]);
+  // Two agents titling their sessions alike are told apart.
+  const twins = settle(
+    [agent("a", "claude", { agentName: "Claude 5", agentNameFrom: "number" as const }), agent("b", "codex", { agentName: "Codex 1", agentNameFrom: "number" as const })],
+    ["Claude 5", "Codex 1"],
+    { a: "Release notes", b: "Release notes" },
+  );
+  assert.deepEqual(twins.map((c) => c.agentName), ["Release notes", "Release notes 2"]);
 });

@@ -2,19 +2,25 @@ import { findAgentAdapter } from "../../shared/agent-adapters";
 import { chatTitle } from "../toolbar/chatHistoryModel";
 
 /**
- * Where an agent's name came from (T-22). It's given once and kept: on its
- * tile, in the sidebar, the chat's task tray and the board, and never handed
- * to another agent on the same workdesk.
+ * Where an agent's name came from (T-22, T-87). It's shown on its tile, in
+ * the sidebar, the chat's task tray and the board, and never handed to
+ * another agent on the same workdesk.
  *
  * - role: the manager named it when it opened it (spawn_terminal `name`).
- * - prompt: a few words of the first thing it was asked, as chats are named.
- * - number: nothing to name it by yet: "Claude 3", a number that never moves.
- *   Its first prompt, when one comes, names it once (as a new chat is named
- *   by its first message); after that it's fixed.
+ *   Kept for good.
+ * - session: the agent's own name for its session (Claude's title or its
+ *   /rename, OpenCode's title, a Codex thread name). It follows the agent:
+ *   when the agent renames its session, the name changes with it.
+ * - number: nothing to name it by yet: "Claude 3", a number that never
+ *   moves, until the agent names its session.
+ * - prompt: from before T-87, a few words of its first prompt. Feynest no
+ *   longer makes names from prompts; one kept from then gives way to the
+ *   agent's own title when that comes.
  *
- * A name you give it (customTitle) always wins over all of these.
+ * A name you give it (customTitle) always wins over all of these, and while
+ * it has one the agent's title doesn't touch its name.
  */
-export type AgentNameSource = "role" | "prompt" | "number";
+export type AgentNameSource = "role" | "session" | "number" | "prompt";
 
 export interface Named {
   id: string;
@@ -23,6 +29,8 @@ export interface Named {
   customTitle?: string;
   agentName?: string;
   agentNameFrom?: AgentNameSource;
+  /** For a session name: the agent's title it was made from, to see when the agent renames. */
+  agentNameBasis?: string;
 }
 
 /** The provider's short name, for "Claude 3"; the provider itself is shown by its icon. */
@@ -37,10 +45,11 @@ const VAGUE = new Set(["hi", "hey", "hello", "ok", "okay", "yes", "no", "help", 
 const ASKING = /^(?:please|pls|could you|can you|would you|help me|i want you to|i need you to|you are|you're|帮我|请你?|麻烦)\s+(?:(?:a|an|the)\s+)?/i;
 
 /**
- * A short name from the first thing an agent was asked, as the chat history
- * names a chat (chatTitle): its first typed line, a manager briefing's role,
- * cut to its first sentence and a few words. Null when there's nothing a
- * person would call it by: a task brief, a manager briefing, only a paste.
+ * A short name from what another agent asked for, when it asks for a
+ * worker (request_agent) without naming it: the worker's role, as the
+ * manager would give one. Agents you open aren't named from prompts (T-87):
+ * they go by their own session title. Null when there's nothing a person
+ * would call it by: a task brief, a manager briefing, only a paste.
  */
 export function nameFromPrompt(prompt: string | null | undefined): string | null {
   if (!prompt || isTaskBrief(prompt)) return null;
@@ -98,15 +107,17 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** The name a new agent starts with: the manager's role name, else its prompt, else a number. */
+/**
+ * The name a new agent starts with: the manager's role name, else the next
+ * number. Its own session title, when it gives one, names it after that
+ * (settleAgentNames); Feynest doesn't make a name from what it was asked.
+ */
 export function nameNewAgent(
-  agent: { type: string; role?: string | null; prompt?: string | null; number?: number },
+  agent: { type: string; role?: string | null; number?: number },
   used: Iterable<string>,
 ): { agentName: string; agentNameFrom: AgentNameSource } {
   const role = cleanRoleName(agent.role);
   if (role) return { agentName: claimName(role, used), agentNameFrom: "role" };
-  const fromPrompt = nameFromPrompt(agent.prompt);
-  if (fromPrompt) return { agentName: claimName(fromPrompt, used), agentNameFrom: "prompt" };
   const base = agentShortName(agent.type);
   // An agent from before stable names keeps the number it was shown, if no one has had it.
   if (agent.number && !new Set([...used].map(key)).has(key(`${base} ${agent.number}`))) {
@@ -115,26 +126,40 @@ export function nameNewAgent(
   return { agentName: claimName(base, used, true), agentNameFrom: "number" };
 }
 
+/** An agent's session title as a name: one line, not too long. Null when there's none. */
+export function cleanSessionTitle(title: unknown): string | null {
+  return cleanRoleName(title);
+}
+
 export interface NameChange {
   id: string;
   agentName: string;
   agentNameFrom: AgentNameSource;
+  /** Set with a session name: the title it came from. */
+  agentNameBasis?: string;
 }
 
 /**
- * What to change so every agent on a workdesk has its one name: those
- * without one get it (agents from before stable names, once, keeping the
- * number they were shown), and a numbered one that has since had its first
- * prompt is named by it, once. Names already given are never changed.
+ * What to change so every agent on a workdesk has its one name (T-22, T-87):
  *
- * `agents` is every agent on the workdesk in the order they were added,
- * `used` every name ever given there, `firstPrompts` what each was first
- * asked, where known. Pure, so the rules can be tested.
+ * - one without a name gets one: the agent's session title if it has given
+ *   one, else a number (an agent from before stable names keeps the number
+ *   it was shown);
+ * - a numbered one, or one named from its prompt before T-87, takes the
+ *   agent's own session title once it has one;
+ * - one named by its session follows the agent when it renames the session;
+ * - a role name, and any agent you've named (customTitle), stay as they are.
+ *
+ * A title another agent on the workdesk has had gets a number ("Fix login
+ * 2"): names are never reused. `agents` is every agent on the workdesk in
+ * the order they were added, `used` every name ever given there,
+ * `sessionTitles` each agent's own title for its session, where it has one.
+ * Pure, so the rules can be tested.
  */
 export function settleAgentNames(
-  agents: ReadonlyArray<Named & { initialPrompt?: string }>,
+  agents: ReadonlyArray<Named>,
   used: Iterable<string>,
-  firstPrompts: ReadonlyMap<string, string | undefined>,
+  sessionTitles: ReadonlyMap<string, string | undefined>,
 ): NameChange[] {
   const taken = new Set<string>([...used]);
   for (const a of agents) {
@@ -143,19 +168,29 @@ export function settleAgentNames(
   }
   const legacy = legacyNumbers(agents.filter((a) => !a.agentName));
   const changes: NameChange[] = [];
+  const fromTitle = (id: string, title: string, own?: string): NameChange => {
+    // Its own current name doesn't count against it.
+    const others = own ? [...taken].filter((n) => n !== own) : taken;
+    const agentName = claimName(title, others);
+    taken.add(agentName);
+    return { id, agentName, agentNameFrom: "session", agentNameBasis: title };
+  };
   for (const a of agents) {
+    const title = cleanSessionTitle(sessionTitles.get(a.id));
+    const yours = !!a.customTitle?.trim();
     if (!a.agentName) {
-      const named = nameNewAgent({ type: a.type, prompt: a.initialPrompt ?? firstPrompts.get(a.id), number: legacy.get(a.id) }, taken);
+      if (title && !yours) {
+        changes.push(fromTitle(a.id, title));
+        continue;
+      }
+      const named = nameNewAgent({ type: a.type, number: legacy.get(a.id) }, taken);
       taken.add(named.agentName);
       changes.push({ id: a.id, ...named });
       continue;
     }
-    if (a.agentNameFrom !== "number") continue;
-    const fromPrompt = nameFromPrompt(firstPrompts.get(a.id));
-    if (!fromPrompt) continue;
-    const agentName = claimName(fromPrompt, taken);
-    taken.add(agentName);
-    changes.push({ id: a.id, agentName, agentNameFrom: "prompt" });
+    if (a.agentNameFrom === "role" || yours || !title) continue;
+    if (a.agentNameFrom === "session" && (a.agentNameBasis ?? a.agentName) === title) continue;
+    changes.push(fromTitle(a.id, title, a.agentName));
   }
   return changes;
 }

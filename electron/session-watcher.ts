@@ -117,6 +117,44 @@ function resolveCodexSessionFileFromStateDb(
   }
 }
 
+/**
+ * Codex's own name for a thread, or null when it hasn't given one (T-87).
+ * Codex CLI names a new thread with the first ~60 characters of its first
+ * message ("Fix the login page so it remembers…"); that is the prompt, not
+ * a name, so it doesn't count. A name set with Codex's rename, or one
+ * Codex's app generated, is a real name and does.
+ */
+export function codexOwnTitle(name: unknown, firstUserMessage: unknown): string | null {
+  if (typeof name !== "string") return null;
+  const line = name.replace(/\s+/g, " ").trim();
+  if (!line) return null;
+  const first = typeof firstUserMessage === "string" ? firstUserMessage.replace(/\s+/g, " ").trim() : "";
+  const stem = line.replace(/(?:…|\.\.\.)$/, "").trim();
+  if (first && stem && first.startsWith(stem)) return null;
+  return line;
+}
+
+/** Codex's own name for a thread, from its state database. */
+export function readCodexThreadTitle(sessionId: string, homeDir = os.homedir()): string | null {
+  const dbPath = getCodexStateDbPath(homeDir);
+  if (!dbPath || !fs.existsSync(dbPath)) return null;
+  const DatabaseSync = getDatabaseSyncCtor();
+  if (!DatabaseSync) return null;
+  let db: SqliteDatabase | null = null;
+  try {
+    db = new DatabaseSync(dbPath, { readonly: true });
+    const row = db
+      .prepare("SELECT name, first_user_message FROM threads WHERE id = ? LIMIT 1")
+      .get(sessionId) as { name?: unknown; first_user_message?: unknown } | undefined;
+    return row ? codexOwnTitle(row.name, row.first_user_message) : null;
+  } catch {
+    // An older state database without names.
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+
 function getObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object"
     ? (value as Record<string, unknown>)

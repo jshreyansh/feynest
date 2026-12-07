@@ -2395,3 +2395,51 @@ test("a still screen past the fallback is still read as waiting on you (T-81)", 
     mock.timers.reset();
   }
 });
+
+test("the agent's own session title goes on the snapshot, so its tile can go by it (T-87)", () => {
+  const published: Array<string | undefined> = [];
+  const service = new TelemetryService({ processPollIntervalMs: 0, onSnapshotChanged: (_id, snap) => published.push(snap.session_title) });
+  service.registerTerminal({ terminalId: "t-claude", worktreePath: "/repo", provider: "claude" });
+  assert.equal(service.getTerminalSnapshot("t-claude")!.session_title, undefined);
+  service.recordSessionTelemetry("t-claude", [{ event_type: "session_title", title: "Investigate slow build" }]);
+  assert.equal(service.getTerminalSnapshot("t-claude")!.session_title, "Investigate slow build");
+  assert.equal(published.at(-1), "Investigate slow build");
+  // /rename in Claude.
+  service.recordSessionTelemetry("t-claude", [{ event_type: "session_title", title: "Build cache" }]);
+  assert.equal(published.at(-1), "Build cache");
+  service.dispose();
+});
+
+test("a Codex thread's own name is read from Codex's state database on attach and on the poll, not more often (T-87)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-codex-title-"));
+  const sessionFile = path.join(dir, "rollout.jsonl");
+  fs.writeFileSync(sessionFile, "");
+  let now = 1_000_000;
+  let name: string | null = null;
+  const reads: string[] = [];
+  const service = new TelemetryService({
+    processPollIntervalMs: 0,
+    sessionPollIntervalMs: 60_000,
+    now: () => now,
+    codexTitleReader: (id) => {
+      reads.push(id);
+      return name;
+    },
+  });
+  try {
+    service.registerTerminal({ terminalId: "t-codex", worktreePath: dir, provider: "codex" });
+    service.attachSessionSource({ terminalId: "t-codex", provider: "codex", confidence: "high", sessionId: "thread-1", sessionFile });
+    assert.deepEqual(reads, ["thread-1"]);
+    assert.equal(service.getTerminalSnapshot("t-codex")!.session_title, undefined);
+    name = "Port the parser";
+    // Too soon: not read again.
+    (service as unknown as { readCodexTitle(state: unknown): void }).readCodexTitle((service as unknown as { terminals: Map<string, unknown> }).terminals.get("t-codex"));
+    assert.equal(reads.length, 1);
+    now += 5_000;
+    (service as unknown as { readCodexTitle(state: unknown): void }).readCodexTitle((service as unknown as { terminals: Map<string, unknown> }).terminals.get("t-codex"));
+    assert.equal(service.getTerminalSnapshot("t-codex")!.session_title, "Port the parser");
+  } finally {
+    service.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

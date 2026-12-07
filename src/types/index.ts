@@ -211,8 +211,10 @@ export interface TerminalData {
    * the user gives (customTitle) is shown instead.
    */
   agentName?: string;
-  /** Where agentName came from: a number is replaced, once, by its first prompt. */
-  agentNameFrom?: "role" | "prompt" | "number";
+  /** Where agentName came from (src/tasks/agentNames.ts): a number gives way to the agent's own session title. */
+  agentNameFrom?: "role" | "session" | "number" | "prompt";
+  /** For a session name: the agent's title it was made from, so a rename in the agent is seen. */
+  agentNameBasis?: string;
   starred?: boolean;
   type: TerminalType;
   minimized: boolean;

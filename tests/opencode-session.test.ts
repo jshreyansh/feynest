@@ -238,3 +238,47 @@ test("OpenCode 2.0: the reply is read from the database, through the same reader
     }
   });
 });
+
+test("OpenCode's own session title, once it has named the session (T-87)", async () => {
+  const { openCodeOwnTitle, readOpenCodeSessionTitle } = await import("../electron/opencode-session.ts");
+  // 1.x's placeholder until it names the session; 2.0 stores nothing.
+  assert.equal(openCodeOwnTitle("New session - 2026-10-14T17:11:28.951Z"), null);
+  assert.equal(openCodeOwnTitle("Child session - 2026-10-14T17:11:28.951Z"), null);
+  assert.equal(openCodeOwnTitle(null), null);
+  assert.equal(openCodeOwnTitle(" Tighter changelog.html wording "), "Tighter changelog.html wording");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-opencode-title-"));
+  try {
+    // 1.x: titles in `session`.
+    const v1Path = path.join(dir, "v1.db");
+    const v1 = new DatabaseSync(v1Path);
+    v1.exec("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)");
+    v1.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?)").run("ses_a", "/p", "New session - 2026-10-14T17:11:28.951Z", 1, 1);
+    v1.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?)").run("ses_b", "/p", "Minimal ok reply request", 1, 2);
+    v1.close();
+    assert.equal(readOpenCodeSessionTitle(v1Path, "ses_a"), null);
+    assert.equal(readOpenCodeSessionTitle(v1Path, "ses_b"), "Minimal ok reply request");
+
+    // 2.0: titles in `session_v2`, empty until named.
+    const v2Path = path.join(dir, "v2.db");
+    const v2 = new DatabaseSync(v2Path);
+    v2.exec(`
+      CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    `);
+    v2.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?)").run("ses_new", "/p", null, 1, 1);
+    v2.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?)").run("ses_named", "/p", "Close Feynest dev app", 1, 2);
+    v2.close();
+    assert.equal(readOpenCodeSessionTitle(v2Path, "ses_new"), null);
+    assert.equal(readOpenCodeSessionTitle(v2Path, "ses_named"), "Close Feynest dev app");
+    // The telemetry read carries it, for the tile.
+    assert.equal(readOpenCodeSessionTelemetry({ dbPath: v2Path, sessionId: "ses_named", seenEventKeys: new Set() }).sessionTitle, "Close Feynest dev app");
+    assert.equal(readOpenCodeSessionTelemetry({ dbPath: v2Path, sessionId: "ses_new", seenEventKeys: new Set() }).sessionTitle, undefined);
+
+    // A database without titles at all (the older test layout): none.
+    withV2Db((dbPath) => assert.equal(readOpenCodeSessionTitle(dbPath, "ses_new"), null));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

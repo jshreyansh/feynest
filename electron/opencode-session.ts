@@ -18,6 +18,8 @@ export interface OpenCodeTelemetryRead {
   events: NormalizedSessionTelemetryEvent[];
   eventKeys: string[];
   firstUserPrompt?: string;
+  /** OpenCode's own title for the session, once it has named it (T-87). */
+  sessionTitle?: string;
 }
 
 interface SqliteStatement {
@@ -695,7 +697,11 @@ export function readOpenCodeSessionTelemetry(
 ): OpenCodeTelemetryRead {
   return (
     withOpenCodeDb(input.dbPath, (db) => {
-      if (isOpenCodeV2(db)) return readOpenCodeEntries(db, input.dbPath, input.sessionId, input.seenEventKeys);
+      if (isOpenCodeV2(db)) {
+        const read = readOpenCodeEntries(db, input.dbPath, input.sessionId, input.seenEventKeys);
+        const title = readOpenCodeSessionTitleFrom(db, input.sessionId);
+        return title ? { ...read, sessionTitle: title } : read;
+      }
       const messages = db
         .prepare(
           `
@@ -770,13 +776,44 @@ export function readOpenCodeSessionTelemetry(
         events.push(...nextEvents);
       }
 
+      const sessionTitle = readOpenCodeSessionTitleFrom(db, input.sessionId);
       return {
         events,
         eventKeys,
         firstUserPrompt: extractOpenCodeFirstUserPrompt(input.dbPath, input.sessionId),
+        ...(sessionTitle ? { sessionTitle } : {}),
       };
     }) ?? { events: [], eventKeys: [] }
   );
+}
+
+/**
+ * OpenCode's own name for a session, or null while it hasn't given one
+ * (T-87). OpenCode names a session itself after its first message; until
+ * then 1.x stores a placeholder ("New session - 2026-10-14T17:11:28.951Z",
+ * "Child session - …") and 2.0 stores nothing.
+ */
+export function openCodeOwnTitle(title: unknown): string | null {
+  if (typeof title !== "string") return null;
+  const line = title.replace(/\s+/g, " ").trim();
+  if (!line) return null;
+  if (/^(?:New|Child) session - \d{4}-\d{2}-\d{2}T/.test(line)) return null;
+  return line;
+}
+
+function readOpenCodeSessionTitleFrom(db: SqliteDatabase, sessionId: string): string | null {
+  try {
+    const row = db.prepare(`SELECT title FROM ${sessionTable(db)} WHERE id = ? LIMIT 1`).get(sessionId) as { title?: unknown } | undefined;
+    return openCodeOwnTitle(row?.title);
+  } catch {
+    // A database without a title column: no title to show.
+    return null;
+  }
+}
+
+/** OpenCode's own title for a session, read from its database. */
+export function readOpenCodeSessionTitle(dbPath: string, sessionId: string): string | null {
+  return withOpenCodeDb(dbPath, (db) => readOpenCodeSessionTitleFrom(db, sessionId));
 }
 
 export function isOpenCodeProvider(

@@ -14,7 +14,7 @@ import {
   isOpenCodeProvider,
   readOpenCodeSessionTelemetry,
 } from "./opencode-session.ts";
-import { parseSessionTelemetryLine } from "./session-watcher.ts";
+import { parseSessionTelemetryLine, readCodexThreadTitle } from "./session-watcher.ts";
 import type {
   NormalizedSessionTelemetryEvent,
   SessionAttachConfidence,
@@ -90,6 +90,8 @@ interface TerminalState {
   watchingSince: number;
   /** The attached session's title as last seen; Claude repeats it every turn. */
   sessionTitle: string | null;
+  /** When Codex's thread name was last read (ms); it lives in Codex's state database, not the session file. */
+  codexTitleReadAtMs: number;
   /** Something typed in the terminal and not yet sent (T-16): Feynest never types over it. */
   draftPending: boolean;
   /** When Feynest last typed /compact here (T-16): busy until the boundary arrives, or for at most COMPACT_PENDING_MS. */
@@ -625,6 +627,8 @@ export function maskProcess<T extends object>(process: T): T {
 }
 
 const COMPACT_PENDING_MS = 5 * 60_000;
+/** How often a Codex thread's name is read from Codex's state database (T-87). */
+const CODEX_TITLE_READ_MS = 5_000;
 
 export class TelemetryService {
   private readonly eventLimit: number;
@@ -641,6 +645,7 @@ export class TelemetryService {
     snapshot: TerminalTelemetrySnapshot,
   ) => void;
   private readonly onSessionTitle?: (terminalId: string, title: string) => void;
+  private readonly codexTitleReader: (sessionId: string) => string | null;
   private readonly onUserPrompt?: (terminalId: string, prompt: { text: string; sessionId: string | null }) => void;
   private readonly onToolUse?: (terminalId: string, tool: string, at: string) => void;
   private readonly onSessionLinked?: (terminalId: string, session: SessionLink) => void;
@@ -665,6 +670,8 @@ export class TelemetryService {
     onToolUse?: (terminalId: string, tool: string, at: string) => void;
     /** A terminal's agent session was found or changed, for the record. */
     onSessionLinked?: (terminalId: string, session: SessionLink) => void;
+    /** Reads a Codex thread's own name; Codex's state database unless a test gives one. */
+    codexTitleReader?: (sessionId: string) => string | null;
   }) {
     this.eventLimit = options?.eventLimit ?? DEFAULT_EVENT_LIMIT;
     this.now = options?.now ?? Date.now;
@@ -681,6 +688,7 @@ export class TelemetryService {
     this.onUserPrompt = options?.onUserPrompt;
     this.onToolUse = options?.onToolUse;
     this.onSessionLinked = options?.onSessionLinked;
+    this.codexTitleReader = options?.codexTitleReader ?? ((sessionId) => readCodexThreadTitle(sessionId));
   }
 
   registerTerminal(input: RegisterTerminalInput): TerminalTelemetrySnapshot {
@@ -909,7 +917,11 @@ export class TelemetryService {
     const timestamp = input.at ?? isoNow(this.now);
     const firstAttach = !state.snapshot.session_attached;
     const newSession = state.snapshot.session_id !== input.sessionId;
-    if (newSession) state.sessionTitle = null;
+    if (newSession) {
+      state.sessionTitle = null;
+      state.snapshot.session_title = undefined;
+      state.codexTitleReadAtMs = 0;
+    }
     state.snapshot.provider = input.provider;
     state.snapshot.session_attached = true;
     state.snapshot.session_attach_confidence = input.confidence;
@@ -964,6 +976,7 @@ export class TelemetryService {
       return;
     }
     this.primeSessionFromTail(state);
+    this.readCodexTitle(state);
     this.startSessionTracking(state);
 
     // Extract first user prompt for display in the session panel title.
@@ -999,6 +1012,7 @@ export class TelemetryService {
     state.sessionOffset = 0;
     state.sessionRemainder = "";
     state.sessionTitle = null;
+    state.snapshot.session_title = undefined;
     state.openCodeEventKeys.clear();
     state.activeToolCalls.clear();
     state.pendingPreToolUse = false;
@@ -1036,7 +1050,13 @@ export class TelemetryService {
       if (event.event_type === "session_title") {
         if (!event.title || event.title === state.sessionTitle) continue;
         state.sessionTitle = event.title;
-        if (!state.priming) this.onSessionTitle?.(terminalId, event.title);
+        // On the snapshot too, so the tile can go by it (T-87). One replayed
+        // on attach counts: it's still the session's name.
+        state.snapshot.session_title = event.title;
+        if (!state.priming) {
+          this.onSessionTitle?.(terminalId, event.title);
+          this.updateDerivedStatus(state, { force: true });
+        }
         continue;
       }
       // T-16: the size the last model call read, or unknown after compaction.
@@ -1936,6 +1956,7 @@ export class TelemetryService {
       ptySince: null,
       watchingSince: this.now(),
       sessionTitle: null,
+      codexTitleReadAtMs: 0,
       draftPending: false,
       compactRequestedAtMs: null,
       sessionOffset: 0,
@@ -2355,6 +2376,11 @@ export class TelemetryService {
     if (read.events.length > 0) {
       this.recordSessionTelemetry(state.snapshot.terminal_id, read.events);
     }
+    if (read.sessionTitle && read.sessionTitle !== state.sessionTitle) {
+      this.recordSessionTelemetry(state.snapshot.terminal_id, [
+        { event_type: "session_title", title: read.sessionTitle, meaningful_progress: false },
+      ]);
+    }
     if (
       read.firstUserPrompt &&
       state.snapshot.first_user_prompt !== read.firstUserPrompt
@@ -2364,12 +2390,31 @@ export class TelemetryService {
     }
   }
 
+  /**
+   * Codex keeps a thread's name in its state database, not the session
+   * file, and a rename there doesn't touch the file: read it on the
+   * session poll, no more than every CODEX_TITLE_READ_MS (T-87).
+   */
+  private readCodexTitle(state: TerminalState): void {
+    if (state.snapshot.provider !== "codex" || !state.snapshot.session_id) return;
+    const now = this.now();
+    if (now - state.codexTitleReadAtMs < CODEX_TITLE_READ_MS) return;
+    state.codexTitleReadAtMs = now;
+    const title = this.codexTitleReader(state.snapshot.session_id);
+    if (title && title !== state.sessionTitle) {
+      this.recordSessionTelemetry(state.snapshot.terminal_id, [
+        { event_type: "session_title", title, meaningful_progress: false },
+      ]);
+    }
+  }
+
   private async readSessionDelta(state: TerminalState): Promise<void> {
     if (!state.sessionFile || state.sessionReadInFlight) return;
     if (isOpenCodeProvider(state.snapshot.provider)) {
       this.readOpenCodeSessionDelta(state);
       return;
     }
+    this.readCodexTitle(state);
     if (this.now() - state.lastHookToolAt < 2_000) return;
     state.sessionReadInFlight = true;
     try {

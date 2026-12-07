@@ -738,11 +738,12 @@ function looksLikeMultiCanvasSnapshot(record: Record<string, unknown>) {
 }
 
 /** A terminal's kept agent name, when it's well formed; otherwise it's named again (agentNames.ts). */
-function readAgentName(t: Record<string, unknown>): Pick<TerminalData, "agentName" | "agentNameFrom"> {
+function readAgentName(t: Record<string, unknown>): Pick<TerminalData, "agentName" | "agentNameFrom" | "agentNameBasis"> {
   const name = typeof t.agentName === "string" ? t.agentName.trim() : "";
   const from = t.agentNameFrom;
-  if (!name || (from !== "role" && from !== "prompt" && from !== "number")) return {};
-  return { agentName: name, agentNameFrom: from };
+  if (!name || (from !== "role" && from !== "session" && from !== "prompt" && from !== "number")) return {};
+  const basis = typeof t.agentNameBasis === "string" && t.agentNameBasis.trim() ? { agentNameBasis: t.agentNameBasis } : {};
+  return { agentName: name, agentNameFrom: from, ...basis };
 }
 
 function coerceWorkspaceCanvas(value: unknown): WorkspaceCanvas | null {

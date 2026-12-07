@@ -135,7 +135,7 @@ interface ProjectStore {
   ) => void;
   /** Gives agents their kept names (src/tasks/stableAgentNames.ts); names already given aren't passed here again. */
   setAgentNames: (
-    changes: ReadonlyArray<{ id: string; agentName: string; agentNameFrom: "role" | "prompt" | "number" }>,
+    changes: ReadonlyArray<{ id: string; agentName: string; agentNameFrom: NonNullable<TerminalData["agentNameFrom"]>; agentNameBasis?: string }>,
   ) => void;
   toggleTerminalStarred: (
     projectId: string,
@@ -938,7 +938,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
                 ...w,
                 terminals: w.terminals.map((t) => {
                   const c = byId.get(t.id);
-                  return c ? { ...t, agentName: c.agentName, agentNameFrom: c.agentNameFrom } : t;
+                  if (!c) return t;
+                  const { agentNameBasis: _old, ...rest } = t;
+                  return { ...rest, agentName: c.agentName, agentNameFrom: c.agentNameFrom, ...(c.agentNameBasis ? { agentNameBasis: c.agentNameBasis } : {}) };
                 }),
               }
             : w,

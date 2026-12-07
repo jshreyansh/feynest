@@ -126,6 +126,12 @@ export interface TerminalTelemetrySnapshot {
   /** The start of what the agent said as its last turn ended. Gone when the next one starts. */
   last_reply?: string;
   first_user_prompt?: string;
+  /**
+   * The agent's own name for its session (T-87): Claude's ai-title or
+   * /rename, OpenCode's title, a Codex thread name that isn't just its
+   * first message. Absent until the agent names it; never made up here.
+   */
+  session_title?: string;
   /** Context the last model call read, from the session file; absent when unknown (never guessed). */
   context_tokens?: number;
   context_tokens_at?: string;

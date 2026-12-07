@@ -292,6 +292,7 @@ function sameTelemetrySnapshot(
     left.session_id === right.session_id &&
     left.session_file === right.session_file &&
     left.first_user_prompt === right.first_user_prompt &&
+    left.session_title === right.session_title &&
     left.last_meaningful_progress_at === right.last_meaningful_progress_at &&
     left.last_session_event_at === right.last_session_event_at &&
     left.last_session_event_kind === right.last_session_event_kind &&
