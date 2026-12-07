@@ -67,8 +67,8 @@ export function managerCandidates(projects: readonly ProjectData[], managerId: s
       for (const terminal of worktree.terminals) {
         if (terminal.stashed || terminal.id === managerId) continue;
         if (!findAgentAdapter(terminal.type)) continue;
-        const name = terminal.customTitle || project.name;
-        out.push({ id: terminal.id, type: terminal.type, where: worktree.name ? `${name} · ${worktree.name}` : name });
+        // The folder, never the tile's name: the row's own name already shows that.
+        out.push({ id: terminal.id, type: terminal.type, where: worktree.name ? `${project.name} · ${worktree.name}` : project.name });
       }
     }
   }
