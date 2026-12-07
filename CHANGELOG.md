@@ -4,12 +4,24 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-07
+
 ### Changed
 - Tacit is now Feynest, at feynest.si. The app, the disk image and everything in it say Feynest. The GitHub repository is now jshreyansh/feynest; links to the old one redirect.
 - The command line tool is `feyn` (it was `tacit`). Axiom, the Lead-driven multi-agent workflow, was called Hydra; its command is `axiom`.
 - On first launch Feynest brings your workdesks, memory and tasks across from Tacit (`~/.tacit` becomes `~/.feynest`). Quit Tacit before opening Feynest. Tacit's hooks, skills and PATH line are replaced by Feynest's.
 - The disk image's window is quieter: one line, "To install, drag Feynest to Applications", and a drawn arrow to a dashed drop spot.
 - Feynest is a new app to macOS: grant Screen Recording and Accessibility again, sign in again in its browsers, and re-enter saved keys.
+
+### Added
+- Viewed images appear as previews in agent chats, with an image viewer and a clear placeholder for missing files.
+- The Add menu shows your four most recently used browser profiles, with All profiles, New profile and Manage profiles controls.
+
+### Fixed
+- Leaving a browser video's full screen keeps the app's own window size and full-screen state.
+- Working agents keep their activity indicator, and task activity checks account for pending tools and chat activity.
+- All Nodes and the command palette share one searchable menu, opened with Command-P.
+- The sidebar's add button fills the tab list in expanded and collapsed layouts.
 
 ## [0.46.0] - 2026-12-05
 
