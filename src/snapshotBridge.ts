@@ -818,7 +818,8 @@ function coerceBrowserIdentity(value: unknown): BrowserIdentity | null {
   // absent, or a value from a future version this build cannot read — leaves it
   // allowed, matching `isAgentAllowed` so old workspaces keep working.
   const agentAllowed = value.agentAllowed === false ? { agentAllowed: false } : {};
-  return { id, name, createdAt, ...agentAllowed, ...(provenance ? { provenance } : {}) };
+  const lastOpenedAt = typeof value.lastOpenedAt === "number" && Number.isFinite(value.lastOpenedAt) && value.lastOpenedAt > 0 ? { lastOpenedAt: value.lastOpenedAt } : {};
+  return { id, name, createdAt, ...lastOpenedAt, ...agentAllowed, ...(provenance ? { provenance } : {}) };
 }
 
 function defaultIdentities(): {

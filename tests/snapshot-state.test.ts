@@ -284,11 +284,12 @@ test("readWorkspaceSnapshot preserves imported identity provenance and category 
     version: 3,
     activeCanvasId: "canvas-1",
     canvases: [{ id: "canvas-1", name: "Default", createdAt: 1, scene: { version: 2, camera: { x: 0, y: 0, zoom: 1 }, projects: [], annotations: [], browserCards: {} } }],
-    identities: [{ id: "identity-00000000-0000-4000-8000-000000000001", name: "Work", createdAt: 2, provenance: { source: "chrome", sourceProfileId: "Profile 2", sourceProfileName: "Work", importedAt: 2, categories } }],
+    identities: [{ id: "identity-00000000-0000-4000-8000-000000000001", name: "Work", createdAt: 2, lastOpenedAt: 123456, provenance: { source: "chrome", sourceProfileId: "Profile 2", sourceProfileName: "Work", importedAt: 2, categories } }],
     activeIdentityId: "identity-00000000-0000-4000-8000-000000000001",
   });
   assert.ok(restored);
   assert.equal(restored?.workspace.identities[0]?.provenance?.sourceProfileId, "Profile 2");
+  assert.equal(restored?.workspace.identities[0]?.lastOpenedAt, 123456);
   assert.equal(restored?.workspace.identities[0]?.provenance?.categories.cookies.status, "imported");
   assert.equal(restored?.workspace.identities[0]?.provenance?.categories.savedPasswords.status, "unsupported");
 });

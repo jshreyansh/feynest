@@ -56,6 +56,8 @@ export interface BrowserIdentity {
   id: string;
   name: string;
   createdAt: number;
+  /** Last time a browser was opened with this profile; survives closing its tiles. */
+  lastOpenedAt?: number;
   provenance?: BrowserIdentityProvenance;
   /**
    * Whether agents may act as this profile. Restricts agents only — the user

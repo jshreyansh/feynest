@@ -44,6 +44,7 @@ export function createBrowserCardInScene(
   identityId?: string,
 ): string {
   const resolved = identityId ?? useIdentityStore.getState().activeIdentityId;
+  useIdentityStore.getState().markOpened(resolved);
   return joinSection(useBrowserCardStore.getState().addCard(url, resolved, position));
 }
 

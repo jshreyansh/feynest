@@ -102,6 +102,7 @@ interface IdentityActions {
    */
   deleteIdentity: (id: string) => void;
   setActiveIdentity: (id: string) => void;
+  markOpened: (id: string) => void;
   /**
    * Allow or withhold this profile from agents. Global — it applies to every
    * canvas at once, and takes effect for the next action rather than
@@ -244,6 +245,13 @@ export const useIdentityStore = create<IdentityStore>((set, get) => ({
     const { identities, activeIdentityId } = get();
     if (id === activeIdentityId || !identities[id]) return;
     set({ activeIdentityId: id });
+    markDirty();
+  },
+
+  markOpened: (id) => {
+    const target = get().identities[id];
+    if (!target) return;
+    set((state) => ({ identities: { ...state.identities, [id]: { ...target, lastOpenedAt: Date.now() } } }));
     markDirty();
   },
 
