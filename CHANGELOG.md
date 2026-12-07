@@ -4,6 +4,24 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.46.2] - 2026-12-07
+
+### Added
+- Antigravity (`agy`) now works at the same level as Claude, Codex and OpenCode: live thinking/done status and session titles from `conversation_summaries.db`, chat mode over `agy acp` (with model, thinking level, modes and tool approvals), no-approvals launch (`--dangerously-skip-permissions`), and `wait_for_nodes` support for Antigravity workers.
+- Antigravity quota meters (both Gemini and Claude/GPT model groups via `agy usage --json`), token and cost stats, and Antigravity's own cache-rate row in the Usage panel.
+- Antigravity conversations are now copied (masked) into History and searchable through Memory search, with typed prompts read from `agy`'s step log so runs keep transcripts.
+- Agent tiles now take their name from the agent's own session title (while keeping names you type), and Grid tabs include the same name box with star and rename controls as tiles.
+
+### Changed
+- Removed retired Gemini CLI support from the dock, shims, detector, settings and types; older saved Gemini tiles open cleanly as plain shells.
+- Codex permission defaults are now remembered once you choose Full access (starting from the standard default for new users) and inherited by later Codex chats, terminals and manager-spawned workers.
+
+### Fixed
+- Repeated Codex command permission waits no longer spam a new manager-chat message for every approval while keeping task and worker Needs you actionable.
+- Reattached Antigravity and OpenCode workers start session discovery so telemetry and `wait_for_nodes` track completion reliably, and shells retry CLI detection after Enter.
+- Antigravity chat launches via its adapter command (`agy`), shows subsequent turns as running while active, and labels tiles properly.
+- The manager picker shows an agent's folder instead of duplicating its name.
+
 ## [0.46.1] - 2026-12-07
 
 ### Changed
