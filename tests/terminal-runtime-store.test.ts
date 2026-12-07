@@ -1277,6 +1277,59 @@ test("codex SessionStart hook cancels fallback polling and preserves the exact s
   }
 });
 
+// A shell tile open a while had spent its detection attempts on its own
+// output, so an agent typed into it later (OpenCode, agy: no hooks) was never
+// recognised. A command entered gives detection a fresh window (T-92).
+test("a shell that has used up its detection attempts recognises an agent typed into it afterwards (T-92)", async () => {
+  const { useTerminalRuntimeStateStore } = await import("../src/stores/terminalRuntimeStateStore.ts");
+  const previousRuntimeState = useTerminalRuntimeStateStore.getState().terminals;
+  let output: ((ptyId: number, data: string) => void) | null = null;
+  let typed: ((data: string) => void) | null = null;
+  let found: { cliType: string; sessionName?: string } | null = null;
+  let calls = 0;
+  const h = await runtimeSpawningInto({}, undefined, {
+    waitForCliDetection: async () => new Promise((resolve) => setTimeout(resolve, 1)),
+    detectCli: async () => { calls++; return found; },
+    onOutput: (callback: typeof output) => { output = callback; return () => {}; },
+  });
+  const { xterm } = createMockXterm();
+  h.runtime.xterm = {
+    ...xterm,
+    onData(callback: (data: string) => void) {
+      typed = callback;
+      return { dispose() {} };
+    },
+  } as unknown as typeof h.runtime.xterm;
+  h.runtime.attachedContainer = createFakeContainer() as unknown as HTMLDivElement;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+  try {
+    await h.spawned();
+    for (let i = 0; i < 100 && !typed; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(typed, "the shell listens for typing");
+    const { CLI_DETECTION_MAX_ATTEMPTS } = await import("../shared/lifecycleThresholds.ts");
+    h.runtime.detectAttempts = CLI_DETECTION_MAX_ATTEMPTS;
+    output!(42, "a long build log");
+    await settle();
+    assert.equal(calls, 0, "out of attempts, the shell isn't probed");
+
+    // Typing a command without Enter starts nothing.
+    found = { cliType: "tmux", sessionName: "main" };
+    typed!("tmu");
+    output!(42, "tmu");
+    await settle();
+    assert.equal(calls, 0);
+
+    typed!("x\r");
+    output!(42, "tmux starting");
+    await settle();
+    assert.equal(calls, 1, "the command entered is looked at");
+    assert.equal(h.runtime.meta.terminal.type, "tmux", "and what it started is recognised");
+  } finally {
+    h.cleanup();
+    useTerminalRuntimeStateStore.setState({ terminals: previousRuntimeState });
+  }
+});
+
 test("a Codex launched without a prompt times its session from the first Enter, not from launch", async (t) => {
   const mockWindow = installRuntimeGlobals();
   const { useProjectStore } = await import("../src/stores/projectStore.ts");
@@ -1992,6 +2045,7 @@ async function runtimeSpawningInto(
   terminalExtra: Record<string, unknown>,
   attach?: (terminalId: string) => Promise<unknown>,
   terminalApi: Record<string, unknown> = {},
+  sessionApi: Record<string, unknown> = {},
 ) {
   const mockWindow = installRuntimeGlobals();
   const { useProjectStore } = await import("../src/stores/projectStore.ts");
@@ -2032,6 +2086,7 @@ async function runtimeSpawningInto(
       onTurnComplete() {
         return () => {};
       },
+      ...sessionApi,
     },
   };
   store.ensureTerminalRuntime({
@@ -2172,6 +2227,38 @@ test("a tile whose process is still running after the window closed or reloaded 
     assert.equal(t.runtime.wasResumeAttempt, false, "its exit later isn't taken for a failed resume");
   } finally {
     t.cleanup();
+  }
+});
+
+test("an Antigravity worker started by main discovers its session after the tile reattaches (T-92)", async () => {
+  const { useTerminalRuntimeStateStore } = await import("../src/stores/terminalRuntimeStateStore.ts");
+  const previous = useTerminalRuntimeStateStore.getState().terminals;
+  const attached: string[] = [];
+  let reads = 0;
+  const h = await runtimeSpawningInto(
+    { type: "antigravity", sessionId: undefined },
+    async () => ({ ptyId: 7, pid: 4242, replay: "worker started", sessionId: null }),
+    {},
+    {
+      waitForDiscoveryPoll: async () => new Promise(r => setTimeout(r, 1)),
+      findAntigravity: async () => ++reads === 1 ? null : { sessionId: "agy-worker", confidence: "strong" },
+      watch: async () => ({ ok: true }),
+      unwatch: async () => {},
+    },
+  );
+  (window.feynest as any).telemetry = {
+    attachSession: async (input: { sessionId: string }) => { attached.push(input.sessionId); return { ok: true }; },
+    detachSession: async () => {},
+  };
+  try {
+    for (let i = 0; i < 100 && !h.runtime.watchedSessionId; i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(reads >= 2, "keeps looking until the first message creates a conversation");
+    assert.equal(h.runtime.watchedSessionId, "agy-worker");
+    assert.deepEqual(attached, ["agy-worker"]);
+    assert.deepEqual(h.created, [], "keeps the original worker process");
+  } finally {
+    h.cleanup();
+    useTerminalRuntimeStateStore.setState({ terminals: previous });
   }
 });
 

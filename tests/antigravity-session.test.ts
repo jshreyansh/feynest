@@ -164,6 +164,9 @@ test("agy's next turn starts when its row turns RUNNING, though the prompt time 
   assert.equal(started.status, "CASCADE_RUN_STATUS_RUNNING");
   assert.deepEqual(after(NEXT_TURN_RUNNING, "CASCADE_RUN_STATUS_RUNNING", "2026-12-07T11:20:05.000Z").events, [], "still the same turn");
 
+  const progress = after({ ...NEXT_TURN_RUNNING, step_count: 19, last_modified_time: "2026-12-07 11:20:06+00:00" }, "CASCADE_RUN_STATUS_RUNNING", "2026-12-07T11:20:06.500Z");
+  assert.deepEqual(progress.events.map((e) => [e.event_type, e.at]), [["assistant_step", "2026-12-07T11:20:06.000Z"]], "fresh progress after the stale baseline is still emitted");
+
   const ended = after(NEXT_TURN_DONE, "CASCADE_RUN_STATUS_RUNNING", "2026-12-07T11:20:13.000Z");
   assert.deepEqual(ended.events.map((e) => [e.event_type, e.at]), [["turn_complete", "2026-12-07T11:20:12.100Z"]]);
 

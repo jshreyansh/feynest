@@ -1311,7 +1311,14 @@ function wireInteractiveBindings(runtime: ManagedTerminalRuntime) {
     if (runtime.ptyId !== null) {
       window.feynest.terminal.input(runtime.ptyId, data);
     }
-    if (data.includes("\r")) runtime.onSubmitCaptureSession?.();
+    if (data.includes("\r")) {
+      // A command entered in a shell gets its own detection window: the
+      // attempts are bounded so a plain shell isn't probed forever, but one
+      // that had printed for 90 s never noticed an agent typed into it
+      // afterwards (OpenCode and agy have no hook to say so; T-92).
+      if (runtime.meta.terminal.type === "shell") runtime.detectAttempts = 0;
+      runtime.onSubmitCaptureSession?.();
+    }
   });
 
   runtime.resizeDisposable = runtime.xterm.onResize(
@@ -2189,6 +2196,10 @@ async function reattachPty(runtime: ManagedTerminalRuntime): Promise<boolean> {
   const sessionId = runtime.meta.terminal.sessionId;
   if (sessionId && isSessionTelemetryProvider(type)) {
     watchSession(runtime, type, sessionId);
+  } else if (type === "antigravity" || type === "opencode") {
+    // Main can start a worker before its tile mounts. Reattaching that PTY
+    // still needs discovery: its first message may not have a session yet.
+    scheduleSessionCapture(runtime, found.ptyId, type, found.pid);
   }
   recordRuntimeDiagnostic(runtime, "terminal_pty_reattached", {
     pty_id: found.ptyId,
