@@ -1761,6 +1761,12 @@ const TITLE_STRIP_HEIGHT = 28;
     // see electron/browser-observer-preload.ts for what it may and may not do.
     // contextIsolation above is what keeps it unreachable from page scripts.
     webPreferences.preload = guestObserverPreloadPath();
+    // A video's full screen fills the screen through the app's own page, which
+    // still makes the window full screen and puts it back. Left to a tile,
+    // leaving it takes the app out of macOS full screen: Electron tells every
+    // tile to leave, and one that never entered doesn't know the window was
+    // full screen already, so it un-full-screens it (T-79).
+    webPreferences.disableHtmlFullscreenWindowResize = true;
     rememberGuestPartition(webPreferences.partition);
   });
   // From the moment a tile's page exists, the person's own clicks and keys on it are
