@@ -14,6 +14,7 @@ import {
   isOpenCodeProvider,
   readOpenCodeSessionTelemetry,
 } from "./opencode-session.ts";
+import { readAntigravitySessionTelemetry } from "./antigravity-session.ts";
 import { parseSessionTelemetryLine, readCodexThreadTitle } from "./session-watcher.ts";
 import type {
   NormalizedSessionTelemetryEvent,
@@ -70,6 +71,7 @@ interface TerminalState {
   permissionHook: boolean;
   awaitingInputTimer: NodeJS.Timeout | null;
   lastTokenTotal: number | null;
+  /** Events already read from OpenCode's or agy's database. */
   openCodeEventKeys: Set<string>;
   processPollTimer: NodeJS.Timeout | null;
   ptyId: number | null;
@@ -78,7 +80,7 @@ interface TerminalState {
   sessionReadInFlight: boolean;
   sessionRemainder: string;
   sessionWatcher: fs.FSWatcher | null;
-  /** OpenCode's -wal file, watched directly; see startSessionTracking. */
+  /** OpenCode's or agy's -wal file, watched directly; see startSessionTracking. */
   sessionWalWatcher: fs.FSWatcher | null;
   /** A watcher-triggered read waiting to run; see startSessionTracking. */
   sessionWatchTimer: ReturnType<typeof setTimeout> | null;
@@ -240,6 +242,14 @@ function sentWhileWatching(at: string | undefined, watchingSince: number): boole
   return Number.isFinite(ms) && ms >= watchingSince;
 }
 
+/**
+ * Agents whose session is a row in a SQLite database it writes through a
+ * -wal file (OpenCode, agy), rather than a transcript file it appends to.
+ */
+function isSqliteSessionProvider(provider: TelemetryProvider): boolean {
+  return provider === "opencode" || provider === "antigravity";
+}
+
 /** How long OpenCode database events are gathered before one read. */
 const OPENCODE_WATCH_COALESCE_MS = 500;
 
@@ -379,7 +389,8 @@ export function deriveTelemetryStatus(
     snapshot.provider === "codex" ||
     snapshot.provider === "kimi" ||
     snapshot.provider === "wuu" ||
-    snapshot.provider === "opencode";
+    snapshot.provider === "opencode" ||
+    snapshot.provider === "antigravity";
   const hasAgentActivity =
     !!snapshot.last_session_event_at ||
     snapshot.active_tool_calls > 0 ||
@@ -508,6 +519,10 @@ function extractFirstUserPrompt(
 ): string | undefined {
   if (provider === "opencode" && sessionId) {
     return extractOpenCodeFirstUserPrompt(filePath, sessionId);
+  }
+  if (provider === "antigravity") {
+    // Read with the rest of the conversation's row; see readAntigravitySessionDelta.
+    return undefined;
   }
 
   let lines: string[];
@@ -729,7 +744,8 @@ export class TelemetryService {
           input.provider === "codex" ||
           input.provider === "kimi" ||
           input.provider === "wuu" ||
-          input.provider === "opencode");
+          input.provider === "opencode" ||
+          input.provider === "antigravity");
       state.snapshot.provider = input.provider;
       if (upgradingToAgent) {
         // Between terminal creation (provider "unknown") and CLI
@@ -1308,7 +1324,8 @@ export class TelemetryService {
       provider === "claude" ||
       provider === "codex" ||
       provider === "wuu" ||
-      provider === "opencode";
+      provider === "opencode" ||
+      provider === "antigravity";
     const hasActiveHookTool = state.pendingPreToolUse;
     const hasActiveSessionTool =
       state.activeToolCalls.size > 0 ||
@@ -2222,13 +2239,13 @@ export class TelemetryService {
     };
 
     state.sessionPollTimer = setInterval(read, this.sessionPollIntervalMs);
-    const openCodeAtStart = isOpenCodeProvider(state.snapshot.provider);
+    const openCodeAtStart = isSqliteSessionProvider(state.snapshot.provider);
     if (openCodeAtStart) watchWal();
     try {
       const directory = path.dirname(state.sessionFile);
       const basename = path.basename(state.sessionFile);
       const watcher = fs.watch(directory, (_event, changedFile) => {
-        const openCode = isOpenCodeProvider(state.snapshot.provider);
+        const openCode = isSqliteSessionProvider(state.snapshot.provider);
         if (changedFile) {
           const changed = String(changedFile);
           if (openCode) {
@@ -2331,6 +2348,10 @@ export class TelemetryService {
       this.readOpenCodeSessionDelta(state);
       return;
     }
+    if (state.snapshot.provider === "antigravity") {
+      this.readAntigravitySessionDelta(state);
+      return;
+    }
     try {
       const stat = fs.statSync(state.sessionFile);
       const size = stat.size;
@@ -2391,6 +2412,33 @@ export class TelemetryService {
   }
 
   /**
+   * agy keeps each conversation's status and title in one row of its
+   * summaries database (T-91): its turn starts and ends, and its own title,
+   * become this terminal's telemetry the way OpenCode's database rows do.
+   */
+  private readAntigravitySessionDelta(state: TerminalState): void {
+    if (!state.sessionFile || !state.snapshot.session_id) return;
+    const read = readAntigravitySessionTelemetry({
+      dbPath: state.sessionFile,
+      sessionId: state.snapshot.session_id,
+      seenEventKeys: state.openCodeEventKeys,
+    });
+    for (const key of read.eventKeys) state.openCodeEventKeys.add(key);
+    if (read.events.length > 0) {
+      this.recordSessionTelemetry(state.snapshot.terminal_id, read.events);
+    }
+    if (read.sessionTitle && read.sessionTitle !== state.sessionTitle) {
+      this.recordSessionTelemetry(state.snapshot.terminal_id, [
+        { event_type: "session_title", title: read.sessionTitle, meaningful_progress: false },
+      ]);
+    }
+    if (read.firstUserPrompt && state.snapshot.first_user_prompt !== read.firstUserPrompt) {
+      state.snapshot.first_user_prompt = read.firstUserPrompt;
+      this.updateDerivedStatus(state, { force: true });
+    }
+  }
+
+  /**
    * Codex keeps a thread's name in its state database, not the session
    * file, and a rename there doesn't touch the file: read it on the
    * session poll, no more than every CODEX_TITLE_READ_MS (T-87).
@@ -2412,6 +2460,10 @@ export class TelemetryService {
     if (!state.sessionFile || state.sessionReadInFlight) return;
     if (isOpenCodeProvider(state.snapshot.provider)) {
       this.readOpenCodeSessionDelta(state);
+      return;
+    }
+    if (state.snapshot.provider === "antigravity") {
+      this.readAntigravitySessionDelta(state);
       return;
     }
     this.readCodexTitle(state);

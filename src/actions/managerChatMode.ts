@@ -38,8 +38,8 @@ function recordChatSession(terminalId: string, sessionId: string): void {
 }
 
 /** Agents with a chat mode so far. */
-export function hasChatMode(type: string | null | undefined): type is "claude" | "codex" | "opencode" {
-  return type === "claude" || type === "codex" || type === "opencode";
+export function hasChatMode(type: string | null | undefined): type is "claude" | "codex" | "opencode" | "antigravity" {
+  return type === "claude" || type === "codex" || type === "opencode" || type === "antigravity";
 }
 
 /**

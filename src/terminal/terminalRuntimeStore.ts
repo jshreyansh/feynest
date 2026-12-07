@@ -228,9 +228,15 @@ const XtermTerminalConstructor = (xtermRuntimeModule.Terminal ??
 
 function isSessionTelemetryProvider(
   type: TerminalType,
-): type is "claude" | "codex" | "kimi" | "wuu" | "opencode" {
+): type is "claude" | "codex" | "kimi" | "wuu" | "opencode" | "antigravity" {
   return (
-    type === "claude" || type === "codex" || type === "kimi" || type === "wuu" || type === "opencode"
+    type === "claude" ||
+    type === "codex" ||
+    type === "kimi" ||
+    type === "wuu" ||
+    type === "opencode" ||
+    // agy's status and title come from its summaries database (T-91).
+    type === "antigravity"
   );
 }
 
@@ -1633,9 +1639,9 @@ function scheduleSessionCapture(
 ) {
   // Session discovery knows only these agents' sessions (Antigravity's
   // through electron/antigravity-session.ts). Polling for any other one
-  // (Gemini, lazygit) can only time out, and used to warn "Session capture
+  // (lazygit, tmux) can only time out, and used to warn "Session capture
   // timeout" on every launch.
-  if (!isSessionTelemetryProvider(cliType) && cliType !== "antigravity") return;
+  if (!isSessionTelemetryProvider(cliType)) return;
   runtime.sessionCancel?.();
   let cancelled = false;
   runtime.sessionCancel = () => {

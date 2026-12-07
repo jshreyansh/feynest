@@ -709,6 +709,12 @@ const chatEngine = new ChatEngine({
       recordNodes.detected(terminalId, "opencode");
       telemetryService.attachSessionSource({ terminalId, provider: "opencode", sessionId: event.sessionId, confidence: "strong", sessionFile: sessionFile ?? undefined });
     }
+    // Nor has agy (T-91): its status and title are read from its summaries database.
+    if (event.kind === "session" && chatEngine.agentOf(terminalId) === "antigravity") {
+      const sessionFile = resolveSessionFile(event.sessionId, "antigravity", chatEngine.cwdOf(terminalId) ?? "");
+      recordNodes.detected(terminalId, "antigravity");
+      telemetryService.attachSessionSource({ terminalId, provider: "antigravity", sessionId: event.sessionId, confidence: "strong", sessionFile: sessionFile ?? undefined });
+    }
     sendToWindow(mainWindow, "chat:event", { terminalId, event });
     // A chat has no screen output: what comes through its stream is how a task sees it working (T-81).
     taskRunner.chatActivity(terminalId, event);
@@ -729,8 +735,8 @@ const chatEngine = new ChatEngine({
   // The agent's own record of the session, so the chat shows what was said
   // in the terminal and before a restart, as the terminal does.
   loadHistory: async (agent, sessionId) => {
-    // OpenCode replays its history as it opens the session; there's no file.
-    if (agent === "opencode") return null;
+    // OpenCode and agy replay their history as they open the session; there's no file.
+    if (agent === "opencode" || agent === "antigravity") return null;
     const file = findSessionFile(agent, sessionId, os.homedir());
     if (!file) return null;
     const replay = await sessionScanner.loadReplay(file);
@@ -3204,7 +3210,7 @@ function setupIpc() {
       _event,
       input: {
         terminalId: string;
-        provider: "claude" | "codex" | "kimi" | "wuu" | "opencode";
+        provider: "claude" | "codex" | "kimi" | "wuu" | "opencode" | "antigravity";
         sessionId: string;
         cwd: string;
         confidence: "strong" | "medium" | "weak";
@@ -3436,7 +3442,7 @@ function setupIpc() {
     if (!isMainWindowSender(event) || typeof request !== "object" || request === null) return { ok: false, error: "invalid request" };
     const { terminalId, agent, cwd, sessionId } = request as Record<string, unknown>;
     if (!chatId(terminalId)) return { ok: false, error: "invalid terminal" };
-    if (agent !== "claude" && agent !== "codex" && agent !== "opencode") return { ok: false, error: "this agent has no chat mode yet" };
+    if (agent !== "claude" && agent !== "codex" && agent !== "opencode" && agent !== "antigravity") return { ok: false, error: "this agent has no chat mode yet" };
     if (typeof cwd !== "string" || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
       return { ok: false, error: "the terminal's folder doesn't exist" };
     }

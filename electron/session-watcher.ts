@@ -6,6 +6,10 @@ import {
   checkOpenCodeTurnComplete,
   resolveOpenCodeSessionFile,
 } from "./opencode-session.ts";
+import {
+  antigravitySummariesDbPath,
+  checkAntigravityTurnComplete,
+} from "./antigravity-session.ts";
 import type {
   NormalizedSessionTelemetryEvent,
   TelemetryTurnState,
@@ -14,7 +18,7 @@ import { claudeContextTokens, codexContextTokens } from "../shared/context-size.
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 
-export type SessionType = "claude" | "codex" | "kimi" | "wuu" | "opencode";
+export type SessionType = "claude" | "codex" | "kimi" | "wuu" | "opencode" | "antigravity";
 
 interface CompletionSignal {
   completed: boolean;
@@ -228,7 +232,7 @@ export function checkTurnComplete(
   type: SessionType,
   tailBytes = 131072,
 ): CompletionSignal {
-  if (type === "opencode") {
+  if (type === "opencode" || type === "antigravity") {
     return { completed: false };
   }
 
@@ -433,6 +437,11 @@ export function resolveSessionFile(
 
   if (type === "opencode") {
     return resolveOpenCodeSessionFile(sessionId, cwd);
+  }
+
+  if (type === "antigravity") {
+    // One database for every agy conversation, keyed by the conversation id.
+    return antigravitySummariesDbPath(home);
   }
 
   return null;
@@ -1150,7 +1159,7 @@ export class SessionWatcher {
         }
       };
       const main = of(filePath);
-      if (main === null || type !== "opencode") return main;
+      if (main === null || (type !== "opencode" && type !== "antigravity")) return main;
       return Math.max(main, of(`${filePath}-wal`) ?? 0);
     };
 
@@ -1172,7 +1181,9 @@ export class SessionWatcher {
       const result =
         type === "opencode"
           ? { completed: checkOpenCodeTurnComplete(filePath, sessionId) }
-          : checkTurnComplete(filePath, type);
+          : type === "antigravity"
+            ? { completed: checkAntigravityTurnComplete(filePath, sessionId) }
+            : checkTurnComplete(filePath, type);
       if (isDev)
         console.log(
           `[SessionWatcher] checkTurnComplete source=${source} session=${sessionId} completed=${result.completed} awaitingNewTurn=${awaitingNewTurn}`,
@@ -1195,7 +1206,7 @@ export class SessionWatcher {
     const onEvent = (event: fs.WatchEventType, changedFile: string | Buffer | null) => {
       if (changedFile) {
         const changed = String(changedFile);
-        if (type === "opencode") {
+        if (type === "opencode" || type === "antigravity") {
           if (!changed.startsWith(basename)) return;
         } else if (changed !== basename) {
           return;
@@ -1227,8 +1238,10 @@ export class SessionWatcher {
     // OpenCode has no hooks, and a folder watch on macOS misses its writes
     // into the -wal file (electron/opencode-activity.ts), so it is polled
     // from the start, often: a stat, and a database read only on a change.
-    const POLL_DELAY = type === "opencode" ? 0 : 60_000;
-    const POLL_INTERVAL = type === "opencode" ? 3_000 : 30_000;
+    // agy has no hooks either, and writes its -wal file the same way.
+    const sqlite = type === "opencode" || type === "antigravity";
+    const POLL_DELAY = sqlite ? 0 : 60_000;
+    const POLL_INTERVAL = sqlite ? 3_000 : 30_000;
     const startPolling = () => {
       const entry = this.entries.get(sessionId);
       if (!entry) return;
@@ -1291,7 +1304,9 @@ export class SessionWatcher {
       const result =
         type === "opencode"
           ? { completed: checkOpenCodeTurnComplete(filePath, sessionId) }
-          : checkTurnComplete(filePath, type);
+          : type === "antigravity"
+            ? { completed: checkAntigravityTurnComplete(filePath, sessionId) }
+            : checkTurnComplete(filePath, type);
       if (result.completed) {
         if (isDev)
           console.log(

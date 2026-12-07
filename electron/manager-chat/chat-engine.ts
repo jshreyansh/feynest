@@ -5,6 +5,7 @@ import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatSett
 import { JOB_ID, readableAgentLog, cutOffAll, patchJob, settleRunning, type ChatJob } from "../../shared/chat-jobs";
 import { startClaudeDriver, startCodexDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
 import { findViewedImage } from "../../shared/viewed-image";
+import { startAntigravityDriver } from "./antigravity-driver";
 
 /**
  * Chats with managers that run in chat mode (T6.2): one agent process per
@@ -19,10 +20,10 @@ import { findViewedImage } from "../../shared/viewed-image";
  * reloads replays the conversation so far.
  */
 
-export type ChatAgent = "claude" | "codex" | "opencode";
+export type ChatAgent = "claude" | "codex" | "opencode" | "antigravity";
 
 /** Agents whose driver replays a session's history itself as it opens it, so none is read from a file. */
-const REPLAYS_HISTORY: ReadonlySet<ChatAgent> = new Set(["opencode"]);
+const REPLAYS_HISTORY: ReadonlySet<ChatAgent> = new Set(["opencode", "antigravity"]);
 
 export interface ChatStartRequest {
   terminalId: string;
@@ -275,7 +276,11 @@ export class ChatEngine {
       return;
     }
     if (!ownsSession()) return;
-    const start = request.agent === "codex" ? startCodexDriver : request.agent === "opencode" ? startOpenCodeDriver : startClaudeDriver;
+    const start =
+      request.agent === "codex" ? startCodexDriver
+      : request.agent === "opencode" ? startOpenCodeDriver
+      : request.agent === "antigravity" ? startAntigravityDriver
+      : startClaudeDriver;
     const driver = start({
       command: launch.command,
       bridgeArgs: launch.bridgeArgs,

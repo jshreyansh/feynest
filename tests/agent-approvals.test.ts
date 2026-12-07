@@ -63,3 +63,10 @@ test("one answer starts every agent waiting on that project, and only that proje
   assert.ok(started.includes("b:ask"));
   assert.deepEqual(useAgentApprovalStore.getState().pending, []);
 });
+
+test("Antigravity has a bypass flag too, added to new and resumed launches (T-91)", () => {
+  assert.equal(hasBypassArgs("antigravity"), true);
+  assert.deepEqual(getTerminalLaunchOptions("antigravity", undefined, true)?.args, ["--dangerously-skip-permissions"]);
+  assert.deepEqual(getTerminalLaunchOptions("antigravity", "c-1", true)?.args, ["--dangerously-skip-permissions", "--conversation", "c-1"]);
+  assert.deepEqual(getTerminalLaunchOptions("antigravity", "c-1", false)?.args, ["--conversation", "c-1"]);
+});

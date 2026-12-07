@@ -854,6 +854,8 @@ const PLAN_GO_MODES: Record<string, { go: string; ask?: string }> = {
   claude: { go: "acceptEdits", ask: "default" },
   codex: { go: "auto", ask: "read-only" },
   opencode: { go: "build" },
+  // agy 1.5.25's modes: default (asks per its settings), accept-edits, auto, plan.
+  antigravity: { go: "accept-edits", ask: "default" },
 };
 
 /**

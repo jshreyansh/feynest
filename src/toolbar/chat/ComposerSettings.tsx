@@ -125,7 +125,7 @@ function Chip({
  * Codex, OpenCode's own mark for OpenCode. The agents' own marks stay as
  * they are elsewhere; this says where the model comes from.
  */
-const MODEL_ICON: Record<string, string> = { claude: claudeModelIcon, codex: openaiModelIcon, opencode: AGENT_ICON.opencode };
+const MODEL_ICON: Record<string, string> = { claude: claudeModelIcon, codex: openaiModelIcon, opencode: AGENT_ICON.opencode, antigravity: AGENT_ICON.antigravity };
 
 function ModelIcon({ agent }: { agent?: string }) {
   const src = agent ? MODEL_ICON[agent] : undefined;

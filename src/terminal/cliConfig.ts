@@ -162,6 +162,8 @@ export const TERMINAL_CONFIG: Record<TerminalType, TerminalAdapterConfig> = {
       shell: "agy",
       resumeArgs: (id) => ["--conversation", id],
       newArgs: () => [],
+      // agy 1.5.25: "Auto-approve all tool permission requests without prompting".
+      autoApproveArgs: () => ["--dangerously-skip-permissions"],
       promptArgs: (prompt) => ["--prompt-interactive", prompt],
     },
     composer: {

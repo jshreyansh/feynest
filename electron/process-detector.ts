@@ -39,6 +39,7 @@ const CLI_PATTERNS: [RegExp, string][] = [
 const AUTO_APPROVE_PATTERNS: Record<string, RegExp> = {
   claude: /--dangerously-skip-permissions/,
   codex: /--dangerously-bypass-approvals-and-sandbox/,
+  antigravity: /--dangerously-skip-permissions/,
 };
 
 // Wrappers that delegate to another binary — check subsequent args for the real CLI
