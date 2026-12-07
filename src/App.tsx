@@ -35,7 +35,6 @@ import {
   initCanvasBridgeEventIPC,
 } from "./stores/bridgeActivityStore";
 import { SearchModal } from "./components/SearchModal";
-import { CommandPalette } from "./components/CommandPalette/CommandPalette";
 import { UsageOverlay } from "./components/UsageOverlay";
 import { SessionsOverlay } from "./components/SessionsOverlay";
 import {
@@ -1441,7 +1440,6 @@ export function App() {
       <NotificationToast />
       <AgentApprovalDialog />
       {globalSearchEnabled && <SearchModal />}
-      <CommandPalette />
       <SnapshotHistoryModal />
       <UsageOverlay />
       {/* In the grid, sessions and files open as tabs of their own. */}

@@ -41,7 +41,7 @@ import { useT } from "../i18n/useT";
 import { useComposerStore } from "../stores/composerStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useSearchStore } from "../stores/searchStore";
-import { useCommandPaletteStore } from "../stores/commandPaletteStore";
+import { useDockStore } from "../stores/dockStore";
 import { useSnapshotHistoryStore } from "../stores/snapshotHistoryStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
@@ -296,13 +296,14 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Command palette — Cmd/Ctrl+P, "go to / run anything". Must be
+      // All Nodes, searching — Cmd/Ctrl+P, "go to / run anything" (T-82:
+      // the palette is the menu's Commands now). Must be
       // before shouldIgnoreShortcutTarget so it triggers from terminal
       // focus the same way globalSearch does. preventDefault here is
       // also what disarms the browser/print binding on the same combo.
       if (matchesShortcut(e, shortcuts.commandPalette)) {
         consumeShortcut();
-        useCommandPaletteStore.getState().togglePalette();
+        useDockStore.getState().toggleTray();
         return;
       }
 

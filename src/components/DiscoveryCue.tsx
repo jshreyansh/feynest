@@ -14,7 +14,7 @@ import { openAllTasks } from "../actions/openSession";
 import { useTasks } from "../tasks/taskStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useSearchStore } from "../stores/searchStore";
-import { useCommandPaletteStore } from "../stores/commandPaletteStore";
+import { useDockStore } from "../stores/dockStore";
 import { useStatusDigestStore } from "../stores/statusDigestStore";
 import { useSnapshotHistoryStore } from "../stores/snapshotHistoryStore";
 import { useHubStore } from "../stores/hubStore";
@@ -173,7 +173,7 @@ function usePaletteDiscoveryCue(): CueViewModel | null {
   // hasOpenedOnce is session-only; if the user has already opened the
   // palette in this session they don't need a cue for it. After dismissal
   // or action, seenHints persists across sessions and gates re-display.
-  const hasOpenedOnce = useCommandPaletteStore((s) => s.hasOpenedOnce);
+  const hasOpenedOnce = useDockStore((s) => s.trayOpenedOnce);
   const markSeen = usePreferencesStore((s) => s.markHintSeen);
 
   if (seen) return null;
@@ -187,7 +187,7 @@ function usePaletteDiscoveryCue(): CueViewModel | null {
     action: {
       label: t["discovery.palette.action"],
       onClick: () => {
-        useCommandPaletteStore.getState().openPalette();
+        useDockStore.getState().openTray();
         markSeen(CUE_ID_PALETTE);
       },
     },

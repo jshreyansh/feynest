@@ -1,21 +1,38 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDockStore } from "../stores/dockStore";
+import { useProjectStore } from "../stores/projectStore";
 import { useT } from "../i18n/useT";
+import { buildCommands, SECTION_LABEL_KEYS, SECTION_ORDER, type PaletteCommand } from "../components/CommandPalette/commandRegistry";
+import { AGENT_ICON } from "./agentIcons";
 import {
   DOCK_ENTRIES,
   DockIcon,
-  addFromDock,
   createFromDock,
   filterDockEntries,
   useDockAvailability,
   type DockEntry,
 } from "./dockEntries";
+import {
+  commandMatchCount,
+  commandRows,
+  isTileIndex,
+  matchRange,
+  moveSelection,
+  type MenuKey,
+  type MenuLayout,
+  type NodeMenuTab,
+  type RowGroup,
+} from "./nodeMenuModel";
 
 /**
- * The All Nodes tray: every kind of node, big, in the middle of the screen,
- * the way macOS shows its app tray. Clicking one adds it to the canvas; the
- * pin on each keeps it in the left bar's dock. The tray is the only place to
- * pin or unpin, so the dock can't be rearranged by accident.
+ * The All Nodes menu: every kind of node, big, in the middle of the screen,
+ * the way macOS shows its app tray, and since T-82 every command too. Its
+ * title is the search: typing filters the tiles and lists the matching
+ * terminals and commands under them, like Spotlight; the Commands tab is
+ * what was the ⌘P palette, and ⌘P opens this menu. Clicking a tile adds it
+ * to the canvas; the pin on each keeps it in the left bar's dock. The menu
+ * is the only place to pin or unpin, so the dock can't be rearranged by
+ * accident.
  */
 
 /**
@@ -36,8 +53,6 @@ export function AllNodesIcon({ size = 30 }: { size?: number }) {
   );
 }
 
-type Filter = "all" | "agents" | "tools";
-
 function PinIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -47,7 +62,80 @@ function PinIcon() {
   );
 }
 
-function TrayTile({ entry, onCreated }: { entry: DockEntry; onCreated: () => void }) {
+function CommandGlyph() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" aria-hidden="true">
+      <path d="M5 3.5a1.5 1.5 0 1 0-1.5 1.5H12.5A1.5 1.5 0 1 0 11 3.5v9a1.5 1.5 0 1 0 1.5-1.5h-9A1.5 1.5 0 1 0 5 12.5z" />
+    </svg>
+  );
+}
+
+function FolderGlyph() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+    </svg>
+  );
+}
+
+function detectIsMac(): boolean {
+  if (window.feynest?.app.platform) return window.feynest.app.platform === "darwin";
+  return /Mac|iPhone|iPad/.test(window.navigator.userAgent);
+}
+
+/** A terminal row's icon: its agent's, as on the canvas. */
+function RowIcon({ command }: { command: PaletteCommand }) {
+  if (command.section === "terminal") {
+    const id = command.id.slice("terminal:".length);
+    const type = useProjectStore
+      .getState()
+      .projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals))
+      .find((term) => term.id === id)?.type;
+    const icon = type ? (AGENT_ICON as Partial<Record<string, string>>)[type] : undefined;
+    if (icon) return <img src={icon} alt="" className="h-[20px] w-[20px] rounded-[5px] object-contain" draggable={false} />;
+  }
+  return command.section === "project" ? <FolderGlyph /> : <CommandGlyph />;
+}
+
+function Highlighted({ text, query }: { text: string; query: string }) {
+  const range = matchRange(text, query);
+  if (!range) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, range[0])}
+      <mark className="bg-transparent font-semibold text-[var(--text-primary)] underline decoration-[color-mix(in_srgb,var(--accent)_55%,transparent)] underline-offset-[3px]">
+        {text.slice(range[0], range[1])}
+      </mark>
+      {text.slice(range[1])}
+    </>
+  );
+}
+
+function Keys({ hint }: { hint: string }) {
+  return (
+    <span className="inline-flex shrink-0 gap-[3px]">
+      {hint.split(" ").filter(Boolean).map((key, i) => (
+        <kbd key={i} className="tc-kbd">
+          {key}
+        </kbd>
+      ))}
+    </span>
+  );
+}
+
+function TrayTile({
+  entry,
+  selected,
+  onHover,
+  onCreated,
+  buttonRef,
+}: {
+  entry: DockEntry;
+  selected: boolean;
+  onHover: () => void;
+  onCreated: () => void;
+  buttonRef: (el: HTMLButtonElement | null) => void;
+}) {
   const t = useT();
   const pinned = useDockStore((s) => s.pinned.includes(entry.id));
   const togglePin = useDockStore((s) => s.togglePin);
@@ -57,10 +145,16 @@ function TrayTile({ entry, onCreated }: { entry: DockEntry; onCreated: () => voi
   return (
     <div className="relative">
       <button
+        ref={buttonRef}
         type="button"
+        tabIndex={-1}
+        data-selected={selected || undefined}
+        data-on={selected ? "" : undefined}
         className={`tc-rail-btn flex w-full flex-col items-center gap-2 px-1.5 pb-2.5 pt-3.5 text-[var(--text-primary)]${missing ? " opacity-45" : ""}`}
+        style={selected ? { boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent)" } : undefined}
         aria-disabled={missing || undefined}
         title={title ?? label}
+        onMouseMove={onHover}
         onClick={() => {
           if (createFromDock(entry, title, missing)) onCreated();
         }}
@@ -90,32 +184,139 @@ function TrayTile({ entry, onCreated }: { entry: DockEntry; onCreated: () => voi
 export function NodeTray() {
   const t = useT();
   const open = useDockStore((s) => s.trayOpen);
+  const request = useDockStore((s) => s.trayRequest);
   const close = useDockStore((s) => s.closeTray);
+  const recent = useDockStore((s) => s.recentCommands);
+  const noteCommandRun = useDockStore((s) => s.noteCommandRun);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [tab, setTab] = useState<NodeMenuTab>("all");
+  const [selected, setSelected] = useState(0);
   const backdropRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const tileRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const composingRef = useRef(false);
+  const prevFocusRef = useRef<Element | null>(null);
+  const isMac = useMemo(detectIsMac, []);
 
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setFilter("all");
-    requestAnimationFrame(() => inputRef.current?.focus());
-  }, [open]);
+    if (open) {
+      prevFocusRef.current = document.activeElement;
+      setQuery(request.query ?? "");
+      setTab(request.tab ?? "all");
+      setSelected(0);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } else if (prevFocusRef.current instanceof HTMLElement && prevFocusRef.current.isConnected) {
+      // Back to whatever had focus, a terminal say, unless a command moved it.
+      if (document.activeElement === document.body || document.activeElement === null) prevFocusRef.current.focus();
+      prevFocusRef.current = null;
+    }
+  }, [open, request]);
 
-  const shown = useMemo(
-    () => filterDockEntries(DOCK_ENTRIES, query, t).filter((e) => filter === "all" || e.group === filter),
-    [query, filter, t],
-  );
+  // Built as the menu opens, so terminals and toggles say what's true now.
+  const commands = useMemo(() => (open ? buildCommands({ t, isMac }) : []), [open, t, isMac]);
+  const matchingTiles = useMemo(() => filterDockEntries(DOCK_ENTRIES, query, t), [query, t]);
+  const agents = tab === "all" || tab === "agents" ? matchingTiles.filter((e) => e.group === "agents") : [];
+  const tools = tab === "all" || tab === "tools" ? matchingTiles.filter((e) => e.group === "tools") : [];
+  const groups = useMemo<RowGroup[]>(() => commandRows(tab, query, commands, recent, SECTION_ORDER), [tab, query, commands, recent]);
+  const rows = useMemo(() => groups.flatMap((g) => g.commands), [groups]);
+  const tiles = [...agents, ...tools];
+  const layout: MenuLayout = { grids: [agents.length, tools.length], rows: rows.length };
+  const total = tiles.length + rows.length;
+  const current = Math.min(selected, Math.max(total - 1, 0));
+
+  useEffect(() => setSelected(0), [query, tab]);
+  useEffect(() => {
+    listRef.current?.querySelector("[data-selected='true']")?.scrollIntoView({ block: "nearest" });
+  }, [current, total]);
 
   if (!open) return null;
-  const agents = shown.filter((e) => e.group === "agents");
-  const tools = shown.filter((e) => e.group === "tools");
-  const chips: Array<[Filter, string]> = [
+
+  const searching = query.trim() !== "";
+  const commandCount = commandMatchCount(commands, query);
+  // Every match, not only the few the All tab lists: the Commands tab has the rest.
+  const counts: Record<NodeMenuTab, number> = {
+    all: matchingTiles.length + commandCount,
+    agents: matchingTiles.filter((e) => e.group === "agents").length,
+    tools: matchingTiles.filter((e) => e.group === "tools").length,
+    commands: commandCount,
+  };
+  const chips: Array<[NodeMenuTab, string]> = [
     ["all", t.dock_tray_all],
     ["agents", t.dock_tray_agents],
     ["tools", t.dock_tray_tools],
+    ["commands", t.dock_tray_commands],
   ];
+
+  const runCommand = (command: PaletteCommand) => {
+    // Out of the way first: a command may open a dialog that wants focus.
+    close();
+    noteCommandRun(command.id);
+    try {
+      command.perform();
+    } catch (err) {
+      console.error("[NodeTray] command failed:", err);
+    }
+  };
+  const runSelected = () => {
+    if (isTileIndex(layout, current)) tileRefs.current[current]?.click();
+    else if (rows[current - tiles.length]) runCommand(rows[current - tiles.length]);
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (composingRef.current || e.nativeEvent.isComposing) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      // ← → belong to the field's text unless a tile is selected.
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !isTileIndex(layout, current)) return;
+      if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      setSelected(moveSelection(layout, current, e.key as MenuKey));
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runSelected();
+    }
+  };
+
+  const selectedTile = isTileIndex(layout, current) ? tiles[current] : null;
+  const selectedRow = selectedTile ? null : rows[current - tiles.length];
+  const enterLabel = selectedTile
+    ? searching
+      ? t.dock_tray_add_named(selectedTile.label(t))
+      : t.dock_tray_add
+    : selectedRow?.section === "terminal" || selectedRow?.section === "project"
+      ? t.dock_tray_go
+      : t["palette.footer_run"];
+
+  const groupLabel = (group: RowGroup): string | null => {
+    if (group.id === "recent") return t.dock_tray_recent;
+    if (group.id === "terminals") return t["palette.section.terminal"];
+    if (group.id === "commands") return tab === "commands" ? null : t.dock_tray_commands;
+    return t[SECTION_LABEL_KEYS[group.id]];
+  };
+
+  let rowIndex = tiles.length;
+  const tileGrid = (entries: DockEntry[], offset: number, label: string) =>
+    entries.length > 0 && (
+      <section className="flex flex-col gap-1.5" aria-label={label}>
+        <h3 className="tc-eyebrow">{label}</h3>
+        <div className="grid grid-cols-6 gap-1">
+          {entries.map((entry, i) => (
+            <TrayTile
+              key={entry.id}
+              entry={entry}
+              selected={offset + i === current}
+              onHover={() => setSelected(offset + i)}
+              onCreated={close}
+              buttonRef={(el) => {
+                tileRefs.current[offset + i] = el;
+              }}
+            />
+          ))}
+        </div>
+      </section>
+    );
 
   return (
     <div
@@ -136,7 +337,8 @@ export function NodeTray() {
         role="dialog"
         aria-modal="true"
         aria-label={t.dock_tray_title}
-        className="tc-float tc-enter-fade-up mx-4 flex w-full max-w-[720px] flex-col gap-4 px-6 pb-6 pt-5"
+        data-node-menu=""
+        className="tc-float tc-enter-fade-up mx-4 flex max-h-[min(720px,calc(100vh-48px))] min-h-[min(460px,calc(100vh-48px))] w-full max-w-[720px] flex-col gap-4 px-6 pb-4 pt-5"
       >
         <div className="flex items-center gap-3">
           <AllNodesIcon size={30} />
@@ -144,65 +346,123 @@ export function NodeTray() {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && shown[0]) {
-                e.preventDefault();
-                addFromDock(shown[0]);
-                close();
-              }
+            onKeyDown={onKeyDown}
+            onCompositionStart={() => {
+              composingRef.current = true;
             }}
-            placeholder={t.dock_tray_title}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
+            placeholder={tab === "commands" ? t.dock_tray_search_commands : t.dock_tray_search_all}
             aria-label={t.dock_tray_search}
+            autoComplete="off"
+            spellCheck={false}
             className="min-w-0 flex-1 bg-transparent text-[24px] font-medium text-[var(--text-primary)] outline-none placeholder:text-[var(--text-secondary)]"
           />
           <kbd className="tc-kbd">esc</kbd>
         </div>
 
-        <div className="flex gap-1.5">
+        <div className="flex gap-1.5" role="tablist">
           {chips.map(([id, label]) => (
             <button
               key={id}
               type="button"
-              className="rounded-full px-3 py-1 text-[13px] transition-colors duration-quick"
+              role="tab"
+              aria-selected={tab === id}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[13px] transition-colors duration-quick"
               style={
-                filter === id
+                tab === id
                   ? { background: "color-mix(in srgb, var(--accent) 18%, transparent)", color: "var(--text-primary)" }
                   : { background: "color-mix(in srgb, var(--text-primary) 6%, transparent)", color: "var(--text-secondary)" }
               }
-              aria-pressed={filter === id}
-              onClick={() => setFilter(id)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setTab(id);
+                inputRef.current?.focus();
+              }}
             >
               {label}
+              {searching && <span className="text-[11px] text-[var(--text-muted)]">{counts[id]}</span>}
             </button>
           ))}
         </div>
 
-        <div className="h-px bg-[var(--border)] opacity-70" />
+        <div className="h-px shrink-0 bg-[var(--border)] opacity-70" />
 
-        {shown.length === 0 && (
-          <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">{t.dock_tray_empty}</div>
-        )}
-        {agents.length > 0 && (
-          <section className="flex flex-col gap-1.5" aria-label={t.dock_tray_agents}>
-            <h3 className="tc-eyebrow">{t.dock_tray_agents}</h3>
-            <div className="grid grid-cols-6 gap-1">
-              {agents.map((entry) => (
-                <TrayTile key={entry.id} entry={entry} onCreated={close} />
-              ))}
+        <div ref={listRef} className="-mx-2 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-1">
+          {total === 0 && (
+            <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">
+              {tab === "commands" ? t["palette.empty_no_match"] : t.dock_tray_empty}
             </div>
-          </section>
-        )}
-        {tools.length > 0 && (
-          <section className="flex flex-col gap-1.5" aria-label={t.dock_tray_tools}>
-            <h3 className="tc-eyebrow">{t.dock_tray_tools}</h3>
-            <div className="grid grid-cols-6 gap-1">
-              {tools.map((entry) => (
-                <TrayTile key={entry.id} entry={entry} onCreated={close} />
-              ))}
-            </div>
-          </section>
-        )}
-        <div className="text-[12px] text-[var(--text-muted)]">{t.dock_tray_hint}</div>
+          )}
+          {tileGrid(agents, 0, t.dock_tray_agents)}
+          {tileGrid(tools, agents.length, t.dock_tray_tools)}
+          {groups.map((group) => {
+            const label = groupLabel(group);
+            return (
+              <section key={group.id} className="flex flex-col gap-1.5" aria-label={label ?? t.dock_tray_commands}>
+                {label && <h3 className="tc-eyebrow">{label}</h3>}
+                <div className="flex flex-col">
+                  {group.commands.map((command) => {
+                    const index = rowIndex++;
+                    const isSelected = index === current;
+                    return (
+                      <button
+                        key={command.id}
+                        type="button"
+                        tabIndex={-1}
+                        data-selected={isSelected}
+                        data-command={command.id}
+                        className="flex min-h-[36px] w-full items-center gap-2.5 rounded-[9px] px-2.5 py-[7px] text-left"
+                        style={isSelected ? { background: "color-mix(in srgb, var(--text-primary) 8%, transparent)" } : undefined}
+                        onMouseMove={() => setSelected(index)}
+                        onClick={() => runCommand(command)}
+                      >
+                        <span className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center text-[var(--text-muted)]">
+                          <RowIcon command={command} />
+                        </span>
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate text-[14px] text-[color-mix(in_srgb,var(--text-primary)_88%,transparent)]">
+                            <Highlighted text={command.title} query={query} />
+                          </span>
+                          {command.subtitle && <span className="mt-px truncate text-[12px] text-[var(--text-muted)]">{command.subtitle}</span>}
+                        </span>
+                        {command.hint && <Keys hint={command.hint} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+
+        <div className="h-px shrink-0 bg-[var(--border)] opacity-70" />
+        <div className="flex shrink-0 items-center gap-3.5 text-[12px] text-[var(--text-muted)]">
+          {total > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="tc-kbd">↵</kbd>
+              {enterLabel}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex gap-[3px]">
+              <kbd className="tc-kbd">↑</kbd>
+              <kbd className="tc-kbd">↓</kbd>
+              {tiles.length > 0 && <kbd className="tc-kbd">←</kbd>}
+              {tiles.length > 0 && <kbd className="tc-kbd">→</kbd>}
+            </span>
+            {t.dock_tray_move}
+          </span>
+          <span className="flex-1" />
+          <span className="truncate">
+            {searching
+              ? t["palette.match_count"](counts[tab])
+              : tab === "commands"
+                ? t.dock_tray_command_count(commands.length)
+                : t.dock_tray_hint}
+          </span>
+        </div>
       </div>
     </div>
   );

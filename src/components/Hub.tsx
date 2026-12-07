@@ -32,7 +32,7 @@ import {
   type ShortcutMap,
 } from "../stores/shortcutStore";
 import { useStatusDigestStore } from "../stores/statusDigestStore";
-import { useCommandPaletteStore } from "../stores/commandPaletteStore";
+import { useDockStore } from "../stores/dockStore";
 import { useTerminalRuntimeStateStore } from "../stores/terminalRuntimeStateStore";
 import { useT } from "../i18n/useT";
 import { PANEL_REVEAL_TRANSITION } from "../utils/panelAnimation";
@@ -296,10 +296,9 @@ function buildCapabilityHints(t: ReturnType<typeof useT>): CapabilityHint[] {
       shortcutLiteral: "⌘⇧1…9",
       perform: () => {
         // No bound action — saving requires a viewport context the user
-        // chooses. Open the palette filtered to waypoints so they can pick
+        // chooses. Open the commands filtered to waypoints so they can pick
         // a slot on demand.
-        useCommandPaletteStore.getState().openPalette();
-        useCommandPaletteStore.getState().setQuery("waypoint");
+        useDockStore.getState().openTray({ query: "waypoint", tab: "commands" });
         usePreferencesStore.getState().markHintSeen("hub.cap.waypoints");
       },
       isUsed: () => {
@@ -317,7 +316,7 @@ function buildCapabilityHints(t: ReturnType<typeof useT>): CapabilityHint[] {
       label: t["hub.cap.commandPalette"],
       shortcutKey: "commandPalette",
       perform: () => {
-        useCommandPaletteStore.getState().openPalette();
+        useDockStore.getState().openTray();
         usePreferencesStore.getState().markHintSeen("hub.cap.commandPalette");
       },
       isUsed: () =>

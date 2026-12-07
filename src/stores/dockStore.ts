@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { pushRecent, type NodeMenuTab } from "../toolbar/nodeMenuModel";
 
 /**
  * What sits in the left bar's dock, and whether the All Nodes tray is open.
@@ -57,24 +58,57 @@ function savePinned(pinned: readonly DockId[]): void {
   }
 }
 
+/** What the All Nodes menu opens with (T-82): ⌘P and the Hub can start it searching. */
+export type TrayRequest = { query?: string; tab?: NodeMenuTab };
+
+const RECENT_KEY = "feynest.nodeMenu.recentCommands";
+
+function loadRecent(): string[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string").slice(0, 3) : [];
+  } catch {
+    return [];
+  }
+}
+
 interface DockStore {
   pinned: DockId[];
   trayOpen: boolean;
+  /** What the menu was last opened with; read as it opens. */
+  trayRequest: TrayRequest;
+  /** Whether the menu has been opened this session: the palette cue stops then. */
+  trayOpenedOnce: boolean;
+  /** Commands last run from the menu, newest first. */
+  recentCommands: string[];
   togglePin: (id: DockId) => void;
-  openTray: () => void;
+  openTray: (request?: TrayRequest) => void;
   closeTray: () => void;
   toggleTray: () => void;
+  noteCommandRun: (id: string) => void;
 }
 
 export const useDockStore = create<DockStore>((set, get) => ({
   pinned: loadPinned(),
   trayOpen: false,
+  trayRequest: {},
+  trayOpenedOnce: false,
+  recentCommands: loadRecent(),
   togglePin: (id) => {
     const pinned = togglePinned(get().pinned, id);
     savePinned(pinned);
     set({ pinned });
   },
-  openTray: () => set({ trayOpen: true }),
+  openTray: (request = {}) => set({ trayOpen: true, trayRequest: request, trayOpenedOnce: true }),
   closeTray: () => set({ trayOpen: false }),
-  toggleTray: () => set({ trayOpen: !get().trayOpen }),
+  toggleTray: () => (get().trayOpen ? get().closeTray() : get().openTray()),
+  noteCommandRun: (id) => {
+    const recentCommands = pushRecent(get().recentCommands, id);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(recentCommands));
+    } catch {
+      // Storage blocked: remembered for this session only.
+    }
+    set({ recentCommands });
+  },
 }));
