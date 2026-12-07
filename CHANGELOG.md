@@ -4,6 +4,19 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.46.3] - 2026-12-07
+
+### Added
+- Antigravity chat now offers a **Full access** mode (right beside Auto and Plan): switches `agy` to Auto, auto-approves non-restricted tool and shell permission asks without prompting, settles any open approval cards immediately on switch, and keeps explicit safety gates (`browser_eval`, user questions, plan exits) asking.
+- Antigravity remembers explicit Full access choices (starting from the standard default for new users) and inherits them across later Antigravity chats, terminals, and manager-spawned workers.
+- Antigravity chat's composer ring now shows both 5-hour and 7-day weekly quota (with reset countdown and model group, e.g. *Gemini Models* or *Claude and GPT models*) via `agy usage --json`, updates when switching models, and triggers the usage-limit card if quota is exhausted.
+- Built-in Antigravity slash commands (`/compact`, `/plan`, `/goal`, `/schedule`, `/browser`, `/boost`, `/teamwork`, `/grill-me`, `/learn`) now autocomplete in the composer.
+
+### Fixed
+- Clicking **Always allow** on an Antigravity approval card now caches matching calls for the session (labeled honestly as *Allow for this session*) instead of silently falling back to `allow_once` and re-prompting on the next call.
+- Antigravity `/compact` confirms compaction on successful completion so manual and automatic compaction don't fail when `agy acp` omits an explicit `compaction_update`.
+- Antigravity `accept-edits` mode shows the edit icon, the model chip and menu show the model's actual vendor icon (Claude / OpenAI / Gemini) when running multi-vendor models, ACP usage reads cached read/write token counts when reported, and Gemini 4 / 3 / 2.5 and newer Claude/GPT models use accurate pricing in Usage reports instead of falling back to Claude Opus defaults.
+
 ## [0.46.2] - 2026-12-07
 
 ### Added
