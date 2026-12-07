@@ -708,6 +708,11 @@ body.tc-canvas-dragging webview { pointer-events: none !important; }
 .terminal-tile .tc-tile-action[data-pinned="true"] {
   opacity: 1;
 }
+/* A Grid tab shows one terminal, already the one in focus: its name
+   box's star and pencil stay in view, as on a focused tile (T-87). */
+.tc-grid-name-row .tc-tile-action {
+  opacity: 1;
+}
 
 /* Inline edit-title cue. The cursor flips to text on hover so the
    field reads as editable; the pencil chip (rendered as

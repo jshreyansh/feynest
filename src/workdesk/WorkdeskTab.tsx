@@ -22,6 +22,9 @@ import { SessionChatBody } from "../toolbar/chat/SessionChat";
 import { useManagerTranscript, usePendingManagerMove } from "../stores/managerChatStore";
 import { useTurnUndo } from "../terminal/useTurnUndo";
 import { BypassBadge } from "../terminal/BypassBadge";
+import { TerminalNameBox } from "../terminal/TerminalNameBox";
+import { findTerminalById, useProjectStore } from "../stores/projectStore";
+import { useAgentName } from "../tasks/useAgents";
 
 /**
  * One node full size in the workdesk view's tabs (T7, G2). A terminal's
@@ -46,12 +49,7 @@ function ViewSwitch({ card, busy, t, extra }: { card: TerminalCard; busy: boolea
   const pending = usePendingManagerMove(card.id);
   const openChat = useChatDockStore((s) => s.setOpen);
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-1.5">
-      {pending ? (
-        <PendingSwitchLine terminalId={card.id} className="min-w-0 flex-1" />
-      ) : (
-        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-muted)]">{card.subtitle}</span>
-      )}
+    <TabNameRow card={card} pending={pending}>
       <BypassBadge terminal={card.launch} />
       <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} />
       {extra}
@@ -65,6 +63,35 @@ function ViewSwitch({ card, busy, t, extra }: { card: TerminalCard; busy: boolea
           if (to === "chat" && card.isManager) openChat(true);
         }}
       />
+    </TabNameRow>
+  );
+}
+
+/**
+ * The tab's top line: its name box, as on its canvas tile (star, name,
+ * rename; T-87), then what it's working on, then the tab's own controls.
+ */
+function TabNameRow({ card, pending = null, children }: { card: TerminalCard; pending?: ReturnType<typeof usePendingManagerMove>; children?: React.ReactNode }) {
+  const terminal = useProjectStore((s) => findTerminalById(s.projects, card.id)?.terminal ?? null);
+  const name = useAgentName(card.id);
+  return (
+    <div className="tc-grid-name-row flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-1.5">
+      {terminal && (
+        <TerminalNameBox
+          terminal={terminal}
+          projectId={card.projectId}
+          worktreeId={card.worktreeId}
+          name={name ?? card.label}
+          listenForRename
+          className="max-w-[320px] shrink-0"
+        />
+      )}
+      {pending ? (
+        <PendingSwitchLine terminalId={card.id} className="min-w-0 flex-1" />
+      ) : (
+        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-muted)]">{card.subtitle !== card.label ? card.subtitle : ""}</span>
+      )}
+      {children}
     </div>
   );
 }
@@ -136,14 +163,13 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
           }
         />
       ) : (
-        (undoButton || findAgentAdapter(card.type) || largeContext) && (
-          <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-1.5">
-            <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-muted)]">{card.subtitle}</span>
+        <TabNameRow card={card}>
+          {(findAgentAdapter(card.type) || largeContext) && (
             <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} />
-            <StartedWithMemory terminalId={card.id} variant="tile" />
-            {undoButton}
-          </div>
-        )
+          )}
+          {findAgentAdapter(card.type) && <StartedWithMemory terminalId={card.id} variant="tile" />}
+          {undoButton}
+        </TabNameRow>
       )}
       {turnUndo.dialog}
       {!card.chatMode && <CanvasAskStrip terminalId={card.id} />}
