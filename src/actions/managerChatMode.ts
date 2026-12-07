@@ -58,6 +58,7 @@ export async function startTerminalChat(terminalId: string): Promise<boolean> {
     agent: found.terminal.type,
     cwd: found.worktree.path,
     sessionId: currentSessionId(found.terminal),
+    ...(found.terminal.type === "codex" ? { fullAccess: !!found.terminal.autoApprove } : {}),
   });
   if (!result.ok) {
     if (result.error && isMissingFolderError(result.error)) {
@@ -230,5 +231,11 @@ export function answerChatQuestion(terminalId: string, requestId: string, answer
 }
 
 export function configureChat(terminalId: string, settings: { model?: string | null; effort?: string | null; mode?: string | null }): Promise<void> {
-  return window.feynest.chat.configure(terminalId, settings);
+  return window.feynest.chat.configure(terminalId, settings).then(() => {
+    const found = findTerminal(terminalId);
+    if (found?.terminal.type !== "codex" || !settings.mode || settings.mode === "plan") return;
+    const full = settings.mode === "full-access";
+    usePreferencesStore.getState().setCodexFullAccess(full);
+    useProjectStore.getState().updateTerminalAutoApprove(found.project.id, found.worktree.id, terminalId, full);
+  });
 }

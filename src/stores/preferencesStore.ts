@@ -89,6 +89,8 @@ interface PreferencesStore {
    * (T15.1). Absent means not asked yet.
    */
   agentApprovals: Record<string, AgentApprovalChoice>;
+  /** Last explicit Codex permission choice; null keeps the new-user default. */
+  codexFullAccess: boolean | null;
   /** Which system notifications to show (T16). */
   attentionPrefs: AttentionPrefs;
   /** The editor "Open in" offers first (T20); null means the first one found. */
@@ -100,6 +102,7 @@ interface PreferencesStore {
   /** How an agent you start opens: in its terminal, or as a chat (Claude, Codex, OpenCode). */
   newAgentMode: NewAgentMode;
   setNewAgentMode: (mode: NewAgentMode) => void;
+  setCodexFullAccess: (value: boolean) => void;
   /** Claude and Codex tiles compact themselves at this many tokens; null leaves the agent's own default (shared/auto-compact.ts). */
   agentAutoCompactAt: number | null;
   setAgentAutoCompactAt: (value: number | null) => void;
@@ -175,6 +178,8 @@ interface SavedPrefs {
   seenHints: Record<string, true>;
   instructionsDeclined: string[];
   agentApprovals: Record<string, AgentApprovalChoice>;
+  /** Last explicit Codex permission choice; null keeps the new-user default. */
+  codexFullAccess: boolean | null;
   /** Which system notifications to show (T16). */
   attentionPrefs: AttentionPrefs;
   defaultEditor: string | null;
@@ -396,6 +401,7 @@ function loadPreferences(): SavedPrefs {
         seenHints,
         instructionsDeclined,
         agentApprovals,
+        codexFullAccess: typeof parsed.codexFullAccess === "boolean" ? parsed.codexFullAccess : null,
         attentionPrefs: sanitizeAttentionPrefs(parsed.attentionPrefs),
         defaultEditor: typeof parsed.defaultEditor === "string" ? parsed.defaultEditor : null,
         lastManagerAgent: typeof parsed.lastManagerAgent === "string" ? parsed.lastManagerAgent : null,
@@ -436,6 +442,7 @@ function loadPreferences(): SavedPrefs {
     seenHints: {},
     instructionsDeclined: [],
     agentApprovals: {},
+    codexFullAccess: null,
     attentionPrefs: DEFAULT_ATTENTION_PREFS,
     defaultEditor: null,
     lastManagerAgent: null,
@@ -555,6 +562,7 @@ function getSaveState(state: PreferencesStore): SavedPrefs {
     seenHints: state.seenHints,
     instructionsDeclined: state.instructionsDeclined,
     agentApprovals: state.agentApprovals,
+    codexFullAccess: state.codexFullAccess,
     attentionPrefs: state.attentionPrefs,
     defaultEditor: state.defaultEditor,
     lastManagerAgent: state.lastManagerAgent,
@@ -596,6 +604,12 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
   seenHints: initialPrefs.seenHints,
   instructionsDeclined: initialPrefs.instructionsDeclined,
   agentApprovals: initialPrefs.agentApprovals,
+  codexFullAccess: initialPrefs.codexFullAccess,
+  setCodexFullAccess: (codexFullAccess) => {
+    if (get().codexFullAccess === codexFullAccess) return;
+    set({ codexFullAccess });
+    savePreferences(getSaveState({ ...get(), codexFullAccess }));
+  },
   attentionPrefs: initialPrefs.attentionPrefs,
   defaultEditor: initialPrefs.defaultEditor,
   lastManagerAgent: initialPrefs.lastManagerAgent,

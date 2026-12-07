@@ -3440,7 +3440,8 @@ function setupIpc() {
   const CHAT_DECISIONS: readonly ApprovalDecision[] = ["allow_once", "allow_always", "deny"];
   ipcMain.handle("chat:start", async (event, request: unknown) => {
     if (!isMainWindowSender(event) || typeof request !== "object" || request === null) return { ok: false, error: "invalid request" };
-    const { terminalId, agent, cwd, sessionId } = request as Record<string, unknown>;
+    const { terminalId, agent, cwd, sessionId, fullAccess } = request as Record<string, unknown>;
+    if (fullAccess !== undefined && typeof fullAccess !== "boolean") return { ok: false, error: "invalid permission mode" };
     if (!chatId(terminalId)) return { ok: false, error: "invalid terminal" };
     if (agent !== "claude" && agent !== "codex" && agent !== "opencode" && agent !== "antigravity") return { ok: false, error: "this agent has no chat mode yet" };
     if (typeof cwd !== "string" || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
@@ -3455,7 +3456,7 @@ function setupIpc() {
     // chat starts a fresh one instead.
     let resume = (sessionId as string | null | undefined) ?? null;
     if (resume && (agent === "claude" || agent === "codex") && !findSessionFile(agent, resume, os.homedir())) resume = null;
-    await chatEngine.start({ terminalId, agent: agent as ChatAgent, cwd, sessionId: resume });
+    await chatEngine.start({ terminalId, agent: agent as ChatAgent, cwd, sessionId: resume, ...(typeof fullAccess === "boolean" ? { fullAccess } : {}) });
     return { ok: true };
   });
   // A message names its files by the ids they got when attached; an unknown

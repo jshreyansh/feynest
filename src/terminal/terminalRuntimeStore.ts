@@ -788,6 +788,7 @@ async function syncPermissionMode(
     if (runtime.disposed || shouldBypass === null) return;
     if (shouldBypass !== !!runtime.meta.terminal.autoApprove) {
       setAutoApprove(runtime, shouldBypass);
+      if (type === "codex") usePreferencesStore.getState().setCodexFullAccess(shouldBypass);
     }
   } catch (error) {
     console.error("[terminalRuntime] failed to sync permission mode:", error);
@@ -2422,6 +2423,9 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
     (sessionId) => {
       const terminal = lookupCurrentTerminal(runtime);
       if (terminal?.sessionId === sessionId) {
+        // Native Codex writes its effective mode in turn_context, after its
+        // initial session discovery. Remember /permissions changes too.
+        if (runtime.meta.terminal.type === "codex") void syncPermissionMode(runtime, sessionId);
         handleTurnComplete();
       }
     },
@@ -2476,7 +2480,8 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
     const approval = launchApproval(
       !!runtime.meta.terminal.autoApprove,
       hasBypassArgs(runtime.meta.terminal.type),
-      answered ?? usePreferencesStore.getState().agentApprovals[projectPath],
+      answered ?? usePreferencesStore.getState().agentApprovals[projectPath] ??
+        (runtime.meta.terminal.type === "codex" && usePreferencesStore.getState().codexFullAccess === true ? "bypass" : undefined),
     );
     if (approval === "needs-answer") {
       void requestAgentApproval(projectPath, project?.name ?? projectPath).then((choice) => doSpawn(choice));

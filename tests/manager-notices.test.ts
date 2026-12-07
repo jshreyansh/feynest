@@ -286,3 +286,39 @@ test("checked, then accepted by the user: the manager hears both, the second as 
   assert.equal(x.told.length, 2);
   assert.match(x.told[1].text, /T-1 “Look at it” is Done: the user accepted it\.$/);
 });
+
+test("successive command approvals stay in Needs you without manager chat prompts (T-94)", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make();
+  await x.handOut(task.id);
+  for (const command of ["rg foo src", "node test.mjs", "pnpm test"]) {
+    x.runner.onSnapshot("a", { turn_state: "in_turn" });
+    x.runner.onSnapshot("a", { turn_state: "awaiting_input", foreground_tool: "Bash", foreground_tool_detail: command });
+    assert.equal(x.get(task.id).requests[0]?.kind, "allow");
+    assert.equal(T.columnOf(x.get(task.id)), "needs");
+    await x.later();
+    assert.deepEqual(x.told, []);
+  }
+  x.restart();
+  await x.later();
+  assert.deepEqual(x.told, []);
+  x.runner.onSnapshot("a", { turn_state: "in_turn" });
+  await x.runner.agentFinish("a", task.id, clean);
+  await x.later();
+  assert.equal(x.told.length, 1, "completion still reaches the manager");
+});
+
+test("old pending command approval notices are dropped after upgrade (T-94)", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make();
+  await x.handOut(task.id);
+  x.runner.onSnapshot("a", { turn_state: "in_turn" });
+  x.runner.onSnapshot("a", { turn_state: "awaiting_input", foreground_tool: "Bash" });
+  const request = x.get(task.id).requests[0]!;
+  fs.writeFileSync(x.file, JSON.stringify({ sent: [], pending: [{ key: "old-allow", workdesk: "w", task: task.id, kind: "allow", ref: request.id, to: "m", at: x.w.now }] }));
+  x.restart();
+  await x.later();
+  assert.deepEqual(x.told, []);
+  assert.equal(x.notices.waiting().length, 0);
+  assert.equal(x.get(task.id).requests[0]?.id, request.id, "approval itself is still actionable");
+});

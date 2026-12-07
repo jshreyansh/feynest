@@ -90,3 +90,22 @@ test("updateTerminalType marks the workspace dirty", () => {
     "codex",
   );
 });
+
+test("new user and manager Codex terminals inherit the remembered choice; explicit overrides win (T-94)", async () => {
+  const { usePreferencesStore } = await import("../src/stores/preferencesStore.ts");
+  const { createTerminal } = await import("../src/stores/projectStore.ts");
+  const old = usePreferencesStore.getState().codexFullAccess;
+  const oldSize = usePreferencesStore.getState().defaultTerminalSize;
+  usePreferencesStore.setState({ defaultTerminalSize: { w: 640, h: 480 } });
+  try {
+    usePreferencesStore.setState({ codexFullAccess: null });
+    assert.equal(createTerminal("codex").autoApprove, undefined);
+    usePreferencesStore.setState({ codexFullAccess: true });
+    assert.equal(createTerminal("codex").autoApprove, true);
+    assert.equal(createTerminal("codex", undefined, "test", undefined, "agent", "manager").autoApprove, true);
+    assert.equal(createTerminal("codex", undefined, undefined, false).autoApprove, undefined);
+    assert.equal(createTerminal("claude").autoApprove, undefined);
+    usePreferencesStore.setState({ codexFullAccess: false });
+    assert.equal(createTerminal("codex").autoApprove, undefined);
+  } finally { usePreferencesStore.setState({ codexFullAccess: old, defaultTerminalSize: oldSize }); }
+});

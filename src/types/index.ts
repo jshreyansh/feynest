@@ -844,7 +844,7 @@ export interface FeynestAPI {
   chat: {
     configureContext: (terminalId: string, policy: import("../../shared/chat-context").ContextPolicy) => Promise<{ ok: boolean; reason?: string }>;
     compact: (terminalId: string) => Promise<{ ok: boolean; reason?: string }>;
-    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity"; cwd: string; sessionId: string | null }) => Promise<{ ok: boolean; error?: string }>;
+    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity"; cwd: string; sessionId: string | null; fullAccess?: boolean }) => Promise<{ ok: boolean; error?: string }>;
     /** Sends a message with the files attached to it, by id; rejects when a file is gone. */
     send: (terminalId: string, text: string, attachmentIds?: string[]) => Promise<boolean>;
     /** The open dialog, starting in the chat's folder. */

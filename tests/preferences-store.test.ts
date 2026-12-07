@@ -281,3 +281,15 @@ test("manager appearance persists independently from canvas and drops removed vi
   store.setManagerBackgroundImage(null);
   assert.equal(JSON.parse(localStorage.getItem(STORAGE_KEY)!).managerBackgroundImage, null);
 });
+
+test("Codex permission default is unset for new users and explicit choices persist (T-94)", async () => {
+  installLocalStorage();
+  const { usePreferencesStore } = await loadPreferencesStoreModule("codex-default-t94");
+  assert.equal(usePreferencesStore.getState().codexFullAccess, null);
+  usePreferencesStore.getState().setCodexFullAccess(true);
+  assert.equal(JSON.parse(localStorage.getItem(STORAGE_KEY)!).codexFullAccess, true);
+  const reloaded = await loadPreferencesStoreModule("codex-reloaded-t94");
+  assert.equal(reloaded.usePreferencesStore.getState().codexFullAccess, true);
+  reloaded.usePreferencesStore.getState().setCodexFullAccess(false);
+  assert.equal(JSON.parse(localStorage.getItem(STORAGE_KEY)!).codexFullAccess, false);
+});

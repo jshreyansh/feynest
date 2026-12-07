@@ -41,6 +41,8 @@ export interface ChatStartRequest {
   cwd: string;
   /** The agent session to resume: the terminal's, so the chat continues it. */
   sessionId: string | null;
+  /** Starting permission choice from the tile; a saved per-chat choice wins. */
+  fullAccess?: boolean;
 }
 
 export interface ChatLaunch {
@@ -77,7 +79,7 @@ export interface ChatEngineDeps {
   modes?: {
     get: (agent: ChatAgent) => string | null;
     set: (agent: ChatAgent, mode: string) => void;
-    /** The mode picked for one chat, kept across restarts (T-11): Full access too, which a new chat never starts in. */
+    /** The mode picked for one chat, kept across restarts (T-11): Full access included. */
     getContext?: (terminalId: string) => ContextPolicy | null;
     setContext?: (terminalId: string, policy: ContextPolicy) => void;
     getChat?: (terminalId: string) => string | null;
@@ -105,11 +107,10 @@ export const JOB_OUTPUT_BYTES = 64 * 1024;
 
 /**
  * Modes a new chat may start in because an earlier one picked them. Plan
- * is for one piece of work. Codex's Full access runs anything with no
- * sandbox, and the kept mode holds in every folder, so it's picked each
- * time rather than carried from one chat to the next.
+ * is for one piece of work; explicit permission choices, including Full
+ * access, are remembered for later chats (T-94).
  */
-const NOT_KEPT_MODES = new Set(["plan", "full-access"]);
+const NOT_KEPT_MODES = new Set(["plan"]);
 
 /** The mode a chat keeps for itself: any it was set to except Plan, which is for one piece of work. */
 export function chatMode(mode: string | null | undefined): string | null {
@@ -306,7 +307,8 @@ export class ChatEngine {
     // A synchronous spawn failure may already have ended this generation.
     if (!ownsSession()) return;
     session.driver = driver;
-    const startMode = chatMode(this.deps.modes?.getChat?.(request.terminalId)) ?? keptMode(this.deps.modes?.get(request.agent));
+    const startMode = chatMode(this.deps.modes?.getChat?.(request.terminalId)) ??
+      (request.agent === "codex" && request.fullAccess !== undefined ? (request.fullAccess ? "full-access" : "auto") : keptMode(this.deps.modes?.get(request.agent)));
     const chosen = { ...(startMode ? { mode: startMode } : {}), ...session.chosen };
     if (Object.keys(chosen).length > 0) driver.configure(chosen);
     this.releaseHeld(request.terminalId, session);

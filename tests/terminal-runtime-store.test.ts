@@ -2271,3 +2271,32 @@ test("a tile with no running process to reattach to starts one as before (T-22)"
     t.cleanup();
   }
 });
+
+test("native Codex permission changes are remembered after a turn, including reverting to Auto (T-94)", async () => {
+  const { usePreferencesStore } = await import("../src/stores/preferencesStore.ts");
+  const { useProjectStore } = await import("../src/stores/projectStore.ts");
+  const old = usePreferencesStore.getState().codexFullAccess;
+  let complete: ((sessionId: string) => void) | undefined;
+  let full = true;
+  const h = await runtimeSpawningInto({}, undefined, {}, {
+    onTurnComplete: (callback: typeof complete) => { complete = callback; return () => {}; },
+    getBypassState: async () => full,
+  });
+  try {
+    await h.spawned();
+    usePreferencesStore.setState({ codexFullAccess: null });
+    useProjectStore.getState().updateTerminalType("project-1", "worktree-1", "terminal-1", "codex");
+    useProjectStore.getState().updateTerminalSessionId("project-1", "worktree-1", "terminal-1", "native-mode");
+    h.runtime.meta.terminal = { ...h.runtime.meta.terminal, type: "codex", sessionId: "native-mode" };
+    complete!("native-mode");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(usePreferencesStore.getState().codexFullAccess, true);
+    full = false;
+    complete!("native-mode");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(usePreferencesStore.getState().codexFullAccess, false);
+  } finally {
+    h.cleanup();
+    usePreferencesStore.setState({ codexFullAccess: old });
+  }
+});

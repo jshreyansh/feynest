@@ -380,8 +380,8 @@ test("the mode picked is kept for the agent's next chat, which starts in it; Pla
   assert.deepEqual(sentToClaude(next.child).map((m) => m.request), [{ subtype: "set_permission_mode", mode: "auto" }]);
 });
 
-test("Codex's Full access isn't kept: the next chat doesn't start without a sandbox", () => {
-  assert.equal(keptMode("full-access"), null);
+test("Codex remembers a chosen Full access mode for the next chat (T-94)", async () => {
+  assert.equal(keptMode("full-access"), "full-access");
   assert.equal(keptMode("plan"), null);
   assert.equal(keptMode("auto"), "auto");
   assert.equal(keptMode(null), null);
@@ -389,7 +389,16 @@ test("Codex's Full access isn't kept: the next chat doesn't start without a sand
   const modes = { get: (agent: string) => kept[agent] ?? null, set: (agent: string, mode: string) => void (kept[agent] = mode) };
   const { engine } = setup("codex", null, undefined, { modes });
   engine.configure("t1", { mode: "full-access" });
-  assert.deepEqual(kept, { codex: "auto" });
+  assert.deepEqual(kept, { codex: "full-access" });
+  engine.stop("t1");
+  const next = setup("codex", null, undefined, { modes });
+  const requests = codexServer(next.child);
+  await next.started;
+  for (let i = 0; i < 8; i++) await tick();
+  next.engine.send("t1", "go");
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(requests.find((r) => r.method === "turn/start")?.params?.approvalPolicy, "never");
+  next.engine.stop("t1");
 });
 
 test("Codex: what it offers comes from model/list and the thread; a change applies to the next turn", async () => {

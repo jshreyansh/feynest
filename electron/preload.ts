@@ -338,7 +338,7 @@ contextBridge.exposeInMainWorld("feynest", {
   chat: {
     configureContext: (terminalId: string, policy: import("../shared/chat-context").ContextPolicy) => ipcRenderer.invoke("chat:context-policy", terminalId, policy) as Promise<{ ok: boolean; reason?: string }>,
     compact: (terminalId: string) => ipcRenderer.invoke("chat:compact", terminalId) as Promise<{ ok: boolean; reason?: string }>,
-    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity"; cwd: string; sessionId: string | null }) =>
+    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity"; cwd: string; sessionId: string | null; fullAccess?: boolean }) =>
       ipcRenderer.invoke("chat:start", request) as Promise<{ ok: boolean; error?: string }>,
     send: (terminalId: string, text: string, attachmentIds?: string[]) =>
       ipcRenderer.invoke("chat:send", terminalId, text, attachmentIds ?? []) as Promise<boolean>,

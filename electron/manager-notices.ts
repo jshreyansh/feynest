@@ -85,7 +85,7 @@ export function noticesOf({ before, task }: Pick<TaskChange, "before" | "task">,
   }
   const had = new Set((before?.requests ?? []).map((r) => r.id));
   for (const r of task.requests) {
-    if (had.has(r.id) || !r.try) continue;
+    if (had.has(r.id) || !r.try || r.kind === "allow") continue;
     const h = handerOf(r.try);
     if (!h || r.by === `terminal:${h.to}`) continue;
     out.push({ ...base, key: `${task.workdesk}/${task.id}|${r.kind}|${r.id}`, kind: r.kind, ref: r.id, to: h.to });
@@ -194,7 +194,7 @@ export class ManagerNotices {
     const keep: Notice[] = [];
     for (const n of this.pending) {
       const task = this.deps.get(n.workdesk, n.task);
-      if (!stillTrue(n, task) || now - n.at > GIVE_UP_MS) this.sent.add(n.key);
+      if (n.kind === "allow" || !stillTrue(n, task) || now - n.at > GIVE_UP_MS) this.sent.add(n.key);
       else keep.push(n);
     }
     this.pending = keep;

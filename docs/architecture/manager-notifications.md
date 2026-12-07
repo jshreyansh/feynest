@@ -73,7 +73,9 @@ function. The runner doesn't have to remember to call it. It produces:
 | `check` | finished, waits for the user to check it | `… finished and is in Needs you: the user checks it (why). get_task …` |
 | `decide` / `approve` | the worker asked the user | `… <worker> asked the user to decide: “question”. It's in Needs you.` |
 | `stuck` | ended without a report, quiet too long, out of usage, failed, terminal closed, never got the brief, interrupted | `… <worker> is stuck: Its terminal closed. It's in Needs you; get_task …` |
-| `allow` | waits for a permission in its terminal | `… <worker> waits for the user's permission in its terminal (…)` |
+Command permission waits (`allow`) remain in the worker/task Needs you UI and
+`wait_for_nodes`, but do not send a manager-chat prompt (T-94). Each new command
+previously created another prompt and interrupted the manager repeatedly.
 
 Every way into Needs you is a new request on the task, so "moves to Needs you"
 means "a request appeared". Requests asked by the recipient itself are skipped.

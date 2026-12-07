@@ -244,7 +244,9 @@ export function createTerminal(
   // Fallback path (never resized) still uses the panel-aware computed
   // default from tileDimensionsStore, so a fresh install gets a sensible
   // size on first launch.
-  const stored = usePreferencesStore.getState().defaultTerminalSize;
+  const preferences = usePreferencesStore.getState();
+  if (type === "codex" && autoApprove === undefined && preferences.codexFullAccess !== null) autoApprove = preferences.codexFullAccess;
+  const stored = preferences.defaultTerminalSize;
   let w: number;
   let h: number;
   if (stored) {
