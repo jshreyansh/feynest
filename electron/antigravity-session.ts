@@ -4,6 +4,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { antigravityLogPath } from "../shared/agent-adapters";
 import type { NormalizedSessionTelemetryEvent } from "../shared/telemetry.ts";
+import { readAntigravityUserPrompts } from "./antigravity-transcript.ts";
 
 /**
  * Which conversation an Antigravity CLI (`agy`) terminal is in, so a relaunch
@@ -235,12 +236,35 @@ export function readAntigravitySessionTelemetry(input: {
   previousStatus?: string | null;
   now?: () => string;
 }): AntigravityTelemetryRead {
-  return antigravityTelemetryFromSummary(
+  const summary = antigravityTelemetryFromSummary(
     readAntigravitySummary(input.dbPath, input.sessionId),
     input.seenEventKeys,
     input.previousStatus ?? null,
     input.now,
   );
+  // agy has no prompt hook: read unseen typed prompts from its step log so the
+  // record gets the words and runs keep this session's transcript. Leave
+  // turn_state unset so a step log flushed after IDLE cannot reopen a turn.
+  const promptEvents: NormalizedSessionTelemetryEvent[] = [];
+  const promptKeys: string[] = [];
+  for (const prompt of readAntigravityUserPrompts(input.dbPath, input.sessionId)) {
+    const key = `prompt:${prompt.step}`;
+    if (input.seenEventKeys.has(key) || promptKeys.includes(key)) continue;
+    promptKeys.push(key);
+    promptEvents.push({
+      at: prompt.at,
+      event_type: "user_message",
+      role: "user",
+      meaningful_progress: false,
+      prompt_text: prompt.text,
+    });
+  }
+  if (!promptEvents.length) return summary;
+  return {
+    ...summary,
+    events: [...promptEvents, ...summary.events],
+    eventKeys: [...promptKeys, ...summary.eventKeys],
+  };
 }
 
 /** Whether a conversation's last turn has finished: fully idle, with steps. */

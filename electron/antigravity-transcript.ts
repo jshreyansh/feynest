@@ -44,6 +44,48 @@ function typedText(content: string): string {
   return (match ? match[1] : content).trim();
 }
 
+export interface AntigravityUserPrompt {
+  step: string;
+  at?: string;
+  text: string;
+}
+
+/**
+ * Prompts typed into an agy conversation, from its step log beside the
+ * summaries database. agy has no prompt hook, so telemetry reads these the way
+ * it reads OpenCode's user messages: one prompt event per step, so runs record
+ * the prompt and keep the session's transcript when the run ends.
+ */
+export function readAntigravityUserPrompts(summariesDb: string, conversationId: string): AntigravityUserPrompt[] {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(antigravityTranscriptFile(summariesDb, conversationId), "utf8");
+  } catch {
+    return [];
+  }
+  const prompts: AntigravityUserPrompt[] = [];
+  const lines = raw.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.includes('"USER_INPUT"')) continue;
+    let step: AgyStep;
+    try {
+      step = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (step.type !== "USER_INPUT" || typeof step.content !== "string") continue;
+    const text = typedText(step.content);
+    if (!text) continue;
+    prompts.push({
+      step: String(step.step_index ?? i),
+      ...(typeof step.created_at === "string" ? { at: step.created_at } : {}),
+      text,
+    });
+  }
+  return prompts;
+}
+
 /** agy's step log as the record's lines; steps that can't be read or carry nothing are skipped. */
 export function antigravityTranscriptLines(text: string, cwd: string | null): string[] {
   const lines: string[] = [];

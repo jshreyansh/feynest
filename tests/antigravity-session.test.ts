@@ -288,3 +288,57 @@ test("an Antigravity terminal shows its next turn as running while agy runs it, 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("new prompts in agy's step log reach onUserPrompt once, without reopening an idle turn", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-agy-prompts-"));
+  const dbPath = path.join(dir, "conversation_summaries.db");
+  const logsDir = path.join(dir, "brain", ID_A, ".system_generated", "logs");
+  fs.mkdirSync(logsDir, { recursive: true });
+  const logFile = path.join(logsDir, "transcript.jsonl");
+  const prompts: Array<{ terminalId: string; text: string; sessionId: string | null }> = [];
+  const service = new TelemetryService({
+    processPollIntervalMs: 0,
+    onUserPrompt: (terminalId, prompt) => prompts.push({ terminalId, ...prompt }),
+  });
+  const readDelta = () =>
+    (service as unknown as { readAntigravitySessionDelta(state: unknown): void }).readAntigravitySessionDelta(
+      (service as unknown as { terminals: Map<string, unknown> }).terminals.get("agy-3"),
+    );
+  try {
+    writeSummariesDb(dbPath, ID_A, LAST_TURN_DONE);
+    // An older prompt from before attach is primed, not re-recorded.
+    fs.writeFileSync(
+      logFile,
+      JSON.stringify({
+        step_index: 0,
+        type: "USER_INPUT",
+        created_at: "2020-01-01T00:00:00Z",
+        content: "<USER_REQUEST>\nold prompt\n</USER_REQUEST>",
+      }) + "\n",
+    );
+    service.registerTerminal({ terminalId: "agy-3", worktreePath: "/tmp/project", provider: "antigravity" });
+    service.attachSessionSource({ terminalId: "agy-3", provider: "antigravity", sessionId: ID_A, confidence: "strong", sessionFile: dbPath });
+    assert.deepEqual(prompts, [], "old prompt primed on attach");
+    assert.equal(service.getTerminalSnapshot("agy-3")?.turn_state, "turn_complete");
+
+    // A new prompt lands in the step log after the summary row is already IDLE.
+    fs.appendFileSync(
+      logFile,
+      JSON.stringify({
+        step_index: 4,
+        type: "USER_INPUT",
+        created_at: new Date().toISOString(),
+        content: "<USER_REQUEST>\ncheck the build\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>",
+      }) + "\n",
+    );
+    readDelta();
+    assert.deepEqual(prompts, [{ terminalId: "agy-3", text: "check the build", sessionId: ID_A }]);
+    assert.equal(service.getTerminalSnapshot("agy-3")?.turn_state, "turn_complete", "idle turn stays complete");
+
+    readDelta();
+    assert.equal(prompts.length, 1, "same step is not emitted twice");
+  } finally {
+    service.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
