@@ -105,34 +105,78 @@ test("antigravityTime reads agy's timestamps", () => {
 
 test("a running agy conversation starts a turn once, then each new step is progress", () => {
   const seen = new Set<string>();
-  const first = antigravityTelemetryFromSummary(ROW_RUNNING, seen);
-  assert.deepEqual(first.events.map((e) => [e.event_type, e.turn_state]), [["user_message", "in_turn"]]);
+  let status: string | null = null;
+  const read = (row: Record<string, unknown>, at = "2026-12-07T10:24:07.000Z") => {
+    const r = antigravityTelemetryFromSummary(row, seen, status, () => at);
+    r.eventKeys.forEach((k) => seen.add(k));
+    status = r.status ?? null;
+    return r;
+  };
+  const first = read(ROW_RUNNING);
+  assert.deepEqual(first.events.map((e) => [e.event_type, e.turn_state, e.at]), [["user_message", "in_turn", "2026-12-07T10:24:07.000Z"]]);
   assert.equal(first.sessionTitle, undefined, "no title before agy gives one");
   assert.equal(first.firstUserPrompt, "count from 1 to 8");
-  first.eventKeys.forEach((k) => seen.add(k));
 
-  const again = antigravityTelemetryFromSummary(ROW_RUNNING, seen);
-  assert.deepEqual(again.events, [], "the same row says nothing new");
+  assert.deepEqual(read(ROW_RUNNING).events, [], "the same row says nothing new");
 
-  const titled = antigravityTelemetryFromSummary(ROW_TITLED, seen);
+  const titled = read(ROW_TITLED);
   assert.deepEqual(titled.events.map((e) => [e.event_type, e.meaningful_progress]), [["assistant_step", true]]);
   assert.equal(titled.sessionTitle, "Counting From 1 To 8");
-  titled.eventKeys.forEach((k) => seen.add(k));
 
-  const done = antigravityTelemetryFromSummary(ROW_IDLE, seen);
+  const done = read(ROW_IDLE);
   assert.deepEqual(done.events.map((e) => [e.event_type, e.turn_state, e.at]), [["turn_complete", "turn_complete", "2026-12-07T10:24:10.409Z"]]);
-  done.eventKeys.forEach((k) => seen.add(k));
-  assert.deepEqual(antigravityTelemetryFromSummary(ROW_IDLE, seen).events, []);
+  assert.deepEqual(read(ROW_IDLE).events, []);
+});
 
-  // The next prompt is a new turn.
-  const next = antigravityTelemetryFromSummary({ ...ROW_IDLE, status: "CASCADE_RUN_STATUS_RUNNING", not_fully_idle: 1, last_user_input_time: "2026-12-07 10:30:00.1+00:00" }, seen);
-  assert.deepEqual(next.events.map((e) => e.event_type), ["user_message", "assistant_step"]);
+// Sampled from agy 1.5.25 every half second during "Run the shell command
+// sleep 6, then reply: done" (T-92): while the turn ran, only the status and
+// not_fully_idle changed; the prompt time, steps and modified time stayed the
+// last turn's until the turn ended.
+const LAST_TURN_DONE = {
+  ...ROW_IDLE,
+  step_count: 18,
+  last_modified_time: "2026-12-07 11:19:51.329448+00:00",
+  last_user_input_time: "2026-12-07 11:19:29.888274+00:00",
+};
+const NEXT_TURN_RUNNING = { ...LAST_TURN_DONE, status: "CASCADE_RUN_STATUS_RUNNING", not_fully_idle: 1 };
+const NEXT_TURN_DONE = {
+  ...LAST_TURN_DONE,
+  step_count: 22,
+  last_modified_time: "2026-12-07 11:20:12.1+00:00",
+  last_user_input_time: "2026-12-07 11:20:00.2+00:00",
+};
+
+test("agy's next turn starts when its row turns RUNNING, though the prompt time is still the last turn's (agy 1.5.25)", () => {
+  const seen = new Set<string>();
+  const after = (row: Record<string, unknown>, previous: string | null, at: string) => {
+    const r = antigravityTelemetryFromSummary(row, seen, previous, () => at);
+    r.eventKeys.forEach((k) => seen.add(k));
+    return r;
+  };
+  assert.deepEqual(after(LAST_TURN_DONE, null, "2026-12-07T11:19:55.000Z").events.map((e) => e.event_type), ["turn_complete"]);
+
+  const started = after(NEXT_TURN_RUNNING, "CASCADE_RUN_STATUS_IDLE", "2026-12-07T11:20:00.500Z");
+  assert.deepEqual(
+    started.events.map((e) => [e.event_type, e.turn_state, e.at]),
+    [["user_message", "in_turn", "2026-12-07T11:20:00.500Z"]],
+    "a start, timed when seen; not a step from the last turn's count",
+  );
+  assert.equal(started.status, "CASCADE_RUN_STATUS_RUNNING");
+  assert.deepEqual(after(NEXT_TURN_RUNNING, "CASCADE_RUN_STATUS_RUNNING", "2026-12-07T11:20:05.000Z").events, [], "still the same turn");
+
+  const ended = after(NEXT_TURN_DONE, "CASCADE_RUN_STATUS_RUNNING", "2026-12-07T11:20:13.000Z");
+  assert.deepEqual(ended.events.map((e) => [e.event_type, e.at]), [["turn_complete", "2026-12-07T11:20:12.100Z"]]);
+
+  // A third turn with the same stale row starts again: one start per RUNNING.
+  const third = after({ ...NEXT_TURN_DONE, status: "CASCADE_RUN_STATUS_RUNNING", not_fully_idle: 1 }, "CASCADE_RUN_STATUS_IDLE", "2026-12-07T11:21:00.000Z");
+  assert.deepEqual(third.events.map((e) => e.event_type), ["user_message"]);
 });
 
 test("an idle agy conversation with no steps yet, or not fully idle, has not finished a turn", () => {
   assert.deepEqual(antigravityTelemetryFromSummary({ ...ROW_IDLE, step_count: 0 }, new Set()).events, []);
   assert.deepEqual(antigravityTelemetryFromSummary({ ...ROW_IDLE, not_fully_idle: 1 }, new Set()).events, []);
   assert.deepEqual(antigravityTelemetryFromSummary(null, new Set()), { events: [], eventKeys: [] });
+  assert.equal(antigravityTelemetryFromSummary({ ...ROW_IDLE, step_count: 0 }, new Set()).status, "CASCADE_RUN_STATUS_IDLE");
 });
 
 function writeSummariesDb(file: string, conversationId: string, row: Record<string, unknown>) {
@@ -204,6 +248,38 @@ test("an Antigravity terminal shows agy's live status and takes its title", () =
     assert.equal(snapshot?.turn_state, "turn_complete");
     assert.equal(snapshot?.last_session_event_kind, "turn_complete");
     assert.equal(snapshot?.session_title, "Counting From 1 To 8");
+  } finally {
+    service.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an Antigravity terminal shows its next turn as running while agy runs it, not only when it ends (T-92)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-agy-next-turn-"));
+  const dbPath = path.join(dir, "conversation_summaries.db");
+  const service = new TelemetryService({ processPollIntervalMs: 0 });
+  const readDelta = () =>
+    (service as unknown as { readAntigravitySessionDelta(state: unknown): void }).readAntigravitySessionDelta(
+      (service as unknown as { terminals: Map<string, unknown> }).terminals.get("agy-2"),
+    );
+  try {
+    writeSummariesDb(dbPath, ID_A, LAST_TURN_DONE);
+    service.registerTerminal({ terminalId: "agy-2", worktreePath: "/tmp/project", provider: "antigravity" });
+    service.attachSessionSource({ terminalId: "agy-2", provider: "antigravity", sessionId: ID_A, confidence: "strong", sessionFile: dbPath });
+    readDelta();
+    assert.equal(service.getTerminalSnapshot("agy-2")?.turn_state, "turn_complete");
+
+    writeSummariesDb(dbPath, ID_A, NEXT_TURN_RUNNING);
+    readDelta();
+    assert.equal(service.getTerminalSnapshot("agy-2")?.turn_state, "in_turn");
+
+    writeSummariesDb(dbPath, ID_A, NEXT_TURN_DONE);
+    readDelta();
+    assert.equal(service.getTerminalSnapshot("agy-2")?.turn_state, "turn_complete");
+
+    writeSummariesDb(dbPath, ID_A, { ...NEXT_TURN_DONE, status: "CASCADE_RUN_STATUS_RUNNING", not_fully_idle: 1 });
+    readDelta();
+    assert.equal(service.getTerminalSnapshot("agy-2")?.turn_state, "in_turn", "and the turn after that");
   } finally {
     service.dispose();
     fs.rmSync(dir, { recursive: true, force: true });

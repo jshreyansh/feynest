@@ -22,6 +22,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
   opencode: "OpenCode",
+  antigravity: "Antigravity",
   kimi: "Kimi",
   wuu: "Wuu",
 };

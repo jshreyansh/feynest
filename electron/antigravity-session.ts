@@ -86,12 +86,16 @@ export interface AntigravitySummaryRow {
 export interface AntigravityTelemetryRead {
   events: NormalizedSessionTelemetryEvent[];
   eventKeys: string[];
+  /** The row's status, for the next read's `previousStatus`; absent with no row. */
+  status?: string;
   firstUserPrompt?: string;
   /** agy's own title for the conversation, once it has given one (T-87 rules). */
   sessionTitle?: string;
 }
 
 const FIRST_PROMPT_MAX_LENGTH = 100;
+const RUNNING = "CASCADE_RUN_STATUS_RUNNING";
+const IDLE = "CASCADE_RUN_STATUS_IDLE";
 
 /** agy's "2026-12-07 10:25:21.38236+00:00" as an ISO time, or undefined. */
 export function antigravityTime(value: unknown): string | undefined {
@@ -110,17 +114,25 @@ function oneLine(value: unknown): string | undefined {
 }
 
 /**
- * What a conversation's summary row says has happened since the keys already
- * seen. A turn is keyed by agy's own time for its last prompt: RUNNING starts
- * it, each new step while running is progress, and IDLE (fully idle, with
- * steps) ends it. A turn that ran between two reads shows up only as its end,
- * which is the state it is in.
+ * What a conversation's summary row says has happened since the last read.
+ *
+ * A turn starts when the row turns RUNNING. agy 1.5.25 writes only the
+ * status then: the prompt's time and the step count follow at its next
+ * step, or at the end of the turn. So the start is the change of status
+ * from the last read (`previousStatus`), timed when it is seen (`now`); keyed
+ * by the prompt time, a turn reused the last turn's key and was never seen
+ * (T-92). Each new step while running is progress, and IDLE (fully idle,
+ * with steps) ends the turn, keyed by its own prompt time. A turn that ran
+ * between two reads shows up only as its end, which is the state it is in.
  */
 export function antigravityTelemetryFromSummary(
   row: AntigravitySummaryRow | null | undefined,
   seenEventKeys: ReadonlySet<string>,
+  previousStatus: string | null = null,
+  now: () => string = () => new Date().toISOString(),
 ): AntigravityTelemetryRead {
   if (!row) return { events: [], eventKeys: [] };
+  const status = typeof row.status === "string" ? row.status : "";
   const events: NormalizedSessionTelemetryEvent[] = [];
   const eventKeys: string[] = [];
   const add = (key: string, event: NormalizedSessionTelemetryEvent) => {
@@ -132,16 +144,22 @@ export function antigravityTelemetryFromSummary(
   const steps = typeof row.step_count === "number" ? row.step_count : Number(row.step_count) || 0;
   const promptAt = antigravityTime(row.last_user_input_time);
   const changedAt = antigravityTime(row.last_modified_time) ?? promptAt;
-  if (row.status === "CASCADE_RUN_STATUS_RUNNING") {
-    add(`turn:${turn}:start`, {
-      at: promptAt ?? changedAt,
-      event_type: "user_message",
-      role: "user",
-      turn_state: "in_turn",
-      meaningful_progress: false,
-    });
+  if (status === RUNNING) {
+    const stepKey = `turn:${turn}:step:${steps}`;
+    if (previousStatus !== RUNNING) {
+      const at = now();
+      add(`turn:start:${at}`, {
+        at,
+        event_type: "user_message",
+        role: "user",
+        turn_state: "in_turn",
+        meaningful_progress: false,
+      });
+      // The steps (and time) the row still holds are the last turn's.
+      if (steps > 0 && previousStatus !== null && !seenEventKeys.has(stepKey)) eventKeys.push(stepKey);
+    }
     if (steps > 0) {
-      add(`turn:${turn}:step:${steps}`, {
+      add(stepKey, {
         at: changedAt,
         event_type: "assistant_step",
         role: "assistant",
@@ -149,7 +167,7 @@ export function antigravityTelemetryFromSummary(
         meaningful_progress: true,
       });
     }
-  } else if (row.status === "CASCADE_RUN_STATUS_IDLE" && steps > 0 && !Number(row.not_fully_idle)) {
+  } else if (status === IDLE && steps > 0 && !Number(row.not_fully_idle)) {
     add(`turn:${turn}:end`, {
       at: changedAt,
       event_type: "turn_complete",
@@ -163,6 +181,7 @@ export function antigravityTelemetryFromSummary(
   return {
     events,
     eventKeys,
+    status,
     ...(title ? { sessionTitle: title } : {}),
     ...(prompt
       ? {
@@ -213,13 +232,20 @@ export function readAntigravitySessionTelemetry(input: {
   dbPath: string;
   sessionId: string;
   seenEventKeys: ReadonlySet<string>;
+  previousStatus?: string | null;
+  now?: () => string;
 }): AntigravityTelemetryRead {
-  return antigravityTelemetryFromSummary(readAntigravitySummary(input.dbPath, input.sessionId), input.seenEventKeys);
+  return antigravityTelemetryFromSummary(
+    readAntigravitySummary(input.dbPath, input.sessionId),
+    input.seenEventKeys,
+    input.previousStatus ?? null,
+    input.now,
+  );
 }
 
 /** Whether a conversation's last turn has finished: fully idle, with steps. */
 export function checkAntigravityTurnComplete(dbPath: string, conversationId: string): boolean {
   const row = readAntigravitySummary(dbPath, conversationId);
   const steps = Number(row?.step_count) || 0;
-  return row?.status === "CASCADE_RUN_STATUS_IDLE" && steps > 0 && !Number(row?.not_fully_idle);
+  return row?.status === IDLE && steps > 0 && !Number(row?.not_fully_idle);
 }

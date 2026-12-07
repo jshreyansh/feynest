@@ -4,6 +4,7 @@ export const TERMINAL_TYPE_CONFIG: Record<string, { color: string; label: string
   codex: { color: "#7928ca", label: "Codex" },
   kimi: { color: "#0070f3", label: "Kimi" },
   opencode: { color: "var(--opencode-color)", label: "OpenCode" },
+  antigravity: { color: "#4285f4", label: "Antigravity" },
   wuu: { color: "#ff6b9d", label: "Wuu" },
   lazygit: { color: "#e84d31", label: "Lazygit" },
   tmux: { color: "#1bb91f", label: "Tmux" },

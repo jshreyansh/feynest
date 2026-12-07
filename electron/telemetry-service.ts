@@ -73,6 +73,8 @@ interface TerminalState {
   lastTokenTotal: number | null;
   /** Events already read from OpenCode's or agy's database. */
   openCodeEventKeys: Set<string>;
+  /** agy's conversation status at the last read: a change to RUNNING starts a turn. */
+  antigravityStatus: string | null;
   processPollTimer: NodeJS.Timeout | null;
   ptyId: number | null;
   sessionFile: string | null;
@@ -985,6 +987,7 @@ export class TelemetryService {
     state.sessionOffset = 0;
     state.sessionRemainder = "";
     state.openCodeEventKeys.clear();
+    state.antigravityStatus = null;
     if (sessionChanged) {
       state.snapshot.first_user_prompt = undefined;
     }
@@ -1030,6 +1033,7 @@ export class TelemetryService {
     state.sessionTitle = null;
     state.snapshot.session_title = undefined;
     state.openCodeEventKeys.clear();
+    state.antigravityStatus = null;
     state.activeToolCalls.clear();
     state.pendingPreToolUse = false;
     state.pendingPreToolUseAt = 0;
@@ -1960,6 +1964,7 @@ export class TelemetryService {
       awaitingInputTimer: null,
       lastTokenTotal: null,
       openCodeEventKeys: new Set<string>(),
+      antigravityStatus: null,
       processPollTimer: null,
       ptyId: registration?.ptyId ?? null,
       sessionFile: null,
@@ -2422,8 +2427,11 @@ export class TelemetryService {
       dbPath: state.sessionFile,
       sessionId: state.snapshot.session_id,
       seenEventKeys: state.openCodeEventKeys,
+      previousStatus: state.antigravityStatus,
+      now: () => isoNow(this.now),
     });
     for (const key of read.eventKeys) state.openCodeEventKeys.add(key);
+    if (read.status !== undefined) state.antigravityStatus = read.status;
     if (read.events.length > 0) {
       this.recordSessionTelemetry(state.snapshot.terminal_id, read.events);
     }
