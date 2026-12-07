@@ -156,6 +156,7 @@ import { timelineToChatEvents } from "../shared/chat-history";
 import { chatLimitStore } from "./manager-chat/chat-limits";
 import { chatModeStore } from "./manager-chat/chat-modes";
 import { ChatAttachments, type AttachmentInfo } from "./manager-chat/chat-attachments";
+import { ViewedImages } from "./manager-chat/viewed-images";
 import { FileTiles } from "./file-tiles";
 import { attachmentKind, baseName } from "../shared/chat-attachments";
 import type { ApprovalDecision } from "../shared/chat-events";
@@ -777,6 +778,9 @@ const chatAttachments = new ChatAttachments({
   preview: attachmentPreview,
   log: (line) => dbg(line),
 });
+
+/** Pictures agents looked at, shown in their chats by id (T-80). */
+const viewedImages = new ViewedImages();
 
 const runTracker = new RunTracker({
   statePath: path.join(FEYNEST_DIR, "current-run.json"),
@@ -3513,6 +3517,23 @@ function setupIpc() {
       if (failed) throw new Error(failed);
     }
   });
+  // A picture an agent looked at (T-80), by the tool call that viewed it: the
+  // path comes from that chat's own events, never from the page.
+  ipcMain.handle("chat:viewed-image", (event, terminalId: unknown, toolCallId: unknown) => {
+    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof toolCallId !== "string" || !toolCallId || toolCallId.length > 256) return null;
+    const file = chatEngine.viewedImage(terminalId, toolCallId);
+    return file ? viewedImages.hold(file) : null;
+  });
+  ipcMain.handle("chat:viewed-image-quick-look", async (event, id: unknown) => {
+    if (!isMainWindowSender(event) || !mainWindow) return;
+    const held = viewedImages.pathFor(id);
+    if (!held) throw new Error("that picture is no longer there");
+    if (process.platform === "darwin") mainWindow.previewFile(held, baseName(held));
+    else {
+      const failed = await shell.openPath(held);
+      if (failed) throw new Error(failed);
+    }
+  });
   ipcMain.handle("chat:interrupt", (event, terminalId: unknown) => {
     if (isMainWindowSender(event) && chatId(terminalId)) chatEngine.interrupt(terminalId);
   });
@@ -5256,6 +5277,12 @@ app.whenReady().then(async () => {
       // A file tile's media, by the id file-tile:inspect gave it.
       if (url.host === "file") {
         const held = fileTiles.pathFor(decodeURIComponent(url.pathname.slice(1)));
+        if (!held) return new Response("not found", { status: 404 });
+        return await net.fetch(pathToFileURL(held).toString(), { headers: request.headers });
+      }
+      // A picture an agent looked at, by the id chat:viewed-image gave it (T-80).
+      if (url.host === "viewed") {
+        const held = viewedImages.pathFor(decodeURIComponent(url.pathname.slice(1)));
         if (!held) return new Response("not found", { status: 404 });
         return await net.fetch(pathToFileURL(held).toString(), { headers: request.headers });
       }

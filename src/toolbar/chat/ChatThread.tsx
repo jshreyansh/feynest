@@ -35,6 +35,8 @@ import { formatElapsed, playfulWord, turnSeed, turnStartedAt, waitsOnYou } from 
 import { activeStep, currentPhase, isPlayful, phaseKey, PLAYFUL_AFTER_MS, PLAYFUL_EVERY_MS, type Phase } from "./workingPhase";
 import { AgentOrbit } from "../../components/AgentOrbit";
 import { SentAttachments } from "./Attachments";
+import { ChatIdContext, useChatId, ViewedImageCard } from "./ViewedImageCard";
+import { viewedImagePath } from "../../../shared/viewed-image";
 
 /**
  * The docked chat's conversation with a manager in chat mode (T6), drawn by
@@ -475,7 +477,10 @@ function MemoryToolCard({ props, view, t }: { props: ToolCardProps; view: Memory
 
 const ToolCard: FC<ToolCardProps> = (props) => {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const chatId = useChatId();
+  // A picture the agent looked at shows as the picture; a failed view stays a row, with its error.
+  const imagePath = chatId && statusOf(props) !== "error" ? viewedImagePath(props.toolName, props.args) : null;
+  if (imagePath) return <ViewedImageCard toolCallId={props.toolCallId} path={imagePath} running={statusOf(props) === "running"} fallback={<PlainToolRow props={props} t={t} />} />;
   const spawn = workerSpawn(props.toolName, props.args);
   if (spawn) return <WorkerCard props={props} spawn={spawn} t={t} />;
   const taskView = taskTool(props.toolName, props.args);
@@ -497,6 +502,12 @@ const ToolCard: FC<ToolCardProps> = (props) => {
       </div>
     );
   }
+  return <PlainToolRow props={props} t={t} />;
+};
+
+/** Any other tool call: what it did and what it's about, opening to its input and output. */
+function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
+  const [open, setOpen] = useState(false);
   const status = statusOf(props);
   const subject = subjectOf(props.args);
   const steps = props.artifact?.subagentSteps ?? 0;
@@ -534,7 +545,7 @@ const ToolCard: FC<ToolCardProps> = (props) => {
       )}
     </div>
   );
-};
+}
 
 interface RunPart {
   type: string;
@@ -556,6 +567,7 @@ const FOLD_AT = 3;
 const ToolRun: FC<PropsWithChildren<{ startIndex: number; endIndex: number }>> = ({ startIndex, endIndex, children }) => {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const chatId = useChatId();
   const parts = useAuiState((s) => s.message.parts) as readonly RunPart[];
   const run = parts.slice(startIndex, endIndex + 1);
   const rows = Children.toArray(children);
@@ -564,6 +576,8 @@ const ToolRun: FC<PropsWithChildren<{ startIndex: number; endIndex: number }>> =
     if (!p?.toolName) return false;
     if (workerSpawn(p.toolName, p.args ?? {}) !== null || isAskedTool(p.toolName)) return true;
     if (canvasTool(p.toolName, p.args ?? {})?.kind === "draw") return true;
+    // Pictures the agent looked at stay in view, as pictures.
+    if (chatId && !p.isError && p.artifact?.status !== "error" && viewedImagePath(p.toolName, p.args ?? {}) !== null) return true;
     const view = taskTool(p.toolName, p.args ?? {});
     if (memoryTool(p.toolName, p.args ?? {})?.kind === "remember") return true;
     return view?.kind === "create" || view?.kind === "ask";
@@ -1155,6 +1169,7 @@ export function ApprovalCards({
 const THREAD_PAGE = 40;
 
 export function ChatThread({
+  chatId = null,
   transcript,
   agent,
   onSend,
@@ -1162,6 +1177,8 @@ export function ChatThread({
   reveal,
   emptyText,
 }: {
+  /** The live chat this is (its terminal's id): what pictures an agent looked at are fetched by. Null for a past session. */
+  chatId?: string | null;
   transcript: ChatTranscript;
   agent: string;
   onSend: (text: string) => Promise<void>;
@@ -1222,6 +1239,7 @@ export function ChatThread({
   const AssistantMessage = useMemo(() => makeAssistantMessage(), []);
 
   return (
+    <ChatIdContext.Provider value={chatId}>
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
         <ThreadPrimitive.Viewport ref={viewportRef} className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
@@ -1244,5 +1262,6 @@ export function ChatThread({
         </ThreadPrimitive.Viewport>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
+    </ChatIdContext.Provider>
   );
 }

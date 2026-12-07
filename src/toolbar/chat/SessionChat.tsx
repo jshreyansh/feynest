@@ -138,6 +138,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
         <StartedWithMemory terminalId={terminalId} variant="chat" />
       </div>
       <ChatThread
+        chatId={terminalId}
         transcript={transcript}
         agent={agent}
         emptyText={t.chat_session_empty(agentName)}

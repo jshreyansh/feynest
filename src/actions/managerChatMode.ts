@@ -1,5 +1,6 @@
 import { hasRunningChatJobs, settleChatJobsBeforeLeaving } from "./chatJobLifecycle";
 import type { ApprovalDecision, ChatAttachResult, ChatAttachmentInfo } from "../../shared/chat-events";
+import type { ViewedImage } from "../../shared/viewed-image";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useProjectStore } from "../stores/projectStore";
@@ -177,6 +178,21 @@ export function attachmentUrl(id: string): string {
 /** Opens an attached file in Quick Look; rejects when it's gone. */
 export function quickLookAttachment(id: string): Promise<void> {
   return window.feynest.chat.quickLook(id);
+}
+
+/** A picture an agent looked at in this chat, by the tool call that viewed it (T-80). */
+export function viewedImage(terminalId: string, toolCallId: string): Promise<ViewedImage | null> {
+  return window.feynest.chat.viewedImage(terminalId, toolCallId);
+}
+
+/** Where the chat draws a picture an agent looked at, by the id viewedImage gave it. */
+export function viewedImageUrl(id: string): string {
+  return `tc-attachment://viewed/${encodeURIComponent(id)}`;
+}
+
+/** Opens a picture an agent looked at in Quick Look; rejects when it's gone. */
+export function quickLookViewedImage(id: string): Promise<void> {
+  return window.feynest.chat.quickLookViewedImage(id);
 }
 
 /** Part of Feynest's window (a tile, or an area), as an image for the message. */

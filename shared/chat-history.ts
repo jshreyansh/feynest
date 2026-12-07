@@ -169,7 +169,6 @@ export function timelineToChatEvents(timeline: readonly TimelineEvent[], idPrefi
     inTurn = false;
   };
   for (const ev of timeline) {
-    const key = `${idPrefix}${block}`;
     switch (ev.type) {
       case "user_prompt":
         // Claude records a stop as a message from the person; it's the turn ending.
@@ -234,7 +233,8 @@ export function timelineToChatEvents(timeline: readonly TimelineEvent[], idPrefi
         if (!ev.textPreview.trim()) break;
         inTurn = true;
         block += 1;
-        out.push({ kind: "block_start", key, block: "thinking" }, { kind: "block_done", key, text: ev.textPreview });
+        // Keyed after the count moves on: a text part just before used the old count's key.
+        out.push({ kind: "block_start", key: `${idPrefix}${block}`, block: "thinking" }, { kind: "block_done", key: `${idPrefix}${block}`, text: ev.textPreview });
         break;
       case "tool_use": {
         inTurn = true;
@@ -255,9 +255,11 @@ export function timelineToChatEvents(timeline: readonly TimelineEvent[], idPrefi
         openCalls.push(callId);
         const single = unwrapped[0] ?? null;
         const input = single?.input ?? (ev.filePath && !ev.textPreview ? { file_path: ev.filePath } : toolInput(ev.textPreview));
+        // Its own key: one shared with the text before it folds the call into that text, and the call is lost.
+        const callKey = `${idPrefix}${block}`;
         out.push(
-          { kind: "block_start", key, block: "tool", toolCallId: callId, toolName: single?.name ?? ev.toolName ?? "tool" },
-          { kind: "block_done", key, input },
+          { kind: "block_start", key: callKey, block: "tool", toolCallId: callId, toolName: single?.name ?? ev.toolName ?? "tool" },
+          { kind: "block_done", key: callKey, input },
         );
         if (ev.toolName === CODEX_ASK_ASYNC_TOOL) asked = { callId, questions: codexAsyncQuestions(input.questions), answers: {} };
         break;

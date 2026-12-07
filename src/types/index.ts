@@ -852,6 +852,10 @@ export interface FeynestAPI {
     attachPaths: (paths: string[]) => Promise<import("../../shared/chat-events").ChatAttachResult>;
     /** An attached file in the Mac's Quick Look (elsewhere, its default app). */
     quickLook: (attachmentId: string) => Promise<void>;
+    /** A picture an agent looked at in this chat, by the tool call that viewed it (T-80); null when that call viewed none. */
+    viewedImage: (terminalId: string, toolCallId: string) => Promise<import("../../shared/viewed-image").ViewedImage | null>;
+    /** That picture in the Mac's Quick Look, by the id viewedImage gave it. */
+    quickLookViewedImage: (id: string) => Promise<void>;
     /** Files dropped or pasted on the message box. */
     attachFiles: (files: File[]) => Promise<import("../../shared/chat-events").ChatAttachResult>;
     /** Part of Feynest's own window, as an image for the message (CSS px, clamped to the window). */

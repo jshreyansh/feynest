@@ -348,6 +348,9 @@ contextBridge.exposeInMainWorld("feynest", {
     attachScreenshot: (rect: { x: number; y: number; width: number; height: number }) =>
       ipcRenderer.invoke("chat:attach-screenshot", rect) as Promise<ChatAttachResult>,
     quickLook: (attachmentId: string) => ipcRenderer.invoke("chat:quick-look", attachmentId) as Promise<void>,
+    viewedImage: (terminalId: string, toolCallId: string) =>
+      ipcRenderer.invoke("chat:viewed-image", terminalId, toolCallId) as Promise<import("../shared/viewed-image").ViewedImage | null>,
+    quickLookViewedImage: (id: string) => ipcRenderer.invoke("chat:viewed-image-quick-look", id) as Promise<void>,
     // A dropped file goes by its path; a pasted image has none, so its bytes go.
     attachFiles: async (files: File[]): Promise<ChatAttachResult> => {
       const results: ChatAttachResult[] = [];

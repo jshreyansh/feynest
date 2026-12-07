@@ -1109,6 +1109,7 @@ export function WorkspaceManagerPill() {
 
       {view === "chat" && chatMode && managerTerminal && (
         <ChatThread
+          chatId={managerTerminal.id}
           transcript={{ ...transcript, messages: chatMessages }}
           agent={managerTerminal.type}
           onSend={async (text) => {

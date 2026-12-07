@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
 import { JOB_ID, readableAgentLog, cutOffAll, patchJob, settleRunning, type ChatJob } from "../../shared/chat-jobs";
 import { startClaudeDriver, startCodexDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
+import { findViewedImage } from "../../shared/viewed-image";
 
 /**
  * Chats with managers that run in chat mode (T6.2): one agent process per
@@ -210,6 +211,12 @@ export class ChatEngine {
       if (id !== exceptTerminal && session.agent === agent && session.driver && session.sessionId) held.add(session.sessionId);
     }
     return held;
+  }
+
+  /** The picture a tool call in this chat looked at (T-80), found in the chat's own events: never a path the page names. */
+  viewedImage(terminalId: string, toolCallId: string): string | null {
+    const session = this.sessions.get(terminalId);
+    return session ? findViewedImage(session.events, toolCallId) : null;
   }
 
   /** The chat's events so far, for a window catching up. */

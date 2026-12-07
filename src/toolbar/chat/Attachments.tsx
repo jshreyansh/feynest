@@ -92,7 +92,7 @@ function ViewerBody({ kind, url, name }: { kind: PreviewKind; url: string; name:
 }
 
 /** The file larger, over everything; Escape, the close button or a click outside closes it. */
-function AttachmentViewer({ source, name, kind, onClose }: { source: AttachmentSource; name: string; kind: PreviewKind; onClose: () => void }) {
+export function AttachmentViewer({ source, name, kind, onClose }: { source: AttachmentSource; name: string; kind: PreviewKind; onClose: () => void }) {
   const t = useT();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
