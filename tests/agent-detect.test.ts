@@ -47,8 +47,8 @@ test("an installed CLI reports its path and version", async () => {
 
 test("a CLI that fails --version is still offered, with the version unknown and why", async () => {
   const result = await detectAgent(
-    findAgentAdapter("gemini")!,
-    "gemini",
+    findAgentAdapter("opencode")!,
+    "opencode",
     deps({ runVersion: async () => { throw new Error("timed out"); } }),
   );
   assert.equal(result.installed, true);

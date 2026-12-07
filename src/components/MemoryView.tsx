@@ -322,7 +322,7 @@ export function MemoryView({ target, initialHistory = false }: { target: MemoryV
       if (names.has(by)) return names.get(by)!;
       const term = terminalName(by);
       if (term) return term;
-      if (["claude", "codex", "opencode", "antigravity", "gemini"].includes(head)) return cliName(head);
+      if (["claude", "codex", "opencode", "antigravity"].includes(head)) return cliName(head);
       return w.learned.someone;
     },
     [names, w],

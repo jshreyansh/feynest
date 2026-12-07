@@ -83,7 +83,7 @@ export interface ProjectTreeResult {
 }
 
 const GENERIC_TERMINAL_TITLES =
-  /^(terminal|shell|claude|codex|kimi|gemini|opencode|wuu|lazygit|tmux)$/i;
+  /^(terminal|shell|claude|codex|kimi|antigravity|opencode|wuu|lazygit|tmux)$/i;
 
 export function isCanvasTerminal(
   terminal: Pick<TerminalData, "minimized" | "stashed">,

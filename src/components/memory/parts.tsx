@@ -81,7 +81,7 @@ export function LearnedLine({ note, withWhen }: { note: MemoryNote; withWhen?: b
 }
 
 export const runnerName = (runner: string) => ({ claude: "Claude", codex: "Codex", opencode: "OpenCode", local: "Qwen" })[runner] ?? runner;
-export const cliName = (cli: string) => ({ claude: "Claude", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity", gemini: "Gemini", "claude-memory": "Claude", "codex-memory": "Codex" })[cli] ?? cli;
+export const cliName = (cli: string) => ({ claude: "Claude", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity", "claude-memory": "Claude", "codex-memory": "Codex" })[cli] ?? cli;
 
 /** A designed empty state: a title, one line of direction, and what to do. */
 export function Empty({ title, body, children, icon }: { title: string; body: string; children?: ReactNode; icon?: ReactNode }) {

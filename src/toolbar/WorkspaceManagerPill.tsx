@@ -107,7 +107,6 @@ function agentName(type: string): string {
 const AGENT_HUE: Record<string, string> = {
   claude: "#d98b6f",
   codex: "#7b7ce8",
-  gemini: "#6ea6f5",
   antigravity: "#3887fe",
   opencode: "#cfc8bd",
 };

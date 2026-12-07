@@ -5193,7 +5193,7 @@ function dataUrlToPngBuffer(dataUrl: string): Buffer {
 }
 
 const CLI_NAMES = ["feyn", "axiom", "browse"];
-const AGENT_SHIM_NAMES = ["codex", "claude", "opencode", "gemini", "agy"];
+const AGENT_SHIM_NAMES = ["codex", "claude", "opencode", "agy"];
 
 function ensureCliLinks(): void {
   const cliDir = getCliDir();

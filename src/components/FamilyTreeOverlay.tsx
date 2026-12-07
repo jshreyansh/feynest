@@ -24,7 +24,6 @@ const TYPE_COLORS: Record<string, string> = {
   claude: "#f5a623",
   codex: "#7928ca",
   kimi: "#0070f3",
-  gemini: "#4285f4",
   opencode: "var(--opencode-color)",
   wuu: "#ff6b9d",
   lazygit: "#e84d31",

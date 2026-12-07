@@ -16,6 +16,7 @@ import { WorkspaceManagerPill } from "./toolbar/WorkspaceManagerPill";
 import { NotificationToast } from "./components/NotificationToast";
 import { useAttention } from "./attention/useAttention";
 import { AgentApprovalDialog } from "./terminal/AgentApprovalDialog";
+import { isTerminalType } from "./terminal/cliConfig";
 import { useNotificationStore } from "./stores/notificationStore";
 import { startAgentAvailability, useAgentAvailabilityStore } from "./stores/agentAvailabilityStore";
 import { useIdentityStore } from "./stores/identityStore";
@@ -1218,6 +1219,9 @@ export function App() {
       }) => {
         const found = findTerminal(opts.requesterTerminalId);
         if (!found) return { ok: false, reason: "requester terminal not found" };
+        if (opts.type !== undefined && !isTerminalType(opts.type)) {
+          return { ok: false, code: "unknown_terminal_type", reason: `"${opts.type}" is not a terminal Feynest can open.` };
+        }
         let where = { projectId: found.project.id, worktreeId: found.worktree.id, path: found.worktree.path };
         if (opts.folder) {
           const folders = useProjectStore.getState().projects.flatMap((p) => p.worktrees.map((w) => ({ projectId: p.id, worktreeId: w.id, path: w.path })));
@@ -1228,7 +1232,7 @@ export function App() {
         const terminal = createTerminalInScene({
           projectId: where.projectId,
           worktreeId: where.worktreeId,
-          type: (opts.type as TerminalType | undefined) ?? "shell",
+          type: opts.type ?? "shell",
           initialPrompt: opts.prompt,
           origin: "agent",
           parentTerminalId: opts.requesterTerminalId,

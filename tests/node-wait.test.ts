@@ -72,13 +72,22 @@ test("unknown ids and an empty list are refused before waiting", async () => {
   await rejectsWith(waitForNodes(deps, { events: ["done"] }), 400, "invalid_events");
 });
 
-test("waiting for turns on an agent Feynest can't track is refused, with what to do instead", async () => {
-  const { deps } = setup([agent("ag", "antigravity"), { kind: "browser", id: "br" }]);
-  await rejectsWith(waitForNodes(deps, { nodes: ["ag"], events: ["turn_completed"] }), 400, "unsupported_harness");
-  await assert.rejects(waitForNodes(deps, { nodes: ["ag"], events: ["turn_completed"] }), /emit_event/);
+test("waiting for turns on a node Feynest can't track is refused, with what to do instead", async () => {
+  const { deps } = setup([agent("sh", "shell"), { kind: "browser", id: "br" }]);
+  await rejectsWith(waitForNodes(deps, { nodes: ["sh"], events: ["turn_completed"] }), 400, "unsupported_harness");
+  await assert.rejects(waitForNodes(deps, { nodes: ["sh"], events: ["turn_completed"] }), /emit_event/);
+  await rejectsWith(waitForNodes(deps, { nodes: ["br"], events: ["turn_completed"] }), 400, "unsupported_harness");
   // Waiting for it to close works.
-  const closed = await waitForNodes(deps, { nodes: ["ag", "br"], events: ["closed"], timeout_s: 0.01 });
+  const closed = await waitForNodes(deps, { nodes: ["sh", "br"], events: ["closed"], timeout_s: 0.01 });
   assert.equal(closed.timed_out, true);
+});
+
+test("an Antigravity worker's turns can be waited for, since its conversation summaries reach Feynest (T-91)", async () => {
+  const { log, deps } = setup([agent("ag", "antigravity")]);
+  const waiting = waitForNodes(deps, { nodes: ["ag"], events: ["turn_completed"], timeout_s: 5 });
+  await new Promise((resolve) => setImmediate(resolve));
+  log.append("terminal:ag", "turn_completed");
+  assert.deepEqual((await waiting).events.map((e) => e.kind), ["turn_completed"]);
 });
 
 test("timeout_s is capped at 30 seconds", async (t) => {

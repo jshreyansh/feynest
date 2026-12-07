@@ -58,7 +58,6 @@ export type TerminalType =
   | "claude"
   | "codex"
   | "kimi"
-  | "gemini"
   | "antigravity"
   | "opencode"
   | "wuu"

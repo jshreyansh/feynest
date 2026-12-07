@@ -27,7 +27,7 @@ export interface ManagerTenure {
    * tenure record rather than mutated in place, since the log is append-only.
    */
   sessionId: string | null;
-  /** claude | codex | gemini — which CLI, so history rows can be labelled. */
+  /** claude | codex | opencode | antigravity — which CLI, so history rows can be labelled. */
   cli: string | null;
   /**
    * Path to the conversation's transcript. Stored rather than looked up later

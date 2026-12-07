@@ -228,7 +228,7 @@ export class HandoffTracker {
 }
 
 /** Harnesses that take prompts; a paste into a shell, lazygit or tmux isn't recorded. */
-const AGENT_HARNESSES: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "gemini", "kimi", "antigravity", "wuu"]);
+const AGENT_HARNESSES: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "kimi", "antigravity", "wuu"]);
 
 export function isAgentHarness(harness: string | null): boolean {
   return harness !== null && AGENT_HARNESSES.has(harness);

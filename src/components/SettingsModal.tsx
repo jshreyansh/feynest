@@ -497,7 +497,6 @@ const AGENT_TYPES = [
   "claude",
   "codex",
   "kimi",
-  "gemini",
   "antigravity",
   "opencode",
   "wuu",

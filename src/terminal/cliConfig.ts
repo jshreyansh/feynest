@@ -137,25 +137,6 @@ export const TERMINAL_CONFIG: Record<TerminalType, TerminalAdapterConfig> = {
       pasteStrategy: "separate",
     },
   },
-  gemini: {
-    type: "gemini",
-    launch: {
-      shell: "gemini",
-      resumeArgs: (id) => ["--resume", id],
-      newArgs: () => [],
-      promptArgs: (prompt) => ["--prompt-interactive", prompt],
-    },
-    composer: {
-      supportsComposer: true,
-      allowedStatuses: INTERACTIVE_STATUSES,
-      inputMode: "bracketed-paste",
-      supportsImages: true,
-      pasteKeySequence: () => "",
-      imageFallback: "image-path",
-      pasteDelayMs: 120,
-      pasteStrategy: "separate",
-    },
-  },
   antigravity: {
     type: "antigravity",
     launch: {
@@ -255,6 +236,15 @@ export const TERMINAL_CONFIG: Record<TerminalType, TerminalAdapterConfig> = {
     },
   },
 };
+
+/**
+ * Whether `value` names a terminal type Feynest can open. Types arrive as
+ * plain strings from the API and from saved state, and a retired one
+ * ("gemini", removed in T-91) has no config to launch from.
+ */
+export function isTerminalType(value: unknown): value is TerminalType {
+  return typeof value === "string" && Object.hasOwn(TERMINAL_CONFIG, value);
+}
 
 export function getTerminalLaunchOptions(
   type: TerminalType,

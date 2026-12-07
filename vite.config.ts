@@ -223,7 +223,7 @@ function buildFeynestBridge(): Plugin {
 }
 
 function buildAgentShims(): Plugin {
-  const shimNames = ["codex", "claude", "opencode", "gemini", "agy"] as const;
+  const shimNames = ["codex", "claude", "opencode", "agy"] as const;
   const buildOptions = shimNames.map((name) => {
     const outfile = `dist-cli/agent-shims/${name}.js`;
     return {
@@ -241,6 +241,16 @@ function buildAgentShims(): Plugin {
     name: "build-agent-shims",
     async buildStart() {
       fs.mkdirSync("dist-cli/agent-shims", { recursive: true });
+      // dist-cli is never cleaned, so a shim dropped from the list (gemini,
+      // retired in T-91) would stay on PATH in every terminal and in the
+      // packaged app. Remove what is no longer built, with its launcher.
+      const keep = new Set<string>(shimNames);
+      for (const entry of fs.readdirSync("dist-cli/agent-shims")) {
+        const name = entry.replace(/\.(js|cmd)$/, "");
+        if (keep.has(name)) continue;
+        fs.rmSync(path.join("dist-cli/agent-shims", entry), { force: true });
+        console.log(`[build-agent-shims] removed dist-cli/agent-shims/${entry}`);
+      }
       if (this.meta.watchMode) {
         for (const opts of buildOptions) {
           const ctx = await esbuildCtx(opts);

@@ -857,3 +857,57 @@ test("read-only job tiles preserve their source across snapshot restore, includi
     else assert.deepEqual(terminal.jobSource, { terminalId: "unavailable", jobId: "unavailable" });
   }
 });
+
+test("a saved Gemini tile, from before Gemini was removed (T-91), opens as a plain shell", async () => {
+  const { readWorkspaceSnapshot } = await loadSnapshotState("retired-gemini");
+  const { getTerminalLaunchOptions, isTerminalType } = await import("../src/terminal/cliConfig.ts");
+
+  const restored = readWorkspaceSnapshot({
+    version: 1,
+    viewport: { x: 0, y: 0, scale: 1 },
+    projects: [
+      {
+        id: "project-g",
+        name: "Project G",
+        path: "/tmp/project-g",
+        position: { x: 0, y: 0 },
+        worktrees: [
+          {
+            id: "worktree-g",
+            name: "main",
+            path: "/tmp/project-g",
+            terminals: [
+              { id: "terminal-gemini", title: "Gemini", type: "gemini", sessionId: "gem-123", status: "idle" },
+              { id: "terminal-agy", title: "Antigravity", type: "antigravity", sessionId: "agy-123" },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.ok(restored && "legacy" in restored);
+  if (!restored || !("legacy" in restored)) return;
+  const [gemini, agy] = restored.legacy.projects[0].worktrees[0].terminals;
+  assert.equal(isTerminalType("gemini"), false);
+  assert.equal(gemini.type, "shell");
+  assert.equal(gemini.title, "Gemini", "its name is kept");
+  // A plain shell launches the person's own shell, never `gemini --resume`.
+  assert.equal(getTerminalLaunchOptions(gemini.type, gemini.sessionId), null);
+  assert.equal(agy.type, "antigravity");
+  assert.deepEqual(getTerminalLaunchOptions(agy.type, agy.sessionId)?.args, ["--conversation", "agy-123"]);
+
+
+  // The canvas shape the app saves today reads the same.
+  const saved = readWorkspaceSnapshot({
+    version: 3, activeCanvasId: "c", identities: [],
+    canvases: [{ id: "c", name: "Canvas", createdAt: 1, scene: {
+      version: 2, camera: { x: 0, y: 0, zoom: 1 }, annotations: [], browserCards: {},
+      projects: [{ id: "p", name: "Project", path: "/tmp", worktrees: [{ id: "w", name: "main", path: "/tmp", terminals: [
+        { id: "g", type: "gemini", title: "Gemini", sessionId: "gem-456" },
+      ] }] }],
+    } }],
+  });
+  assert.ok(saved);
+  assert.equal(saved.workspace.canvases[0].scene.projects[0].worktrees[0].terminals[0].type, "shell");
+});

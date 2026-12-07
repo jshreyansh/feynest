@@ -38,7 +38,7 @@ test("shell uses direct text composer mode without image support", () => {
 
 test("agent terminals beyond claude/codex are composer-supported", () => {
   assert.equal(isComposerSupportedTerminal("kimi"), true);
-  assert.equal(isComposerSupportedTerminal("gemini"), true);
+  assert.equal(isComposerSupportedTerminal("antigravity"), true);
   assert.equal(isComposerSupportedTerminal("opencode"), true);
   assert.equal(isComposerSupportedTerminal("wuu"), true);
 });

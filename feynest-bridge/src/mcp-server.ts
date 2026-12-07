@@ -20,7 +20,7 @@ function serverInstructions(context: BridgeContext): string {
 
 /**
  * Every agent Feynest offers for new terminals, plus the two plain types.
- * Retired ones (Gemini) are left out, as in the manager picker.
+ * Retired ones are left out, as in the manager picker.
  */
 const SPAWNABLE_TERMINAL_TYPES = [
   "shell",

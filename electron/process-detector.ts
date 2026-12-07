@@ -28,7 +28,6 @@ const CLI_PATTERNS: [RegExp, string][] = [
   [/\bclaude\b/, "claude"],
   [/\bcodex\b/, "codex"],
   [/\bkimi\b/, "kimi"],
-  [/\bgemini\b/, "gemini"],
   [/\bagy\b/, "antigravity"],
   [/\bopencode\b/, "opencode"],
   [/\bwuu\b/, "wuu"],

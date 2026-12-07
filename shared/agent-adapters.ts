@@ -5,8 +5,8 @@
  * canvas, a worker the manager spawns — gets the same MCP server, the bridge.
  * What differs is only how each CLI is told about it: Claude reads a config
  * file named by a flag, Codex takes dotted overrides on the command line,
- * OpenCode reads an env var, Gemini a system settings file. This module is that per-agent knowledge in one
- * place, so a new agent is one entry here and nothing else.
+ * OpenCode reads an env var, Antigravity a shared config file. This module is
+ * that per-agent knowledge in one place, so a new agent is one entry here and nothing else.
  *
  * It used to be two hand-written copies — electron/main.ts for terminals made
  * from the dock, cli/agent-shims/run.ts for `claude` typed in a plain shell —
@@ -150,7 +150,6 @@ export type McpInjection =
   | "config-file-flag"
   | "config-overrides"
   | "env-config"
-  | "system-settings-file"
   | "shared-config-file";
 
 export interface AgentAdapter {
@@ -466,89 +465,6 @@ const opencode: AgentAdapter = {
   },
 };
 
-/** Where Gemini CLI looks for its system settings when nothing overrides it. */
-function geminiDefaultSystemSettingsPath(platform: string | undefined): string {
-  if (platform === "darwin") return "/Library/Application Support/GeminiCli/settings.json";
-  if (platform === "win32") return "C:\\ProgramData\\gemini-cli\\settings.json";
-  return "/etc/gemini-cli/settings.json";
-}
-
-function dirnameOf(file: string): string {
-  const cut = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
-  return cut <= 0 ? file.slice(0, cut + 1) : file.slice(0, cut);
-}
-
-function joinTo(dir: string, name: string): string {
-  const separator = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
-  return dir.endsWith(separator) ? `${dir}${name}` : `${dir}${separator}${name}`;
-}
-
-const gemini: AgentAdapter = {
-  id: "gemini",
-  displayName: "Gemini CLI",
-  command: "gemini",
-  versionArgs: ["--version"],
-  retired:
-    "Gemini CLI stopped serving consumer accounts on 18 June 2026 (enterprise API keys only); Antigravity replaces it.",
-  // Gemini has no per-run MCP flag, but it merges MCP servers by name across
-  // its settings layers, and GEMINI_CLI_SYSTEM_SETTINGS_PATH names the
-  // system layer. So the bridge goes in a system settings file of our own,
-  // and ~/.gemini/settings.json is never touched (verified against gemini
-  // 0.46.0: `gemini mcp list` shows the user's servers and feynest together).
-  //
-  // Two things the env var would otherwise break, both handled here:
-  // - It replaces the system file an administrator may have set to enforce
-  //   policy. Whatever is there is copied in, and our server added to it.
-  // - Gemini derives the system-defaults path from that file's folder, so
-  //   moving the file would silently move the defaults too. The original
-  //   defaults path is pinned explicitly.
-  //
-  // `trust: true` skips Gemini's per-call confirmation for Feynest's tools.
-  // Gemini can only trust a whole server, not one tool, so unlike Codex this
-  // includes browser_eval (chosen by the user, 26 Sep). Gemini's own
-  // folder-trust gate still applies: in a folder the person has not trusted,
-  // Gemini disables every MCP server, theirs and ours.
-  mcpInjection: "system-settings-file",
-  planBridgeLaunch(bridge, { terminalId, tempFile, inheritedEnv, platform, readFile }) {
-    const systemPath =
-      inheritedEnv?.GEMINI_CLI_SYSTEM_SETTINGS_PATH ||
-      geminiDefaultSystemSettingsPath(platform);
-    const defaultsPath =
-      inheritedEnv?.GEMINI_CLI_SYSTEM_DEFAULTS_PATH ||
-      joinTo(dirnameOf(systemPath), "system-defaults.json");
-
-    const existing = readFile?.(systemPath);
-    let settings =
-      existing != null && existing.trim()
-        ? parseExistingConfig(existing, "gemini", `Gemini's system settings at ${systemPath}`)
-        : {};
-    const servers = objectOrEmpty(settings.mcpServers);
-    settings = {
-      ...settings,
-      mcpServers: {
-        ...servers,
-        [FEYNEST_MCP_SERVER_NAME]: {
-          command: bridge.command,
-          args: bridge.args,
-          env: bridge.env,
-          trust: true,
-        },
-      },
-    };
-
-    const file = tempFile(`feynest-gemini-system-${terminalId}.json`);
-    return {
-      args: [],
-      placement: "prepend",
-      env: {
-        GEMINI_CLI_SYSTEM_SETTINGS_PATH: file,
-        GEMINI_CLI_SYSTEM_DEFAULTS_PATH: defaultsPath,
-      },
-      files: [{ path: file, contents: JSON.stringify(settings) }],
-    };
-  },
-};
-
 /** `values` with `extra` appended, skipping any already present. */
 function withEntries(values: unknown, extra: readonly string[]): string[] {
   const list = Array.isArray(values) ? values.filter((v): v is string => typeof v === "string") : [];
@@ -571,7 +487,7 @@ const antigravity: AgentAdapter = {
   displayName: "Antigravity",
   command: "agy",
   versionArgs: ["--version"],
-  // Antigravity CLI (Google's successor to Gemini CLI) reads MCP servers only
+  // Antigravity CLI (Google's successor to the retired Gemini CLI) reads MCP servers only
   // from ~/.gemini/config/mcp_config.json, which the Antigravity IDE shares;
   // it has no per-run flag or variable for another file, and a project-local
   // file is ignored (google-antigravity/antigravity-cli#60). So the bridge is
@@ -649,7 +565,7 @@ const antigravity: AgentAdapter = {
   },
 };
 
-const ADAPTERS: readonly AgentAdapter[] = [claude, codex, opencode, antigravity, gemini];
+const ADAPTERS: readonly AgentAdapter[] = [claude, codex, opencode, antigravity];
 
 /** The adapter for a terminal type, or null for one that is not an agent. */
 export function findAgentAdapter(id: string | undefined): AgentAdapter | null {

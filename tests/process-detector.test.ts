@@ -55,14 +55,23 @@ test("detects npx codex as codex", () => {
   assert.equal(results[0].cliType, "codex");
 });
 
-test("detects bunx gemini as gemini", () => {
+test("detects bunx opencode as opencode", () => {
   const ps = HEADER +
     "  100     1 /bin/zsh\n" +
-    "  200   100 bunx gemini\n";
+    "  200   100 bunx opencode\n";
 
   const results = parsePsOutput(ps, [100]);
   assert.equal(results.length, 1);
-  assert.equal(results[0].cliType, "gemini");
+  assert.equal(results[0].cliType, "opencode");
+});
+
+test("gemini, retired in T-91, is no longer taken for an agent; agy is Antigravity", () => {
+  const ps = HEADER +
+    "  100     1 /bin/zsh\n" +
+    "  200   100 bunx gemini\n";
+  assert.deepEqual(parsePsOutput(ps, [100]).map((r) => r.cliType), []);
+  const agy = HEADER + "  100     1 /bin/zsh\n" + "  200   100 agy --conversation abc\n";
+  assert.deepEqual(parsePsOutput(agy, [100]).map((r) => r.cliType), ["antigravity"]);
 });
 
 test("non-CLI child (vim) returns empty result", () => {

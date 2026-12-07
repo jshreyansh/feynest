@@ -62,10 +62,10 @@ const TURN_KINDS: ReadonlySet<NodeEventKind> = new Set([
 ]);
 
 /**
- * Agents whose turns reach Feynest (hooks or session files). Antigravity and
- * Gemini don't yet (SHR-108), and a shell has no turns.
+ * Agents whose turns reach Feynest (hooks or session files). Antigravity's
+ * come from its conversation summaries since T-91. A shell has no turns.
  */
-const TURN_TRACKED: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "kimi", "wuu"]);
+const TURN_TRACKED: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "antigravity", "kimi", "wuu"]);
 
 export interface NodeWaitDeps {
   findNode: (id: string) => Promise<PromptTargetNode | null>;

@@ -35,7 +35,7 @@ macOS 用 `⌘`,Linux / Windows 上所有 `⌘` 自动换成 `Ctrl` —— 每�
 
 ## Feynest 是什么
 
-Feynest 是一个**专门为 AI agent 做的无限画布**。canvas 上每个 tile 都是真正的 PTY —— 通常是 `claude`、`codex`、`gemini`、`lazygit` 或者 shell —— 你像贴便签条一样把它们摆在画板上。可以同时在十几个 worktree 里跑十几个 Claude 会话,缩小一眼扫全景,放大到正在驱动的那个,随时翻出任何历史会话像翻聊天记录一样回看。
+Feynest 是一个**专门为 AI agent 做的无限画布**。canvas 上每个 tile 都是真正的 PTY —— 通常是 `claude`、`codex`、`agy`(Antigravity)、`opencode`、`lazygit` 或者 shell —— 你像贴便签条一样把它们摆在画板上。可以同时在十几个 worktree 里跑十几个 Claude 会话,缩小一眼扫全景,放大到正在驱动的那个,随时翻出任何历史会话像翻聊天记录一样回看。
 
 周围那些 UI 就是为了让你不用离开 canvas 干杂事:
 
@@ -373,7 +373,7 @@ feyn note add "发布故事"
 
 ### Agents
 
-- **Provider 选择** — 选默认 agent(Claude / Codex / Kimi / Gemini / OpenCode)。
+- **Provider 选择** — 选默认 agent(Claude / Codex / Kimi / Antigravity / OpenCode)。
 - **API key** — 需要的 provider 填一下。
 - **Per-agent CLI 覆盖** — 如果你要 Feynest 用 `claude-beta` 而不是 `claude`,或者一个自定义包装脚本,在这里设置。命令 + 参数会跑一次 `--version` 探测验证。
 

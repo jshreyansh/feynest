@@ -9,7 +9,6 @@ export const DEFAULT_SPAN: Record<TerminalType, { cols: number; rows: number }> 
   claude: { cols: 1, rows: 1 },
   codex: { cols: 1, rows: 1 },
   kimi: { cols: 1, rows: 1 },
-  gemini: { cols: 1, rows: 1 },
   antigravity: { cols: 1, rows: 1 },
   opencode: { cols: 1, rows: 1 },
   wuu: { cols: 1, rows: 1 },

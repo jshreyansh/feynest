@@ -67,7 +67,7 @@ export const useAgentOps = create<AgentOps>(() => ({ ops: [], cursors: [], delay
 const OPS_KEPT = 60;
 /** How many drawings one agent may have on a workdesk. */
 const OWN_MAX = 2_000;
-const CURSOR_COLORS: Record<string, string> = { claude: "clay", codex: "violet", opencode: "teal", gemini: "blue", antigravity: "blue" };
+const CURSOR_COLORS: Record<string, string> = { claude: "clay", codex: "violet", opencode: "teal", antigravity: "blue" };
 
 function authorOf(terminalId: string): AgentAuthor {
   const found = findTerminal(terminalId);

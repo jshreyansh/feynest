@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { prepareBridgeLaunch } from "../../electron/agent-launch";
 import { applyLaunchPlan, findAgentAdapter } from "../../shared/agent-adapters";
 
-type AgentShimProvider = "claude" | "codex" | "opencode" | "gemini" | "antigravity";
+type AgentShimProvider = "claude" | "codex" | "opencode" | "antigravity";
 
 function moduleDir(): string {
   return path.dirname(fileURLToPath(import.meta.url));

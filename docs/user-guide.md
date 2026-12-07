@@ -35,7 +35,7 @@ On macOS this guide uses `⌘`. On Linux / Windows, substitute `Ctrl` — Feynes
 
 ## What Feynest is
 
-Feynest is an **infinite canvas for AI agents**. Each tile on the canvas is a real PTY — typically `claude`, `codex`, `gemini`, `lazygit`, or a plain shell — and you arrange them the way you'd arrange sticky notes on a whiteboard. You can run a dozen Claude sessions in parallel across a dozen worktrees, glance across all of them at once by zooming out, zoom into the one you're actively driving, and replay any past session as easily as you'd scroll back through a chat thread.
+Feynest is an **infinite canvas for AI agents**. Each tile on the canvas is a real PTY — typically `claude`, `codex`, `agy` (Antigravity), `opencode`, `lazygit`, or a plain shell — and you arrange them the way you'd arrange sticky notes on a whiteboard. You can run a dozen Claude sessions in parallel across a dozen worktrees, glance across all of them at once by zooming out, zoom into the one you're actively driving, and replay any past session as easily as you'd scroll back through a chat thread.
 
 The surrounding UI is there so you don't have to leave the canvas for the usual side quests:
 
@@ -373,7 +373,7 @@ Every shortcut is rebindable. Click the current binding, press a new key combina
 
 ### Agents
 
-- **Provider selection** — pick your default agent (Claude, Codex, Kimi, Gemini, OpenCode).
+- **Provider selection** — pick your default agent (Claude, Codex, Kimi, Antigravity, OpenCode).
 - **API key** — for providers that need one.
 - **Per-agent CLI override** — if you want Feynest to use `claude-beta` instead of `claude`, or a custom wrapper script, set it here. The command + args are validated by attempting a `--version` probe.
 

@@ -7,7 +7,7 @@ const agent = (id: string, type: string, over: object = {}) => ({ id, type, titl
 test("the provider's short name, shown by its icon rather than in full", () => {
   assert.equal(agentShortName("claude"), "Claude");
   assert.equal(agentShortName("codex"), "Codex");
-  assert.equal(agentShortName("gemini"), "Gemini");
+  assert.equal(agentShortName("antigravity"), "Antigravity");
 });
 
 test("a numbered name is one past the highest ever given, so a closed agent's number never comes back", () => {

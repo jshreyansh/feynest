@@ -37,7 +37,7 @@ export interface Drawing {
 }
 
 const FRAME_PAD = 44;
-const FRAME_COLORS: Record<string, string> = { claude: "clay", codex: "violet", opencode: "teal", gemini: "blue", antigravity: "blue" };
+const FRAME_COLORS: Record<string, string> = { claude: "clay", codex: "violet", opencode: "teal", antigravity: "blue" };
 const SHAPES = new Set(["rect", "ellipse", "diamond"]);
 const MIN_BOX = { w: 170, h: 80 };
 

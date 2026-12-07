@@ -2,7 +2,6 @@ import type { TerminalType } from "../types";
 import shellIcon from "../assets/dock-icons/terminal-shell.png";
 import claudeIcon from "../assets/dock-icons/terminal-claude.png";
 import codexIcon from "../assets/dock-icons/codex.png";
-import geminiIcon from "../assets/dock-icons/gemini.png";
 import antigravityIcon from "../assets/dock-icons/antigravity.png";
 import opencodeIcon from "../assets/dock-icons/opencode.png";
 
@@ -16,7 +15,6 @@ export const AGENT_ICON = {
   shell: shellIcon,
   claude: claudeIcon,
   codex: codexIcon,
-  gemini: geminiIcon,
   antigravity: antigravityIcon,
   opencode: opencodeIcon,
 } satisfies Partial<Record<TerminalType, string>>;

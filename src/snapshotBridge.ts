@@ -176,7 +176,6 @@ function normalizeTerminalType(value: unknown): TerminalType {
     case "claude":
     case "codex":
     case "kimi":
-    case "gemini":
     case "antigravity":
     case "opencode":
     case "wuu":

@@ -205,7 +205,6 @@ const TYPE_GLYPH_LETTER: Record<TerminalType, string> = {
   claude: "C",
   codex: "X",
   kimi: "K",
-  gemini: "G",
   antigravity: "A",
   opencode: "O",
   wuu: "W",
