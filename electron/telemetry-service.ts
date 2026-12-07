@@ -41,6 +41,7 @@ import {
   DEFAULT_SESSION_HEARTBEAT_MS,
   DEFAULT_SESSION_POLL_INTERVAL_MS,
   PRE_TOOL_USE_STALE_RESET_MS,
+  TOOL_STILL_DRAWING_MS,
 } from "../shared/lifecycleThresholds.ts";
 
 const DEFAULT_EVENT_LIMIT = 200;
@@ -1297,12 +1298,17 @@ export class TelemetryService {
     if (hasActiveHookTool) {
       // Hook already knows the exact tool name; ps data is noisier and
       // can't improve on it. Only intervene on the stale-recovery path.
+      // A tool still drawing on screen is a long one (a render, a build),
+      // not a missed PostToolUse: it stays running (T-81).
+      const drewAt = Date.parse(state.snapshot.last_output_at ?? "") || 0;
+      const stillDrawing = this.now() - drewAt < TOOL_STILL_DRAWING_MS;
       if (
         this.now() - state.pendingPreToolUseAt >
-        PRE_TOOL_USE_STALE_RESET_MS
+          PRE_TOOL_USE_STALE_RESET_MS &&
+        !stillDrawing
       ) {
         console.warn(
-          `[Telemetry] Resetting stale pendingPreToolUse for terminal=${terminalId} (>5min without PostToolUse)`,
+          `[Telemetry] Resetting stale pendingPreToolUse for terminal=${terminalId} (>5min without PostToolUse, and its screen quiet)`,
         );
         state.pendingPreToolUse = false;
         state.snapshot.pending_tool_use_at = undefined;
@@ -1673,13 +1679,21 @@ export class TelemetryService {
             : CLAUDE_PRE_TOOL_USE_FALLBACK_MS;
         // A Codex that sends PermissionRequest says when it waits; the timer would only
         // mistake a long approved command for a second approval.
-        state.awaitingInputTimer = state.snapshot.provider === "codex" && state.permissionHook ? null : setTimeout(() => {
+        // A prompt waiting on the person is a still screen; a tool still
+        // drawing (a long render or build) is running, so it's looked at
+        // again later rather than shown as needing you (T-81).
+        const fallback = () => {
           state.awaitingInputTimer = null;
-          if (state.pendingPreToolUse) {
-            state.snapshot.turn_state = "awaiting_input";
-            this.updateDerivedStatus(state, { force: true });
+          if (!state.pendingPreToolUse) return;
+          const drewAt = Date.parse(state.snapshot.last_output_at ?? "") || 0;
+          if (this.now() - drewAt < TOOL_STILL_DRAWING_MS) {
+            state.awaitingInputTimer = setTimeout(fallback, TOOL_STILL_DRAWING_MS);
+            return;
           }
-        }, fallbackMs);
+          state.snapshot.turn_state = "awaiting_input";
+          this.updateDerivedStatus(state, { force: true });
+        };
+        state.awaitingInputTimer = state.snapshot.provider === "codex" && state.permissionHook ? null : setTimeout(fallback, fallbackMs);
         this.appendEvent(state, at, "session", "hook_pre_tool", {
           tool_name: event.tool_name ?? null,
         });

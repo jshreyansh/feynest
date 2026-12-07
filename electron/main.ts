@@ -709,6 +709,8 @@ const chatEngine = new ChatEngine({
       telemetryService.attachSessionSource({ terminalId, provider: "opencode", sessionId: event.sessionId, confidence: "strong", sessionFile: sessionFile ?? undefined });
     }
     sendToWindow(mainWindow, "chat:event", { terminalId, event });
+    // A chat has no screen output: what comes through its stream is how a task sees it working (T-81).
+    taskRunner.chatActivity(terminalId, event);
     // A permission or a question in a chat holds up the task it's on, as one in a terminal does.
     if (event.kind === "approval_request") taskRunner.chatAsks(terminalId, event.requestId, `Wants to use ${event.toolName}`);
     else if (event.kind === "question_request") taskRunner.chatAsks(terminalId, event.requestId, event.questions[0]?.question ?? "Has a question");

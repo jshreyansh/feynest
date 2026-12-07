@@ -92,11 +92,17 @@ export const ROWS_SHOWN = 3;
 const KIND_ORDER: RequestKind[] = ["approve", "decide", "allow", "stuck", "check"];
 const byNeed = (a: TaskRequest, b: TaskRequest) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.at.localeCompare(b.at);
 
-/** A task this chat is running: it, or a worker it opened, is on it, or it made it. */
+/**
+ * A task this chat is running: it, or a worker it opened, is on it, it made
+ * it, or it handed it to someone, an agent you opened yourself included
+ * (T-81: Claude 12, opened by the user, worked on T-78 for the manager and
+ * never showed above its message box).
+ */
 export function belongsTo(task: Task, input: Pick<TrayInput, "chat" | "workers">): boolean {
   if (task.closed) return false;
   if (task.madeFrom?.target === input.chat) return true;
-  return task.tries.some((t) => t.terminal === input.chat || input.workers.has(t.terminal));
+  const mine = `terminal:${input.chat}`;
+  return task.tries.some((t) => t.terminal === input.chat || input.workers.has(t.terminal) || t.by === mine);
 }
 
 /** The part a request is about, if it's about one. */
@@ -117,12 +123,20 @@ function aheadOf(t: Try, task: Task, input: TrayInput): string | null {
   return null;
 }
 
+/** Whether its terminal is on another task now: what it's busy with is that one's. */
+const onOther = (t: Try, task: Task, input: TrayInput) =>
+  input.tasks.some((other) => other.id !== task.id && !other.closed && currentTries(other).some((x) => x.terminal === t.terminal && isLive(x.state)));
+
 function agentOf(t: Try, partState: PartState | null, task: Task, input: TrayInput): TrayAgent {
   const busy = input.busy(t.terminal);
   const asks = task.requests.some((r) => r.try === t.id && !r.answer && r.kind !== "check" && r.kind !== "stuck");
   let tone: AgentTone;
   // A part that's done is done, whatever became of the agent after.
-  if (partState === "done" || t.state === "reported") tone = "done";
+  if (partState === "done") tone = "done";
+  // It reported on the whole task, and is at work again: on a follow-up about it, most
+  // likely (the manager's message after a check). Not when it's on another task now (T-81).
+  else if (t.state === "reported" && t.part === null && busy === true && !task.closed && !onOther(t, task, input)) tone = "working";
+  else if (t.state === "reported") tone = "done";
   else if (t.state === "queued" || t.state === "sending") tone = "queued";
   else if (t.state === "paused" || asks) tone = "waiting";
   else if (t.state === "working" || t.state === "has") tone = "working";

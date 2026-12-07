@@ -2345,3 +2345,53 @@ test("the sessions other live terminals hold, for one still looking for its own"
     service.dispose();
   }
 });
+
+test("a tool past 5 minutes that's still drawing stays running: not reset, not shown as needing you (T-81)", () => {
+  mock.timers.enable(["setTimeout"]);
+  try {
+    let nowMs = Date.parse("2026-12-06T12:54:00.000Z");
+    const service = new TelemetryService({ now: () => nowMs, processPollIntervalMs: 0 });
+    service.registerTerminal({ terminalId: "render", worktreePath: "/repo", provider: "claude" });
+    service.recordHookEvent("render", { hook_event_name: "SessionStart", session_id: "s" });
+    service.recordHookEvent("render", { hook_event_name: "UserPromptSubmit", session_id: "s" });
+    service.recordHookEvent("render", { hook_event_name: "PreToolUse", session_id: "s", tool_name: "Bash" });
+    const processes = { descendantProcesses: [{ pid: 2, command: "claude", cli_type: "claude" as const }, { pid: 3, command: "blender -b", cli_type: null }], foregroundTool: "blender -b" };
+    // Twelve minutes of a render, its spinner redrawn every 30 s.
+    for (let s = 30; s <= 12 * 60; s += 30) {
+      nowMs += 30_000;
+      mock.timers.tick(30_000);
+      service.recordPtyOutput("render", "✻ Running…");
+      service.recordProcessSnapshot("render", processes);
+    }
+    const snap = service.getTerminalSnapshot("render");
+    assert.equal(snap?.turn_state, "tool_running");
+    assert.equal(snap?.foreground_tool, "Bash");
+
+    // Its screen goes still with no PostToolUse: the safety nets apply again.
+    nowMs += 60_000;
+    mock.timers.tick(60_000);
+    service.recordProcessSnapshot("render", processes);
+    assert.notEqual(service.getTerminalSnapshot("render")?.turn_state, "tool_running");
+    service.dispose();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a still screen past the fallback is still read as waiting on you (T-81)", () => {
+  mock.timers.enable(["setTimeout"]);
+  try {
+    let nowMs = Date.parse("2026-12-06T12:54:00.000Z");
+    const service = new TelemetryService({ now: () => nowMs, processPollIntervalMs: 0 });
+    service.registerTerminal({ terminalId: "ask", worktreePath: "/repo", provider: "claude" });
+    service.recordHookEvent("ask", { hook_event_name: "SessionStart", session_id: "s" });
+    service.recordHookEvent("ask", { hook_event_name: "PreToolUse", session_id: "s", tool_name: "Bash" });
+    service.recordPtyOutput("ask", "Do you want to proceed?");
+    nowMs += CLAUDE_PRE_TOOL_USE_FALLBACK_MS + 1;
+    mock.timers.tick(CLAUDE_PRE_TOOL_USE_FALLBACK_MS + 1);
+    assert.equal(service.getTerminalSnapshot("ask")?.turn_state, "awaiting_input");
+    service.dispose();
+  } finally {
+    mock.timers.reset();
+  }
+});

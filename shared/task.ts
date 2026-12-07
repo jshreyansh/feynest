@@ -406,7 +406,7 @@ export type Signal =
   | { saw: "permission"; text?: string }
   | { saw: "turn-ended"; said?: string }
   | { saw: "quiet" }
-  | { saw: "still-quiet"; minutes: number }
+  | { saw: "still-quiet"; minutes: number; /** What was seen, in words: its turn over, or quiet mid-turn. */ seen?: string }
   | { saw: "limit"; why?: string }
   | { saw: "failed"; why?: string }
   | { saw: "closed" }
@@ -460,7 +460,7 @@ export function signal(task: Task, ctx: Ctx, tryId: string, s: Signal): Task {
     case "quiet":
       return t.state === "working" || t.state === "has" ? setTry(task, t.id, { state: "quiet" }) : task;
     case "still-quiet":
-      return isLive(t.state) && t.state !== "paused" ? stuck("quiet", `No activity for ${s.minutes} minutes`) : task;
+      return isLive(t.state) && t.state !== "paused" ? stuck("quiet", s.seen ?? `No activity for ${s.minutes} minutes`) : task;
     case "limit":
       return stuck("limit", "Out of usage", s.why);
     case "failed":

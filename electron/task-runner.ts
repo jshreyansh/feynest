@@ -13,6 +13,7 @@ import * as T from "../shared/task.js";
 import { findAgentAdapter } from "../shared/agent-adapters.js";
 import { parseNewTask, type NewTask } from "../shared/task-ops.js";
 import type { Observed } from "../shared/task.js";
+import type { ChatEvent } from "../shared/chat-events.js";
 import type { TaskChange, TaskStore } from "./task-store";
 import type { TaskWords } from "../shared/browser-permission";
 import { fitsTaskFolder } from "../shared/workdesk-folders";
@@ -40,6 +41,7 @@ export interface SnapshotView {
   pty_alive?: boolean;
   foreground_tool?: string;
   foreground_tool_detail?: string;
+  active_tool_calls?: number;
   last_hook_error?: string;
   last_reply?: string;
   last_output_at?: string;
@@ -93,6 +95,37 @@ export const TELL_MS = 5_000;
 
 const ENDED = new Set(["turn_complete", "turn_aborted"]);
 const BUSY = new Set(["thinking", "in_turn", "tool_running", "tool_pending"]);
+/** What a chat's stream says about its settings or its account, not about work going on. */
+const CHAT_HOUSEKEEPING: ReadonlySet<ChatEvent["kind"]> = new Set(["settings", "capabilities", "context_policy", "context_controls", "history", "rate_limit", "session"]);
+
+/** What a chat's stream last showed: it has no screen to watch, so this is all there is (T-81). */
+interface ChatSeen {
+  at: number;
+  /** A turn is under way. */
+  turn: boolean;
+  /** Tool calls started and not yet answered. */
+  tools: Set<string>;
+}
+
+/**
+ * A tool call is running: a long build, a render, a wait on workers. Its
+ * screen may stay still for as long as it runs, and that's work, not being
+ * stuck (T-81). Telemetry stops believing a tool once its screen has been
+ * still past its safety net, so one that's really hung still ends up quiet.
+ */
+export function midTool(snap: SnapshotView | null | undefined, chat?: Pick<ChatSeen, "tools"> | null): boolean {
+  if (chat && chat.tools.size > 0) return true;
+  if (!snap) return false;
+  return snap.turn_state === "tool_running" || snap.turn_state === "tool_pending" || (snap.active_tool_calls ?? 0) > 0;
+}
+
+/** What was seen of an agent that's been quiet too long, in words for the stuck card. */
+export function quietText(minutes: number, how: { ended: boolean; midTurn: boolean }): string {
+  const m = `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  if (how.ended) return `Its turn ended, and it hasn't done anything for ${m}`;
+  if (how.midTurn) return `Mid-turn, but no output, tool or message for ${m}`;
+  return `No output, tool or message for ${m}`;
+}
 const LIMIT = /limit|quota|usage|credit|billing|429|overloaded|exhausted/i;
 /** What a terminal's permission card says: the command it wants, so each new request reads as new (T-35). */
 export function permissionText(snap: Pick<SnapshotView, "foreground_tool" | "foreground_tool_detail">): string | undefined {
@@ -142,6 +175,8 @@ export class TaskRunner {
   /** Edits waiting to be told, with the task as its agents know it. */
   /** What each chat waits on you for. */
   private readonly chatWaits = new Map<string, Set<string>>();
+  /** What each chat's stream last showed. */
+  private readonly chatSeen = new Map<string, ChatSeen>();
   /** Requests Feynest is acting on now. */
   private readonly reaching = new Set<string>();
   private readonly telling = new Map<string, { from: Task; timer: ReturnType<typeof setTimeout> }>();
@@ -565,6 +600,28 @@ export class TaskRunner {
     if (t) clearTimeout(t);
     this.settling.delete(terminal);
   }
+  /**
+   * Something came through a chat's stream. A chat has no screen whose output
+   * says it's alive, so without this a manager working in its chat (a long
+   * render, coordinating workers) looked quiet from the moment it took its
+   * part (T-81).
+   */
+  chatActivity(terminal: string, event: Pick<ChatEvent, "kind"> & { block?: string; toolCallId?: string }): void {
+    if (event.kind === "exited") return void this.chatSeen.delete(terminal);
+    if (CHAT_HOUSEKEEPING.has(event.kind)) return;
+    const seen = this.chatSeen.get(terminal) ?? { at: 0, turn: false, tools: new Set<string>() };
+    seen.at = this.deps.now();
+    if (event.kind === "user_message") seen.turn = true;
+    else if (event.kind === "block_start") {
+      seen.turn = true;
+      if (event.block === "tool" && event.toolCallId) seen.tools.add(event.toolCallId);
+    } else if (event.kind === "tool_result" && event.toolCallId) seen.tools.delete(event.toolCallId);
+    else if (event.kind === "turn_ended") {
+      seen.turn = false;
+      seen.tools.clear();
+    }
+    this.chatSeen.set(terminal, seen);
+  }
   /** A chat waits on you: for a permission, or its own question. */
   chatAsks(terminal: string, request: string, text: string): void {
     if (this.paused) return;
@@ -649,15 +706,21 @@ export class TaskRunner {
           continue;
         }
         const snap = this.deps.snapshot(t.terminal);
-        const active = Math.max(since, ...[snap?.last_output_at, snap?.last_input_at, snap?.last_meaningful_progress_at, snap?.last_session_event_at].map((x) => Date.parse(x ?? "") || 0));
+        const chat = this.deps.inChat(t.terminal) ? (this.chatSeen.get(t.terminal) ?? null) : null;
+        const active = Math.max(since, chat?.at ?? 0, ...[snap?.last_output_at, snap?.last_input_at, snap?.last_meaningful_progress_at, snap?.last_session_event_at].map((x) => Date.parse(x ?? "") || 0));
         // Waiting for your answer is what it should be doing.
         if (task.requests.some((r) => r.try === t.id)) continue;
         if (now - active <= QUIET_MS) continue;
+        // A long tool call (a render, a build) is work, however still its screen (T-81).
+        if (midTool(snap, chat)) continue;
         // The manager waiting on its workers is coordinating, not stuck (T-35): it isn't flagged
         // while another agent is still on the task. Once they've all ended, its quiet counts again.
         const othersOn = T.activeTries(task).some((o) => o.terminal !== t.terminal);
         if (othersOn && (await this.deps.terminal(t.terminal))?.manager) continue;
-        this.signal(task, t.id, { saw: "still-quiet", minutes: Math.floor((now - active) / 60_000) });
+        const minutes = Math.floor((now - active) / 60_000);
+        const ended = chat ? !chat.turn : ENDED.has(snap?.turn_state ?? "") || t.state === "quiet" || t.state === "nudged";
+        const midTurn = chat ? chat.turn : BUSY.has(snap?.turn_state ?? "");
+        this.signal(task, t.id, { saw: "still-quiet", minutes, seen: quietText(minutes, { ended, midTurn }) });
       }
     }
   }

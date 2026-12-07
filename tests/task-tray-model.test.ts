@@ -168,3 +168,30 @@ test("own CLI permission stays waiting but only the composer's approval is shown
   assert.equal(trayRow(whole, input([])).tone, "needs");
   assert.deepEqual(trayRow(whole, input([])).asks, []);
 });
+
+test("a task the chat handed to an agent you opened yourself is in its tray, its agent spinning while busy (T-81)", () => {
+  // T-78: the manager handed it to Claude 12, which the user opened; not one of the manager's workers.
+  const handed = make(78, { tries: [run("c12", "claude12", null, "working", { by: "terminal:mgr" })] });
+  const i = input([handed], { names: new Map([["claude12", "Claude 12"]]), types: new Map([["claude12", "claude"]]) });
+  assert.ok(belongsTo(handed, i));
+  const view = buildTray(i);
+  assert.deepEqual(view.rows.map((r) => r.task.n), [78]);
+  const agent = view.rows[0].agents[0];
+  assert.deepEqual([agent.name, agent.tone, agent.spinning], ["Claude 12", "working", true]);
+  assert.ok(view.shown.has("claude12"));
+  // Someone else's hand-out isn't this chat's.
+  assert.ok(!belongsTo(make(79, { tries: [run("x", "claude12", null, "working", { by: "user" })] }), i));
+});
+
+test("an agent that reported on the whole task and is at work again shows working; not when it's on another task now (T-81)", () => {
+  const reported = make(78, {
+    tries: [run("c12", "claude12", null, "reported", { by: "terminal:mgr" })],
+    requests: [ask("chk", "check", "c12")],
+  });
+  const busy = trayRow(reported, input([reported])).agents[0];
+  assert.deepEqual([busy.tone, busy.spinning], ["working", true]);
+  assert.equal(trayRow(reported, input([reported], { busy: () => false })).agents[0].tone, "done");
+  assert.equal(trayRow(reported, input([reported], { busy: () => undefined })).agents[0].tone, "done", "unknown isn't at work");
+  const other = make(80, { tries: [run("o", "claude12", null, "working")] });
+  assert.equal(trayRow(reported, input([reported, other])).agents[0].tone, "done");
+});

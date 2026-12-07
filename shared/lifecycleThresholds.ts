@@ -290,6 +290,15 @@ export const CODEX_PRE_TOOL_USE_AWAITING_INPUT_MS = 300_000;
  */
 export const PRE_TOOL_USE_STALE_RESET_MS = 5 * 60_000;
 
+/**
+ * A tool pending past PRE_TOOL_USE_STALE_RESET_MS is still running while the
+ * agent's screen has drawn within this long: a working agent redraws its
+ * spinner and timer all the time. A Blender render or a long build runs well
+ * past 5 minutes, and resetting it then took the agent's working dot away
+ * (T-81).
+ */
+export const TOOL_STILL_DRAWING_MS = 45_000;
+
 // ---------------------------------------------------------------------------
 // Event dedup / debounce — avoid double-firing status changes
 // ---------------------------------------------------------------------------

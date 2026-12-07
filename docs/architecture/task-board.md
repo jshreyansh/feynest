@@ -127,7 +127,11 @@ Requests, each with who asked, since when, and what carries on:
   the card, as in the chat; a terminal's card takes you to its terminal.
 - **Approve first:** before something that can't be undone.
 - **Stuck:** not delivered, quiet for 10 minutes, out of usage, closed,
-  interrupted, or stopped without a report.
+  interrupted, or stopped without a report. Quiet means no screen output, no
+  hook or session event and, for a chat, nothing in its stream; a tool call
+  still running (a render, a long build) isn't quiet, however still its
+  screen. The card says what was seen: its turn ended, or quiet mid-turn
+  (T-81).
 - **Check:** finished, with a reason to look.
 
 A part's try: queued, handed over, has the brief, working, paused, quiet,

@@ -325,6 +325,61 @@ test("quiet for ten minutes is stuck; waiting for you isn't quiet", async (t) =>
   assert.deepEqual(x.get(task.id).requests.map((r) => r.kind), ["decide"]);
 });
 
+test("a long tool call isn't stuck, however still its screen; a really idle agent is, in words that say what was seen (T-81)", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make();
+  await x.give(task.id);
+  x.snap("a", { turn_state: "in_turn" });
+  // A 25-minute Blender render: nothing printed since it started.
+  const started = new Date(x.w.now).toISOString();
+  x.w.now += 25 * 60_000;
+  x.snaps.set("a", { turn_state: "tool_running", active_tool_calls: 1, foreground_tool: "Bash", last_meaningful_progress_at: started });
+  await x.runner.sweep();
+  assert.deepEqual([state(x.get(task.id)), x.get(task.id).requests.length], ["working", 0], "mid-tool is working");
+  // Its turn ended and nothing happened since: that's stuck, and said so.
+  x.snaps.set("a", { turn_state: "turn_complete", last_meaningful_progress_at: started });
+  await x.runner.sweep();
+  const [stuck] = x.get(task.id).requests;
+  assert.equal(stuck.kind, "stuck");
+  assert.match(stuck.text, /^Its turn ended, and it hasn't done anything for 2\d minutes$/);
+});
+
+test("quiet mid-turn with no tool running is stuck, and says it was mid-turn (T-81)", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make();
+  await x.give(task.id);
+  x.snap("a", { turn_state: "in_turn" });
+  x.w.now += QUIET_MS + 60_000;
+  await x.runner.sweep();
+  assert.match(x.get(task.id).requests[0]?.text ?? "", /^Mid-turn, but no output, tool or message for 1\d minutes$/);
+});
+
+test("a chat is seen working through its stream: a manager in its chat isn't stuck mid-render (T-81)", async (t) => {
+  const x = world(t as unknown as Ctx);
+  x.chats.add("m");
+  const task = x.make({ parts: ["Build and visually check the street scene"] });
+  await x.runner.agentTake("m", task.id, task.parts[0].id);
+  // No snapshot times at all: a chat has no screen. Its stream says it's at work.
+  x.runner.chatActivity("m", { kind: "user_message" });
+  x.w.now += 8 * 60_000;
+  x.runner.chatActivity("m", { kind: "text_delta" });
+  x.runner.chatActivity("m", { kind: "block_start", block: "tool", toolCallId: "render" });
+  x.w.now += 4 * 60_000;
+  await x.runner.sweep();
+  assert.deepEqual(x.get(task.id).requests, [], "active 4 minutes ago");
+  // The render goes on for half an hour: still a tool running.
+  x.w.now += 30 * 60_000;
+  x.runner.chatActivity("m", { kind: "settings" });
+  await x.runner.sweep();
+  assert.deepEqual(x.get(task.id).requests, [], "a tool call open is work; settings aren't activity, and change nothing");
+  // It ends its turn and goes quiet: now its silence is real.
+  x.runner.chatActivity("m", { kind: "tool_result", toolCallId: "render" });
+  x.runner.chatActivity("m", { kind: "turn_ended" });
+  x.w.now += QUIET_MS + 60_000;
+  await x.runner.sweep();
+  assert.match(x.get(task.id).requests[0]?.text ?? "", /^Its turn ended, and it hasn't done anything for 1\d minutes$/);
+});
+
 test("the manager waiting on its workers isn't stuck; once they've ended, its quiet counts (T-35)", async (t) => {
   const x = world(t as unknown as Ctx);
   const task = x.make({ parts: ["Engine candidates", "Report"] });

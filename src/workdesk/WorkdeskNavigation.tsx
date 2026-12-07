@@ -10,7 +10,24 @@ import { TAB_GAP, TAB_MIN_WIDTH, TAB_RAIL_WIDTH, TAB_WIDTH } from "./overviewMod
 import { useNavigationPreview } from "./useNavigationPreview";
 import { JobCount } from "../toolbar/chat/JobBar";
 import { useChatDockStore } from "../stores/chatDockStore";
-import type { TabCard } from "./workdeskModel";
+import { useManagerChatStore } from "../stores/managerChatStore";
+import type { TabCard, TerminalCard } from "./workdeskModel";
+
+/**
+ * A terminal tab's dot: amber when it needs you, cyan while it works. A chat
+ * is read from its own stream, as its tab is: its telemetry hears only what
+ * hooks say, and a chat's Codex may send none (T-81).
+ */
+function TabState({ card }: { card: TerminalCard }) {
+  const state = useManagerChatStore((s) => {
+    const chat = card.chatMode ? s.transcripts[card.id] : undefined;
+    if (!chat) return card.state;
+    if (chat.approvals.length || chat.questions.length || chat.failure) return "attention";
+    return chat.running ? "active" : card.state === "attention" ? "attention" : "idle";
+  });
+  if (state !== "active" && state !== "attention") return null;
+  return <span className="tc-nav-state" style={{ background: state === "attention" ? "var(--amber)" : "var(--cyan)" }} />;
+}
 
 export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
   cards: TabCard[]; active: TabCard | null; close: (card: TabCard) => void; width: number; reserved: number;
@@ -93,7 +110,7 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
               {card.kind === "browser" && <BrowserTabSound cardId={card.id} className="tc-nav-sound" />}
               {/* A chat's own background jobs, while you're not looking at it (T-3). */}
               {card.kind === "terminal" && card.chatMode && !selected && !(card.isManager && chatShown) && <JobCount terminalId={card.id} />}
-              {card.kind === "terminal" && (card.state === "active" || card.state === "attention") && <span className="tc-nav-state" style={{ background: card.state === "attention" ? "var(--amber)" : "var(--cyan)" }} />}
+              {card.kind === "terminal" && <TabState card={card} />}
             </button>
             <button type="button" className="tc-nav-close" tabIndex={selected ? 0 : -1} aria-label={card.kind === "note" ? t.workdesk_tab_hide(label) : t.workdesk_tab_close(label)} onClick={() => close(card)}>×</button>
           </div>;
