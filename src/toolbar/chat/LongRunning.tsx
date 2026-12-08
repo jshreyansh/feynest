@@ -7,7 +7,7 @@ import type { ChatAttachmentInfo, PlanStep } from "../../../shared/chat-events";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { PaperclipIcon } from "./Attachments";
 import { useManagerChatStore, type QueuedMessage } from "../../stores/managerChatStore";
-import { contextPercent, formatTokens, lastOutcome, limitTone, limitWindowMinutes, resetLabel, shouldSendQueued } from "./longRunningModel";
+import { contextPercent, formatSpend, formatTokens, lastOutcome, limitTone, limitWindowMinutes, normalizeUsageWindows, primaryUsageWindow, resetLabel, shouldSendQueued } from "./longRunningModel";
 import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { ContextSizeChip } from "../../components/ContextSizeChip";
@@ -276,10 +276,12 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
   const consumption = totalChatUsage(transcript.usage);
   const percent = contextPercent(context);
   const limit = transcript.limit;
-  const used = limit?.usedPercent;
+  const windows = normalizeUsageWindows(limit).filter((w) => w.usedPercent !== undefined || w.spend !== undefined);
+  const primary = primaryUsageWindow(limit);
+  const used = primary?.usedPercent ?? limit?.usedPercent;
   // Before the agent's first reply nothing is known yet: an empty ring
   // that says so, rather than no meter at all.
-  if ((percent === null || !context) && used === undefined && !consumption) {
+  if ((percent === null || !context) && used === undefined && windows.length === 0 && !consumption) {
     return (
       <span className="flex h-7 shrink-0 items-center gap-1 px-1 text-[11px] text-[var(--text-muted)]" title={t.chat_context_pending} aria-label={t.chat_context_pending}>
         <Ring percent={0} color="var(--text-muted)" />
@@ -289,17 +291,25 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
   }
   const tone = percent === null ? "var(--text-muted)" : percent >= 85 ? "var(--red)" : percent >= 65 ? "var(--amber)" : "var(--text-muted)";
   const usedTone = used !== undefined ? (limitTone(used) === "muted" ? "var(--accent)" : TONE_COLOR[limitTone(used)]) : tone;
-  const resets = resetLabel(limit?.resetsAt);
-  const windowMinutes = limitWindowMinutes(limit?.window);
-  const secondaryUsed = limit?.secondary?.usedPercent;
-  const secondaryResets = resetLabel(limit?.secondary?.resetsAt);
-  const secondaryMinutes = limitWindowMinutes(limit?.secondary?.window);
+  const windowTitle = (w: (typeof windows)[number]): string => {
+    if (w.label) return w.label;
+    if (w.kind === "monthly") return "Monthly limit";
+    const mins = limitWindowMinutes(w.window);
+    return mins ? t.chat_limit_window_title(t.chat_limit_window(mins)) : t.chat_usage_limit;
+  };
   const icon = agentIcon(agent) ?? null;
   const agentName = agent ? (findAgentAdapter(agent)?.displayName ?? agent) : null;
   const summary = context ? (percent !== null ? t.chat_context_detail(percent, formatTokens(context.used), formatTokens(context.window ?? 0)) : `${formatTokens(context.used)} ${t.chat_context}`) : null;
-  const limitTitle = windowMinutes ? t.chat_limit_window_title(t.chat_limit_window(windowMinutes)) : t.chat_usage_limit;
-  const secondaryTitle = secondaryMinutes ? t.chat_limit_window_title(t.chat_limit_window(secondaryMinutes)) : t.chat_usage_limit;
-  const label = [used !== undefined ? `${limitTitle}: ${used}%` : null, secondaryUsed !== undefined ? `${secondaryTitle}: ${secondaryUsed}%` : null, summary, consumption ? t.chat_tokens_reported : null].filter(Boolean).join(" · ");
+  const label = [
+    ...windows.map((w) => {
+      const title = windowTitle(w);
+      if (w.usedPercent !== undefined) return `${title}: ${w.usedPercent}%`;
+      if (w.spend) return `${title}: ${formatSpend(w.spend)}`;
+      return null;
+    }),
+    summary,
+    consumption ? t.chat_tokens_reported : null,
+  ].filter(Boolean).join(" · ");
   return (
     <span className="relative flex shrink-0" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <button
@@ -327,22 +337,26 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
               <span className="min-w-0 truncate">{limit?.group ? `${agentName} · ${limit.group}` : agentName}</span>
             </div>
           )}
-          {used !== undefined && (
-            <div className="flex flex-col gap-0.5">
-              <span className="text-[13px] text-[var(--text-primary)]">
-                {limitTitle}: <span className="tabular-nums" style={{ color: limitTone(used) === "muted" ? undefined : usedTone }}>{used}%</span>
-              </span>
-              {resets && <span className="text-[12px] text-[var(--text-muted)]">{t.chat_limit_resets(resets)}</span>}
-            </div>
-          )}
-          {secondaryUsed !== undefined && (
-            <div className="flex flex-col gap-0.5">
-              <span className="text-[12px] text-[var(--text-secondary)]">
-                {secondaryTitle}: <span className="tabular-nums" style={{ color: limitTone(secondaryUsed) === "muted" ? undefined : TONE_COLOR[limitTone(secondaryUsed)] }}>{secondaryUsed}%</span>
-              </span>
-              {secondaryResets && <span className="text-[11px] text-[var(--text-muted)]">{t.chat_limit_resets(secondaryResets)}</span>}
-            </div>
-          )}
+          {windows.map((w, idx) => {
+            const title = windowTitle(w);
+            const resets = resetLabel(w.resetsAt);
+            const pct = w.usedPercent;
+            const winTone = pct !== undefined && limitTone(pct) !== "muted" ? TONE_COLOR[limitTone(pct)] : undefined;
+            return (
+              <div key={`${w.kind}-${w.window ?? idx}`} className="flex flex-col gap-0.5">
+                <span className={idx === 0 ? "text-[13px] text-[var(--text-primary)]" : "text-[12px] text-[var(--text-secondary)]"}>
+                  {title}:{" "}
+                  {pct !== undefined && <span className="tabular-nums" style={{ color: winTone }}>{pct}%</span>}
+                  {w.spend && (
+                    <span className="ml-1 text-[11px] tabular-nums text-[var(--text-muted)]">
+                      ({formatSpend(w.spend)})
+                    </span>
+                  )}
+                </span>
+                {resets && <span className={idx === 0 ? "text-[12px] text-[var(--text-muted)]" : "text-[11px] text-[var(--text-muted)]"}>{t.chat_limit_resets(resets)}</span>}
+              </div>
+            );
+          })}
           {consumption && <div className="flex flex-col gap-0.5 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-secondary)]">
             <span className="tc-eyebrow">{t.chat_tokens_reported}</span>
             <span>{t.usage_input}: {formatTokens(consumption.input)} · {t.usage_output}: {formatTokens(consumption.output)}</span>

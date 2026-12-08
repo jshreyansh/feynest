@@ -7,7 +7,7 @@ import { startClaudeDriver, startCodexDriver, startOpenCodeDriver, type ChatDriv
 import { findViewedImage } from "../../shared/viewed-image";
 import { startAntigravityDriver } from "./antigravity-driver";
 import type { AntigravityQuotaFetchResult } from "../../src/types";
-import { findAgentAdapter } from "../../shared/agent-adapters";
+import { agentCapabilities, agentReplaysHistory, findAgentAdapter } from "../../shared/agent-adapters";
 
 /**
  * Chats with managers that run in chat mode (T6.2): one agent process per
@@ -33,8 +33,10 @@ export function chatAgentCommand(agent: ChatAgent): string {
   return findAgentAdapter(agent)?.command ?? agent;
 }
 
-/** Agents whose driver replays a session's history itself as it opens it, so none is read from a file. */
-const REPLAYS_HISTORY: ReadonlySet<ChatAgent> = new Set(["opencode", "antigravity"]);
+/** Capability-driven history replay check (T-97): ACP agents replay on session/load. */
+function replaysHistory(agent: ChatAgent): boolean {
+  return agentReplaysHistory(agent);
+}
 
 export interface ChatStartRequest {
   terminalId: string;
@@ -50,6 +52,10 @@ export interface ChatLaunch {
   command: string;
   bridgeArgs: string[];
   env: Record<string, string>;
+  /** Additional workdesk folders for workspace-scoped auto-edits (T-97). */
+  extraRoots?: readonly string[];
+  /** Rendered Feynest memory brief for native protocol system-prompt append (T-97). */
+  memoryBrief?: string | null;
 }
 
 export interface ChatEngineDeps {
@@ -267,7 +273,7 @@ export class ChatEngine {
     session.generation = generation;
     session.autoCompactFailed = false;
     const ownsSession = () => this.sessions.get(request.terminalId) === session && session.generation === generation;
-    if (session.sessionId && this.deps.loadHistory && !REPLAYS_HISTORY.has(request.agent)) {
+    if (session.sessionId && this.deps.loadHistory && !replaysHistory(request.agent)) {
       try {
         const history = await this.deps.loadHistory(request.agent, session.sessionId);
         if (!ownsSession()) return;
@@ -294,6 +300,8 @@ export class ChatEngine {
       command: launch.command,
       bridgeArgs: launch.bridgeArgs,
       cwd: request.cwd,
+      ...(launch.extraRoots ? { extraRoots: launch.extraRoots } : {}),
+      ...(launch.memoryBrief !== undefined ? { memoryBrief: launch.memoryBrief } : {}),
       env: launch.env,
       sessionId: session.sessionId,
       spawn: this.deps.spawn,
@@ -311,12 +319,17 @@ export class ChatEngine {
     if (!ownsSession()) return;
     session.driver = driver;
     const remembered = keptMode(this.deps.modes?.get(request.agent));
+    const caps = agentCapabilities(request.agent);
     const startMode = chatMode(this.deps.modes?.getChat?.(request.terminalId)) ??
-      (request.agent === "codex" && request.fullAccess !== undefined
-        ? (request.fullAccess ? "full-access" : "auto")
-        : request.agent === "antigravity" && request.fullAccess !== undefined
-          ? (request.fullAccess ? "full-access" : remembered === "full-access" ? "auto" : remembered)
-          : remembered);
+      (request.fullAccess !== undefined && caps?.stickyFullAccess
+        ? (request.fullAccess
+            ? "full-access"
+            : caps.protocol === "codex-app-server"
+              ? caps.defaultSafeMode
+              : remembered === "full-access"
+                ? caps.defaultSafeMode
+                : remembered)
+        : remembered);
     const chosen = { ...(startMode ? { mode: startMode } : {}), ...session.chosen };
     if (Object.keys(chosen).length > 0) driver.configure(chosen);
     this.releaseHeld(request.terminalId, session);

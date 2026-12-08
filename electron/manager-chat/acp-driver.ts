@@ -1,0 +1,528 @@
+import { randomUUID } from "node:crypto";
+import type { ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
+import { acpUsage } from "../../shared/chat-usage";
+import { approvalWhat } from "../../shared/chat-stream-codex";
+import {
+  ACP_PLAN_PREFIX,
+  acpCapabilities,
+  acpConfigChanges,
+  acpPermissionOutcome,
+  acpPrompt,
+  acpStopOutcome,
+  acpTurnEnded,
+  createAcpStreamState,
+  parseAcpPermission,
+  parseAcpUpdate,
+  type AcpLegacySessionState,
+  type AcpStreamState,
+} from "../../shared/chat-stream-acp";
+import type { ChatDriver, DriverOptions } from "./drivers";
+import {
+  ACP_FULL_ACCESS_ID,
+  acpAllowKey,
+  acpFullAccessAllows,
+  evaluateAcpPermission,
+  withFullAccessMode,
+} from "./acp-policy";
+
+/**
+ * Unified ACP (Agent Client Protocol) chat driver (Phase 1 / T-97).
+ *
+ * Powers both Antigravity (`agy acp`) and OpenCode (`opencode acp`), and
+ * serves as the base engine for future ACP Registry & custom ACP harnesses.
+ * Supports ACP v2 (`configOptions` / `session/set_config_option`) and ACP v1
+ * (`modes` / `models` / `session/set_mode` / `session/set_model`), unified
+ * permission policy (`acp-policy.ts`), Full access, per-session Always allow,
+ * symlink-safe workspace auto-edits, and Plan → ExitPlanMode handoffs.
+ */
+
+export type AcpRpcReply = { result?: unknown; error?: { code?: number; message?: string } };
+
+export interface AcpFlavorHooks {
+  /** Human-readable harness name for error messages (e.g. "Antigravity", "OpenCode"). */
+  name: string;
+  /** Lowercase prefix for debug log lines (e.g. "antigravity", "opencode"). */
+  logPrefix: string;
+  /** Extra CLI arguments ahead of `options.bridgeArgs` (defaults to `["acp"]`). */
+  acpArgs?: readonly string[];
+  /** Client capabilities advertised during `initialize`. */
+  clientCapabilities?: Record<string, unknown>;
+  /** Underlying agent modes to prefer when UI activates client-side `full-access` (in priority order). */
+  underlyingModeForFullAccess?: readonly string[];
+  /** Fallback mode when exiting Plan mode if no prior non-plan mode was recorded. */
+  defaultExitPlanMode: string;
+  /** Whether to inject synthetic `Full access` into offered modes (default: true). */
+  offerFullAccess?: boolean;
+  /** Normalizes incoming `session/update` and `toolCall` payloads before parsing. */
+  normalizePayload?: (payload: Record<string, unknown>) => Record<string, unknown>;
+  /** Extra fields merged into `session/new` params (e.g. `_meta.antigravity.systemPrompt.append`). */
+  sessionNewExtras?: (initResult: Record<string, unknown>, options: DriverOptions) => Record<string, unknown> | null;
+  /** Called on incoming `session/update` notifications before standard parsing; return true if consumed. */
+  onSessionUpdate?: (update: Record<string, unknown>) => boolean;
+  /** Called on incoming non-standard JSON-RPC notifications/requests; return true if handled. */
+  onAgentMessage?: (
+    message: Record<string, unknown>,
+    writeMessage: (message: Record<string, unknown>) => void,
+    state: AcpStreamState,
+  ) => boolean;
+  /** Called after `session/new` or `session/load` succeeds, before releasing queued prompts. */
+  onSessionReady?: (ctx: {
+    initResult: Record<string, unknown>;
+    sessionId: string;
+    settings: ChatSettings;
+  }) => Promise<void> | void;
+  /** Transforms or filters outgoing chat events; returning null drops the event. */
+  onEmitEvent?: (event: ChatEvent, isReplay: boolean, state: AcpStreamState) => ChatEvent | null;
+  /** Called whenever settings are announced (e.g. to refresh model-scoped quota). */
+  onSettingsChanged?: (settings: ChatSettings, prevModel: string | null) => void;
+  /** Called after a `session/prompt` turn completes, before emitting `turn_ended`. */
+  onTurnDone?: (ctx: {
+    text: string;
+    stop: { outcome: "success" | "error" | "interrupted"; error?: string };
+    sawCompacted: boolean;
+    preTokens: number | null;
+    emit: (event: ChatEvent) => void;
+  }) => void;
+  /** Called when the driver stops, exits, or errors so flavor resources can clean up. */
+  onDispose?: (reason: "stop" | "exit" | "error") => void;
+  /** Optional background job controls (e.g. OpenCode's ACP terminals). */
+  stopJob?: (jobId: string) => void;
+  jobOutput?: (jobId: string) => string | null;
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): ChatDriver {
+  const state = createAcpStreamState();
+  let nextId = 0;
+  let exited = false;
+  let stopping = false;
+  let ready = false;
+  let running = false;
+  let replay: ChatEvent[] | null = null;
+  let configOptions: unknown = null;
+  let legacySession: AcpLegacySessionState | null = null;
+  const knownEfforts = new Map<string, string[]>();
+  let settings: ChatSettings = { model: null, effort: null, mode: null };
+  let chosen: Partial<ChatSettings> = {};
+  let fullAccess = false;
+  let beforePlan: string | null = null;
+  let planSeq = 0;
+  let implementTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastContextUsed: number | null = null;
+  let sawCompactedInTurn = false;
+  const asking = new Map<string, { toolCall: unknown; toolName: string; input: unknown; what: string }>();
+  const alwaysAllowed = new Set<string>();
+  const queued: Array<{ text: string; attachments: readonly ChatAttachment[] }> = [];
+  const pending = new Map<number, (reply: AcpRpcReply) => void>();
+  let stderr = "";
+
+  const workspaceRoots = [...new Set([options.cwd, ...(options.extraRoots ?? [])].filter((r) => typeof r === "string" && r.length > 0))];
+  const acpArgs = flavor.acpArgs ?? ["acp"];
+  const child = options.spawn(options.command, [...acpArgs, ...options.bridgeArgs], { cwd: options.cwd, env: options.env });
+
+  const writeMessage = (message: Record<string, unknown>) => {
+    if (!exited && child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  };
+  const request = (method: string, params: unknown): Promise<AcpRpcReply> =>
+    new Promise((resolve) => {
+      const id = ++nextId;
+      pending.set(id, resolve);
+      writeMessage({ id, method, params });
+    });
+
+  const emitOne = (event: ChatEvent) => {
+    const isReplay = replay !== null;
+    const mapped = flavor.onEmitEvent ? flavor.onEmitEvent(event, isReplay, state) : event;
+    if (!mapped) return;
+    if (replay) {
+      replay.push(mapped);
+      return;
+    }
+    if (mapped.kind === "context") lastContextUsed = mapped.used;
+    if (mapped.kind === "compacted") sawCompactedInTurn = true;
+    options.emit(mapped);
+  };
+
+  const emitAll = (events: ChatEvent[]) => {
+    for (const event of events) emitOne(event);
+  };
+
+  const fail = (message: string) => options.emit({ kind: "turn_ended", outcome: "error", error: message });
+
+  const settlePendingForPolicy = () => {
+    const activeMode = fullAccess ? ACP_FULL_ACCESS_ID : settings.mode;
+    for (const [requestId, info] of [...asking]) {
+      const verdict = evaluateAcpPermission({
+        mode: activeMode,
+        toolCall: info.toolCall,
+        toolName: info.toolName,
+        input: info.input,
+        alwaysAllowed,
+        workspaceRoots,
+        cwd: options.cwd,
+      });
+      if (verdict.decision !== "allow") continue;
+      const ask = state.permissions.get(requestId);
+      if (!ask) continue;
+      state.permissions.delete(requestId);
+      asking.delete(requestId);
+      writeMessage({ id: ask.rpcId, result: acpPermissionOutcome(ask.options, "allow_once") });
+      options.log?.(`${flavor.logPrefix}: allowed ${info.toolName} (${verdict.reason})`);
+      options.emit({ kind: "approval_settled", requestId });
+      if (verdict.notify) options.emit({ kind: "auto_allowed", id: `allowed-${requestId}`, what: info.what });
+    }
+  };
+
+  const announce = () => {
+    const prevModel = settings.model;
+    const caps = acpCapabilities(configOptions, knownEfforts, legacySession);
+    const modes = flavor.offerFullAccess === false ? caps.modes : withFullAccessMode(caps.modes);
+    options.emit({ kind: "capabilities", models: caps.models, modes });
+    // If the agent itself switched into plan mode, respect it and remember Full access for exit.
+    if (caps.settings.mode === "plan" && fullAccess) {
+      beforePlan = ACP_FULL_ACCESS_ID;
+      fullAccess = false;
+    }
+    settings = fullAccess ? { ...caps.settings, mode: ACP_FULL_ACCESS_ID } : caps.settings;
+    options.emit({ kind: "settings", settings });
+    flavor.onSettingsChanged?.(settings, prevModel);
+  };
+
+  const setAgentSetting = async (key: "model" | "effort" | "mode", value: string | null) => {
+    const v2Changes = acpConfigChanges(configOptions, { [key]: value });
+    if (v2Changes.length > 0) {
+      for (const { configId, value: nextVal } of v2Changes) {
+        const set = await request("session/set_config_option", { sessionId: state.sessionId, configId, value: nextVal });
+        if (set.error) {
+          fail(set.error.message ?? `${flavor.name} didn't change its ${configId}.`);
+          continue;
+        }
+        const next = asObject(set.result)?.configOptions;
+        if (next) configOptions = next;
+      }
+      return;
+    }
+    // ACP v1 fallback when the agent exposes legacy `modes` / `models` instead of `configOptions`.
+    if (key === "mode" && value && legacySession?.modes) {
+      const set = await request("session/set_mode", { sessionId: state.sessionId, modeId: value });
+      if (set.error) {
+        fail(set.error.message ?? `${flavor.name} didn't change its mode.`);
+      } else {
+        legacySession = { ...legacySession, modes: { ...legacySession.modes, currentModeId: value } };
+      }
+    } else if (key === "model" && value && legacySession?.models) {
+      const set = await request("session/set_model", { sessionId: state.sessionId, modelId: value });
+      if (set.error) {
+        fail(set.error.message ?? `${flavor.name} didn't change its model.`);
+      } else {
+        legacySession = { ...legacySession, models: { ...legacySession.models, currentModelId: value } };
+      }
+    }
+  };
+
+  const applyChosen = async (change: Partial<ChatSettings>) => {
+    if (change.mode === "plan" && settings.mode !== "plan") beforePlan = settings.mode;
+    for (const key of ["model", "effort", "mode"] as const) {
+      if (change[key] === undefined) continue;
+      if (key === "mode") {
+        if (change.mode === ACP_FULL_ACCESS_ID) {
+          fullAccess = true;
+          settlePendingForPolicy();
+          const caps = acpCapabilities(configOptions, knownEfforts, legacySession);
+          const preferred = flavor.underlyingModeForFullAccess ?? ["auto", "build", "default"];
+          const target = preferred.find((candidate) => caps.modes.some((m) => m.id === candidate));
+          if (target && caps.settings.mode !== target) {
+            await setAgentSetting("mode", target);
+          }
+          continue;
+        }
+        fullAccess = false;
+      }
+      await setAgentSetting(key, change[key] ?? null);
+    }
+    announce();
+    settlePendingForPolicy();
+  };
+
+  const implementPlan = async () => {
+    if (implementTimer) clearTimeout(implementTimer);
+    implementTimer = null;
+    if (settings.mode === "plan") {
+      await applyChosen({ mode: beforePlan && beforePlan !== "plan" ? beforePlan : flavor.defaultExitPlanMode });
+    }
+    const text = "Implement the plan.";
+    options.emit({ kind: "user_message", id: randomUUID(), text, at: new Date().toISOString() });
+    send(text, []);
+  };
+
+  const prompt = async (text: string, attachments: readonly ChatAttachment[]) => {
+    running = true;
+    state.lastReply = "";
+    sawCompactedInTurn = false;
+    const compacting = text === "/compact";
+    const preTokens = compacting ? lastContextUsed : null;
+    const planning = settings.mode === "plan" && !compacting;
+    const done = await request("session/prompt", { sessionId: state.sessionId, prompt: acpPrompt(text, attachments) });
+    const usage = acpUsage(`${state.sessionId}:${randomUUID()}`, asObject(done.result)?.usage);
+    if (usage) options.emit({ kind: "usage", usage });
+    const stop = done.error
+      ? { outcome: "error" as const, error: done.error.message ?? `${flavor.name} couldn't run the turn.` }
+      : acpStopOutcome(asObject(done.result)?.stopReason);
+    flavor.onTurnDone?.({
+      text,
+      stop,
+      sawCompacted: sawCompactedInTurn,
+      preTokens,
+      emit: (event) => emitOne(event),
+    });
+    emitAll(acpTurnEnded(state, stop.outcome, stop.error));
+    // A turn in Plan that ends with a reply is a plan, offered to start on as the other agents' are.
+    if (planning && stop.outcome === "success" && state.lastReply.trim() && queued.length === 0) {
+      options.emit({
+        kind: "approval_request",
+        requestId: `${ACP_PLAN_PREFIX}${++planSeq}`,
+        toolName: "ExitPlanMode",
+        input: { plan: state.lastReply.trim() },
+      });
+    }
+    running = false;
+    const next = queued.shift();
+    if (next) void prompt(next.text, next.attachments);
+  };
+
+  let buffer = "";
+  child.stdout.on("data", (chunk: Buffer | string) => {
+    buffer += chunk.toString();
+    let newline = buffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (line) onLine(line);
+      newline = buffer.indexOf("\n");
+    }
+  });
+
+  function onLine(line: string) {
+    let message: Record<string, unknown>;
+    try {
+      message = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (typeof message.id === "number" && !("method" in message)) {
+      const resolve = pending.get(message.id);
+      pending.delete(message.id);
+      resolve?.(message as AcpRpcReply);
+      return;
+    }
+    const params = asObject(message.params) ?? {};
+    if (message.method === "session/update" && asObject(params.update)) {
+      const rawUpdate = params.update as Record<string, unknown>;
+      if (flavor.onSessionUpdate?.(rawUpdate)) return;
+      if (rawUpdate.sessionUpdate === "config_option_update" && Array.isArray(rawUpdate.configOptions)) {
+        configOptions = rawUpdate.configOptions;
+        if (!replay) announce();
+        return;
+      }
+      if (rawUpdate.sessionUpdate === "current_mode_update" && typeof rawUpdate.currentModeId === "string") {
+        if (legacySession?.modes) {
+          legacySession = { ...legacySession, modes: { ...legacySession.modes, currentModeId: rawUpdate.currentModeId } };
+        }
+        if (!replay) announce();
+        return;
+      }
+      const update = flavor.normalizePayload ? flavor.normalizePayload(rawUpdate) : rawUpdate;
+      emitAll(parseAcpUpdate(state, update));
+      return;
+    }
+    if (message.method === "session/request_permission" && (typeof message.id === "number" || typeof message.id === "string")) {
+      const rawToolCall = asObject(params.toolCall);
+      const toolCall = rawToolCall && flavor.normalizePayload ? flavor.normalizePayload(rawToolCall) : params.toolCall;
+      const events = parseAcpPermission(state, message.id, { ...params, toolCall });
+      const askEvent = events.find((e): e is Extract<ChatEvent, { kind: "approval_request" }> => e.kind === "approval_request");
+      const nonApproval = events.filter((e) => e.kind !== "approval_request");
+      if (askEvent) {
+        const ask = state.permissions.get(askEvent.requestId);
+        const what = approvalWhat(askEvent.toolName, askEvent.input);
+        const activeMode = fullAccess ? ACP_FULL_ACCESS_ID : settings.mode;
+        const verdict = evaluateAcpPermission({
+          mode: activeMode,
+          toolCall,
+          toolName: askEvent.toolName,
+          input: askEvent.input,
+          alwaysAllowed,
+          workspaceRoots,
+          cwd: options.cwd,
+        });
+        if (ask && verdict.decision === "allow") {
+          state.permissions.delete(askEvent.requestId);
+          writeMessage({ id: ask.rpcId, result: acpPermissionOutcome(ask.options, "allow_once") });
+          options.log?.(`${flavor.logPrefix}: allowed ${askEvent.toolName} (${verdict.reason})`);
+          emitAll(verdict.notify ? [...nonApproval, { kind: "auto_allowed", id: `allowed-${askEvent.requestId}`, what }] : nonApproval);
+          return;
+        }
+        const hasNativeAlways = ask?.options.some((o) => o.kind === "allow_always") ?? false;
+        const enriched =
+          !hasNativeAlways && askEvent.input && typeof askEvent.input === "object" && !Array.isArray(askEvent.input)
+            ? { ...askEvent, input: { ...(askEvent.input as Record<string, unknown>), alwaysScope: "session" } }
+            : askEvent;
+        asking.set(askEvent.requestId, { toolCall, toolName: askEvent.toolName, input: askEvent.input, what });
+        emitAll([...nonApproval, enriched]);
+        return;
+      }
+      emitAll(events);
+      return;
+    }
+    if (flavor.onAgentMessage?.(message, writeMessage, state)) return;
+    // Anything else the agent asks that we didn't offer is refused, not left hanging.
+    if ("method" in message && "id" in message) {
+      writeMessage({ id: message.id, error: { code: -32601, message: "Feynest doesn't handle this request." } });
+    }
+  }
+
+  child.stderr.on("data", (chunk: Buffer | string) => {
+    stderr = (stderr + chunk.toString()).slice(-2000);
+  });
+  const stderrText = () => stderr.trim().split("\n").slice(-3).join("\n");
+
+  child.on("error", (error) => {
+    if (exited) return;
+    exited = true;
+    flavor.onDispose?.("error");
+    options.emit({ kind: "exited", code: null, error: error.message });
+  });
+  child.on("exit", (code) => {
+    if (exited) return;
+    exited = true;
+    flavor.onDispose?.("exit");
+    for (const resolve of pending.values()) resolve({ error: { message: `${flavor.name} exited.` } });
+    pending.clear();
+    options.log?.(`${flavor.logPrefix} chat exited code=${code} ${stderrText()}`);
+    if (stopping) options.emit({ kind: "exited", code: null });
+    else options.emit({ kind: "exited", code, ...(code ? { error: stderrText() || `${flavor.name} exited with code ${code}` } : {}) });
+  });
+
+  void (async () => {
+    const init = await request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: flavor.clientCapabilities ?? { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    });
+    if (init.error) return fail(init.error.message ?? `${flavor.name} didn't start.`);
+    const initResult = asObject(init.result) ?? {};
+    let opened: AcpRpcReply;
+    if (options.sessionId) {
+      replay = [];
+      opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers: [] });
+      const history = replay;
+      replay = null;
+      if (opened.error) return fail(`${flavor.name} couldn't open session ${options.sessionId}: ${opened.error.message ?? "unknown error"}`);
+      if (state.inTurn || state.user) history.push(...acpTurnEnded(state, "success"));
+      state.sessionId = options.sessionId;
+      options.emit({ kind: "history", events: history });
+    } else {
+      const extras = flavor.sessionNewExtras?.(initResult, options);
+      opened = await request("session/new", { cwd: options.cwd, mcpServers: [], ...(extras ?? {}) });
+      const id = asObject(opened.result)?.sessionId;
+      if (opened.error || typeof id !== "string") return fail(opened.error?.message ?? `${flavor.name} didn't open a session.`);
+      state.sessionId = id;
+    }
+    options.emit({ kind: "session", sessionId: state.sessionId! });
+    const openedResult = asObject(opened.result);
+    configOptions = openedResult?.configOptions ?? configOptions;
+    const legacyModes = asObject(openedResult?.modes);
+    const legacyModels = asObject(openedResult?.models);
+    if (legacyModes || legacyModels) {
+      legacySession = {
+        ...(legacyModes ? { modes: legacyModes } : {}),
+        ...(legacyModels ? { models: legacyModels } : {}),
+      };
+    }
+    announce();
+    if (Object.keys(chosen).length > 0) await applyChosen(chosen);
+    await flavor.onSessionReady?.({ initResult, sessionId: state.sessionId!, settings });
+    if (exited || stopping) return;
+    ready = true;
+    const next = queued.shift();
+    if (next) void prompt(next.text, next.attachments);
+  })();
+
+  const send = (text: string, attachments: readonly ChatAttachment[]) => {
+    if (!ready || running) {
+      queued.push({ text, attachments });
+      return;
+    }
+    void prompt(text, attachments);
+  };
+
+  return {
+    compact: () => send("/compact", []),
+    send: (text, attachments = []) => send(text, attachments),
+    interrupt: () => {
+      if (!state.sessionId) return;
+      writeMessage({ method: "session/cancel", params: { sessionId: state.sessionId } });
+      for (const [requestId, ask] of state.permissions) {
+        writeMessage({ id: ask.rpcId, result: { outcome: { outcome: "cancelled" } } });
+        options.emit({ kind: "approval_settled", requestId });
+      }
+      state.permissions.clear();
+      asking.clear();
+      queued.length = 0;
+    },
+    answer: (requestId, decision, note) => {
+      if (requestId.startsWith(ACP_PLAN_PREFIX)) {
+        options.emit({ kind: "approval_settled", requestId });
+        if (decision !== "deny") implementTimer = setTimeout(() => void implementPlan(), 400);
+        else if (note?.trim()) {
+          options.emit({ kind: "user_message", id: randomUUID(), text: note.trim(), at: new Date().toISOString() });
+          send(note.trim(), []);
+        }
+        return;
+      }
+      const info = asking.get(requestId);
+      asking.delete(requestId);
+      const ask = state.permissions.get(requestId);
+      if (!ask) return;
+      state.permissions.delete(requestId);
+      const hasNativeAlways = ask.options.some((o) => o.kind === "allow_always");
+      if (decision === "allow_always" && !hasNativeAlways && info && acpFullAccessAllows(info.toolCall, info.toolName)) {
+        alwaysAllowed.add(acpAllowKey(info.toolName, info.input));
+      }
+      writeMessage({ id: ask.rpcId, result: acpPermissionOutcome(ask.options, decision) });
+      options.emit({ kind: "approval_settled", requestId });
+    },
+    answerQuestion: () => {},
+    configure: (change) => {
+      chosen = { ...chosen, ...change };
+      if (!ready) {
+        if (change.mode === ACP_FULL_ACCESS_ID) fullAccess = true;
+        else if (change.mode !== undefined) fullAccess = false;
+        return;
+      }
+      // Settle pending permission cards immediately before awaiting config RPC so the agent isn't blocked.
+      if (change.mode === ACP_FULL_ACCESS_ID) {
+        fullAccess = true;
+        settlePendingForPolicy();
+        settings = { ...settings, mode: ACP_FULL_ACCESS_ID };
+        options.emit({ kind: "settings", settings });
+      }
+      const applied = applyChosen(change);
+      if (implementTimer && change.mode && change.mode !== "plan") {
+        clearTimeout(implementTimer);
+        implementTimer = null;
+        void applied.then(implementPlan);
+      }
+    },
+    stop: () => {
+      if (exited) return;
+      stopping = true;
+      flavor.onDispose?.("stop");
+      child.stdin.end();
+      child.kill("SIGTERM");
+    },
+    ...(flavor.stopJob ? { stopJob: flavor.stopJob } : {}),
+    ...(flavor.jobOutput ? { jobOutput: flavor.jobOutput } : {}),
+  };
+}

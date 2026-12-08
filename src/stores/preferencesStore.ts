@@ -30,6 +30,11 @@ export interface StoredTerminalSize {
   h: number;
 }
 
+/** Per-agent persisted preferences (T-97), replacing per-agent top-level toggles. */
+export interface AgentPreference {
+  fullAccess?: boolean | null;
+}
+
 interface PreferencesStore {
   /** tc-attachment:// URL of a user-picked local image shown behind the canvas, or null for none. */
   canvasBackgroundImage: string | null;
@@ -89,10 +94,12 @@ interface PreferencesStore {
    * (T15.1). Absent means not asked yet.
    */
   agentApprovals: Record<string, AgentApprovalChoice>;
-  /** Last explicit Codex permission choice; null keeps the new-user default. */
+  /** Last explicit Codex permission choice; null keeps the new-user default. Synced with `agentPrefs.codex`. */
   codexFullAccess: boolean | null;
-  /** Last explicit Antigravity permission choice; null keeps the new-user default (T-95). */
+  /** Last explicit Antigravity permission choice; null keeps the new-user default (T-95). Synced with `agentPrefs.antigravity`. */
   antigravityFullAccess: boolean | null;
+  /** Generic per-agent preferences keyed by adapter id (T-97). */
+  agentPrefs: Record<string, AgentPreference>;
   /** Which system notifications to show (T16). */
   attentionPrefs: AttentionPrefs;
   /** The editor "Open in" offers first (T20); null means the first one found. */
@@ -106,6 +113,7 @@ interface PreferencesStore {
   setNewAgentMode: (mode: NewAgentMode) => void;
   setCodexFullAccess: (value: boolean) => void;
   setAntigravityFullAccess: (value: boolean) => void;
+  setAgentFullAccess: (agentId: string, value: boolean) => void;
   /** Claude and Codex tiles compact themselves at this many tokens; null leaves the agent's own default (shared/auto-compact.ts). */
   agentAutoCompactAt: number | null;
   setAgentAutoCompactAt: (value: number | null) => void;
@@ -185,6 +193,8 @@ interface SavedPrefs {
   codexFullAccess: boolean | null;
   /** Last explicit Antigravity permission choice; null keeps the new-user default (T-95). */
   antigravityFullAccess: boolean | null;
+  /** Generic per-agent preferences keyed by adapter id (T-97). */
+  agentPrefs: Record<string, AgentPreference>;
   /** Which system notifications to show (T16). */
   attentionPrefs: AttentionPrefs;
   defaultEditor: string | null;
@@ -212,6 +222,47 @@ function sanitizeAgentApprovals(value: unknown): Record<string, AgentApprovalCho
     if (path && (choice === "bypass" || choice === "ask")) out[path] = choice;
   }
   return out;
+}
+
+/**
+ * Loads `agentPrefs` and migrates legacy `codexFullAccess` / `antigravityFullAccess`
+ * fields without losing existing user choices.
+ */
+export function sanitizeAgentPrefs(
+  rawPrefs: unknown,
+  legacy: { codexFullAccess?: unknown; antigravityFullAccess?: unknown } = {},
+): Record<string, AgentPreference> {
+  const out: Record<string, AgentPreference> = {};
+  if (rawPrefs && typeof rawPrefs === "object" && !Array.isArray(rawPrefs)) {
+    for (const [agentId, entry] of Object.entries(rawPrefs as Record<string, unknown>)) {
+      if (!agentId || !entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const fullAccess = (entry as Record<string, unknown>).fullAccess;
+      if (typeof fullAccess === "boolean") {
+        out[agentId] = { fullAccess };
+      }
+    }
+  }
+  if (out.codex?.fullAccess === undefined && typeof legacy.codexFullAccess === "boolean") {
+    out.codex = { ...out.codex, fullAccess: legacy.codexFullAccess };
+  }
+  if (out.antigravity?.fullAccess === undefined && typeof legacy.antigravityFullAccess === "boolean") {
+    out.antigravity = { ...out.antigravity, fullAccess: legacy.antigravityFullAccess };
+  }
+  return out;
+}
+
+/**
+ * Resolves an agent's persisted Full-access preference, respecting both the
+ * generic `agentPrefs` map and the synced legacy fields.
+ */
+export function resolveAgentFullAccess(
+  prefs: Pick<PreferencesStore, "agentPrefs" | "codexFullAccess" | "antigravityFullAccess">,
+  agentId: string,
+): boolean | null {
+  if (agentId === "codex") return prefs.codexFullAccess;
+  if (agentId === "antigravity") return prefs.antigravityFullAccess;
+  const val = prefs.agentPrefs[agentId]?.fullAccess;
+  return typeof val === "boolean" ? val : null;
 }
 
 function sanitizePathList(value: unknown): string[] {
@@ -376,6 +427,10 @@ function loadPreferences(): SavedPrefs {
       const seenHints = sanitizeSeenHints(parsed.seenHints);
       const instructionsDeclined = sanitizePathList(parsed.instructionsDeclined);
       const agentApprovals = sanitizeAgentApprovals(parsed.agentApprovals);
+      const agentPrefs = sanitizeAgentPrefs(parsed.agentPrefs, {
+        codexFullAccess: parsed.codexFullAccess,
+        antigravityFullAccess: parsed.antigravityFullAccess,
+      });
 
       return {
         canvasBackgroundImage,
@@ -406,8 +461,9 @@ function loadPreferences(): SavedPrefs {
         seenHints,
         instructionsDeclined,
         agentApprovals,
-        codexFullAccess: typeof parsed.codexFullAccess === "boolean" ? parsed.codexFullAccess : null,
-        antigravityFullAccess: typeof parsed.antigravityFullAccess === "boolean" ? parsed.antigravityFullAccess : null,
+        codexFullAccess: typeof agentPrefs.codex?.fullAccess === "boolean" ? agentPrefs.codex.fullAccess : null,
+        antigravityFullAccess: typeof agentPrefs.antigravity?.fullAccess === "boolean" ? agentPrefs.antigravity.fullAccess : null,
+        agentPrefs,
         attentionPrefs: sanitizeAttentionPrefs(parsed.attentionPrefs),
         defaultEditor: typeof parsed.defaultEditor === "string" ? parsed.defaultEditor : null,
         lastManagerAgent: typeof parsed.lastManagerAgent === "string" ? parsed.lastManagerAgent : null,
@@ -450,6 +506,7 @@ function loadPreferences(): SavedPrefs {
     agentApprovals: {},
     codexFullAccess: null,
     antigravityFullAccess: null,
+    agentPrefs: {},
     attentionPrefs: DEFAULT_ATTENTION_PREFS,
     defaultEditor: null,
     lastManagerAgent: null,
@@ -571,6 +628,7 @@ function getSaveState(state: PreferencesStore): SavedPrefs {
     agentApprovals: state.agentApprovals,
     codexFullAccess: state.codexFullAccess,
     antigravityFullAccess: state.antigravityFullAccess,
+    agentPrefs: state.agentPrefs,
     attentionPrefs: state.attentionPrefs,
     defaultEditor: state.defaultEditor,
     lastManagerAgent: state.lastManagerAgent,
@@ -613,16 +671,26 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
   instructionsDeclined: initialPrefs.instructionsDeclined,
   agentApprovals: initialPrefs.agentApprovals,
   codexFullAccess: initialPrefs.codexFullAccess,
-  setCodexFullAccess: (codexFullAccess) => {
-    if (get().codexFullAccess === codexFullAccess) return;
-    set({ codexFullAccess });
-    savePreferences(getSaveState({ ...get(), codexFullAccess }));
-  },
   antigravityFullAccess: initialPrefs.antigravityFullAccess,
+  agentPrefs: initialPrefs.agentPrefs,
+  setAgentFullAccess: (agentId, value) => {
+    const prev = get();
+    const current = resolveAgentFullAccess(prev, agentId);
+    if (current === value && prev.agentPrefs[agentId]?.fullAccess === value) return;
+    const agentPrefs = { ...prev.agentPrefs, [agentId]: { ...prev.agentPrefs[agentId], fullAccess: value } };
+    const patch: Partial<PreferencesStore> = {
+      agentPrefs,
+      ...(agentId === "codex" ? { codexFullAccess: value } : {}),
+      ...(agentId === "antigravity" ? { antigravityFullAccess: value } : {}),
+    };
+    set(patch);
+    savePreferences(getSaveState({ ...get(), ...patch }));
+  },
+  setCodexFullAccess: (codexFullAccess) => {
+    get().setAgentFullAccess("codex", codexFullAccess);
+  },
   setAntigravityFullAccess: (antigravityFullAccess) => {
-    if (get().antigravityFullAccess === antigravityFullAccess) return;
-    set({ antigravityFullAccess });
-    savePreferences(getSaveState({ ...get(), antigravityFullAccess }));
+    get().setAgentFullAccess("antigravity", antigravityFullAccess);
   },
   attentionPrefs: initialPrefs.attentionPrefs,
   defaultEditor: initialPrefs.defaultEditor,

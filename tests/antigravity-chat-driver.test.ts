@@ -331,6 +331,10 @@ test("T-95: startup quota emits 5h + 7d rate_limit for the active model group, u
     window: "five_hour",
     group: "Claude and GPT models",
     secondary: { usedPercent: 90, resetsAt: "2026-12-11T10:00:00.000Z", window: "seven_day" },
+    windows: [
+      { kind: "session", window: "five_hour", usedPercent: 85, resetsAt: "2026-12-07T21:00:00.000Z", modelGroup: "Claude and GPT models" },
+      { kind: "weekly", window: "seven_day", usedPercent: 90, resetsAt: "2026-12-11T10:00:00.000Z", modelGroup: "Claude and GPT models" },
+    ],
   });
 
   const { child, events, d } = driver(null, { fetchQuota: async () => ({ ok: true, groups }) });

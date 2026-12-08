@@ -1,0 +1,246 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { ChatModeOption } from "../../shared/chat-events";
+import { CODEX_TOOLS_REQUIRING_APPROVAL } from "../../shared/agent-adapters";
+
+/**
+ * Unified ACP permission policy (Phase 1 / T-97).
+ *
+ * Shared across every ACP-backed harness (Antigravity, OpenCode, and future
+ * ACP Registry / custom agents) so security invariants, Full access, per-session
+ * Always allow, and symlink-safe workspace containment work identically everywhere.
+ */
+
+export type AcpRuntimeMode = "plan" | "default" | "auto-accept-edits" | "full-access";
+
+export const ACP_FULL_ACCESS_ID = "full-access";
+
+export const ACP_FULL_ACCESS_MODE: ChatModeOption = {
+  id: ACP_FULL_ACCESS_ID,
+  label: "Full access",
+  short: "Full",
+  description: "Runs edits and commands without asking",
+};
+
+/** Safety-gated tools that always prompt even under Full access or Always allow. */
+export const ACP_ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set([
+  ...CODEX_TOOLS_REQUIRING_APPROVAL,
+  "ask_question",
+  "ask_user",
+  "ExitPlanMode",
+]);
+
+/** Tool names / ACP kinds treated as file edits for workspace-scoped auto-accept. */
+const EDIT_TOOL_KINDS: ReadonlySet<string> = new Set(["edit", "delete", "move"]);
+const EDIT_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "Edit",
+  "Write",
+  "MultiEdit",
+  "NotebookEdit",
+  "Delete",
+  "Move",
+]);
+
+const PATH_INPUT_KEYS = [
+  "file_path",
+  "path",
+  "filePath",
+  "Path",
+  "AbsolutePath",
+  "TargetFile",
+  "destination",
+  "target",
+  "old_path",
+  "new_path",
+] as const;
+
+/** Inserts Full access right after Auto (or before Plan) when the agent offers modes. */
+export function withFullAccessMode(modes: readonly ChatModeOption[]): ChatModeOption[] {
+  if (modes.length === 0 || modes.some((m) => m.id === ACP_FULL_ACCESS_ID)) return [...modes];
+  const out = [...modes];
+  const afterAuto = out.findIndex((m) => m.id === "auto");
+  if (afterAuto >= 0) {
+    out.splice(afterAuto + 1, 0, ACP_FULL_ACCESS_MODE);
+    return out;
+  }
+  const beforePlan = out.findIndex((m) => m.id === "plan");
+  if (beforePlan >= 0) {
+    out.splice(beforePlan, 0, ACP_FULL_ACCESS_MODE);
+    return out;
+  }
+  out.push(ACP_FULL_ACCESS_MODE);
+  return out;
+}
+
+/** Strips MCP / namespace prefixes to recover the bare tool name. */
+export function bareToolName(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  const mcp = /^mcp__[^_]+__(.+)$/.exec(trimmed);
+  if (mcp) return mcp[1];
+  const slash = /[/:\.]([^/:.]+)$/.exec(trimmed);
+  return slash ? slash[1] : trimmed;
+}
+
+/**
+ * Whether Full access / Always allow may answer a permission ask without
+ * prompting the person. Explicit safety-gated tools (`browser_eval`, user
+ * questions, plan exits) always stay gated.
+ */
+export function acpFullAccessAllows(toolCall: unknown, toolName?: string): boolean {
+  const candidates: string[] = [];
+  if (typeof toolName === "string" && toolName.trim() !== "") candidates.push(toolName);
+  if (toolCall && typeof toolCall === "object") {
+    const call = toolCall as Record<string, unknown>;
+    for (const value of [call.name, call.title]) {
+      if (typeof value === "string" && value.trim() !== "") candidates.push(value);
+    }
+  }
+  for (const name of candidates) {
+    if (ACP_ALWAYS_ASK_TOOLS.has(name) || ACP_ALWAYS_ASK_TOOLS.has(bareToolName(name))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** What a session-scoped Always allow covers: exact shell command, or any other tool by name. */
+export function acpAllowKey(toolName: string, input: unknown): string {
+  if (
+    (toolName === "Shell" || toolName === "Bash") &&
+    input &&
+    typeof input === "object" &&
+    typeof (input as { command?: unknown }).command === "string"
+  ) {
+    return `${toolName}:${(input as { command: string }).command}`;
+  }
+  return toolName;
+}
+
+/**
+ * Resolves a path to its canonical real path, resolving symlinks on the
+ * nearest existing ancestor even when the target file doesn't exist yet.
+ */
+export function canonicalizePath(targetPath: string, baseDir?: string): string | null {
+  if (!targetPath || typeof targetPath !== "string") return null;
+  const trimmed = targetPath.trim();
+  if (!trimmed) return null;
+  const resolved = path.isAbsolute(trimmed)
+    ? path.resolve(trimmed)
+    : baseDir
+      ? path.resolve(baseDir, trimmed)
+      : path.resolve(trimmed);
+
+  const missingSegments: string[] = [];
+  let cursor = resolved;
+  while (true) {
+    try {
+      const real = fs.realpathSync.native(cursor);
+      return missingSegments.length > 0 ? path.join(real, ...missingSegments.reverse()) : real;
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        return resolved;
+      }
+      missingSegments.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+/**
+ * True when `targetPath` resolves (following symlinks) inside at least one
+ * canonicalized root in `roots`.
+ */
+export function isPathWithinRoots(
+  targetPath: string,
+  roots: readonly string[],
+  baseDir?: string,
+): boolean {
+  const canonicalTarget = canonicalizePath(targetPath, baseDir);
+  if (!canonicalTarget) return false;
+  for (const rawRoot of roots) {
+    const canonicalRoot = canonicalizePath(rawRoot);
+    if (!canonicalRoot) continue;
+    const prefix = canonicalRoot.endsWith(path.sep) ? canonicalRoot : `${canonicalRoot}${path.sep}`;
+    if (canonicalTarget === canonicalRoot || canonicalTarget.startsWith(prefix)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Collects target paths referenced by an ACP tool call's locations or input. */
+export function extractToolPaths(toolCall: unknown, input: unknown): string[] {
+  const paths = new Set<string>();
+  if (toolCall && typeof toolCall === "object") {
+    const call = toolCall as Record<string, unknown>;
+    if (Array.isArray(call.locations)) {
+      for (const loc of call.locations) {
+        if (loc && typeof loc === "object" && typeof (loc as { path?: unknown }).path === "string") {
+          const p = (loc as { path: string }).path.trim();
+          if (p) paths.add(p);
+        }
+      }
+    }
+  }
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const record = input as Record<string, unknown>;
+    for (const key of PATH_INPUT_KEYS) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim()) paths.add(value.trim());
+    }
+  }
+  return [...paths];
+}
+
+/** True when the tool call is a file-system edit/write/delete/move (never arbitrary shell execution). */
+export function isWorkspaceEditTool(toolName: string, toolCall: unknown): boolean {
+  if (toolCall && typeof toolCall === "object") {
+    const kind = (toolCall as { kind?: unknown }).kind;
+    if (kind === "execute") return false;
+    if (typeof kind === "string" && EDIT_TOOL_KINDS.has(kind)) return true;
+  }
+  return EDIT_TOOL_NAMES.has(toolName);
+}
+
+export interface AcpPermissionPolicyDecision {
+  decision: "allow" | "ask";
+  reason: "always-ask-tool" | "full-access" | "session-always-allow" | "workspace-edit" | "outside-workspace" | "prompt";
+  /** Whether the chat should emit an `auto_allowed` note when allowing. */
+  notify: boolean;
+}
+
+export interface AcpPermissionPolicyContext {
+  mode: string | null;
+  toolCall: unknown;
+  toolName: string;
+  input: unknown;
+  alwaysAllowed: ReadonlySet<string>;
+  workspaceRoots: readonly string[];
+  cwd: string;
+}
+
+/** Evaluates a single ACP permission ask against Feynest's unified policy. */
+export function evaluateAcpPermission(ctx: AcpPermissionPolicyContext): AcpPermissionPolicyDecision {
+  if (!acpFullAccessAllows(ctx.toolCall, ctx.toolName)) {
+    return { decision: "ask", reason: "always-ask-tool", notify: false };
+  }
+  if (ctx.mode === ACP_FULL_ACCESS_ID) {
+    return { decision: "allow", reason: "full-access", notify: true };
+  }
+  if (ctx.alwaysAllowed.has(acpAllowKey(ctx.toolName, ctx.input))) {
+    return { decision: "allow", reason: "session-always-allow", notify: false };
+  }
+  if (
+    (ctx.mode === "accept-edits" || ctx.mode === "auto-accept-edits") &&
+    isWorkspaceEditTool(ctx.toolName, ctx.toolCall)
+  ) {
+    const paths = extractToolPaths(ctx.toolCall, ctx.input);
+    if (paths.length > 0 && paths.every((p) => isPathWithinRoots(p, ctx.workspaceRoots, ctx.cwd))) {
+      return { decision: "allow", reason: "workspace-edit", notify: true };
+    }
+    return { decision: "ask", reason: "outside-workspace", notify: false };
+  }
+  return { decision: "ask", reason: "prompt", notify: false };
+}

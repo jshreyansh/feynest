@@ -56,9 +56,9 @@ export type ChatEvent =
   | { kind: "plan"; steps: PlanStep[] }
   /**
    * Where the account stands against its usage limit: fine, close to it, or
-   * out until `resetsAt` (ISO time). `secondary` carries a companion window
-   * (e.g. weekly alongside 5-hour) and `group` names the model bucket when
-   * an agent splits quota by model family (Antigravity).
+   * out until `resetsAt` (ISO time). `windows` carries the full set of active
+   * quota windows (5h session, 7d weekly, monthly, spend caps) while top-level
+   * fields + `secondary` remain populated for backwards compatibility (T-97).
    */
   | {
       kind: "rate_limit";
@@ -68,6 +68,7 @@ export type ChatEvent =
       window?: string;
       group?: string;
       secondary?: { resetsAt?: string; usedPercent?: number; window?: string };
+      windows?: UsageWindow[];
     }
   /**
    * The agent asks the person something (Claude's AskUserQuestion, Codex's
@@ -124,6 +125,29 @@ export interface ChatAttachmentInfo extends ChatAttachment {
 export interface ChatAttachResult {
   attachments: ChatAttachmentInfo[];
   errors: string[];
+}
+
+export type UsageWindowKind = "session" | "weekly" | "monthly" | "other";
+
+export interface UsageWindowSpend {
+  usedUsd: number;
+  limitUsd: number;
+}
+
+/** One active quota or budget window for an agent account or model group (T-97). */
+export interface UsageWindow {
+  kind: UsageWindowKind;
+  /** Optional display label override (e.g. "Monthly budget"). */
+  label?: string;
+  /** Protocol window token when known (e.g. "five_hour", "seven_day", "monthly", "300m"). */
+  window?: string;
+  usedPercent?: number;
+  resetsAt?: string;
+  /** Optional model group or model ids this window governs. */
+  modelGroup?: string;
+  modelIds?: string[];
+  /** Optional monetary spend cap for monthly API / BYOK budgets. */
+  spend?: UsageWindowSpend;
 }
 
 export interface PlanStep {

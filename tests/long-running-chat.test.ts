@@ -150,10 +150,50 @@ test("the usage limit names its window, from Claude's name or Codex's length, an
   const { en } = await import("../src/i18n/en");
   assert.equal(limitWindowMinutes("five_hour"), 300);
   assert.equal(limitWindowMinutes("seven_day_opus"), 7 * 1440);
+  assert.equal(limitWindowMinutes("monthly"), 30 * 1440);
+  assert.equal(limitWindowMinutes("daily"), 1440);
   assert.equal(limitWindowMinutes("300m"), 300);
   assert.equal(limitWindowMinutes("overage"), null);
   assert.equal(limitWindowMinutes(undefined), null);
   assert.equal(en.chat_limit_window(300), "5-hour");
   assert.equal(en.chat_limit_window(10080), "weekly");
   assert.deepEqual([limitTone(1), limitTone(80), limitTone(95)], ["muted", "amber", "red"]);
+});
+
+test("T-97: UsageWindow[] normalizes legacy + multi-window quotas (5h, weekly, monthly, spend) and picks the tightest ring window", async () => {
+  const { formatSpend, normalizeUsageWindows, primaryUsageWindow } = await import("../src/toolbar/chat/longRunningModel");
+  const { reduceChat, EMPTY_TRANSCRIPT } = await import("../shared/chat-transcript");
+
+  // Legacy primary + secondary fields synthesize UsageWindow[] cleanly.
+  const legacy = reduceChat(EMPTY_TRANSCRIPT, {
+    kind: "rate_limit",
+    status: "ok",
+    usedPercent: 25,
+    window: "five_hour",
+    resetsAt: "2026-12-08T16:00:00Z",
+    secondary: { usedPercent: 60, window: "seven_day", resetsAt: "2026-12-12T00:00:00Z" },
+  });
+  assert.deepEqual(normalizeUsageWindows(legacy.limit), [
+    { kind: "session", window: "five_hour", usedPercent: 25, resetsAt: "2026-12-08T16:00:00Z" },
+    { kind: "weekly", window: "seven_day", usedPercent: 60, resetsAt: "2026-12-12T00:00:00Z" },
+  ]);
+  assert.equal(primaryUsageWindow(legacy.limit)?.usedPercent, 25);
+
+  // Explicit windows[] with monthly spend cap computes usedPercent from spend and promotes an exhausted window.
+  const multi = reduceChat(EMPTY_TRANSCRIPT, {
+    kind: "rate_limit",
+    status: "limited",
+    windows: [
+      { kind: "session", window: "five_hour", usedPercent: 40 },
+      { kind: "weekly", window: "seven_day", usedPercent: 100, resetsAt: "2026-12-12T00:00:00Z" },
+      { kind: "monthly", label: "Monthly API budget", spend: { usedUsd: 14.2, limitUsd: 50 } },
+    ],
+  });
+  const normalized = normalizeUsageWindows(multi.limit);
+  assert.equal(normalized.length, 3);
+  assert.equal(normalized[2].usedPercent, 28);
+  assert.equal(primaryUsageWindow(multi.limit)?.kind, "weekly");
+  assert.equal(primaryUsageWindow(multi.limit)?.usedPercent, 100);
+  assert.equal(formatSpend({ usedUsd: 14.2, limitUsd: 50 }), "$14.20 / $50.00");
+  assert.equal(formatSpend({ usedUsd: 120, limitUsd: 200 }), "$120 / $200");
 });

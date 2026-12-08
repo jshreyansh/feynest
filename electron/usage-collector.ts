@@ -110,6 +110,8 @@ const PRICING: Record<string, Pricing> = {
 export interface UsageRecord {
   ts: string;
   msgId: string;
+  /** Harness that ran this turn (e.g. "claude", "codex", "antigravity", "opencode", "kimi", "wuu"). */
+  harness?: string;
   model: string;
   input: number;
   output: number;
@@ -296,13 +298,39 @@ function perfLog(label: string, details: Record<string, unknown>) {
  */
 export const ANTIGRAVITY_MODEL_PREFIX = "antigravity:";
 
+/**
+ * Strips any harness prefix (`antigravity:`, `opencode:`) and provider slash
+ * namespace (`anthropic/`, `openrouter/anthropic/`, `openai/`) so pricing
+ * always resolves by model family first regardless of harness (T-97).
+ */
+export function normalizeModelForPricing(rawModel: string): string {
+  let model = rawModel.trim().toLowerCase();
+  const colonIdx = model.indexOf(":");
+  if (colonIdx > 0) model = model.slice(colonIdx + 1);
+  const slashIdx = model.lastIndexOf("/");
+  if (slashIdx >= 0) model = model.slice(slashIdx + 1);
+  return model;
+}
+
+/** Resolves the harness that produced a usage record (explicit field or model prefix). */
+export function resolveUsageHarness(record: Pick<UsageRecord, "harness" | "model">): string {
+  if (record.harness) return record.harness;
+  if (record.model.startsWith(ANTIGRAVITY_MODEL_PREFIX)) return "antigravity";
+  const m = record.model.toLowerCase();
+  if (m === "kimi") return "kimi";
+  if (m === "wuu") return "wuu";
+  if (m.startsWith("claude")) return "claude";
+  if (m.startsWith("gpt") || m.startsWith("o3") || m.startsWith("o4") || m === "codex") return "codex";
+  return "other";
+}
+
 function matchPricing(model: string) {
-  if (model.startsWith(ANTIGRAVITY_MODEL_PREFIX)) model = model.slice(ANTIGRAVITY_MODEL_PREFIX.length);
-  if (PRICING[model]) return PRICING[model];
+  const normalized = normalizeModelForPricing(model);
+  if (PRICING[normalized]) return PRICING[normalized];
   for (const key of Object.keys(PRICING)
     .filter((candidate) => candidate !== "default")
     .sort((a, b) => b.length - a.length)) {
-    if (model.startsWith(key)) return PRICING[key];
+    if (normalized.startsWith(key)) return PRICING[key];
   }
   return PRICING.default;
 }
@@ -689,6 +717,7 @@ export function parseKimiWireFile(
     records.push({
       ts: tsClean,
       msgId: `${path.basename(path.dirname(filePath))}:status:${eventIndex}`,
+      harness: "kimi",
       model: "kimi",
       input: inputOther,
       output,
@@ -767,6 +796,7 @@ export function parseAntigravityTranscript(
     records.push({
       ts: tsClean,
       msgId: `${conversationId}:step:${String(obj.step_index ?? records.length)}`,
+      harness: "antigravity",
       model: `${ANTIGRAVITY_MODEL_PREFIX}${model}`,
       input: count(obj.input_tokens),
       output: count(obj.output_tokens),
@@ -845,6 +875,7 @@ export function parseWuuSession(
     records.push({
       ts: tsClean,
       msgId: `${path.basename(filePath, ".jsonl")}:usage:${eventIndex}`,
+      harness: "wuu",
       model: "wuu",
       input: inputTokens,
       output: outputTokens,
@@ -917,6 +948,7 @@ export function parseClaudeSession(
     byMsgId.set(msgId, {
       ts: tsClean,
       msgId,
+      harness: "claude",
       model,
       input: (u.input_tokens as number) ?? 0,
       output: (u.output_tokens as number) ?? 0,
@@ -1040,6 +1072,7 @@ export function parseCodexSession(
     records.push({
       ts: tsClean,
       msgId: `${path.basename(filePath)}:token:${tokenEventIndex}`,
+      harness: "codex",
       model: currentModel,
       input: Math.max(0, inputTotal - cachedInput),
       // Reasoning output is billed as output usage for cost accounting.

@@ -32,9 +32,11 @@ import { useCanvasStore } from "../stores/canvasStore";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import {
+  resolveAgentFullAccess,
   usePreferencesStore,
   type TerminalRendererMode,
 } from "../stores/preferencesStore";
+import { agentSupportsStickyFullAccess } from "../../shared/agent-adapters";
 import { useProjectStore } from "../stores/projectStore";
 import { sessionHeldByOtherTerminal } from "../actions/terminalLookup";
 import { useTerminalFindStore } from "../stores/terminalFindStore";
@@ -788,7 +790,7 @@ async function syncPermissionMode(
     if (runtime.disposed || shouldBypass === null) return;
     if (shouldBypass !== !!runtime.meta.terminal.autoApprove) {
       setAutoApprove(runtime, shouldBypass);
-      if (type === "codex") usePreferencesStore.getState().setCodexFullAccess(shouldBypass);
+      if (agentSupportsStickyFullAccess(type)) usePreferencesStore.getState().setAgentFullAccess(type, shouldBypass);
     }
   } catch (error) {
     console.error("[terminalRuntime] failed to sync permission mode:", error);
@@ -2477,12 +2479,12 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
     // allows it (T15.1); with "ask", it starts with approvals on.
     const project = useProjectStore.getState().projects.find((p) => p.id === runtime.meta.projectId);
     const projectPath = project?.path ?? runtime.meta.worktreePath;
+    const prefs = usePreferencesStore.getState();
     const approval = launchApproval(
       !!runtime.meta.terminal.autoApprove,
       hasBypassArgs(runtime.meta.terminal.type),
-      answered ?? usePreferencesStore.getState().agentApprovals[projectPath] ??
-        (runtime.meta.terminal.type === "codex" && usePreferencesStore.getState().codexFullAccess === true ? "bypass" : undefined) ??
-        (runtime.meta.terminal.type === "antigravity" && usePreferencesStore.getState().antigravityFullAccess === true ? "bypass" : undefined),
+      answered ?? prefs.agentApprovals[projectPath] ??
+        (agentSupportsStickyFullAccess(runtime.meta.terminal.type) && resolveAgentFullAccess(prefs, runtime.meta.terminal.type) === true ? "bypass" : undefined),
     );
     if (approval === "needs-answer") {
       void requestAgentApproval(projectPath, project?.name ?? projectPath).then((choice) => doSpawn(choice));

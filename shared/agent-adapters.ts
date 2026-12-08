@@ -152,6 +152,38 @@ export type McpInjection =
   | "env-config"
   | "shared-config-file";
 
+export type AgentProtocol = "stream-json" | "codex-app-server" | "acp" | "pty-only";
+
+export type AgentQuotaSource = "stream" | "cli-usage" | "http" | "none";
+
+export type AgentRuntimeModeId = "plan" | "default" | "auto-accept-edits" | "full-access";
+
+/**
+ * Capability manifest for an agent harness (Phase 1 / T-97). Pure metadata
+ * shared between main and renderer so feature checks read one source of truth
+ * instead of scattering per-agent conditionals across the codebase.
+ */
+export interface AgentAdapterCapabilities {
+  /** Structured protocol used for chat mode, or `pty-only` for terminal-only CLIs. */
+  protocol: AgentProtocol;
+  /** Whether Feynest can run this harness in Chat mode as well as Terminal. */
+  chat: boolean;
+  /** Whether the driver replays session history over its protocol on load. */
+  replaysHistory: boolean;
+  /** Whether an explicit Full-access choice persists across new tiles and chats. */
+  stickyFullAccess: boolean;
+  /** Default non-full-access mode to restore when leaving Full access or Plan. */
+  defaultSafeMode: string;
+  /** Canonical runtime permission modes this harness supports. */
+  modes: readonly AgentRuntimeModeId[];
+  /** Whether this harness natively offers models from multiple vendors. */
+  multiModel: boolean;
+  /** Where account quota/rate-limit windows come from. */
+  quotaSource: AgentQuotaSource;
+  /** Whether the protocol accepts Feynest's memory brief natively (e.g. ACP _meta). */
+  protocolMemoryBrief?: boolean;
+}
+
 export interface AgentAdapter {
   /** Matches the terminal type (src/types TerminalType). */
   id: string;
@@ -161,6 +193,8 @@ export interface AgentAdapter {
   /** Prints the CLI's version, for detection. */
   versionArgs: readonly string[];
   mcpInjection: McpInjection | null;
+  /** Declarative capabilities for chat, permissions, quotas and history replay. */
+  capabilities?: AgentAdapterCapabilities;
   /** How it's given the tools differs by version, so the caller reads it first (LaunchContext.version). */
   launchDependsOnVersion?: true;
   /**
@@ -173,6 +207,9 @@ export interface AgentAdapter {
     context: LaunchContext,
   ) => AgentLaunchPlan;
 }
+
+/** Alias highlighting the capability-bearing adapter contract (T-97). */
+export type AgentAdapterManifest = AgentAdapter;
 
 export interface LaunchContext {
   terminalId: string;
@@ -218,6 +255,16 @@ const claude: AgentAdapter = {
   displayName: "Claude Code",
   command: "claude",
   versionArgs: ["--version"],
+  capabilities: {
+    protocol: "stream-json",
+    chat: true,
+    replaysHistory: false,
+    stickyFullAccess: false,
+    defaultSafeMode: "default",
+    modes: ["plan", "default", "auto-accept-edits", "full-access"],
+    multiModel: false,
+    quotaSource: "stream",
+  },
   // Claude Code merges --mcp-config with the servers the user already has, so
   // this adds the bridge without hiding anything. The file is per terminal
   // rather than a global ~/.claude.json registration — see the removed
@@ -281,6 +328,16 @@ const codex: AgentAdapter = {
   displayName: "Codex",
   command: "codex",
   versionArgs: ["--version"],
+  capabilities: {
+    protocol: "codex-app-server",
+    chat: true,
+    replaysHistory: false,
+    stickyFullAccess: true,
+    defaultSafeMode: "auto",
+    modes: ["plan", "default", "auto-accept-edits", "full-access"],
+    multiModel: false,
+    quotaSource: "stream",
+  },
   // Codex has no --mcp-config; each `-c` overrides one dotted key of
   // ~/.codex/config.toml for this run only. The file is never written, and
   // the user's own mcp_servers entries load alongside (verified against
@@ -400,6 +457,16 @@ const opencode: AgentAdapter = {
   displayName: "OpenCode",
   command: "opencode",
   versionArgs: ["--version"],
+  capabilities: {
+    protocol: "acp",
+    chat: true,
+    replaysHistory: true,
+    stickyFullAccess: true,
+    defaultSafeMode: "build",
+    modes: ["plan", "default", "auto-accept-edits", "full-access"],
+    multiModel: true,
+    quotaSource: "none",
+  },
   // OpenCode merges OPENCODE_CONFIG_CONTENT over its config files, so the
   // bridge rides in the environment and nothing is written. Verified against
   // opencode 1.18.29 with `opencode mcp list`, which starts the server:
@@ -487,6 +554,17 @@ const antigravity: AgentAdapter = {
   displayName: "Antigravity",
   command: "agy",
   versionArgs: ["--version"],
+  capabilities: {
+    protocol: "acp",
+    chat: true,
+    replaysHistory: true,
+    stickyFullAccess: true,
+    defaultSafeMode: "auto",
+    modes: ["plan", "default", "auto-accept-edits", "full-access"],
+    multiModel: true,
+    quotaSource: "cli-usage",
+    protocolMemoryBrief: true,
+  },
   // Antigravity CLI (Google's successor to the retired Gemini CLI) reads MCP servers only
   // from ~/.gemini/config/mcp_config.json, which the Antigravity IDE shares;
   // it has no per-run flag or variable for another file, and a project-local
@@ -575,6 +653,26 @@ export function findAgentAdapter(id: string | undefined): AgentAdapter | null {
 
 export function listAgentAdapters(): readonly AgentAdapter[] {
   return ADAPTERS;
+}
+
+/** The declared capabilities for an agent id, or null when unknown. */
+export function agentCapabilities(id: string | undefined): AgentAdapterCapabilities | null {
+  return findAgentAdapter(id)?.capabilities ?? null;
+}
+
+/** Whether Feynest supports running this agent in structured Chat mode. */
+export function agentSupportsChat(id: string | undefined): boolean {
+  return agentCapabilities(id)?.chat ?? false;
+}
+
+/** Whether this agent replays session history over its protocol on load. */
+export function agentReplaysHistory(id: string | undefined): boolean {
+  return agentCapabilities(id)?.replaysHistory ?? false;
+}
+
+/** Whether explicit Full-access choices persist for this agent across new tiles/chats. */
+export function agentSupportsStickyFullAccess(id: string | undefined): boolean {
+  return agentCapabilities(id)?.stickyFullAccess ?? false;
 }
 
 /**

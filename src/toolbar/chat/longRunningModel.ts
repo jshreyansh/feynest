@@ -1,4 +1,5 @@
 import type { ChatTranscript } from "../../../shared/chat-transcript";
+import type { UsageWindow, UsageWindowKind, UsageWindowSpend } from "../../../shared/chat-events";
 
 /**
  * The parts of a long chat that aren't messages: what's queued to send,
@@ -61,14 +62,80 @@ export function resetLabel(iso: string | undefined, now = new Date()): string | 
 
 /**
  * How long a usage limit's window runs, in minutes: Claude names it
- * (`five_hour`, `seven_day`, `seven_day_opus`), Codex gives its length.
+ * (`five_hour`, `seven_day`, `seven_day_opus`), Codex gives its length,
+ * and monthly/daily budget windows map to standard durations (T-97).
  */
 export function limitWindowMinutes(window: string | undefined): number | null {
   if (!window) return null;
   if (window.startsWith("five_hour")) return 300;
   if (window.startsWith("seven_day")) return 7 * 1440;
+  if (window.startsWith("monthly") || window === "month" || window === "30d") return 30 * 1440;
+  if (window.startsWith("daily") || window === "day" || window === "24h") return 1440;
   const minutes = /^(\d+)m$/.exec(window);
   return minutes ? Number(minutes[1]) : null;
+}
+
+function inferWindowKind(window: string | undefined): UsageWindowKind {
+  if (!window) return "other";
+  if (window.startsWith("five_hour") || /^\d+m$/.test(window)) return "session";
+  if (window.startsWith("seven_day") || window.includes("week")) return "weekly";
+  if (window.startsWith("monthly") || window === "month" || window === "30d") return "monthly";
+  return "other";
+}
+
+/**
+ * Normalizes a transcript's `limit` into a uniform list of `UsageWindow`
+ * entries, whether emitted via the new `windows[]` field or legacy
+ * `usedPercent`/`secondary` fields (T-97).
+ */
+export function normalizeUsageWindows(limit: ChatTranscript["limit"]): UsageWindow[] {
+  if (!limit) return [];
+  if (limit.windows && limit.windows.length > 0) {
+    return limit.windows.map((w) => {
+      if (w.usedPercent !== undefined) return w;
+      if (w.spend && w.spend.limitUsd > 0) {
+        return { ...w, usedPercent: Math.min(100, Math.round((w.spend.usedUsd / w.spend.limitUsd) * 100)) };
+      }
+      return w;
+    });
+  }
+  const out: UsageWindow[] = [];
+  if (limit.usedPercent !== undefined || limit.window || limit.resetsAt) {
+    out.push({
+      kind: inferWindowKind(limit.window),
+      ...(limit.window ? { window: limit.window } : {}),
+      ...(limit.usedPercent !== undefined ? { usedPercent: limit.usedPercent } : {}),
+      ...(limit.resetsAt ? { resetsAt: limit.resetsAt } : {}),
+      ...(limit.group ? { modelGroup: limit.group } : {}),
+    });
+  }
+  if (limit.secondary && (limit.secondary.usedPercent !== undefined || limit.secondary.window || limit.secondary.resetsAt)) {
+    out.push({
+      kind: inferWindowKind(limit.secondary.window),
+      ...(limit.secondary.window ? { window: limit.secondary.window } : {}),
+      ...(limit.secondary.usedPercent !== undefined ? { usedPercent: limit.secondary.usedPercent } : {}),
+      ...(limit.secondary.resetsAt ? { resetsAt: limit.secondary.resetsAt } : {}),
+      ...(limit.group ? { modelGroup: limit.group } : {}),
+    });
+  }
+  return out;
+}
+
+/** Picks the tightest active window with a percentage for the composer ring. */
+export function primaryUsageWindow(limit: ChatTranscript["limit"]): UsageWindow | null {
+  const windows = normalizeUsageWindows(limit).filter((w) => w.usedPercent !== undefined);
+  if (windows.length === 0) return null;
+  // If any window is already exhausted (>=100%), highlight it first; otherwise
+  // keep the primary (first) window unless another is closer to exhaustion.
+  const exhausted = windows.find((w) => (w.usedPercent ?? 0) >= 100);
+  if (exhausted) return exhausted;
+  return windows[0];
+}
+
+/** Formats a monetary budget window (`$14.20 / $50.00`). */
+export function formatSpend(spend: UsageWindowSpend): string {
+  const fmt = (n: number) => `$${n.toFixed(n >= 100 ? 0 : 2)}`;
+  return `${fmt(spend.usedUsd)} / ${fmt(spend.limitUsd)}`;
 }
 
 /** The usage limit's tone: calm, getting close, nearly out. */

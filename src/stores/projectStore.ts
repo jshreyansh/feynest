@@ -23,7 +23,8 @@ import {
   findNextVisibleTerminalId,
 } from "./projectFocus.ts";
 import { useWorkspaceStore } from "./workspaceStore.ts";
-import { usePreferencesStore } from "./preferencesStore.ts";
+import { resolveAgentFullAccess, usePreferencesStore } from "./preferencesStore.ts";
+import { agentSupportsStickyFullAccess } from "../../shared/agent-adapters.ts";
 import { logSlowRendererPath } from "../utils/devPerf.ts";
 import { useSelectionStore } from "./selectionStore.ts";
 import {
@@ -245,8 +246,10 @@ export function createTerminal(
   // default from tileDimensionsStore, so a fresh install gets a sensible
   // size on first launch.
   const preferences = usePreferencesStore.getState();
-  if (type === "codex" && autoApprove === undefined && preferences.codexFullAccess !== null) autoApprove = preferences.codexFullAccess;
-  if (type === "antigravity" && autoApprove === undefined && preferences.antigravityFullAccess !== null) autoApprove = preferences.antigravityFullAccess;
+  if (autoApprove === undefined && agentSupportsStickyFullAccess(type)) {
+    const saved = resolveAgentFullAccess(preferences, type);
+    if (saved !== null) autoApprove = saved;
+  }
   const stored = preferences.defaultTerminalSize;
   let w: number;
   let h: number;

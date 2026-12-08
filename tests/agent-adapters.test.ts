@@ -10,6 +10,10 @@ import path from "node:path";
 
 import {
   AgentCapabilityError,
+  agentCapabilities,
+  agentReplaysHistory,
+  agentSupportsChat,
+  agentSupportsStickyFullAccess,
   applyLaunchPlan,
   findAgentAdapter,
   listAgentAdapters,
@@ -882,4 +886,27 @@ test("only main makes credentials: a launch passes on the one it's given, and ma
   assert.match(given!.files[0].contents, /"FEYNEST_TERMINAL_TOKEN":"from-the-shell"/);
   const none = prepareBridgeLaunch(base);
   assert.doesNotMatch(none!.files[0].contents, /FEYNEST_TERMINAL_TOKEN/);
+});
+
+test("T-97: every built-in adapter declares a complete AgentAdapterManifest capability record", () => {
+  for (const adapter of listAgentAdapters()) {
+    const caps = agentCapabilities(adapter.id);
+    assert.ok(caps, `missing capabilities for ${adapter.id}`);
+    assert.equal(agentSupportsChat(adapter.id), true);
+    assert.ok(caps.modes.includes("full-access"));
+  }
+  assert.equal(agentCapabilities("claude")?.protocol, "stream-json");
+  assert.equal(agentCapabilities("codex")?.protocol, "codex-app-server");
+  assert.equal(agentCapabilities("opencode")?.protocol, "acp");
+  assert.equal(agentCapabilities("antigravity")?.protocol, "acp");
+  assert.equal(agentCapabilities("antigravity")?.protocolMemoryBrief, true);
+  assert.equal(agentReplaysHistory("opencode"), true);
+  assert.equal(agentReplaysHistory("antigravity"), true);
+  assert.equal(agentReplaysHistory("claude"), false);
+  assert.equal(agentReplaysHistory("codex"), false);
+  assert.equal(agentSupportsStickyFullAccess("codex"), true);
+  assert.equal(agentSupportsStickyFullAccess("antigravity"), true);
+  assert.equal(agentSupportsStickyFullAccess("opencode"), true);
+  assert.equal(agentSupportsStickyFullAccess("claude"), false);
+  assert.equal(agentSupportsChat("shell"), false);
 });

@@ -305,3 +305,26 @@ test("Antigravity permission default is unset for new users and explicit choices
   reloaded.usePreferencesStore.getState().setAntigravityFullAccess(false);
   assert.equal(JSON.parse(localStorage.getItem(STORAGE_KEY)!).antigravityFullAccess, false);
 });
+
+test("T-97: agentPrefs migrates legacy codexFullAccess/antigravityFullAccess and persists generic agents", async () => {
+  installLocalStorage();
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ codexFullAccess: true, antigravityFullAccess: false }),
+  );
+  const loaded = await loadPreferencesStoreModule("agent-prefs-migrate-t97");
+  assert.equal(loaded.usePreferencesStore.getState().agentPrefs.codex?.fullAccess, true);
+  assert.equal(loaded.usePreferencesStore.getState().agentPrefs.antigravity?.fullAccess, false);
+  assert.equal(loaded.resolveAgentFullAccess(loaded.usePreferencesStore.getState(), "codex"), true);
+  assert.equal(loaded.resolveAgentFullAccess(loaded.usePreferencesStore.getState(), "antigravity"), false);
+  assert.equal(loaded.resolveAgentFullAccess(loaded.usePreferencesStore.getState(), "opencode"), null);
+
+  loaded.usePreferencesStore.getState().setAgentFullAccess("opencode", true);
+  assert.equal(loaded.resolveAgentFullAccess(loaded.usePreferencesStore.getState(), "opencode"), true);
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+  assert.equal(saved.agentPrefs.opencode.fullAccess, true);
+
+  const reloaded = await loadPreferencesStoreModule("agent-prefs-reloaded-t97");
+  assert.equal(reloaded.resolveAgentFullAccess(reloaded.usePreferencesStore.getState(), "opencode"), true);
+  assert.equal(reloaded.resolveAgentFullAccess(reloaded.usePreferencesStore.getState(), "codex"), true);
+});

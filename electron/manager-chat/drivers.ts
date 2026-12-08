@@ -1,23 +1,12 @@
-import { acpUsage } from "../../shared/chat-usage";
 import { advertisedCompact } from "../../shared/chat-context";
 import { randomUUID } from "node:crypto";
 import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from "node:child_process";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
 import { withMentions } from "../../shared/chat-attachments";
-import {
-  acpCapabilities,
-  acpConfigChanges,
-  acpPermissionOutcome,
-  acpPrompt,
-  acpStopOutcome,
-  acpTurnEnded,
-  ACP_PLAN_PREFIX,
-  createAcpStreamState,
-  parseAcpPermission,
-  parseAcpUpdate,
-} from "../../shared/chat-stream-acp";
 import type { ChatJobPatch } from "../../shared/chat-jobs";
+import type { AcpStreamState } from "../../shared/chat-stream-acp";
 import { AcpTerminalError, AcpTerminals, commandLabel, type TerminalSpawn } from "./acp-terminals";
+import { startAcpDriver } from "./acp-driver";
 import { readOpenCodeShellEnds } from "./opencode-shells";
 import { elicitationResult, type Elicitation } from "../../shared/chat-elicitation";
 import {
@@ -72,6 +61,10 @@ export interface DriverOptions {
   /** Extra arguments: Feynest's bridge wiring from the agent's adapter. */
   bridgeArgs: readonly string[];
   cwd: string;
+  /** Additional workdesk folder roots allowed for workspace-scoped auto-edits (T-97). */
+  extraRoots?: readonly string[];
+  /** Rendered Feynest memory brief for protocols that accept native system-prompt append (T-97). */
+  memoryBrief?: string | null;
   env: Record<string, string>;
   /** The session to resume, or null for a new one. */
   sessionId: string | null;
@@ -734,40 +727,9 @@ const SHELL_END_SLACK_MS = 60_000;
 const JOB_TAIL_BYTES = 64 * 1024;
 
 export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriverDeps = {}): ChatDriver {
-  const state = createAcpStreamState();
-  let nextId = 0;
-  let exited = false;
-  /** Feynest asked it to stop: OpenCode leaves with code 130 then, which isn't a failure. */
-  let stopping = false;
-  let ready = false;
-  let running = false;
-  /** While a session loads, its replay is collected here rather than shown. */
-  let replay: ChatEvent[] | null = null;
-  let configOptions: unknown = null;
-  /** Each model's efforts, as seen while it was in use (OpenCode lists the current model's only). */
-  const knownEfforts = new Map<string, string[]>();
-  let settings: ChatSettings = { model: null, effort: null, mode: null };
-  let chosen: Partial<ChatSettings> = {};
-  /** The mode before Plan, to go back to when a plan is carried out. */
-  let beforePlan: string | null = null;
-  let planSeq = 0;
-  /** An approved plan, carried out once the mode to work in is set (or shortly after). */
-  let implementTimer: ReturnType<typeof setTimeout> | null = null;
-  const queued: Array<{ text: string; attachments: readonly ChatAttachment[] }> = [];
-  const pending = new Map<number, (result: { result?: unknown; error?: { code?: number; message?: string } }) => void>();
-  const err = stderrTail();
-
-  const child = options.spawn(options.command, ["acp", ...options.bridgeArgs], { cwd: options.cwd, env: options.env });
-
-  const writeMessage = (message: Record<string, unknown>) => {
-    if (!exited && child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-  };
-  const request = (method: string, params: unknown): Promise<{ result?: unknown; error?: { code?: number; message?: string } }> =>
-    new Promise((resolve) => {
-      const id = ++nextId;
-      pending.set(id, resolve);
-      writeMessage({ id, method, params });
-    });
+  let acpState: AcpStreamState | null = null;
+  let currentSessionId: string | null = options.sessionId;
+  let closing = false;
   const jobEvent = (job: ChatJobPatch) => options.emit({ kind: "job", job, at: new Date().toISOString() });
 
   /**
@@ -776,11 +738,11 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
    */
   const terminals = new AcpTerminals({
     root: options.cwd,
-    sessionId: () => state.sessionId,
+    sessionId: () => acpState?.sessionId ?? currentSessionId,
     env: options.env,
     ...(deps.terminalSpawn ? { spawn: deps.terminalSpawn } : {}),
     onStart: (id, command, args) => {
-      state.terminals.set(id, null);
+      acpState?.terminals.set(id, null);
       jobEvent({ id, kind: "shell", name: commandLabel(command, args), state: "running", canStop: true, live: true });
     },
     onExit: (id, status, endedBy) =>
@@ -789,10 +751,16 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
         state: endedBy ? "stopped" : status.exitCode === 0 ? "done" : "failed",
         exitCode: status.exitCode,
         // Ended because the agent went, not by itself or by a Stop.
-        ...(endedBy === "feynest" && (stopping || exited) ? { cutOff: true } : {}),
+        ...(endedBy === "feynest" && closing ? { cutOff: true } : {}),
       }),
   });
-  const answerTerminal = async (rpcId: number | string, method: string, params: unknown) => {
+
+  const answerTerminal = async (
+    rpcId: number | string,
+    method: string,
+    params: unknown,
+    writeMessage: (message: Record<string, unknown>) => void,
+  ) => {
     try {
       const result =
         method === "terminal/create" ? await terminals.create(params)
@@ -846,228 +814,48 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
     }
   };
 
-  const emitAll = (events: ChatEvent[]) => {
-    // A loaded session's background shells ended with the OpenCode that ran them.
-    if (replay) {
-      replay.push(...events.filter((e) => e.kind !== "job"));
-      return;
-    }
-    for (const event of events) {
-      if (event.kind !== "job") {
-        options.emit(event);
-        continue;
+  return startAcpDriver(options, {
+    name: "OpenCode",
+    logPrefix: "opencode",
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: true },
+    underlyingModeForFullAccess: ["build", "auto", "default"],
+    defaultExitPlanMode: "build",
+    onSessionReady: ({ sessionId }) => {
+      currentSessionId = sessionId;
+    },
+    onAgentMessage: (message, writeMessage, state) => {
+      acpState = state;
+      if (state.sessionId) currentSessionId = state.sessionId;
+      if (
+        typeof message.method === "string" &&
+        message.method.startsWith("terminal/") &&
+        (typeof message.id === "number" || typeof message.id === "string")
+      ) {
+        void answerTerminal(message.id, message.method, message.params ?? {}, writeMessage);
+        return true;
       }
-      if (event.job.kind === "shell" && event.job.state === "running" && !state.terminals.has(event.job.id)) watchShell(event.job.id);
-      options.emit({ ...event, at: event.at ?? new Date().toISOString() });
-    }
-  };
-  const fail = (message: string) => options.emit({ kind: "turn_ended", outcome: "error", error: message });
-
-  /** What the session offers and what's in use, said again after it changes (a model brings its own efforts). */
-  const announce = () => {
-    const caps = acpCapabilities(configOptions, knownEfforts);
-    options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes });
-    settings = caps.settings;
-    options.emit({ kind: "settings", settings });
-  };
-
-  /**
-   * Sets what the person picked on the session: the model first, then each
-   * other option against the options as they then stand.
-   */
-  const applyChosen = async (change: Partial<ChatSettings>) => {
-    if (change.mode === "plan" && settings.mode !== "plan") beforePlan = settings.mode;
-    for (const key of ["model", "effort", "mode"] as const) {
-      if (change[key] === undefined) continue;
-      for (const { configId, value } of acpConfigChanges(configOptions, { [key]: change[key] })) {
-        const set = await request("session/set_config_option", { sessionId: state.sessionId, configId, value });
-        if (set.error) {
-          fail(set.error.message ?? `OpenCode didn't change its ${configId}.`);
-          continue;
+      return false;
+    },
+    onEmitEvent: (event, isReplay, state) => {
+      acpState = state;
+      // A loaded session's background shells ended with the OpenCode that ran them.
+      if (isReplay && event.kind === "job") return null;
+      if (event.kind === "job") {
+        if (event.job.kind === "shell" && event.job.state === "running" && !state.terminals.has(event.job.id)) {
+          watchShell(event.job.id);
         }
-        const next = (set.result as { configOptions?: unknown } | undefined)?.configOptions;
-        if (next) configOptions = next;
+        return { ...event, at: event.at ?? new Date().toISOString() };
       }
-    }
-    announce();
-  };
-
-  /** Carries out the approved plan: out of Plan, then Codex's and Claude's words for it. */
-  const implementPlan = async () => {
-    if (implementTimer) clearTimeout(implementTimer);
-    implementTimer = null;
-    if (settings.mode === "plan") await applyChosen({ mode: beforePlan && beforePlan !== "plan" ? beforePlan : "build" });
-    const text = "Implement the plan.";
-    options.emit({ kind: "user_message", id: randomUUID(), text, at: new Date().toISOString() });
-    send(text, []);
-  };
-
-  const prompt = async (text: string, attachments: readonly ChatAttachment[]) => {
-    running = true;
-    state.lastReply = "";
-    const planning = settings.mode === "plan" && text !== "/compact";
-    const done = await request("session/prompt", { sessionId: state.sessionId, prompt: acpPrompt(text, attachments) });
-    const usage = acpUsage(`${state.sessionId}:${randomUUID()}`, (done.result as { usage?: unknown } | undefined)?.usage);
-    if (usage) options.emit({ kind: "usage", usage });
-    const stop = done.error ? { outcome: "error" as const, error: done.error.message ?? "OpenCode couldn't run the turn." } : acpStopOutcome((done.result as { stopReason?: unknown } | undefined)?.stopReason);
-    emitAll(acpTurnEnded(state, stop.outcome, stop.error));
-    // A turn in Plan that ends with a reply is a plan: offered to start on,
-    // as Claude's and Codex's are. OpenCode itself asks nothing.
-    if (planning && stop.outcome === "success" && state.lastReply.trim() && queued.length === 0) {
-      options.emit({ kind: "approval_request", requestId: `${ACP_PLAN_PREFIX}${++planSeq}`, toolName: "ExitPlanMode", input: { plan: state.lastReply.trim() } });
-    }
-    running = false;
-    const next = queued.shift();
-    if (next) void prompt(next.text, next.attachments);
-  };
-
-  child.stdout.on(
-    "data",
-    lineReader((line) => {
-      let message: Record<string, unknown>;
-      try {
-        message = JSON.parse(line) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-      if (typeof message.id === "number" && !("method" in message)) {
-        const resolve = pending.get(message.id);
-        pending.delete(message.id);
-        resolve?.(message as { result?: unknown; error?: { code?: number; message?: string } });
-        return;
-      }
-      const params = (message.params ?? {}) as Record<string, unknown>;
-      if (message.method === "session/update" && params.update && typeof params.update === "object") {
-        emitAll(parseAcpUpdate(state, params.update as Record<string, unknown>));
-        return;
-      }
-      if (message.method === "session/request_permission" && (typeof message.id === "number" || typeof message.id === "string")) {
-        emitAll(parseAcpPermission(state, message.id, params));
-        return;
-      }
-      if (typeof message.method === "string" && message.method.startsWith("terminal/") && (typeof message.id === "number" || typeof message.id === "string")) {
-        void answerTerminal(message.id, message.method, params);
-        return;
-      }
-      // Anything else OpenCode asks (file access we didn't offer) is refused, not left hanging.
-      if ("method" in message && "id" in message) writeMessage({ id: message.id, error: { code: -32601, message: "Feynest doesn't handle this request." } });
-    }),
-  );
-  child.stderr.on("data", (chunk) => err.push(chunk));
-  child.on("error", (error) => {
-    if (exited) return;
-    exited = true;
-    terminals.releaseAll();
-    stopShellChecks();
-    options.emit({ kind: "exited", code: null, error: error.message });
-  });
-  child.on("exit", (code) => {
-    if (exited) return;
-    exited = true;
-    terminals.releaseAll();
-    stopShellChecks();
-    for (const resolve of pending.values()) resolve({ error: { message: "OpenCode exited." } });
-    pending.clear();
-    options.log?.(`opencode chat exited code=${code} ${err.text()}`);
-    if (stopping) options.emit({ kind: "exited", code: null });
-    else options.emit({ kind: "exited", code, ...(code ? { error: err.text() || `OpenCode exited with code ${code}` } : {}) });
-  });
-
-  void (async () => {
-    const init = await request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: true } });
-    if (init.error) return fail(init.error.message ?? "OpenCode didn't start.");
-    let opened: { result?: unknown; error?: { code?: number; message?: string } };
-    if (options.sessionId) {
-      replay = [];
-      opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers: [] });
-      const history = replay;
-      replay = null;
-      if (opened.error) return fail(`OpenCode couldn't open session ${options.sessionId}: ${opened.error.message ?? "unknown error"}`);
-      if (state.inTurn || state.user) history.push(...acpTurnEnded(state, "success"));
-      state.sessionId = options.sessionId;
-      options.emit({ kind: "history", events: history });
-    } else {
-      opened = await request("session/new", { cwd: options.cwd, mcpServers: [] });
-      const id = (opened.result as { sessionId?: unknown } | undefined)?.sessionId;
-      if (opened.error || typeof id !== "string") return fail(opened.error?.message ?? "OpenCode didn't open a session.");
-      state.sessionId = id;
-    }
-    options.emit({ kind: "session", sessionId: state.sessionId! });
-    configOptions = (opened.result as { configOptions?: unknown } | undefined)?.configOptions ?? null;
-    announce();
-    if (Object.keys(chosen).length > 0) await applyChosen(chosen);
-    ready = true;
-    const next = queued.shift();
-    if (next) void prompt(next.text, next.attachments);
-  })();
-
-  const send = (text: string, attachments: readonly ChatAttachment[]) => {
-    if (!ready || running) {
-      queued.push({ text, attachments });
-      return;
-    }
-    void prompt(text, attachments);
-  };
-
-  return {
-    compact: () => send("/compact", []),
-    send: (text, attachments = []) => send(text, attachments),
-    interrupt: () => {
-      if (!state.sessionId) return;
-      writeMessage({ method: "session/cancel", params: { sessionId: state.sessionId } });
-      // Asks still open are answered as cancelled, as the protocol wants.
-      for (const [requestId, ask] of state.permissions) {
-        writeMessage({ id: ask.rpcId, result: { outcome: { outcome: "cancelled" } } });
-        options.emit({ kind: "approval_settled", requestId });
-      }
-      state.permissions.clear();
-      queued.length = 0;
+      return event;
     },
-    answer: (requestId, decision, note) => {
-      // The plan offered after a turn in Plan: start on it, or keep planning.
-      if (requestId.startsWith(ACP_PLAN_PREFIX)) {
-        options.emit({ kind: "approval_settled", requestId });
-        // The card picks the mode to work in right after; carried out then,
-        // or after a moment in the mode from before Plan.
-        if (decision !== "deny") implementTimer = setTimeout(() => void implementPlan(), 400);
-        else if (note?.trim()) {
-          options.emit({ kind: "user_message", id: randomUUID(), text: note.trim(), at: new Date().toISOString() });
-          send(note.trim(), []);
-        }
-        return;
-      }
-      const ask = state.permissions.get(requestId);
-      if (!ask) return;
-      state.permissions.delete(requestId);
-      writeMessage({ id: ask.rpcId, result: acpPermissionOutcome(ask.options, decision) });
-      options.emit({ kind: "approval_settled", requestId });
-    },
-    // OpenCode asks nothing but permissions over ACP.
-    answerQuestion: () => {},
-    configure: (change) => {
-      chosen = { ...chosen, ...change };
-      if (!ready) return;
-      const applied = applyChosen(change);
-      // The plan's card picked the mode to work in: carry it out once that's set.
-      if (implementTimer && change.mode && change.mode !== "plan") {
-        clearTimeout(implementTimer);
-        implementTimer = null;
-        void applied.then(implementPlan);
-      }
-    },
-    stop: () => {
-      if (exited) return;
-      stopping = true;
-      // What Feynest ran for it ends with it.
+    onDispose: () => {
+      closing = true;
       terminals.releaseAll();
       stopShellChecks();
-      child.stdin.end();
-      child.kill("SIGTERM");
     },
-    // A command Feynest runs for it; OpenCode's own shells can't be stopped from outside it.
     stopJob: (jobId) => {
       terminals.stop(jobId);
     },
     jobOutput: (jobId) => terminals.tail(jobId, JOB_TAIL_BYTES),
-  };
+  });
 }

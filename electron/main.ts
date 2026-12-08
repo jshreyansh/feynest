@@ -678,6 +678,7 @@ const chatEngine = new ChatEngine({
     }
   },
   prepare: async ({ terminalId, agent, cwd }) => {
+    const memoryBrief = await memoryBriefText(terminalId, agent, cwd);
     const plan = prepareBridgeLaunch({
       terminalType: agent,
       terminalId,
@@ -685,7 +686,7 @@ const chatEngine = new ChatEngine({
       portFile: PORT_FILE,
       terminalToken: terminalCredentials.tokenFor(terminalId),
       inheritedEnv: await getLoginShellEnv(),
-      memoryBrief: await memoryBriefText(terminalId, agent, cwd),
+      memoryBrief,
     });
     const spec = await buildLaunchSpec({
       cwd,
@@ -699,7 +700,13 @@ const chatEngine = new ChatEngine({
         ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
       },
     });
-    return { command: spec.file, bridgeArgs: plan?.args ?? [], env: spec.env };
+    return {
+      command: spec.file,
+      bridgeArgs: plan?.args ?? [],
+      env: spec.env,
+      extraRoots: statePersistence.workdeskFolders(),
+      memoryBrief,
+    };
   },
   onEvent: (terminalId, event) => {
     // OpenCode has no prompt hook: what's typed to it is read from its

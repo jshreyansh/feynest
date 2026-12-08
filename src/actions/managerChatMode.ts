@@ -5,6 +5,7 @@ import { useManagerChatStore } from "../stores/managerChatStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useProjectStore } from "../stores/projectStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
+import { agentSupportsStickyFullAccess } from "../../shared/agent-adapters";
 import { resolveTerminalRuntimeState } from "../stores/terminalRuntimeStateStore";
 import { findTerminal } from "./terminalLookup";
 import { folderIsThere, isMissingFolderError, noteMissingFolder } from "./missingFolders";
@@ -239,11 +240,8 @@ export function configureChat(terminalId: string, settings: { model?: string | n
     const found = findTerminal(terminalId);
     if (!found || !settings.mode || settings.mode === "plan") return;
     const full = settings.mode === "full-access";
-    if (found.terminal.type === "codex") {
-      usePreferencesStore.getState().setCodexFullAccess(full);
-      useProjectStore.getState().updateTerminalAutoApprove(found.project.id, found.worktree.id, terminalId, full);
-    } else if (found.terminal.type === "antigravity") {
-      usePreferencesStore.getState().setAntigravityFullAccess(full);
+    if (agentSupportsStickyFullAccess(found.terminal.type)) {
+      usePreferencesStore.getState().setAgentFullAccess(found.terminal.type, full);
       useProjectStore.getState().updateTerminalAutoApprove(found.project.id, found.worktree.id, terminalId, full);
     }
   });

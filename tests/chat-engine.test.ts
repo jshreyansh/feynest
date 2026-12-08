@@ -597,7 +597,7 @@ test("OpenCode starts `opencode acp`, opens a session in the folder, offers its 
   assert.ok(caps && caps.kind === "capabilities");
   // Efforts are known for the model in use only, until another has been in use.
   assert.deepEqual(caps.models.map((m) => [m.id, m.short, m.efforts]), [["opencode/big-pickle", "Big Pickle", []], ["anthropic/claude-opus", "Claude Opus", ["low", "high"]]]);
-  assert.deepEqual(caps.modes.map((m) => m.id), ["build", "plan"]);
+  assert.deepEqual(caps.modes.map((m) => m.id), ["build", "full-access", "plan"]);
   assert.deepEqual(events.find((e) => e.kind === "settings"), { kind: "settings", settings: { model: "anthropic/claude-opus", effort: null, mode: "build" } });
   assert.ok(events.some((e) => e.kind === "turn_ended" && e.outcome === "success"));
 });
@@ -664,7 +664,7 @@ test("OpenCode: a message sent mid-turn waits for the turn; Stop cancels the ses
   child.print({ jsonrpc: "2.0", id: 77, method: "session/request_permission", params: { sessionId: "ses_new1", toolCall: { toolCallId: "c9", title: "rm -rf build", kind: "execute", rawInput: { command: "rm -rf build" } }, options: [{ optionId: "once", name: "Allow", kind: "allow_once" }, { optionId: "no", name: "Reject", kind: "reject_once" }] } });
   await settle();
   const ask = events.find((e) => e.kind === "approval_request");
-  assert.deepEqual(ask, { kind: "approval_request", requestId: "acp-77", toolName: "Shell", input: { command: "rm -rf build" }, toolCallId: "c9" });
+  assert.deepEqual(ask, { kind: "approval_request", requestId: "acp-77", toolName: "Shell", input: { command: "rm -rf build", alwaysScope: "session" }, toolCallId: "c9" });
   engine.interrupt("t1");
   await settle();
   assert.ok(server.requests.some((r) => r.method === "session/cancel" && r.params!.sessionId === "ses_new1"));

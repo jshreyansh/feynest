@@ -369,33 +369,102 @@ export function acpPermissionOutcome(options: readonly AcpPermissionOption[], de
   return { outcome: { outcome: "cancelled" } };
 }
 
+/** Legacy ACP v1 session capability fields returned on session/new or session/load. */
+export interface AcpLegacySessionState {
+  modes?: {
+    currentModeId?: unknown;
+    availableModes?: unknown;
+  };
+  models?: {
+    currentModelId?: unknown;
+    availableModels?: unknown;
+  };
+}
+
+/** Flattens both flat and grouped (`{ group, options }`) ACP v2 select option lists. */
+function flattenConfigChoices(rawOptions: unknown): Array<Json & { value: string }> {
+  if (!Array.isArray(rawOptions)) return [];
+  const out: Array<Json & { value: string }> = [];
+  for (const entry of rawOptions) {
+    if (!isObject(entry)) continue;
+    if (typeof entry.value === "string") {
+      out.push(entry as Json & { value: string });
+      continue;
+    }
+    if (Array.isArray(entry.options)) {
+      for (const nested of entry.options) {
+        if (isObject(nested) && typeof nested.value === "string") {
+          out.push(nested as Json & { value: string });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /**
- * What the session offers to choose, from its config options: models, Build
- * or Plan, and what's in use. OpenCode lists the efforts of the model in
- * use only (none for a model without them), so each model's are what was
- * seen while it was in use: `knownEfforts`, which this adds to.
+ * What the session offers to choose, from ACP v2 `configOptions` with fallback
+ * to ACP v1 `modes` / `models`: models, modes, efforts, and current settings.
+ * OpenCode lists the efforts of the model in use only (none for a model without
+ * them), so each model's are what was seen while it was in use: `knownEfforts`,
+ * which this adds to.
  */
-export function acpCapabilities(configOptions: unknown, knownEfforts: Map<string, string[]> = new Map()): { models: ChatModelOption[]; modes: ChatModeOption[]; settings: ChatSettings } {
+export function acpCapabilities(
+  configOptions: unknown,
+  knownEfforts: Map<string, string[]> = new Map(),
+  legacy?: AcpLegacySessionState | null,
+): { models: ChatModelOption[]; modes: ChatModeOption[]; settings: ChatSettings } {
   const options = (Array.isArray(configOptions) ? configOptions : []).filter(isObject);
   const select = (category: string) => options.find((o) => o.category === category || o.id === category);
-  const choices = (o: Json | undefined) =>
-    (Array.isArray(o?.options) ? o.options : []).filter(isObject).filter((c): c is Json & { value: string } => typeof c.value === "string");
+  const choices = (o: Json | undefined) => flattenConfigChoices(o?.options);
   const model = select("model");
   const effort = select("thought_level") ?? select("effort");
   const mode = select("mode");
-  const efforts = choices(effort).map((c) => c.value).filter((v) => v !== "default");
-  if (typeof model?.currentValue === "string") knownEfforts.set(model.currentValue, efforts);
-  const models = choices(model).map((c) => {
-    const name = typeof c.name === "string" ? c.name : c.value;
-    return { id: c.value, label: name, short: name.replace(/^[^/]+\//, ""), efforts: knownEfforts.get(c.value) ?? [], ...(c.value === model?.currentValue ? { isDefault: true } : {}) };
-  });
-  const modes = choices(mode).map((c) => ({ id: c.value, label: typeof c.name === "string" ? c.name : c.value, ...(typeof c.description === "string" ? { description: c.description } : {}) }));
   const current = (o: Json | undefined) => (typeof o?.currentValue === "string" ? o.currentValue : null);
+
+  const efforts = choices(effort).map((c) => c.value).filter((v) => v !== "default");
+  const currentModel = current(model) ?? (typeof legacy?.models?.currentModelId === "string" ? legacy.models.currentModelId : null);
+  if (currentModel && effort) knownEfforts.set(currentModel, efforts);
+
+  const v2Models = choices(model).map((c) => {
+    const name = typeof c.name === "string" ? c.name : c.value;
+    return { id: c.value, label: name, short: name.replace(/^[^/]+\//, ""), efforts: knownEfforts.get(c.value) ?? [], ...(c.value === currentModel ? { isDefault: true } : {}) };
+  });
+  const legacyModels = v2Models.length > 0 || !Array.isArray(legacy?.models?.availableModels)
+    ? []
+    : legacy.models.availableModels
+        .filter(isObject)
+        .filter((m): m is Json & { modelId: string } => typeof m.modelId === "string")
+        .map((m) => {
+          const name = typeof m.name === "string" ? m.name : m.modelId;
+          return {
+            id: m.modelId,
+            label: name,
+            short: name.replace(/^[^/]+\//, ""),
+            ...(typeof m.description === "string" ? { description: m.description } : {}),
+            efforts: knownEfforts.get(m.modelId) ?? [],
+            ...(m.modelId === currentModel ? { isDefault: true } : {}),
+          };
+        });
+
+  const v2Modes = choices(mode).map((c) => ({ id: c.value, label: typeof c.name === "string" ? c.name : c.value, ...(typeof c.description === "string" ? { description: c.description } : {}) }));
+  const legacyModes = v2Modes.length > 0 || !Array.isArray(legacy?.modes?.availableModes)
+    ? []
+    : legacy.modes.availableModes
+        .filter(isObject)
+        .filter((m): m is Json & { id: string } => typeof m.id === "string")
+        .map((m) => ({
+          id: m.id,
+          label: typeof m.name === "string" ? m.name : m.id,
+          ...(typeof m.description === "string" ? { description: m.description } : {}),
+        }));
+
+  const currentMode = current(mode) ?? (typeof legacy?.modes?.currentModeId === "string" ? legacy.modes.currentModeId : null);
   const effortNow = current(effort);
   return {
-    models,
-    modes,
-    settings: { model: current(model), effort: effortNow === "default" ? null : effortNow, mode: current(mode) },
+    models: v2Models.length > 0 ? v2Models : legacyModels,
+    modes: v2Modes.length > 0 ? v2Modes : legacyModes,
+    settings: { model: currentModel, effort: effortNow === "default" ? null : effortNow, mode: currentMode },
   };
 }
 

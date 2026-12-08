@@ -1,7 +1,7 @@
 import type { ChatUsage } from "./chat-usage";
 import { DEFAULT_CONTEXT_POLICY, type ContextPolicy, type ContextControls, type Compaction } from "./chat-context";
 import { cutOffAll, patchJob, settleRunning, type ChatJob } from "./chat-jobs";
-import type { ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep } from "./chat-events";
+import type { ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep, UsageWindow } from "./chat-events";
 
 /**
  * The conversation on screen, built from chat events alone (T6.2).
@@ -99,6 +99,7 @@ export interface ChatTranscript {
     window?: string;
     group?: string;
     secondary?: { resetsAt?: string; usedPercent?: number; window?: string };
+    windows?: UsageWindow[];
   } | null;
   /** Questions the agent waits on the person to answer. */
   questions: PendingQuestion[];
@@ -296,6 +297,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
           ...(event.window ? { window: event.window } : {}),
           ...(event.group ? { group: event.group } : {}),
           ...(event.secondary ? { secondary: event.secondary } : {}),
+          ...(event.windows ? { windows: event.windows } : {}),
         },
       };
     }

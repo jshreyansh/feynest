@@ -7,11 +7,13 @@ import os from "node:os";
 import {
   computeCost,
   findAntigravityTranscriptFiles,
+  normalizeModelForPricing,
   parseAntigravityTranscript,
   parseClaudeSession,
   parseCodexSession,
   parseKimiWireFile,
   parseWuuSession,
+  resolveUsageHarness,
   shouldReuseTimedCache,
   shouldReuseUsageSummary,
 } from "../electron/usage-collector.ts";
@@ -602,10 +604,27 @@ test("parseWuuSession accumulates meta token_usage records", () => {
 
   assert.equal(records.length, 2);
   assert.equal(records[0].model, "wuu");
+  assert.equal(records[0].harness, "wuu");
   assert.equal(records[0].input, 2667);
   assert.equal(records[0].output, 14);
   assert.equal(records[1].input, 100);
   assert.equal(records[1].output, 50);
 
   fs.rmSync(tmpDir, { recursive: true });
+});
+
+test("T-97: pricing resolves by model family regardless of harness or provider namespace", () => {
+  assert.equal(normalizeModelForPricing("antigravity:claude-sonnet-5"), "claude-sonnet-5");
+  assert.equal(normalizeModelForPricing("opencode:anthropic/claude-sonnet-5"), "claude-sonnet-5");
+  assert.equal(normalizeModelForPricing("openrouter/openai/gpt-5.4-mini"), "gpt-5.4-mini");
+
+  const direct = computeCost("claude-sonnet-5", 1_000_000, 100_000, 0, 0, 0);
+  assert.equal(computeCost("antigravity:claude-sonnet-5", 1_000_000, 100_000, 0, 0, 0), direct);
+  assert.equal(computeCost("anthropic/claude-sonnet-5", 1_000_000, 100_000, 0, 0, 0), direct);
+  assert.equal(computeCost("opencode:openrouter/anthropic/claude-sonnet-5", 1_000_000, 100_000, 0, 0, 0), direct);
+
+  assert.equal(resolveUsageHarness({ harness: "opencode", model: "anthropic/claude-sonnet-5" }), "opencode");
+  assert.equal(resolveUsageHarness({ model: "antigravity:gemini-4-flash" }), "antigravity");
+  assert.equal(resolveUsageHarness({ model: "claude-opus-5" }), "claude");
+  assert.equal(resolveUsageHarness({ model: "gpt-5.4" }), "codex");
 });
