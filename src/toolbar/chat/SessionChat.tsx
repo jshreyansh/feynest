@@ -24,6 +24,7 @@ import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 
 const notifyFailure = (error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
 import { useManagerChatStore, useTakeChatNote } from "../../stores/managerChatStore";
+import { openChatHandoff } from "../../actions/chatHandoff";
 
 /**
  * A chat with one session that isn't the manager: a past session continued
@@ -146,8 +147,15 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
         onCancel={() => interruptManagerChat(terminalId)}
       />
       {transcript.failure && (
-        <div className="mx-3 mb-2 tc-sq-card border px-2.5 py-1.5 text-[12px]" style={{ borderColor: "color-mix(in srgb, var(--red) 45%, transparent)", color: "var(--red)" }}>
-          {transcript.failure}
+        <div className="mx-3 mb-2 flex items-center justify-between gap-2 tc-sq-card border px-2.5 py-1.5 text-[12px]" style={{ borderColor: "color-mix(in srgb, var(--red) 45%, transparent)", color: "var(--red)" }}>
+          <span className="min-w-0 flex-1">{transcript.failure}</span>
+          <button
+            type="button"
+            className="tc-rail-btn h-6 shrink-0 border border-[var(--border-hover)] px-2 text-[11.5px] text-[var(--text-primary)]"
+            onClick={() => openChatHandoff(terminalId, "error")}
+          >
+            Continue in…
+          </button>
         </div>
       )}
       <PlanCard transcript={transcript} />

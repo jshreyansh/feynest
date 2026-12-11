@@ -9,6 +9,7 @@ import { TerminalConversation } from "./TerminalConversation";
 import { SessionReader } from "./SessionReader";
 import { findTerminal } from "../actions/terminalLookup";
 import { removeManager, seatManager, startManager, useManagerSetupStore } from "../actions/managerSeat";
+import { openChatHandoff } from "../actions/chatHandoff";
 import { confirmAsync } from "../components/ui/confirmAsync";
 import { useProjectStore } from "../stores/projectStore";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
@@ -1052,7 +1053,14 @@ export function WorkspaceManagerPill() {
                 }
               : null
           }
-          extras={managerTerminal ? [{ label: t.project_chat_go_to, onClick: flyToManager }] : []}
+          extras={
+            managerTerminal
+              ? [
+                  { label: "Continue in another harness…", onClick: () => openChatHandoff(managerTerminal.id, "manual") },
+                  { label: t.project_chat_go_to, onClick: flyToManager },
+                ]
+              : []
+          }
         />
         <button
           type="button"
@@ -1123,9 +1131,12 @@ export function WorkspaceManagerPill() {
         <div className="mx-3 mb-2 rounded-xl border px-3 py-2.5" style={{ borderColor: "color-mix(in srgb, var(--red) 45%, transparent)", background: "color-mix(in srgb, var(--red) 6%, transparent)" }}>
           <div className="text-[13px]" style={{ color: "var(--red)" }}>{t.chat_failure_title}</div>
           <div className="mt-1 line-clamp-3 text-[12px] text-[var(--text-secondary)]">{transcript.failure}</div>
-          <div className="mt-2 flex gap-1.5">
+          <div className="mt-2 flex flex-wrap gap-1.5">
             <button type="button" className="tc-rail-btn h-7 border border-[var(--border-hover)] px-2.5 text-[12px] text-[var(--text-primary)]" onClick={() => void ensureManagerChat(managerTerminal.id)}>
               {t.chat_restart}
+            </button>
+            <button type="button" className="tc-rail-btn h-7 border border-[var(--border)] px-2.5 text-[12px] text-[var(--text-primary)]" onClick={() => openChatHandoff(managerTerminal.id, "error")}>
+              Continue in…
             </button>
             <button type="button" className="tc-rail-btn h-7 px-2.5 text-[12px] text-[var(--text-muted)]" onClick={() => void moveManagerToTerminal(managerTerminal.id)}>
               {t.chat_mode_back_to_terminal}

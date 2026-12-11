@@ -15,6 +15,7 @@ export function ContextSizeChip({
   onCompact,
   freshHint,
   onStartFresh,
+  onContinueElsewhere,
 }: {
   used: number | null | undefined;
   placement: "above" | "below";
@@ -24,6 +25,7 @@ export function ContextSizeChip({
   onCompact?: () => Promise<string | null>;
   freshHint: string;
   onStartFresh?: () => void;
+  onContinueElsewhere?: () => void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -106,6 +108,15 @@ export function ContextSizeChip({
               </button>
               <span className="text-[11px] leading-snug text-[var(--text-muted)]">{freshHint}</span>
             </>
+          )}
+          {onContinueElsewhere && (
+            <button
+              type="button"
+              className="tc-rail-btn h-7 px-1.5 text-[12px] text-[var(--text-primary)]"
+              onClick={() => { setOpen(false); onContinueElsewhere(); }}
+            >
+              Continue in another harness…
+            </button>
           )}
           {note && <span className="text-[11px] leading-snug text-[var(--text-secondary)]" role="status">{note}</span>}
         </div>

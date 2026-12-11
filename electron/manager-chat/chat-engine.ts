@@ -83,12 +83,14 @@ export interface ChatEngineDeps {
    */
   loadHistory?: (agent: ChatAgent, sessionId: string, profileId?: string) => Promise<ChatEvent[] | null>;
   /**
-   * The agent's last usage-limit reading, kept across chats and restarts:
-   * the limit is the account's, and Claude only reports it during a turn.
+   * The agent's (or profile's) last usage-limit reading, kept across chats and
+   * restarts: built-in subscriptions and custom-connection profiles keep
+   * independent limit scopes so e.g. Claude subscription limits don't bleed
+   * into `Claude · OpenRouter`.
    */
   limits?: {
-    get: (agent: ChatAgent) => ChatLimitEvent | null;
-    set: (agent: ChatAgent, limit: ChatLimitEvent) => void;
+    get: (scope: string) => ChatLimitEvent | null;
+    set: (scope: string, limit: ChatLimitEvent) => void;
   };
   /**
    * The mode last picked for the agent's chats, kept across chats and
@@ -166,8 +168,17 @@ export function limitStillHolds(limit: ChatLimitEvent, now: Date): boolean {
   return Number.isFinite(at) && at > now.getTime();
 }
 
+/** Limit cache key: profiles & custom agents keep independent rate-limit scopes from built-ins. */
+export function chatLimitScope(agent: ChatAgent, profileId?: string, customAgentId?: string): string {
+  if (profileId) return `${agent}:profile:${profileId}`;
+  if (customAgentId) return `${agent}:custom:${customAgentId}`;
+  return agent;
+}
+
 interface ChatSession {
   agent: ChatAgent;
+  profileId?: string;
+  customAgentId?: string;
   driver: ChatDriver | null;
   events: ChatEvent[];
   /** Bounded control state: never replay the full transcript on every send or turn end. */
@@ -275,8 +286,10 @@ export class ChatEngine {
 
   private async launch(request: ChatStartRequest): Promise<void> {
     const existing = this.sessions.get(request.terminalId);
-    const session: ChatSession = existing ?? { agent: request.agent, driver: null, events: [], control: EMPTY_TRANSCRIPT, sessionId: request.sessionId, cwd: request.cwd, jobs: this.restoredJobs(request.terminalId), generation: null };
+    const session: ChatSession = existing ?? { agent: request.agent, profileId: request.profileId, customAgentId: request.customAgentId, driver: null, events: [], control: EMPTY_TRANSCRIPT, sessionId: request.sessionId, cwd: request.cwd, jobs: this.restoredJobs(request.terminalId), generation: null };
     session.agent = request.agent;
+    session.profileId = request.profileId;
+    session.customAgentId = request.customAgentId;
     session.cwd = request.cwd;
     session.sessionId = request.sessionId ?? session.sessionId;
     this.sessions.set(request.terminalId, session);
@@ -297,7 +310,7 @@ export class ChatEngine {
     this.record(request.terminalId, { kind: "context_policy", policy: this.contextPolicyFor(request.terminalId) });
     this.record(request.terminalId, { kind: "context_controls", controls: { compact: false } });
     session.control = { ...session.control, contextStale: true, running: false, approvals: [], questions: [], compaction: null };
-    const kept = this.deps.limits?.get(request.agent);
+    const kept = this.deps.limits?.get(chatLimitScope(request.agent, request.profileId, request.customAgentId));
     if (kept && limitStillHolds(kept, this.deps.now?.() ?? new Date())) this.record(request.terminalId, kept);
     let launch: ChatLaunch;
     try {
@@ -387,7 +400,7 @@ export class ChatEngine {
     if (event.kind === "job") session.jobs = patchJob(session.jobs, event.job, event.at);
     if (event.kind === "jobs_running") session.jobs = settleRunning(session.jobs, event.ids, event.at);
     if (session.jobs !== previousJobs) this.deps.jobState?.set(terminalId, session.jobs.map((job) => ({ ...job })));
-    if (event.kind === "rate_limit") this.deps.limits?.set(session.agent, event);
+    if (event.kind === "rate_limit") this.deps.limits?.set(chatLimitScope(session.agent, session.profileId, session.customAgentId), event);
     if (event.kind === "history") {
       // Replaces the conversation held; what the agent said about itself stays.
       const incoming = new Set(event.events.map((e) => e.kind));

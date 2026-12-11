@@ -78,6 +78,7 @@ import { resetWebGL } from "./webglContextPool";
 import { refreshRegisteredTerminalViewports } from "./terminalRegistry";
 import { AgentModeSwitch, PendingSwitchLine, useAgentBusy, usePendingSwitch } from "../components/AgentModeSwitch";
 import { canSwitchAgentMode, requestManagerMove } from "../actions/managerChatMode";
+import { openChatHandoff } from "../actions/chatHandoff";
 import { reclaimTerminalView, useTerminalViewHolder } from "./terminalRuntimeStore";
 
 // Only a manager in chat mode needs this; loaded on demand, it keeps the
@@ -1301,6 +1302,14 @@ export function TerminalTile({
                     },
                     { label: t.chat_tile_close, onClick: handleClose },
                     { type: "separator" as const },
+                  ]
+                : []),
+              ...(isAgentTerminalType(terminal.type)
+                ? [
+                    {
+                      label: "Continue in another harness…",
+                      onClick: () => openChatHandoff(terminal.id, "manual"),
+                    },
                   ]
                 : []),
               ...(acceptsTaskDrop && !onTask ? [{ label: t.tb.trackChat, onClick: () => trackChat(terminal.id) }] : []),

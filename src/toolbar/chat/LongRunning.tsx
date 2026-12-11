@@ -14,6 +14,7 @@ import { ContextSizeChip } from "../../components/ContextSizeChip";
 import { startFreshFrom } from "../../terminal/TerminalContextChip";
 import { findTerminal } from "../../actions/terminalLookup";
 import { currentManagerId } from "../../actions/managerSeat";
+import { openChatHandoff } from "../../actions/chatHandoff";
 
 /**
  * A chat that runs long (Phase L): messages written while the agent works
@@ -262,6 +263,7 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
         const found = findTerminal(terminalId);
         if (found) startFreshFrom(found.terminal, { projectId: found.project.id, worktreeId: found.worktree.id });
       }}
+      onContinueElsewhere={() => openChatHandoff(terminalId, "context")}
     />}
     <AccountContextMeter transcript={transcript} agent={agent} />
     {(transcript.compaction?.status === "failed" || transcript.compaction?.status === "interrupted") && <span className="text-[11px] text-[var(--amber)]" role="status" title={transcript.compaction.error ?? t.chat_compact_failed} aria-label={t.chat_compact_failed}>⚠</span>}
@@ -474,8 +476,15 @@ export function LimitCard({
       <div className="text-[13px] font-medium text-[var(--text-primary)]">{t.chat_limit_title(agentName)}</div>
       <div className="text-[12px] leading-relaxed text-[var(--text-secondary)]">{resets ? t.chat_limit_body(resets) : t.chat_limit_body_unknown}</div>
       <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          className="tc-rail-btn h-8 border border-[var(--border-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)]"
+          onClick={() => openChatHandoff(terminalId, "limit")}
+        >
+          Continue in another harness…
+        </button>
         {handOver && (
-          <button type="button" className="tc-rail-btn h-8 border border-[var(--border-hover)] px-3 text-[12px] text-[var(--text-primary)]" onClick={handOver.run}>
+          <button type="button" className="tc-rail-btn h-8 border border-[var(--border)] px-3 text-[12px] text-[var(--text-secondary)]" onClick={handOver.run}>
             {handOver.label}
           </button>
         )}

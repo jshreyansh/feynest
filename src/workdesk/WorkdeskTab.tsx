@@ -2,9 +2,10 @@ import { JobOutputTile } from "../toolbar/chat/JobOutputTile";
 import { CanvasAskStrip } from "../board/CanvasAskCard";
 import { useLayoutEffect, useState } from "react";
 import { StartedWithMemory } from "../components/StartedWithMemory";
-import { findAgentAdapter } from "../../shared/agent-adapters";
+import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
 import { NotePage } from "../tasks/NotePage";
-import { Undo2 } from "lucide-react";
+import { ArrowRightLeft, Undo2 } from "lucide-react";
+import { openChatHandoff } from "../actions/chatHandoff";
 import { useT } from "../i18n/useT";
 import { FolderToolView } from "../components/FolderToolView";
 import { borrowTerminalView, fitTerminalRuntime, useTerminalRuntimeStore, useTerminalViewHolder } from "../terminal/terminalRuntimeStore";
@@ -53,6 +54,18 @@ function ViewSwitch({ card, busy, t, extra }: { card: TerminalCard; busy: boolea
       <BypassBadge terminal={card.launch} />
       <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} />
       {extra}
+      {isAgentTerminalType(card.type) && (
+        <button
+          type="button"
+          className="tc-rail-btn flex h-7 shrink-0 items-center gap-1 border border-[var(--border)] px-2 text-[11.5px] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+          title="Continue in another harness…"
+          aria-label="Continue in another harness"
+          onClick={() => openChatHandoff(card.id, "manual")}
+        >
+          <ArrowRightLeft size={12} strokeWidth={1.8} aria-hidden="true" />
+          <span>Continue in…</span>
+        </button>
+      )}
       <AgentModeSwitch
         terminalId={card.id}
         type={card.type}
@@ -169,6 +182,18 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
             <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} />
           )}
           {findAgentAdapter(card.type) && <StartedWithMemory terminalId={card.id} variant="tile" />}
+          {isAgentTerminalType(card.type) && (
+            <button
+              type="button"
+              className="tc-rail-btn flex h-7 shrink-0 items-center gap-1 border border-[var(--border)] px-2 text-[11.5px] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+              title="Continue in another harness…"
+              aria-label="Continue in another harness"
+              onClick={() => openChatHandoff(card.id, "manual")}
+            >
+              <ArrowRightLeft size={12} strokeWidth={1.8} aria-hidden="true" />
+              <span>Continue in…</span>
+            </button>
+          )}
           {undoButton}
         </TabNameRow>
       )}

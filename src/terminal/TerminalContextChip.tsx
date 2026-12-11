@@ -5,6 +5,7 @@ import { useT } from "../i18n/useT";
 import { useManagerTranscript } from "../stores/managerChatStore";
 import { useTerminalRuntimeStore } from "./terminalRuntimeStore";
 import { currentManagerId, startManager } from "../actions/managerSeat";
+import { openChatHandoff } from "../actions/chatHandoff";
 import { createTerminalInScene } from "../actions/terminalSceneActions";
 import { getLivePtyId } from "../actions/terminalLookup";
 import type { TerminalData } from "../types";
@@ -112,6 +113,7 @@ export function TerminalContextChip({
       onCompact={onCompact}
       freshHint={isManager ? t.context_start_fresh_manager : t.context_start_fresh_worker}
       onStartFresh={onStartFresh}
+      onContinueElsewhere={() => openChatHandoff(terminal.id, "context")}
     />
   );
 }

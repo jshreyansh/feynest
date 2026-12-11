@@ -8,22 +8,22 @@ import type { ChatAgent, ChatLimitEvent } from "./chat-engine";
  * it again. A reading without a percentage keeps the last one's.
  */
 export function chatLimitStore(file: string) {
-  const read = (): Partial<Record<ChatAgent, ChatLimitEvent>> => {
+  const read = (): Record<string, ChatLimitEvent> => {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
-      return parsed && typeof parsed === "object" ? (parsed as Partial<Record<ChatAgent, ChatLimitEvent>>) : {};
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, ChatLimitEvent>) : {};
     } catch {
       return {};
     }
   };
   let kept = read();
   return {
-    get: (agent: ChatAgent): ChatLimitEvent | null => kept[agent] ?? null,
-    set: (agent: ChatAgent, limit: ChatLimitEvent): void => {
-      const before = kept[agent];
+    get: (scope: string): ChatLimitEvent | null => kept[scope] ?? null,
+    set: (scope: string, limit: ChatLimitEvent): void => {
+      const before = kept[scope];
       const sameWindow = before && (!limit.window || before.window === limit.window) && (!limit.group || before.group === limit.group);
       const next: ChatLimitEvent = sameWindow ? { ...before, ...limit } : limit;
-      kept = { ...kept, [agent]: next };
+      kept = { ...kept, [scope]: next };
       try {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, JSON.stringify(kept));

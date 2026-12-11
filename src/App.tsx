@@ -6,6 +6,7 @@ import { CanvasRoot } from "./canvas/CanvasRoot";
 import { addProjectFromDirectoryPath } from "./canvas/sceneCommands";
 import { TitleStrip } from "./toolbar/TitleStrip";
 import { SettingsModal } from "./components/SettingsModal";
+import { ChatHandoffModalHost } from "./components/ChatHandoffModal";
 import { useSettingsModalStore } from "./stores/settingsModalStore";
 import { NodeTray } from "./toolbar/NodeTray";
 import { LeftRail } from "./toolbar/LeftRail";
@@ -1429,6 +1430,7 @@ export function App() {
     >
       <TitleStrip />
       <SettingsModalHost />
+      <ChatHandoffModalHost />
       <RulePrompts />
       <LeftRail />
       <WorkdeskView />
