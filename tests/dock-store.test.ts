@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_PINNED, loadPinned, normalizePinned, togglePinned, useDockStore } from "../src/stores/dockStore";
+import {
+  DEFAULT_PINNED,
+  customAgentDockId,
+  loadPinned,
+  normalizePinned,
+  parseDockPinId,
+  profileDockId,
+  togglePinned,
+  useDockStore,
+} from "../src/stores/dockStore";
 
 function withStorage(initial: Record<string, string>, run: (store: Map<string, string>) => void): void {
   const store = new Map(Object.entries(initial));
@@ -57,4 +66,24 @@ test("pins survive a restart", () => {
     assert.equal(store.get("feynest.dock.pinned.v1"), '["claude","antigravity"]');
     assert.deepEqual(loadPinned(), ["claude", "antigravity"]);
   });
+});
+
+test("Named Profiles and ACP/Custom CLIs can be pinned and parsed safely", () => {
+  const profPin = profileDockId("prof-openrouter-free");
+  const customPin = customAgentDockId("acp:gemini");
+  assert.equal(profPin, "profile:prof-openrouter-free");
+  assert.equal(customPin, "custom:acp:gemini");
+  assert.deepEqual(parseDockPinId(profPin), { kind: "profile", profileId: "prof-openrouter-free" });
+  assert.deepEqual(parseDockPinId(customPin), { kind: "custom", agentId: "acp:gemini" });
+  assert.deepEqual(parseDockPinId("claude"), { kind: "builtin", id: "claude" });
+  assert.equal(parseDockPinId("profile:"), null);
+  assert.equal(parseDockPinId("custom:has spaces"), null);
+  assert.equal(parseDockPinId("unknown"), null);
+
+  assert.deepEqual(
+    normalizePinned(["claude", profPin, "gemini", customPin, "profile:", profPin, "custom:bad id"]),
+    ["claude", profPin, customPin],
+  );
+  assert.deepEqual(togglePinned(["claude"], profPin), ["claude", profPin]);
+  assert.deepEqual(togglePinned(["claude", profPin], profPin), ["claude"]);
 });

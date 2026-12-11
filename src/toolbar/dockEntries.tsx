@@ -3,7 +3,7 @@ import { useAgentDetection } from "../stores/agentAvailabilityStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useProjectStore } from "../stores/projectStore";
 import { getTranslations } from "../i18n/useT";
-import type { DockId } from "../stores/dockStore";
+import type { BuiltInDockId } from "../stores/dockStore";
 import { useWorkdeskViewStore, type OpenNode } from "../stores/workdeskViewStore";
 import type { TerminalType } from "../types";
 import type { HarnessProfile } from "../../shared/harness-profiles";
@@ -45,7 +45,7 @@ export interface DockArt {
 }
 
 export interface DockEntry {
-  id: DockId;
+  id: BuiltInDockId;
   group: "agents" | "tools";
   art: DockArt;
   /** The name shown under the icon in the tray. */
@@ -60,7 +60,7 @@ type Added = OpenNode | null | Promise<OpenNode | null>;
 
 const terminalNode = (id: string | null): OpenNode | null => (id ? { kind: "terminal", id } : null);
 
-const agent = (id: DockId & TerminalType, name: string, art: DockArt): DockEntry => ({
+const agent = (id: BuiltInDockId & TerminalType, name: string, art: DockArt): DockEntry => ({
   id,
   group: "agents",
   art,
@@ -107,7 +107,7 @@ export function addFromDock(entry: DockEntry): void {
   });
 }
 
-export function dockEntry(id: DockId): DockEntry {
+export function dockEntry(id: BuiltInDockId): DockEntry {
   const entry = DOCK_ENTRIES.find((e) => e.id === id);
   if (!entry) throw new Error(`unknown dock entry ${id}`);
   return entry;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useDockStore } from "../stores/dockStore";
+import { customAgentDockId, profileDockId, useDockStore, type DockId } from "../stores/dockStore";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { useProjectStore } from "../stores/projectStore";
@@ -127,6 +127,41 @@ function Keys({ hint }: { hint: string }) {
   );
 }
 
+function TilePinButton({
+  dockId,
+  label,
+}: {
+  dockId: DockId;
+  label: string;
+}) {
+  const t = useT();
+  const pinned = useDockStore((s) => s.pinned.includes(dockId));
+  const togglePin = useDockStore((s) => s.togglePin);
+  const pinLabel = pinned ? t.dock_unpin(label) : t.dock_pin(label);
+  return (
+    <button
+      type="button"
+      className={`absolute right-1.5 top-1.5 inline-flex h-[22px] w-[22px] items-center justify-center rounded-full transition-all duration-quick focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
+        pinned ? "opacity-100" : "opacity-55 group-hover/tile:opacity-100 hover:text-[var(--text-primary)]"
+      }`}
+      style={
+        pinned
+          ? { background: "var(--accent)", color: "var(--accent-foreground)" }
+          : { background: "color-mix(in srgb, var(--bg) 78%, transparent)", color: "var(--text-muted)", boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent)" }
+      }
+      aria-pressed={pinned}
+      aria-label={pinLabel}
+      title={pinLabel}
+      onClick={(e) => {
+        e.stopPropagation();
+        togglePin(dockId);
+      }}
+    >
+      <PinIcon />
+    </button>
+  );
+}
+
 function TrayTile({
   entry,
   selected,
@@ -141,20 +176,17 @@ function TrayTile({
   buttonRef: (el: HTMLButtonElement | null) => void;
 }) {
   const t = useT();
-  const pinned = useDockStore((s) => s.pinned.includes(entry.id));
-  const togglePin = useDockStore((s) => s.togglePin);
   const { missing, title } = useDockAvailability(entry);
   const label = entry.label(t);
-  const pinLabel = pinned ? t.dock_unpin(label) : t.dock_pin(label);
   return (
-    <div className="relative">
+    <div className="group/tile relative h-full">
       <button
         ref={buttonRef}
         type="button"
         tabIndex={-1}
         data-selected={selected || undefined}
         data-on={selected ? "" : undefined}
-        className={`tc-rail-btn flex w-full flex-col items-center gap-2 px-1.5 pb-2.5 pt-3.5 text-[var(--text-primary)]${missing ? " opacity-45" : ""}`}
+        className={`tc-rail-btn flex h-full w-full flex-col items-center justify-start gap-2 px-1.5 pb-2 pt-3 text-[var(--text-primary)]${missing ? " opacity-45" : ""}`}
         style={selected ? { boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent)" } : undefined}
         aria-disabled={missing || undefined}
         title={title ?? label}
@@ -163,24 +195,10 @@ function TrayTile({
           if (createFromDock(entry, title, missing)) onCreated();
         }}
       >
-        <DockIcon art={entry.art} scale={2} />
-        <span className="max-w-full truncate text-[13px]">{label}</span>
+        <DockIcon art={entry.art} scale={1.75} />
+        <span className="line-clamp-2 w-full text-center text-[12px] leading-[1.25]">{label}</span>
       </button>
-      <button
-        type="button"
-        className="absolute left-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors duration-quick focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-        style={
-          pinned
-            ? { background: "var(--accent)", color: "var(--accent-foreground)" }
-            : { background: "color-mix(in srgb, var(--bg) 70%, transparent)", color: "var(--text-muted)" }
-        }
-        aria-pressed={pinned}
-        aria-label={pinLabel}
-        title={pinLabel}
-        onClick={() => togglePin(entry.id)}
-      >
-        <PinIcon />
-      </button>
+      <TilePinButton dockId={entry.id} label={label} />
     </div>
   );
 }
@@ -202,14 +220,14 @@ function ProfileTrayTile({
 }) {
   const { missing, title } = useDockAvailability(parentEntry);
   return (
-    <div className="relative">
+    <div className="group/tile relative h-full">
       <button
         ref={buttonRef}
         type="button"
         tabIndex={-1}
         data-selected={selected || undefined}
         data-on={selected ? "" : undefined}
-        className={`tc-rail-btn flex w-full flex-col items-center gap-2 px-1.5 pb-2.5 pt-3.5 text-[var(--text-primary)]${missing ? " opacity-45" : ""}`}
+        className={`tc-rail-btn flex h-full w-full flex-col items-center justify-start gap-2 px-1.5 pb-2 pt-3 text-[var(--text-primary)]${missing ? " opacity-45" : ""}`}
         style={selected ? { boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent)" } : undefined}
         aria-disabled={missing || undefined}
         title={title ?? (profile.defaultModel ? `${profile.label} (${profile.defaultModel})` : profile.label)}
@@ -218,9 +236,19 @@ function ProfileTrayTile({
           if (createFromDock(parentEntry, title, missing, profile)) onCreated();
         }}
       >
-        <DockIcon art={parentEntry.art} scale={2} />
-        <span className="max-w-full truncate text-[13px]">{profile.label}</span>
+        <span className="relative inline-flex">
+          <DockIcon art={parentEntry.art} scale={1.75} />
+          <span
+            aria-hidden="true"
+            className="absolute -bottom-0.5 -right-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--bg)] text-[9px] font-bold"
+            style={{ background: "var(--accent)", color: "var(--accent-foreground)" }}
+          >
+            ✦
+          </span>
+        </span>
+        <span className="line-clamp-2 w-full text-center text-[12px] leading-[1.25]">{profile.label}</span>
       </button>
+      <TilePinButton dockId={profileDockId(profile.id)} label={profile.label} />
     </div>
   );
 }
@@ -242,14 +270,14 @@ function CustomAgentTrayTile({
 }) {
   const hint = agent.protocol === "acp" ? "ACP Chat" : "Terminal CLI";
   return (
-    <div className="relative">
+    <div className="group/tile relative h-full">
       <button
         ref={buttonRef}
         type="button"
         tabIndex={-1}
         data-selected={selected || undefined}
         data-on={selected ? "" : undefined}
-        className="tc-rail-btn flex w-full flex-col items-center gap-2 px-1.5 pb-2.5 pt-3.5 text-[var(--text-primary)]"
+        className="tc-rail-btn flex h-full w-full flex-col items-center justify-start gap-2 px-1.5 pb-2 pt-3 text-[var(--text-primary)]"
         style={selected ? { boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent)" } : undefined}
         title={`${agent.name} · ${hint}`}
         onMouseMove={onHover}
@@ -257,22 +285,23 @@ function CustomAgentTrayTile({
           if (createFromDock(fallbackEntry, null, false, undefined, agent)) onCreated();
         }}
       >
-        <span className="tc-icon-shell" style={{ width: 60, height: 60 }}>
+        <span className="tc-icon-shell" style={{ width: 52.5, height: 52.5 }}>
           {agent.iconUrl ? (
             <img
               src={agent.iconUrl}
               alt=""
-              className="h-9 w-9 rounded-[8px] bg-white/90 object-contain p-1"
+              className="h-8 w-8 rounded-[7px] bg-white/90 object-contain p-1"
               draggable={false}
             />
           ) : (
-            <span className="text-[20px] font-semibold text-[var(--text-secondary)]">
+            <span className="text-[18px] font-semibold text-[var(--text-secondary)]">
               {(agent.name.trim()[0] ?? "?").toUpperCase()}
             </span>
           )}
         </span>
-        <span className="max-w-full truncate text-[13px]">{agent.name}</span>
+        <span className="line-clamp-2 w-full text-center text-[12px] leading-[1.25]">{agent.name}</span>
       </button>
+      <TilePinButton dockId={customAgentDockId(agent.id)} label={agent.name} />
     </div>
   );
 }
@@ -477,7 +506,7 @@ export function NodeTray() {
         aria-modal="true"
         aria-label={t.dock_tray_title}
         data-node-menu=""
-        className="tc-float tc-enter-fade-up mx-4 flex max-h-[min(720px,calc(100vh-48px))] min-h-[min(460px,calc(100vh-48px))] w-full max-w-[720px] flex-col gap-4 px-6 pb-4 pt-5"
+        className="tc-float tc-enter-fade-up mx-4 flex max-h-[min(760px,calc(100vh-40px))] min-h-[min(460px,calc(100vh-48px))] w-full max-w-[720px] flex-col gap-3.5 px-6 pb-4 pt-5"
       >
         <div className="flex items-center gap-3">
           <AllNodesIcon size={30} />
@@ -528,7 +557,7 @@ export function NodeTray() {
 
         <div className="h-px shrink-0 bg-[var(--border)] opacity-70" />
 
-        <div ref={listRef} className="-mx-2 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-1">
+        <div ref={listRef} className="-mx-2 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-2 pb-2">
           {total === 0 && (
             <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">
               {tab === "commands" ? t["palette.empty_no_match"] : t.dock_tray_empty}

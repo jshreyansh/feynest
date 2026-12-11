@@ -6,10 +6,23 @@ import { openFileInView } from "../actions/openSession";
 import { useWorktreeDiff } from "../hooks/useWorktreeDiff";
 import { folderToolId, openFolderTool, type FolderToolKind } from "../actions/folderTools";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { shouldRefreshHistorySection } from "../components/historySectionModel";
-import { loadHiddenSessions } from "../components/SessionsPanel";
+import { loadHiddenSessions, persistHiddenSessions } from "../components/SessionsPanel";
+import { ContextMenu } from "../components/ContextMenu";
+import { confirmAsync } from "../components/ui/confirmAsync";
+import { useEditorItems } from "../editors/useEditorItems";
+import { createTerminalInScene, closeTerminalInScene } from "../actions/terminalSceneActions";
+import { useChatHandoffStore } from "../actions/chatHandoff";
+import { useComposerStore } from "../stores/composerStore";
+import {
+  loadPinnedFolders,
+  orderFoldersByPin,
+  savePinnedFolders,
+  togglePinnedFolder,
+} from "./folderPinModel";
 import { useT } from "../i18n/useT";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useChatDockStore } from "../stores/chatDockStore";
@@ -139,6 +152,16 @@ export function ChatList() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // One folder's files or changes unfolded at a time.
   const [section, setSection] = useState<{ key: string; kind: FolderSection } | null>(null);
+  // Pinned folders stay at the top of the Navigator list.
+  const [pinnedFolders, setPinnedFolders] = useState<string[]>(() => loadPinnedFolders());
+  // Context menus for folders and chat rows.
+  const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; projectId: string } | null>(null);
+  const [chatMenu, setChatMenu] = useState<
+    | { kind: "live"; x: number; y: number; terminalId: string; title: string; projectId: string; worktreeId: string }
+    | { kind: "past"; x: number; y: number; entry: ChatHistoryEntry }
+    | null
+  >(null);
+  const editorItems = useEditorItems();
   // Asked for from elsewhere (the palette, a tile's folder label): unfold it here.
   const navRequest = useChatDockStore((s) => s.navRequest);
 
@@ -151,18 +174,20 @@ export function ChatList() {
   const gitFolders = useGitFolders(projects.map((p) => p.path));
 
   const customAgents = useCustomAgentsStore((s) => s.agents);
-  const { types, customAgentIds } = useMemo(() => {
+  const { types, customAgentIds, terminalLocations } = useMemo(() => {
     const typeMap = new Map<string, string>();
     const customMap = new Map<string, string>();
+    const locMap = new Map<string, { projectId: string; worktreeId: string }>();
     for (const p of projects) {
       for (const w of p.worktrees) {
         for (const term of w.terminals) {
           typeMap.set(term.id, term.type);
           if (term.customAgentId) customMap.set(term.id, term.customAgentId);
+          locMap.set(term.id, { projectId: p.id, worktreeId: w.id });
         }
       }
     }
-    return { types: typeMap, customAgentIds: customMap };
+    return { types: typeMap, customAgentIds: customMap, terminalLocations: locMap };
   }, [projects]);
   const hidden = useMemo(() => {
     const set = new Set<string>();
@@ -186,7 +211,42 @@ export function ChatList() {
     );
   };
   const live = useMemo(() => treeTerminals(tree), [tree]);
-  const folders = useMemo(() => buildChatList(sources, live, past, { hidden, keepEmpty: true }), [sources, live, past, hidden]);
+  const folders = useMemo(
+    () => orderFoldersByPin(buildChatList(sources, live, past, { hidden, keepEmpty: true }), pinnedFolders),
+    [sources, live, past, hidden, pinnedFolders],
+  );
+  const togglePinFolder = (folderPath: string) => {
+    setPinnedFolders((prev) => {
+      const next = togglePinnedFolder(prev, folderPath);
+      savePinnedFolders(next);
+      return next;
+    });
+  };
+  const removeFolder = async (projectId: string) => {
+    const project = useProjectStore.getState().projects.find((p) => p.id === projectId);
+    if (!project) return;
+    const terminals = project.worktrees.reduce((n, w) => n + w.terminals.length, 0);
+    const ok = await confirmAsync({
+      title: t.folder_remove_title(project.name),
+      body:
+        terminals > 0
+          ? t.panel_project_remove_confirm_with_terminals(project.name, terminals)
+          : t.panel_project_remove_confirm(project.name),
+      confirmLabel: t.folder_remove_action,
+      confirmTone: "danger",
+      focusCancel: true,
+    });
+    if (!ok) return;
+    useProjectStore.getState().removeProject(project.id);
+    useNotificationStore.getState().notify("info", t.panel_project_removed(project.name));
+  };
+  const hidePastSession = (sessionId: string) => {
+    const next = loadHiddenSessions();
+    next.add(sessionId);
+    persistHiddenSessions(next);
+    window.dispatchEvent(new CustomEvent("feynest:history-hidden"));
+  };
+  const folderMenuProject = folderMenu ? projects.find((p) => p.id === folderMenu.projectId) ?? null : null;
   // Searching swaps the folders for one flat list of matching chats.
   const q = query.trim();
   const hits = useMemo(() => searchChats(sources, live, past, { query: q, hidden, pastTitle: (e) => pastTitle(e, t) }), [sources, live, past, q, hidden, t]);
@@ -366,13 +426,24 @@ export function ChatList() {
           const git = project ? gitFolders[project.path] : undefined;
           const primary = project?.worktrees.find((w) => w.isPrimary) ?? project?.worktrees[0];
           const dot = folderDot(folder.live);
+          const isPinnedFolder = pinnedFolders.includes(folder.path);
           return (
             <section key={folder.key} aria-label={folder.name} className="mt-0.5">
-              <div className={`group relative ${section?.key === folder.key ? "tc-nav-sticky" : ""}`}>
+              <div
+                className={`group relative ${section?.key === folder.key ? "tc-nav-sticky" : ""}`}
+                onContextMenu={
+                  project
+                    ? (e) => {
+                        e.preventDefault();
+                        setFolderMenu({ x: e.clientX, y: e.clientY, projectId: project.id });
+                      }
+                    : undefined
+                }
+              >
               <button
                 type="button"
                 // While its files or changes are unfolded, its name stays on top as you scroll.
-                className={`tc-sq-ctl flex h-8 w-full items-center gap-2 px-2 text-left hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)] ${project ? "pr-8" : ""}`}
+                className={`tc-sq-ctl flex h-8 w-full items-center gap-2 px-2 text-left hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)] ${project ? "pr-14" : ""}`}
                 aria-expanded={open}
                 title={folder.path}
                 onClick={() => {
@@ -385,11 +456,40 @@ export function ChatList() {
                 </svg>
                 <FolderGlyph git={git === true} label={git ? t.nav_git_folder : undefined} />
                 <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--text-primary)]">{folder.name}</span>
-                {git && primary?.name && <span className="tc-mono max-w-[40%] shrink truncate text-[11px] text-[var(--text-muted)] transition-opacity duration-quick group-hover:opacity-0">{primary.name}</span>}
+                {isPinnedFolder && (
+                  <span className="shrink-0 text-[var(--text-muted)] transition-opacity duration-quick group-hover:opacity-0" title="Pinned folder">
+                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M6 2.5h4l-.6 4 2 2H4.6l2-2z" />
+                      <path d="M8 8.5v5" />
+                    </svg>
+                  </span>
+                )}
+                {git && primary?.name && <span className="tc-mono max-w-[36%] shrink truncate text-[11px] text-[var(--text-muted)] transition-opacity duration-quick group-hover:opacity-0">{primary.name}</span>}
                 {dot && <Dot kind={dot} />}
               </button>
-              {/* Start something in this folder: a chat, a terminal, a worktree, a task. */}
-              {project && <FolderAddMenu project={project} git={git === true} />}
+              {/* Start something in this folder: a chat, a terminal, a worktree. */}
+              {project && <FolderAddMenu project={project} git={git === true} buttonClassName="right-7" />}
+              {project && (
+                <button
+                  type="button"
+                  className={`tc-sq-sm absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 ${folderMenu?.projectId === project.id ? "bg-[var(--surface-hover)] opacity-100" : "opacity-0 group-hover:opacity-100"}`}
+                  aria-haspopup="menu"
+                  aria-expanded={folderMenu?.projectId === project.id}
+                  title={t.folder_menu(project.name)}
+                  aria-label={t.folder_menu(project.name)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setFolderMenu({ x: rect.left, y: rect.bottom + 4, projectId: project.id });
+                  }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <circle cx="3.5" cy="8" r="1.2" />
+                    <circle cx="8" cy="8" r="1.2" />
+                    <circle cx="12.5" cy="8" r="1.2" />
+                  </svg>
+                </button>
+              )}
               </div>
               {open && (
                 <div className="mb-1 ml-[15px] flex flex-col gap-px border-l border-[var(--border)] pl-2">
@@ -411,6 +511,7 @@ export function ChatList() {
                   {orderLive(folder.live).map((item) => {
                     const type = types.get(item.terminalId) ?? "";
                     const state = liveDot(item.state);
+                    const loc = terminalLocations.get(item.terminalId);
                     return (
                       <NavRow
                         key={item.terminalId}
@@ -421,6 +522,22 @@ export function ChatList() {
                         selected={focusedId === item.terminalId}
                         trailing={state === "need" ? <NeedsBadge text={t.nav_needs_you_word} /> : state === "run" ? <Dot kind="run" /> : undefined}
                         onClick={() => openLive(item.terminalId)}
+                        onContextMenu={
+                          loc
+                            ? (e) => {
+                                e.preventDefault();
+                                setChatMenu({
+                                  kind: "live",
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  terminalId: item.terminalId,
+                                  title: isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title,
+                                  projectId: loc.projectId,
+                                  worktreeId: loc.worktreeId,
+                                });
+                              }
+                            : undefined
+                        }
                       />
                     );
                   })}
@@ -434,6 +551,10 @@ export function ChatList() {
                       trailing={<span className="shrink-0 text-[11px] text-[var(--text-muted)]">{stamp(entry.lastActivityAt)}</span>}
                       selected={readingSession === entry.sessionId}
                       onClick={() => openPast(entry)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setChatMenu({ kind: "past", x: e.clientX, y: e.clientY, entry });
+                      }}
                     />
                   ))}
                   {more > 0 && (
@@ -454,6 +575,91 @@ export function ChatList() {
           </>
         )}
       </div>
+      {folderMenu &&
+        folderMenuProject &&
+        createPortal(
+          <ContextMenu
+            x={folderMenu.x}
+            y={folderMenu.y}
+            onClose={() => setFolderMenu(null)}
+            items={[
+              {
+                label: pinnedFolders.includes(folderMenuProject.path) ? "Unpin folder" : "Pin folder to top",
+                onClick: () => togglePinFolder(folderMenuProject.path),
+              },
+              {
+                label: t.panel_new_terminal,
+                onClick: () => {
+                  const worktree = folderMenuProject.worktrees.find((w) => w.isPrimary) ?? folderMenuProject.worktrees[0];
+                  if (worktree) {
+                    createTerminalInScene({ projectId: folderMenuProject.id, worktreeId: worktree.id, type: "shell" });
+                  }
+                },
+              },
+              { type: "separator" as const },
+              ...editorItems({ path: folderMenuProject.path }),
+              {
+                label: "Copy path",
+                onClick: () => {
+                  void navigator.clipboard?.writeText(folderMenuProject.path);
+                  useNotificationStore.getState().notify("info", `Copied ${folderMenuProject.path}`);
+                },
+              },
+              { type: "separator" as const },
+              {
+                label: t.folder_remove,
+                danger: true,
+                onClick: () => void removeFolder(folderMenuProject.id),
+              },
+            ]}
+          />,
+          document.body,
+        )}
+      {chatMenu &&
+        createPortal(
+          <ContextMenu
+            x={chatMenu.x}
+            y={chatMenu.y}
+            onClose={() => setChatMenu(null)}
+            items={
+              chatMenu.kind === "live"
+                ? [
+                    {
+                      label: "Continue in…",
+                      onClick: () => {
+                        useChatHandoffStore.getState().open(chatMenu.terminalId, "manual");
+                      },
+                    },
+                    {
+                      label: "Rename chat",
+                      onClick: () => {
+                        openLive(chatMenu.terminalId);
+                        useComposerStore.getState().enterRenameTerminalTitleMode(chatMenu.terminalId, chatMenu.title);
+                      },
+                    },
+                    { type: "separator" as const },
+                    {
+                      label: "Close chat",
+                      danger: true,
+                      onClick: () => {
+                        void closeTerminalInScene(chatMenu.projectId, chatMenu.worktreeId, chatMenu.terminalId);
+                      },
+                    },
+                  ]
+                : [
+                    {
+                      label: "Open session",
+                      onClick: () => openPast(chatMenu.entry),
+                    },
+                    {
+                      label: "Hide from list",
+                      onClick: () => hidePastSession(chatMenu.entry.sessionId),
+                    },
+                  ]
+            }
+          />,
+          document.body,
+        )}
     </nav>
   );
 }
@@ -791,6 +997,7 @@ function NavRow({
   trailing,
   title,
   onClick,
+  onContextMenu,
   pick = true,
   expanded,
 }: {
@@ -802,6 +1009,7 @@ function NavRow({
   trailing?: React.ReactNode;
   title?: string;
   onClick: () => void;
+  onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   /** Opens something (closes the navigator when it's over the rest); false for a row that unfolds. */
   pick?: boolean;
   /** For a row that unfolds: whether it is. */
@@ -815,6 +1023,7 @@ function NavRow({
       aria-current={selected || undefined}
       title={title}
       onClick={onClick}
+      onContextMenu={onContextMenu}
       className={`tc-sq-ctl flex ${small ? "h-7" : "h-8"} w-full items-center gap-2.5 px-2 text-left transition-colors duration-instant ${
         selected ? "bg-[var(--surface-hover)]" : "hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)]"
       }`}

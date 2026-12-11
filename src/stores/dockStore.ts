@@ -11,18 +11,53 @@ import { pushRecent, type NodeMenuTab } from "../toolbar/nodeMenuModel";
  */
 
 export const DOCK_IDS = ["claude", "codex", "antigravity", "opencode", "shell", "browser", "task", "note"] as const;
-export type DockId = (typeof DOCK_IDS)[number];
+export type BuiltInDockId = (typeof DOCK_IDS)[number];
+export type ProfileDockId = `profile:${string}`;
+export type CustomAgentDockId = `custom:${string}`;
+export type DockId = BuiltInDockId | ProfileDockId | CustomAgentDockId;
 
-export const DEFAULT_PINNED: readonly DockId[] = ["claude", "codex", "browser", "task", "note"];
+export const DEFAULT_PINNED: readonly BuiltInDockId[] = ["claude", "codex", "browser", "task", "note"];
 
 const STORAGE_KEY = "feynest.dock.pinned.v1";
 
-/** Known ids only, each once, in the order given; null when unusable. */
+export function isBuiltInDockId(value: string): value is BuiltInDockId {
+  return (DOCK_IDS as readonly string[]).includes(value);
+}
+
+export function profileDockId(profileId: string): ProfileDockId {
+  return `profile:${profileId}`;
+}
+
+export function customAgentDockId(agentId: string): CustomAgentDockId {
+  return `custom:${agentId}`;
+}
+
+export type ParsedDockPin =
+  | { kind: "builtin"; id: BuiltInDockId }
+  | { kind: "profile"; profileId: string }
+  | { kind: "custom"; agentId: string };
+
+export function parseDockPinId(value: string): ParsedDockPin | null {
+  if (isBuiltInDockId(value)) return { kind: "builtin", id: value };
+  if (value.startsWith("profile:")) {
+    const profileId = value.slice("profile:".length).trim();
+    if (profileId.length > 0 && !/\s/.test(profileId)) return { kind: "profile", profileId };
+    return null;
+  }
+  if (value.startsWith("custom:")) {
+    const agentId = value.slice("custom:".length).trim();
+    if (agentId.length > 0 && !/\s/.test(agentId)) return { kind: "custom", agentId };
+    return null;
+  }
+  return null;
+}
+
+/** Known built-in, profile:<id>, or custom:<id> pins, each once, in the order given; null when unusable. */
 export function normalizePinned(value: unknown): DockId[] | null {
   if (!Array.isArray(value)) return null;
   const seen = new Set<DockId>();
   for (const id of value) {
-    if (typeof id === "string" && (DOCK_IDS as readonly string[]).includes(id)) seen.add(id as DockId);
+    if (typeof id === "string" && parseDockPinId(id) !== null) seen.add(id as DockId);
   }
   return [...seen];
 }

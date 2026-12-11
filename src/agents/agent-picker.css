@@ -13,7 +13,7 @@
 .tc-ap-state[data-state="on"]::before { background: var(--cyan); }
 .tc-ap-state[data-state="busy"]::before { background: var(--amber); }
 .tc-ap-list { max-height: 248px; overflow-y: auto; }
-.tc-ap-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
+.tc-ap-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 2px; }
 .tc-ap-tile { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 5px; border-radius: 10px; padding: 8px 2px 7px; font-size: 12px; line-height: 1.2; color: var(--text-primary); }
 .tc-ap-tile > span:last-of-type { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-ap-tile > small { font-size: 11px; color: var(--text-metadata); }
