@@ -32,6 +32,7 @@ import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { CHROME_INSET } from "../stores/canvasStore";
 import { TITLE_STRIP_CSS } from "../toolbar/titleStripHeight";
 import { agentIcon } from "../toolbar/agentIcons";
+import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import { readTerminalTail } from "../terminal/terminalRegistry";
 import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
@@ -112,8 +113,15 @@ function lastReply(transcript: ChatTranscript | undefined): string[] {
 
 function TaskIcon() { return <List size={14} aria-hidden="true" />; }
 function CardIcon({ card }: { card: OverviewCard }) {
+  const customAgents = useCustomAgentsStore((s) => s.agents);
+  const customAgent =
+    card.kind === "terminal" && card.launch.customAgentId
+      ? customAgents.find((a) => a.id === card.launch.customAgentId)
+      : undefined;
   const icon = card.kind === "terminal" && card.isAgent ? agentIcon(card.type) : null;
   return <span className="tc-overview-icon">{icon ? <img src={icon} alt="" draggable={false} />
+    : customAgent?.iconUrl ? <img src={customAgent.iconUrl} alt="" draggable={false} className="rounded-[3px] bg-white/90 object-contain p-[1px]" />
+    : customAgent ? <span className="inline-flex h-4 w-4 items-center justify-center rounded-[3px] border border-[var(--border)] bg-[var(--surface)] text-[9.5px] font-semibold text-[var(--text-secondary)]">{(customAgent.name.trim()[0] ?? "A").toUpperCase()}</span>
     : card.kind === "browser" ? <BrowserTabIcon cardId={card.id} favicon={card.favicon} />
     : card.kind === "task" ? <TaskIcon /> : card.kind === "note" ? <NoteIcon />
     : card.kind === "file" ? <FileText size={14} /> : <ShellIcon />}</span>;
@@ -131,8 +139,16 @@ function CardStatus({ card, now, t }: { card: OverviewCard; now: number; t: Dict
     : card.kind === "browser" ? <BrowserTabSound cardId={card.id} /> : null;
 }
 function TerminalCardView({ card, lines, now, t }: { card: TerminalCard; lines: string[]; now: number; t: Dict }) {
+  const customAgents = useCustomAgentsStore((s) => s.agents);
+  const customAgent = card.launch.customAgentId
+    ? customAgents.find((a) => a.id === card.launch.customAgentId)
+    : undefined;
   const activity = overviewPlainText(lines.join("\n"));
-  const product = card.isAgent ? (findAgentAdapter(card.type)?.displayName ?? card.type) : t.overview_kind.terminals;
+  const product = card.isAgent
+    ? customAgent
+      ? (customAgent.protocol === "acp" ? "ACP Chat" : "Custom CLI")
+      : (findAgentAdapter(card.type)?.displayName ?? card.type)
+    : t.overview_kind.terminals;
   // An agent still named after its product says what it is instead of its name twice.
   const typeLabel = product === card.label ? (card.isAgent ? t.overview_kind.agents : t.overview_kind.terminals) : product;
   return <button type="button" className="tc-overview-card tc-overview-agent" data-attention={card.state === "attention" || undefined} onClick={() => openOverviewCard(card)}>

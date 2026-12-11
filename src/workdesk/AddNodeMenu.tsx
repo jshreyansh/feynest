@@ -7,6 +7,8 @@ import { useIdentityStore } from "../stores/identityStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import type { OpenNode } from "../stores/workdeskViewStore";
 import type { TerminalType } from "../types";
+import type { HarnessProfile } from "../../shared/harness-profiles";
+import type { CustomAgentRecord } from "../../shared/custom-agents";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import { useIdentityManagerStore } from "../stores/identityManagerStore";
 import { orderedBrowserProfiles } from "./browserProfileModel";
@@ -59,8 +61,16 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
     if (node) onAdded(node);
     else useNotificationStore.getState().notify("warn", t.workdesk_add_no_project);
   };
-  const terminal = (type: TerminalType) => {
-    const id = addTerminal(type);
+  const terminal = (type: TerminalType, profile?: HarnessProfile, customAgent?: CustomAgentRecord) => {
+    const id = addTerminal(
+      customAgent ? "custom" : type,
+      undefined,
+      customAgent
+        ? { customAgentId: customAgent.id, title: customAgent.name, role: customAgent.name }
+        : profile
+          ? { profileId: profile.id, title: profile.label, role: profile.label }
+          : undefined,
+    );
     done(id ? { kind: "terminal", id } : null);
   };
   const shell = dockEntry("shell");
@@ -129,7 +139,7 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
           {step === "root" && (
             <>
               <PickerHeading>{t.workdesk_add_agent}</PickerHeading>
-              <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry) => entry.terminalType && terminal(entry.terminalType)} />
+              <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry, profile, customAgent) => (customAgent || entry.terminalType) && terminal(entry.terminalType ?? "custom", profile, customAgent)} />
               <div className="tc-ap-rule" />
               {profiles.length > 1 ? <>
                 <PickerHeading trailing={allProfiles}>{t.dock_browser}</PickerHeading>

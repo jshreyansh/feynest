@@ -37,6 +37,10 @@ interface CreateTerminalInSceneOptions {
   position?: { x: number; y: number };
   /** The agent's name, as the manager gave it (spawn_terminal `name`); see tasks/agentNames.ts. */
   role?: string;
+  /** Optional Named Harness Profile id (T-98). */
+  profileId?: string;
+  /** Optional Custom CLI / ACP Registry agent id (T-99). */
+  customAgentId?: string;
 }
 
 interface WorktreeGroupMovePreview {
@@ -132,6 +136,8 @@ export function createTerminalInScene({
   axiom,
   position,
   role,
+  profileId,
+  customAgentId,
 }: CreateTerminalInSceneOptions): TerminalData {
   const made =
     terminal ??
@@ -142,6 +148,8 @@ export function createTerminalInScene({
       autoApprove,
       origin,
       parentTerminalId,
+      profileId,
+      customAgentId,
     );
   const baseTerminal = axiom ? { ...made, axiom } : made;
 

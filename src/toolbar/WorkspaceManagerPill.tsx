@@ -48,6 +48,7 @@ import {
   answerManagerApproval,
   ensureManagerChat,
   hasChatMode,
+  canSwitchAgentMode,
   interruptManagerChat,
   moveManagerToTerminal,
   sendToManagerChat,
@@ -646,7 +647,7 @@ export function WorkspaceManagerPill() {
   }, [pendingMove, running, chatMode, managerTerminal?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // The manager in its terminal, with a chat mode: the panel shows the
   // terminal itself (the real one, typed into here), not a reading of it.
-  const showsTerminal = !!managerTerminal && !chatMode && hasChatMode(managerTerminal.type);
+  const showsTerminal = !!managerTerminal && !chatMode && hasChatMode(managerTerminal.type, managerTerminal.customAgentId);
 
   const agentLabel = managerTerminal ? agentName(managerTerminal.type) : null;
 
@@ -1043,7 +1044,7 @@ export function WorkspaceManagerPill() {
         <ChatPlacementMenu
           buttonClass={iconButton}
           mode={
-            managerTerminal && view === "chat" && !viewing && hasChatMode(managerTerminal.type)
+            managerTerminal && view === "chat" && !viewing && canSwitchAgentMode(managerTerminal.type, managerTerminal.customAgentId)
               ? {
                   current: chatMode ? "chat" : "terminal",
                   pending: pendingMove,

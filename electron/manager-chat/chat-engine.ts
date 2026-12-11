@@ -3,7 +3,8 @@ import { EMPTY_TRANSCRIPT, reduceChat, type ChatTranscript } from "../../shared/
 import { randomUUID } from "node:crypto";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
 import { JOB_ID, readableAgentLog, cutOffAll, patchJob, settleRunning, type ChatJob } from "../../shared/chat-jobs";
-import { startClaudeDriver, startCodexDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
+import { startClaudeDriver, startCodexDriver, startGenericAcpDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
+import type { AcpMcpServer } from "./acp-driver";
 import { findViewedImage } from "../../shared/viewed-image";
 import { startAntigravityDriver } from "./antigravity-driver";
 import type { AntigravityQuotaFetchResult } from "../../src/types";
@@ -22,7 +23,7 @@ import { agentCapabilities, agentReplaysHistory, findAgentAdapter } from "../../
  * reloads replays the conversation so far.
  */
 
-export type ChatAgent = "claude" | "codex" | "opencode" | "antigravity";
+export type ChatAgent = "claude" | "codex" | "opencode" | "antigravity" | "custom";
 
 /**
  * The program a chat runs for its agent: the adapter's command, which is not
@@ -35,7 +36,7 @@ export function chatAgentCommand(agent: ChatAgent): string {
 
 /** Capability-driven history replay check (T-97): ACP agents replay on session/load. */
 function replaysHistory(agent: ChatAgent): boolean {
-  return agentReplaysHistory(agent);
+  return agent === "custom" || agentReplaysHistory(agent);
 }
 
 export interface ChatStartRequest {
@@ -46,6 +47,10 @@ export interface ChatStartRequest {
   sessionId: string | null;
   /** Starting permission choice from the tile; a saved per-chat choice wins. */
   fullAccess?: boolean;
+  /** Optional Named Harness Profile id (T-98) resolved in the main process. */
+  profileId?: string;
+  /** Registered ACP Registry or Custom ACP agent id when `agent === "custom"` (T-99). */
+  customAgentId?: string;
 }
 
 export interface ChatLaunch {
@@ -56,6 +61,12 @@ export interface ChatLaunch {
   extraRoots?: readonly string[];
   /** Rendered Feynest memory brief for native protocol system-prompt append (T-97). */
   memoryBrief?: string | null;
+  /** Initial model requested by a Named Harness Profile (T-98). */
+  initialModel?: string;
+  /** Human-readable name for generic ACP agents (T-99). */
+  acpName?: string;
+  /** Standard ACP MCP servers passed in `session/new` / `session/load` (T-99). */
+  acpMcpServers?: readonly AcpMcpServer[];
 }
 
 export interface ChatEngineDeps {
@@ -70,7 +81,7 @@ export interface ChatEngineDeps {
    * when there's no record to read. It replaces what the chat held, since
    * the record has everything, including what was said outside the chat.
    */
-  loadHistory?: (agent: ChatAgent, sessionId: string) => Promise<ChatEvent[] | null>;
+  loadHistory?: (agent: ChatAgent, sessionId: string, profileId?: string) => Promise<ChatEvent[] | null>;
   /**
    * The agent's last usage-limit reading, kept across chats and restarts:
    * the limit is the account's, and Claude only reports it during a turn.
@@ -275,7 +286,7 @@ export class ChatEngine {
     const ownsSession = () => this.sessions.get(request.terminalId) === session && session.generation === generation;
     if (session.sessionId && this.deps.loadHistory && !replaysHistory(request.agent)) {
       try {
-        const history = await this.deps.loadHistory(request.agent, session.sessionId);
+        const history = await this.deps.loadHistory(request.agent, session.sessionId, request.profileId);
         if (!ownsSession()) return;
         if (history) { session.events = [...history]; session.control = history.reduce(reduceControl, EMPTY_TRANSCRIPT); }
       } catch (error) {
@@ -314,6 +325,11 @@ export class ChatEngine {
       request.agent === "codex" ? startCodexDriver(driverOptions)
       : request.agent === "opencode" ? startOpenCodeDriver(driverOptions)
       : request.agent === "antigravity" ? startAntigravityDriver(driverOptions, { fetchQuota: this.deps.fetchAntigravityQuota })
+      : request.agent === "custom" ? startGenericAcpDriver(driverOptions, {
+          name: launch.acpName ?? request.customAgentId ?? "Custom ACP",
+          logPrefix: request.customAgentId ?? "acp",
+          mcpServers: launch.acpMcpServers,
+        })
       : startClaudeDriver(driverOptions);
     // A synchronous spawn failure may already have ended this generation.
     if (!ownsSession()) return;
@@ -330,7 +346,11 @@ export class ChatEngine {
                 ? caps.defaultSafeMode
                 : remembered)
         : remembered);
-    const chosen = { ...(startMode ? { mode: startMode } : {}), ...session.chosen };
+    const chosen = {
+      ...(launch.initialModel ? { model: launch.initialModel } : {}),
+      ...(startMode ? { mode: startMode } : {}),
+      ...session.chosen,
+    };
     if (Object.keys(chosen).length > 0) driver.configure(chosen);
     this.releaseHeld(request.terminalId, session);
   }

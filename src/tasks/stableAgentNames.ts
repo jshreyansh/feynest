@@ -1,4 +1,4 @@
-import { findAgentAdapter } from "../../shared/agent-adapters";
+import { isAgentTerminalType } from "../../shared/agent-adapters";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
@@ -34,8 +34,9 @@ function remember(names: readonly string[]) {
  * manager gave it, else the next number until the agent names its session.
  */
 export function withAgentName(terminal: TerminalData, role?: string | null): TerminalData {
-  if (terminal.agentName || !findAgentAdapter(terminal.type)) return terminal;
-  const named = nameNewAgent({ type: terminal.type, role }, usedNames());
+  if (terminal.agentName || !isAgentTerminalType(terminal.type)) return terminal;
+  const effectiveRole = role ?? (terminal.type === "custom" && terminal.title?.trim() ? terminal.title.trim() : undefined);
+  const named = nameNewAgent({ type: terminal.type, role: effectiveRole }, usedNames());
   remember([named.agentName]);
   return { ...terminal, ...named };
 }

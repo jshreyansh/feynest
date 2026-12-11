@@ -12,7 +12,7 @@
  * See docs/architecture/wiring-model.md.
  */
 
-import { findAgentAdapter } from "./agent-adapters";
+import { isAgentTerminalType } from "./agent-adapters";
 import {
   isTwoWay,
   resolveConnectionType,
@@ -140,7 +140,7 @@ export function nodeRoleOf(
 ): NodeRole {
   if (kind === "browser") return "browser";
   if (kind === "note") return detail.noteRole === "task" ? "task" : "note";
-  return findAgentAdapter(detail.terminalType ?? undefined) ? "agent" : "shell";
+  return isAgentTerminalType(detail.terminalType ?? undefined) ? "agent" : "shell";
 }
 
 /** Limits the user put on a wire, narrowing what its head offers. */

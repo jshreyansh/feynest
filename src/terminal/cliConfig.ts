@@ -235,6 +235,19 @@ export const TERMINAL_CONFIG: Record<TerminalType, TerminalAdapterConfig> = {
       pasteStrategy: "separate",
     },
   },
+  custom: {
+    type: "custom",
+    composer: {
+      supportsComposer: true,
+      allowedStatuses: INTERACTIVE_STATUSES,
+      inputMode: "bracketed-paste",
+      supportsImages: false,
+      pasteKeySequence: () => "",
+      imageFallback: "image-path",
+      pasteDelayMs: 120,
+      pasteStrategy: "separate",
+    },
+  },
 };
 
 /**

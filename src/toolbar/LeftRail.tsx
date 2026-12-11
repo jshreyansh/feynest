@@ -19,12 +19,15 @@ import { useT } from "../i18n/useT";
 import feynestMark from "../assets/feynest-mark.png";
 import { useEffect, useRef, useState } from "react";
 import { useDockStore } from "../stores/dockStore";
+import { useProjectStore } from "../stores/projectStore";
 import { useUpdaterStore } from "../stores/updaterStore";
 import { UpdateModal } from "../components/UpdateModal";
 import { UpdateStatusButton } from "./UpdateStatusButton";
 import { AllNodesIcon } from "./NodeTray";
 import { DockIcon, createFromDock, dockEntry, startWorker, useDockAvailability, workerFolders, type DockEntry, type WorkerFolder } from "./dockEntries";
 import { ContextMenu } from "../components/ContextMenu";
+import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
+import { isProfileHarnessId, type HarnessProfile } from "../../shared/harness-profiles";
 
 /**
  * The left rail — everywhere you can look, plus Settings.
@@ -89,11 +92,25 @@ function HubIcon() {
 function DockRailButton({ entry }: { entry: DockEntry }) {
   const t = useT();
   const { missing, title } = useDockAvailability(entry);
+  const allProfiles = useHarnessProfilesStore((s) => s.profiles);
   const label = title ? `${entry.label(t)} ${missing ? "" : title}`.trim() : entry.label(t);
   const isAgent = entry.group === "agents";
-  // With more than one folder, an agent asks where to start as a worker.
-  const [picker, setPicker] = useState<{ x: number; y: number; folders: WorkerFolder[] } | null>(null);
+  const harnessProfiles =
+    isAgent && isProfileHarnessId(entry.terminalType)
+      ? selectEnabledProfiles(allProfiles, entry.terminalType)
+      : [];
+  // With more than one folder or saved Named Profiles, an agent asks which profile / folder to start in.
+  const [picker, setPicker] = useState<{
+    x: number;
+    y: number;
+    folders: WorkerFolder[];
+    profiles: HarnessProfile[];
+  } | null>(null);
   const hint = missing ? (title ?? label) : isAgent ? t.dock_start_worker(entry.label(t)) : t.dock_add(label);
+  const defaultFolder = (folders: WorkerFolder[]): WorkerFolder | undefined => {
+    const { focusedProjectId, focusedWorktreeId } = useProjectStore.getState();
+    return folders.find((f) => f.projectId === focusedProjectId && f.worktreeId === focusedWorktreeId) ?? folders[0];
+  };
   return (
     <>
       <button
@@ -102,9 +119,9 @@ function DockRailButton({ entry }: { entry: DockEntry }) {
         aria-haspopup={isAgent ? "menu" : undefined}
         onClick={(e) => {
           const folders = isAgent && !missing ? workerFolders() : [];
-          if (folders.length > 1) {
+          if (folders.length > 1 || (folders.length >= 1 && harnessProfiles.length > 0)) {
             const rect = e.currentTarget.getBoundingClientRect();
-            setPicker({ x: rect.right + 8, y: rect.top, folders });
+            setPicker({ x: rect.right + 8, y: rect.top, folders, profiles: harnessProfiles });
             return;
           }
           createFromDock(entry, title, missing);
@@ -119,10 +136,41 @@ function DockRailButton({ entry }: { entry: DockEntry }) {
           x={picker.x}
           y={picker.y}
           onClose={() => setPicker(null)}
-          items={[
-            { type: "label", label: t.worker_pick_folder(entry.label(t)) },
-            ...picker.folders.map((folder) => ({ label: folder.label, onClick: () => startWorker(entry, folder) })),
-          ]}
+          items={
+            picker.profiles.length > 0
+              ? [
+                  { type: "label" as const, label: entry.label(t) },
+                  ...(picker.folders.length === 1
+                    ? [
+                        {
+                          label: `${entry.label(t)} (Default)`,
+                          onClick: () => startWorker(entry, picker.folders[0]),
+                        },
+                        ...picker.profiles.map((profile) => ({
+                          label: profile.label,
+                          onClick: () => startWorker(entry, picker.folders[0], profile),
+                        })),
+                      ]
+                    : [
+                        ...picker.folders.map((folder) => ({
+                          label: `${entry.label(t)} · ${folder.label}`,
+                          onClick: () => startWorker(entry, folder),
+                        })),
+                        { type: "separator" as const },
+                        ...picker.profiles.map((profile) => ({
+                          label: profile.label,
+                          onClick: () => {
+                            const target = defaultFolder(picker.folders);
+                            if (target) startWorker(entry, target, profile);
+                          },
+                        })),
+                      ]),
+                ]
+              : [
+                  { type: "label" as const, label: t.worker_pick_folder(entry.label(t)) },
+                  ...picker.folders.map((folder) => ({ label: folder.label, onClick: () => startWorker(entry, folder) })),
+                ]
+          }
         />
       )}
     </>

@@ -26,6 +26,19 @@ import type { BrowserActionName } from "../shared/browser-controller";
 import type { WatchDirFailure, WatchDirResult } from "../shared/file-watch";
 import type { FileTileInfo } from "../shared/file-tiles";
 import type { TerminalAttachment } from "../shared/terminal-attach";
+import type {
+  HarnessProfile,
+  HarnessProfileInput,
+  HarnessProfilesSnapshot,
+  ModelConnectionInput,
+  ModelConnectionView,
+} from "../shared/harness-profiles";
+import type {
+  AcpRegistryCatalog,
+  CustomAgentInput,
+  CustomAgentRecord,
+  CustomAgentsSnapshot,
+} from "../shared/custom-agents";
 
 type SessionTelemetryProvider = Exclude<TelemetryProvider, "unknown">;
 
@@ -47,6 +60,10 @@ contextBridge.exposeInMainWorld("feynest", {
       autoCompactAt?: number | null;
       /** Restore an agent asleep: it starts when something is sent to it, or on wake. */
       asleep?: boolean;
+      /** Optional Named Harness Profile id (T-98) resolved in the main process. */
+      profileId?: string;
+      /** Optional Custom CLI / ACP Registry agent id (T-99) resolved in the main process. */
+      customAgentId?: string;
     }) => ipcRenderer.invoke("terminal:create", options),
     /** Starts a sleeping agent now (its tile was focused); false when it isn't asleep. */
     wake: (ptyId: number) => ipcRenderer.invoke("terminal:wake", ptyId) as Promise<boolean>,
@@ -338,7 +355,7 @@ contextBridge.exposeInMainWorld("feynest", {
   chat: {
     configureContext: (terminalId: string, policy: import("../shared/chat-context").ContextPolicy) => ipcRenderer.invoke("chat:context-policy", terminalId, policy) as Promise<{ ok: boolean; reason?: string }>,
     compact: (terminalId: string) => ipcRenderer.invoke("chat:compact", terminalId) as Promise<{ ok: boolean; reason?: string }>,
-    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity"; cwd: string; sessionId: string | null; fullAccess?: boolean }) =>
+    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity" | "custom"; cwd: string; sessionId: string | null; fullAccess?: boolean; profileId?: string; customAgentId?: string }) =>
       ipcRenderer.invoke("chat:start", request) as Promise<{ ok: boolean; error?: string }>,
     send: (terminalId: string, text: string, attachmentIds?: string[]) =>
       ipcRenderer.invoke("chat:send", terminalId, text, attachmentIds ?? []) as Promise<boolean>,
@@ -1708,6 +1725,61 @@ contextBridge.exposeInMainWorld("feynest", {
       return () => {
         ipcRenderer.removeListener("tasks:event", listener);
       };
+    },
+  },
+  profiles: {
+    list: () =>
+      ipcRenderer.invoke("profiles:list") as Promise<HarnessProfilesSnapshot>,
+    saveConnection: (input: ModelConnectionInput) =>
+      ipcRenderer.invoke("profiles:save-connection", input) as Promise<
+        { ok: true; connection: ModelConnectionView } | { ok: false; error: string }
+      >,
+    deleteConnection: (id: string) =>
+      ipcRenderer.invoke("profiles:delete-connection", id) as Promise<{ ok: boolean }>,
+    saveProfile: (input: HarnessProfileInput) =>
+      ipcRenderer.invoke("profiles:save-profile", input) as Promise<
+        { ok: true; profile: HarnessProfile } | { ok: false; error: string }
+      >,
+    deleteProfile: (id: string) =>
+      ipcRenderer.invoke("profiles:delete-profile", id) as Promise<{ ok: boolean }>,
+    onChanged: (callback: (snapshot: HarnessProfilesSnapshot) => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        snapshot: HarnessProfilesSnapshot,
+      ) => callback(snapshot);
+      ipcRenderer.on("profiles:changed", listener);
+      return () => ipcRenderer.removeListener("profiles:changed", listener);
+    },
+  },
+  customAgents: {
+    list: () =>
+      ipcRenderer.invoke("custom-agents:list") as Promise<CustomAgentsSnapshot>,
+    save: (input: CustomAgentInput) =>
+      ipcRenderer.invoke("custom-agents:save", input) as Promise<
+        { ok: true; agent: CustomAgentRecord } | { ok: false; error: string }
+      >,
+    setEnabled: (id: string, enabled: boolean) =>
+      ipcRenderer.invoke("custom-agents:set-enabled", id, enabled) as Promise<
+        { ok: true; agent: CustomAgentRecord } | { ok: false; error: string }
+      >,
+    remove: (id: string) =>
+      ipcRenderer.invoke("custom-agents:delete", id) as Promise<{ ok: boolean }>,
+    fetchRegistry: (options?: { forceRefresh?: boolean }) =>
+      ipcRenderer.invoke("acp-registry:fetch", options) as Promise<
+        | { ok: true; catalog: AcpRegistryCatalog; runners: { npx: boolean; uvx: boolean } }
+        | { ok: false; error: string }
+      >,
+    installFromRegistry: (agentId: string) =>
+      ipcRenderer.invoke("acp-registry:install", agentId) as Promise<
+        { ok: true; agent: CustomAgentRecord } | { ok: false; error: string }
+      >,
+    onChanged: (callback: (snapshot: CustomAgentsSnapshot) => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        snapshot: CustomAgentsSnapshot,
+      ) => callback(snapshot);
+      ipcRenderer.on("custom-agents:changed", listener);
+      return () => ipcRenderer.removeListener("custom-agents:changed", listener);
     },
   },
 });

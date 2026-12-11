@@ -37,6 +37,8 @@ import {
   type TerminalRendererMode,
 } from "../stores/preferencesStore";
 import { agentSupportsStickyFullAccess } from "../../shared/agent-adapters";
+import { buildCustomTerminalArgs } from "../../shared/custom-agents";
+import { findCustomAgent } from "../stores/customAgentsStore";
 import { useProjectStore } from "../stores/projectStore";
 import { sessionHeldByOtherTerminal } from "../actions/terminalLookup";
 import { useTerminalFindStore } from "../stores/terminalFindStore";
@@ -1966,6 +1968,8 @@ async function spawnPty(
     repoPath?: string;
     autoCompactAt?: number | null;
     asleep?: boolean;
+    profileId?: string;
+    customAgentId?: string;
   } = {
     cwd: runtime.meta.worktreePath,
     terminalId: runtime.meta.terminal.id,
@@ -1973,6 +1977,8 @@ async function spawnPty(
     origin: runtime.meta.terminal.origin ?? "user",
     theme: useThemeStore.getState().theme,
     autoCompactAt: usePreferencesStore.getState().agentAutoCompactAt,
+    ...(runtime.meta.terminal.profileId ? { profileId: runtime.meta.terminal.profileId } : {}),
+    ...(runtime.meta.terminal.customAgentId ? { customAgentId: runtime.meta.terminal.customAgentId } : {}),
     // A Axiom worker says so each time it starts, restarts included, so its
     // wire keeps its role and status (electron/axiom-wire-status.ts).
     ...(runtime.meta.terminal.axiom ?? {}),
@@ -1996,6 +2002,19 @@ async function spawnPty(
       : [];
     options.shell = launch.shell;
     options.args = [...launch.args, ...promptArgs];
+  } else if (runtime.meta.terminal.type === "custom" && runtime.meta.terminal.customAgentId) {
+    const customAgent = findCustomAgent(runtime.meta.terminal.customAgentId);
+    sendInitialPrompt =
+      !resumeSessionId &&
+      !!runtime.meta.terminal.initialPrompt &&
+      !runtime.meta.terminal.initialPromptSent;
+    if (customAgent) {
+      options.args = buildCustomTerminalArgs(customAgent, {
+        sessionId: resumeSessionId,
+        initialPrompt: sendInitialPrompt ? runtime.meta.terminal.initialPrompt : undefined,
+        autoApprove: runtime.meta.terminal.autoApprove,
+      });
+    }
   }
 
   // Register hook listener BEFORE spawning pty to avoid race condition (C2)

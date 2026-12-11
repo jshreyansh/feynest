@@ -4,6 +4,10 @@ import { createPortal } from "react-dom";
 import { useT } from "../i18n/useT";
 import { agentIcon } from "../toolbar/agentIcons";
 import { DOCK_ENTRIES, DockIcon, useDockAvailability, type DockEntry } from "../toolbar/dockEntries";
+import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
+import { selectEnabledCustomAgents, useCustomAgentsStore } from "../stores/customAgentsStore";
+import type { HarnessProfile, ModelConnectionView } from "../../shared/harness-profiles";
+import type { CustomAgentRecord } from "../../shared/custom-agents";
 import "./agent-picker.css";
 
 /**
@@ -116,11 +120,34 @@ export function PickerHeading({ children, trailing }: { children: ReactNode; tra
 }
 
 /** An agent that's here. */
-export function AgentOption({ type, name, detail, trailing, first, role, onPick }: { type: string; name: string; detail?: string; trailing?: ReactNode; first?: boolean; role?: "menuitem"; onPick: () => void }) {
+export function AgentOption({ type, iconUrl, name, detail, trailing, first, role, disabled, title, onPick }: { type: string; iconUrl?: string; name: string; detail?: string; trailing?: ReactNode; first?: boolean; role?: "menuitem"; disabled?: boolean; title?: string; onPick: () => void }) {
+  const iconSrc = iconUrl ?? agentIcon(type);
   return (
-    <button type="button" role={role} data-pick="" data-first={first ? "" : undefined} className="tc-ap-row" onClick={onPick}>
+    <button
+      type="button"
+      role={role}
+      data-pick=""
+      data-first={first ? "" : undefined}
+      aria-disabled={disabled || undefined}
+      title={title}
+      className={`tc-ap-row${disabled ? " opacity-50 cursor-default" : ""}`}
+      onClick={() => !disabled && onPick()}
+    >
       <span className="tc-ap-mark">
-        <img src={agentIcon(type)} alt="" width={18} height={18} draggable={false} />
+        {iconSrc ? (
+          <img
+            src={iconSrc}
+            alt=""
+            width={18}
+            height={18}
+            draggable={false}
+            className={iconUrl ? "h-[18px] w-[18px] rounded-[4px] bg-white/90 object-contain p-[2px]" : "rounded-[3px] object-contain"}
+          />
+        ) : (
+          <span className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-[4px] border border-[var(--border)] text-[10px] font-semibold text-[var(--text-secondary)]">
+            {(name.trim()[0] ?? "A").toUpperCase()}
+          </span>
+        )}
       </span>
       <span className="tc-ap-words">
         <span className="truncate">{name}</span>
@@ -131,14 +158,126 @@ export function AgentOption({ type, name, detail, trailing, first, role, onPick 
   );
 }
 
-/** A new agent of each kind; one that isn't installed says so instead of failing. */
-export function NewAgentTiles({ role, actionLabel, onPick }: { role?: "menuitem"; /** What picking one does, for screen readers: "New chat with Codex". */ actionLabel: (name: string) => string; onPick: (entry: DockEntry) => void }) {
+/** A new agent of each kind, plus Named Harness Profiles (T-98) and ACP Registry / Custom CLI agents (T-99). */
+export function NewAgentTiles({ role, actionLabel, onPick }: { role?: "menuitem"; /** What picking one does, for screen readers: "New chat with Codex". */ actionLabel: (name: string) => string; onPick: (entry: DockEntry, profile?: HarnessProfile, customAgent?: CustomAgentRecord) => void }) {
+  const allProfiles = useHarnessProfilesStore((s) => s.profiles);
+  const connections = useHarnessProfilesStore((s) => s.connections);
+  const allCustomAgents = useCustomAgentsStore((s) => s.agents);
+  const agentEntries = DOCK_ENTRIES.filter((e) => e.group === "agents");
+  const enabledProfiles = selectEnabledProfiles(allProfiles);
+  const enabledCustomAgents = selectEnabledCustomAgents(allCustomAgents);
+  const connectionById = new Map<string, ModelConnectionView>(connections.map((c) => [c.id, c]));
+  const customDockStub: DockEntry = {
+    id: "shell",
+    group: "agents",
+    art: { icon: agentIcon("shell") ?? "" },
+    label: () => "Custom Agent",
+    terminalType: "custom",
+    create: () => null,
+  };
+
   return (
-    <div className="tc-ap-tiles" data-pick-row="">
-      {DOCK_ENTRIES.filter((e) => e.group === "agents").map((entry) => (
-        <NewAgentTile key={entry.id} entry={entry} role={role} actionLabel={actionLabel} onPick={onPick} />
-      ))}
-    </div>
+    <>
+      <div className="tc-ap-tiles" data-pick-row="">
+        {agentEntries.map((entry) => (
+          <NewAgentTile key={entry.id} entry={entry} role={role} actionLabel={actionLabel} onPick={(picked) => onPick(picked)} />
+        ))}
+      </div>
+      {enabledProfiles.length > 0 && (
+        <>
+          <div className="tc-ap-rule" />
+          <PickerHeading>Profiles</PickerHeading>
+          <div className="tc-ap-list">
+            {enabledProfiles.map((profile) => {
+              const entry = agentEntries.find((e) => e.terminalType === profile.harnessId);
+              if (!entry) return null;
+              return (
+                <NewProfileOption
+                  key={profile.id}
+                  entry={entry}
+                  profile={profile}
+                  connection={profile.connectionId ? connectionById.get(profile.connectionId) : undefined}
+                  role={role}
+                  actionLabel={actionLabel}
+                  onPick={() => onPick(entry, profile)}
+                />
+              );
+            })}
+          </div>
+        </>
+      )}
+      {enabledCustomAgents.length > 0 && (
+        <>
+          <div className="tc-ap-rule" />
+          <PickerHeading>ACP &amp; Custom CLIs</PickerHeading>
+          <div className="tc-ap-list">
+            {enabledCustomAgents.map((agent) => {
+              const detailParts = [
+                agent.protocol === "acp" ? "ACP Chat" : "Terminal CLI",
+                agent.source === "acp-registry"
+                  ? agent.registryVersion
+                    ? `v${agent.registryVersion}`
+                    : "Registry"
+                  : agent.command,
+              ].filter(Boolean);
+              return (
+                <AgentOption
+                  key={agent.id}
+                  type="custom"
+                  iconUrl={agent.iconUrl}
+                  name={agent.name}
+                  detail={detailParts.join(" · ")}
+                  role={role}
+                  title={actionLabel(agent.name)}
+                  onPick={() => onPick(customDockStub, undefined, agent)}
+                />
+              );
+            })}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function NewProfileOption({
+  entry,
+  profile,
+  connection,
+  role,
+  actionLabel,
+  onPick,
+}: {
+  entry: DockEntry;
+  profile: HarnessProfile;
+  connection?: ModelConnectionView;
+  role?: "menuitem";
+  actionLabel: (name: string) => string;
+  onPick: () => void;
+}) {
+  const t = useT();
+  const { missing, title } = useDockAvailability(entry);
+  const detailParts = [
+    connection?.name,
+    profile.defaultModel ?? connection?.defaultModel,
+    profile.homeDir ? "Isolated account" : undefined,
+  ].filter(Boolean);
+  const detail = missing
+    ? t.agent_not_installed
+    : detailParts.length > 0
+      ? detailParts.join(" · ")
+      : entry.label(t);
+
+  return (
+    <AgentOption
+      type={profile.harnessId}
+      name={profile.label}
+      detail={detail}
+      role={role}
+      disabled={missing}
+      title={missing ? (title ?? t.agent_not_installed) : actionLabel(profile.label)}
+      onPick={onPick}
+    />
   );
 }
 

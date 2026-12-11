@@ -16,6 +16,8 @@ import { checkForUpdates } from "../stores/updaterStore";
 import { WALLPAPER_LIMITS, type WallpaperLook } from "../canvas/wallpaper";
 import { WallpaperLayers } from "../canvas/WallpaperLayers";
 import { PROVIDER_PRESETS, getPreset } from "../agentProviders";
+import { HarnessProfilesSettings } from "./HarnessProfilesSettings";
+import { CustomAgentsSettings } from "./CustomAgentsSettings";
 import type { TerminalType } from "../types";
 import {
   useShortcutStore,
@@ -1735,6 +1737,9 @@ export function SettingsModal({ onClose }: Props) {
                       />
                     </SettingsRow>
                   </div>
+                  <HarnessProfilesSettings />
+                  <CustomAgentsSettings />
+
                   <div className="flex flex-col gap-5">
                     <Eyebrow>{t.settings_section_agent_api}</Eyebrow>
                     <SettingsRow label={t.agent_provider}>

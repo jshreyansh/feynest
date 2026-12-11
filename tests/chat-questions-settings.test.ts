@@ -201,6 +201,10 @@ test("the chips show the choice in use, or the agent's default", () => {
   assert.deepEqual(haiku.efforts, []);
   assert.equal(haiku.effort, null);
   assert.equal(haiku.mode?.label, "Plan");
+  const custom = settingsView({ capabilities, settings: { model: "openrouter/free", effort: null, mode: null } })!;
+  assert.equal(custom.model?.id, "openrouter/free");
+  assert.equal(custom.model?.label, "openrouter/free");
+  assert.equal(custom.models[0]?.id, "openrouter/free");
   assert.equal(settingsView({ capabilities: null, settings: { model: null, effort: null, mode: null } }), null);
 });
 

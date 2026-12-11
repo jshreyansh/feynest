@@ -38,6 +38,14 @@ import {
 
 export type AcpRpcReply = { result?: unknown; error?: { code?: number; message?: string } };
 
+/** Standard ACP stdio MCP server descriptor sent in `session/new` and `session/load`. */
+export interface AcpMcpServer {
+  name: string;
+  command: string;
+  args: string[];
+  env: Array<{ name: string; value: string }>;
+}
+
 export interface AcpFlavorHooks {
   /** Human-readable harness name for error messages (e.g. "Antigravity", "OpenCode"). */
   name: string;
@@ -45,6 +53,8 @@ export interface AcpFlavorHooks {
   logPrefix: string;
   /** Extra CLI arguments ahead of `options.bridgeArgs` (defaults to `["acp"]`). */
   acpArgs?: readonly string[];
+  /** MCP servers passed natively in `session/new` and `session/load` `mcpServers`. */
+  mcpServers?: readonly AcpMcpServer[];
   /** Client capabilities advertised during `initialize`. */
   clientCapabilities?: Record<string, unknown>;
   /** Underlying agent modes to prefer when UI activates client-side `full-access` (in priority order). */
@@ -412,10 +422,11 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     });
     if (init.error) return fail(init.error.message ?? `${flavor.name} didn't start.`);
     const initResult = asObject(init.result) ?? {};
+    const mcpServers = flavor.mcpServers ?? [];
     let opened: AcpRpcReply;
     if (options.sessionId) {
       replay = [];
-      opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers: [] });
+      opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers });
       const history = replay;
       replay = null;
       if (opened.error) return fail(`${flavor.name} couldn't open session ${options.sessionId}: ${opened.error.message ?? "unknown error"}`);
@@ -424,9 +435,17 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       options.emit({ kind: "history", events: history });
     } else {
       const extras = flavor.sessionNewExtras?.(initResult, options);
-      opened = await request("session/new", { cwd: options.cwd, mcpServers: [], ...(extras ?? {}) });
+      opened = await request("session/new", { cwd: options.cwd, mcpServers, ...(extras ?? {}) });
       const id = asObject(opened.result)?.sessionId;
-      if (opened.error || typeof id !== "string") return fail(opened.error?.message ?? `${flavor.name} didn't open a session.`);
+      if (opened.error || typeof id !== "string") {
+        const rawErr = opened.error?.message ?? `${flavor.name} didn't open a session.`;
+        const hasAuthMethods = Array.isArray(initResult.authMethods) && initResult.authMethods.length > 0;
+        const looksAuth = /auth|login|sign\s*in|token|api.?key|credential|unauthorized|401/i.test(rawErr);
+        const hint = hasAuthMethods && looksAuth
+          ? `${rawErr} Sign in to ${flavor.name} in a terminal or configure its API key in Settings → Agent.`
+          : rawErr;
+        return fail(hint);
+      }
       state.sessionId = id;
     }
     options.emit({ kind: "session", sessionId: state.sessionId! });

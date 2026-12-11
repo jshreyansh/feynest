@@ -6,7 +6,8 @@ import { openFileInView } from "../actions/openSession";
 import { useWorktreeDiff } from "../hooks/useWorktreeDiff";
 import { folderToolId, openFolderTool, type FolderToolKind } from "../actions/folderTools";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { findAgentAdapter } from "../../shared/agent-adapters";
+import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
+import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { shouldRefreshHistorySection } from "../components/historySectionModel";
 import { loadHiddenSessions } from "../components/SessionsPanel";
 import { useT } from "../i18n/useT";
@@ -149,17 +150,41 @@ export function ChatList() {
   const past = usePastSessions(dirs);
   const gitFolders = useGitFolders(projects.map((p) => p.path));
 
-  const types = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const p of projects) for (const w of p.worktrees) for (const term of w.terminals) map.set(term.id, term.type);
-    return map;
+  const customAgents = useCustomAgentsStore((s) => s.agents);
+  const { types, customAgentIds } = useMemo(() => {
+    const typeMap = new Map<string, string>();
+    const customMap = new Map<string, string>();
+    for (const p of projects) {
+      for (const w of p.worktrees) {
+        for (const term of w.terminals) {
+          typeMap.set(term.id, term.type);
+          if (term.customAgentId) customMap.set(term.id, term.customAgentId);
+        }
+      }
+    }
+    return { types: typeMap, customAgentIds: customMap };
   }, [projects]);
   const hidden = useMemo(() => {
     const set = new Set<string>();
     if (managerId) set.add(managerId);
-    for (const [id, type] of types) if (!findAgentAdapter(type)) set.add(id);
+    for (const [id, type] of types) if (!isAgentTerminalType(type)) set.add(id);
     return set;
   }, [types, managerId]);
+  const renderAgentMark = (type: string, terminalId?: string, label?: string) => {
+    const builtIn = agentIcon(type);
+    if (builtIn) return <img src={builtIn} alt="" className="h-4 w-4 object-contain" />;
+    const customId = terminalId ? customAgentIds.get(terminalId) : undefined;
+    const custom = customId ? customAgents.find((a) => a.id === customId) : undefined;
+    if (custom?.iconUrl) {
+      return <img src={custom.iconUrl} alt="" className="h-4 w-4 rounded-[3px] bg-white/90 object-contain p-[1px]" />;
+    }
+    const ch = (custom?.name ?? label ?? type ?? "A").trim()[0]?.toUpperCase() ?? "A";
+    return (
+      <span className="inline-flex h-4 w-4 items-center justify-center rounded-[3px] border border-[var(--border)] bg-[var(--surface)] text-[9.5px] font-semibold text-[var(--text-secondary)]">
+        {ch}
+      </span>
+    );
+  };
   const live = useMemo(() => treeTerminals(tree), [tree]);
   const folders = useMemo(() => buildChatList(sources, live, past, { hidden, keepEmpty: true }), [sources, live, past, hidden]);
   // Searching swaps the folders for one flat list of matching chats.
@@ -306,7 +331,7 @@ export function ChatList() {
               className={`tc-sq-ctl flex h-11 w-full items-center gap-2.5 px-2 text-left ${managerLit ? "bg-[var(--surface-hover)]" : "hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)]"}`}
             >
               <span className="tc-sq-sm flex h-6 w-6 shrink-0 items-center justify-center" style={{ background: managerType ? "color-mix(in srgb, var(--text-primary) 6%, transparent)" : undefined, boxShadow: managerType ? undefined : "inset 0 0 0 1.5px color-mix(in srgb, var(--text-primary) 18%, transparent)" }}>
-                {managerType && <img src={agentIcon(managerType)} alt="" className="h-4 w-4 object-contain" />}
+                {managerType && renderAgentMark(managerType, managerId ?? undefined, managerLine)}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-semibold text-[var(--text-primary)]">{t.project_chat_title}</span>
@@ -390,7 +415,7 @@ export function ChatList() {
                       <NavRow
                         key={item.terminalId}
                         small
-                        icon={<img src={agentIcon(type)} alt="" className="h-4 w-4 object-contain" />}
+                        icon={renderAgentMark(type, item.terminalId, item.title)}
                         label={isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title}
                         title={item.locationLabel}
                         selected={focusedId === item.terminalId}
@@ -877,7 +902,7 @@ function FolderTools({
   const primary = project.worktrees.find((w) => w.isPrimary) ?? project.worktrees[0];
   const path = primary?.path ?? null;
   const totals = useFolderChanges(git && open ? path : null);
-  const shells = project.worktrees.flatMap((w) => w.terminals).filter((term) => !term.stashed && !findAgentAdapter(types.get(term.id) ?? term.type));
+  const shells = project.worktrees.flatMap((w) => w.terminals).filter((term) => !term.stashed && !isAgentTerminalType(types.get(term.id) ?? term.type));
   const [settingUp, setSettingUp] = useState(false);
   // As tall as its files, up to what the list has room for.
   const [filesHeight, setFilesHeight] = useState(132);

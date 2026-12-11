@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { cancelManagerMove, hasChatMode, moveManagerNow, requestManagerMove, runPendingMove } from "../actions/managerChatMode";
+import { cancelManagerMove, canSwitchAgentMode, moveManagerNow, requestManagerMove, runPendingMove } from "../actions/managerChatMode";
 import { useT } from "../i18n/useT";
 import { useManagerTranscript, usePendingManagerMove } from "../stores/managerChatStore";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
@@ -69,6 +69,7 @@ function ChatGlyph() {
 export function AgentModeSwitch({
   terminalId,
   type,
+  customAgentId,
   chatMode,
   busy,
   size = "bar",
@@ -76,6 +77,7 @@ export function AgentModeSwitch({
 }: {
   terminalId: string;
   type: string;
+  customAgentId?: string;
   chatMode: boolean;
   busy: boolean;
   size?: "tile" | "bar";
@@ -83,7 +85,7 @@ export function AgentModeSwitch({
 }) {
   const t = useT();
   const pending = usePendingManagerMove(terminalId);
-  if (!hasChatMode(type)) return null;
+  if (!canSwitchAgentMode(type, customAgentId)) return null;
   const pick = (to: "terminal" | "chat") => {
     if (pickAgentMode(terminalId, to, chatMode, busy, pending)) onPicked?.(to);
   };

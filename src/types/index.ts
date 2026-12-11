@@ -62,7 +62,8 @@ export type TerminalType =
   | "opencode"
   | "wuu"
   | "lazygit"
-  | "tmux";
+  | "tmux"
+  | "custom";
 
 export interface Position {
   x: number;
@@ -259,6 +260,10 @@ export interface TerminalData {
    * it when the tile can't be measured yet (a restart, a tile off screen).
    */
   ptySize?: { cols: number; rows: number };
+  /** Optional Named Harness Profile id (T-98), resolved in main for both Terminal and Chat. */
+  profileId?: string;
+  /** Optional Custom CLI / ACP Registry agent id (T-99), resolved in main for Terminal and Chat. */
+  customAgentId?: string;
 }
 
 export interface TerminalRuntimeState {
@@ -631,6 +636,10 @@ export interface FeynestAPI {
       autoCompactAt?: number | null;
       /** Restore an agent asleep: it starts when something is sent to it, or on wake. */
       asleep?: boolean;
+      /** Optional Named Harness Profile id (T-98), resolved in main process. */
+      profileId?: string;
+      /** Optional Custom CLI / ACP Registry agent id (T-99), resolved in main process. */
+      customAgentId?: string;
     }) => Promise<number>;
     /** Starts a sleeping agent now; false when it isn't asleep. */
     wake?: (ptyId: number) => Promise<boolean>;
@@ -855,7 +864,7 @@ export interface FeynestAPI {
   chat: {
     configureContext: (terminalId: string, policy: import("../../shared/chat-context").ContextPolicy) => Promise<{ ok: boolean; reason?: string }>;
     compact: (terminalId: string) => Promise<{ ok: boolean; reason?: string }>;
-    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity"; cwd: string; sessionId: string | null; fullAccess?: boolean }) => Promise<{ ok: boolean; error?: string }>;
+    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity" | "custom"; cwd: string; sessionId: string | null; fullAccess?: boolean; profileId?: string; customAgentId?: string }) => Promise<{ ok: boolean; error?: string }>;
     /** Sends a message with the files attached to it, by id; rejects when a file is gone. */
     send: (terminalId: string, text: string, attachmentIds?: string[]) => Promise<boolean>;
     /** The open dialog, starting in the chat's folder. */
@@ -1676,6 +1685,58 @@ export interface FeynestAPI {
     onError: (callback: (error: { message: string }) => void) => () => void;
     onLocationWarning?: (
       callback: (info: { bundlePath: string }) => void,
+    ) => () => void;
+  };
+  profiles?: {
+    list: () => Promise<import("../../shared/harness-profiles").HarnessProfilesSnapshot>;
+    saveConnection: (
+      input: import("../../shared/harness-profiles").ModelConnectionInput,
+    ) => Promise<
+      | { ok: true; connection: import("../../shared/harness-profiles").ModelConnectionView }
+      | { ok: false; error: string }
+    >;
+    deleteConnection: (id: string) => Promise<{ ok: boolean }>;
+    saveProfile: (
+      input: import("../../shared/harness-profiles").HarnessProfileInput,
+    ) => Promise<
+      | { ok: true; profile: import("../../shared/harness-profiles").HarnessProfile }
+      | { ok: false; error: string }
+    >;
+    deleteProfile: (id: string) => Promise<{ ok: boolean }>;
+    onChanged: (
+      callback: (snapshot: import("../../shared/harness-profiles").HarnessProfilesSnapshot) => void,
+    ) => () => void;
+  };
+  customAgents?: {
+    list: () => Promise<import("../../shared/custom-agents").CustomAgentsSnapshot>;
+    save: (
+      input: import("../../shared/custom-agents").CustomAgentInput,
+    ) => Promise<
+      | { ok: true; agent: import("../../shared/custom-agents").CustomAgentRecord }
+      | { ok: false; error: string }
+    >;
+    setEnabled: (
+      id: string,
+      enabled: boolean,
+    ) => Promise<
+      | { ok: true; agent: import("../../shared/custom-agents").CustomAgentRecord }
+      | { ok: false; error: string }
+    >;
+    remove: (id: string) => Promise<{ ok: boolean }>;
+    fetchRegistry: (options?: { forceRefresh?: boolean }) => Promise<
+      | {
+          ok: true;
+          catalog: import("../../shared/custom-agents").AcpRegistryCatalog;
+          runners: { npx: boolean; uvx: boolean };
+        }
+      | { ok: false; error: string }
+    >;
+    installFromRegistry: (agentId: string) => Promise<
+      | { ok: true; agent: import("../../shared/custom-agents").CustomAgentRecord }
+      | { ok: false; error: string }
+    >;
+    onChanged: (
+      callback: (snapshot: import("../../shared/custom-agents").CustomAgentsSnapshot) => void,
     ) => () => void;
   };
 }

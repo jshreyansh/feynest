@@ -7,7 +7,7 @@ import { openTask } from "../../tasks/taskActions";
 import { goToNote, useNote } from "../../board/notes";
 import { useProjectStore } from "../../stores/projectStore";
 import { agentIcon } from "../../toolbar/agentIcons";
-import { findAgentAdapter } from "../../../shared/agent-adapters";
+import { findAgentAdapter, isAgentTerminalType } from "../../../shared/agent-adapters";
 import { flyToBounds, panToTerminal } from "../../utils/panToTerminal";
 import { BrowserTabIcon } from "../../workdesk/BrowserTabIcon";
 import { showDrawing } from "../../board/agentOps";
@@ -311,7 +311,7 @@ export function NodeChip({ nodeRef }: { nodeRef: string }) {
   let name: string;
   let go: (() => void) | null = null;
   if (terminal) {
-    const isAgent = findAgentAdapter(terminal.type) !== null;
+    const isAgent = isAgentTerminalType(terminal.type);
     icon = isAgent ? <img src={agentIcon(terminal.type)} alt="" className="h-3 w-3 object-contain" draggable={false} /> : <ShellGlyph />;
     name = terminal.customTitle?.trim() || terminal.title || (findAgentAdapter(terminal.type)?.displayName ?? terminal.type);
     go = () => panToTerminal(terminal.id);

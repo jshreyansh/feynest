@@ -12,7 +12,7 @@ import { AgentModeSwitch, PendingSwitchLine, usePendingSwitch } from "../compone
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { fitToPanel, useWorkdeskViewStore } from "../stores/workdeskViewStore";
-import { hasChatMode } from "../actions/managerChatMode";
+import { canSwitchAgentMode } from "../actions/managerChatMode";
 import type { BrowserCard, TabCard, TerminalCard } from "./workdeskModel";
 import { PastSessionTab } from "../toolbar/SessionReader";
 import { TerminalContextChip, useLargeContext } from "../terminal/TerminalContextChip";
@@ -56,6 +56,7 @@ function ViewSwitch({ card, busy, t, extra }: { card: TerminalCard; busy: boolea
       <AgentModeSwitch
         terminalId={card.id}
         type={card.type}
+        customAgentId={card.launch.customAgentId}
         chatMode={card.chatMode}
         busy={busy}
         // The manager's chat lives in the panel.
@@ -101,7 +102,7 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
   const [borrowed, setBorrowed] = useState(true);
   const openChat = useChatDockStore((s) => s.setOpen);
   const transcript = useManagerTranscript(card.chatMode ? card.id : null);
-  const switchable = hasChatMode(card.type);
+  const switchable = canSwitchAgentMode(card.type, card.launch.customAgentId);
   const largeContext = useLargeContext(card.id, card.chatMode);
   const busy = card.chatMode ? transcript.running : card.state === "active";
   // Undo, as on the tile (T10).

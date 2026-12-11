@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDockStore } from "../stores/dockStore";
+import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
+import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useT } from "../i18n/useT";
 import { buildCommands, SECTION_LABEL_KEYS, SECTION_ORDER, type PaletteCommand } from "../components/CommandPalette/commandRegistry";
@@ -12,6 +14,8 @@ import {
   useDockAvailability,
   type DockEntry,
 } from "./dockEntries";
+import type { HarnessProfile } from "../../shared/harness-profiles";
+import type { CustomAgentRecord } from "../../shared/custom-agents";
 import {
   commandMatchCount,
   commandRows,
@@ -181,6 +185,98 @@ function TrayTile({
   );
 }
 
+function ProfileTrayTile({
+  profile,
+  parentEntry,
+  selected,
+  onHover,
+  onCreated,
+  buttonRef,
+}: {
+  profile: HarnessProfile;
+  parentEntry: DockEntry;
+  selected: boolean;
+  onHover: () => void;
+  onCreated: () => void;
+  buttonRef: (el: HTMLButtonElement | null) => void;
+}) {
+  const { missing, title } = useDockAvailability(parentEntry);
+  return (
+    <div className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        tabIndex={-1}
+        data-selected={selected || undefined}
+        data-on={selected ? "" : undefined}
+        className={`tc-rail-btn flex w-full flex-col items-center gap-2 px-1.5 pb-2.5 pt-3.5 text-[var(--text-primary)]${missing ? " opacity-45" : ""}`}
+        style={selected ? { boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent)" } : undefined}
+        aria-disabled={missing || undefined}
+        title={title ?? (profile.defaultModel ? `${profile.label} (${profile.defaultModel})` : profile.label)}
+        onMouseMove={onHover}
+        onClick={() => {
+          if (createFromDock(parentEntry, title, missing, profile)) onCreated();
+        }}
+      >
+        <DockIcon art={parentEntry.art} scale={2} />
+        <span className="max-w-full truncate text-[13px]">{profile.label}</span>
+      </button>
+    </div>
+  );
+}
+
+function CustomAgentTrayTile({
+  agent,
+  fallbackEntry,
+  selected,
+  onHover,
+  onCreated,
+  buttonRef,
+}: {
+  agent: CustomAgentRecord;
+  fallbackEntry: DockEntry;
+  selected: boolean;
+  onHover: () => void;
+  onCreated: () => void;
+  buttonRef: (el: HTMLButtonElement | null) => void;
+}) {
+  const hint = agent.protocol === "acp" ? "ACP Chat" : "Terminal CLI";
+  return (
+    <div className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        tabIndex={-1}
+        data-selected={selected || undefined}
+        data-on={selected ? "" : undefined}
+        className="tc-rail-btn flex w-full flex-col items-center gap-2 px-1.5 pb-2.5 pt-3.5 text-[var(--text-primary)]"
+        style={selected ? { boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent)" } : undefined}
+        title={`${agent.name} · ${hint}`}
+        onMouseMove={onHover}
+        onClick={() => {
+          if (createFromDock(fallbackEntry, null, false, undefined, agent)) onCreated();
+        }}
+      >
+        <span className="tc-icon-shell" style={{ width: 60, height: 60 }}>
+          {agent.iconUrl ? (
+            <img
+              src={agent.iconUrl}
+              alt=""
+              className="h-9 w-9 rounded-[8px] bg-white/90 object-contain p-1"
+              draggable={false}
+            />
+          ) : (
+            <span className="text-[20px] font-semibold text-[var(--text-secondary)]">
+              {(agent.name.trim()[0] ?? "?").toUpperCase()}
+            </span>
+          )}
+        </span>
+        <span className="max-w-full truncate text-[13px]">{agent.name}</span>
+      </button>
+    </div>
+  );
+}
+
 export function NodeTray() {
   const t = useT();
   const open = useDockStore((s) => s.trayOpen);
@@ -188,6 +284,8 @@ export function NodeTray() {
   const close = useDockStore((s) => s.closeTray);
   const recent = useDockStore((s) => s.recentCommands);
   const noteCommandRun = useDockStore((s) => s.noteCommandRun);
+  const allProfiles = useHarnessProfilesStore((s) => s.profiles);
+  const allCustomAgents = useCustomAgentsStore((s) => s.agents);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<NodeMenuTab>("all");
   const [selected, setSelected] = useState(0);
@@ -216,13 +314,49 @@ export function NodeTray() {
   // Built as the menu opens, so terminals and toggles say what's true now.
   const commands = useMemo(() => (open ? buildCommands({ t, isMac }) : []), [open, t, isMac]);
   const matchingTiles = useMemo(() => filterDockEntries(DOCK_ENTRIES, query, t), [query, t]);
-  const agents = tab === "all" || tab === "agents" ? matchingTiles.filter((e) => e.group === "agents") : [];
+  const qLower = query.trim().toLowerCase();
+  const matchingProfiles = useMemo(
+    () =>
+      allProfiles.filter(
+        (p) =>
+          p.enabled &&
+          (!qLower ||
+            p.label.toLowerCase().includes(qLower) ||
+            p.harnessId.toLowerCase().includes(qLower) ||
+            (p.defaultModel?.toLowerCase().includes(qLower) ?? false)),
+      ),
+    [allProfiles, qLower],
+  );
+  const matchingCustomAgents = useMemo(
+    () =>
+      allCustomAgents.filter(
+        (a) =>
+          a.enabled &&
+          (!qLower ||
+            a.name.toLowerCase().includes(qLower) ||
+            a.id.toLowerCase().includes(qLower) ||
+            a.command.toLowerCase().includes(qLower)),
+      ),
+    [allCustomAgents, qLower],
+  );
+  const showAgents = tab === "all" || tab === "agents";
+  const agents = showAgents ? matchingTiles.filter((e) => e.group === "agents") : [];
+  const visibleProfiles = showAgents ? matchingProfiles : [];
+  const visibleCustomAgents = showAgents ? matchingCustomAgents : [];
   const tools = tab === "all" || tab === "tools" ? matchingTiles.filter((e) => e.group === "tools") : [];
   const groups = useMemo<RowGroup[]>(() => commandRows(tab, query, commands, recent, SECTION_ORDER), [tab, query, commands, recent]);
   const rows = useMemo(() => groups.flatMap((g) => g.commands), [groups]);
-  const tiles = [...agents, ...tools];
-  const layout: MenuLayout = { grids: [agents.length, tools.length], rows: rows.length };
-  const total = tiles.length + rows.length;
+  const tileLabels = [
+    ...agents.map((e) => e.label(t)),
+    ...visibleProfiles.map((p) => p.label),
+    ...visibleCustomAgents.map((a) => a.name),
+    ...tools.map((e) => e.label(t)),
+  ];
+  const layout: MenuLayout = {
+    grids: [agents.length, visibleProfiles.length, visibleCustomAgents.length, tools.length],
+    rows: rows.length,
+  };
+  const total = tileLabels.length + rows.length;
   const current = Math.min(selected, Math.max(total - 1, 0));
 
   useEffect(() => setSelected(0), [query, tab]);
@@ -234,10 +368,11 @@ export function NodeTray() {
 
   const searching = query.trim() !== "";
   const commandCount = commandMatchCount(commands, query);
+  const dynamicAgentCount = matchingProfiles.length + matchingCustomAgents.length;
   // Every match, not only the few the All tab lists: the Commands tab has the rest.
   const counts: Record<NodeMenuTab, number> = {
-    all: matchingTiles.length + commandCount,
-    agents: matchingTiles.filter((e) => e.group === "agents").length,
+    all: matchingTiles.length + dynamicAgentCount + commandCount,
+    agents: matchingTiles.filter((e) => e.group === "agents").length + dynamicAgentCount,
     tools: matchingTiles.filter((e) => e.group === "tools").length,
     commands: commandCount,
   };
@@ -260,7 +395,7 @@ export function NodeTray() {
   };
   const runSelected = () => {
     if (isTileIndex(layout, current)) tileRefs.current[current]?.click();
-    else if (rows[current - tiles.length]) runCommand(rows[current - tiles.length]);
+    else if (rows[current - tileLabels.length]) runCommand(rows[current - tileLabels.length]);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -279,11 +414,11 @@ export function NodeTray() {
     }
   };
 
-  const selectedTile = isTileIndex(layout, current) ? tiles[current] : null;
-  const selectedRow = selectedTile ? null : rows[current - tiles.length];
-  const enterLabel = selectedTile
+  const selectedTileLabel = isTileIndex(layout, current) ? tileLabels[current] : null;
+  const selectedRow = selectedTileLabel ? null : rows[current - tileLabels.length];
+  const enterLabel = selectedTileLabel
     ? searching
-      ? t.dock_tray_add_named(selectedTile.label(t))
+      ? t.dock_tray_add_named(selectedTileLabel)
       : t.dock_tray_add
     : selectedRow?.section === "terminal" || selectedRow?.section === "project"
       ? t.dock_tray_go
@@ -296,7 +431,11 @@ export function NodeTray() {
     return t[SECTION_LABEL_KEYS[group.id]];
   };
 
-  let rowIndex = tiles.length;
+  let rowIndex = tileLabels.length;
+  const profilesOffset = agents.length;
+  const customAgentsOffset = profilesOffset + visibleProfiles.length;
+  const toolsOffset = customAgentsOffset + visibleCustomAgents.length;
+  const fallbackAgentEntry = DOCK_ENTRIES.find((e) => e.group === "agents") ?? DOCK_ENTRIES[0];
   const tileGrid = (entries: DockEntry[], offset: number, label: string) =>
     entries.length > 0 && (
       <section className="flex flex-col gap-1.5" aria-label={label}>
@@ -396,7 +535,51 @@ export function NodeTray() {
             </div>
           )}
           {tileGrid(agents, 0, t.dock_tray_agents)}
-          {tileGrid(tools, agents.length, t.dock_tray_tools)}
+          {visibleProfiles.length > 0 && (
+            <section className="flex flex-col gap-1.5" aria-label="Profiles">
+              <h3 className="tc-eyebrow">Profiles</h3>
+              <div className="grid grid-cols-6 gap-1">
+                {visibleProfiles.map((profile, i) => {
+                  const parentEntry =
+                    DOCK_ENTRIES.find((e) => e.terminalType === profile.harnessId) ?? fallbackAgentEntry;
+                  return (
+                    <ProfileTrayTile
+                      key={profile.id}
+                      profile={profile}
+                      parentEntry={parentEntry}
+                      selected={profilesOffset + i === current}
+                      onHover={() => setSelected(profilesOffset + i)}
+                      onCreated={close}
+                      buttonRef={(el) => {
+                        tileRefs.current[profilesOffset + i] = el;
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          )}
+          {visibleCustomAgents.length > 0 && (
+            <section className="flex flex-col gap-1.5" aria-label="ACP & Custom CLIs">
+              <h3 className="tc-eyebrow">ACP &amp; Custom CLIs</h3>
+              <div className="grid grid-cols-6 gap-1">
+                {visibleCustomAgents.map((agent, i) => (
+                  <CustomAgentTrayTile
+                    key={agent.id}
+                    agent={agent}
+                    fallbackEntry={fallbackAgentEntry}
+                    selected={customAgentsOffset + i === current}
+                    onHover={() => setSelected(customAgentsOffset + i)}
+                    onCreated={close}
+                    buttonRef={(el) => {
+                      tileRefs.current[customAgentsOffset + i] = el;
+                    }}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+          {tileGrid(tools, toolsOffset, t.dock_tray_tools)}
           {groups.map((group) => {
             const label = groupLabel(group);
             return (
@@ -449,8 +632,8 @@ export function NodeTray() {
             <span className="inline-flex gap-[3px]">
               <kbd className="tc-kbd">↑</kbd>
               <kbd className="tc-kbd">↓</kbd>
-              {tiles.length > 0 && <kbd className="tc-kbd">←</kbd>}
-              {tiles.length > 0 && <kbd className="tc-kbd">→</kbd>}
+              {tileLabels.length > 0 && <kbd className="tc-kbd">←</kbd>}
+              {tileLabels.length > 0 && <kbd className="tc-kbd">→</kbd>}
             </span>
             {t.dock_tray_move}
           </span>

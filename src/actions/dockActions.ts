@@ -38,6 +38,7 @@ export function visibleCanvasCenter(): { x: number; y: number } {
 export function addTerminal(
   type: TerminalType,
   where?: { projectId: string; worktreeId: string },
+  options?: { profileId?: string; customAgentId?: string; title?: string; role?: string },
 ): string | null {
   const { focusedProjectId, focusedWorktreeId, projects } =
     useProjectStore.getState();
@@ -54,6 +55,10 @@ export function addTerminal(
     projectId,
     worktreeId,
     type,
+    ...(options?.title ? { title: options.title } : {}),
+    ...(options?.role ? { role: options.role } : {}),
+    ...(options?.profileId ? { profileId: options.profileId } : {}),
+    ...(options?.customAgentId ? { customAgentId: options.customAgentId } : {}),
     position: visibleCanvasCenter(),
   }).id;
   openNewAgentAsSet(id);

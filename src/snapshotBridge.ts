@@ -181,6 +181,7 @@ function normalizeTerminalType(value: unknown): TerminalType {
     case "wuu":
     case "lazygit":
     case "tmux":
+    case "custom":
     case "shell":
       return value;
     default:
@@ -479,6 +480,12 @@ function migrateProjects(projects: Record<string, unknown>[]): ProjectData[] {
                     axiom: readAxiomIdentity(terminal.axiom),
                     ptyId: null,
                     ptySize: readPtySize(terminal.ptySize),
+                    ...(typeof terminal.profileId === "string" && terminal.profileId
+                      ? { profileId: terminal.profileId }
+                      : {}),
+                    ...(typeof terminal.customAgentId === "string" && terminal.customAgentId
+                      ? { customAgentId: terminal.customAgentId }
+                      : {}),
                     scrollback:
                       typeof terminal.scrollback === "string"
                         ? terminal.scrollback
@@ -627,6 +634,12 @@ function normalizeStashedTerminals(raw: unknown): StashedTerminal[] {
           axiom: readAxiomIdentity(t.axiom),
           ptyId: null,
           ptySize: readPtySize(t.ptySize),
+          ...(typeof t.profileId === "string" && t.profileId
+            ? { profileId: t.profileId }
+            : {}),
+          ...(typeof t.customAgentId === "string" && t.customAgentId
+            ? { customAgentId: t.customAgentId }
+            : {}),
           scrollback:
             typeof t.scrollback === "string" ? t.scrollback : undefined,
           sessionId: typeof t.sessionId === "string" ? t.sessionId : undefined,

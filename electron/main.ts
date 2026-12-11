@@ -113,14 +113,38 @@ import { sendToWindow } from "./window-events";
 import { detectCli, isCliRunningUnder } from "./process-detector";
 import { ensureCliLauncher } from "./cli-launchers";
 import { getAgentShimDir, getTerminalExtraPathEntries } from "./agent-shims";
-import { prepareBridgeLaunch } from "./agent-launch";
+import { findBridgeConnector, prepareBridgeLaunch } from "./agent-launch";
 import { MemoryStore } from "./memory-store";
 import { createMemoryEngine, loadMemoryEngineConfig } from "./memory-engine";
 import { BuiltinMemoryEngine } from "./memory-search/client";
 import { registerMemoryIpc } from "./memory-ipc";
 import { detectAgents, locateCommand, runVersion } from "./agent-detect";
 import { writeShellIntegrationFiles } from "./shell-integration";
-import { applyLaunchPlan, findAgentAdapter } from "../shared/agent-adapters";
+import {
+  FEYNEST_MCP_SERVER_NAME,
+  applyLaunchPlan,
+  findAgentAdapter,
+  isAgentTerminalType,
+  makeBridgeDescriptor,
+} from "../shared/agent-adapters";
+import {
+  ACP_REGISTRY_ID_RE,
+  CUSTOM_AGENT_ID_RE,
+  type CustomAgentInput,
+} from "../shared/custom-agents";
+import {
+  AcpRegistryClient,
+  CustomAgentStore,
+  detectRunnerAvailability,
+} from "./custom-agents";
+import type { AcpMcpServer } from "./manager-chat/acp-driver";
+import {
+  PROFILE_ID_RE,
+  mergeProfileArgs,
+  type HarnessProfileInput,
+  type ModelConnectionInput,
+} from "../shared/harness-profiles";
+import { HarnessProfileStore } from "./harness-profiles";
 import { autoCompactSetting } from "../shared/auto-compact";
 import { autoCompactLaunch } from "./auto-compact-launch";
 import { deliveredText } from "../shared/wire-envelope";
@@ -652,6 +676,37 @@ const jobTileOf = new Map<string, string>();
 let jobTileSeq = 0;
 // The open run (T4.1): its id goes on every entry as task_id.
 /**
+ * Main-process encrypted vault for Model Connections and Named Harness Profiles
+ * (Phase 2 / T-98). Uses Electron safeStorage lazily so it is safe before ready.
+ */
+const harnessProfileStore = new HarnessProfileStore(
+  path.join(FEYNEST_DIR, "harness-profiles.json"),
+  {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plaintext) => safeStorage.encryptString(plaintext).toString("base64"),
+    decrypt: (base64) => safeStorage.decryptString(Buffer.from(base64, "base64")),
+  },
+);
+
+/**
+ * Official ACP Registry client & Custom CLI / Custom ACP agent store (Phase 3 / T-99).
+ */
+const acpRegistryClient = new AcpRegistryClient(
+  path.join(FEYNEST_DIR, "acp-registry-cache.json"),
+);
+const customAgentStore = new CustomAgentStore(
+  path.join(FEYNEST_DIR, "custom-agents.json"),
+  path.join(FEYNEST_DIR, "acp-agents"),
+);
+let cachedRunners: { npx: boolean; uvx: boolean } | null = null;
+async function getRunnerAvailability(force = false): Promise<{ npx: boolean; uvx: boolean }> {
+  if (!force && cachedRunners) return cachedRunners;
+  const loginEnv = await getLoginShellEnv();
+  cachedRunners = await detectRunnerAvailability(loginEnv);
+  return cachedRunners;
+}
+
+/**
  * Managers in chat mode (T6.2): the agent runs in its structured protocol
  * under the manager terminal's id, with the same tools, hooks and
  * environment the terminal would give it.
@@ -677,7 +732,55 @@ const chatEngine = new ChatEngine({
       return null;
     }
   },
-  prepare: async ({ terminalId, agent, cwd }) => {
+  prepare: async ({ terminalId, agent, cwd, profileId, customAgentId }) => {
+    const loginEnv = await getLoginShellEnv();
+    if (agent === "custom") {
+      const resolvedCustom = customAgentStore.resolveChatLaunch(customAgentId);
+      const serverPath = getFeynestBridgeCliPath();
+      const acpMcpServers: AcpMcpServer[] = [];
+      if (serverPath && fs.existsSync(serverPath)) {
+        const bridge = makeBridgeDescriptor({
+          execPath: process.execPath,
+          serverPath,
+          connectorPath: findBridgeConnector(serverPath, loginEnv),
+          terminalId,
+          portFile: PORT_FILE,
+          terminalToken: terminalCredentials.tokenFor(terminalId),
+        });
+        acpMcpServers.push({
+          name: FEYNEST_MCP_SERVER_NAME,
+          command: bridge.command,
+          args: bridge.args,
+          env: Object.entries(bridge.env).map(([name, value]) => ({ name, value })),
+        });
+      }
+      const spec = await buildLaunchSpec({
+        cwd,
+        shell: resolvedCustom.command,
+        args: [],
+        terminalId,
+        terminalType: "custom",
+        extraPathEntries: getTerminalExtraPathEntries(getCliDir(), "custom"),
+        envOverrides: {
+          ...resolvedCustom.env,
+          ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
+        },
+      });
+      return {
+        command: spec.file,
+        bridgeArgs: resolvedCustom.args,
+        env: spec.env,
+        extraRoots: statePersistence.workdeskFolders(),
+        acpName: resolvedCustom.agent.name,
+        acpMcpServers,
+      };
+    }
+    const resolvedProfile = harnessProfileStore.resolveLaunch(profileId, {
+      expectedHarnessId: agent,
+      inheritedEnv: loginEnv,
+      mode: "chat",
+    });
+    const profileEnv = resolvedProfile?.plan.env ?? {};
     const memoryBrief = await memoryBriefText(terminalId, agent, cwd);
     const plan = prepareBridgeLaunch({
       terminalType: agent,
@@ -685,7 +788,7 @@ const chatEngine = new ChatEngine({
       serverPath: getFeynestBridgeCliPath(),
       portFile: PORT_FILE,
       terminalToken: terminalCredentials.tokenFor(terminalId),
-      inheritedEnv: await getLoginShellEnv(),
+      inheritedEnv: { ...loginEnv, ...profileEnv },
       memoryBrief,
     });
     const spec = await buildLaunchSpec({
@@ -696,16 +799,21 @@ const chatEngine = new ChatEngine({
       terminalType: agent,
       extraPathEntries: getTerminalExtraPathEntries(getCliDir(), agent),
       envOverrides: {
+        ...profileEnv,
         ...(plan?.env ?? {}),
         ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
       },
     });
+    const bridgeArgs = resolvedProfile
+      ? mergeProfileArgs(plan?.args ?? [], resolvedProfile.plan)
+      : (plan?.args ?? []);
     return {
       command: spec.file,
-      bridgeArgs: plan?.args ?? [],
+      bridgeArgs,
       env: spec.env,
       extraRoots: statePersistence.workdeskFolders(),
       memoryBrief,
+      ...(resolvedProfile?.plan.initialModel ? { initialModel: resolvedProfile.plan.initialModel } : {}),
     };
   },
   onEvent: (terminalId, event) => {
@@ -742,10 +850,11 @@ const chatEngine = new ChatEngine({
   defaultContext: (terminalId) => managerRoleLog.getCurrent()?.terminalId === terminalId ? MANAGER_CONTEXT_POLICY : DEFAULT_CONTEXT_POLICY,
   // The agent's own record of the session, so the chat shows what was said
   // in the terminal and before a restart, as the terminal does.
-  loadHistory: async (agent, sessionId) => {
-    // OpenCode and agy replay their history as they open the session; there's no file.
-    if (agent === "opencode" || agent === "antigravity") return null;
-    const file = findSessionFile(agent, sessionId, os.homedir());
+  loadHistory: async (agent, sessionId, profileId) => {
+    // OpenCode, agy, and custom ACP agents replay their history on session/load; there's no file.
+    if (agent === "opencode" || agent === "antigravity" || agent === "custom") return null;
+    const configDir = profileId ? harnessProfileStore.getProfile(profileId)?.homeDir : undefined;
+    const file = findSessionFile(agent, sessionId, os.homedir(), configDir);
     if (!file) return null;
     const replay = await sessionScanner.loadReplay(file);
     // Files the conversation sent are held again, so the chat can open them.
@@ -1051,7 +1160,7 @@ const taskRunner: TaskRunner = new TaskRunner({
     const found = await apiServer.taskTerminal(id);
     if (!found) return null;
     const running = found.ptyId != null || chatEngine.isRunning(id);
-    return { ...found, running, agent: !!findAgentAdapter(found.type) };
+    return { ...found, running, agent: isAgentTerminalType(found.type) };
   },
   send: async (to, text, tag, images = []) => {
     if (chatEngine.isRunning(to.id)) {
@@ -1105,7 +1214,7 @@ const managerNotices = new ManagerNotices({
   terminal: async (id) => {
     const found = await apiServer.taskTerminal(id);
     if (!found) return null;
-    return { ...found, running: found.ptyId != null || chatEngine.isRunning(id), agent: !!findAgentAdapter(found.type) };
+    return { ...found, running: found.ptyId != null || chatEngine.isRunning(id), agent: isAgentTerminalType(found.type) };
   },
   manager: (workdesk) => apiServer.managerOf(workdesk),
   // Untagged: about no task of its own, into its chat or its terminal's mailbox.
@@ -1214,7 +1323,7 @@ const curatorSetup: CuratorSetup = new CuratorSetup({
       if (chatEngine.isRunning(id)) return chatEngine.send(id, text, []) ? { status: "delivered" } : { status: "failed", detail: "the chat isn't running" };
       const found = await apiServer.taskTerminal(id);
       if (!found) return { status: "failed", detail: "the terminal isn't open" };
-      return apiServer.deliverForTask({ ...found, running: found.ptyId != null, agent: !!findAgentAdapter(found.type) }, text, tag);
+      return apiServer.deliverForTask({ ...found, running: found.ptyId != null, agent: isAgentTerminalType(found.type) }, text, tag);
     },
     unsend: (id, tag) => apiServer.wireMailbox.removeTagged(id, tag),
   }),
@@ -2143,6 +2252,35 @@ const agentSleeper = new AgentSleeper({
  */
 async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<PtyCreateOptions> {
     const cliDir = getCliDir();
+    const loginEnv = await getLoginShellEnv();
+
+    // Custom CLI / ACP terminal launch (T-99): main owns command & env lookup.
+    let customEnv: Record<string, string> = {};
+    if (options.terminalType === "custom") {
+      const resolvedCustom = customAgentStore.resolveTerminalLaunch(options.customAgentId);
+      options.shell = resolvedCustom.command;
+      if (!options.args || options.args.length === 0) {
+        options.args = resolvedCustom.args;
+      }
+      customEnv = resolvedCustom.env;
+    }
+    delete options.customAgentId;
+
+    // Named Harness Profile overrides (T-98): resolved in main so secrets stay
+    // strictly inside main-process env and never appear in renderer or argv.
+    let profileEnv: Record<string, string | undefined> = {};
+    if (options.profileId) {
+      const resolvedProfile = harnessProfileStore.resolveLaunch(options.profileId, {
+        expectedHarnessId: options.terminalType,
+        inheritedEnv: loginEnv,
+        mode: "terminal",
+      });
+      if (resolvedProfile) {
+        options.args = mergeProfileArgs(options.args ?? [], resolvedProfile.plan);
+        profileEnv = resolvedProfile.plan.env;
+      }
+    }
+    delete options.profileId;
 
     // Every agent terminal — manager, canvas worker, spawned worker — gets
     // the workspace tools through its adapter (shared/agent-adapters.ts).
@@ -2156,7 +2294,7 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
           terminalToken: terminalCredentials.tokenFor(options.terminalId),
           serverPath: getFeynestBridgeCliPath(),
           portFile: PORT_FILE,
-          inheritedEnv: await getLoginShellEnv(),
+          inheritedEnv: { ...loginEnv, ...profileEnv },
           command: options.shell,
           memoryBrief: findAgentAdapter(options.terminalType)
             ? await memoryBriefText(options.terminalId, options.terminalType, options.cwd)
@@ -2218,6 +2356,8 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
       ),
       shellIntegrationDir: SHELL_INTEGRATION_DIR,
       envOverrides: {
+        ...customEnv,
+        ...profileEnv,
         ...bridgeEnv,
         ...compactEnv,
         ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
@@ -2250,6 +2390,10 @@ interface TerminalCreateRequest {
         autoCompactAt?: unknown;
         /** Restore it asleep: an agent resuming a session starts when it's needed. */
         asleep?: boolean;
+        /** Optional Named Harness Profile id (T-98) resolved in main process. */
+        profileId?: string;
+        /** Optional Custom CLI / ACP Registry agent id (T-99) resolved in main process. */
+        customAgentId?: string;
 }
 
 function setupIpc() {
@@ -2264,6 +2408,12 @@ function setupIpc() {
       }
       if (options.autoCompactAt !== undefined && autoCompactSetting(options.autoCompactAt) === undefined) {
         throw new Error("Invalid terminal compaction setting");
+      }
+      if (options.profileId !== undefined && (typeof options.profileId !== "string" || !PROFILE_ID_RE.test(options.profileId))) {
+        throw new Error("Invalid terminal profile id");
+      }
+      if (options.customAgentId !== undefined && (typeof options.customAgentId !== "string" || !CUSTOM_AGENT_ID_RE.test(options.customAgentId))) {
+        throw new Error("Invalid custom agent id");
       }
       dbg(
         `terminal:create shell=${options.shell ?? "(default)"} args=${JSON.stringify(options.args)} cwd=${options.cwd}${options.asleep ? " asleep" : ""}`,
@@ -3448,23 +3598,50 @@ function setupIpc() {
   const CHAT_DECISIONS: readonly ApprovalDecision[] = ["allow_once", "allow_always", "deny"];
   ipcMain.handle("chat:start", async (event, request: unknown) => {
     if (!isMainWindowSender(event) || typeof request !== "object" || request === null) return { ok: false, error: "invalid request" };
-    const { terminalId, agent, cwd, sessionId, fullAccess } = request as Record<string, unknown>;
+    const { terminalId, agent, cwd, sessionId, fullAccess, profileId, customAgentId } = request as Record<string, unknown>;
     if (fullAccess !== undefined && typeof fullAccess !== "boolean") return { ok: false, error: "invalid permission mode" };
+    if (profileId !== undefined && profileId !== null && (typeof profileId !== "string" || !PROFILE_ID_RE.test(profileId))) {
+      return { ok: false, error: "invalid profile" };
+    }
+    if (customAgentId !== undefined && customAgentId !== null && (typeof customAgentId !== "string" || !CUSTOM_AGENT_ID_RE.test(customAgentId))) {
+      return { ok: false, error: "invalid custom agent" };
+    }
     if (!chatId(terminalId)) return { ok: false, error: "invalid terminal" };
-    if (agent !== "claude" && agent !== "codex" && agent !== "opencode" && agent !== "antigravity") return { ok: false, error: "this agent has no chat mode yet" };
+    if (agent !== "claude" && agent !== "codex" && agent !== "opencode" && agent !== "antigravity" && agent !== "custom") {
+      return { ok: false, error: "this agent has no chat mode yet" };
+    }
+    if (agent === "custom" && typeof customAgentId !== "string") {
+      return { ok: false, error: "missing custom agent id" };
+    }
     if (typeof cwd !== "string" || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
       return { ok: false, error: "the terminal's folder doesn't exist" };
     }
     if (sessionId !== null && sessionId !== undefined && !chatId(sessionId)) return { ok: false, error: "invalid session" };
     if (!telemetryService.getTerminalSnapshot(terminalId)) {
-      telemetryService.registerTerminal({ terminalId, worktreePath: cwd, provider: agent as ChatAgent });
+      telemetryService.registerTerminal({
+        terminalId,
+        worktreePath: cwd,
+        provider: agent === "custom" ? "unknown" : agent,
+      });
     }
     // A session the terminal started but never wrote (nothing was said in it
     // yet) can't be resumed: the agent answers "No conversation found". The
     // chat starts a fresh one instead.
     let resume = (sessionId as string | null | undefined) ?? null;
-    if (resume && (agent === "claude" || agent === "codex") && !findSessionFile(agent, resume, os.homedir())) resume = null;
-    await chatEngine.start({ terminalId, agent: agent as ChatAgent, cwd, sessionId: resume, ...(typeof fullAccess === "boolean" ? { fullAccess } : {}) });
+    const profileConfigDir =
+      typeof profileId === "string"
+        ? harnessProfileStore.getProfile(profileId)?.homeDir
+        : undefined;
+    if (resume && (agent === "claude" || agent === "codex") && !findSessionFile(agent, resume, os.homedir(), profileConfigDir)) resume = null;
+    await chatEngine.start({
+      terminalId,
+      agent: agent as ChatAgent,
+      cwd,
+      sessionId: resume,
+      ...(typeof fullAccess === "boolean" ? { fullAccess } : {}),
+      ...(typeof profileId === "string" ? { profileId } : {}),
+      ...(typeof customAgentId === "string" ? { customAgentId } : {}),
+    });
     return { ok: true };
   });
   // A message names its files by the ids they got when attached; an unknown
@@ -5021,6 +5198,129 @@ function setupIpc() {
     return safeStorage.decryptString(Buffer.from(base64, "base64"));
   });
 
+  // Model Connections & Named Harness Profiles vault (Phase 2 / T-98).
+  // Secrets stay strictly in main; only metadata views cross IPC.
+  ipcMain.handle("profiles:list", (event) => {
+    if (!isMainWindowSender(event)) throw new Error("profiles:list requires the app window");
+    return harnessProfileStore.snapshot();
+  });
+  ipcMain.handle("profiles:save-connection", (event, input: unknown) => {
+    if (!isMainWindowSender(event)) return { ok: false, error: "profiles:save-connection requires the app window" };
+    try {
+      const connection = harnessProfileStore.saveConnection(input as ModelConnectionInput);
+      sendToWindow(mainWindow, "profiles:changed", harnessProfileStore.snapshot());
+      return { ok: true, connection };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle("profiles:delete-connection", (event, id: unknown) => {
+    if (!isMainWindowSender(event) || typeof id !== "string" || !PROFILE_ID_RE.test(id)) return { ok: false };
+    const ok = harnessProfileStore.deleteConnection(id);
+    if (ok) sendToWindow(mainWindow, "profiles:changed", harnessProfileStore.snapshot());
+    return { ok };
+  });
+  ipcMain.handle("profiles:save-profile", (event, input: unknown) => {
+    if (!isMainWindowSender(event)) return { ok: false, error: "profiles:save-profile requires the app window" };
+    try {
+      const profile = harnessProfileStore.saveProfile(input as HarnessProfileInput);
+      sendToWindow(mainWindow, "profiles:changed", harnessProfileStore.snapshot());
+      return { ok: true, profile };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle("profiles:delete-profile", (event, id: unknown) => {
+    if (!isMainWindowSender(event) || typeof id !== "string" || !PROFILE_ID_RE.test(id)) return { ok: false };
+    const ok = harnessProfileStore.deleteProfile(id);
+    if (ok) sendToWindow(mainWindow, "profiles:changed", harnessProfileStore.snapshot());
+    return { ok };
+  });
+
+  // Official ACP Registry & Custom CLI / Custom ACP agent store (Phase 3 / T-99).
+  const broadcastCustomAgents = async () => {
+    const runners = await getRunnerAvailability();
+    sendToWindow(mainWindow, "custom-agents:changed", customAgentStore.snapshot(runners));
+  };
+  ipcMain.handle("custom-agents:list", async (event) => {
+    if (!isMainWindowSender(event)) throw new Error("custom-agents:list requires the app window");
+    const runners = await getRunnerAvailability();
+    return customAgentStore.snapshot(runners);
+  });
+  ipcMain.handle("custom-agents:save", async (event, input: unknown) => {
+    if (!isMainWindowSender(event)) return { ok: false, error: "custom-agents:save requires the app window" };
+    try {
+      const agent = customAgentStore.saveCustomAgent(input as CustomAgentInput);
+      await broadcastCustomAgents();
+      return { ok: true, agent };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle("custom-agents:set-enabled", async (event, id: unknown, enabled: unknown) => {
+    if (
+      !isMainWindowSender(event) ||
+      typeof id !== "string" ||
+      !CUSTOM_AGENT_ID_RE.test(id) ||
+      typeof enabled !== "boolean"
+    ) {
+      return { ok: false, error: "invalid arguments" };
+    }
+    try {
+      const agent = customAgentStore.setEnabled(id, enabled);
+      await broadcastCustomAgents();
+      return { ok: true, agent };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle("custom-agents:delete", async (event, id: unknown) => {
+    if (!isMainWindowSender(event) || typeof id !== "string" || !CUSTOM_AGENT_ID_RE.test(id)) {
+      return { ok: false };
+    }
+    const ok = customAgentStore.remove(id);
+    if (ok) await broadcastCustomAgents();
+    return { ok };
+  });
+  ipcMain.handle("acp-registry:fetch", async (event, options: unknown) => {
+    if (!isMainWindowSender(event)) return { ok: false, error: "acp-registry:fetch requires the app window" };
+    const forceRefresh =
+      typeof options === "object" &&
+      options !== null &&
+      (options as Record<string, unknown>).forceRefresh === true;
+    try {
+      const [catalog, runners] = await Promise.all([
+        acpRegistryClient.fetchCatalog({ forceRefresh }),
+        getRunnerAvailability(forceRefresh),
+      ]);
+      return { ok: true, catalog, runners };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle("acp-registry:install", async (event, agentId: unknown) => {
+    if (
+      !isMainWindowSender(event) ||
+      typeof agentId !== "string" ||
+      !ACP_REGISTRY_ID_RE.test(agentId)
+    ) {
+      return { ok: false, error: "invalid registry agent id" };
+    }
+    try {
+      const [catalog, runners] = await Promise.all([
+        acpRegistryClient.fetchCatalog(),
+        getRunnerAvailability(),
+      ]);
+      const entry = catalog.agents.find((a) => a.id === agentId);
+      if (!entry) return { ok: false, error: `Agent "${agentId}" was not found in the ACP Registry.` };
+      const agent = await customAgentStore.installRegistryAgent(entry, { runners });
+      await broadcastCustomAgents();
+      return { ok: true, agent };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
   registerTaskIpc({
     handle: (channel, fn) => ipcMain.handle(channel, fn),
     allowed: isMainWindowSender,
@@ -5086,7 +5386,7 @@ function setupIpc() {
     const { target, envelope } = parsed;
     // A sleeping agent counts: what's written to it wakes it.
     if (!ptyManager.isAlive(target.ptyId)) return { ok: false, detail: "That terminal isn't running." };
-    const role = findAgentAdapter(target.terminalType) ? "agent" : "shell";
+    const role = isAgentTerminalType(target.terminalType) ? "agent" : "shell";
     const text = deliveredText(envelope, role);
     if (text === null) {
       return { ok: false, detail: "A shell runs what it's given, so it only takes commands from an agent or another shell." };

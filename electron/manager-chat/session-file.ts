@@ -22,17 +22,22 @@ function dirs(parent: string): string[] {
   }
 }
 
-export function findSessionFile(agent: "claude" | "codex", sessionId: string, homeDir: string): string | null {
+export function findSessionFile(
+  agent: "claude" | "codex",
+  sessionId: string,
+  homeDir: string,
+  configDir?: string,
+): string | null {
   if (!SESSION_ID.test(sessionId)) return null;
   if (agent === "claude") {
-    const root = path.join(homeDir, ".claude", "projects");
+    const root = configDir ? path.join(configDir, "projects") : path.join(homeDir, ".claude", "projects");
     for (const project of dirs(root)) {
       const file = path.join(root, project, `${sessionId}.jsonl`);
       if (fs.existsSync(file)) return file;
     }
     return null;
   }
-  const root = path.join(homeDir, ".codex", "sessions");
+  const root = configDir ? path.join(configDir, "sessions") : path.join(homeDir, ".codex", "sessions");
   const newestFirst = (names: string[]) => names.sort().reverse();
   for (const year of newestFirst(dirs(root))) {
     for (const month of newestFirst(dirs(path.join(root, year)))) {

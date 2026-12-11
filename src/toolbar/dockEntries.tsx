@@ -6,6 +6,8 @@ import { getTranslations } from "../i18n/useT";
 import type { DockId } from "../stores/dockStore";
 import { useWorkdeskViewStore, type OpenNode } from "../stores/workdeskViewStore";
 import type { TerminalType } from "../types";
+import type { HarnessProfile } from "../../shared/harness-profiles";
+import type { CustomAgentRecord } from "../../shared/custom-agents";
 import { AGENT_ICON } from "./agentIcons";
 import browserIcon from "../assets/dock-icons/browser.png";
 import noteIcon from "../assets/dock-icons/note.png";
@@ -146,12 +148,18 @@ export function useDockAvailability(entry: DockEntry): { missing: boolean; title
   return { missing: false, title: detection.version ?? null };
 }
 
-export function createFromDock(entry: DockEntry, missingReason: string | null, missing: boolean): boolean {
+export function createFromDock(
+  entry: DockEntry,
+  missingReason: string | null,
+  missing: boolean,
+  profile?: HarnessProfile,
+  customAgent?: CustomAgentRecord,
+): boolean {
   if (missing) {
     useNotificationStore.getState().notify("warn", missingReason ?? "This agent isn't installed");
     return false;
   }
-  if (entry.group === "agents" && entry.terminalType) {
+  if (customAgent || (entry.group === "agents" && entry.terminalType)) {
     // An agent from the bar is a worker, never the manager; it starts in the
     // focused folder, or the only one.
     const folders = workerFolders();
@@ -161,7 +169,7 @@ export function createFromDock(entry: DockEntry, missingReason: string | null, m
       useNotificationStore.getState().notify("warn", getTranslations().worker_needs_folder);
       return false;
     }
-    startWorker(entry, where);
+    startWorker(entry, where, profile, customAgent);
     return true;
   }
   addFromDock(entry);
@@ -187,13 +195,29 @@ export function workerFolders(): WorkerFolder[] {
   return out;
 }
 
-/** Starts an agent as a worker in a folder, and says so. */
-export function startWorker(entry: DockEntry, where: WorkerFolder): void {
-  if (!entry.terminalType) return;
-  const id = addTerminal(entry.terminalType, where);
+/** Starts an agent (or Named Harness Profile / Custom Agent) as a worker in a folder, and says so. */
+export function startWorker(
+  entry: DockEntry,
+  where: WorkerFolder,
+  profile?: HarnessProfile,
+  customAgent?: CustomAgentRecord,
+): void {
+  const terminalType = customAgent ? "custom" : entry.terminalType;
+  if (!terminalType) return;
+  const id = addTerminal(
+    terminalType,
+    where,
+    customAgent
+      ? { customAgentId: customAgent.id, title: customAgent.name, role: customAgent.name }
+      : profile
+        ? { profileId: profile.id, title: profile.label, role: profile.label }
+        : undefined,
+  );
   if (!id) return;
   const t = getTranslations();
-  useNotificationStore.getState().notify("info", t.worker_started(entry.label(t), where.label));
+  useNotificationStore
+    .getState()
+    .notify("info", t.worker_started(customAgent ? customAgent.name : profile ? profile.label : entry.label(t), where.label));
   const view = useWorkdeskViewStore.getState();
   if (view.mode === "grid") view.setOpenNode({ kind: "terminal", id });
 }

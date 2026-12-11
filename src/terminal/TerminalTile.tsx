@@ -58,7 +58,7 @@ import { taskById, useTaskOfTerminal, useTaskStore } from "../tasks/taskStore";
 import { handOver, openTask } from "../tasks/taskActions";
 import { trackChat } from "../tasks/trackChat";
 import { useAgentName } from "../tasks/useAgents";
-import { findAgentAdapter } from "../../shared/agent-adapters";
+import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
 import { useHandoffDragStore } from "../stores/handoffDragStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useTurnUndo } from "./useTurnUndo";
@@ -77,7 +77,7 @@ import { recordRenderDiagnostic } from "./renderDiagnostics";
 import { resetWebGL } from "./webglContextPool";
 import { refreshRegisteredTerminalViewports } from "./terminalRegistry";
 import { AgentModeSwitch, PendingSwitchLine, useAgentBusy, usePendingSwitch } from "../components/AgentModeSwitch";
-import { hasChatMode, requestManagerMove } from "../actions/managerChatMode";
+import { canSwitchAgentMode, requestManagerMove } from "../actions/managerChatMode";
 import { reclaimTerminalView, useTerminalViewHolder } from "./terminalRuntimeStore";
 
 // Only a manager in chat mode needs this; loaded on demand, it keeps the
@@ -235,7 +235,7 @@ export function TerminalTile({
   const turnUndo = useTurnUndo(terminal.id, !!terminal.chatMode);
   // Terminal or Chat: the agent's own, switched here, in its Grid tab or
   // in the manager panel.
-  const switchable = hasChatMode(terminal.type);
+  const switchable = canSwitchAgentMode(terminal.type, terminal.customAgentId);
   const agentBusy = useAgentBusy(terminal.id, !!terminal.chatMode);
   const pendingSwitch = usePendingSwitch(terminal.id, !!terminal.chatMode, agentBusy);
   // The manager's terminal, shown in the manager panel for now.
@@ -298,7 +298,7 @@ export function TerminalTile({
   const [taskFlash, setTaskFlash] = useState(false);
   const taskFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const composerAdapter = getComposerAdapter(terminal.type);
-  const acceptsTaskDrop = findAgentAdapter(terminal.type) !== null;
+  const acceptsTaskDrop = isAgentTerminalType(terminal.type);
   const viewportScale = useCanvasStore((s) => s.viewport.scale);
   // A past session continued in chat: the tile is the chat (the manager's
   // own chat lives in the panel instead).
@@ -980,7 +980,7 @@ export function TerminalTile({
         <div className="flex items-center gap-0.5">
           {!terminal.chatMode && !terminal.jobSource && !terminal.minimized && <StartedWithMemory terminalId={terminal.id} variant="tile" />}
           {switchable && !terminal.minimized && (
-            <AgentModeSwitch terminalId={terminal.id} type={terminal.type} chatMode={!!terminal.chatMode} busy={agentBusy} size="tile" />
+            <AgentModeSwitch terminalId={terminal.id} type={terminal.type} customAgentId={terminal.customAgentId} chatMode={!!terminal.chatMode} busy={agentBusy} size="tile" />
           )}
           {(undoState.kind === "ready" || undoState.kind === "running") && !terminal.minimized && (
             <button

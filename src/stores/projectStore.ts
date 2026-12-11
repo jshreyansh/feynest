@@ -235,6 +235,8 @@ export function createTerminal(
   autoApprove?: boolean,
   origin: TerminalOrigin = "user",
   parentTerminalId?: string,
+  profileId?: string,
+  customAgentId?: string,
 ): TerminalData {
   // Sticky default: once the user has manually resized a terminal, use
   // that size for every subsequent creation. This decouples new-terminal
@@ -279,6 +281,8 @@ export function createTerminal(
     ...(initialPrompt ? { initialPrompt } : {}),
     ...(autoApprove ? { autoApprove } : {}),
     ...(parentTerminalId ? { parentTerminalId } : {}),
+    ...(profileId ? { profileId } : {}),
+    ...(customAgentId ? { customAgentId } : {}),
   };
 }
 

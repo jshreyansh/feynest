@@ -37,7 +37,7 @@ export interface TerminalCard {
   projectId: string;
   worktreeId: string;
   /** What its launch is built from, to show when it runs without approvals. */
-  launch: Pick<TerminalData, "type" | "sessionId" | "autoApprove">;
+  launch: Pick<TerminalData, "type" | "sessionId" | "autoApprove" | "customAgentId">;
 }
 
 export interface BrowserCard {
@@ -171,7 +171,7 @@ export function buildWorkdeskSections(input: WorkdeskInputs): WorkdeskSections {
         const derived = deriveTerminalState(terminal, telemetry, undefined);
         // It asked you to allow something, whatever its turn is doing.
         const asked = derived.state !== "attention" && !!input.waiting?.has(terminal.id);
-        const isAgent = findAgentAdapter(terminal.type) !== null;
+        const isAgent = findAgentAdapter(terminal.type) !== null || (terminal.type === "custom" && !!terminal.customAgentId);
         const first = telemetry?.first_user_prompt;
         const prompt = first && !isTaskBrief(first) ? first : undefined;
         const card: TerminalCard = {
@@ -193,7 +193,12 @@ export function buildWorkdeskSections(input: WorkdeskInputs): WorkdeskSections {
           ...(terminal.jobSource ? { jobSource: terminal.jobSource } : {}),
           projectId: project.id,
           worktreeId: worktree.id,
-          launch: { type: terminal.type, sessionId: terminal.sessionId, autoApprove: terminal.autoApprove },
+          launch: {
+            type: terminal.type,
+            sessionId: terminal.sessionId,
+            autoApprove: terminal.autoApprove,
+            ...(terminal.customAgentId ? { customAgentId: terminal.customAgentId } : {}),
+          },
         };
         (isAgent ? agents : otherTerminals).push(card);
       }

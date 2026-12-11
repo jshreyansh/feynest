@@ -158,10 +158,12 @@ export type AgentQuotaSource = "stream" | "cli-usage" | "http" | "none";
 
 export type AgentRuntimeModeId = "plan" | "default" | "auto-accept-edits" | "full-access";
 
+export type AgentCustomEndpointSupport = "anthropic" | "openai-codex" | "opencode-config" | "none";
+
 /**
- * Capability manifest for an agent harness (Phase 1 / T-97). Pure metadata
- * shared between main and renderer so feature checks read one source of truth
- * instead of scattering per-agent conditionals across the codebase.
+ * Capability manifest for an agent harness (Phase 1 / T-97, extended in T-98).
+ * Pure metadata shared between main and renderer so feature checks read one
+ * source of truth instead of scattering per-agent conditionals across the codebase.
  */
 export interface AgentAdapterCapabilities {
   /** Structured protocol used for chat mode, or `pty-only` for terminal-only CLIs. */
@@ -178,6 +180,10 @@ export interface AgentAdapterCapabilities {
   modes: readonly AgentRuntimeModeId[];
   /** Whether this harness natively offers models from multiple vendors. */
   multiModel: boolean;
+  /** How this harness accepts a custom Model Connection endpoint (Phase 2 / T-98). */
+  customEndpoint: AgentCustomEndpointSupport;
+  /** Whether users can create multiple Named Profiles for this harness (Phase 2 / T-98). */
+  supportsMultipleProfiles: boolean;
   /** Where account quota/rate-limit windows come from. */
   quotaSource: AgentQuotaSource;
   /** Whether the protocol accepts Feynest's memory brief natively (e.g. ACP _meta). */
@@ -263,6 +269,8 @@ const claude: AgentAdapter = {
     defaultSafeMode: "default",
     modes: ["plan", "default", "auto-accept-edits", "full-access"],
     multiModel: false,
+    customEndpoint: "anthropic",
+    supportsMultipleProfiles: true,
     quotaSource: "stream",
   },
   // Claude Code merges --mcp-config with the servers the user already has, so
@@ -336,6 +344,8 @@ const codex: AgentAdapter = {
     defaultSafeMode: "auto",
     modes: ["plan", "default", "auto-accept-edits", "full-access"],
     multiModel: false,
+    customEndpoint: "openai-codex",
+    supportsMultipleProfiles: true,
     quotaSource: "stream",
   },
   // Codex has no --mcp-config; each `-c` overrides one dotted key of
@@ -465,6 +475,8 @@ const opencode: AgentAdapter = {
     defaultSafeMode: "build",
     modes: ["plan", "default", "auto-accept-edits", "full-access"],
     multiModel: true,
+    customEndpoint: "opencode-config",
+    supportsMultipleProfiles: true,
     quotaSource: "none",
   },
   // OpenCode merges OPENCODE_CONFIG_CONTENT over its config files, so the
@@ -562,6 +574,8 @@ const antigravity: AgentAdapter = {
     defaultSafeMode: "auto",
     modes: ["plan", "default", "auto-accept-edits", "full-access"],
     multiModel: true,
+    customEndpoint: "none",
+    supportsMultipleProfiles: true,
     quotaSource: "cli-usage",
     protocolMemoryBrief: true,
   },
@@ -649,6 +663,11 @@ const ADAPTERS: readonly AgentAdapter[] = [claude, codex, opencode, antigravity]
 export function findAgentAdapter(id: string | undefined): AgentAdapter | null {
   if (!id) return null;
   return ADAPTERS.find((adapter) => adapter.id === id) ?? null;
+}
+
+/** Whether a terminal type represents an AI agent (built-in harness or custom ACP/CLI agent). */
+export function isAgentTerminalType(id: string | undefined): boolean {
+  return id === "custom" || findAgentAdapter(id) !== null;
 }
 
 export function listAgentAdapters(): readonly AgentAdapter[] {

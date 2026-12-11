@@ -66,7 +66,7 @@ export function managerCandidates(projects: readonly ProjectData[], managerId: s
     for (const worktree of project.worktrees) {
       for (const terminal of worktree.terminals) {
         if (terminal.stashed || terminal.id === managerId) continue;
-        if (!findAgentAdapter(terminal.type)) continue;
+        if (!findAgentAdapter(terminal.type) && !(terminal.type === "custom" && terminal.customAgentId)) continue;
         // The folder, never the tile's name: the row's own name already shows that.
         out.push({ id: terminal.id, type: terminal.type, where: worktree.name ? `${project.name} · ${worktree.name}` : project.name });
       }
@@ -169,19 +169,37 @@ function managerHome(start?: { projectId: string; worktreeId: string }): { proje
  */
 export function startManager(
   type: TerminalType,
-  start?: { projectId: string; worktreeId: string; firstMessage?: string },
+  start?: {
+    projectId?: string;
+    worktreeId?: string;
+    firstMessage?: string;
+    profileId?: string;
+    customAgentId?: string;
+    title?: string;
+    role?: string;
+  },
 ): boolean {
-  const home = managerHome(start);
+  const home = managerHome(
+    start?.projectId && start?.worktreeId
+      ? { projectId: start.projectId, worktreeId: start.worktreeId }
+      : undefined,
+  );
   if (!home) {
     useNotificationStore.getState().notify("warn", getTranslations().manager_needs_folder);
     return false;
   }
   const briefing = workspaceManagerBriefing(workdeskHasWork());
   const firstMessage = start?.firstMessage;
-  if (hasChatMode(type)) {
+  const profileExtras = {
+    ...(start?.profileId ? { profileId: start.profileId } : {}),
+    ...(start?.customAgentId ? { customAgentId: start.customAgentId } : {}),
+    ...(start?.title ? { title: start.title } : {}),
+    ...(start?.role ? { role: start.role } : {}),
+  };
+  if (hasChatMode(type, start?.customAgentId)) {
     // Managers whose agent has a chat start in it: the tile starts no
     // process, and the briefing is the chat's first message.
-    const terminal = createTerminalInScene({ ...home, type });
+    const terminal = createTerminalInScene({ ...home, type, ...profileExtras });
     useProjectStore.getState().setTerminalChatMode(home.projectId, home.worktreeId, terminal.id, true);
     seatManager(terminal.id, { briefedAtLaunch: true });
     void ensureManagerChat(terminal.id)
@@ -192,6 +210,7 @@ export function startManager(
   const terminal = createTerminalInScene({
     ...home,
     type,
+    ...profileExtras,
     initialPrompt: firstMessage ? `${briefing}\n\nThe user's first request:\n${firstMessage}` : briefing,
   });
   seatManager(terminal.id, { briefedAtLaunch: true });

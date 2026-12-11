@@ -54,8 +54,21 @@ export function AssignMenu({ managerId, onPicked }: { managerId: string | null; 
       <NewAgentTiles
         role="menuitem"
         actionLabel={t.tb.newAgent}
-        onPick={(entry) => {
-          if (entry.terminalType && startManager(entry.terminalType)) onPicked?.();
+        onPick={(entry, profile, customAgent) => {
+          const targetType = customAgent ? "custom" : entry.terminalType;
+          if (
+            targetType &&
+            startManager(
+              targetType,
+              customAgent
+                ? { customAgentId: customAgent.id, title: customAgent.name, role: customAgent.name }
+                : profile
+                  ? { profileId: profile.id, title: profile.label, role: profile.label }
+                  : undefined,
+            )
+          ) {
+            onPicked?.();
+          }
         }}
       />
     </div>

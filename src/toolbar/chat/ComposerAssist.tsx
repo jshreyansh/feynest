@@ -2,7 +2,7 @@ import { agentNameOf } from "../../tasks/agentNames";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../../i18n/useT";
-import { findAgentAdapter } from "../../../shared/agent-adapters";
+import { isAgentTerminalType } from "../../../shared/agent-adapters";
 import { useProjectStore } from "../../stores/projectStore";
 import { useBrowserCardStore } from "../../stores/browserCardStore";
 import { useFileTileStore } from "../../stores/fileTileStore";
@@ -28,7 +28,7 @@ export function useWorkdeskRefs(): WorkdeskRef[] {
                 title: agentNameOf(term),
                 type: term.type,
                 folder: p.name,
-                agent: !!findAgentAdapter(term.type),
+                agent: isAgentTerminalType(term.type),
               })),
           ),
         ),

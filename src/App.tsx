@@ -123,6 +123,8 @@ import { appendSnapshotToHistory } from "./snapshotHistory";
 import { recordDecision, setCaptureCanvas } from "./capture";
 import { installRunStartCheckpoint, recordTopologyCheckpoint } from "./captureTopology";
 import { installManagerChatListener } from "./actions/managerChatMode";
+import { initHarnessProfilesStore } from "./stores/harnessProfilesStore";
+import { initCustomAgentsStore } from "./stores/customAgentsStore";
 import { SnapshotHistoryModal } from "./components/SnapshotHistoryModal";
 import { useSnapshotHistoryStore } from "./stores/snapshotHistoryStore";
 import { Hub } from "./components/Hub";
@@ -548,6 +550,8 @@ export function App() {
   useEffect(() => installHandoffFocusTracking(), []);
   useEffect(() => installRunStartCheckpoint(), []);
   useEffect(() => installManagerChatListener(), []);
+  useEffect(() => initHarnessProfilesStore(), []);
+  useEffect(() => initCustomAgentsStore(), []);
   useEffect(() => {
     if (!window.feynest?.browser?.onDownloadEvent) return;
     return window.feynest.browser.onDownloadEvent((event) => {

@@ -1,4 +1,4 @@
-import { findAgentAdapter } from "../../shared/agent-adapters";
+import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
 import { chatTitle } from "../toolbar/chatHistoryModel";
 
 /**
@@ -183,7 +183,8 @@ export function settleAgentNames(
         changes.push(fromTitle(a.id, title));
         continue;
       }
-      const named = nameNewAgent({ type: a.type, number: legacy.get(a.id) }, taken);
+      const fallbackRole = a.type === "custom" && a.title?.trim() ? a.title.trim() : undefined;
+      const named = nameNewAgent({ type: a.type, role: fallbackRole, number: legacy.get(a.id) }, taken);
       taken.add(named.agentName);
       changes.push({ id: a.id, ...named });
       continue;
@@ -228,5 +229,5 @@ export function agentNameOf(t: Named): string {
 
 /** Every agent on one workdesk, in the order they were added. */
 export function agentsIn(projects: ReadonlyArray<{ worktrees: ReadonlyArray<{ terminals: ReadonlyArray<Named & { stashed?: boolean }> }> }>): Named[] {
-  return projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals.filter((t) => !t.stashed && findAgentAdapter(t.type))));
+  return projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals.filter((t) => !t.stashed && isAgentTerminalType(t.type))));
 }

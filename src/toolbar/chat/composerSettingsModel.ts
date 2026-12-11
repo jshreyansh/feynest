@@ -19,13 +19,18 @@ export interface SettingsView {
 export function settingsView(t: Pick<ChatTranscript, "capabilities" | "settings">): SettingsView | null {
   if (!t.capabilities) return null;
   const { models, modes } = t.capabilities;
-  const model = models.find((m) => m.id === t.settings.model) ?? models.find((m) => m.isDefault) ?? null;
+  const customModel: ChatModelOption | null =
+    t.settings.model && !models.some((m) => m.id === t.settings.model)
+      ? { id: t.settings.model, label: t.settings.model, short: t.settings.model, efforts: [] }
+      : null;
+  const effectiveModels = customModel ? [customModel, ...models] : models;
+  const model = effectiveModels.find((m) => m.id === t.settings.model) ?? effectiveModels.find((m) => m.isDefault) ?? null;
   const efforts = model?.efforts ?? [];
   const effort = t.settings.effort && efforts.includes(t.settings.effort) ? t.settings.effort : (model?.defaultEffort ?? null);
   const mode = modes.find((m) => m.id === t.settings.mode) ?? null;
   const applied = t.settings.appliedMode;
   const stillIn = applied && mode && applied !== mode.id ? (modes.find((m) => m.id === applied) ?? null) : null;
-  return { models, model, efforts, effort, modes, mode, stillIn };
+  return { models: effectiveModels, model, efforts, effort, modes, mode, stillIn };
 }
 
 /** Whether an approval card can offer Auto: the agent has an Auto mode and the chat isn't in it. */

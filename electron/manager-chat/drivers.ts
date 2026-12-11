@@ -6,7 +6,7 @@ import { withMentions } from "../../shared/chat-attachments";
 import type { ChatJobPatch } from "../../shared/chat-jobs";
 import type { AcpStreamState } from "../../shared/chat-stream-acp";
 import { AcpTerminalError, AcpTerminals, commandLabel, type TerminalSpawn } from "./acp-terminals";
-import { startAcpDriver } from "./acp-driver";
+import { startAcpDriver, type AcpMcpServer } from "./acp-driver";
 import { readOpenCodeShellEnds } from "./opencode-shells";
 import { elicitationResult, type Elicitation } from "../../shared/chat-elicitation";
 import {
@@ -852,6 +852,147 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
       closing = true;
       terminals.releaseAll();
       stopShellChecks();
+    },
+    stopJob: (jobId) => {
+      terminals.stop(jobId);
+    },
+    jobOutput: (jobId) => terminals.tail(jobId, JOB_TAIL_BYTES),
+  });
+}
+
+export interface GenericAcpDriverConfig {
+  /** Human-readable agent name shown in errors and logs. */
+  name: string;
+  /** Lowercase log prefix (defaults to "acp"). */
+  logPrefix?: string;
+  /** Optional MCP servers passed in ACP `session/new` / `session/load`. */
+  mcpServers?: readonly AcpMcpServer[];
+  /** Injectable terminal spawn for testing `terminal/*` client requests. */
+  terminalSpawn?: TerminalSpawn;
+}
+
+/**
+ * Generic ACP driver for official ACP Registry agents and user-defined Custom
+ * ACP servers (Phase 3 / T-99).
+ *
+ * Uses Phase 1's shared `startAcpDriver` + `acp-policy` (Full access, session
+ * Always allow, symlink-safe workspace auto-edits, Plan handoffs), passes
+ * Feynest's bridge via standard ACP `mcpServers`, and offers client-owned
+ * `terminal/*` job execution via `AcpTerminals`.
+ */
+export function startGenericAcpDriver(
+  options: DriverOptions,
+  config: GenericAcpDriverConfig,
+): ChatDriver {
+  let acpState: AcpStreamState | null = null;
+  let currentSessionId: string | null = options.sessionId;
+  let closing = false;
+  const logPrefix = config.logPrefix ?? "acp";
+  const jobEvent = (job: ChatJobPatch) =>
+    options.emit({ kind: "job", job, at: new Date().toISOString() });
+
+  const terminals = new AcpTerminals({
+    root: options.cwd,
+    sessionId: () => acpState?.sessionId ?? currentSessionId,
+    env: options.env,
+    ...(config.terminalSpawn ? { spawn: config.terminalSpawn } : {}),
+    onStart: (id, command, args) => {
+      acpState?.terminals.set(id, null);
+      jobEvent({
+        id,
+        kind: "shell",
+        name: commandLabel(command, args),
+        state: "running",
+        canStop: true,
+        live: true,
+      });
+    },
+    onExit: (id, status, endedBy) =>
+      jobEvent({
+        id,
+        state: endedBy ? "stopped" : status.exitCode === 0 ? "done" : "failed",
+        exitCode: status.exitCode,
+        ...(endedBy === "feynest" && closing ? { cutOff: true } : {}),
+      }),
+  });
+
+  const answerTerminal = async (
+    rpcId: number | string,
+    method: string,
+    params: unknown,
+    writeMessage: (message: Record<string, unknown>) => void,
+  ) => {
+    try {
+      const result =
+        method === "terminal/create"
+          ? await terminals.create(params)
+          : method === "terminal/output"
+            ? terminals.output(params)
+            : method === "terminal/wait_for_exit"
+              ? await terminals.waitForExit(params)
+              : method === "terminal/kill"
+                ? terminals.kill(params)
+                : method === "terminal/release"
+                  ? terminals.release(params)
+                  : null;
+      if (result) writeMessage({ id: rpcId, result });
+      else
+        writeMessage({
+          id: rpcId,
+          error: { code: -32601, message: "Feynest doesn't handle this request." },
+        });
+    } catch (error) {
+      const known = error instanceof AcpTerminalError;
+      if (!known)
+        options.log?.(
+          `${logPrefix} ${method} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      writeMessage({
+        id: rpcId,
+        error: {
+          code: known ? error.code : -32603,
+          message: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  };
+
+  return startAcpDriver(options, {
+    name: config.name,
+    logPrefix,
+    // Registry & custom ACP agents already carry their exact args in `bridgeArgs`.
+    acpArgs: [],
+    mcpServers: config.mcpServers,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: true },
+    underlyingModeForFullAccess: ["bypassPermissions", "dontAsk", "yolo", "auto", "build", "default"],
+    defaultExitPlanMode: "default",
+    onSessionReady: ({ sessionId }) => {
+      currentSessionId = sessionId;
+    },
+    onAgentMessage: (message, writeMessage, state) => {
+      acpState = state;
+      if (state.sessionId) currentSessionId = state.sessionId;
+      if (
+        typeof message.method === "string" &&
+        message.method.startsWith("terminal/") &&
+        (typeof message.id === "number" || typeof message.id === "string")
+      ) {
+        void answerTerminal(message.id, message.method, message.params ?? {}, writeMessage);
+        return true;
+      }
+      return false;
+    },
+    onEmitEvent: (event, isReplay, state) => {
+      acpState = state;
+      if (isReplay && event.kind === "job") return null;
+      if (event.kind === "job") {
+        return { ...event, at: event.at ?? new Date().toISOString() };
+      }
+      return event;
+    },
+    onDispose: () => {
+      closing = true;
+      terminals.releaseAll();
     },
     stopJob: (jobId) => {
       terminals.stop(jobId);

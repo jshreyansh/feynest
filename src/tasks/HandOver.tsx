@@ -129,10 +129,20 @@ function HandOverMenu({ task, part, note, anchor, onClose, onDone }: { task: Tas
           {shared && <p className="px-2 pb-1 text-[12px] text-[var(--text-metadata)]">{t.tb.ownWorktree}</p>}
           <NewAgentTiles
             actionLabel={t.tb.newAgent}
-            onPick={(entry) => {
+            onPick={(entry, profile, customAgent) => {
               if (!where || starting) return;
               setStarting(true);
-              void startAgentOn(task, entry, entry.label(t), where, options).then((ok) => (ok ? onDone() : setStarting(false)));
+              void startAgentOn(
+                task,
+                entry,
+                customAgent ? customAgent.name : profile ? profile.label : entry.label(t),
+                where,
+                customAgent
+                  ? { ...options, customAgentId: customAgent.id, profileLabel: customAgent.name }
+                  : profile
+                    ? { ...options, profileId: profile.id, profileLabel: profile.label }
+                    : options,
+              ).then((ok) => (ok ? onDone() : setStarting(false)));
             }}
           />
           <div className="tc-ap-rule" />

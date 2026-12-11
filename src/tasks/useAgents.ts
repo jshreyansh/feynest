@@ -61,7 +61,7 @@ export function useAgents(): AgentChoice[] {
     for (const project of projects)
       for (const worktree of project.worktrees)
         for (const terminal of worktree.terminals) {
-          if (!isCanvasTerminal(terminal) || !findAgentAdapter(terminal.type)) continue;
+          if (!isCanvasTerminal(terminal) || (!findAgentAdapter(terminal.type) && !(terminal.type === "custom" && terminal.customAgentId))) continue;
           const state = deriveTerminalState(terminal, runtimes[terminal.id]?.telemetry ?? null, undefined).state;
           out.push({
             id: terminal.id,
@@ -84,7 +84,13 @@ export function useAgents(): AgentChoice[] {
  * A new agent, started with the brief as its first prompt. The task is handed
  * over first, so the agent's tile starts with what the main process wrote.
  */
-export async function startAgentOn(task: Task, entry: DockEntry, name: string, where: WorkerFolder, options: { part?: string | null; allowed?: string; note?: string } = {}): Promise<boolean> {
+export async function startAgentOn(
+  task: Task,
+  entry: DockEntry,
+  name: string,
+  where: WorkerFolder,
+  options: { part?: string | null; allowed?: string; note?: string; profileId?: string; profileLabel?: string; customAgentId?: string } = {},
+): Promise<boolean> {
   if (!entry.terminalType) return false;
   const project = useProjectStore.getState().projects.find((p) => p.id === where.projectId);
   const worktree = project?.worktrees.find((w) => w.id === where.worktreeId);
@@ -94,17 +100,32 @@ export async function startAgentOn(task: Task, entry: DockEntry, name: string, w
     useNotificationStore.getState().notify("warn", getTranslations().tb.folderGone(where.label));
     return false;
   }
-  const terminal = createTerminal(entry.terminalType);
+  const { profileId, profileLabel, customAgentId, ...handOverOptions } = options;
+  const terminal = createTerminal(
+    entry.terminalType,
+    profileLabel ?? undefined,
+    undefined,
+    undefined,
+    "user",
+    undefined,
+    profileId,
+    customAgentId,
+  );
   // What it will be called once it's there, beside the others.
-  name = agentNames([...agentsIn(useProjectStore.getState().projects), terminal]).get(terminal.id) ?? name;
+  name = profileLabel ?? agentNames([...agentsIn(useProjectStore.getState().projects), terminal]).get(terminal.id) ?? name;
   const result = await window.feynest.tasks
-    .handOver({ workdesk: task.workdesk, id: task.id, terminal: terminal.id, how: "launch", as: { name, worktree: worktree.path }, ...options })
+    .handOver({ workdesk: task.workdesk, id: task.id, terminal: terminal.id, how: "launch", as: { name, worktree: worktree.path }, ...handOverOptions })
     .catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
   if (!result.ok) {
     useNotificationStore.getState().notify("warn", result.error);
     return false;
   }
-  createTerminalInScene({ projectId: where.projectId, worktreeId: where.worktreeId, terminal: { ...terminal, initialPrompt: result.value.brief } });
+  createTerminalInScene({
+    projectId: where.projectId,
+    worktreeId: where.worktreeId,
+    terminal: { ...terminal, initialPrompt: result.value.brief },
+    ...(profileLabel ? { role: profileLabel } : {}),
+  });
   useTaskStore.getState().put(result.value.task);
   return findTerminal(terminal.id) !== null;
 }

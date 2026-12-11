@@ -6,6 +6,12 @@ import { useNotificationStore } from "../stores/notificationStore";
 import { useProjectStore } from "../stores/projectStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { agentSupportsStickyFullAccess } from "../../shared/agent-adapters";
+import {
+  customAgentSupportsChat,
+  customAgentSupportsTerminal,
+  customAgentSwitchable,
+} from "../../shared/custom-agents";
+import { findCustomAgent } from "../stores/customAgentsStore";
 import { resolveTerminalRuntimeState } from "../stores/terminalRuntimeStateStore";
 import { findTerminal } from "./terminalLookup";
 import { folderIsThere, isMissingFolderError, noteMissingFolder } from "./missingFolders";
@@ -38,9 +44,32 @@ function recordChatSession(terminalId: string, sessionId: string): void {
   if (found) useProjectStore.getState().updateTerminalSessionId(found.project.id, found.worktree.id, terminalId, sessionId);
 }
 
-/** Agents with a chat mode so far. */
-export function hasChatMode(type: string | null | undefined): type is "claude" | "codex" | "opencode" | "antigravity" {
-  return type === "claude" || type === "codex" || type === "opencode" || type === "antigravity";
+/** Agents with a chat mode (built-in + registered ACP custom agents). */
+export function hasChatMode(
+  type: string | null | undefined,
+  customAgentId?: string,
+): type is "claude" | "codex" | "opencode" | "antigravity" | "custom" {
+  if (type === "claude" || type === "codex" || type === "opencode" || type === "antigravity") {
+    return true;
+  }
+  if (type === "custom") {
+    return customAgentSupportsChat(findCustomAgent(customAgentId));
+  }
+  return false;
+}
+
+/** Whether an agent can swap between Terminal and Chat modes. */
+export function canSwitchAgentMode(
+  type: string | null | undefined,
+  customAgentId?: string,
+): boolean {
+  if (type === "claude" || type === "codex" || type === "opencode" || type === "antigravity") {
+    return true;
+  }
+  if (type === "custom") {
+    return customAgentSwitchable(findCustomAgent(customAgentId));
+  }
+  return false;
 }
 
 /**
@@ -49,7 +78,7 @@ export function hasChatMode(type: string | null | undefined): type is "claude" |
  */
 export async function startTerminalChat(terminalId: string): Promise<boolean> {
   const found = findTerminal(terminalId);
-  if (!found || !hasChatMode(found.terminal.type)) return false;
+  if (!found || !hasChatMode(found.terminal.type, found.terminal.customAgentId)) return false;
   if (!(await folderIsThere(found.worktree.path))) {
     noteMissingFolder(found.worktree.path, terminalId);
     return false;
@@ -59,6 +88,8 @@ export async function startTerminalChat(terminalId: string): Promise<boolean> {
     agent: found.terminal.type,
     cwd: found.worktree.path,
     sessionId: currentSessionId(found.terminal),
+    ...(found.terminal.profileId ? { profileId: found.terminal.profileId } : {}),
+    ...(found.terminal.customAgentId ? { customAgentId: found.terminal.customAgentId } : {}),
     ...(found.terminal.type === "codex"
       ? { fullAccess: !!found.terminal.autoApprove }
       : found.terminal.type === "antigravity" && found.terminal.autoApprove !== undefined
@@ -84,12 +115,19 @@ export async function startTerminalChat(terminalId: string): Promise<boolean> {
  * An agent you just started opens the way Settings says: in its terminal
  * (the default) or as a chat. Called right after it's created, before its
  * tile starts a terminal; one given a first prompt opens in its terminal,
- * which is what types the prompt in.
+ * which is what types the prompt in. Pure ACP-only registry/custom agents
+ * always open directly in chat mode because they have no interactive TUI.
  */
 export function openNewAgentAsSet(terminalId: string): void {
-  if (usePreferencesStore.getState().newAgentMode !== "chat") return;
   const found = findTerminal(terminalId);
-  if (!found || !hasChatMode(found.terminal.type) || found.terminal.initialPrompt || found.terminal.sessionId) return;
+  if (!found || !hasChatMode(found.terminal.type, found.terminal.customAgentId)) return;
+  const chatOnlyCustom =
+    found.terminal.type === "custom" &&
+    !customAgentSupportsTerminal(findCustomAgent(found.terminal.customAgentId));
+  if (!chatOnlyCustom) {
+    if (usePreferencesStore.getState().newAgentMode !== "chat") return;
+    if (found.terminal.initialPrompt || found.terminal.sessionId) return;
+  }
   void moveManagerToChat(terminalId);
 }
 
@@ -113,7 +151,7 @@ export function runPendingMove(terminalId: string, busy: boolean, chatMode: bool
 /** Moves the manager out of its tile and into the chat. */
 export async function moveManagerToChat(terminalId: string): Promise<void> {
   const found = findTerminal(terminalId);
-  if (!found || !hasChatMode(found.terminal.type)) return;
+  if (!found || !hasChatMode(found.terminal.type, found.terminal.customAgentId)) return;
   // Stopping the tile's process first, so one owner holds the session.
   useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, terminalId, true);
   const ok = await startTerminalChat(terminalId);

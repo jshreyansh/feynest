@@ -122,7 +122,7 @@ export function FolderAddMenu({ project, git }: { project: ProjectData; git: boo
             ) : (
               <>
                 <PickerHeading>{t.nav_start_in(project.name)}</PickerHeading>
-                <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry) => run(() => startWorker(entry, where))} />
+                <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry, profile, customAgent) => run(() => startWorker(entry, where, profile, customAgent))} />
                 <div className="tc-ap-rule" />
                 <button type="button" role="menuitem" data-pick="" className="tc-ap-row" onClick={() => run(() => startWorker(dockEntry("shell"), where))}>
                   <span className="tc-ap-mark">

@@ -94,6 +94,7 @@ export function acpToolName(name: unknown, kind: unknown, input: Json): string {
     const [server, tool] = calls[0].split(".");
     return `mcp__${server}__${tool}`;
   }
+  if (typeof name === "string" && name.startsWith("mcp__")) return name;
   if (typeof kind === "string" && KIND_NAMES[kind]) return KIND_NAMES[kind];
   return typeof name === "string" && name ? name : "tool";
 }
@@ -352,7 +353,7 @@ export function parseAcpPermission(state: AcpStreamState, rpcId: number | string
     {
       kind: "approval_request",
       requestId,
-      toolName: acpToolName(call.name, call.kind, input),
+      toolName: acpToolName(call.name ?? call.title, call.kind, input),
       input: { ...input, ...(typeof call.title === "string" && !input.command ? { description: call.title } : {}) },
       ...(typeof call.toolCallId === "string" ? { toolCallId: call.toolCallId } : {}),
     },
