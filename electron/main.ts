@@ -145,6 +145,8 @@ import {
   type ModelConnectionInput,
 } from "../shared/harness-profiles";
 import { HarnessProfileStore } from "./harness-profiles";
+import { ModelDiscoveryService } from "./model-discovery";
+import type { ModelDiscoveryRequest } from "../shared/model-discovery";
 import { autoCompactSetting } from "../shared/auto-compact";
 import { autoCompactLaunch } from "./auto-compact-launch";
 import { deliveredText } from "../shared/wire-envelope";
@@ -687,6 +689,7 @@ const harnessProfileStore = new HarnessProfileStore(
     decrypt: (base64) => safeStorage.decryptString(Buffer.from(base64, "base64")),
   },
 );
+const modelDiscoveryService = new ModelDiscoveryService();
 
 /**
  * Official ACP Registry client & Custom CLI / Custom ACP agent store (Phase 3 / T-99).
@@ -5208,6 +5211,7 @@ function setupIpc() {
     if (!isMainWindowSender(event)) return { ok: false, error: "profiles:save-connection requires the app window" };
     try {
       const connection = harnessProfileStore.saveConnection(input as ModelConnectionInput);
+      modelDiscoveryService.clearCache(connection.id);
       sendToWindow(mainWindow, "profiles:changed", harnessProfileStore.snapshot());
       return { ok: true, connection };
     } catch (error) {
@@ -5217,8 +5221,24 @@ function setupIpc() {
   ipcMain.handle("profiles:delete-connection", (event, id: unknown) => {
     if (!isMainWindowSender(event) || typeof id !== "string" || !PROFILE_ID_RE.test(id)) return { ok: false };
     const ok = harnessProfileStore.deleteConnection(id);
-    if (ok) sendToWindow(mainWindow, "profiles:changed", harnessProfileStore.snapshot());
+    if (ok) {
+      modelDiscoveryService.clearCache(id);
+      sendToWindow(mainWindow, "profiles:changed", harnessProfileStore.snapshot());
+    }
     return { ok };
+  });
+  ipcMain.handle("profiles:list-models", async (event, input: unknown) => {
+    if (!isMainWindowSender(event)) {
+      return { ok: false, error: "profiles:list-models requires the app window" };
+    }
+    try {
+      return await modelDiscoveryService.discover(
+        input as ModelDiscoveryRequest,
+        harnessProfileStore,
+      );
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   });
   ipcMain.handle("profiles:save-profile", (event, input: unknown) => {
     if (!isMainWindowSender(event)) return { ok: false, error: "profiles:save-profile requires the app window" };

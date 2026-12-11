@@ -1703,6 +1703,9 @@ export interface FeynestAPI {
       | { ok: false; error: string }
     >;
     deleteProfile: (id: string) => Promise<{ ok: boolean }>;
+    listModels: (
+      request: import("../../shared/model-discovery").ModelDiscoveryRequest,
+    ) => Promise<import("../../shared/model-discovery").ModelDiscoveryResult>;
     onChanged: (
       callback: (snapshot: import("../../shared/harness-profiles").HarnessProfilesSnapshot) => void,
     ) => () => void;

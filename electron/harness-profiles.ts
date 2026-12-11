@@ -295,6 +295,41 @@ export class HarnessProfileStore {
     return this.profiles.get(id) ?? null;
   }
 
+  /**
+   * Main-process-only helper that decrypts a saved connection for live model
+   * catalog discovery. Never exposed over IPC.
+   */
+  resolveConnectionForDiscovery(id: string): {
+    connection: ResolvedModelConnection;
+    presetId?: string;
+  } | null {
+    const stored = this.connections.get(id);
+    if (!stored) return null;
+    let apiKey = "";
+    if (stored.encryptedApiKey) {
+      if (!this.cipher.isAvailable()) {
+        throw new Error(
+          `Cannot decrypt API key for connection "${stored.name}": OS secure storage is unavailable.`,
+        );
+      }
+      apiKey = this.cipher.decrypt(stored.encryptedApiKey);
+    }
+    return {
+      connection: {
+        id: stored.id,
+        name: stored.name,
+        kind: stored.kind,
+        authMode: stored.authMode,
+        ...(stored.wireApi ? { wireApi: stored.wireApi } : {}),
+        baseURL: stored.baseURL,
+        ...(stored.openaiBaseURL ? { openaiBaseURL: stored.openaiBaseURL } : {}),
+        ...(stored.defaultModel ? { defaultModel: stored.defaultModel } : {}),
+        apiKey,
+      },
+      ...(stored.presetId ? { presetId: stored.presetId } : {}),
+    };
+  }
+
   saveConnection(input: ModelConnectionInput): ModelConnectionView {
     if (!input || typeof input !== "object") {
       throw new Error("Invalid model connection payload.");

@@ -1015,6 +1015,9 @@ export function SettingsModal({ onClose }: Props) {
         return;
       }
       if (e.key === "Escape") {
+        if (shellRef.current?.querySelector('[data-settings-popover-open="true"]')) {
+          return;
+        }
         e.preventDefault();
         onClose();
         return;

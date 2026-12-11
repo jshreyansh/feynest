@@ -1,5 +1,6 @@
 import type { ChatModeOption, ChatModelOption } from "../../../shared/chat-events";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
+import { formatContextLength, type DiscoveredModel } from "../../../shared/model-discovery";
 
 /**
  * What the composer's model, effort and mode chips show: the agent's
@@ -63,14 +64,70 @@ export function effortLabel(effort: string, t: EffortDict): string {
 
 /** The settings menus' width, when there is room for it. */
 export const MENU_WIDTH = 250;
+/** Wider width for searchable live-discovered model catalogs. */
+export const DISCOVERY_MENU_WIDTH = 304;
+
+export interface ComposerDiscoveredModelItem {
+  id: string;
+  label: string;
+  description?: string;
+  isFree: boolean;
+  priceLabel?: string;
+  contextLabel?: string;
+}
+
+/**
+ * Merges live-discovered connection models for a chat composer model menu.
+ * Replaces built-in subscription models (which don't apply to OpenRouter/Ollama)
+ * while keeping the currently active model selectable at the top if custom.
+ */
+export function buildConnectionComposerModels(
+  currentModelId: string | null,
+  discovered: readonly DiscoveredModel[],
+): ComposerDiscoveredModelItem[] {
+  const items: ComposerDiscoveredModelItem[] = [];
+  const seen = new Set<string>();
+  const activeId = currentModelId?.trim() || null;
+
+  if (activeId && !discovered.some((m) => m.id === activeId)) {
+    seen.add(activeId);
+    items.push({
+      id: activeId,
+      label: activeId,
+      isFree: activeId === "openrouter/free" || activeId.endsWith(":free"),
+      ...(activeId === "openrouter/free" || activeId.endsWith(":free")
+        ? { priceLabel: "Free" }
+        : {}),
+    });
+  }
+
+  for (const m of discovered) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    items.push({
+      id: m.id,
+      label: m.name,
+      description: m.name !== m.id ? m.id : m.description,
+      isFree: m.isFree,
+      priceLabel: m.priceLabel,
+      contextLabel: formatContextLength(m.contextLength),
+    });
+  }
+
+  return items;
+}
 
 /**
  * The menu's left edge (from the chip's) and width: it opens from the chip
  * and slides left as far as it must to end inside the bounds, narrowing
  * only when the bounds are narrower than the menu.
  */
-export function menuPlace(chipLeft: number, bounds: { left: number; right: number }): { left: number; width: number } {
-  const width = Math.min(MENU_WIDTH, Math.max(0, bounds.right - bounds.left));
+export function menuPlace(
+  chipLeft: number,
+  bounds: { left: number; right: number },
+  preferredWidth: number = MENU_WIDTH,
+): { left: number; width: number } {
+  const width = Math.min(preferredWidth, Math.max(0, bounds.right - bounds.left));
   const start = Math.max(bounds.left, Math.min(chipLeft, bounds.right - width));
   return { left: start - chipLeft, width };
 }

@@ -34,6 +34,10 @@ import type {
   ModelConnectionView,
 } from "../shared/harness-profiles";
 import type {
+  ModelDiscoveryRequest,
+  ModelDiscoveryResult,
+} from "../shared/model-discovery";
+import type {
   AcpRegistryCatalog,
   CustomAgentInput,
   CustomAgentRecord,
@@ -1742,6 +1746,8 @@ contextBridge.exposeInMainWorld("feynest", {
       >,
     deleteProfile: (id: string) =>
       ipcRenderer.invoke("profiles:delete-profile", id) as Promise<{ ok: boolean }>,
+    listModels: (request: ModelDiscoveryRequest) =>
+      ipcRenderer.invoke("profiles:list-models", request) as Promise<ModelDiscoveryResult>,
     onChanged: (callback: (snapshot: HarnessProfilesSnapshot) => void) => {
       const listener = (
         _event: Electron.IpcRendererEvent,

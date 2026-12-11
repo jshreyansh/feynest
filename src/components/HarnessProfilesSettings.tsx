@@ -17,6 +17,7 @@ import {
 } from "../../shared/harness-profiles";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { agentIcon } from "../toolbar/agentIcons";
+import { ModelPickerCombobox } from "./ModelPickerCombobox";
 
 const inputCls =
   "w-full rounded-md border border-[var(--border)] bg-[var(--surface)]/60 px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-faint)] outline-none transition-colors duration-quick hover:border-[var(--border-hover)] focus:border-[var(--accent)]";
@@ -467,17 +468,46 @@ export function HarnessProfilesSettings() {
                 </label>
               )}
 
-              <label className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--text-metadata)]">Default Model (optional)</span>
-                <input
-                  type="text"
-                  aria-label="Default model"
-                  className={inputCls}
+                <ModelPickerCombobox
+                  ariaLabel="Default model"
                   value={connDraft.defaultModel}
                   placeholder={activePreset?.modelPlaceholder ?? activePreset?.defaultModel ?? ""}
-                  onChange={(e) => setConnDraft({ ...connDraft, defaultModel: e.target.value })}
+                  onChange={(nextModel) => setConnDraft({ ...connDraft, defaultModel: nextModel })}
+                  endpointKey={`${connDraft.id ?? "new"}|${connDraft.presetId}|${connDraft.kind}|${connDraft.baseURL.trim()}|${connDraft.openaiBaseURL.trim()}`}
+                  discoveryRequest={
+                    connDraft.baseURL.trim()
+                      ? (() => {
+                          const existingConn = connDraft.id ? connectionById.get(connDraft.id) : undefined;
+                          const unchangedSaved =
+                            existingConn &&
+                            !connDraft.apiKey.trim() &&
+                            !connDraft.clearSecret &&
+                            existingConn.baseURL === connDraft.baseURL.trim() &&
+                            (existingConn.openaiBaseURL ?? "") === connDraft.openaiBaseURL.trim() &&
+                            existingConn.kind === connDraft.kind &&
+                            existingConn.authMode === connDraft.authMode &&
+                            (existingConn.presetId ?? "") === connDraft.presetId;
+                          if (unchangedSaved) {
+                            return { connectionId: existingConn.id };
+                          }
+                          return {
+                            ...(connDraft.id && !connDraft.clearSecret ? { connectionId: connDraft.id } : {}),
+                            presetId: connDraft.presetId,
+                            kind: connDraft.kind,
+                            authMode: connDraft.authMode,
+                            baseURL: connDraft.baseURL.trim(),
+                            ...(connDraft.kind === "multi" && connDraft.openaiBaseURL.trim()
+                              ? { openaiBaseURL: connDraft.openaiBaseURL.trim() }
+                              : {}),
+                            ...(connDraft.apiKey.trim() ? { apiKey: connDraft.apiKey.trim() } : {}),
+                          };
+                        })()
+                      : null
+                  }
                 />
-              </label>
+              </div>
             </div>
 
             <div>
@@ -809,21 +839,23 @@ export function HarnessProfilesSettings() {
                 )}
               </label>
 
-              <label className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--text-metadata)]">Default Model (optional)</span>
-                <input
-                  type="text"
-                  aria-label="Profile default model"
-                  className={inputCls}
+                <ModelPickerCombobox
+                  ariaLabel="Profile default model"
                   value={profDraft.defaultModel}
                   placeholder={
                     (profDraft.connectionId
                       ? connectionById.get(profDraft.connectionId)?.defaultModel
                       : undefined) ?? "Harness default"
                   }
-                  onChange={(e) => setProfDraft({ ...profDraft, defaultModel: e.target.value })}
+                  onChange={(nextModel) => setProfDraft({ ...profDraft, defaultModel: nextModel })}
+                  endpointKey={profDraft.connectionId || "builtin"}
+                  discoveryRequest={
+                    profDraft.connectionId ? { connectionId: profDraft.connectionId } : null
+                  }
                 />
-              </label>
+              </div>
             </div>
 
             <label className="flex flex-col gap-1">
