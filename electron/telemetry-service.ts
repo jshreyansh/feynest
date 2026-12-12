@@ -1476,6 +1476,17 @@ export class TelemetryService {
     return cloneSnapshot(state.snapshot);
   }
 
+  /** All live terminal snapshots for cross-app status surfaces (e.g. Notch Island). */
+  listTerminalSnapshots(): TerminalTelemetrySnapshot[] {
+    const out: TerminalTelemetrySnapshot[] = [];
+    for (const state of this.terminals.values()) {
+      this.syncContractState(state);
+      this.updateDerivedStatus(state);
+      out.push(cloneSnapshot(state.snapshot));
+    }
+    return out;
+  }
+
   listTerminalEvents(input: {
     terminalId: string;
     limit?: number;

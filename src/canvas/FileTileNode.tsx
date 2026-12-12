@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Maximize2 } from "lucide-react";
+import { Maximize2, X } from "lucide-react";
 import { type NodeProps } from "@xyflow/react";
 import { TileResizer } from "./TileResizer";
 import { TileFarLabel, TileMoveSurface, useZoomedOut } from "./TileFarChrome";
@@ -119,7 +119,22 @@ export function FileTileNode({ data }: NodeProps<FileFlowNode>) {
         >
           <Maximize2 size={11} strokeWidth={1.8} aria-hidden="true" />
         </button>
-        <TileMenu path={data.path} tileId={tile.id} canSave={!!text?.dirty} onSave={() => void text?.save()} />
+        <TileMenu path={data.path} canSave={!!text?.dirty} onSave={() => void text?.save()} />
+        <button
+          type="button"
+          className="nodrag tc-rail-btn inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--text-muted)] hover:bg-[color-mix(in_srgb,var(--red)_14%,transparent)] hover:text-[var(--red)]"
+          data-file-close=""
+          aria-label={t.file_tile_remove}
+          title={t.file_tile_remove_hint}
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            removeFileTile(tile.id);
+          }}
+        >
+          <X size={12} strokeWidth={1.8} aria-hidden="true" />
+        </button>
       </div>
       <div
         className="nodrag nowheel relative min-h-0 flex-1"
@@ -211,7 +226,7 @@ export function FileKindIcon({ kind }: { kind: string | null }) {
   );
 }
 
-function TileMenu({ path, tileId, canSave, onSave }: { path: string; tileId: string; canSave: boolean; onSave: () => void }) {
+function TileMenu({ path, canSave, onSave }: { path: string; canSave: boolean; onSave: () => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -263,10 +278,6 @@ function TileMenu({ path, tileId, canSave, onSave }: { path: string; tileId: str
           </button>
           <button type="button" role="menuitem" className={item} onClick={run(() => void window.feynest.fs.reveal(path))}>
             {t.ctx_reveal(window.feynest?.app.platform ?? "darwin")}
-          </button>
-          <div className="mx-1 my-1 h-px bg-[var(--border)]" />
-          <button type="button" role="menuitem" className={item} onClick={run(() => removeFileTile(tileId))} title={t.file_tile_remove_hint}>
-            {t.file_tile_remove}
           </button>
         </div>
       )}

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { TerminalType } from "../types/index.ts";
 import type { AgentApprovalChoice } from "../terminal/agentApprovals";
 import { DEFAULT_ATTENTION_PREFS, sanitizeAttentionPrefs, type AttentionPrefs } from "../../shared/attention";
+import { DEFAULT_NOTCH_PREFS, sanitizeNotchPrefs, type NotchPrefs } from "../../shared/notch-island";
 import type { AgentProviderConfig } from "../agentProviders";
 import { AUTO_COMPACT_DEFAULT, autoCompactSetting } from "../../shared/auto-compact";
 import { defaultProviderConfig, getPreset, PROVIDER_PRESETS } from "../agentProviders";
@@ -115,6 +116,8 @@ interface PreferencesStore {
   agentPrefs: Record<string, AgentPreference>;
   /** Which system notifications to show (T16). */
   attentionPrefs: AttentionPrefs;
+  /** macOS Notch Island companion preferences (T-103). */
+  notchPrefs: NotchPrefs;
   /** The editor "Open in" offers first (T20); null means the first one found. */
   defaultEditor: string | null;
   /** The agent last chosen as a workdesk manager, offered first next time. */
@@ -144,6 +147,7 @@ interface PreferencesStore {
   resetChatFontScale: () => void;
   setWallpaperLook: (change: Partial<WallpaperLook>) => void;
   setAttentionPrefs: (change: Partial<AttentionPrefs>) => void;
+  setNotchPrefs: (change: Partial<NotchPrefs>) => void;
   setCanvasBackgroundImage: (url: string | null) => void;
   setMinimumContrastRatio: (value: number) => void;
   setTerminalFontSize: (value: number) => void;
@@ -215,6 +219,8 @@ interface SavedPrefs {
   agentPrefs: Record<string, AgentPreference>;
   /** Which system notifications to show (T16). */
   attentionPrefs: AttentionPrefs;
+  /** macOS Notch Island companion preferences (T-103). */
+  notchPrefs: NotchPrefs;
   defaultEditor: string | null;
   /** The agent last chosen as a workdesk manager, offered first next time. */
   lastManagerAgent: string | null;
@@ -484,6 +490,7 @@ function loadPreferences(): SavedPrefs {
         antigravityFullAccess: typeof agentPrefs.antigravity?.fullAccess === "boolean" ? agentPrefs.antigravity.fullAccess : null,
         agentPrefs,
         attentionPrefs: sanitizeAttentionPrefs(parsed.attentionPrefs),
+        notchPrefs: sanitizeNotchPrefs(parsed.notchPrefs),
         defaultEditor: typeof parsed.defaultEditor === "string" ? parsed.defaultEditor : null,
         lastManagerAgent: typeof parsed.lastManagerAgent === "string" ? parsed.lastManagerAgent : null,
         newAgentMode: parsed.newAgentMode === "chat" ? "chat" : "terminal",
@@ -528,6 +535,7 @@ function loadPreferences(): SavedPrefs {
     antigravityFullAccess: null,
     agentPrefs: {},
     attentionPrefs: DEFAULT_ATTENTION_PREFS,
+    notchPrefs: DEFAULT_NOTCH_PREFS,
     defaultEditor: null,
     lastManagerAgent: null,
     newAgentMode: "terminal",
@@ -651,6 +659,7 @@ function getSaveState(state: PreferencesStore): SavedPrefs {
     antigravityFullAccess: state.antigravityFullAccess,
     agentPrefs: state.agentPrefs,
     attentionPrefs: state.attentionPrefs,
+    notchPrefs: state.notchPrefs,
     defaultEditor: state.defaultEditor,
     lastManagerAgent: state.lastManagerAgent,
     newAgentMode: state.newAgentMode,
@@ -715,6 +724,7 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
     get().setAgentFullAccess("antigravity", antigravityFullAccess);
   },
   attentionPrefs: initialPrefs.attentionPrefs,
+  notchPrefs: initialPrefs.notchPrefs,
   defaultEditor: initialPrefs.defaultEditor,
   lastManagerAgent: initialPrefs.lastManagerAgent,
   setLastManagerAgent: (lastManagerAgent) => {
@@ -749,6 +759,11 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
     const attentionPrefs = sanitizeAttentionPrefs({ ...get().attentionPrefs, ...change });
     set({ attentionPrefs });
     savePreferences(getSaveState({ ...get(), attentionPrefs }));
+  },
+  setNotchPrefs: (change) => {
+    const notchPrefs = sanitizeNotchPrefs({ ...get().notchPrefs, ...change });
+    set({ notchPrefs });
+    savePreferences(getSaveState({ ...get(), notchPrefs }));
   },
 
   setManagerBackgroundImage: (url) => {

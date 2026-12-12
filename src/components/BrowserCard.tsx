@@ -1,9 +1,9 @@
 /// <reference types="electron" />
 
 import { useEffect, useRef, useCallback, useMemo, useState } from "react";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { Maximize2, Minimize2, X } from "lucide-react";
 import { browserConsoleError } from "../canvas/wireRules";
-import { updateBrowserCardInScene } from "../actions/sceneCardActions";
+import { removeBrowserCardFromScene, updateBrowserCardInScene } from "../actions/sceneCardActions";
 import { activateCardInScene } from "../actions/sceneSelectionActions";
 import { isInGroup } from "../canvas/canvasSelection";
 import { beginCanvasDrag } from "../canvas/canvasDrag";
@@ -46,7 +46,6 @@ import { BrowserNodeMenu, setBrowserNodeMuted } from "../browser/BrowserNodeMenu
 import { keepableFavicon, useBrowserTabState, useBrowserTabStateStore } from "../stores/browserTabStateStore";
 import { useBrowserDrivingStore } from "../browser/browserDriving";
 import { BrowserAskBar } from "../browser/BrowserAsk";
-import { BrowserLevelPicker } from "../browser/BrowserLevelPicker";
 import { BrowserRecord } from "../browser/BrowserRecord";
 import { findTerminal } from "../actions/terminalLookup";
 import { TERMINAL_TYPE_CONFIG } from "../terminal/terminalTypeConfig";
@@ -651,8 +650,6 @@ export function BrowserCard({ card, projectedLayout }: Props) {
           )}
         </>
 
-        <BrowserLevelPicker cardId={card.id} />
-
         {projectedLayout ? (
           <button
             type="button"
@@ -684,6 +681,22 @@ export function BrowserCard({ card, projectedLayout }: Props) {
         )}
 
         <BrowserNodeMenu cardId={card.id} connected={!!connectedBinding} />
+
+        <button
+          type="button"
+          className="tc-br-btn tc-br-close"
+          data-browser-close=""
+          aria-label={t.browser_menu_close}
+          title={t.browser_menu_close}
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            removeBrowserCardFromScene(card.id);
+          }}
+        >
+          <X size={14} strokeWidth={1.8} aria-hidden="true" />
+        </button>
 
         {!connectedBinding && tab.loading && <span className="tc-br-loading" aria-hidden="true" />}
       </div>

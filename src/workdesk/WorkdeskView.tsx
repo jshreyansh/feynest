@@ -1,4 +1,4 @@
-import { Search, LayoutGrid, List, FileText } from "lucide-react";
+import { Search, LayoutGrid, List, FileText, X } from "lucide-react";
 import { WorkdeskNavigation } from "./WorkdeskNavigation";
 import { navigationWidths, overviewInventory, overviewPlainText, overviewType, overviewTypes, queryOverview, type OverviewType, type OverviewState, type OverviewSort, type OverviewCard } from "./overviewModel";
 import "./workdeskNavigation.css";
@@ -16,6 +16,8 @@ import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import { useIdentityStore } from "../stores/identityStore";
 import { useNotes } from "../board/notes";
+import { useBoardStore } from "../stores/boardStore";
+import { removeFileTile } from "../files/fileTileActions";
 import { useTasks } from "../tasks/taskStore";
 import { openTask } from "../tasks/taskActions";
 import { COLUMN_COLOR } from "../tasks/taskWords";
@@ -137,7 +139,7 @@ function CardStatus({ card, now, t }: { card: OverviewCard; now: number; t: Dict
     : card.kind === "task" ? <StatusChip tone={card.column === "needs" ? "ask" : card.column === "working" ? "live" : undefined}>{t.tb.columns[card.column]}</StatusChip>
     : card.kind === "browser" ? <BrowserTabSound cardId={card.id} /> : null;
 }
-function TerminalCardView({ card, lines, now, t }: { card: TerminalCard; lines: string[]; now: number; t: Dict }) {
+function TerminalCardView({ card, lines, now, t, onClose }: { card: TerminalCard; lines: string[]; now: number; t: Dict; onClose: () => void }) {
   const customAgents = useCustomAgentsStore((s) => s.agents);
   const customAgent = card.launch.customAgentId
     ? customAgents.find((a) => a.id === card.launch.customAgentId)
@@ -150,21 +152,31 @@ function TerminalCardView({ card, lines, now, t }: { card: TerminalCard; lines: 
     : t.overview_kind.terminals;
   // An agent still named after its product says what it is instead of its name twice.
   const typeLabel = product === card.label ? (card.isAgent ? t.overview_kind.agents : t.overview_kind.terminals) : product;
-  return <button type="button" className="tc-overview-card tc-overview-agent" data-attention={card.state === "attention" || undefined} onClick={() => openOverviewCard(card)}>
-    <span className="tc-overview-card-top"><CardIcon card={card} /><span>{typeLabel}</span>{card.isManager && <span className="tc-overview-card-role">{t.workdesk_manager_badge}</span>}</span>
-    <span className="tc-overview-card-name">{card.label}</span>
-    <span className="tc-overview-card-body">{activity || (card.chatMode ? t.workdesk_in_chat : card.jobSource ? t.jobBar.outputGone : t.workdesk_no_output)}</span>
-    <span className="tc-overview-card-foot"><span className="truncate">{card.subtitle !== card.label ? card.subtitle : ""}</span><CardStatus card={card} now={now} t={t} /></span>
-  </button>;
+  return <div className="tc-overview-card-wrap" data-closable="">
+    <button type="button" className="tc-overview-card tc-overview-agent" data-attention={card.state === "attention" || undefined} onClick={() => openOverviewCard(card)}>
+      <span className="tc-overview-card-top"><CardIcon card={card} /><span>{typeLabel}</span>{card.isManager && <span className="tc-overview-card-role">{t.workdesk_manager_badge}</span>}</span>
+      <span className="tc-overview-card-name">{card.label}</span>
+      <span className="tc-overview-card-body">{activity || (card.chatMode ? t.workdesk_in_chat : card.jobSource ? t.jobBar.outputGone : t.workdesk_no_output)}</span>
+      <span className="tc-overview-card-foot"><span className="truncate">{card.subtitle !== card.label ? card.subtitle : ""}</span><CardStatus card={card} now={now} t={t} /></span>
+    </button>
+    <button type="button" className="tc-overview-card-close" data-overview-close="" aria-label={t.workdesk_close_title(card.label)} title={t.close} onClick={(e) => { e.stopPropagation(); onClose(); }}>
+      <X size={13} strokeWidth={1.8} aria-hidden="true" />
+    </button>
+  </div>;
 }
-function BrowserCardView({ card, picture, profile, t }: { card: BrowserCard; picture: string | undefined; profile: string; t: Dict }) {
-  return <button type="button" className="tc-overview-card tc-overview-browser" onClick={() => openOverviewCard(card)}>
-    <span className="tc-overview-card-top"><CardIcon card={card} /><span className="truncate">{profile}</span><BrowserTabSound cardId={card.id} /></span>
-    <span className="tc-overview-card-name">{card.title}</span>
-    {picture ? <span className="tc-overview-browser-picture"><img src={picture} alt="" draggable={false} /></span>
-      : <span className="tc-overview-browser-host">{card.host || t.workdesk_section_browsers}</span>}
-    <span className="tc-overview-card-foot"><span className="truncate">{card.host ? card.url.replace(/^https?:\/\//, "") : card.url}</span></span>
-  </button>;
+function BrowserCardView({ card, picture, profile, t, onClose }: { card: BrowserCard; picture: string | undefined; profile: string; t: Dict; onClose: () => void }) {
+  return <div className="tc-overview-card-wrap" data-closable="">
+    <button type="button" className="tc-overview-card tc-overview-browser" onClick={() => openOverviewCard(card)}>
+      <span className="tc-overview-card-top"><CardIcon card={card} /><span className="truncate">{profile}</span><BrowserTabSound cardId={card.id} /></span>
+      <span className="tc-overview-card-name">{card.title}</span>
+      {picture ? <span className="tc-overview-browser-picture"><img src={picture} alt="" draggable={false} /></span>
+        : <span className="tc-overview-browser-host">{card.host || t.workdesk_section_browsers}</span>}
+      <span className="tc-overview-card-foot"><span className="truncate">{card.host ? card.url.replace(/^https?:\/\//, "") : card.url}</span></span>
+    </button>
+    <button type="button" className="tc-overview-card-close" data-overview-close="" aria-label={t.browser_menu_close} title={t.browser_menu_close} onClick={(e) => { e.stopPropagation(); onClose(); }}>
+      <X size={13} strokeWidth={1.8} aria-hidden="true" />
+    </button>
+  </div>;
 }
 function TaskCardView({ card, t }: { card: TaskCard; t: Dict }) {
   return <button type="button" className="tc-overview-card" data-attention={card.column === "needs" || undefined} onClick={() => openTask(card.id)}>
@@ -174,14 +186,19 @@ function TaskCardView({ card, t }: { card: TaskCard; t: Dict }) {
     {card.progress && <span className="tc-overview-card-foot"><span className="tc-overview-progress" aria-hidden="true"><span style={{ width: `${card.percent}%`, background: COLUMN_COLOR[card.column] }} /></span><span>{card.progress}</span></span>}
   </button>;
 }
-function NoteCardView({ card, t }: { card: NoteCard; t: Dict }) {
+function NoteCardView({ card, t, onClose }: { card: NoteCard; t: Dict; onClose: () => void }) {
   // A note's first line is its name; the body shows what follows it.
   const rest = overviewPlainText(card.body.startsWith(card.title) ? card.body.slice(card.title.length) : card.body);
-  return <button type="button" className="tc-overview-card tc-overview-note" onClick={() => openOverviewCard(card)}>
-    <span className="tc-overview-card-top"><NoteIcon /><span>{t.overview_kind.notes}</span></span>
-    <span className="tc-overview-card-name">{card.title}</span>
-    {(rest || card.title !== t.overview_empty_note) && <span className="tc-overview-card-body">{rest || t.overview_empty_note}</span>}
-  </button>;
+  return <div className="tc-overview-card-wrap" data-closable="">
+    <button type="button" className="tc-overview-card tc-overview-note" onClick={() => openOverviewCard(card)}>
+      <span className="tc-overview-card-top"><NoteIcon /><span>{t.overview_kind.notes}</span></span>
+      <span className="tc-overview-card-name">{card.title}</span>
+      {(rest || card.title !== t.overview_empty_note) && <span className="tc-overview-card-body">{rest || t.overview_empty_note}</span>}
+    </button>
+    <button type="button" className="tc-overview-card-close" data-overview-close="" aria-label={t.workdesk_close_title(card.title)} title={t.close} onClick={(e) => { e.stopPropagation(); onClose(); }}>
+      <X size={13} strokeWidth={1.8} aria-hidden="true" />
+    </button>
+  </div>;
 }
 /** The folder a file sits in, with the home folder shortened. */
 function fileFolder(path: string) {
@@ -195,7 +212,7 @@ function FileRowDetails({ path, t }: { path: string; t: Dict }) {
   return <td className="tc-overview-table-details" title={path}><span>{text}</span></td>;
 }
 /** A native table keeps headers and cells aligned and announces column relationships. */
-function OverviewRow({ card, lines, now, t, typeLabel, profile }: { card: OverviewCard; lines: string[]; now: number; t: Dict; typeLabel: string; profile?: string }) {
+function OverviewRow({ card, lines, now, t, typeLabel, profile, onClose }: { card: OverviewCard; lines: string[]; now: number; t: Dict; typeLabel: string; profile?: string; onClose?: () => void }) {
   const name = cardName(card);
   const context = card.kind === "terminal" ? card.subtitle : card.kind === "browser" ? profile : card.kind === "file" ? fileFolder(card.path) : "";
   const details = card.kind === "terminal" ? overviewPlainText(lines.join("\n")) : card.kind === "browser" ? card.url : card.kind === "task" ? [card.progress, card.note].filter(Boolean).join(" — ") : card.kind === "note" ? overviewPlainText(card.body.startsWith(card.title) ? card.body.slice(card.title.length) : card.body) : "";
@@ -206,6 +223,13 @@ function OverviewRow({ card, lines, now, t, typeLabel, profile }: { card: Overvi
     {card.kind === "file" ? <FileRowDetails path={card.path} t={t} />
       : <td className="tc-overview-table-details" title={details}><span>{details || "—"}</span></td>}
     <td className="tc-overview-table-status"><CardStatus card={card} now={now} t={t} /></td>
+    <td className="tc-overview-table-actions">
+      {onClose && (
+        <button type="button" className="tc-overview-row-close" data-overview-close="" aria-label={t.workdesk_close_title(name)} title={t.close} onClick={(e) => { e.stopPropagation(); onClose(); }}>
+          <X size={13} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      )}
+    </td>
   </tr>;
 }
 
@@ -388,7 +412,19 @@ export function WorkdeskView() {
       if (!(await closeTerminalInScene(card.projectId, card.worktreeId, card.id))) return;
     }
     else if (card.kind === "browser") removeBrowserCardFromScene(card.id);
+    else if (card.kind === "note") {
+      const board = useBoardStore.getState();
+      board.checkpoint();
+      board.remove([card.id]);
+    }
     setOpenNode(next);
+  };
+  const closeOverviewCard = (card: OverviewCard) => {
+    if (card.kind === "terminal" || card.kind === "browser" || card.kind === "note") {
+      setClosing(card);
+    } else if (card.kind === "file") {
+      removeFileTile(card.id);
+    }
   };
 
   // Beside whatever is open on the left (the chat, a panel, the Hub), never under it.
@@ -426,7 +462,7 @@ export function WorkdeskView() {
       <div className="tc-workdesk-body flex min-h-0 flex-1 flex-col" style={{ marginLeft: orientation === "vertical" ? widths.allocated : 0, paddingTop: orientation === "horizontal" ? 48 : 0 }}>
       {openCard && (
         <div className="flex min-h-0 flex-1 flex-col" role="tabpanel">
-          <WorkdeskTab card={openCard} />
+          <WorkdeskTab card={openCard} onClose={() => closeTab(openCard)} />
         </div>
       )}
 
@@ -467,7 +503,7 @@ export function WorkdeskView() {
         </div>}
         <div ref={resultsRegion} className="tc-overview-results" onKeyDown={e => {
           if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-          const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+          const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button.tc-overview-card, button.tc-overview-open")];
           const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
           if (index < 0) return;
           e.preventDefault();
@@ -476,14 +512,14 @@ export function WorkdeskView() {
           buttons[next]?.focus();
         }}>
           {list ? <div className="tc-overview-table-wrap"><table className="tc-overview-table" aria-label={t.nav_overview}>
-            <colgroup><col className="tc-overview-col-name" /><col className="tc-overview-col-type" /><col className="tc-overview-col-context" /><col /><col className="tc-overview-col-status" /></colgroup>
-            <thead><tr><th scope="col">{t.nav_name}</th><th scope="col" className="tc-overview-table-type">{t.nav_type}</th><th scope="col" className="tc-overview-table-context">{t.overview_context}</th><th scope="col" className="tc-overview-table-details">{t.overview_details}</th><th scope="col">{t.nav_state}</th></tr></thead>
-            <tbody>{result.visible.map(card => <OverviewRow key={`${card.kind}:${card.id}`} card={card} lines={card.kind === "terminal" ? linesOf(card) : []} now={now} t={t} typeLabel={t.overview_kind[overviewType(card) as Exclude<OverviewType, "all">]} profile={card.kind === "browser" ? identities[card.identityId]?.name : undefined} />)}</tbody>
+            <colgroup><col className="tc-overview-col-name" /><col className="tc-overview-col-type" /><col className="tc-overview-col-context" /><col /><col className="tc-overview-col-status" /><col className="tc-overview-col-actions" /></colgroup>
+            <thead><tr><th scope="col">{t.nav_name}</th><th scope="col" className="tc-overview-table-type">{t.nav_type}</th><th scope="col" className="tc-overview-table-context">{t.overview_context}</th><th scope="col" className="tc-overview-table-details">{t.overview_details}</th><th scope="col">{t.nav_state}</th><th scope="col" className="sr-only">{t.close}</th></tr></thead>
+            <tbody>{result.visible.map(card => <OverviewRow key={`${card.kind}:${card.id}`} card={card} lines={card.kind === "terminal" ? linesOf(card) : []} now={now} t={t} typeLabel={t.overview_kind[overviewType(card) as Exclude<OverviewType, "all">]} profile={card.kind === "browser" ? identities[card.identityId]?.name : undefined} onClose={card.kind === "task" ? undefined : () => closeOverviewCard(card)} />)}</tbody>
           </table></div> : <div className="tc-overview-grid">
-            {result.visible.map(card => card.kind === "terminal" ? <TerminalCardView key={`${card.kind}:${card.id}`} card={card} lines={linesOf(card)} now={now} t={t} />
-              : card.kind === "browser" ? <BrowserCardView key={`${card.kind}:${card.id}`} card={card} picture={snapshots[card.id]} profile={identities[card.identityId]?.name ?? t.workdesk_section_browsers} t={t} />
+            {result.visible.map(card => card.kind === "terminal" ? <TerminalCardView key={`${card.kind}:${card.id}`} card={card} lines={linesOf(card)} now={now} t={t} onClose={() => closeOverviewCard(card)} />
+              : card.kind === "browser" ? <BrowserCardView key={`${card.kind}:${card.id}`} card={card} picture={snapshots[card.id]} profile={identities[card.identityId]?.name ?? t.workdesk_section_browsers} t={t} onClose={() => closeOverviewCard(card)} />
               : card.kind === "task" ? <TaskCardView key={`${card.kind}:${card.id}`} card={card} t={t} />
-              : card.kind === "note" ? <NoteCardView key={`${card.kind}:${card.id}`} card={card} t={t} />
+              : card.kind === "note" ? <NoteCardView key={`${card.kind}:${card.id}`} card={card} t={t} onClose={() => closeOverviewCard(card)} />
               : <FileCardView key={`${card.kind}:${card.id}`} tile={fileTiles.find(tile => tile.id === card.id)!} />)}
           </div>}
 
@@ -497,6 +533,8 @@ export function WorkdeskView() {
         body={
           closing?.kind === "browser"
             ? t.workdesk_close_browser_body
+            : closing?.kind === "note"
+              ? t.workdesk_close_note_body
             : closing?.kind === "terminal" && closing.isAgent
               ? t.workdesk_close_agent_body
               : t.workdesk_close_terminal_body

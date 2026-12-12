@@ -6,7 +6,7 @@ import { openFolderPlace } from "../actions/folderTools";
 import { StartedWithMemory } from "../components/StartedWithMemory";
 import { lazy, Suspense, useEffect, useRef, useCallback, useState } from "react";
 import { createPortal } from "react-dom";
-import { Maximize2, Search, Undo2 } from "lucide-react";
+import { Maximize2, Undo2 } from "lucide-react";
 import type { TerminalData } from "../types";
 import { activateTerminalInScene } from "../actions/sceneSelectionActions";
 import {
@@ -341,6 +341,11 @@ export function TerminalTile({
     worktreeName,
     terminal.title,
   );
+  const displayedTileName = terminal.customTitle?.trim() || agentName || terminal.title;
+  const showHeaderContextLabel =
+    worktreeName.trim().length > 0 &&
+    Boolean(headerContextLabel) &&
+    headerContextLabel.trim().toLowerCase() !== displayedTileName.trim().toLowerCase();
   const openFullScreen = useCallback(() => {
     useViewportFocusStore.getState().setZoomedOutTerminalId(null);
     openNodeFullScreen({ kind: "terminal", id: terminal.id, projectId, worktreeId });
@@ -946,21 +951,23 @@ export function TerminalTile({
         <HierarchyBadges terminal={terminal} />
         <BypassBadge terminal={terminal} />
         <TerminalContextChip terminal={terminal} projectId={projectId} worktreeId={worktreeId} responsive="tile" />
-        <span
-          className="min-w-0 max-w-[140px] truncate text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--border)] rounded px-1 py-0.5 transition-colors duration-quick cursor-pointer @max-[480px]:hidden"
-          style={{ fontFamily: '"Geist Mono", monospace' }}
-          title={headerContextLabel}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            focusWorktreeInScene(projectId, worktreeId);
-            panToWorktree(projectId, worktreeId, { enterOverview: true });
-            // Its folder's files, unfolded in the navigator.
-            openFolderPlace("files", worktreePath);
-          }}
-        >
-          {headerContextLabel}
-        </span>
+        {showHeaderContextLabel && (
+          <span
+            className="min-w-0 max-w-[140px] truncate text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--border)] rounded px-1 py-0.5 transition-colors duration-quick cursor-pointer @max-[480px]:hidden"
+            style={{ fontFamily: '"Geist Mono", monospace' }}
+            title={headerContextLabel}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              focusWorktreeInScene(projectId, worktreeId);
+              panToWorktree(projectId, worktreeId, { enterOverview: true });
+              // Its folder's files, unfolded in the navigator.
+              openFolderPlace("files", worktreePath);
+            }}
+          >
+            {headerContextLabel}
+          </span>
+        )}
         <TerminalNameBox
           terminal={terminal}
           projectId={projectId}
@@ -1007,39 +1014,21 @@ export function TerminalTile({
               <Undo2 size={10} strokeWidth={1.6} aria-hidden="true" />
             </button>
           )}
-          {!useAgentRenderer && lodMode === "live" && !terminal.minimized && (
+          {terminal.minimized && (
             <button
               type="button"
               className="tc-tile-action text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 rounded-md hover:bg-[var(--border)]"
-              title={t.shortcut_open_terminal_find}
+              data-pinned="true"
+              title={t.tile_restore}
+              aria-label={t.tile_restore}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                handleOpenFind();
+                toggleTerminalMinimizeInScene(projectId, worktreeId, terminal.id);
               }}
             >
-              <Search size={10} strokeWidth={1.6} aria-hidden="true" />
-            </button>
-          )}
-          {chatSession && (
-            <button
-              type="button"
-              className="tc-tile-action text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 rounded-md hover:bg-[var(--border)]"
-              data-visible="always"
-              title={t.chat_tile_more}
-              aria-label={t.chat_tile_more}
-              aria-haspopup="menu"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                const rect = e.currentTarget.getBoundingClientRect();
-                setContextMenu({ x: rect.left, y: rect.bottom + 4 });
-              }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
-                <circle cx="1.8" cy="5" r="0.95" />
-                <circle cx="5" cy="5" r="0.95" />
-                <circle cx="8.2" cy="5" r="0.95" />
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <rect x="2" y="2" width="6" height="6" stroke="currentColor" strokeWidth="1.2" rx="0.5" />
               </svg>
             </button>
           )}
@@ -1060,46 +1049,42 @@ export function TerminalTile({
             <Maximize2 size={10} strokeWidth={1.8} aria-hidden="true" />
           </button>
           <button
+            type="button"
             className="tc-tile-action text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 rounded-md hover:bg-[var(--border)]"
             data-visible="always"
-            data-pinned={terminal.minimized ? "true" : undefined}
+            data-tile-menu=""
+            title={t.chat_tile_more}
+            aria-label={t.chat_tile_more}
+            aria-haspopup="menu"
             onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              toggleTerminalMinimizeInScene(projectId, worktreeId, terminal.id);
+              const rect = e.currentTarget.getBoundingClientRect();
+              setContextMenu({ x: rect.left, y: rect.bottom + 4 });
             }}
           >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-              {terminal.minimized ? (
-                <rect
-                  x="2"
-                  y="2"
-                  width="6"
-                  height="6"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  rx="0.5"
-                />
-              ) : (
-                <path
-                  d="M2 5H8"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  strokeLinecap="round"
-                />
-              )}
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="1.8" r="0.95" />
+              <circle cx="5" cy="5" r="0.95" />
+              <circle cx="5" cy="8.2" r="0.95" />
             </svg>
           </button>
           <button
+            type="button"
             className="tc-tile-action text-[var(--text-muted)] hover:text-[var(--red)] p-1 rounded-md hover:bg-[var(--border)]"
             data-visible="always"
+            data-tile-close=""
+            title={t.close}
+            aria-label={t.close}
             onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               handleClose();
             }}
           >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
               <path
                 d="M2.5 2.5L7.5 7.5M7.5 2.5L2.5 7.5"
                 stroke="currentColor"
@@ -1317,9 +1302,21 @@ export function TerminalTile({
                 label: t.tile_open_full_screen,
                 onClick: openFullScreen,
               },
+              {
+                label: terminal.minimized ? t.tile_restore : t.tile_minimize,
+                onClick: () =>
+                  toggleTerminalMinimizeInScene(projectId, worktreeId, terminal.id),
+              },
+              ...(!useAgentRenderer && lodMode === "live" && !terminal.minimized && !terminal.chatMode
+                ? [
+                    {
+                      label: t.shortcut_open_terminal_find,
+                      onClick: handleOpenFind,
+                    },
+                  ]
+                : []),
               ...(chatSession
                 ? [
-                    { label: t.chat_tile_close, onClick: handleClose },
                     { type: "separator" as const },
                     {
                       label: `Increase text size (${usePreferencesStore.getState().chatFontScale}%)`,

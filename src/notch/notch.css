@@ -1,0 +1,1365 @@
+/* Feynest Notch Island — Warm Obsidian × Geist Design System (Feynest-native OLED craft) */
+
+@font-face {
+  font-family: "Geist Sans";
+  src: url("/node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2")
+    format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2")
+    format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  /* Pure OLED outer shell fuses invisibly with the physical MacBook hardware notch */
+  --n-oled: #000000;
+  /* Warm obsidian / charcoal hierarchy matching Feynest's own #141312 / #1a1918 / #222120 palette */
+  --n-stage: #11100f;
+  --n-card: #181716;
+  --n-card-hover: #21201e;
+  --n-well: #0d0c0b;
+  --n-bubble-user: #272522;
+  --n-surface: rgba(236, 233, 227, 0.055);
+  --n-surface-hover: rgba(236, 233, 227, 0.095);
+  --n-surface-active: rgba(236, 233, 227, 0.13);
+  --n-border: rgba(236, 233, 227, 0.08);
+  --n-border-strong: rgba(236, 233, 227, 0.15);
+  --n-ink: #ece9e4;
+  --n-ink-2: #a8a49d;
+  --n-ink-3: #76726c;
+  --n-ink-4: #4e4b46;
+  /* Feynest semantic accents */
+  --n-brass: #e0b75b;
+  --n-brass-soft: rgba(224, 183, 91, 0.15);
+  --n-brass-border: rgba(224, 183, 91, 0.3);
+  --n-sage: #6cc4b0;
+  --n-sage-soft: rgba(108, 196, 176, 0.15);
+  --n-coral: #e87272;
+  --n-coral-soft: rgba(232, 114, 114, 0.14);
+  --n-coral-border: rgba(232, 114, 114, 0.28);
+  --n-violet: #a78bfa;
+  --n-font: "Geist Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --n-mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --n-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#notch-root {
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-family: var(--n-font);
+  color: var(--n-ink);
+  font-size: 13px;
+  line-height: 1.45;
+  letter-spacing: -0.006em;
+}
+
+/* Transparent full-canvas wrapper; only the black island catches pointer events */
+.notch-canvas {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+/* ---------- Single Morphing Liquid Island Shape ---------- */
+
+.notch-island-outer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  pointer-events: auto;
+  transition: transform 280ms var(--n-spring), filter 260ms ease;
+}
+
+.notch-island-outer--lifted {
+  filter: drop-shadow(0 22px 42px rgba(0, 0, 0, 0.78));
+}
+
+.notch-ear {
+  flex-shrink: 0;
+  display: block;
+  transition: width 320ms var(--n-spring), height 320ms var(--n-spring);
+}
+
+.notch-island {
+  position: relative;
+  background: var(--n-oled);
+  color: var(--n-ink);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  will-change: width, height, border-radius;
+  transition:
+    width 320ms var(--n-spring),
+    height 320ms var(--n-spring),
+    border-radius 320ms var(--n-spring),
+    box-shadow 260ms ease;
+}
+
+.notch-island--notched {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.notch-island--notched.notch-island--pill {
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+  cursor: pointer;
+}
+
+.notch-island--notched.notch-island--peek {
+  border-bottom-left-radius: 22px;
+  border-bottom-right-radius: 22px;
+  box-shadow: inset 0 -1px 0 rgba(236, 233, 227, 0.08);
+}
+
+.notch-island--notched.notch-island--drawer {
+  border-bottom-left-radius: 26px;
+  border-bottom-right-radius: 26px;
+  box-shadow: inset 0 -1px 0 rgba(236, 233, 227, 0.09);
+}
+
+.notch-island--floating.notch-island--pill {
+  border-radius: 999px;
+  border: 1px solid rgba(236, 233, 227, 0.14);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.56);
+  cursor: pointer;
+}
+
+.notch-island--floating.notch-island--peek,
+.notch-island--floating.notch-island--drawer {
+  border-radius: 24px;
+  border: 1px solid rgba(236, 233, 227, 0.12);
+}
+
+/* ---------- Official Feynest Brand Squircle Emblem ---------- */
+
+.n-brand-shell {
+  position: relative;
+  border-radius: 8px;
+  border: 1px solid rgba(236, 233, 227, 0.1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.n-brand-shell--live {
+  border-color: rgba(108, 196, 176, 0.42);
+  box-shadow: 0 0 0 1px rgba(108, 196, 176, 0.14);
+}
+
+.n-brand-shell--urgent {
+  border-color: rgba(224, 183, 91, 0.52);
+  box-shadow: 0 0 0 1px rgba(224, 183, 91, 0.18);
+}
+
+.n-brand-img {
+  object-fit: contain;
+  display: block;
+  border-radius: 3px;
+}
+
+/* Mini brand logos inside the resting hardware notch wings */
+.n-mini-logo-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.n-mini-logo {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: #1a1917;
+  border: 1px solid rgba(236, 233, 227, 0.14);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.n-mini-logo + .n-mini-logo {
+  margin-left: -4px;
+}
+
+.n-mini-logo img {
+  width: 12px;
+  height: 12px;
+  object-fit: contain;
+  display: block;
+}
+
+.n-mini-logo--quiet {
+  opacity: 0.72;
+}
+
+/* ---------- Top Bezel Band (Flanking the Physical Camera Cutout) ---------- */
+
+.notch-band {
+  width: 100%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+}
+
+.notch-band--drawer {
+  padding: 0 12px;
+}
+
+.notch-wing {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.notch-wing--left {
+  justify-content: flex-start;
+}
+
+.notch-wing--right {
+  justify-content: flex-end;
+}
+
+.notch-cutout {
+  flex-shrink: 0;
+  height: 100%;
+}
+
+.n-bezel-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--n-border);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+/* ---------- Resting Pill Indicators ---------- */
+
+.n-pill-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--n-ink);
+}
+
+.n-pill-metric--brass {
+  color: var(--n-brass);
+}
+
+.n-pill-metric--muted {
+  color: var(--n-ink-2);
+  font-weight: 500;
+}
+
+.n-quiet-pip {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  background: rgba(236, 233, 227, 0.25);
+}
+
+.n-quiet-crown {
+  color: rgba(224, 183, 91, 0.65);
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ---------- Animated Living Status Marks ---------- */
+
+.notch-orbit {
+  display: inline-block;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.notch-ping {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.notch-ping::before {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 1.5px solid var(--n-brass);
+  animation: notch-radar 1.7s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+.notch-ping::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--n-brass);
+}
+
+@keyframes notch-radar {
+  0% { transform: scale(0.8); opacity: 0.9; }
+  80%, 100% { transform: scale(2.15); opacity: 0; }
+}
+
+.notch-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.notch-dot--sage { background: var(--n-sage); }
+.notch-dot--brass { background: var(--n-brass); }
+.notch-dot--coral { background: var(--n-coral); }
+.notch-dot--idle { background: var(--n-ink-4); }
+
+/* ---------- Top Bezel Navigation Capsules ---------- */
+
+.notch-cap-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--n-ink-2);
+  font-family: var(--n-font);
+  font-size: 11.5px;
+  font-weight: 500;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.notch-cap-tab:hover {
+  background: var(--n-surface);
+  color: var(--n-ink);
+}
+
+.notch-cap-tab--active {
+  background: var(--n-surface-active);
+  border-color: rgba(236, 233, 227, 0.08);
+  color: var(--n-ink);
+  font-weight: 600;
+}
+
+.n-tab-crown {
+  color: var(--n-brass);
+  flex-shrink: 0;
+}
+
+.notch-cap-badge {
+  font-family: var(--n-mono);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--n-ink-3);
+}
+
+.notch-cap-tab--active .notch-cap-badge {
+  color: var(--n-ink-2);
+}
+
+.notch-cap-badge--warn {
+  background: var(--n-brass-soft);
+  color: var(--n-brass) !important;
+  padding: 0 5.5px;
+  height: 15px;
+  border-radius: 999px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+}
+
+.notch-icon-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--n-ink-2);
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.notch-icon-btn:hover {
+  background: var(--n-surface-hover);
+  color: var(--n-ink);
+}
+
+/* ---------- Direct-on-OLED Urgent Peek Card (Exact Sikemux 10.48.18 aesthetic) ---------- */
+
+.n-peek-stage {
+  padding: 6px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: notch-fade-in 190ms var(--n-spring);
+}
+
+.n-peek-stage .n-ask-tray {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+.n-peek-stage .n-ask-head {
+  padding: 0 0 2px;
+}
+
+.n-peek-stage .n-ask-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #f7f5f0;
+  letter-spacing: -0.012em;
+}
+
+.n-peek-stage .n-ask-body {
+  padding: 0;
+}
+
+.n-peek-stage .n-terminal-well {
+  background: #171615;
+  border: 1px solid rgba(236, 233, 227, 0.09);
+  border-radius: 12px;
+  padding: 10px 13px;
+  font-size: 12px;
+}
+
+.n-peek-stage .n-ask-foot {
+  padding: 4px 0 0;
+  border-top: none;
+  background: transparent;
+  gap: 8px;
+}
+
+.n-peek-stage .n-ask-foot .notch-btn {
+  flex: 1;
+  justify-content: center;
+  height: 36px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-left: 0 !important;
+}
+
+.n-peek-stage .n-ask-foot .notch-btn--deny {
+  background: #1c1b1a;
+  border-color: rgba(236, 233, 227, 0.08);
+  color: var(--n-ink);
+}
+
+.n-peek-stage .n-ask-foot .notch-btn--deny:hover:not(:disabled) {
+  background: var(--n-coral-soft);
+  border-color: var(--n-coral-border);
+  color: var(--n-coral);
+}
+
+/* ---------- Inner Elevated Stage (Warm Obsidian inside Pure OLED Bezel) ---------- */
+
+.notch-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 2px 8px 8px;
+  border-radius: 19px;
+  background: var(--n-stage);
+  border: 1px solid var(--n-border);
+  overflow: hidden;
+  animation: notch-fade-in 200ms var(--n-spring);
+}
+
+@keyframes notch-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.notch-body-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notch-body-scroll::-webkit-scrollbar,
+.notch-chat-messages::-webkit-scrollbar {
+  width: 5px;
+}
+
+.notch-body-scroll::-webkit-scrollbar-thumb,
+.notch-chat-messages::-webkit-scrollbar-thumb {
+  background: rgba(236, 233, 227, 0.14);
+  border-radius: 999px;
+}
+
+/* ---------- Eyebrow Section Headers ---------- */
+
+.n-eyebrow {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--n-ink-3);
+  padding: 2px 2px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* ---------- Direct Manager Chat & Individual Agent Chat ---------- */
+
+.notch-chat-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.notch-chat-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: rgba(236, 233, 227, 0.025);
+  border-bottom: 1px solid var(--n-border);
+  flex-shrink: 0;
+}
+
+.n-chat-identity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.n-chat-id-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.n-chat-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.n-chat-subline {
+  font-size: 11px;
+  color: var(--n-ink-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.n-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--n-sage);
+}
+
+.n-status-pill--idle {
+  color: var(--n-ink-3);
+}
+
+.notch-inbox-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 14px 6px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  background: linear-gradient(90deg, rgba(224, 183, 91, 0.13), rgba(224, 183, 91, 0.06));
+  border: 1px solid var(--n-brass-border);
+  color: #f3d796;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.notch-inbox-strip:hover {
+  background: linear-gradient(90deg, rgba(224, 183, 91, 0.2), rgba(224, 183, 91, 0.1));
+}
+
+.notch-chat-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  user-select: text;
+}
+
+/* User message: Feynest warm lifted neutral bubble */
+.n-msg-user {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--n-bubble-user);
+  border: 1px solid rgba(236, 233, 227, 0.08);
+  color: var(--n-ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Assistant message: clean editorial prose directly on warm obsidian (just like Feynest ChatThread!) */
+.n-msg-assistant {
+  align-self: stretch;
+  color: var(--n-ink);
+  font-size: 12.8px;
+  line-height: 1.58;
+  padding: 2px 2px;
+}
+
+/* Rich Markdown typography inside .n-md */
+.n-md > :first-child { margin-top: 0; }
+.n-md > :last-child { margin-bottom: 0; }
+.n-md p { margin: 0.45em 0; word-break: break-word; }
+.n-md h1, .n-md h2, .n-md h3 {
+  font-weight: 600;
+  color: #f7f5f0;
+  margin: 0.7em 0 0.35em;
+  letter-spacing: -0.012em;
+}
+.n-md h1 { font-size: 14.5px; }
+.n-md h2 { font-size: 13.5px; }
+.n-md h3 { font-size: 12.8px; }
+.n-md strong { font-weight: 600; color: #f7f5f0; }
+.n-md em { color: var(--n-ink-2); }
+.n-md ul, .n-md ol {
+  margin: 0.4em 0;
+  padding-left: 1.25em;
+}
+.n-md li {
+  margin: 0.22em 0;
+  word-break: break-word;
+}
+.n-md li::marker {
+  color: var(--n-ink-3);
+}
+.n-md code {
+  font-family: var(--n-mono);
+  font-size: 11.2px;
+  background: rgba(236, 233, 227, 0.075);
+  border: 1px solid rgba(236, 233, 227, 0.06);
+  color: #e6dfd2;
+  padding: 1px 5px;
+  border-radius: 5px;
+  word-break: break-word;
+}
+.n-md pre {
+  margin: 0.55em 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--n-well);
+  border: 1px solid var(--n-border);
+  overflow-x: auto;
+}
+.n-md pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 11.2px;
+  line-height: 1.5;
+  color: #ddd8cf;
+}
+.n-md blockquote {
+  border-left: 2px solid var(--n-brass-border);
+  padding-left: 10px;
+  margin: 0.5em 0;
+  color: var(--n-ink-2);
+}
+.n-md a {
+  color: var(--n-brass);
+  text-decoration: none;
+}
+.n-md a:hover {
+  text-decoration: underline;
+}
+.n-md .tc-link-host {
+  font-size: 10.5px;
+  color: var(--n-ink-3);
+  margin-left: 4px;
+}
+
+/* Grouped humanized tool activity trail (clean Feynest ToolCard style) */
+.n-tool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.n-tool-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--n-ink-3);
+  font-family: var(--n-font);
+  font-size: 11.2px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+  transition: color 130ms ease, background 130ms ease;
+}
+
+.n-tool-toggle:hover {
+  color: var(--n-ink-2);
+  background: var(--n-surface);
+}
+
+.n-tool-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-left: 14px;
+}
+
+.n-tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  background: var(--n-card);
+  border: 1px solid var(--n-border);
+  font-size: 11px;
+  color: var(--n-ink-2);
+}
+
+.n-tool-chip--ok { color: var(--n-ink-2); }
+.n-tool-chip--err { border-color: var(--n-coral-border); color: var(--n-coral); }
+
+/* Floating Composer Tray (Feynest signature pill composer) */
+.notch-composer-shell {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--n-border);
+  background: rgba(14, 13, 12, 0.65);
+  flex-shrink: 0;
+}
+
+.notch-composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--n-card);
+  border: 1px solid var(--n-border-strong);
+  border-radius: 14px;
+  padding: 5px 6px 5px 12px;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.notch-composer:focus-within {
+  border-color: rgba(224, 183, 91, 0.45);
+  box-shadow: 0 0 0 2px rgba(224, 183, 91, 0.1);
+}
+
+.notch-composer-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--n-ink);
+  font-family: var(--n-font);
+  font-size: 12.8px;
+  line-height: 1.4;
+  padding: 4px 0;
+  user-select: text;
+}
+
+.notch-composer-input::placeholder {
+  color: var(--n-ink-3);
+}
+
+.n-send-circle {
+  appearance: none;
+  border: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--n-ink);
+  color: #11100f;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 130ms ease, opacity 130ms ease, background 130ms ease;
+}
+
+.n-send-circle:hover:not(:disabled) {
+  background: #ffffff;
+  transform: scale(1.04);
+}
+
+.n-send-circle:disabled {
+  background: var(--n-surface-hover);
+  color: var(--n-ink-4);
+  cursor: default;
+}
+
+/* ---------- Agent Lanes (Individual Tab Lanes with Real Logos) ---------- */
+
+.notch-agent-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: var(--n-card);
+  border: 1px solid var(--n-border);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.notch-agent-row:hover {
+  background: var(--n-card-hover);
+  border-color: var(--n-border-strong);
+}
+
+.notch-agent-row--urgent {
+  background: linear-gradient(90deg, rgba(224, 183, 91, 0.09), var(--n-card) 60%);
+  border-color: var(--n-brass-border);
+}
+
+.notch-agent-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notch-agent-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.notch-agent-name {
+  font-weight: 600;
+  font-size: 12.8px;
+  color: var(--n-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notch-tag {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1.5px 6.5px;
+  border-radius: 999px;
+  background: rgba(236, 233, 227, 0.065);
+  color: var(--n-ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  flex-shrink: 0;
+}
+
+.notch-tag--manager {
+  background: var(--n-brass-soft);
+  color: var(--n-brass);
+  font-weight: 600;
+}
+
+.notch-tag--sage {
+  background: var(--n-sage-soft);
+  color: var(--n-sage);
+  font-weight: 600;
+}
+
+.notch-tag--amber {
+  background: var(--n-brass-soft);
+  color: var(--n-brass);
+  font-weight: 600;
+}
+
+.notch-tag--coral {
+  background: var(--n-coral-soft);
+  color: var(--n-coral);
+  font-weight: 600;
+}
+
+.notch-agent-status {
+  font-size: 11.6px;
+  color: var(--n-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notch-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+/* ---------- Feynest Ask & Approval Trays (Matches & Elevates AskCard.tsx) ---------- */
+
+.n-ask-tray {
+  background: var(--n-card);
+  border: 1px solid var(--n-border);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.n-ask-tray--urgent {
+  border-color: var(--n-brass-border);
+}
+
+.n-ask-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px 9px;
+}
+
+.n-ask-head-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.n-ask-head-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.n-ask-eyebrow-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.n-ask-kind {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--n-brass);
+  flex-shrink: 0;
+}
+
+.n-ask-kind--browser { color: var(--n-sage); }
+.n-ask-kind--question { color: var(--n-ink-2); }
+.n-ask-kind--task { color: var(--n-brass); }
+
+.n-ask-source {
+  font-size: 11.5px;
+  color: var(--n-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.n-ask-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--n-ink);
+  line-height: 1.42;
+  word-break: break-word;
+}
+
+.n-ask-body {
+  padding: 0 13px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.n-ask-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 9px 13px;
+  border-top: 1px solid var(--n-border);
+  background: rgba(14, 13, 12, 0.45);
+}
+
+.n-terminal-well {
+  background: var(--n-well);
+  border: 1px solid var(--n-border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-family: var(--n-mono);
+  font-size: 11.2px;
+  line-height: 1.5;
+  color: #dfd9ce;
+  max-height: 86px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.n-terminal-prefix {
+  color: var(--n-ink-3);
+  user-select: none;
+  margin-right: 6px;
+}
+
+/* Tactile Feynest AskOption Cards */
+.n-ask-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.n-ask-option {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--n-border);
+  background: rgba(236, 233, 227, 0.03);
+  color: var(--n-ink);
+  font-family: var(--n-font);
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: background 130ms ease, border-color 130ms ease;
+}
+
+.n-ask-option:hover {
+  background: var(--n-surface-hover);
+  border-color: var(--n-border-strong);
+}
+
+.n-ask-option--selected {
+  background: var(--n-brass-soft);
+  border-color: var(--n-brass-border);
+}
+
+.n-ask-radio {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(236, 233, 227, 0.28);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.n-ask-radio--multi {
+  border-radius: 4px;
+}
+
+.n-ask-option--selected .n-ask-radio {
+  border-color: var(--n-brass);
+  background: var(--n-brass);
+  color: #121110;
+}
+
+.n-ask-option-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.n-ask-option-label {
+  font-size: 12.2px;
+  font-weight: 500;
+  color: var(--n-ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.n-ask-option-desc {
+  font-size: 11px;
+  color: var(--n-ink-3);
+}
+
+.n-kbd-chip {
+  font-family: var(--n-mono);
+  font-size: 10px;
+  color: var(--n-ink-3);
+  background: rgba(236, 233, 227, 0.06);
+  border: 1px solid var(--n-border);
+  border-radius: 5px;
+  padding: 0 5px;
+  line-height: 17px;
+  flex-shrink: 0;
+}
+
+/* ---------- Buttons & Inputs ---------- */
+
+.notch-btn {
+  appearance: none;
+  border: 1px solid var(--n-border-strong);
+  background: var(--n-surface);
+  color: var(--n-ink);
+  font-family: var(--n-font);
+  font-size: 11.8px;
+  font-weight: 500;
+  height: 29px;
+  padding: 0 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background 130ms ease, border-color 130ms ease, opacity 130ms ease;
+}
+
+.notch-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.notch-btn:hover:not(:disabled) {
+  background: var(--n-surface-hover);
+}
+
+.notch-btn--primary {
+  background: var(--n-ink);
+  border-color: var(--n-ink);
+  color: #141312;
+  font-weight: 600;
+}
+
+.notch-btn--primary:hover:not(:disabled) {
+  background: #ffffff;
+}
+
+.notch-btn--deny {
+  background: transparent;
+  border-color: var(--n-border);
+  color: var(--n-ink-2);
+}
+
+.notch-btn--deny:hover:not(:disabled) {
+  background: var(--n-coral-soft);
+  border-color: var(--n-coral-border);
+  color: var(--n-coral);
+}
+
+.notch-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--n-ink-2);
+  height: 25px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.notch-btn--ghost:hover:not(:disabled) {
+  background: var(--n-surface);
+  color: var(--n-ink);
+}
+
+.notch-kbd {
+  font-family: var(--n-mono);
+  font-size: 9.5px;
+  opacity: 0.65;
+}
+
+.notch-input {
+  width: 100%;
+  background: var(--n-well);
+  border: 1px solid var(--n-border-strong);
+  border-radius: 10px;
+  color: var(--n-ink);
+  font-family: var(--n-font);
+  font-size: 12.5px;
+  padding: 7px 11px;
+  outline: none;
+  user-select: text;
+  transition: border-color 140ms ease;
+}
+
+.notch-input::placeholder {
+  color: var(--n-ink-3);
+}
+
+.notch-input:focus {
+  border-color: var(--n-brass-border);
+}
+
+/* ---------- Branded Usage Grid ---------- */
+
+.notch-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.notch-usage-card {
+  background: var(--n-card);
+  border: 1px solid var(--n-border);
+  border-radius: 13px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.n-usage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.n-usage-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.notch-meter-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(236, 233, 227, 0.08);
+  overflow: hidden;
+}
+
+.notch-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 260ms var(--n-spring);
+}
+
+/* ---------- Multi-question Step Tabs ---------- */
+
+.notch-q-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.notch-q-tab {
+  appearance: none;
+  border: 1px solid var(--n-border);
+  background: var(--n-well);
+  color: var(--n-ink-2);
+  font-family: var(--n-font);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.notch-q-tab--active {
+  background: var(--n-brass-soft);
+  border-color: var(--n-brass-border);
+  color: var(--n-brass);
+  font-weight: 600;
+}
+
+/* ---------- Empty State & Toast ---------- */
+
+.notch-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 30px 20px;
+  text-align: center;
+  color: var(--n-ink-3);
+}

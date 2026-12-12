@@ -169,6 +169,8 @@ interface ApiServerDeps {
    * Absent means the default engine: today's search.
    */
   memoryEngine?: MemoryEngine;
+  /** Fired whenever a browser tile's driver/ask state updates (e.g. Notch Island). */
+  onBrowserDriverChange?: () => void;
 }
 
 /** A connection quiet for this long is dropped; wait_for_nodes gets longer. */
@@ -282,7 +284,10 @@ export class ApiServer {
       holdWindowActive: () => this.deps.holdWindowActive?.() ?? (() => {}),
       ...(this.deps.pageHasKeyboard ? { pageHasKeyboard: this.deps.pageHasKeyboard } : {}),
       ...(this.deps.jpegOf ? { jpegOf: this.deps.jpegOf } : {}),
-      notify: (cardId, state) => sendToWindow(this.deps.getWindow(), "browser:driver", { cardId, ...state }),
+      notify: (cardId, state) => {
+        sendToWindow(this.deps.getWindow(), "browser:driver", { cardId, ...state });
+        this.deps.onBrowserDriverChange?.();
+      },
       actionsChanged: (entry) => sendToWindow(this.deps.getWindow(), "browser:action", entry),
       levels: async (cardId, actor) =>
         (await this.execRenderer(`window.__tcApi.browserAgentLevels(${JSON.stringify(cardId)}, ${JSON.stringify(actor)})`)) as BrowserActRules,

@@ -145,7 +145,7 @@ test("TerminalTile keeps the worktree branch label bounded and hides it on narro
   assert.doesNotMatch(match[1], /\bshrink-0\b/);
 });
 
-test("TerminalTile keeps full-screen, minimize and close controls visible without hover", async () => {
+test("TerminalTile keeps full-screen, menu and close controls visible without hover", async () => {
   const terminal: TerminalData = {
     id: "terminal-1",
     title: "Terminal",
@@ -196,6 +196,8 @@ test("TerminalTile keeps full-screen, minimize and close controls visible withou
 
   assert.equal((html.match(/data-visible="always"/g) ?? []).length, 3);
   assert.match(html, /data-tile-fullscreen/);
+  assert.match(html, /data-tile-menu/);
+  assert.match(html, /data-tile-close/);
 });
 
 test("withToggledTerminalStarred flips the terminal star state", () => {

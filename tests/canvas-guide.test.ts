@@ -11,6 +11,8 @@ import { FEYNEST_CANVAS_TOOLS } from "../shared/agent-adapters.ts";
 import { acpToolName } from "../shared/chat-stream-acp.ts";
 import { FEYNEST_PLACE } from "../shared/memory.ts";
 import { canvasTool } from "../src/toolbar/chat/threadMessages.ts";
+import { translateBoardElements } from "../src/board/boardModel.ts";
+import type { BoardElement } from "../src/types/board.ts";
 
 function overlaps(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -187,4 +189,45 @@ test("acpToolName and canvasTool generalize across Antigravity, OpenCode, and ge
   assert.equal(agyTourCard?.kind, "tour");
   assert.equal(agyTourCard?.title, "Antigravity Tour (2 stops)");
   assert.equal(agyTourCard?.targetId, "k-1");
+});
+
+test("translateBoardElements moves multi-level nested frame/section descendants and rigid arrow waypoints", () => {
+  const author = { kind: "agent" as const, agent: "claude", name: "Claude" };
+  const elements: BoardElement[] = [
+    { id: "f-1", type: "frame", title: "Diagram", color: "clay", x: 100, y: 200, w: 600, h: 400, author },
+    { id: "s-sub", type: "section", title: "Group A", color: "slate", parent: "f-1", x: 120, y: 240, w: 400, h: 250, author },
+    { id: "b-1", type: "shape", shape: "rect", color: "blue", fill: "soft", dash: false, corners: "round", text: "Step 1", parent: "s-sub", x: 140, y: 280, w: 120, h: 60, author },
+    { id: "b-2", type: "shape", shape: "rect", color: "blue", fill: "soft", dash: false, corners: "round", text: "Step 2", parent: "s-sub", x: 320, y: 280, w: 120, h: 60, author },
+    {
+      id: "a-1",
+      type: "arrow",
+      color: "slate",
+      a: { ref: "b-1" },
+      b: { ref: "b-2" },
+      via: {
+        points: [{ x: 260, y: 310 }, { x: 290, y: 310 }, { x: 320, y: 310 }],
+        label: { x: 290, y: 295 },
+        from: { x: 140, y: 280, w: 120, h: 60 },
+        to: { x: 320, y: 280, w: 120, h: 60 },
+      },
+      author,
+    },
+    { id: "k-other", type: "sticky", color: "amber", text: "Untouched", x: 900, y: 900, w: 200, h: 180, author: { kind: "you" } },
+  ];
+
+  const moved = translateBoardElements(elements, new Map([["f-1", { dx: 1000, dy: -500 }]]));
+  const byId = new Map(moved.map((e) => [e.id, e]));
+
+  assert.equal((byId.get("f-1") as { x: number; y: number }).x, 1100);
+  assert.equal((byId.get("f-1") as { x: number; y: number }).y, -300);
+  assert.equal((byId.get("s-sub") as { x: number; y: number }).x, 1120);
+  assert.equal((byId.get("b-1") as { x: number; y: number }).x, 1140);
+  assert.equal((byId.get("b-1") as { x: number; y: number }).y, -220);
+  assert.equal((byId.get("b-2") as { x: number; y: number }).x, 1320);
+  const arrowVia = (byId.get("a-1") as Extract<BoardElement, { type: "arrow" }>).via!;
+  assert.deepEqual(arrowVia.points, [{ x: 1260, y: -190 }, { x: 1290, y: -190 }, { x: 1320, y: -190 }]);
+  assert.deepEqual(arrowVia.label, { x: 1290, y: -205 });
+  assert.equal(arrowVia.from.x, 1140);
+  assert.equal(arrowVia.to.x, 1320);
+  assert.equal((byId.get("k-other") as { x: number; y: number }).x, 900);
 });

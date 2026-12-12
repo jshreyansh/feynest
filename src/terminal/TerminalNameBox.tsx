@@ -82,10 +82,10 @@ export function TerminalNameBox({
 
   return (
     <div
-      className={`tc-tile-title-editable nodrag h-6 min-w-0 flex-1 rounded-md border px-1.5 text-[11px] ${
-        terminal.customTitle
-          ? "border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)]"
-          : "border-dashed border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]"
+      className={`tc-tile-title-editable group/namebox nodrag h-6 min-w-0 flex-1 rounded-md border px-1.5 text-[12px] transition-colors duration-quick ${
+        editing
+          ? "border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--text-primary)]"
+          : "border-transparent bg-transparent text-[var(--text-primary)] hover:border-[var(--border)] hover:bg-[var(--surface-hover)]/60"
       } ${className}`}
       style={{ fontFamily: '"Geist Mono", monospace' }}
       title={terminal.customTitle || name || t.terminal_custom_title_placeholder}
@@ -99,10 +99,10 @@ export function TerminalNameBox({
       <div className="flex h-full items-center gap-1.5 min-w-0">
         <button
           type="button"
-          className={`tc-tile-action shrink-0 rounded p-0.5 ${
+          className={`shrink-0 rounded p-0.5 transition-opacity duration-quick ${
             terminal.starred
-              ? "text-[var(--amber)] hover:brightness-110"
-              : "text-[var(--text-muted)] hover:text-[var(--amber)]"
+              ? "text-[var(--amber)] opacity-100 hover:brightness-110"
+              : "text-[var(--text-muted)] opacity-0 group-hover/namebox:opacity-100 focus-visible:opacity-100 hover:text-[var(--amber)]"
           }`}
           data-pinned={terminal.starred ? "true" : undefined}
           title={terminal.starred ? t.terminal_unstar : t.terminal_star}
@@ -154,7 +154,7 @@ export function TerminalNameBox({
             </span>
             <button
               type="button"
-              className="tc-tile-action shrink-0 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]"
+              className="shrink-0 rounded p-0.5 text-[var(--text-muted)] opacity-0 transition-opacity duration-quick group-hover/namebox:opacity-100 focus-visible:opacity-100 hover:bg-[var(--border)] hover:text-[var(--text-primary)]"
               title={t.terminal_custom_title_placeholder}
               aria-label={t.terminal_custom_title_placeholder}
               onMouseDown={(e) => e.stopPropagation()}

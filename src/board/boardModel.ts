@@ -506,6 +506,66 @@ export function translate<T extends BoardElement>(e: T, dx: number, dy: number):
   return { ...e, x: (e as BoxedElement).x + dx, y: (e as BoxedElement).y + dy };
 }
 
+/**
+ * Expands top-level container move deltas recursively to every descendant of moved
+ * frames and sections (arbitrary depth: frame -> group section -> shapes/pens/arrows).
+ */
+export function expandBoardDeltas(
+  elements: readonly BoardElement[],
+  rootDeltas: ReadonlyMap<string, { dx: number; dy: number }>,
+): Map<string, { dx: number; dy: number }> {
+  const expanded = new Map(rootDeltas);
+  const byId = new Map(elements.map((e) => [e.id, e]));
+  for (const [id, delta] of rootDeltas) {
+    const el = byId.get(id);
+    if (!el || !isContainer(el)) continue;
+    for (const child of contentsOf(el, elements).elements) {
+      if (!expanded.has(child.id)) {
+        expanded.set(child.id, delta);
+      }
+    }
+  }
+  return expanded;
+}
+
+/**
+ * Translates moved board elements, all recursive frame/section descendants, and
+ * arrow `via` waypoints whenever both connected endpoints shift rigidly together.
+ */
+export function translateBoardElements(
+  elements: readonly BoardElement[],
+  rootDeltas: ReadonlyMap<string, { dx: number; dy: number }>,
+): BoardElement[] {
+  const deltas = expandBoardDeltas(elements, rootDeltas);
+  return elements.map((e) => {
+    const d = deltas.get(e.id);
+    if (e.type === "arrow") {
+      const aDelta = "ref" in e.a ? deltas.get(e.a.ref) : d;
+      const bDelta = "ref" in e.b ? deltas.get(e.b.ref) : d;
+      let next = d && (d.dx !== 0 || d.dy !== 0) ? translate(e, d.dx, d.dy) : e;
+      const rigid =
+        d ??
+        (aDelta && bDelta && aDelta.dx === bDelta.dx && aDelta.dy === bDelta.dy ? aDelta : undefined);
+      if (rigid && (rigid.dx !== 0 || rigid.dy !== 0) && next.via) {
+        const { via } = next;
+        next = {
+          ...next,
+          via: {
+            ...via,
+            points: via.points.map((p) => ({ x: p.x + rigid.dx, y: p.y + rigid.dy })),
+            ...(via.label ? { label: { x: via.label.x + rigid.dx, y: via.label.y + rigid.dy } } : {}),
+            from: { ...via.from, x: via.from.x + rigid.dx, y: via.from.y + rigid.dy },
+            to: { ...via.to, x: via.to.x + rigid.dx, y: via.to.y + rigid.dy },
+          },
+        };
+      }
+      return next;
+    }
+    if (!d || (d.dx === 0 && d.dy === 0)) return e;
+    return translate(e, d.dx, d.dy);
+  });
+}
+
 export type Direction = "right" | "left" | "down" | "up";
 
 /**

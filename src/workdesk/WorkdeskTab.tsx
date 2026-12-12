@@ -5,7 +5,8 @@ import { createPortal } from "react-dom";
 import { StartedWithMemory } from "../components/StartedWithMemory";
 import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
 import { NotePage } from "../tasks/NotePage";
-import { ArrowRightLeft, Minimize2, Undo2 } from "lucide-react";
+import { Archive, ArrowRightLeft, Minimize2, Undo2, X } from "lucide-react";
+import { stashTerminalInScene } from "../actions/terminalSceneActions";
 import { openChatHandoff } from "../actions/chatHandoff";
 import { showOpenNodeOnCanvas } from "./workdeskModeSwitch";
 import { ChatTextSizeControl } from "../toolbar/chat/ChatTextSize";
@@ -45,11 +46,13 @@ const TAB_FONT_SIZE = 13;
 const footButton =
   "tc-rail-btn h-7 shrink-0 border border-[var(--border)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]";
 
-/** Compact ⋮ menu on agent Chat tabs in Grid mode (text size + handoff). */
-function ChatTabMoreMenu({ terminalId, t }: { terminalId: string; t: Dict }) {
+/** Compact ⋮ menu on agent & terminal tabs in Grid mode (secondary actions off the bar). */
+function TerminalTabMoreMenu({ card, t }: { card: TerminalCard; t: Dict }) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const showTextSize = card.chatMode && !card.isManager;
+  const showHandoff = isAgentTerminalType(card.type);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
@@ -78,6 +81,7 @@ function ChatTabMoreMenu({ terminalId, t }: { terminalId: string; t: Dict }) {
         type="button"
         className="tc-rail-btn inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
         data-on={open ? "" : undefined}
+        data-tab-menu=""
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t.chat_more}
@@ -100,21 +104,41 @@ function ChatTabMoreMenu({ terminalId, t }: { terminalId: string; t: Dict }) {
             className="tc-float tc-enter-fade-down fixed z-[1000] w-[252px] p-1.5"
             style={{ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.right - 252, window.innerWidth - 260)), borderRadius: 12 }}
           >
-            <ChatTextSizeControl />
-            <div className="mx-2 my-1 h-px bg-[var(--border)]" />
+            {showTextSize && (
+              <>
+                <ChatTextSizeControl />
+                <div className="mx-2 my-1 h-px bg-[var(--border)]" />
+              </>
+            )}
+            {showHandoff && (
+              <button
+                type="button"
+                role="menuitem"
+                className="tc-rail-btn flex h-8 w-full items-center gap-2.5 px-2.5 text-left text-[13px] text-[var(--text-primary)]"
+                onClick={() => {
+                  setOpen(false);
+                  openChatHandoff(card.id, "manual");
+                }}
+              >
+                <span className="flex w-4 shrink-0 justify-center text-[var(--text-muted)]">
+                  <ArrowRightLeft size={14} strokeWidth={1.5} aria-hidden="true" />
+                </span>
+                <span className="truncate whitespace-nowrap">Continue in another harness…</span>
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
               className="tc-rail-btn flex h-8 w-full items-center gap-2.5 px-2.5 text-left text-[13px] text-[var(--text-primary)]"
               onClick={() => {
                 setOpen(false);
-                openChatHandoff(terminalId, "manual");
+                stashTerminalInScene(card.projectId, card.worktreeId, card.id);
               }}
             >
               <span className="flex w-4 shrink-0 justify-center text-[var(--text-muted)]">
-                <ArrowRightLeft size={14} strokeWidth={1.5} aria-hidden="true" />
+                <Archive size={14} strokeWidth={1.5} aria-hidden="true" />
               </span>
-              <span className="truncate whitespace-nowrap">Continue in another harness…</span>
+              <span className="truncate whitespace-nowrap">{t.stash_terminal}</span>
             </button>
           </div>,
           document.body,
@@ -127,26 +151,14 @@ function ChatTabMoreMenu({ terminalId, t }: { terminalId: string; t: Dict }) {
  * The tab's top line: the agent's Terminal | Chat (its own, the same as on
  * its canvas tile), and a switch waiting for the turn to end.
  */
-function ViewSwitch({ card, busy, t, extra }: { card: TerminalCard; busy: boolean; t: Dict; extra?: React.ReactNode }) {
+function ViewSwitch({ card, busy, extra, onClose }: { card: TerminalCard; busy: boolean; extra?: React.ReactNode; onClose?: () => void }) {
   const pending = usePendingManagerMove(card.id);
   const openChat = useChatDockStore((s) => s.setOpen);
   return (
-    <TabNameRow card={card} pending={pending}>
+    <TabNameRow card={card} pending={pending} onClose={onClose}>
       <BypassBadge terminal={card.launch} />
       <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} responsive="tile" />
       {extra}
-      {isAgentTerminalType(card.type) && (
-        <button
-          type="button"
-          className="tc-rail-btn flex h-7 shrink-0 items-center gap-1 border border-[var(--border)] px-2 text-[11.5px] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
-          title="Continue in another harness…"
-          aria-label="Continue in another harness"
-          onClick={() => openChatHandoff(card.id, "manual")}
-        >
-          <ArrowRightLeft size={12} strokeWidth={1.8} aria-hidden="true" />
-          <span className="@max-[640px]:hidden">Continue in…</span>
-        </button>
-      )}
       <AgentModeSwitch
         terminalId={card.id}
         type={card.type}
@@ -158,16 +170,16 @@ function ViewSwitch({ card, busy, t, extra }: { card: TerminalCard; busy: boolea
           if (to === "chat" && card.isManager) openChat(true);
         }}
       />
-      {card.chatMode && !card.isManager && <ChatTabMoreMenu terminalId={card.id} t={t} />}
     </TabNameRow>
   );
 }
 
 /**
  * The tab's top line: its name box, as on its canvas tile (star, name,
- * rename; T-87), then what it's working on, then the tab's own controls.
+ * rename; T-87), then what it's working on, then the tab's own controls
+ * synced with Browser's trailing rhythm: [primary] [↙] [⋮] [×].
  */
-function TabNameRow({ card, pending = null, children }: { card: TerminalCard; pending?: ReturnType<typeof usePendingManagerMove>; children?: React.ReactNode }) {
+function TabNameRow({ card, pending = null, onClose, children }: { card: TerminalCard; pending?: ReturnType<typeof usePendingManagerMove>; onClose?: () => void; children?: React.ReactNode }) {
   const t = useT();
   const terminal = useProjectStore((s) => findTerminalById(s.projects, card.id)?.terminal ?? null);
   const name = useAgentName(card.id);
@@ -188,25 +200,37 @@ function TabNameRow({ card, pending = null, children }: { card: TerminalCard; pe
       ) : (
         <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-muted)] @max-[720px]:hidden">{card.subtitle !== card.label ? card.subtitle : ""}</span>
       )}
-      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         {children}
         <button
           type="button"
-          className="tc-rail-btn flex h-7 shrink-0 items-center gap-1 border border-[var(--border)] px-2 text-[11.5px] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+          className="tc-rail-btn inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           data-grid-back-canvas=""
           title={t.grid_back_to_canvas_hint}
           aria-label={t.grid_back_to_canvas_hint}
           onClick={() => void showOpenNodeOnCanvas()}
         >
-          <Minimize2 size={12} strokeWidth={1.8} aria-hidden="true" />
-          <span className="@max-[520px]:hidden">{t.grid_back_to_canvas}</span>
+          <Minimize2 size={14} strokeWidth={1.7} aria-hidden="true" />
         </button>
+        <TerminalTabMoreMenu card={card} t={t} />
+        {onClose && (
+          <button
+            type="button"
+            className="tc-rail-btn inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--red)]"
+            data-tab-close=""
+            title={t.close}
+            aria-label={t.workdesk_close_title(name ?? card.label)}
+            onClick={onClose}
+          >
+            <X size={15} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </div>
   );
 }
 
-function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
+function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClose?: () => void }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [borrowed, setBorrowed] = useState(true);
   const openChat = useChatDockStore((s) => s.setOpen);
@@ -264,7 +288,7 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
         <ViewSwitch
           card={card}
           busy={busy}
-          t={t}
+          onClose={onClose}
           extra={
             <>
               {!card.chatMode && <StartedWithMemory terminalId={card.id} variant="tile" />}
@@ -273,7 +297,7 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
           }
         />
       ) : (
-        <TabNameRow card={card}>
+        <TabNameRow card={card} onClose={onClose}>
           {(findAgentAdapter(card.type) || largeContext) && (
             <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} responsive="tile" />
           )}
@@ -282,20 +306,7 @@ function TerminalTab({ card, t }: { card: TerminalCard; t: Dict }) {
               <StartedWithMemory terminalId={card.id} variant="tile" />
             </span>
           )}
-          {isAgentTerminalType(card.type) && (
-            <button
-              type="button"
-              className="tc-rail-btn flex h-7 shrink-0 items-center gap-1 border border-[var(--border)] px-2 text-[11.5px] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
-              title="Continue in another harness…"
-              aria-label="Continue in another harness"
-              onClick={() => openChatHandoff(card.id, "manual")}
-            >
-              <ArrowRightLeft size={12} strokeWidth={1.8} aria-hidden="true" />
-              <span className="@max-[640px]:hidden">Continue in…</span>
-            </button>
-          )}
           {undoButton}
-          {card.chatMode && !card.isManager && <ChatTabMoreMenu terminalId={card.id} t={t} />}
         </TabNameRow>
       )}
       {turnUndo.dialog}
@@ -409,7 +420,7 @@ function TabHeading({ title, showCanvasBack = false }: { title: string; showCanv
   );
 }
 
-export function WorkdeskTab({ card }: { card: TabCard }) {
+export function WorkdeskTab({ card, onClose }: { card: TabCard; onClose?: () => void }) {
   const t = useT();
   if (card.kind === "session") return <PastSessionTab key={card.id} filePath={card.id} />;
   if (card.kind === "tasks") {
@@ -443,7 +454,7 @@ export function WorkdeskTab({ card }: { card: TabCard }) {
       />
     );
   }
-  if (card.kind === "terminal") return <TerminalTab key={card.id} card={card} t={t} />;
+  if (card.kind === "terminal") return <TerminalTab key={card.id} card={card} t={t} onClose={onClose} />;
   if (card.kind === "browser") return <BrowserTab key={card.id} card={card} t={t} />;
   return <NotePage key={card.id} id={card.id} />;
 }

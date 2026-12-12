@@ -43,6 +43,17 @@ import type {
   CustomAgentRecord,
   CustomAgentsSnapshot,
 } from "../shared/custom-agents";
+import type {
+  NotchAnswerBrowserAskInput,
+  NotchAnswerQuestionInput,
+  NotchAnswerTaskAskInput,
+  NotchDrawerTab,
+  NotchJumpTarget,
+  NotchMiniChatThread,
+  NotchPrefs,
+  NotchResolveApprovalInput,
+  NotchSnapshot,
+} from "../shared/notch-island";
 
 type SessionTelemetryProvider = Exclude<TelemetryProvider, "unknown">;
 
@@ -1786,6 +1797,58 @@ contextBridge.exposeInMainWorld("feynest", {
       ) => callback(snapshot);
       ipcRenderer.on("custom-agents:changed", listener);
       return () => ipcRenderer.removeListener("custom-agents:changed", listener);
+    },
+  },
+  notch: {
+    configure: (prefs: Partial<NotchPrefs>) =>
+      ipcRenderer.invoke("notch:configure", prefs) as Promise<NotchPrefs>,
+    getPrefs: () =>
+      ipcRenderer.invoke("notch:get-prefs") as Promise<NotchPrefs>,
+    preview: (open?: boolean) =>
+      ipcRenderer.invoke("notch:preview", open) as Promise<boolean>,
+    getSnapshot: () =>
+      ipcRenderer.invoke("notch:get-snapshot") as Promise<NotchSnapshot | null>,
+    getMiniChat: (terminalId: string) =>
+      ipcRenderer.invoke("notch:get-mini-chat", terminalId) as Promise<NotchMiniChatThread | null>,
+    setExpanded: (expanded: boolean, tab?: NotchDrawerTab) =>
+      ipcRenderer.invoke("notch:set-expanded", expanded, tab) as Promise<void>,
+    setHover: (hovering: boolean) =>
+      ipcRenderer.invoke("notch:set-hover", hovering) as Promise<void>,
+    setTab: (tab: NotchDrawerTab) =>
+      ipcRenderer.invoke("notch:set-tab", tab) as Promise<void>,
+    setMiniChat: (terminalId: string | null) =>
+      ipcRenderer.invoke("notch:set-mini-chat", terminalId) as Promise<void>,
+    setInteractiveFocus: (focused: boolean) =>
+      ipcRenderer.invoke("notch:set-interactive-focus", focused) as Promise<void>,
+    dismissPeek: () =>
+      ipcRenderer.invoke("notch:dismiss-peek") as Promise<void>,
+    refreshUsage: () =>
+      ipcRenderer.invoke("notch:refresh-usage") as Promise<void>,
+    resolveApproval: (payload: NotchResolveApprovalInput) =>
+      ipcRenderer.invoke("notch:resolve-approval", payload) as Promise<boolean>,
+    answerQuestion: (payload: NotchAnswerQuestionInput) =>
+      ipcRenderer.invoke("notch:answer-question", payload) as Promise<boolean>,
+    answerTerminal: (terminalId: string, text: string) =>
+      ipcRenderer.invoke("notch:answer-terminal", terminalId, text) as Promise<boolean>,
+    answerBrowser: (payload: NotchAnswerBrowserAskInput) =>
+      ipcRenderer.invoke("notch:answer-browser", payload) as Promise<boolean>,
+    answerTask: (payload: NotchAnswerTaskAskInput) =>
+      ipcRenderer.invoke("notch:answer-task", payload) as Promise<boolean>,
+    sendReply: (terminalId: string, text: string) =>
+      ipcRenderer.invoke("notch:send-reply", terminalId, text) as Promise<boolean>,
+    jump: (target: NotchJumpTarget) =>
+      ipcRenderer.invoke("notch:jump", target) as Promise<void>,
+    onState: (callback: (snapshot: NotchSnapshot) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, snapshot: NotchSnapshot) =>
+        callback(snapshot);
+      ipcRenderer.on("notch:state", listener);
+      return () => ipcRenderer.removeListener("notch:state", listener);
+    },
+    onJump: (callback: (target: NotchJumpTarget) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, target: NotchJumpTarget) =>
+        callback(target);
+      ipcRenderer.on("notch:jump", listener);
+      return () => ipcRenderer.removeListener("notch:jump", listener);
     },
   },
 });

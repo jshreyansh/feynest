@@ -834,6 +834,8 @@ export function SettingsModal({ onClose }: Props) {
     setCompletionGlowEnabled,
     attentionPrefs,
     setAttentionPrefs,
+    notchPrefs,
+    setNotchPrefs,
     trackpadSwipeFocusEnabled,
     setTrackpadSwipeFocusEnabled,
     worktreeCompactColumns,
@@ -1589,6 +1591,79 @@ export function SettingsModal({ onClose }: Props) {
                       />
                     </SettingsRow>
                   </div>
+
+                  {isMac && (
+                    <div className="flex flex-col gap-5" data-settings-section="notch-island">
+                      <Eyebrow>Notch Island</Eyebrow>
+                      <p className="-mt-2 text-xs text-[var(--text-secondary)]">
+                        Cross-Mac dynamic notch companion for all built-in, ACP, and Custom CLI agents. Shortcut: ⌃⌥Space (toggle drawer).
+                      </p>
+                      <SettingsRow
+                        label="Enable Notch Island"
+                        description="Monitor agents, chat with Manager, approve tools, and answer questions from any app or Space."
+                      >
+                        <OnOffSegment
+                          value={notchPrefs.enabled}
+                          onChange={(enabled) => setNotchPrefs({ enabled })}
+                        />
+                      </SettingsRow>
+                      {notchPrefs.enabled && (
+                        <>
+                          <SettingsRow
+                            label="When Feynest is active"
+                            description="Auto-silent hides the island completely while you are working inside Feynest."
+                          >
+                            <ChoiceSegment
+                              value={notchPrefs.presenceMode}
+                              options={[
+                                { value: "auto-silent", label: "Silent in Feynest" },
+                                { value: "urgent-only", label: "Urgent only" },
+                                { value: "always", label: "Always show" },
+                              ]}
+                              onChange={(presenceMode) => setNotchPrefs({ presenceMode })}
+                            />
+                          </SettingsRow>
+                          {notchPrefs.presenceMode === "auto-silent" && (
+                            <SettingsRow
+                              label="When away & idle"
+                              description="Rest quietly inside the MacBook notch so brushing it opens Manager Chat anytime, or hide completely when idle."
+                            >
+                              <ChoiceSegment
+                                value={notchPrefs.idleBehavior}
+                                options={[
+                                  { value: "always-bar", label: "Always rest" },
+                                  { value: "running-only", label: "Active only" },
+                                ]}
+                                onChange={(idleBehavior) => setNotchPrefs({ idleBehavior })}
+                              />
+                            </SettingsRow>
+                          )}
+                          <SettingsRow
+                            label="Auto-peek urgent approvals"
+                            description="Briefly unfold a non-focus-stealing action card when an agent needs permission while you are in another app."
+                          >
+                            <OnOffSegment
+                              value={notchPrefs.urgentPeek}
+                              onChange={(urgentPeek) => setNotchPrefs({ urgentPeek })}
+                            />
+                          </SettingsRow>
+                          <SettingsRow
+                            label="Preview Notch Island"
+                            description="Summon the notch drawer right now to test approvals, mini-chat, capture, and usage."
+                          >
+                            <button
+                              type="button"
+                              className="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--surface-hover)] hover:bg-[var(--border)] text-[var(--text-primary)] border border-[var(--border)] cursor-pointer transition-colors"
+                              data-notch-preview-btn=""
+                              onClick={() => void window.feynest?.notch?.preview()}
+                            >
+                              Toggle Preview
+                            </button>
+                          </SettingsRow>
+                        </>
+                      )}
+                    </div>
+                  )}
 
                   {isMac && (
                     <div className="flex flex-col gap-5">

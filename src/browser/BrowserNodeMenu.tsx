@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { PickerPopover } from "../agents/AgentPicker";
-import { removeBrowserCardFromScene } from "../actions/sceneCardActions";
 import { getBrowserWebview } from "../canvas/browserWebviewRegistry";
 import { useT } from "../i18n/useT";
 import { useBrowserCardStore } from "../stores/browserCardStore";
@@ -9,18 +9,21 @@ import { useChromeSyncStore } from "../stores/chromeSyncStore";
 import { useIdentityStore } from "../stores/identityStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { BrowserLevelPanel, BrowserLevelShieldIcon, useEffectiveBrowserLevel } from "./BrowserLevelPicker";
 import { openBrowserRecord } from "./BrowserRecord";
 import { openBrowserNodeFind, resetBrowserNodeZoom, stepBrowserNodeZoom } from "./browserNodeCommands";
 import { DEFAULT_BROWSER_ZOOM, clampBrowserZoom, formatBrowserZoom } from "./pageZoom";
 
 /**
  * A browser node's ⋯ menu: the parts of Chrome's menu that matter on a
- * workdesk. Zoom, find, print, mute, the page's link, the page in your own
- * browser, recent downloads, developer tools, and syncing logins from Chrome.
+ * workdesk. Zoom, agent permission level, find, print, mute, the page's link,
+ * the page in your own browser, recent downloads, developer tools, and syncing
+ * logins from Chrome. Closing lives outside as a direct × button on the bar.
  */
 export function BrowserNodeMenu({ cardId, connected }: { cardId: string; connected: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<"main" | "level">("main");
   const button = useRef<HTMLButtonElement>(null);
   const card = useBrowserCardStore((s) => s.cards[cardId]);
   const tab = useBrowserTabState(cardId);
@@ -28,12 +31,17 @@ export function BrowserNodeMenu({ cardId, connected }: { cardId: string; connect
   const syncing = useChromeSyncStore((s) => s.syncing);
   const hasImportedProfile = useIdentityStore((s) => Object.values(s.identities).some((i) => i.provenance?.source === "chrome"));
   const inGrid = useWorkdeskViewStore((s) => s.mode === "grid");
+  const { level: agentLevel, label: agentLevelLabel } = useEffectiveBrowserLevel(cardId);
 
   if (!card) return null;
   const zoom = clampBrowserZoom(card.pageZoom ?? DEFAULT_BROWSER_ZOOM);
   const webview = () => getBrowserWebview(cardId) ?? null;
-  const run = (fn: () => void) => () => {
+  const closeMenu = () => {
     setOpen(false);
+    setView("main");
+  };
+  const run = (fn: () => void) => () => {
+    closeMenu();
     fn();
   };
 
@@ -47,7 +55,10 @@ export function BrowserNodeMenu({ cardId, connected }: { cardId: string; connect
         title={t.browser_menu}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setView("main");
+          setOpen((v) => !v);
+        }}
       >
         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <circle cx="8" cy="3.5" r="1.3" />
@@ -60,13 +71,51 @@ export function BrowserNodeMenu({ cardId, connected }: { cardId: string; connect
           anchor={button.current}
           align="right"
           role="menu"
-          width={264}
-          label={t.browser_menu}
+          width={view === "level" ? 340 : 276}
+          label={view === "level" ? t.browser_level_title : t.browser_menu}
           onClose={(refocus) => {
-            setOpen(false);
+            closeMenu();
             if (refocus) button.current?.focus();
           }}
         >
+          {view === "level" ? (
+            <div className="max-h-[min(600px,78vh)] overflow-y-auto">
+              <div className="flex items-center gap-1.5 border-b border-[var(--border)] px-2 pb-1.5 pt-0.5">
+                <button
+                  type="button"
+                  className="tc-rail-btn inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  aria-label={t.browser_menu}
+                  onClick={() => setView("main")}
+                >
+                  <ChevronLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                  {t.browser_level_title}
+                </span>
+              </div>
+              <BrowserLevelPanel cardId={cardId} />
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                data-pick=""
+                data-browser-level-menu-trigger=""
+                className="tc-rail-btn flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[13px] text-[var(--text-primary)]"
+                title={t.browser_level_button(agentLevelLabel)}
+                onClick={() => setView("level")}
+              >
+                <span className={agentLevel === "full" ? "text-[var(--amber)]" : "text-[var(--text-secondary)]"}>
+                  <BrowserLevelShieldIcon level={agentLevel} />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{t.browser_level_menu_label}</span>
+                <span className={`max-w-[116px] shrink-0 truncate text-[11px] ${agentLevel === "full" ? "text-[var(--amber)]" : "text-[var(--text-muted)]"}`}>
+                  {agentLevelLabel}
+                </span>
+                <ChevronRight size={13} strokeWidth={1.7} className="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+              </button>
+              <Divider />
           {!connected && (
             <>
               <div className="flex items-center gap-1 px-2.5 py-1 text-[13px] text-[var(--text-primary)]">
@@ -146,8 +195,8 @@ export function BrowserNodeMenu({ cardId, connected }: { cardId: string; connect
               <Item label={t.browser_menu_actions} onClick={run(() => openBrowserRecord(cardId))} />
             </>
           )}
-          <Divider />
-          <Item label={t.browser_menu_close} danger onClick={run(() => removeBrowserCardFromScene(cardId))} />
+            </>
+          )}
         </PickerPopover>
       )}
     </div>

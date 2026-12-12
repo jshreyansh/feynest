@@ -1,6 +1,9 @@
 import { HistoryPolicy } from './history-policy';
 import { HistoryService } from './history-service';
 import { registerHistoryIpc } from './history-ipc';
+import { NotchAggregator, type SavedTerminalMeta } from "./notch-island/notch-aggregator";
+import { NotchIslandController, getNotchProdHtmlPath } from "./notch-island/notch-window";
+import type { NotchJumpTarget, NotchUsageRow } from "../shared/notch-island";
 import { observeProcedureEnvironment } from "./procedure-serving";
 import { reconcileProcedureOutcomes } from "./procedure-feedback";
 import {
@@ -588,6 +591,7 @@ function promptHandoffRefs(terminalId: string, text: string | null): CaptureRefe
  * message waiting for it may go now (electron/wire-mailbox.ts). */
 let pokeTasks: ((terminalId: string, snapshot: import("./task-runner").SnapshotView) => void) | null = null;
 let pokeWireMailbox: ((terminalId: string, snapshot: { turn_state?: string; derived_status?: string }) => void) | null = null;
+let pokeNotch: ((urgent?: boolean) => void) | null = null;
 
 // A checkpoint of the folder at each agent turn's start and end, so the
 // turn can be undone (T10).
@@ -637,6 +641,8 @@ const telemetryService = new TelemetryService({
     pokeTasks?.(terminalId, snapshot);
     const changes = nodeEvents.observeSnapshot(terminalId, snapshot);
     attention.observeTerminal(terminalId, snapshot, changes);
+    const urgentChange = changes.some((c) => c.kind === "waiting_for_human" || c.kind === "errored" || c.kind === "turn_completed");
+    pokeNotch?.(urgentChange);
     for (const change of changes) {
       if (change.kind === "turn_started") turnCheckpoints.turnStarted(terminalId, snapshot.worktree_path);
       else if (change.kind === "turn_completed" || change.kind === "errored") void turnCheckpoints.turnEnded(terminalId);
@@ -842,6 +848,14 @@ const chatEngine = new ChatEngine({
     else if (event.kind === "approval_settled" || event.kind === "question_settled") taskRunner.chatSettled(terminalId, event.requestId);
     else if (event.kind === "exited" || (event.kind === "turn_ended" && !event.housekeeping)) taskRunner.chatSettled(terminalId, null);
     if (event.kind === "exited") taskRunner.chatExited(terminalId);
+    const urgentChatEvent =
+      event.kind === "approval_request" ||
+      event.kind === "approval_settled" ||
+      event.kind === "question_request" ||
+      event.kind === "question_settled" ||
+      event.kind === "turn_ended" ||
+      event.kind === "exited";
+    pokeNotch?.(urgentChatEvent);
   },
   // Stream-json fires no Stop hook; the turn's end is the stream's own.
   onTurnEnded: (terminalId, sessionId) =>
@@ -1204,8 +1218,12 @@ const taskRunner: TaskRunner = new TaskRunner({
 taskStore.on("changed", ({ task, before }) => {
   sendToWindow(mainWindow, "tasks:event", { type: "changed", task });
   attention.observeTask(task, before);
+  pokeNotch?.(true);
 });
-taskStore.on("removed", (gone) => sendToWindow(mainWindow, "tasks:event", { type: "removed", ...gone }));
+taskStore.on("removed", (gone) => {
+  sendToWindow(mainWindow, "tasks:event", { type: "removed", ...gone });
+  pokeNotch?.(true);
+});
 
 /**
  * Whoever handed a task out is told when it comes back: finished, waiting for
@@ -1490,9 +1508,184 @@ const apiServer = new ApiServer({
       { method: "main" },
     );
   },
+  onBrowserDriverChange: () => pokeNotch?.(true),
 });
 pokeWireMailbox = (terminalId, snapshot) => apiServer.onTerminalSnapshot(terminalId, snapshot);
 pokeTasks = (terminalId, snapshot) => taskRunner.onSnapshot(terminalId, snapshot);
+
+/** Reads active workdesk metadata and saved terminal titles for the Notch Island companion. */
+function readNotchWorkspaceMeta(): {
+  terminals: SavedTerminalMeta[];
+  activeWorkdesk: { id: string | null; name: string | null };
+  managerTerminalId: string | null;
+} {
+  const terminals: SavedTerminalMeta[] = [];
+  let activeWorkdesk: { id: string | null; name: string | null } = { id: captureCanvasId, name: null };
+  let managerTerminalId: string | null = managerRoleLog.getCurrent()?.terminalId ?? null;
+  const raw = statePersistence.load() as Record<string, unknown> | null;
+  if (!raw || typeof raw !== "object") {
+    return { terminals, activeWorkdesk, managerTerminalId };
+  }
+  const workspace =
+    raw.workspace && typeof raw.workspace === "object"
+      ? (raw.workspace as Record<string, unknown>)
+      : raw;
+  const activeCanvasId =
+    typeof workspace.activeCanvasId === "string" ? workspace.activeCanvasId : captureCanvasId;
+  const canvases = Array.isArray(workspace.canvases) ? workspace.canvases : [];
+  for (const canvas of canvases) {
+    if (!canvas || typeof canvas !== "object") continue;
+    const c = canvas as Record<string, unknown>;
+    const cid = typeof c.id === "string" ? c.id : null;
+    if (cid && cid === activeCanvasId) {
+      activeWorkdesk = {
+        id: cid,
+        name: typeof c.name === "string" ? c.name : null,
+      };
+      if (typeof c.workspaceManagerTerminalId === "string" && c.workspaceManagerTerminalId) {
+        managerTerminalId = c.workspaceManagerTerminalId;
+      }
+    }
+    const scene = c.scene && typeof c.scene === "object" ? (c.scene as Record<string, unknown>) : null;
+    const projects = scene && Array.isArray(scene.projects) ? scene.projects : [];
+    for (const proj of projects) {
+      if (!proj || typeof proj !== "object") continue;
+      const worktrees = Array.isArray((proj as Record<string, unknown>).worktrees)
+        ? ((proj as Record<string, unknown>).worktrees as unknown[])
+        : [];
+      for (const wt of worktrees) {
+        if (!wt || typeof wt !== "object") continue;
+        const wtObj = wt as Record<string, unknown>;
+        const wtPath = typeof wtObj.path === "string" ? wtObj.path : undefined;
+        const terms = Array.isArray(wtObj.terminals) ? (wtObj.terminals as unknown[]) : [];
+        for (const t of terms) {
+          if (!t || typeof t !== "object") continue;
+          const tObj = t as Record<string, unknown>;
+          if (typeof tObj.id !== "string") continue;
+          terminals.push({
+            id: tObj.id,
+            ...(typeof tObj.title === "string" ? { title: tObj.title } : {}),
+            ...(typeof tObj.customTitle === "string" ? { customTitle: tObj.customTitle } : {}),
+            ...(typeof tObj.type === "string" ? { type: tObj.type } : {}),
+            ...(typeof tObj.profileId === "string" ? { profileId: tObj.profileId } : {}),
+            ...(typeof tObj.customAgentId === "string" ? { customAgentId: tObj.customAgentId } : {}),
+            ...(wtPath ? { cwd: wtPath } : {}),
+          });
+        }
+      }
+    }
+  }
+  return { terminals, activeWorkdesk, managerTerminalId };
+}
+
+function jumpFromNotch(target: NotchJumpTarget): void {
+  if (target.kind === "terminal") {
+    openAttentionTarget({ kind: "terminal", terminalId: target.terminalId });
+    return;
+  }
+  if (target.kind === "task") {
+    openAttentionTarget({ kind: "task", workdesk: target.workdesk, taskId: target.taskId });
+    return;
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  if (process.platform === "darwin") app.focus({ steal: true });
+  mainWindow.focus();
+  if (target.kind === "browser") {
+    sendToWindow(mainWindow, "notch:jump", target);
+  }
+}
+
+async function fetchNotchExternalQuotas(): Promise<NotchUsageRow[]> {
+  const rows: NotchUsageRow[] = [];
+  const [claudeRes, codexRes, agyRes] = await Promise.allSettled([
+    import("./quota-fetcher").then((m) => m.fetchQuota()),
+    import("./codex-quota-fetcher").then((m) => m.fetchCodexQuota()),
+    import("./antigravity-quota-fetcher").then((m) => m.fetchAntigravityQuota()),
+  ]);
+
+  if (claudeRes.status === "fulfilled" && claudeRes.value.ok) {
+    const d = claudeRes.value.data;
+    const fivePct = Math.round(d.fiveHour.utilization * 100);
+    const sevenPct = Math.round(d.sevenDay.utilization * 100);
+    const maxPct = Math.max(fivePct, sevenPct);
+    rows.push({
+      id: "harness:claude",
+      label: "Claude",
+      harness: "claude",
+      status: maxPct >= 100 ? "limited" : maxPct >= 80 ? "warning" : "ok",
+      windows: [
+        { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: d.fiveHour.resetsAt },
+        { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: d.sevenDay.resetsAt },
+      ],
+    });
+  }
+
+  if (codexRes.status === "fulfilled" && codexRes.value.ok) {
+    const d = codexRes.value.data;
+    const fivePct = Math.round(d.fiveHour.utilization * 100);
+    const sevenPct = Math.round(d.sevenDay.utilization * 100);
+    const maxPct = Math.max(fivePct, sevenPct);
+    rows.push({
+      id: "harness:codex",
+      label: "Codex",
+      harness: "codex",
+      status: maxPct >= 100 ? "limited" : maxPct >= 80 ? "warning" : "ok",
+      windows: [
+        { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: d.fiveHour.resetsAt },
+        { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: d.sevenDay.resetsAt },
+      ],
+    });
+  }
+
+  if (agyRes.status === "fulfilled" && agyRes.value.ok) {
+    for (const group of agyRes.value.groups) {
+      const fivePct = Math.round(group.quota.fiveHour.utilization * 100);
+      const sevenPct = Math.round(group.quota.sevenDay.utilization * 100);
+      const maxPct = Math.max(fivePct, sevenPct);
+      rows.push({
+        id: `harness:antigravity:${group.name}`,
+        label: `Antigravity · ${group.name}`,
+        harness: "antigravity",
+        status: maxPct >= 100 ? "limited" : maxPct >= 80 ? "warning" : "ok",
+        windows: [
+          { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: group.quota.fiveHour.resetsAt },
+          { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: group.quota.sevenDay.resetsAt },
+        ],
+      });
+    }
+  }
+
+  return rows;
+}
+
+const notchAggregator = new NotchAggregator({
+  chatEngine,
+  telemetryService,
+  ptyManager,
+  taskStore,
+  taskRunner,
+  customAgentStore,
+  harnessProfileStore,
+  getBrowserAsks: () => apiServer.browser.pendingAsks(),
+  answerBrowserAsk: (askId, answer) => apiServer.browser.answer(askId, answer),
+  listSavedTerminals: () => readNotchWorkspaceMeta().terminals,
+  getActiveWorkdesk: () => readNotchWorkspaceMeta().activeWorkdesk,
+  getManagerTerminalId: () => readNotchWorkspaceMeta().managerTerminalId,
+  jumpToTarget: jumpFromNotch,
+  fetchExternalQuotas: fetchNotchExternalQuotas,
+});
+
+const notchIsland = new NotchIslandController({
+  aggregator: notchAggregator,
+  getMainWindow: () => mainWindow,
+  preloadPath: path.join(__dirname, "preload.cjs"),
+  devServerUrl: process.env.VITE_DEV_SERVER_URL,
+  prodHtmlPath: getNotchProdHtmlPath(__dirname),
+  log: (line) => dbg(line),
+});
+pokeNotch = (urgent = false) => notchIsland.notifyDataChanged(urgent);
 
 
 /**
@@ -1984,6 +2177,7 @@ const TITLE_STRIP_HEIGHT = 28;
       window_id: windowId,
     });
   });
+  notchIsland.attachMainWindow(mainWindow);
   mainWindow.on("restore", () => {
     renderDiagnostics.recordMainEvent("browser_window_restore", {
       window_id: windowId,
@@ -5861,6 +6055,7 @@ app.whenReady().then(async () => {
   setupIpc();
   await initAuth();
   createWindow();
+  notchIsland.start();
   if (mainWindow) setupAutoUpdater(mainWindow);
 
   onAuthStateChange((user) => {
@@ -5908,7 +6103,7 @@ app.whenReady().then(async () => {
   });
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
   });
 
   // A lost GPU process is started again by Chromium, but the page's WebGL
@@ -5965,6 +6160,7 @@ function requestFinalFlushAndWait(win: BrowserWindow | null): Promise<void> {
 
 let isQuitting = false;
 app.on("will-quit", (event) => {
+  notchIsland.dispose();
   memoryEngine.dispose();
   if (isQuitting) return;
   event.preventDefault();

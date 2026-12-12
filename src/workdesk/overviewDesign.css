@@ -27,10 +27,20 @@
 .tc-overview-view-controls button[aria-pressed=true] { background: var(--surface-hover); color: var(--text-primary); }
 .tc-overview-scroll button:focus-visible, .tc-overview-options select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tc-overview-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,240px),1fr)); gap: 12px; align-items: stretch; }
-.tc-overview-card { display: flex; flex-direction: column; align-items: stretch; min-width: 0; height: 184px; padding: 13px 14px 11px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); text-align: left; color: var(--text-primary); }
-.tc-overview-card:hover { border-color: var(--border-hover); }
+.tc-overview-card-wrap { position: relative; display: flex; min-width: 0; }
+.tc-overview-card { display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 0; height: 184px; padding: 13px 14px 11px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); text-align: left; color: var(--text-primary); }
+.tc-overview-card-wrap:hover .tc-overview-card, .tc-overview-card:hover { border-color: var(--border-hover); }
 .tc-overview-card[data-attention=true] { border-color: color-mix(in srgb,var(--amber) 50%,var(--border)); }
 .tc-overview-card-top { display: flex; align-items: center; gap: 7px; min-width: 0; flex-shrink: 0; height: 18px; font-size: 11px; color: var(--text-secondary); }
+.tc-overview-card-wrap[data-closable] .tc-overview-card-top { padding-right: 24px; }
+.tc-overview-card-close { position: absolute; top: 9px; right: 9px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 5px; color: var(--text-muted); opacity: 0.52; transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
+.tc-overview-card-wrap:hover .tc-overview-card-close, .tc-overview-card-wrap:focus-within .tc-overview-card-close { opacity: 1; }
+.tc-overview-card-close:hover { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
+.tc-overview-row-close { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 5px; color: var(--text-muted); opacity: 0; transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
+.tc-overview-table tbody tr:hover .tc-overview-row-close, .tc-overview-table tbody tr:focus-within .tc-overview-row-close { opacity: 1; }
+.tc-overview-row-close:hover { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
+.tc-overview-col-actions { width: 34px; }
+.tc-overview-table-actions { padding: 0 6px !important; text-align: right; }
 .tc-overview-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 16px; height: 16px; color: var(--text-secondary); }
 .tc-overview-icon img { width: 16px; height: 16px; object-fit: contain; }
 .tc-overview-card-role { margin-left: auto; font-size: 10px; color: var(--text-muted); }

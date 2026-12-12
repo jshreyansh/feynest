@@ -16,6 +16,7 @@ import { Navigator } from "./toolbar/Navigator";
 import { WorkspaceManagerPill } from "./toolbar/WorkspaceManagerPill";
 import { NotificationToast } from "./components/NotificationToast";
 import { useAttention } from "./attention/useAttention";
+import { useNotchBridge } from "./hooks/useNotchBridge";
 import { AgentApprovalDialog } from "./terminal/AgentApprovalDialog";
 import { isTerminalType } from "./terminal/cliConfig";
 import { useNotificationStore } from "./stores/notificationStore";
@@ -407,6 +408,7 @@ export function App() {
   useWorkspaceOpen();
   useKeyboardShortcuts();
   useAttention();
+  useNotchBridge();
   const t = useT();
   const composerEnabled = usePreferencesStore((s) => s.composerEnabled);
   const gridMode = useWorkdeskViewStore((s) => s.mode === "grid");

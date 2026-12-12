@@ -1742,6 +1742,48 @@ export interface FeynestAPI {
       callback: (snapshot: import("../../shared/custom-agents").CustomAgentsSnapshot) => void,
     ) => () => void;
   };
+  notch?: {
+    configure: (
+      prefs: Partial<import("../../shared/notch-island").NotchPrefs>,
+    ) => Promise<import("../../shared/notch-island").NotchPrefs>;
+    getPrefs: () => Promise<import("../../shared/notch-island").NotchPrefs>;
+    preview: (open?: boolean) => Promise<boolean>;
+    getSnapshot: () => Promise<import("../../shared/notch-island").NotchSnapshot | null>;
+    getMiniChat: (
+      terminalId: string,
+    ) => Promise<import("../../shared/notch-island").NotchMiniChatThread | null>;
+    setExpanded: (
+      expanded: boolean,
+      tab?: import("../../shared/notch-island").NotchDrawerTab,
+    ) => Promise<void>;
+    setHover: (hovering: boolean) => Promise<void>;
+    setTab: (tab: import("../../shared/notch-island").NotchDrawerTab) => Promise<void>;
+    setMiniChat: (terminalId: string | null) => Promise<void>;
+    setInteractiveFocus: (focused: boolean) => Promise<void>;
+    dismissPeek: () => Promise<void>;
+    refreshUsage: () => Promise<void>;
+    resolveApproval: (
+      payload: import("../../shared/notch-island").NotchResolveApprovalInput,
+    ) => Promise<boolean>;
+    answerQuestion: (
+      payload: import("../../shared/notch-island").NotchAnswerQuestionInput,
+    ) => Promise<boolean>;
+    answerTerminal: (terminalId: string, text: string) => Promise<boolean>;
+    answerBrowser: (
+      payload: import("../../shared/notch-island").NotchAnswerBrowserAskInput,
+    ) => Promise<boolean>;
+    answerTask: (
+      payload: import("../../shared/notch-island").NotchAnswerTaskAskInput,
+    ) => Promise<boolean>;
+    sendReply: (terminalId: string, text: string) => Promise<boolean>;
+    jump: (target: import("../../shared/notch-island").NotchJumpTarget) => Promise<void>;
+    onState: (
+      callback: (snapshot: import("../../shared/notch-island").NotchSnapshot) => void,
+    ) => () => void;
+    onJump: (
+      callback: (target: import("../../shared/notch-island").NotchJumpTarget) => void,
+    ) => () => void;
+  };
 }
 
 export interface UpdateEventInfo {

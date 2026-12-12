@@ -36,7 +36,7 @@ import { useWorkspaceStore } from "../stores/workspaceStore";
 import { agentNames, agentsIn } from "../tasks/agentNames";
 import type { BoardElement, BoardSection } from "../types/board";
 import { flyToBounds, panToTerminal } from "../utils/panToTerminal";
-import { bounds, cssColor, type BoardColor } from "./boardModel";
+import { bounds, contentsOf, cssColor, isContainer, translateBoardElements, type BoardColor } from "./boardModel";
 import { drawingName } from "./boardRead";
 import { rerouteBroken } from "./boardReroute";
 import { boardTargetLookup } from "./boardTargets";
@@ -655,9 +655,22 @@ function captureBeforeSnapshot(targets: readonly ResolvedCanvasTarget[]): OrgBef
       .filter((t) => t.kind === "note" || t.kind === "drawing" || t.kind === "section")
       .map((t) => t.id),
   );
-  // Include children of any moved section/frame so undo restores them cleanly too.
+  // Include all recursive descendants of moved sections/frames (and their arrows) so undo restores them cleanly.
   const allBoard = useBoardStore.getState().elements;
-  const affectedBoard = allBoard.filter((e) => boardIds.has(e.id) || (e.parent !== undefined && boardIds.has(e.parent)));
+  const affectedIds = new Set(boardIds);
+  for (const el of allBoard) {
+    if (boardIds.has(el.id) && isContainer(el)) {
+      for (const child of contentsOf(el, allBoard).elements) {
+        affectedIds.add(child.id);
+      }
+    }
+  }
+  const affectedBoard = allBoard.filter(
+    (e) =>
+      affectedIds.has(e.id) ||
+      (e.type === "arrow" &&
+        (("ref" in e.a && affectedIds.has(e.a.ref)) || ("ref" in e.b && affectedIds.has(e.b.ref)))),
+  );
 
   return {
     terminals: targets
@@ -718,21 +731,9 @@ function applyPlacements(
   }
 
   if (boardDeltas.size > 0) {
-    // Move board elements without clobbering the user's own undoStack.
+    // Move board elements and all nested frame/section descendants without clobbering the user's undoStack.
     useBoardStore.setState((s) => ({
-      elements: s.elements.map((e) => {
-        const direct = boardDeltas.get(e.id);
-        const viaParent = !direct && e.parent ? boardDeltas.get(e.parent) : undefined;
-        const d = direct ?? viaParent;
-        if (!d || (d.dx === 0 && d.dy === 0)) return e;
-        if (isBoxedElement(e)) {
-          return { ...e, x: e.x + d.dx, y: e.y + d.dy };
-        }
-        if (e.type === "pen") {
-          return { ...e, points: e.points.map((p) => ({ ...p, x: p.x + d.dx, y: p.y + d.dy })) };
-        }
-        return e;
-      }),
+      elements: translateBoardElements(s.elements, boardDeltas),
     }));
     rerouteBroken();
     useWorkspaceStore.getState().markDirty();

@@ -605,4 +605,56 @@ export class ChatEngine {
   sessionIdOf(terminalId: string): string | null {
     return this.sessions.get(terminalId)?.sessionId ?? null;
   }
+
+  /** Read-only view of all active/known chat sessions for cross-app surfaces (e.g. Notch Island). */
+  listSessions(): Array<{
+    terminalId: string;
+    agent: ChatAgent;
+    profileId?: string;
+    customAgentId?: string;
+    cwd: string;
+    running: boolean;
+    turnRunning: boolean;
+    approvals: ChatTranscript["approvals"];
+    questions: ChatTranscript["questions"];
+    limit: ChatTranscript["limit"];
+    failure: string | null;
+  }> {
+    const out: Array<{
+      terminalId: string;
+      agent: ChatAgent;
+      profileId?: string;
+      customAgentId?: string;
+      cwd: string;
+      running: boolean;
+      turnRunning: boolean;
+      approvals: ChatTranscript["approvals"];
+      questions: ChatTranscript["questions"];
+      limit: ChatTranscript["limit"];
+      failure: string | null;
+    }> = [];
+    for (const [terminalId, session] of this.sessions) {
+      out.push({
+        terminalId,
+        agent: session.agent,
+        ...(session.profileId ? { profileId: session.profileId } : {}),
+        ...(session.customAgentId ? { customAgentId: session.customAgentId } : {}),
+        cwd: session.cwd,
+        running: session.driver != null,
+        turnRunning: session.control.running,
+        approvals: session.control.approvals,
+        questions: session.control.questions,
+        limit: session.control.limit,
+        failure: session.control.failure,
+      });
+    }
+    return out;
+  }
+
+  /** Reduced transcript view for one chat (used by Notch Mini-Chat). */
+  transcriptOf(terminalId: string): ChatTranscript | null {
+    const session = this.sessions.get(terminalId);
+    if (!session) return null;
+    return session.events.reduce(reduceChat, EMPTY_TRANSCRIPT);
+  }
 }

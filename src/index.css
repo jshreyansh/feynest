@@ -2657,6 +2657,7 @@ a.tc-kbd[data-dragover="true"] {
 .tc-br-head { container-type: inline-size; position: relative; display: flex; flex: none; height: 44px; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .tc-br-btn { display: inline-flex; width: 30px; height: 30px; flex: none; align-items: center; justify-content: center; border-radius: 999px; color: var(--text-metadata); transition: background-color var(--duration-instant) var(--ease-out-soft); }
 .tc-br-btn:hover:not(:disabled), .tc-br-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--text-primary) 9%, transparent); color: var(--text-primary); }
+.tc-br-btn.tc-br-close:hover:not(:disabled) { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
 .tc-br-btn:disabled { color: var(--text-faint); cursor: default; }
 .tc-br-address { display: flex; min-width: 72px; height: 32px; flex: 1; align-items: center; gap: 8px; margin: 0 6px; padding: 0 6px 0 11px; border-radius: 999px; background: var(--bg); box-shadow: inset 0 0 0 1px transparent; cursor: text; }
 .tc-br-address:hover { background: color-mix(in srgb, var(--bg) 88%, var(--text-primary)); }

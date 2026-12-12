@@ -20,17 +20,30 @@ import { setAgentBrowserLevel, setSiteRule, setTileBrowserLevel, setWorkdeskBrow
  * back. Main reads them before every action (src/browser/browserLevels.ts);
  * nothing here decides.
  */
-export function BrowserLevelPicker({ cardId }: { cardId: string }) {
+export function useEffectiveBrowserLevel(cardId: string): { level: BrowserLevel; label: string } {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
   const tile = useBrowserCardStore((s) => s.cards[cardId]?.agentLevel ?? null);
   const url = useBrowserCardStore((s) => s.cards[cardId]?.url ?? "");
   const workdesk = useWorkdeskBrowserLevel();
   const site = useSiteRuleFor(url);
-  // What an agent with no level of its own acts at on this page.
-  const shown: BrowserLevel = effectiveLevel({ workdesk, tile, site: site?.rule.level ?? null });
-  const name = (l: BrowserLevel) => t.browser_level_names[l] ?? l;
+  const level: BrowserLevel = effectiveLevel({ workdesk, tile, site: site?.rule.level ?? null });
+  return { level, label: t.browser_level_names[level] ?? level };
+}
+
+export function BrowserLevelShieldIcon({ level }: { level: BrowserLevel }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+      <path d="M8 1.8l5 2v4c0 3.1-2.1 5.4-5 6.4-2.9-1-5-3.3-5-6.4v-4z" />
+      {level === "full" ? null : level === "look" ? <circle cx="8" cy="7.6" r="1.6" /> : <path d="M5.8 7.8l1.6 1.6 2.9-3" />}
+    </svg>
+  );
+}
+
+export function BrowserLevelPicker({ cardId }: { cardId: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const { level: shown, label: shownLabel } = useEffectiveBrowserLevel(cardId);
   return (
     <div className="flex min-w-[30px] shrink" onMouseDown={(e) => e.stopPropagation()}>
       <button
@@ -38,17 +51,14 @@ export function BrowserLevelPicker({ cardId }: { cardId: string }) {
         type="button"
         className="tc-br-btn tc-br-level"
         data-level={shown}
-        aria-label={t.browser_level_button(name(shown))}
-        title={t.browser_level_button(name(shown))}
+        aria-label={t.browser_level_button(shownLabel)}
+        title={t.browser_level_button(shownLabel)}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
-          <path d="M8 1.8l5 2v4c0 3.1-2.1 5.4-5 6.4-2.9-1-5-3.3-5-6.4v-4z" />
-          {shown === "full" ? null : shown === "look" ? <circle cx="8" cy="7.6" r="1.6" /> : <path d="M5.8 7.8l1.6 1.6 2.9-3" />}
-        </svg>
-        <span className="tc-br-level-name">{name(shown)}</span>
+        <BrowserLevelShieldIcon level={shown} />
+        <span className="tc-br-level-name">{shownLabel}</span>
       </button>
       {open && button.current && (
         <PickerPopover
@@ -61,14 +71,14 @@ export function BrowserLevelPicker({ cardId }: { cardId: string }) {
             if (refocus) button.current?.focus();
           }}
         >
-          <LevelPanel cardId={cardId} />
+          <BrowserLevelPanel cardId={cardId} />
         </PickerPopover>
       )}
     </div>
   );
 }
 
-function LevelPanel({ cardId }: { cardId: string }) {
+export function BrowserLevelPanel({ cardId }: { cardId: string }) {
   const t = useT();
   const tile = useBrowserCardStore((s) => s.cards[cardId]?.agentLevel ?? null);
   const workdesk = useWorkdeskBrowserLevel();
