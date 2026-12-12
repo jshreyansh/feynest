@@ -50,8 +50,8 @@ export const FEYNEST_TASK_TOOLS: readonly string[] = ["list_tasks", "get_task", 
 
 /** What's on the workdesk, only read. Asking to reach another agent starts with looking. */
 export const FEYNEST_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_state", "read_canvas"];
-/** Drawing on the canvas, which touches only what that agent drew and can be undone. */
-export const FEYNEST_CANVAS_TOOLS: readonly string[] = ["draw", "change_drawing", "delete_drawing"];
+/** Drawing and guiding on the canvas: read-safe or 1-click undoable, touching only what belongs to the agent. */
+export const FEYNEST_CANVAS_TOOLS: readonly string[] = ["draw", "change_drawing", "delete_drawing", "focus_node", "present_tour"];
 /**
  * Using a browser the person wired to it: the wire is their yes, as it is for
  * Codex, whose tools run without asking. Running a script (browser_eval) still

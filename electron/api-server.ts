@@ -776,6 +776,26 @@ export class ApiServer {
       const id = pathname.split("/")[2];
       return this.spawnNote(id, body);
     }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/update-note$/)) {
+      const id = pathname.split("/")[2];
+      return this.updateNote(id, body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/focus-node$/)) {
+      const id = pathname.split("/")[2];
+      return this.focusNode(id, body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/present-tour$/)) {
+      const id = pathname.split("/")[2];
+      return this.presentTour(id, body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/arrange-nodes$/)) {
+      const id = pathname.split("/")[2];
+      return this.arrangeNodes(id, body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/group-in-section$/)) {
+      const id = pathname.split("/")[2];
+      return this.groupInSection(id, body);
+    }
     // Memory curation by the assigned agent: only that terminal, with its own credentials.
     const curation = /^\/terminal\/([A-Za-z0-9._-]{1,128})\/curation$/.exec(pathname);
     if (curation && (method === "GET" || method === "POST")) {
@@ -2990,6 +3010,139 @@ export class ApiServer {
         requesterTerminalId: terminalId,
         body: noteBody,
         position: body?.position,
+        open: body?.open === true,
+        focus: body?.focus === true,
+        callout: typeof body?.callout === "string" ? body.callout.slice(0, 140) : undefined,
+      })})`,
+    );
+  }
+
+  /** Backs the update_note MCP tool (workdesk manager only). */
+  private async updateNote(terminalId: string, body: any) {
+    await this.requireWorkspaceManager(terminalId);
+    const id = typeof body?.id === "string" ? body.id.trim() : "";
+    const noteBody = body?.body;
+    if (!id || typeof noteBody !== "string") {
+      throw Object.assign(new Error("id and body are required"), { status: 400 });
+    }
+    return this.execRenderer(
+      `window.__tcApi.updateNote(${JSON.stringify({
+        requesterTerminalId: terminalId,
+        id,
+        body: noteBody,
+        append: body?.append === true,
+        open: body?.open === true,
+        focus: body?.focus === true,
+        callout: typeof body?.callout === "string" ? body.callout.slice(0, 140) : undefined,
+      })})`,
+    );
+  }
+
+  /** Backs the focus_node MCP tool: any agent on its own open workdesk. */
+  private async focusNode(terminalId: string, body: any) {
+    const id = typeof body?.id === "string" ? body.id.trim() : "";
+    if (!id) {
+      throw Object.assign(new Error("id is required"), { status: 400 });
+    }
+    const validKinds = new Set(["note", "terminal", "browser", "file", "drawing", "section"]);
+    const kind = typeof body?.kind === "string" && validKinds.has(body.kind) ? body.kind : undefined;
+    const mode = body?.mode === "open" ? "open" : "canvas";
+    const callout = typeof body?.callout === "string" ? body.callout.slice(0, 140) : undefined;
+    await this.requireOpenWorkdesk(terminalId);
+    return this.execRenderer(
+      `window.__tcApi.focusNode(${JSON.stringify({
+        requesterTerminalId: terminalId,
+        id,
+        kind,
+        mode,
+        callout,
+      })})`,
+    );
+  }
+
+  /** Backs the present_tour MCP tool: any agent on its own open workdesk. */
+  private async presentTour(terminalId: string, body: any) {
+    if (!Array.isArray(body?.stops) || body.stops.length === 0 || body.stops.length > 30) {
+      throw Object.assign(new Error("stops must be an array of 1 to 30 tour stops"), { status: 400 });
+    }
+    const validKinds = new Set(["note", "terminal", "browser", "file", "drawing", "section"]);
+    const stops = body.stops
+      .filter((s: any) => s && typeof s.id === "string" && s.id.trim().length > 0)
+      .map((s: any) => ({
+        id: s.id.trim(),
+        ...(typeof s.kind === "string" && validKinds.has(s.kind) ? { kind: s.kind } : {}),
+        ...(s.mode === "open" || s.mode === "canvas" ? { mode: s.mode } : {}),
+        ...(typeof s.title === "string" ? { title: s.title.slice(0, 120) } : {}),
+        ...(typeof s.note === "string" ? { note: s.note.slice(0, 320) } : {}),
+        ...(typeof s.callout === "string" ? { callout: s.callout.slice(0, 140) } : {}),
+      }));
+    if (stops.length === 0) {
+      throw Object.assign(new Error("stops must include at least one valid id"), { status: 400 });
+    }
+    await this.requireOpenWorkdesk(terminalId);
+    return this.execRenderer(
+      `window.__tcApi.presentTour(${JSON.stringify({
+        requesterTerminalId: terminalId,
+        title: typeof body?.title === "string" ? body.title.slice(0, 120) : undefined,
+        stops,
+        autoPlay: body?.autoPlay === true,
+        stepMs: typeof body?.stepMs === "number" && Number.isFinite(body.stepMs) ? body.stepMs : undefined,
+      })})`,
+    );
+  }
+
+  /** Backs the arrange_nodes MCP tool (workdesk manager only). */
+  private async arrangeNodes(terminalId: string, body: any) {
+    await this.requireWorkspaceManager(terminalId);
+    const validLayouts = new Set(["row", "column", "grid", "cluster"]);
+    const validScopes = new Set(["notes", "terminals", "browsers", "drawings", "files", "all"]);
+    const ids = Array.isArray(body?.ids)
+      ? body.ids.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 100)
+      : undefined;
+    const scope = typeof body?.scope === "string" && validScopes.has(body.scope) ? body.scope : undefined;
+    const layout = typeof body?.layout === "string" && validLayouts.has(body.layout) ? body.layout : "grid";
+    const gap = typeof body?.gap === "number" && Number.isFinite(body.gap) ? body.gap : undefined;
+    const columns = typeof body?.columns === "number" && Number.isFinite(body.columns) ? body.columns : undefined;
+    const origin =
+      body?.origin && typeof body.origin.x === "number" && typeof body.origin.y === "number"
+        ? { x: body.origin.x, y: body.origin.y }
+        : undefined;
+    return this.execRenderer(
+      `window.__tcApi.arrangeNodes(${JSON.stringify({
+        requesterTerminalId: terminalId,
+        ids,
+        scope,
+        layout,
+        gap,
+        columns,
+        origin,
+        focus: body?.focus !== false,
+      })})`,
+    );
+  }
+
+  /** Backs the group_in_section MCP tool (workdesk manager only). */
+  private async groupInSection(terminalId: string, body: any) {
+    await this.requireWorkspaceManager(terminalId);
+    const ids = Array.isArray(body?.ids)
+      ? body.ids.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 100)
+      : [];
+    const title = typeof body?.title === "string" ? body.title.trim().slice(0, 120) : "";
+    if (ids.length === 0 || !title) {
+      throw Object.assign(new Error("ids (non-empty array) and title are required"), { status: 400 });
+    }
+    const validLayouts = new Set(["row", "column", "grid", "cluster"]);
+    const arrange = typeof body?.arrange === "string" && validLayouts.has(body.arrange) ? body.arrange : undefined;
+    const gap = typeof body?.gap === "number" && Number.isFinite(body.gap) ? body.gap : undefined;
+    return this.execRenderer(
+      `window.__tcApi.groupInSection(${JSON.stringify({
+        requesterTerminalId: terminalId,
+        ids,
+        title,
+        color: typeof body?.color === "string" ? body.color.slice(0, 32) : undefined,
+        arrange,
+        gap,
+        focus: body?.focus !== false,
       })})`,
     );
   }

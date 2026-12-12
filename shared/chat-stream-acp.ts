@@ -94,7 +94,19 @@ export function acpToolName(name: unknown, kind: unknown, input: Json): string {
     const [server, tool] = calls[0].split(".");
     return `mcp__${server}__${tool}`;
   }
-  if (typeof name === "string" && name.startsWith("mcp__")) return name;
+  if (typeof name === "string") {
+    const trimmed = name.trim();
+    if (trimmed.startsWith("mcp__")) return trimmed;
+    // Antigravity invokes lazy MCP tools via call_mcp_tool({ ServerName, ToolName, Arguments }).
+    if (trimmed === "call_mcp_tool") {
+      const server = typeof input.ServerName === "string" ? input.ServerName : typeof input.serverName === "string" ? input.serverName : "";
+      const tool = typeof input.ToolName === "string" ? input.ToolName : typeof input.toolName === "string" ? input.toolName : "";
+      if (server && tool) return `mcp__${server}__${tool}`;
+    }
+    // Generic ACP servers may expose Feynest tools as feynest/tool, feynest:tool, feynest.tool, or feynest__tool.
+    const feynestPrefixed = /^feynest(?:__|[/:\.])([A-Za-z0-9_]+)$/.exec(trimmed);
+    if (feynestPrefixed) return `mcp__feynest__${feynestPrefixed[1]}`;
+  }
   if (typeof kind === "string" && KIND_NAMES[kind]) return KIND_NAMES[kind];
   return typeof name === "string" && name ? name : "tool";
 }

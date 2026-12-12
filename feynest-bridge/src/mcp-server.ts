@@ -1349,13 +1349,16 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
     {
       title: "Spawn a new note (workdesk manager only)",
       description:
-        "Creates a new note on the canvas with the given body, linked back to you so it's visible which work it came out of. A note is a record for the human to read — it receives no events and can't be driven. Only the workdesk manager can call this.",
+        "Creates a new markdown note on the canvas linked back to you. Pass open: true to open it immediately as a tab (Grid mode) or Note page (Canvas mode), or focus: true to fly the user's canvas straight to it with a spotlight pointer. Returns the note id and a clickable feynest://open/<id> chat link. Only the workdesk manager can call this.",
       inputSchema: {
-        body: z.string().describe("Note content (markdown)"),
+        body: z.string().describe("Note content (markdown); first line becomes the note's title"),
         position: positionSchema,
+        open: z.boolean().optional().describe("Open the note immediately as a tab (Grid) or page (Canvas)"),
+        focus: z.boolean().optional().describe("Fly the user's canvas camera and spotlight pointer to the note"),
+        callout: z.string().optional().describe("Short label shown beside the spotlight pointer when focusing"),
       },
     },
-    async ({ body, position }) => {
+    async ({ body, position, open, focus, callout }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Feynest terminal.");
@@ -1363,7 +1366,162 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/spawn-note`,
-        { body, position },
+        { body, position, open, focus, callout },
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "update_note",
+    {
+      title: "Update an existing note (workdesk manager only)",
+      description:
+        "Replaces or appends to an existing note on the canvas in place instead of creating a duplicate sticky. Pass open: true or focus: true to show the updated note to the user immediately. Only the workdesk manager can call this.",
+      inputSchema: {
+        id: z.string().describe("Existing note id (from list_nodes, read_canvas, or spawn_note)"),
+        body: z.string().describe("New markdown content (or text to append when append: true)"),
+        append: z.boolean().optional().describe("When true, append body to the end of the note instead of replacing it"),
+        open: z.boolean().optional().describe("Open the note as a tab (Grid) or page (Canvas)"),
+        focus: z.boolean().optional().describe("Fly the user's canvas camera and spotlight pointer to the note"),
+        callout: z.string().optional().describe("Short label shown beside the spotlight pointer when focusing"),
+      },
+    },
+    async ({ id, body, append, open, focus, callout }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) {
+        return textResult("Not running inside a Feynest terminal.");
+      }
+      const result = await apiRequest(
+        "POST",
+        `/terminal/${encodeURIComponent(terminalId)}/update-note`,
+        { id, body, append, open, focus, callout },
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "focus_node",
+    {
+      title: "Focus or open any canvas item for the user",
+      description:
+        "Takes the user's view directly to any note, terminal/chat, browser, file tile, drawing, or section on this workdesk. In mode 'canvas' (default), switches to Canvas if needed, docks full-screen chat cleanly beside the board, smoothly flies the camera to the target, and highlights it with a directional agent pointer and callout bubble. In mode 'open', opens a note/file/terminal/browser as a tab (Grid) or page (Canvas).",
+      inputSchema: {
+        id: z.string().describe("Live id of the note, terminal, browser, file tile, drawing, or section (from read_canvas or list_nodes)"),
+        kind: z.enum(["note", "terminal", "browser", "file", "drawing", "section"]).optional().describe("Optional kind hint when known"),
+        mode: z.enum(["canvas", "open"]).optional().describe("'canvas' (default) flies the canvas camera + pointer spotlight; 'open' opens as a tab/page"),
+        callout: z.string().optional().describe("Short explanation shown in the floating pointer callout (e.g. 'Auth checks run here')"),
+      },
+    },
+    async ({ id, kind, mode, callout }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) {
+        return textResult("Not running inside a Feynest terminal.");
+      }
+      const result = await apiRequest(
+        "POST",
+        `/terminal/${encodeURIComponent(terminalId)}/focus-node`,
+        { id, kind, mode, callout },
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "present_tour",
+    {
+      title: "Run an interactive step-by-step walkthrough across the canvas",
+      description:
+        "Starts a guided multi-stop walkthrough across notes, drawings, sections, terminals, browsers, or files on this workdesk. Displays a floating Walkthrough Bar with Prev/Next/Play/Pause/Jump controls while flying the camera and spotlight pointer to each stop as you explain it.",
+      inputSchema: {
+        title: z.string().optional().describe("Short title for the walkthrough (e.g. 'Architecture Walkthrough')"),
+        stops: z
+          .array(
+            z.object({
+              id: z.string().describe("Live node/drawing/note/section id from read_canvas or list_nodes"),
+              kind: z.enum(["note", "terminal", "browser", "file", "drawing", "section"]).optional(),
+              mode: z.enum(["canvas", "open"]).optional().describe("Default 'canvas'"),
+              title: z.string().optional().describe("Short heading for this stop"),
+              note: z.string().optional().describe("1-2 sentence explanation displayed in the Walkthrough Bar for this stop"),
+              callout: z.string().optional().describe("Short label shown on the pointer callout on the canvas"),
+            }),
+          )
+          .min(1)
+          .max(30)
+          .describe("Ordered list of stops to walk the user through"),
+        autoPlay: z.boolean().optional().describe("Automatically advance through stops every stepMs (user can pause/step anytime)"),
+        stepMs: z.number().optional().describe("Milliseconds per stop when autoPlay is true (default 6500)"),
+      },
+    },
+    async ({ title, stops, autoPlay, stepMs }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) {
+        return textResult("Not running inside a Feynest terminal.");
+      }
+      const result = await apiRequest(
+        "POST",
+        `/terminal/${encodeURIComponent(terminalId)}/present-tour`,
+        { title, stops, autoPlay, stepMs },
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "arrange_nodes",
+    {
+      title: "Tidy and lay out canvas nodes (workdesk manager only, undoable)",
+      description:
+        "Arranges specified nodes (or a scope like 'notes', 'terminals', 'browsers', 'drawings', 'all') into a clean, non-overlapping row, column, grid, or grouped cluster. Always 1-click undoable by the user without altering their undo stack. Only the workdesk manager can call this.",
+      inputSchema: {
+        ids: z.array(z.string()).optional().describe("Specific node/drawing/note ids to arrange; omit to use scope"),
+        scope: z.enum(["notes", "terminals", "browsers", "drawings", "files", "all"]).optional().describe("Which top-level items to arrange when ids is omitted"),
+        layout: z.enum(["row", "column", "grid", "cluster"]).optional().describe("Layout pattern (default 'grid'; 'cluster' groups by kind in stacked rows)"),
+        gap: z.number().optional().describe("Spacing between items in canvas units (default 48)"),
+        columns: z.number().optional().describe("Column count for 'grid' layout"),
+        origin: positionSchema,
+        focus: z.boolean().optional().describe("Fly camera to show the arranged items (default true)"),
+      },
+    },
+    async ({ ids, scope, layout, gap, columns, origin, focus }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) {
+        return textResult("Not running inside a Feynest terminal.");
+      }
+      const result = await apiRequest(
+        "POST",
+        `/terminal/${encodeURIComponent(terminalId)}/arrange-nodes`,
+        { ids, scope, layout, gap, columns, origin, focus },
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "group_in_section",
+    {
+      title: "Group canvas items into a labeled section (workdesk manager only, undoable)",
+      description:
+        "Wraps a set of canvas tiles, notes, and/or drawings inside a titled Section on the board (optionally arranging them neatly first). Always 1-click undoable by the user. Only the workdesk manager can call this.",
+      inputSchema: {
+        ids: z.array(z.string()).min(1).describe("Live ids of tiles, notes, or drawings to group together"),
+        title: z.string().describe("Section heading (e.g. 'Step B Planning', 'OpenRouter QA')"),
+        color: z.string().optional().describe("Board color name (e.g. 'slate', 'blue', 'amber', 'teal', 'violet')"),
+        arrange: z.enum(["row", "column", "grid", "cluster"]).optional().describe("Optional layout to apply before wrapping in the section"),
+        gap: z.number().optional().describe("Spacing when arrange is set (default 48)"),
+        focus: z.boolean().optional().describe("Fly camera + spotlight to the created section (default true)"),
+      },
+    },
+    async ({ ids, title, color, arrange, gap, focus }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) {
+        return textResult("Not running inside a Feynest terminal.");
+      }
+      const result = await apiRequest(
+        "POST",
+        `/terminal/${encodeURIComponent(terminalId)}/group-in-section`,
+        { ids, title, color, arrange, gap, focus },
       );
       return textResult(JSON.stringify(result, null, 2));
     },
