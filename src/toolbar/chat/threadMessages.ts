@@ -148,22 +148,100 @@ export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessag
 }
 
 export interface CanvasToolView {
-  kind: "draw" | "change" | "delete";
+  kind: "draw" | "change" | "delete" | "note" | "focus" | "tour" | "arrange" | "group";
   title: string;
-  /** The drawing it made, or the thing it did, as the result names it. */
+  /** The drawing/note/section/node id, or op id for change/delete/arrange/group. */
   id: string | null;
+  /** Optional target id for opening/focusing when `id` is an org op id. */
+  targetId?: string | null;
   /** It waits on you: nothing has changed yet. */
   asked: boolean;
 }
 
-/** A Feynest tool that draws, and what to show for it. */
-export function canvasTool(toolName: string, args: JsonObject, result?: unknown): CanvasToolView | null {
+function parseJsonObject(raw: unknown): Record<string, unknown> | null {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw !== "string") return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A Feynest canvas tool (draw, note, focus, walkthrough, organize), and what to show for it. */
+export function canvasTool(toolName: string, rawArgs: JsonObject, result?: unknown): CanvasToolView | null {
   const tool = /^mcp__feynest__(.+)$/.exec(toolName)?.[1];
-  const kind = ({ draw: "draw", change_drawing: "change", delete_drawing: "delete" } as const)[tool ?? ""];
+  const args =
+    rawArgs.Arguments && typeof rawArgs.Arguments === "object" && !Array.isArray(rawArgs.Arguments)
+      ? (rawArgs.Arguments as JsonObject)
+      : rawArgs;
+  const kind = (
+    {
+      draw: "draw",
+      change_drawing: "change",
+      delete_drawing: "delete",
+      spawn_note: "note",
+      update_note: "note",
+      focus_node: "focus",
+      present_tour: "tour",
+      arrange_nodes: "arrange",
+      group_in_section: "group",
+    } as const
+  )[tool ?? ""];
   if (!kind) return null;
-  const text = typeof result === "string" ? result : result === undefined ? "" : JSON.stringify(result);
-  const id = kind === "draw" ? /\(id ([\w-]+)\)/.exec(text)?.[1] : /\((op-[\w-]+)\)/.exec(text)?.[1];
-  return { kind, title: typeof args.title === "string" ? args.title.slice(0, 140) : "", id: id ?? null, asked: kind !== "draw" && /^Not yet: /.test(text) };
+
+  if (kind === "draw" || kind === "change" || kind === "delete") {
+    const text = typeof result === "string" ? result : result === undefined ? "" : JSON.stringify(result);
+    const id = kind === "draw" ? /\(id ([\w-]+)\)/.exec(text)?.[1] : /\((op-[\w-]+)\)/.exec(text)?.[1];
+    return {
+      kind,
+      title: typeof args.title === "string" ? args.title.slice(0, 140) : "",
+      id: id ?? null,
+      asked: kind !== "draw" && /^Not yet: /.test(text),
+    };
+  }
+
+  const parsed = parseJsonObject(result);
+  if (kind === "note") {
+    const id = (typeof parsed?.id === "string" ? parsed.id : typeof args.id === "string" ? args.id : null);
+    const body = typeof args.body === "string" ? args.body : "";
+    const firstLine = body.split(/\r?\n/).find((l) => l.trim().length > 0)?.replace(/^#+\s*/, "").trim() ?? "";
+    const title = (typeof parsed?.title === "string" && parsed.title) || firstLine || "Note";
+    return { kind, title: title.slice(0, 140), id, targetId: id, asked: false };
+  }
+  if (kind === "focus") {
+    const id = (typeof parsed?.id === "string" ? parsed.id : typeof args.id === "string" ? args.id : null);
+    const title =
+      (typeof parsed?.title === "string" && parsed.title) ||
+      (typeof args.callout === "string" && args.callout) ||
+      id ||
+      "Canvas item";
+    return { kind, title: title.slice(0, 140), id, targetId: id, asked: false };
+  }
+  if (kind === "tour") {
+    const title = (typeof parsed?.title === "string" && parsed.title) || (typeof args.title === "string" && args.title) || "Canvas Walkthrough";
+    const count = typeof parsed?.count === "number" ? parsed.count : Array.isArray(args.stops) ? args.stops.length : 0;
+    return {
+      kind,
+      title: count > 0 ? `${title} (${count} stops)`.slice(0, 140) : title.slice(0, 140),
+      id: typeof parsed?.tourId === "string" ? parsed.tourId : null,
+      targetId: Array.isArray(args.stops) && typeof (args.stops[0] as JsonObject | undefined)?.id === "string" ? String((args.stops[0] as JsonObject).id) : null,
+      asked: false,
+    };
+  }
+  if (kind === "arrange") {
+    const opId = typeof parsed?.opId === "string" ? parsed.opId : null;
+    const moved = typeof parsed?.moved === "number" ? parsed.moved : null;
+    const layout = typeof parsed?.layout === "string" ? parsed.layout : typeof args.layout === "string" ? args.layout : "grid";
+    const title = moved !== null ? `Organized ${moved} item${moved === 1 ? "" : "s"} (${layout})` : `Organizing canvas (${layout})`;
+    return { kind, title, id: opId, targetId: null, asked: false };
+  }
+  // group_in_section
+  const opId = typeof parsed?.opId === "string" ? parsed.opId : null;
+  const sectionId = typeof parsed?.sectionId === "string" ? parsed.sectionId : null;
+  const title = (typeof parsed?.title === "string" && parsed.title) || (typeof args.title === "string" && args.title) || "Section";
+  return { kind, title: `Section: ${title}`.slice(0, 140), id: opId, targetId: sectionId, asked: false };
 }
 
 /** A Feynest tool that starts a worker, and what to show for it. */

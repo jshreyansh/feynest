@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { customAgentDockId, profileDockId, useDockStore, type DockId } from "../stores/dockStore";
-import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
+import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { useProjectStore } from "../stores/projectStore";
+import { useNotificationStore } from "../stores/notificationStore";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useT } from "../i18n/useT";
+import { addTerminal } from "../actions/dockActions";
+import { AgentLaunchOptions, shouldShowLaunchOptions } from "../agents/AgentLaunchOptions";
+import { arrowKeys } from "../agents/AgentPicker";
 import { buildCommands, SECTION_LABEL_KEYS, SECTION_ORDER, type PaletteCommand } from "../components/CommandPalette/commandRegistry";
 import { AGENT_ICON } from "./agentIcons";
 import {
@@ -11,10 +16,13 @@ import {
   DockIcon,
   createFromDock,
   filterDockEntries,
+  startWorker,
   useDockAvailability,
+  workerFolders,
   type DockEntry,
+  type WorkerFolder,
 } from "./dockEntries";
-import type { HarnessProfile } from "../../shared/harness-profiles";
+import { isProfileHarnessId, type HarnessProfile } from "../../shared/harness-profiles";
 import type { CustomAgentRecord } from "../../shared/custom-agents";
 import {
   commandMatchCount,
@@ -162,17 +170,28 @@ function TilePinButton({
   );
 }
 
+interface TrayLaunchTarget {
+  entry: DockEntry;
+  label: string;
+  folders: WorkerFolder[];
+  profiles: HarnessProfile[];
+  pinnedProfile?: HarnessProfile;
+  customAgent?: CustomAgentRecord;
+}
+
 function TrayTile({
   entry,
   selected,
   onHover,
   onCreated,
+  onPickLaunch,
   buttonRef,
 }: {
   entry: DockEntry;
   selected: boolean;
   onHover: () => void;
   onCreated: () => void;
+  onPickLaunch: (entry: DockEntry, label: string, missingReason: string | null, missing: boolean) => void;
   buttonRef: (el: HTMLButtonElement | null) => void;
 }) {
   const t = useT();
@@ -192,6 +211,10 @@ function TrayTile({
         title={title ?? label}
         onMouseMove={onHover}
         onClick={() => {
+          if (entry.group === "agents" || entry.id === "shell") {
+            onPickLaunch(entry, label, title, missing);
+            return;
+          }
           if (createFromDock(entry, title, missing)) onCreated();
         }}
       >
@@ -208,14 +231,14 @@ function ProfileTrayTile({
   parentEntry,
   selected,
   onHover,
-  onCreated,
+  onPickLaunch,
   buttonRef,
 }: {
   profile: HarnessProfile;
   parentEntry: DockEntry;
   selected: boolean;
   onHover: () => void;
-  onCreated: () => void;
+  onPickLaunch: (entry: DockEntry, profile: HarnessProfile, missingReason: string | null, missing: boolean) => void;
   buttonRef: (el: HTMLButtonElement | null) => void;
 }) {
   const { missing, title } = useDockAvailability(parentEntry);
@@ -232,9 +255,7 @@ function ProfileTrayTile({
         aria-disabled={missing || undefined}
         title={title ?? (profile.defaultModel ? `${profile.label} (${profile.defaultModel})` : profile.label)}
         onMouseMove={onHover}
-        onClick={() => {
-          if (createFromDock(parentEntry, title, missing, profile)) onCreated();
-        }}
+        onClick={() => onPickLaunch(parentEntry, profile, title, missing)}
       >
         <span className="relative inline-flex">
           <DockIcon art={parentEntry.art} scale={1.75} />
@@ -258,14 +279,14 @@ function CustomAgentTrayTile({
   fallbackEntry,
   selected,
   onHover,
-  onCreated,
+  onPickLaunch,
   buttonRef,
 }: {
   agent: CustomAgentRecord;
   fallbackEntry: DockEntry;
   selected: boolean;
   onHover: () => void;
-  onCreated: () => void;
+  onPickLaunch: (entry: DockEntry, agent: CustomAgentRecord) => void;
   buttonRef: (el: HTMLButtonElement | null) => void;
 }) {
   const hint = agent.protocol === "acp" ? "ACP Chat" : "Terminal CLI";
@@ -281,9 +302,7 @@ function CustomAgentTrayTile({
         style={selected ? { boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent)" } : undefined}
         title={`${agent.name} · ${hint}`}
         onMouseMove={onHover}
-        onClick={() => {
-          if (createFromDock(fallbackEntry, null, false, undefined, agent)) onCreated();
-        }}
+        onClick={() => onPickLaunch(fallbackEntry, agent)}
       >
         <span className="tc-icon-shell" style={{ width: 52.5, height: 52.5 }}>
           {agent.iconUrl ? (
@@ -318,9 +337,12 @@ export function NodeTray() {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<NodeMenuTab>("all");
   const [selected, setSelected] = useState(0);
+  const [launchTarget, setLaunchTarget] = useState<TrayLaunchTarget | null>(null);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const backdropRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const launchPanelRef = useRef<HTMLDivElement>(null);
   const tileRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const composingRef = useRef(false);
   const prevFocusRef = useRef<Element | null>(null);
@@ -332,6 +354,8 @@ export function NodeTray() {
       setQuery(request.query ?? "");
       setTab(request.tab ?? "all");
       setSelected(0);
+      setLaunchTarget(null);
+      setPickingFolder(false);
       requestAnimationFrame(() => inputRef.current?.focus());
     } else if (prevFocusRef.current instanceof HTMLElement && prevFocusRef.current.isConnected) {
       // Back to whatever had focus, a terminal say, unless a command moved it.
@@ -339,6 +363,16 @@ export function NodeTray() {
       prevFocusRef.current = null;
     }
   }, [open, request]);
+
+  useEffect(() => {
+    if (!launchTarget) return;
+    requestAnimationFrame(() => {
+      const first =
+        launchPanelRef.current?.querySelector<HTMLElement>("[data-first]") ??
+        launchPanelRef.current?.querySelector<HTMLElement>("[data-pick]");
+      first?.focus();
+    });
+  }, [launchTarget]);
 
   // Built as the menu opens, so terminals and toggles say what's true now.
   const commands = useMemo(() => (open ? buildCommands({ t, isMac }) : []), [open, t, isMac]);
@@ -465,6 +499,59 @@ export function NodeTray() {
   const customAgentsOffset = profilesOffset + visibleProfiles.length;
   const toolsOffset = customAgentsOffset + visibleCustomAgents.length;
   const fallbackAgentEntry = DOCK_ENTRIES.find((e) => e.group === "agents") ?? DOCK_ENTRIES[0];
+  const pickEntryLaunch = (
+    entry: DockEntry,
+    label: string,
+    missingReason: string | null,
+    missing: boolean,
+    pinnedProfile?: HarnessProfile,
+    customAgent?: CustomAgentRecord,
+  ) => {
+    if (missing) {
+      useNotificationStore.getState().notify("warn", missingReason ?? "This agent isn't installed");
+      return;
+    }
+    const folders = workerFolders();
+    const harnessProfiles =
+      !pinnedProfile && !customAgent && entry.group === "agents" && isProfileHarnessId(entry.terminalType)
+        ? selectEnabledProfiles(allProfiles, entry.terminalType)
+        : [];
+    if (
+      shouldShowLaunchOptions({
+        folders,
+        profiles: harnessProfiles,
+        pinnedProfile,
+        customAgent,
+      })
+    ) {
+      setPickingFolder(false);
+      setLaunchTarget({
+        entry,
+        label,
+        folders,
+        profiles: harnessProfiles,
+        pinnedProfile,
+        customAgent,
+      });
+      return;
+    }
+    if (createFromDock(entry, missingReason, missing, pinnedProfile, customAgent)) close();
+  };
+
+  const confirmTrayLaunch = (folder: WorkerFolder, chosenProfile?: HarnessProfile) => {
+    if (!launchTarget) return;
+    const { entry, pinnedProfile, customAgent } = launchTarget;
+    close();
+    if (!customAgent && entry.id === "shell") {
+      const id = addTerminal("shell", folder);
+      if (!id) return;
+      const view = useWorkdeskViewStore.getState();
+      if (view.mode === "grid") view.setOpenNode({ kind: "terminal", id });
+      return;
+    }
+    startWorker(entry, folder, chosenProfile ?? pinnedProfile, customAgent);
+  };
+
   const tileGrid = (entries: DockEntry[], offset: number, label: string) =>
     entries.length > 0 && (
       <section className="flex flex-col gap-1.5" aria-label={label}>
@@ -477,6 +564,7 @@ export function NodeTray() {
               selected={offset + i === current}
               onHover={() => setSelected(offset + i)}
               onCreated={close}
+              onPickLaunch={(e, lbl, reason, missing) => pickEntryLaunch(e, lbl, reason, missing)}
               buttonRef={(el) => {
                 tileRefs.current[offset + i] = el;
               }}
@@ -497,6 +585,15 @@ export function NodeTray() {
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
+          if (launchTarget) {
+            if (pickingFolder) {
+              setPickingFolder(false);
+              return;
+            }
+            setLaunchTarget(null);
+            requestAnimationFrame(() => inputRef.current?.focus());
+            return;
+          }
           close();
         }
       }}
@@ -504,10 +601,74 @@ export function NodeTray() {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={t.dock_tray_title}
+        aria-label={launchTarget ? launchTarget.label : t.dock_tray_title}
         data-node-menu=""
         className="tc-float tc-enter-fade-up mx-4 flex max-h-[min(760px,calc(100vh-40px))] min-h-[min(460px,calc(100vh-48px))] w-full max-w-[720px] flex-col gap-3.5 px-6 pb-4 pt-5"
       >
+        {launchTarget ? (
+          <div
+            ref={launchPanelRef}
+            role="menu"
+            data-tray-launch=""
+            className="flex min-h-0 flex-1 flex-col gap-3"
+            onKeyDown={arrowKeys}
+          >
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                className="tc-rail-btn inline-flex h-8 items-center gap-1.5 px-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                onClick={() => {
+                  setPickingFolder(false);
+                  setLaunchTarget(null);
+                  requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+              >
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M10 3L5 8l5 5" />
+                </svg>
+                Back
+              </button>
+              <div className="h-4 w-px bg-[var(--border)]" />
+              {!launchTarget.customAgent && <DockIcon art={launchTarget.entry.art} scale={0.95} />}
+              <span className="truncate text-[16px] font-semibold text-[var(--text-primary)]">
+                {launchTarget.label}
+              </span>
+              <span className="ml-auto" />
+              <kbd className="tc-kbd">esc</kbd>
+            </div>
+            <div className="h-px shrink-0 bg-[var(--border)] opacity-70" />
+            <div className="tc-ap -mx-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-1">
+              <div className="mx-auto w-full max-w-[460px]">
+                <AgentLaunchOptions
+                  label={launchTarget.label}
+                  entry={launchTarget.entry}
+                  folders={launchTarget.folders}
+                  profiles={launchTarget.profiles}
+                  pinnedProfile={launchTarget.pinnedProfile}
+                  customAgent={launchTarget.customAgent}
+                  pickingFolder={pickingFolder}
+                  onPickingFolderChange={setPickingFolder}
+                  onLaunch={confirmTrayLaunch}
+                />
+              </div>
+            </div>
+            <div className="h-px shrink-0 bg-[var(--border)] opacity-70" />
+            <div className="flex shrink-0 items-center gap-3.5 text-[12px] text-[var(--text-muted)]">
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="tc-kbd">↵</kbd>
+                Start
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="tc-kbd">↑</kbd>
+                <kbd className="tc-kbd">↓</kbd>
+                {t.dock_tray_move}
+              </span>
+              <span className="flex-1" />
+              <span>Choose folder &amp; profile</span>
+            </div>
+          </div>
+        ) : (
+        <>
         <div className="flex items-center gap-3">
           <AllNodesIcon size={30} />
           <input
@@ -578,7 +739,9 @@ export function NodeTray() {
                       parentEntry={parentEntry}
                       selected={profilesOffset + i === current}
                       onHover={() => setSelected(profilesOffset + i)}
-                      onCreated={close}
+                      onPickLaunch={(entry, prof, reason, missing) =>
+                        pickEntryLaunch(entry, prof.label, reason, missing, prof)
+                      }
                       buttonRef={(el) => {
                         tileRefs.current[profilesOffset + i] = el;
                       }}
@@ -599,7 +762,9 @@ export function NodeTray() {
                     fallbackEntry={fallbackAgentEntry}
                     selected={customAgentsOffset + i === current}
                     onHover={() => setSelected(customAgentsOffset + i)}
-                    onCreated={close}
+                    onPickLaunch={(entry, custom) =>
+                      pickEntryLaunch(entry, custom.name, null, false, undefined, custom)
+                    }
                     buttonRef={(el) => {
                       tileRefs.current[customAgentsOffset + i] = el;
                     }}
@@ -675,6 +840,8 @@ export function NodeTray() {
                 : t.dock_tray_hint}
           </span>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

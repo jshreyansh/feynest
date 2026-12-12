@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReplayTimeline } from "../../shared/sessions";
 import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
 import { useT } from "../i18n/useT";
+import { usePreferencesStore } from "../stores/preferencesStore";
+import { chatFontStyle, ChatTextSizeToast } from "./chat/ChatTextSize";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
 import {
   buildAssistantNodes,
@@ -305,6 +307,7 @@ export function ConversationBody({
   handover?: { cli: string | null; at: string; icon?: string | null } | null;
 }) {
   const t = useT();
+  const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
   const { turns, loading, telemetry, now } = conversation;
   const [briefingOpen, setBriefingOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -318,7 +321,8 @@ export function ConversationBody({
   }, [turns.length, running]);
 
   return (
-    <div ref={scrollRef} className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto px-3 py-2">
+    <div ref={scrollRef} data-chat-surface="" style={chatFontStyle(chatFontScale)} className="tc-conversation-scroll relative min-h-0 flex-1 overflow-y-auto px-3 py-2">
+      <ChatTextSizeToast />
       {handover && (
         <div className="tc-handover">
           <div className="tc-handover-row">

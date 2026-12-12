@@ -1129,6 +1129,7 @@ function XyFlowCanvasInner() {
   return (
     <div
       ref={canvasContainerRef}
+      data-canvas-surface=""
       // Full-bleed. The chrome floats over the canvas rather than squeezing
       // it, so there is no edge for an unpainted corner to appear at.
       // Under the grid view only the dotted background shows: the tiles,

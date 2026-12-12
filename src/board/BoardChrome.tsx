@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
 import { useBoardStore, selectedBoardElements, type BoardStyle, type BoardTool } from "../stores/boardStore";
 import { useCanvasToolStore } from "../stores/canvasToolStore";
 import { useCanvasStore, CHROME_INSET } from "../stores/canvasStore";
@@ -13,6 +14,7 @@ import { BOARD_COLORS, BOARD_COLOR_NAMES, SIZE_STEPS, cssColor } from "./boardMo
 import { BoardIcon, type BoardIconName } from "./BoardIcons";
 import { duplicate, pickTool, setStyleProp } from "./boardActions";
 import { openNote } from "./notes";
+import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
 import { startTaskFromNote } from "../tasks/noteTask";
 
 /**
@@ -171,6 +173,16 @@ function OptionsBody({ ctx }: { ctx: Ctx }) {
           </button>
           <button type="button" className="tc-bd-action" title={t.tb.noteOpen} onClick={() => openNote(el.id)}>
             {t.tb.open}
+          </button>
+          <button
+            type="button"
+            className="tc-bd-icon-btn"
+            data-tile-fullscreen=""
+            title={t.tile_open_full_screen_hint}
+            aria-label={t.tile_open_full_screen}
+            onClick={() => openNodeFullScreen({ kind: "note", id: el.id })}
+          >
+            <Maximize2 size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </>
       )}

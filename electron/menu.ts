@@ -75,9 +75,12 @@ export function createMenu(mainWindow: BrowserWindow, actions: MenuActions) {
               { type: "separator" as const },
             ]
           : []),
-        { role: "resetZoom" as const },
-        { role: "zoomIn" as const },
-        { role: "zoomOut" as const },
+        // Keep View menu zoom items clickable, while letting the renderer's
+        // Cmd+= / Cmd+- / Cmd+0 handler route zoom cleanly to Chat text size,
+        // Browser pages, or Canvas zoom without macOS stealing the keys.
+        { role: "resetZoom" as const, registerAccelerator: false },
+        { role: "zoomIn" as const, registerAccelerator: false },
+        { role: "zoomOut" as const, registerAccelerator: false },
         { type: "separator" as const },
         { role: "togglefullscreen" as const },
       ],

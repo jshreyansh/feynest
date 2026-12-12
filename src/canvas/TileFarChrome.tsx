@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import { Maximize2 } from "lucide-react";
 import { useStore, ViewportPortal } from "@xyflow/react";
+import { useT } from "../i18n/useT";
 import { MOVE_ANYWHERE_BELOW, type AlignGuide } from "./tileMove";
 
 /**
@@ -52,6 +54,7 @@ export function TileFarLabelAt({
   title,
   trailing,
   onOpen,
+  onFullScreen,
   onPointerDown,
 }: {
   zoom: number;
@@ -61,8 +64,12 @@ export function TileFarLabelAt({
   title: string;
   trailing?: ReactNode;
   onOpen?: () => void;
+  /** 1-click full screen in Grid mode directly from the zoomed-out label. */
+  onFullScreen?: () => void;
   onPointerDown?: (e: React.MouseEvent) => void;
 }) {
+  const t = useT();
+  const handleDoubleClick = onOpen ?? onFullScreen;
   return (
     <div
       className="tc-tile-move absolute bottom-full left-0 z-[15]"
@@ -70,17 +77,34 @@ export function TileFarLabelAt({
       onMouseDown={onPointerDown}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        onOpen?.();
+        handleDoubleClick?.();
       }}
     >
       <div
         className="tc-tile-far-label mb-1.5 flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-[13px] font-semibold text-[var(--text-primary)]"
-        style={{ maxWidth: Math.max(48, width * zoom) }}
+        style={{ maxWidth: Math.max(onFullScreen ? 116 : 48, width * zoom) }}
         title={title}
       >
         {icon}
         <span className="min-w-0 truncate">{title}</span>
         {trailing}
+        {onFullScreen && (
+          <button
+            type="button"
+            className="nodrag tc-tile-far-expand -mr-0.5 ml-0.5 inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] transition-colors hover:bg-[var(--border)] hover:text-[var(--text-primary)]"
+            data-tile-fullscreen=""
+            aria-label={t.tile_open_full_screen}
+            title={t.tile_open_full_screen_hint}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onFullScreen();
+            }}
+          >
+            <Maximize2 size={11} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </div>
   );

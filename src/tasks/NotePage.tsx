@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { Minimize2 } from "lucide-react";
 import { useT } from "../i18n/useT";
 import { NOTE_MAX, goToNote, setNoteText, useNote } from "../board/notes";
+import { showOpenNodeOnCanvas } from "../workdesk/workdeskModeSwitch";
 import { useBoardStore } from "../stores/boardStore";
 import { useTasks } from "./taskStore";
 import { openTask } from "./taskActions";
@@ -30,9 +32,22 @@ export function NotePage({ id, onCanvas }: { id: string; onCanvas?: boolean }) {
         {tasks.map((x) => (
           <button key={x.id} type="button" className="tc-tk-btn" data-quiet="true" onClick={() => openTask(x.id)}>{`T-${x.n}`}</button>
         ))}
-        {onCanvas && (
+        {onCanvas ? (
           <button type="button" className="tc-tk-btn" data-quiet="true" onClick={() => goToNote(id)}>
             {t.tb.showOnCanvas}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="tc-tk-btn inline-flex items-center gap-1"
+            data-quiet="true"
+            data-grid-back-canvas=""
+            title={t.grid_back_to_canvas_hint}
+            aria-label={t.grid_back_to_canvas_hint}
+            onClick={() => void showOpenNodeOnCanvas()}
+          >
+            <Minimize2 size={12} strokeWidth={1.8} aria-hidden="true" />
+            <span>{t.grid_back_to_canvas}</span>
           </button>
         )}
         <button type="button" className="tc-tk-btn" data-strong="true" onClick={() => startTaskFromNote(id)}>

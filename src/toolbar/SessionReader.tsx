@@ -24,7 +24,9 @@ import { findTerminal } from "../actions/terminalLookup";
 import { loadHiddenSessions, persistHiddenSessions } from "../components/SessionsPanel";
 import { agentIcon } from "./agentIcons";
 import { ChatThread } from "./chat/ChatThread";
+import { ChatTextSizeControl } from "./chat/ChatTextSize";
 import { SessionChatBody } from "./chat/SessionChat";
+import { openChatHandoff } from "../actions/chatHandoff";
 import { projectName, stamp } from "./chatHistoryModel";
 import {
   READER_TWO_COLUMN_MIN,
@@ -206,6 +208,8 @@ function MoreMenu({ timeline, agent, t, onHidden }: { timeline: ReplayTimeline; 
       </button>
       {open && (
         <div role="menu" aria-label={t.reader_more} className="tc-float absolute right-0 top-9 z-10 w-[280px] p-1.5" style={{ borderRadius: 12 }}>
+          <ChatTextSizeControl />
+          <div className="mx-1 my-1 h-px bg-[var(--border)]" />
           {agent && (
             <button type="button" role="menuitem" className={item} onClick={() => copy(resumeCommand(agent, timeline.sessionId))}>
               <span className="flex min-w-0 flex-col gap-0.5">
@@ -533,7 +537,7 @@ function PastSession({ timeline, onClose, onLive, headerExtra }: { timeline: Rep
   );
 
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 flex-col">
+    <div ref={rootRef} data-chat-surface="" className="flex h-full min-h-0 flex-col">
       <div className={`flex shrink-0 items-center border-b border-[var(--border)] py-3 pr-3 ${layout.compact ? "gap-2 pl-3" : "gap-3 pl-4"}`}>
         {agent && !layout.compact && <AgentTile agent={agent} />}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -621,6 +625,52 @@ function PastSession({ timeline, onClose, onLive, headerExtra }: { timeline: Rep
   );
 }
 
+function LiveMoreMenu({ terminalId, t }: { terminalId: string; t: Dict }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" className={iconButton} data-on={open ? "" : undefined} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} title={t.reader_more} aria-label={t.reader_more}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <circle cx="5" cy="12" r="1.6" />
+          <circle cx="12" cy="12" r="1.6" />
+          <circle cx="19" cy="12" r="1.6" />
+        </svg>
+      </button>
+      {open && (
+        <div role="menu" aria-label={t.reader_more} className="tc-float absolute right-0 top-9 z-10 w-[252px] p-1.5" style={{ borderRadius: 12 }}>
+          <ChatTextSizeControl />
+          <div className="mx-1 my-1 h-px bg-[var(--border)]" />
+          <button
+            type="button"
+            role="menuitem"
+            className="tc-rail-btn flex h-8 w-full items-center gap-2.5 px-2.5 text-left text-[13px] text-[var(--text-primary)]"
+            onClick={() => {
+              setOpen(false);
+              openChatHandoff(terminalId, "manual");
+            }}
+          >
+            <span className="flex w-4 shrink-0 justify-center text-[var(--text-muted)]">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 5.5h10M10.5 3L13 5.5 10.5 8M13 10.5H3M5.5 8L3 10.5 5.5 13" />
+              </svg>
+            </span>
+            <span className="truncate whitespace-nowrap">Continue in another harness…</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** A past session continued in chat, live: the same panel, now with a message box. */
 function LiveSession({ terminalId, onClose }: { terminalId: string; onClose: () => void }) {
   const t = useT();
@@ -636,7 +686,7 @@ function LiveSession({ terminalId, onClose }: { terminalId: string; onClose: () 
   const { terminal } = found;
   const agentName = findAgentAdapter(terminal.type)?.displayName ?? terminal.type;
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 flex-col">
+    <div ref={rootRef} data-chat-surface="" className="flex h-full min-h-0 flex-col">
       <div className={`flex shrink-0 items-center border-b border-[var(--border)] py-3 pr-3 ${compact ? "gap-2 pl-3" : "gap-3 pl-4"}`}>
         {!compact && <AgentTile agent={terminal.type} />}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -667,6 +717,7 @@ function LiveSession({ terminalId, onClose }: { terminalId: string; onClose: () 
             <path d="M8 1.5v2.5M8 12v2.5M1.5 8H4M12 8h2.5" />
           </svg>
         </button>
+        <LiveMoreMenu terminalId={terminalId} t={t} />
         <CloseButton onClose={() => setAsking(true)} t={t} />
       </div>
       {asking && (

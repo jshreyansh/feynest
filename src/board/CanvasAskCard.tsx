@@ -32,10 +32,10 @@ export function CanvasAskCard({ request, show = true, onClose, inTask = false }:
   return (
     <div className="tc-sq-card overflow-hidden border border-[var(--border)] bg-[var(--surface)]">
       <AskHead kind="approval" label={t.canvas_ask_wants[wantsTo(request)](request.name)} title={renamed ? words[0] : name} meta={<span className="inline-flex items-center gap-1.5">{ago(new Date(request.at).toISOString(), now)}{onClose && <CloseButton onClick={onClose} />}</span>} />
-      <p className="px-3 pb-2 pl-[46px] text-[12.5px] leading-snug text-[var(--text-secondary)] empty:hidden [overflow-wrap:anywhere]">
+      <p className="px-3 pb-2 pl-[46px] text-[length:calc(12.5px*var(--chat-scale,1))] leading-snug text-[var(--text-secondary)] empty:hidden [overflow-wrap:anywhere]">
         {renamed ? null : words.join(", ")}
         {task && !inTask && (
-          <button type="button" className="mt-1 block text-[12px] text-[var(--text-metadata)] hover:underline" onClick={() => openTask(task.id)}>
+          <button type="button" className="mt-1 block text-[length:var(--text-sm)] text-[var(--text-metadata)] hover:underline" onClick={() => openTask(task.id)}>
             {t.canvas_ask_on_task(`T-${task.n} ${task.title}`)}
           </button>
         )}
@@ -53,7 +53,7 @@ export function CanvasAskCard({ request, show = true, onClose, inTask = false }:
           ))}
         </div>
       )}
-      {!pictures && <p className="px-3 pb-2 text-[12.5px] text-[var(--text-metadata)]">{t.agent_canvas_gone}</p>}
+      {!pictures && <p className="px-3 pb-2 text-[length:calc(12.5px*var(--chat-scale,1))] text-[var(--text-metadata)]">{t.agent_canvas_gone}</p>}
       {denying ? (
         <AskReply placeholder={t.canvas_ask_deny_note} action={t.canvas_ask_deny} onSend={(note) => void answerCanvasRequest(request.id, "deny", note)} onBack={() => setDenying(false)} />
       ) : (
@@ -110,7 +110,7 @@ export function CanvasAsks({ terminalId, width }: { terminalId: string; width?: 
 }
 function MoreLine({ count }: { count: number }) {
   const t = useT();
-  return <p className="px-3 pt-1 text-[11.5px] text-[var(--text-metadata)]">{t.canvas_ask_more(count)}</p>;
+  return <p className="px-3 pt-1 text-[length:calc(11.5px*var(--chat-scale,1))] text-[var(--text-metadata)]">{t.canvas_ask_more(count)}</p>;
 }
 
 function CloseButton({ onClick }: { onClick: () => void }) {

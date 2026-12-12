@@ -1,5 +1,7 @@
 import { toggleWorkdeskMode } from "../workdesk/workdeskModeSwitch";
 import { useChatDockStore } from "../stores/chatDockStore";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useEffect } from "react";
 import { zoomToFitAllTerminals } from "../canvas/zoomActions";
 import { CHROME_BOTTOM, chromeTop } from "../canvas/floatingChrome";
@@ -57,6 +59,12 @@ import {
   isTerminalShortcutTarget,
   shouldIgnoreShortcutTarget,
 } from "./shortcutTarget";
+import {
+  getLastZoomSurface,
+  isManagedBrowserCardId,
+  recordZoomSurface,
+  resolveZoomTarget,
+} from "./zoomTarget";
 import { snapshotStateWithRefresh } from "../snapshotState";
 import { updateWindowTitle } from "../titleHelper";
 import { panToTerminal } from "../utils/panToTerminal";
@@ -469,56 +477,113 @@ export function useKeyboardShortcuts() {
         }
       }
 
-      // Zoom, of which there are two. A browser node that holds the keyboard
-      // takes Cmd+= / Cmd+- / Cmd+0 for *page* zoom, which reflows the page and
-      // leaves canvas scale alone; everything else falls through to the
-      // Figma-style canvas zoom below. Cmd+1 is not claimed: it means
-      // "canvas at 100%", and a page has no equivalent worth stealing it for.
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !isEditableTarget(e.target)) {
-        // Key first, focus second: this runs on every modified keypress, and
-        // resolving the focused node reads three stores.
+      // Unified zoom routing (⌘= / ⌘− / ⌘0, plus ⌘1 for Canvas 100%):
+      // One rule across Canvas & Grid — zoom follows the last surface the user
+      // clicked or is typing in (Chat text, Browser page, or Canvas), and never
+      // silently zooms the hidden Canvas behind Grid mode.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
         const zoomKey =
-          e.key === "=" || e.key === "+"
+          e.key === "=" || e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd"
             ? "in"
-            : e.key === "-" || e.key === "_"
+            : e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract"
               ? "out"
-              : e.key === "0"
+              : e.key === "0" || e.code === "Digit0" || e.code === "Numpad0"
                 ? "reset"
                 : null;
-        const browserCardId = zoomKey ? getFocusedBrowserCardId() : null;
-        if (browserCardId && zoomKey) {
-          consumeShortcut();
-          if (zoomKey === "reset") resetBrowserNodeZoom(browserCardId);
-          else stepBrowserNodeZoom(browserCardId, zoomKey);
-          return;
-        }
-      }
 
-      // Figma-style canvas zoom: Cmd+0 fit, Cmd+1 100%, Cmd+= / Cmd+-
-      // step. Skip when focus is in an editable target so Monaco /
-      // textareas / inputs keep their own Cmd+0/=/- semantics —
-      // shouldIgnoreShortcutTarget alone doesn't gate these because
-      // the modifier flips its check off.
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !isEditableTarget(e.target)) {
-        if (e.key === "0") {
-          consumeShortcut();
-          fitAllProjects();
-          return;
+        if (zoomKey) {
+          const targetEl =
+            e.target instanceof Element
+              ? e.target
+              : document.activeElement instanceof Element
+                ? document.activeElement
+                : null;
+          const activeEl =
+            document.activeElement instanceof Element ? document.activeElement : null;
+          const targetInsideChat = Boolean(
+            targetEl?.closest("[data-chat-surface]") ||
+              activeEl?.closest("[data-chat-surface]"),
+          );
+          const targetBrowserCardId =
+            targetEl?.closest("[data-browser-card]")?.getAttribute("data-browser-card") ??
+            activeEl?.closest("[data-browser-card]")?.getAttribute("data-browser-card") ??
+            null;
+
+          const workdesk = useWorkdeskViewStore.getState();
+          const dockState = useChatDockStore.getState();
+          const sessionPageOpen =
+            useCanvasPageStore.getState().page === "session" ||
+            useCanvasStore.getState().sessionsOverlayOpen;
+          const fullScreenChatOverlay =
+            (dockState.open && dockState.placement === "full") || sessionPageOpen;
+          const gridOpenBrowserCardId =
+            workdesk.mode === "grid" &&
+            workdesk.openNode?.kind === "browser" &&
+            isManagedBrowserCardId(workdesk.openNode.id)
+              ? workdesk.openNode.id
+              : null;
+          const gridChatTabVisible =
+            workdesk.mode === "grid" &&
+            Boolean(document.querySelector("[data-workdesk-grid] [data-chat-surface]"));
+          const anyChatVisible = Boolean(
+            document.querySelector("[data-chat-surface]"),
+          );
+
+          const resolution = resolveZoomTarget({
+            mode: workdesk.mode,
+            targetInsideChat,
+            targetBrowserCardId,
+            editableTarget: isEditableTarget(e.target),
+            lastSurface: getLastZoomSurface(),
+            anyChatVisible,
+            fullScreenChatOverlay,
+            focusedBrowserCardId: getFocusedBrowserCardId(),
+            gridOpenBrowserCardId,
+            gridChatTabVisible,
+            isManagedBrowserCard: isManagedBrowserCardId,
+          });
+
+          if (resolution.kind === "chat") {
+            consumeShortcut();
+            const prefs = usePreferencesStore.getState();
+            if (zoomKey === "reset") prefs.resetChatFontScale();
+            else prefs.stepChatFontScale(zoomKey);
+            return;
+          }
+          if (resolution.kind === "browser") {
+            consumeShortcut();
+            if (zoomKey === "reset") resetBrowserNodeZoom(resolution.cardId);
+            else stepBrowserNodeZoom(resolution.cardId, zoomKey);
+            return;
+          }
+          if (resolution.kind === "canvas") {
+            consumeShortcut();
+            if (zoomKey === "reset") fitAllProjects();
+            else stepZoomAtCenter(zoomKey);
+            return;
+          }
+          // resolution.kind === "none": editable non-chat target or non-zoomable
+          // Grid pane — consume nothing for editables, or swallow so browser/Electron
+          // doesn't apply page zoom to the whole chrome window.
+          if (!isEditableTarget(e.target)) {
+            consumeShortcut();
+            return;
+          }
         }
-        if (e.key === "1" && !e.shiftKey) {
+
+        // Figma-style Canvas 100% (⌘1): only in Canvas mode when not covered
+        // by full-screen chat and not typing in an editable control.
+        if (
+          e.key === "1" &&
+          !e.shiftKey &&
+          !isEditableTarget(e.target) &&
+          useWorkdeskViewStore.getState().mode === "canvas" &&
+          !(useChatDockStore.getState().open && useChatDockStore.getState().placement === "full") &&
+          useCanvasPageStore.getState().page !== "session" &&
+          !useCanvasStore.getState().sessionsOverlayOpen
+        ) {
           consumeShortcut();
           setZoomToHundred();
-          return;
-        }
-        // Browsers map Cmd++ → Cmd+= and Cmd+- to zoom; we override.
-        if (e.key === "=" || e.key === "+") {
-          consumeShortcut();
-          stepZoomAtCenter("in");
-          return;
-        }
-        if (e.key === "-" || e.key === "_") {
-          consumeShortcut();
-          stepZoomAtCenter("out");
           return;
         }
       }
@@ -597,6 +662,9 @@ export function useKeyboardShortcuts() {
 
       if (matchesShortcut(e, shortcuts.clearFocus)) {
         consumeShortcut();
+        if (useWorkdeskViewStore.getState().mode === "canvas") {
+          recordZoomSurface({ kind: "canvas" });
+        }
         toggleClearFocus();
         return;
       }

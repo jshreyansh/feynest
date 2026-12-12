@@ -812,8 +812,6 @@ export function SettingsModal({ onClose }: Props) {
   const {
     wallpaperLook,
     setWallpaperLook,
-    managerBackgroundImage, setManagerBackgroundImage,
-    managerWallpaperLook, setManagerWallpaperLook,
     canvasBackgroundImage,
     setCanvasBackgroundImage,
     terminalFontSize,
@@ -1227,24 +1225,6 @@ export function SettingsModal({ onClose }: Props) {
                       ]}
                     />
                   </SettingsRow>
-                  <div className="border-t border-[var(--border)] pt-6"><SectionHeader title={t.manager_appearance} subtitle={t.manager_appearance_desc} />
-                  <div className="flex flex-col gap-6">
-                    <SettingsRow label={t.manager_background_image} align="start">
-                      <div className="flex items-center gap-2">
-                        {managerBackgroundImage && <img src={managerBackgroundImage} alt="" className="h-8 w-8 rounded-md object-cover border border-[var(--border)]" />}
-                        <button type="button" className="tc-rail-btn px-2.5 py-1 text-[12px] text-[var(--accent)]" onClick={async () => {
-                          try {
-                            const url = await window.feynest.canvas.pickBackgroundImage();
-                            if (url) setManagerBackgroundImage(url);
-                          } catch (error) {
-                            useNotificationStore.getState().notify("error", String(error));
-                          }
-                        }}>{managerBackgroundImage ? t.canvas_background_image_change : t.canvas_background_image_choose}</button>
-                        {managerBackgroundImage && <button type="button" className="tc-rail-btn px-2.5 py-1 text-[12px]" onClick={() => setManagerBackgroundImage(null)}>{t.canvas_background_image_clear}</button>}
-                      </div>
-                    </SettingsRow>
-                    {managerBackgroundImage && <WallpaperControls manager image={managerBackgroundImage} look={managerWallpaperLook} onChange={setManagerWallpaperLook} />}
-                  </div></div>
 
                   <SettingsRow
                     label={t.canvas_background_image}

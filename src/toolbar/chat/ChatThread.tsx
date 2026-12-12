@@ -37,6 +37,8 @@ import { AgentOrbit } from "../../components/AgentOrbit";
 import { SentAttachments } from "./Attachments";
 import { ChatIdContext, useChatId, ViewedImageCard } from "./ViewedImageCard";
 import { viewedImagePath } from "../../../shared/viewed-image";
+import { usePreferencesStore } from "../../stores/preferencesStore";
+import { chatFontStyle, ChatTextSizeToast } from "./ChatTextSize";
 
 /**
  * The docked chat's conversation with a manager in chat mode (T6), drawn by
@@ -96,14 +98,14 @@ const ReasoningPart: FC<{ text: string; status?: { type: string } }> = ({ text, 
     <div className="py-0.5">
       <button
         type="button"
-        className="flex items-center gap-1.5 text-[12px] italic text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+        className="flex items-center gap-1.5 text-[length:var(--text-sm)] italic text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
         onClick={() => setOpen((v) => !v)}
         disabled={!text}
       >
         {text && <Chevron open={open} />}
         <span className={running ? "tc-live-pip" : undefined}>{running ? t.chat_thinking_now : t.chat_thought}</span>
       </button>
-      {open && text && <div className="mt-1 whitespace-pre-wrap pl-4 text-[12px] italic text-[var(--text-muted)]">{text}</div>}
+      {open && text && <div className="mt-1 whitespace-pre-wrap pl-4 text-[length:var(--text-sm)] italic text-[var(--text-muted)]">{text}</div>}
     </div>
   );
 };
@@ -1032,7 +1034,7 @@ function ApprovalCard({
     <CardFrame floating={floating} glass={glass} inline={inline} label={title}>
       <AskHead kind="approval" label={t.chat_card_approval} title={title} meta={more > 0 ? t.chat_approval_more(more) : undefined} />
       <AskWords>{what}</AskWords>
-      {why && <p className="mx-3 mt-1 text-[12px] leading-snug text-[var(--text-secondary)] [overflow-wrap:anywhere]">{why}</p>}
+      {why && <p className="mx-3 mt-1 text-[length:var(--text-sm)] leading-snug text-[var(--text-secondary)] [overflow-wrap:anywhere]">{why}</p>}
       {denying ? (
         <AskReply placeholder={t.chat_approval_deny_placeholder} action={t.chat_approval_deny} onSend={deny} onBack={() => setDenying(false)} />
       ) : (
@@ -1191,6 +1193,7 @@ export function ChatThread({
   reveal?: { id: string; seq: number } | null;
 }) {
   const t = useT();
+  const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
   const all = useMemo(() => toThreadMessages(transcript.messages), [transcript.messages]);
   // A long session runs to a thousand messages and more: drawing them all
   // at once holds the app up, so the thread starts from the latest.
@@ -1243,7 +1246,12 @@ export function ChatThread({
   return (
     <ChatIdContext.Provider value={chatId}>
     <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
+      <ThreadPrimitive.Root
+        data-chat-surface=""
+        className="relative flex min-h-0 flex-1 flex-col"
+        style={chatFontStyle(chatFontScale)}
+      >
+        <ChatTextSizeToast />
         <ThreadPrimitive.Viewport ref={viewportRef} className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
           {start > 0 && (
             <div className="flex justify-center pb-3">
@@ -1257,7 +1265,7 @@ export function ChatThread({
             </div>
           )}
           <ThreadPrimitive.Empty>
-            <div className="py-8 text-center text-[13px] text-[var(--text-muted)]">{emptyText ?? t.chat_empty}</div>
+            <div className="py-8 text-center text-[length:var(--text-base)] text-[var(--text-muted)]">{emptyText ?? t.chat_empty}</div>
           </ThreadPrimitive.Empty>
           <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
           {transcript.running && !transcript.failure && <WorkingLine agent={agent} transcript={transcript} />}

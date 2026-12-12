@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useT } from "../../i18n/useT";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import type { ChatAttachResult, ChatAttachmentInfo } from "../../../shared/chat-events";
 import { attachChatFiles, attachChatScreenshot, pickChatAttachments } from "../../actions/managerChatMode";
 import { useNotificationStore } from "../../stores/notificationStore";
@@ -141,6 +142,7 @@ export function ComposerBox({
     return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
   }, []);
   useAutoGrow(textRef, value);
+  const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
   const takesDrop = (e: React.DragEvent) => e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes("application/x-feynest-file");
   // Running with nothing typed: the send button stops the turn instead.
   const stopping = running && !!onStop && !canSend;
@@ -290,7 +292,8 @@ export function ComposerBox({
               onSubmit();
             }
           }}
-          className={`block ${compact ? "max-h-32" : "max-h-[min(40vh,22rem)]"} min-h-[1.5rem] w-full resize-none bg-transparent text-[13px] leading-relaxed text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]`}
+          style={{ fontSize: `${+(13 * (chatFontScale / 100)).toFixed(2)}px` }}
+          className={`block ${compact ? "max-h-32" : "max-h-[min(40vh,22rem)]"} min-h-[1.5rem] w-full resize-none bg-transparent leading-relaxed text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]`}
         />
       </label>
       <div className="flex min-w-0 items-center gap-0.5">

@@ -107,8 +107,8 @@ export function QueuedMessages({ terminalId, onSendNow }: { terminalId: string; 
   return (
     <div className="tc-behind flex flex-col">
       {queue.map((q, i) => (
-        <div key={q.id} className="flex items-center gap-2 py-1.5 pl-3.5 pr-2 text-[12px] text-[var(--text-secondary)]">
-          <span className="shrink-0 text-[11.5px] text-[var(--text-muted)]">
+        <div key={q.id} className="flex items-center gap-2 py-1.5 pl-3.5 pr-2 text-[length:var(--text-sm)] text-[var(--text-secondary)]">
+          <span className="shrink-0 text-[length:calc(11.5px*var(--chat-scale,1))] text-[var(--text-muted)]">
             {i === 0 ? t.chat_queued_next : t.chat_queued(i + 1)}
           </span>
           {editing === q.id ? (
@@ -125,13 +125,13 @@ export function QueuedMessages({ terminalId, onSendNow }: { terminalId: string; 
               }}
               onBlur={() => setEditing(null)}
               aria-label={t.chat_queued_edit}
-              className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--text-primary)] outline-none"
+              className="min-w-0 flex-1 bg-transparent text-[length:var(--text-sm)] text-[var(--text-primary)] outline-none"
             />
           ) : (
             <span className="flex min-w-0 flex-1 items-center gap-1.5" title={[q.text, ...(q.attachments ?? []).map((a) => a.name)].filter(Boolean).join("\n")}>
               <span className="min-w-0 truncate">{q.text}</span>
               {q.attachments?.length ? (
-                <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-[var(--text-muted)]">
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
                   <PaperclipIcon size={11} />
                   {q.attachments.length}
                 </span>
@@ -188,7 +188,7 @@ function Ring({ percent, color }: { percent: number; color: string }) {
   const r = 6;
   const length = 2 * Math.PI * r;
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="-rotate-90">
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0 -rotate-90">
       <circle cx="8" cy="8" r={r} fill="none" stroke="var(--border-hover)" strokeWidth="2.2" />
       <circle
         cx="8"
@@ -253,6 +253,7 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
     {terminalId && <ContextSizeChip
       used={transcript.contextStale ? null : transcript.context?.used}
       placement="above"
+      responsive="composer"
       compactBlocked={!transcript.contextControls?.compact ? t.context_compact_unsupported : blocked || compacting ? t.chat_compact_wait : null}
       onCompact={async () => {
         const result = await window.feynest.chat.compact(terminalId);
@@ -285,9 +286,9 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
   // that says so, rather than no meter at all.
   if ((percent === null || !context) && used === undefined && windows.length === 0 && !consumption) {
     return (
-      <span className="flex h-7 shrink-0 items-center gap-1 px-1 text-[11px] text-[var(--text-muted)]" title={t.chat_context_pending} aria-label={t.chat_context_pending}>
+      <span className="flex h-7 shrink-0 items-center gap-1 px-1.5 text-[11px] text-[var(--text-muted)]" title={t.chat_context_pending} aria-label={t.chat_context_pending}>
         <Ring percent={0} color="var(--text-muted)" />
-        <span>–</span>
+        <span className="@max-[340px]:hidden">–</span>
       </span>
     );
   }
@@ -316,7 +317,7 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
     <span className="relative flex shrink-0" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <button
         type="button"
-        className="tc-rail-btn flex h-7 w-7 items-center justify-center"
+        className="tc-rail-btn flex h-7 shrink-0 items-center justify-center gap-1 px-1.5"
         aria-label={label}
         aria-expanded={open}
         onFocus={() => setOpen(true)}
@@ -325,7 +326,7 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
       >
         <Ring percent={used ?? percent ?? 0} color={used !== undefined ? usedTone : tone} />
         {/* The number says it's a meter, not a spinner. */}
-        <span className="ml-1 text-[11px] tabular-nums text-[var(--text-secondary)]">{used !== undefined || percent !== null ? `${Math.round(used ?? percent ?? 0)}%` : "–"}</span>
+        <span className="text-[11px] tabular-nums text-[var(--text-secondary)] @max-[340px]:hidden">{used !== undefined || percent !== null ? `${Math.round(used ?? percent ?? 0)}%` : "–"}</span>
       </button>
       {open && (
         <div
@@ -390,7 +391,7 @@ const STEP_MARK: Record<PlanStep["status"], { mark: string; color: string }> = {
 /** The agent's plan, as a checklist. */
 export function PlanSteps({ steps }: { steps: readonly PlanStep[] }) {
   return (
-    <div className="flex flex-col gap-1 text-[13px]">
+    <div className="flex flex-col gap-1 text-[length:var(--text-base)]">
       {steps.map((step, i) => (
         <div key={i} className="flex gap-2">
           <span className="shrink-0" style={{ color: STEP_MARK[step.status].color }} aria-hidden="true">
@@ -417,12 +418,12 @@ export function PlanCard({ transcript }: { transcript: ChatTranscript }) {
   const current = steps.find((s) => s.status === "active") ?? steps.find((s) => s.status === "pending");
   return (
     <div className="mx-3 mb-2 tc-sq-card border border-[var(--border)] px-3 py-2">
-      <button type="button" className="flex w-full items-center gap-2 text-left text-[12px] text-[var(--text-muted)]" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+      <button type="button" className="flex w-full items-center gap-2 text-left text-[length:var(--text-sm)] text-[var(--text-muted)]" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         <span className="uppercase tracking-[0.06em]">{t.chat_plan}</span>
         <span className="tabular-nums">
           {done}/{steps.length}
         </span>
-        {!open && current && <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-secondary)]">{current.text}</span>}
+        {!open && current && <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] text-[var(--text-secondary)]">{current.text}</span>}
       </button>
       {open && (
         <div className="mt-1.5">
@@ -457,9 +458,9 @@ export function LimitCard({
   const store = useManagerChatStore.getState();
   if (waitUntil) {
     return (
-      <div className="mx-3 mb-2 flex items-center gap-2 tc-sq-card border border-[var(--border)] px-3 py-2 text-[12px] text-[var(--text-muted)]">
+      <div className="mx-3 mb-2 flex items-center gap-2 tc-sq-card border border-[var(--border)] px-3 py-2 text-[length:var(--text-sm)] text-[var(--text-muted)]">
         <span className="min-w-0 flex-1">{t.chat_limit_waiting(resetLabel(waitUntil) ?? "", queued)}</span>
-        <button type="button" className="tc-rail-btn h-7 px-2 text-[12px] text-[var(--text-secondary)]" onClick={() => store.setWaitUntil(terminalId, null)}>
+        <button type="button" className="tc-rail-btn min-h-7 px-2 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]" onClick={() => store.setWaitUntil(terminalId, null)}>
           {t.cancel}
         </button>
       </div>
@@ -473,23 +474,23 @@ export function LimitCard({
   };
   return (
     <div className="mx-3 mb-2 flex flex-col gap-2 tc-sq-card border px-3 py-2.5" style={{ borderColor: "color-mix(in srgb, var(--amber) 40%, transparent)", background: "color-mix(in srgb, var(--amber) 6%, transparent)" }}>
-      <div className="text-[13px] font-medium text-[var(--text-primary)]">{t.chat_limit_title(agentName)}</div>
-      <div className="text-[12px] leading-relaxed text-[var(--text-secondary)]">{resets ? t.chat_limit_body(resets) : t.chat_limit_body_unknown}</div>
+      <div className="text-[length:var(--text-base)] font-medium text-[var(--text-primary)]">{t.chat_limit_title(agentName)}</div>
+      <div className="text-[length:var(--text-sm)] leading-relaxed text-[var(--text-secondary)]">{resets ? t.chat_limit_body(resets) : t.chat_limit_body_unknown}</div>
       <div className="flex flex-wrap gap-1.5">
         <button
           type="button"
-          className="tc-rail-btn h-8 border border-[var(--border-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)]"
+          className="tc-rail-btn min-h-8 border border-[var(--border-hover)] px-3 py-1 text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]"
           onClick={() => openChatHandoff(terminalId, "limit")}
         >
           Continue in another harness…
         </button>
         {handOver && (
-          <button type="button" className="tc-rail-btn h-8 border border-[var(--border)] px-3 text-[12px] text-[var(--text-secondary)]" onClick={handOver.run}>
+          <button type="button" className="tc-rail-btn min-h-8 border border-[var(--border)] px-3 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]" onClick={handOver.run}>
             {handOver.label}
           </button>
         )}
         {resets && (
-          <button type="button" className="tc-rail-btn h-8 border border-[var(--border)] px-3 text-[12px] text-[var(--text-secondary)]" onClick={wait}>
+          <button type="button" className="tc-rail-btn min-h-8 border border-[var(--border)] px-3 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]" onClick={wait}>
             {t.chat_limit_wait(resets)}
           </button>
         )}
@@ -501,7 +502,7 @@ export function LimitCard({
 /** The line where earlier turns were summarized to make room. */
 export function CompactedDivider({ preTokens, t }: { preTokens?: number; t: Dict }) {
   return (
-    <div className="my-3 flex items-center gap-2 text-[11px] text-[var(--text-muted)]" role="separator">
+    <div className="my-3 flex items-center gap-2 text-[length:var(--text-xs)] text-[var(--text-muted)]" role="separator">
       <span className="h-px flex-1 bg-[var(--border)]" />
       {preTokens ? t.chat_compacted_from(formatTokens(preTokens)) : t.chat_compacted}
       <span className="h-px flex-1 bg-[var(--border)]" />

@@ -83,7 +83,7 @@ test("getTerminalHeaderContextLabel falls back to the terminal title when no wor
   assert.equal(getTerminalHeaderContextLabel("   ", "Codex"), "Codex");
 });
 
-test("TerminalTile gives the worktree branch label layout priority over truncation", async () => {
+test("TerminalTile keeps the worktree branch label bounded and hides it on narrow tiles", async () => {
   const terminal: TerminalData = {
     id: "terminal-1",
     title: "Terminal",
@@ -139,13 +139,13 @@ test("TerminalTile gives the worktree branch label layout priority over truncati
   );
 
   assert.ok(match);
-  assert.match(match[1], /\bshrink-0\b/);
-  assert.match(match[1], /\bwhitespace-nowrap\b/);
-  assert.doesNotMatch(match[1], /\btruncate\b/);
-  assert.doesNotMatch(match[1], /max-w-\[9rem\]/);
+  assert.match(match[1], /\bmin-w-0\b/);
+  assert.match(match[1], /\btruncate\b/);
+  assert.match(match[1], /@max-\[480px\]:hidden/);
+  assert.doesNotMatch(match[1], /\bshrink-0\b/);
 });
 
-test("TerminalTile keeps minimize and close controls visible without hover", async () => {
+test("TerminalTile keeps full-screen, minimize and close controls visible without hover", async () => {
   const terminal: TerminalData = {
     id: "terminal-1",
     title: "Terminal",
@@ -194,7 +194,8 @@ test("TerminalTile keeps minimize and close controls visible without hover", asy
     }),
   );
 
-  assert.equal((html.match(/data-visible="always"/g) ?? []).length, 2);
+  assert.equal((html.match(/data-visible="always"/g) ?? []).length, 3);
+  assert.match(html, /data-tile-fullscreen/);
 });
 
 test("withToggledTerminalStarred flips the terminal star state", () => {

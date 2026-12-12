@@ -46,6 +46,9 @@ import { useSessionStore } from "../stores/sessionStore";
 import { openListedLiveChat, openListedPastSession } from "../actions/openSession";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { treeTerminals } from "./liveSessionsModel";
+import { useNotes, openNote } from "../board/notes";
+import { focusCanvasNode } from "../board/canvasGuide";
+import { searchCanvasNotes, type CanvasNoteSearchHit } from "../../shared/canvas-guide";
 
 /**
  * The navigator: the manager, Tasks, then every chat on the workdesk by
@@ -247,9 +250,13 @@ export function ChatList() {
     window.dispatchEvent(new CustomEvent("feynest:history-hidden"));
   };
   const folderMenuProject = folderMenu ? projects.find((p) => p.id === folderMenu.projectId) ?? null : null;
+  const canvasNotes = useNotes();
+  const [notesOpen, setNotesOpen] = useState(true);
+  const [noteMenu, setNoteMenu] = useState<{ x: number; y: number; id: string; title: string } | null>(null);
   // Searching swaps the folders for one flat list of matching chats.
   const q = query.trim();
   const hits = useMemo(() => searchChats(sources, live, past, { query: q, hidden, pastTitle: (e) => pastTitle(e, t) }), [sources, live, past, q, hidden, t]);
+  const noteHits = useMemo(() => searchCanvasNotes(canvasNotes, q), [canvasNotes, q]);
   // Files too: every folder's, listed while the search is open.
   const searchRoots = useMemo(() => searchRootsOf(projects), [projects]);
   const fileFolders = useSearchFileFolders(searching, searchRoots);
@@ -372,6 +379,7 @@ export function ChatList() {
         {q ? (
           <SearchResults
             hits={hits}
+            noteHits={noteHits}
             files={fileHits}
             partialFolders={fileFolders.partial}
             inside={searchRoots.length > 0 ? inside : null}
@@ -572,6 +580,65 @@ export function ChatList() {
             </section>
           );
         })}
+        {canvasNotes.length > 0 && (
+          <section aria-label="Notes" className="mt-3">
+            <button
+              type="button"
+              onClick={() => setNotesOpen((v) => !v)}
+              aria-expanded={notesOpen}
+              className="flex w-full items-center gap-1.5 pb-1 pl-2 pr-1 text-left"
+            >
+              <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 text-[var(--text-muted)] transition-transform duration-quick ${notesOpen ? "" : "-rotate-90"}`} aria-hidden="true">
+                <path d="M4 6l4 4 4-4" />
+              </svg>
+              <span className="tc-eyebrow flex-1">Notes</span>
+              <span className="pr-1 text-[11px] text-[var(--text-muted)]">{canvasNotes.length}</span>
+            </button>
+            {notesOpen && (
+              <div className="flex flex-col gap-px px-0.5">
+                {canvasNotes.map((note) => (
+                  <div
+                    key={note.id}
+                    className="group relative"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setNoteMenu({ x: e.clientX, y: e.clientY, id: note.id, title: note.title });
+                    }}
+                  >
+                    <NavRow
+                      small
+                      icon={
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+                          <path d="M5 6h6M5 9h4" />
+                        </svg>
+                      }
+                      label={note.title}
+                      title={note.title}
+                      selected={page === "note" && useCanvasPageStore.getState().noteId === note.id}
+                      onClick={() => openNote(note.id)}
+                    />
+                    <button
+                      type="button"
+                      title="Show on canvas"
+                      aria-label={`Show ${note.title} on canvas`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        focusCanvasNode({ id: note.id, kind: "note", mode: "canvas", callout: note.title });
+                      }}
+                      className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                        <circle cx="8" cy="8" r="5" />
+                        <circle cx="8" cy="8" r="1.4" fill="currentColor" />
+                      </svg>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
           </>
         )}
       </div>
@@ -660,6 +727,25 @@ export function ChatList() {
           />,
           document.body,
         )}
+      {noteMenu &&
+        createPortal(
+          <ContextMenu
+            x={noteMenu.x}
+            y={noteMenu.y}
+            onClose={() => setNoteMenu(null)}
+            items={[
+              {
+                label: "Open note",
+                onClick: () => openNote(noteMenu.id),
+              },
+              {
+                label: "Show on canvas",
+                onClick: () => focusCanvasNode({ id: noteMenu.id, kind: "note", mode: "canvas", callout: noteMenu.title }),
+              },
+            ]}
+          />,
+          document.body,
+        )}
     </nav>
   );
 }
@@ -688,6 +774,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
  */
 function SearchResults({
   hits,
+  noteHits,
   files,
   partialFolders,
   inside,
@@ -698,6 +785,7 @@ function SearchResults({
   onOpen,
 }: {
   hits: readonly ChatSearchHit[];
+  noteHits: readonly CanvasNoteSearchHit[];
   files: { hits: readonly FileSearchHit[]; total: number };
   /** Folders too large to list whole: only their opened folders are searched. */
   partialFolders: readonly string[];
@@ -712,8 +800,8 @@ function SearchResults({
   const t = useT();
   const [chatsAll, setChatsAll] = useState(false);
   const openFile = useCanvasStore((s) => s.fileEditorPath);
-  const insideBlock = inside && <InsideFiles state={inside} query={query} onRun={onSearchInside} enterRuns={hits.length === 0 && files.hits.length === 0} />;
-  if (hits.length === 0 && files.hits.length === 0) {
+  const insideBlock = inside && <InsideFiles state={inside} query={query} onRun={onSearchInside} enterRuns={hits.length === 0 && noteHits.length === 0 && files.hits.length === 0} />;
+  if (hits.length === 0 && noteHits.length === 0 && files.hits.length === 0) {
     return (
       <div className="flex flex-col gap-px">
         {inside?.kind !== "done" && (
@@ -731,7 +819,49 @@ function SearchResults({
   const chatLimit = files.hits.length > 0 && !chatsAll ? 6 : hits.length;
   return (
     <div className="flex flex-col gap-px">
-      {hits.length > 0 && <div className="tc-eyebrow px-2 pb-1 pt-1">{t.nav_search_chats(hits.length)}</div>}
+      {noteHits.length > 0 && (
+        <>
+          <div className="tc-eyebrow px-2 pb-1 pt-1">Notes ({noteHits.length})</div>
+          <div role="list" aria-label={`Notes (${noteHits.length})`} className="flex flex-col gap-px">
+            {noteHits.map((note) => (
+              <div key={note.id} className="group relative">
+                <button
+                  type="button"
+                  role="listitem"
+                  data-nav-pick=""
+                  title={note.title}
+                  onClick={() => openNote(note.id)}
+                  className="tc-sq-ctl flex h-8 w-full items-center gap-2.5 px-2 pr-8 text-left transition-colors duration-instant hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)]"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-[var(--text-muted)]" aria-hidden="true">
+                    <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+                    <path d="M5 6h6M5 9h4" />
+                  </svg>
+                  <span className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--text-secondary)]">
+                    <Highlighted text={note.title} query={query} />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  title="Show on canvas"
+                  aria-label={`Show ${note.title} on canvas`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    focusCanvasNode({ id: note.id, kind: "note", mode: "canvas", callout: note.title });
+                  }}
+                  className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+                >
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                    <circle cx="8" cy="8" r="5" />
+                    <circle cx="8" cy="8" r="1.4" fill="currentColor" />
+                  </svg>
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {hits.length > 0 && <div className={`tc-eyebrow px-2 pb-1 ${noteHits.length > 0 ? "pt-3" : "pt-1"}`}>{t.nav_search_chats(hits.length)}</div>}
       <div role="list" aria-label={t.nav_search_chats(hits.length)} className="flex flex-col gap-px">
       {hits.slice(0, chatLimit).map((hit) => {
         const selected = isSelected(hit);

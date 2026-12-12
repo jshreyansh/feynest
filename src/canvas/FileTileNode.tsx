@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
 import { type NodeProps } from "@xyflow/react";
 import { TileResizer } from "./TileResizer";
 import { TileFarLabel, TileMoveSurface, useZoomedOut } from "./TileFarChrome";
@@ -6,7 +7,7 @@ import { useT } from "../i18n/useT";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useFileTileStore } from "../stores/fileTileStore";
 import { useProjectStore } from "../stores/projectStore";
-import { openFileInView } from "../actions/openSession";
+import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
 import { flyToBounds } from "../utils/panToTerminal";
 import { FILE_TILE_MIN, removeFileTile } from "../files/fileTileActions";
 import { useFileInfo } from "../files/useFileInfo";
@@ -69,8 +70,14 @@ export function FileTileNode({ data }: NodeProps<FileFlowNode>) {
     <TileResizer minWidth={FILE_TILE_MIN.w} minHeight={FILE_TILE_MIN.h} onResizeEnd={handleResizeEnd} />
     {far && (
       <>
-        <TileFarLabel width={tile.w} icon={<FileKindIcon kind={kind} />} title={fileName(data.path)} onOpen={() => flyToBounds(tile.x, tile.y, tile.w, tile.h)} />
-        <TileMoveSurface onOpen={() => flyToBounds(tile.x, tile.y, tile.w, tile.h)} />
+        <TileFarLabel
+          width={tile.w}
+          icon={<FileKindIcon kind={kind} />}
+          title={fileName(data.path)}
+          onOpen={() => openNodeFullScreen({ kind: "file", path: data.path })}
+          onFullScreen={() => openNodeFullScreen({ kind: "file", path: data.path })}
+        />
+        <TileMoveSurface onOpen={() => openNodeFullScreen({ kind: "file", path: data.path })} />
       </>
     )}
     <div
@@ -78,18 +85,40 @@ export function FileTileNode({ data }: NodeProps<FileFlowNode>) {
       style={{ borderColor: "var(--border)", boxShadow: "var(--shadow-elev-1)" }}
       data-record-node={`file:${tile.id}`}
     >
-      <div className="flex h-[30px] flex-none items-center gap-2 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_35%,var(--surface))] pl-2.5 pr-1" data-scene-box-select-block>
+      <div
+        className="@container flex h-[30px] flex-none items-center gap-2 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_35%,var(--surface))] pl-2.5 pr-1"
+        data-scene-box-select-block
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          openNodeFullScreen({ kind: "file", path: data.path });
+        }}
+      >
         <FileKindIcon kind={kind} />
-        <span className="min-w-0 truncate text-[12px] font-medium text-[var(--text-primary)]" title={data.path}>
+        <span className="min-w-0 truncate text-[12px] font-medium text-[var(--text-primary)] @max-[340px]:flex-1" title={data.path}>
           {fileName(data.path)}
         </span>
         {text?.dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" title={t.file_editor_dirty} />}
-        <span className="tc-mono min-w-0 flex-1 truncate text-[11px] text-[var(--text-muted)]" title={data.path}>
+        <span className="tc-mono min-w-0 flex-1 truncate text-[11px] text-[var(--text-muted)] @max-[340px]:hidden" title={data.path}>
           {folderRelative}
         </span>
         {info?.ok && kind !== "text" && (
-          <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">{formatFileSize(info.size)}</span>
+          <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)] @max-[280px]:hidden">{formatFileSize(info.size)}</span>
         )}
+        <button
+          type="button"
+          className="nodrag tc-rail-btn ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          data-tile-fullscreen=""
+          aria-label={t.tile_open_full_screen}
+          title={t.tile_open_full_screen_hint}
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            openNodeFullScreen({ kind: "file", path: data.path });
+          }}
+        >
+          <Maximize2 size={11} strokeWidth={1.8} aria-hidden="true" />
+        </button>
         <TileMenu path={data.path} tileId={tile.id} canSave={!!text?.dirty} onSave={() => void text?.save()} />
       </div>
       <div
@@ -223,7 +252,7 @@ function TileMenu({ path, tileId, canSave, onSave }: { path: string; tileId: str
               {t.file_editor_save}
             </button>
           )}
-          <button type="button" role="menuitem" className={item} onClick={run(() => openFileInView(path))}>
+          <button type="button" role="menuitem" className={item} onClick={run(() => openNodeFullScreen({ kind: "file", path }))}>
             {t.file_tile_open_full}
           </button>
           <button type="button" role="menuitem" className={item} onClick={run(() => void window.feynest.fileTiles.quickLook(path))}>

@@ -137,6 +137,12 @@ export function toolPhase(name: string, input: Input): Phase {
     case "draw":
     case "change_drawing":
     case "delete_drawing":
+    case "spawn_note":
+    case "update_note":
+    case "focus_node":
+    case "present_tour":
+    case "arrange_nodes":
+    case "group_in_section":
       return { kind: "canvas_draw" };
     case "read_canvas":
     case "list_nodes":

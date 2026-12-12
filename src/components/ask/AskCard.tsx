@@ -45,12 +45,12 @@ export function AskHead({ kind, label, title, meta }: { kind: AskKind; label: Re
       <AskBadge kind={kind} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex items-baseline gap-2">
-          <span className="min-w-0 flex-1 truncate text-[11.5px] font-semibold" style={{ color: kind === "question" ? "var(--text-secondary)" : COLOR[kind] }}>
+          <span className="min-w-0 flex-1 truncate font-semibold" style={{ fontSize: "calc(11.5px * var(--chat-scale, 1))", color: kind === "question" ? "var(--text-secondary)" : COLOR[kind] }}>
             {label}
           </span>
-          {meta && <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--text-metadata)]">{meta}</span>}
+          {meta && <span className="shrink-0 tabular-nums text-[var(--text-metadata)]" style={{ fontSize: "calc(11.5px * var(--chat-scale, 1))" }}>{meta}</span>}
         </span>
-        <span className="text-[13.5px] font-medium leading-snug text-[var(--text-primary)] [overflow-wrap:anywhere]">{title}</span>
+        <span className="font-medium leading-snug text-[var(--text-primary)] [overflow-wrap:anywhere]" style={{ fontSize: "calc(13.5px * var(--chat-scale, 1))" }}>{title}</span>
       </span>
     </div>
   );
@@ -65,8 +65,11 @@ export function AskFoot({ children }: { children: ReactNode }) {
 export function AskWords({ children, mono = true }: { children: ReactNode; mono?: boolean }) {
   return (
     <pre
-      className={`${mono ? "tc-mono text-[12px]" : "font-[inherit] text-[12.5px] leading-relaxed"} tc-ask-words tc-sq-ctl mx-3 mb-1.5 max-h-28 overflow-auto whitespace-pre-wrap bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] px-2.5 py-2 text-[var(--text-primary)] [overflow-wrap:anywhere]`}
-      style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}
+      className={`${mono ? "tc-mono" : "font-[inherit] leading-relaxed"} tc-ask-words tc-sq-ctl mx-3 mb-1.5 max-h-28 overflow-auto whitespace-pre-wrap bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] px-2.5 py-2 text-[var(--text-primary)] [overflow-wrap:anywhere]`}
+      style={{
+        boxShadow: "inset 0 0 0 1px var(--border)",
+        fontSize: mono ? "calc(12px * var(--chat-scale, 1))" : "calc(12.5px * var(--chat-scale, 1))",
+      }}
     >
       {children}
     </pre>
@@ -80,7 +83,7 @@ const TONE: Record<AskTone, CSSProperties> = {
   quiet: {},
 };
 export const askButtonClass = (tone: AskTone) =>
-  `tc-sq-ctl inline-flex h-8 shrink-0 items-center gap-1.5 px-3 text-[12.5px] disabled:opacity-40 ${tone === "primary" ? "font-medium hover:brightness-95" : tone === "secondary" ? "hover:brightness-125" : "text-[var(--text-metadata)] hover:text-[var(--text-primary)]"}`;
+  `tc-sq-ctl inline-flex min-h-8 shrink-0 items-center gap-1.5 px-3 py-1 text-[length:calc(12.5px*var(--chat-scale,1))] disabled:opacity-40 ${tone === "primary" ? "font-medium hover:brightness-95" : tone === "secondary" ? "hover:brightness-125" : "text-[var(--text-metadata)] hover:text-[var(--text-primary)]"}`;
 export const askButtonStyle = (tone: AskTone) => TONE[tone];
 
 export function AskButton({ tone = "secondary", children, ...rest }: { tone?: AskTone } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -116,8 +119,8 @@ export function AskReply({ placeholder, action, onSend, onBack, required = false
             onBack();
           }
         }}
-        className="tc-sq-ctl h-8 min-w-[120px] flex-1 bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] px-2.5 text-[12.5px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
-        style={{ boxShadow: "inset 0 0 0 1px var(--border-hover)" }}
+        className="tc-sq-ctl min-h-8 min-w-[120px] flex-1 bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] px-2.5 py-1 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+        style={{ boxShadow: "inset 0 0 0 1px var(--border-hover)", fontSize: "calc(12.5px * var(--chat-scale, 1))" }}
       />
       {children}
       <AskButton tone="primary" disabled={!ready} onClick={send}>
@@ -141,7 +144,7 @@ export function AskOption({ multi, checked, label, description, recommended, hot
       role={multi ? "checkbox" : "radio"}
       aria-checked={checked}
       onClick={onPick}
-      className="tc-sq-ctl flex min-h-10 w-full items-center gap-2.5 px-2.5 py-1.5 text-left text-[13px] text-[var(--text-primary)] transition-colors"
+      className="tc-sq-ctl flex min-h-10 w-full items-center gap-2.5 px-2.5 py-1.5 text-left text-[length:var(--text-base)] text-[var(--text-primary)] transition-colors"
       style={checked ? { background: "var(--accent-soft)", boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent)" } : { background: "color-mix(in srgb, var(--text-primary) 4%, transparent)" }}
     >
       <span

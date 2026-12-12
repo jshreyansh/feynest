@@ -20,7 +20,6 @@ import { useTasks } from "../tasks/taskStore";
 import { openTask } from "../tasks/taskActions";
 import { COLUMN_COLOR } from "../tasks/taskWords";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
-import { useChatDockStore } from "../stores/chatDockStore";
 import { useLeftChromeInset, useLeftChromeShift } from "../stores/chromeLayout";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import { tabKey, useWorkdeskViewStore, type OpenNode } from "../stores/workdeskViewStore";
@@ -312,18 +311,6 @@ export function WorkdeskView() {
     if (openCard) seenOpen.current = tabKey(openCard);
     else if (openNode && seenOpen.current === tabKey(openNode)) useWorkdeskViewStore.getState().forgetTab(openNode);
   }, [openNode, openCard]);
-  // The grid opens with the manager's chat docked on its left, as the pill
-  // has nowhere to sit over the cards; back on the canvas the chat is left
-  // as it was before.
-  useEffect(() => {
-    if (mode !== "grid") return;
-    const dock = useChatDockStore.getState();
-    const wasOpen = dock.open;
-    dock.setOpen(true);
-    return () => {
-      if (!wasOpen) useChatDockStore.getState().setOpen(false);
-    };
-  }, [mode]);
   const browserIds = useMemo(() => sections.browserGroups.flatMap((g) => g.cards.map((c) => c.id)), [sections]);
   const snapshots = useBrowserSnapshots(browserIds, mode === "grid" && !openCard, 3000);
 
@@ -414,6 +401,7 @@ export function WorkdeskView() {
   return (
     <section
       ref={setPane}
+      data-workdesk-grid=""
       className="tc-float tc-view-in fixed z-[30] flex flex-col overflow-hidden"
       style={{
         left,

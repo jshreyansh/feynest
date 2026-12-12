@@ -56,6 +56,7 @@ import {
 } from "./actions/sceneCardActions";
 import { findBrowserCardByWebContentsId } from "./canvas/browserWebviewRegistry";
 import { installHandoffFocusTracking } from "./canvas/handoffFocus";
+import { installZoomSurfaceTracking, recordZoomSurface } from "./hooks/zoomTarget";
 import {
   openBrowserNodeFind,
   resetBrowserNodeZoom,
@@ -89,8 +90,12 @@ import { keepAgentNamesSettled } from "./tasks/stableAgentNames";
 import { noteEnd, noteEnds, placedTasks } from "./canvas/noteEnds";
 import { noteNotOpened, refusedUnopened } from "./actions/stateGuard";
 import { agentChanges, agentDeletes, agentDraws, applyCanvasRequest } from "./board/agentOps";
+import { arrangeCanvasNodes, focusCanvasNode, groupCanvasNodes, presentCanvasTour } from "./board/canvasGuide";
+import { CanvasTourBar } from "./board/CanvasTourBar";
 import { pictureOfCanvas, readCanvas } from "./board/boardForAgents";
-import { addNote, noteById, notes } from "./board/notes";
+import { addNote, noteById, notes, setNoteText } from "./board/notes";
+import { noteTitle } from "./board/noteStore";
+import type { CanvasArrangeLayout, CanvasArrangeScope, CanvasFocusMode, CanvasGuideNodeKind, CanvasTourStopInput } from "../shared/canvas-guide";
 import { columnOf } from "../shared/task";
 import { visibleCanvasCenter } from "./actions/dockActions";
 import {
@@ -533,6 +538,7 @@ export function App() {
       ({ shortcut, sourceWebContentsId }) => {
         const cardId = findBrowserCardByWebContentsId(sourceWebContentsId);
         if (!cardId) return;
+        recordZoomSurface({ kind: "browser", cardId });
         if (shortcut === "find") openBrowserNodeFind(cardId);
         else if (shortcut === "zoom-in") stepBrowserNodeZoom(cardId, "in");
         else if (shortcut === "zoom-out") stepBrowserNodeZoom(cardId, "out");
@@ -549,6 +555,8 @@ export function App() {
   // Where pasted text came from (SHR-62): which node has focus, and copies
   // made inside browser tiles.
   useEffect(() => installHandoffFocusTracking(), []);
+  // Last-interacted zoom surface (chat / browser / canvas) for ⌘+ / ⌘− / ⌘0.
+  useEffect(() => installZoomSurfaceTracking(), []);
   useEffect(() => installRunStartCheckpoint(), []);
   useEffect(() => installManagerChatListener(), []);
   useEffect(() => initHarnessProfilesStore(), []);
@@ -1358,12 +1366,16 @@ export function App() {
         requesterTerminalId: string;
         body: string;
         position?: { x: number; y: number };
+        open?: boolean;
+        focus?: boolean;
+        callout?: string;
       }) => {
         const found = findTerminal(opts.requesterTerminalId);
         if (!found) return { ok: false, reason: "requester terminal not found" };
         const at = opts.position ?? visibleCanvasCenter();
         const name = found.terminal.customTitle?.trim() || found.terminal.title;
         const id = addNote(opts.body, at, { kind: "agent", agent: found.terminal.type, name, terminalId: found.terminal.id });
+        const title = noteTitle(opts.body);
         recordDecision({
           kind: "spawn",
           node: `note:${id}`,
@@ -1378,7 +1390,158 @@ export function App() {
           { kind: "note", id },
           { origin: "spawn", by: `terminal:${opts.requesterTerminalId}` },
         );
-        return { ok: true, id };
+        if (opts.open) {
+          focusCanvasNode({
+            id,
+            kind: "note",
+            mode: "open",
+            callout: opts.callout,
+            requesterTerminalId: opts.requesterTerminalId,
+          });
+        } else if (opts.focus) {
+          focusCanvasNode({
+            id,
+            kind: "note",
+            mode: "canvas",
+            callout: opts.callout ?? title,
+            requesterTerminalId: opts.requesterTerminalId,
+          });
+        } else {
+          const { notify, dismiss } = useNotificationStore.getState();
+          const toastId = notify("info", `${name} added a note: ${title}`, undefined, "Note", {
+            actions: [
+              {
+                label: "Open",
+                run: () => {
+                  focusCanvasNode({ id, kind: "note", mode: "open", requesterTerminalId: opts.requesterTerminalId });
+                  dismiss(toastId);
+                },
+              },
+              {
+                label: "Show on canvas",
+                run: () => {
+                  focusCanvasNode({ id, kind: "note", mode: "canvas", callout: title, requesterTerminalId: opts.requesterTerminalId });
+                  dismiss(toastId);
+                },
+              },
+            ],
+          });
+        }
+        return { ok: true, id, title, link: `feynest://open/${id}` };
+      },
+
+      updateNote: async (opts: {
+        requesterTerminalId: string;
+        id: string;
+        body: string;
+        append?: boolean;
+        open?: boolean;
+        focus?: boolean;
+        callout?: string;
+      }) => {
+        const existing = noteById(opts.id);
+        if (!existing) {
+          return { ok: false, error: `No note "${opts.id}" exists on this canvas.` };
+        }
+        const nextText = opts.append
+          ? existing.text.trimEnd()
+            ? `${existing.text.trimEnd()}\n\n${opts.body}`
+            : opts.body
+          : opts.body;
+        setNoteText(opts.id, nextText);
+        const title = noteTitle(nextText);
+        if (opts.open) {
+          focusCanvasNode({
+            id: opts.id,
+            kind: "note",
+            mode: "open",
+            callout: opts.callout,
+            requesterTerminalId: opts.requesterTerminalId,
+          });
+        } else if (opts.focus) {
+          focusCanvasNode({
+            id: opts.id,
+            kind: "note",
+            mode: "canvas",
+            callout: opts.callout ?? title,
+            requesterTerminalId: opts.requesterTerminalId,
+          });
+        }
+        return { ok: true, id: opts.id, title, link: `feynest://open/${opts.id}` };
+      },
+
+      focusNode: async (opts: {
+        requesterTerminalId: string;
+        id: string;
+        kind?: CanvasGuideNodeKind;
+        mode?: CanvasFocusMode;
+        callout?: string;
+      }) => {
+        return focusCanvasNode({
+          id: opts.id,
+          kind: opts.kind,
+          mode: opts.mode,
+          callout: opts.callout,
+          requesterTerminalId: opts.requesterTerminalId,
+        });
+      },
+
+      presentTour: async (opts: {
+        requesterTerminalId: string;
+        title?: string;
+        stops: CanvasTourStopInput[];
+        autoPlay?: boolean;
+        stepMs?: number;
+      }) => {
+        return presentCanvasTour({
+          title: opts.title,
+          stops: opts.stops,
+          autoPlay: opts.autoPlay,
+          stepMs: opts.stepMs,
+          requesterTerminalId: opts.requesterTerminalId,
+        });
+      },
+
+      arrangeNodes: async (opts: {
+        requesterTerminalId: string;
+        ids?: string[];
+        scope?: CanvasArrangeScope;
+        layout?: CanvasArrangeLayout;
+        gap?: number;
+        columns?: number;
+        origin?: { x: number; y: number };
+        focus?: boolean;
+      }) => {
+        return arrangeCanvasNodes({
+          ids: opts.ids,
+          scope: opts.scope,
+          layout: opts.layout,
+          gap: opts.gap,
+          columns: opts.columns,
+          origin: opts.origin,
+          focus: opts.focus,
+          requesterTerminalId: opts.requesterTerminalId,
+        });
+      },
+
+      groupInSection: async (opts: {
+        requesterTerminalId: string;
+        ids: string[];
+        title: string;
+        color?: string;
+        arrange?: CanvasArrangeLayout;
+        gap?: number;
+        focus?: boolean;
+      }) => {
+        return groupCanvasNodes({
+          ids: opts.ids,
+          title: opts.title,
+          color: opts.color,
+          arrange: opts.arrange,
+          gap: opts.gap,
+          focus: opts.focus,
+          requesterTerminalId: opts.requesterTerminalId,
+        });
       },
 
       // Backs the connect_nodes MCP tool. A manual wire is a real capability
@@ -1447,6 +1610,7 @@ export function App() {
       {!gridMode && <StatusDigest />}
       {!gridMode && composerEnabled && <ComposerBar />}
       <HandoffDragChip />
+      <CanvasTourBar />
       <NotificationToast />
       <AgentApprovalDialog />
       {globalSearchEnabled && <SearchModal />}

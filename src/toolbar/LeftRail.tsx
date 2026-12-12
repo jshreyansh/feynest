@@ -26,10 +26,11 @@ import { UpdateStatusButton } from "./UpdateStatusButton";
 import { AllNodesIcon } from "./NodeTray";
 import { DOCK_ENTRIES, DockIcon, createFromDock, dockEntry, startWorker, useDockAvailability, workerFolders, type DockEntry, type WorkerFolder } from "./dockEntries";
 import { ContextMenu } from "../components/ContextMenu";
-import { AgentOption, PickerHeading, PickerPopover } from "../agents/AgentPicker";
+import { PickerPopover } from "../agents/AgentPicker";
+import { AgentLaunchOptions, shouldShowLaunchOptions } from "../agents/AgentLaunchOptions";
 import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
-import { isProfileHarnessId, type HarnessProfile, type ModelConnectionView } from "../../shared/harness-profiles";
+import { isProfileHarnessId, type HarnessProfile } from "../../shared/harness-profiles";
 import type { CustomAgentRecord } from "../../shared/custom-agents";
 
 /**
@@ -87,28 +88,6 @@ function HubIcon() {
   );
 }
 
-function FolderRowGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
-    </svg>
-  );
-}
-
-function defaultWorkerFolder(folders: WorkerFolder[]): WorkerFolder | undefined {
-  const { focusedProjectId, focusedWorktreeId } = useProjectStore.getState();
-  return folders.find((f) => f.projectId === focusedProjectId && f.worktreeId === focusedWorktreeId) ?? folders[0];
-}
-
-function folderKey(folder: WorkerFolder): string {
-  return `${folder.projectId}:${folder.worktreeId}`;
-}
-
-/**
- * Clean Folder × Profile launch popover for left-rail agents.
- * - When profiles exist: pick Folder at top (pre-selected to active folder), then Default or any Profile underneath.
- * - When only folders need choosing (0 profiles, or a pinned Profile/Custom CLI): direct 1-click folder list.
- */
 function RailLaunchPopover({
   anchor,
   label,
@@ -128,26 +107,13 @@ function RailLaunchPopover({
   customAgent?: CustomAgentRecord;
   onClose: (refocus: boolean) => void;
 }) {
-  const connections = useHarnessProfilesStore((s) => s.connections);
-  const connectionById = new Map<string, ModelConnectionView>(connections.map((c) => [c.id, c]));
-  const activeFolder = defaultWorkerFolder(folders) ?? folders[0];
-  const [selectedFolderKey, setSelectedFolderKey] = useState<string>(() => (activeFolder ? folderKey(activeFolder) : ""));
   const [pickingFolder, setPickingFolder] = useState(false);
-
-  const selectedFolder = folders.find((f) => folderKey(f) === selectedFolderKey) ?? activeFolder;
-  const activeKey = activeFolder ? folderKey(activeFolder) : "";
-  const showProfileChooser = !pinnedProfile && !customAgent && profiles.length > 0;
-
-  const launch = (folder: WorkerFolder, profile?: HarnessProfile) => {
-    onClose(false);
-    startWorker(entry, folder, profile ?? pinnedProfile, customAgent);
-  };
 
   return (
     <PickerPopover
       anchor={anchor}
       label={label}
-      width={304}
+      width={308}
       beside
       role="menu"
       onClose={onClose}
@@ -159,128 +125,32 @@ function RailLaunchPopover({
         return false;
       }}
     >
-      {showProfileChooser && selectedFolder ? (
-        <>
-          {folders.length > 1 ? (
-            <>
-              <PickerHeading>Folder</PickerHeading>
-              <button
-                type="button"
-                role="menuitem"
-                data-pick=""
-                aria-expanded={pickingFolder}
-                className="tc-ap-fold"
-                onClick={() => setPickingFolder((v) => !v)}
-              >
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M6 4l4 4-4 4" />
-                </svg>
-                <FolderRowGlyph />
-                <span className="min-w-0 flex-1 truncate font-medium text-[var(--text-primary)]">{selectedFolder.label}</span>
-                <span className="text-[11px] text-[var(--text-muted)]">{pickingFolder ? "Done" : "Change"}</span>
-              </button>
-              {pickingFolder && (
-                <div className="tc-ap-list my-1 flex flex-col gap-0.5 rounded-[9px] bg-[color-mix(in_srgb,var(--text-primary)_3.5%,transparent)] p-1">
-                  {folders.map((folder) => {
-                    const key = folderKey(folder);
-                    const isSelected = key === folderKey(selectedFolder);
-                    const isActive = key === activeKey;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        role="menuitem"
-                        data-pick=""
-                        className={`tc-ap-row min-h-[34px] py-1 ${isSelected ? "bg-[var(--surface-hover)]" : ""}`}
-                        onClick={() => {
-                          setSelectedFolderKey(key);
-                          setPickingFolder(false);
-                        }}
-                      >
-                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center text-[var(--text-muted)]">
-                          <FolderRowGlyph />
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-[12.5px]">{folder.label}</span>
-                        {isSelected ? (
-                          <span className="shrink-0 text-[11px] font-medium text-[var(--accent)]">Selected</span>
-                        ) : isActive ? (
-                          <span className="shrink-0 text-[10.5px] text-[var(--text-muted)]">Active</span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              <div className="tc-ap-rule" />
-            </>
-          ) : (
-            <PickerHeading>
-              {label} · {selectedFolder.label}
-            </PickerHeading>
-          )}
-          <AgentOption
-            first
-            role="menuitem"
-            type={entry.terminalType ?? entry.id}
-            name={`${label} (Default)`}
-            detail={`Start in ${selectedFolder.label}`}
-            onPick={() => launch(selectedFolder)}
-          />
-          <div className="tc-ap-rule" />
-          <PickerHeading>Profiles</PickerHeading>
-          <div className="tc-ap-list">
-            {profiles.map((profile) => {
-              const connection = profile.connectionId ? connectionById.get(profile.connectionId) : undefined;
-              const detailParts = [
-                connection?.name,
-                profile.defaultModel ?? connection?.defaultModel,
-                profile.homeDir ? "Isolated account" : undefined,
-              ].filter(Boolean);
-              return (
-                <AgentOption
-                  key={profile.id}
-                  role="menuitem"
-                  type={profile.harnessId}
-                  name={profile.label}
-                  detail={detailParts.length > 0 ? detailParts.join(" · ") : `Start in ${selectedFolder.label}`}
-                  onPick={() => launch(selectedFolder, profile)}
-                />
-              );
-            })}
-          </div>
-        </>
-      ) : (
-        <>
-          <PickerHeading>Start {label} in</PickerHeading>
-          <div className="tc-ap-list">
-            {folders.map((folder, index) => {
-              const key = folderKey(folder);
-              const isActive = key === activeKey;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="menuitem"
-                  data-pick=""
-                  data-first={index === 0 ? "" : undefined}
-                  className="tc-ap-row min-h-[36px]"
-                  onClick={() => launch(folder)}
-                >
-                  <span className="tc-ap-mark text-[var(--text-secondary)]">
-                    <FolderRowGlyph />
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-[13px]">{folder.label}</span>
-                  {isActive && (
-                    <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)]">
-                      Active
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </>
-      )}
+      <div className="tc-ap-subhead px-1.5">
+        {customAgent?.iconUrl ? (
+          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-white/92 p-0.5">
+            <img src={customAgent.iconUrl} alt="" className="h-4 w-4 object-contain" draggable={false} />
+          </span>
+        ) : !customAgent ? (
+          <DockIcon art={entry.art} scale={0.72} />
+        ) : null}
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+          {label}
+        </span>
+      </div>
+      <AgentLaunchOptions
+        label={label}
+        entry={entry}
+        folders={folders}
+        profiles={profiles}
+        pinnedProfile={pinnedProfile}
+        customAgent={customAgent}
+        pickingFolder={pickingFolder}
+        onPickingFolderChange={setPickingFolder}
+        onLaunch={(folder, profile) => {
+          onClose(false);
+          startWorker(entry, folder, profile ?? pinnedProfile, customAgent);
+        }}
+      />
     </PickerPopover>
   );
 }
@@ -319,7 +189,7 @@ function DockRailButton({ entry }: { entry: DockEntry }) {
             return;
           }
           const folders = isAgent && !missing ? workerFolders() : [];
-          if (folders.length > 1 || (folders.length >= 1 && harnessProfiles.length > 0)) {
+          if (shouldShowLaunchOptions({ folders, profiles: harnessProfiles })) {
             setPickerFolders(folders);
             return;
           }
@@ -572,6 +442,9 @@ export function LeftRail() {
   const chatFace = useChatDockStore((s) => s.face);
   const setChatOpen = useChatDockStore((s) => s.setOpen);
   const showChatFace = useChatDockStore((s) => s.showFace);
+  const pillHidden = useChatDockStore((s) => s.pillHidden);
+  const setPillHidden = useChatDockStore((s) => s.setPillHidden);
+  const [chatCtxMenu, setChatCtxMenu] = useState<{ x: number; y: number } | null>(null);
   // The navigator first, then the manager's chat, which carries the
   // "something needs you" dot.
   const conversationOpen = chatOpen;
@@ -640,21 +513,44 @@ export function LeftRail() {
           >
             <NavigatorIcon open={navShown} />
           </button>
-          {/* The workdesk manager's chat. */}
+          {/* The workdesk manager's chat. Right-click toggles the floating canvas bar. */}
           <button
             className={`${buttonCls} text-[var(--text-muted)]`}
             data-lit={conversationOpen ? "" : undefined}
-            title={needsYou > 0 ? `${chatLabel} · ${t.chat_sessions_needs_you(needsYou)}` : chatLabel}
+            title={
+              needsYou > 0
+                ? `${chatLabel} · ${t.chat_sessions_needs_you(needsYou)}`
+                : pillHidden
+                  ? `${chatLabel} · Floating bar minimized`
+                  : chatLabel
+            }
             aria-label={needsYou > 0 ? `${chatLabel} · ${t.chat_sessions_needs_you(needsYou)}` : chatLabel}
             aria-pressed={conversationOpen}
             onClick={() => {
               if (conversationOpen) setChatOpen(false);
               else showChatFace(chatFace);
             }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setChatCtxMenu({ x: e.clientX, y: e.clientY });
+            }}
           >
             <ManagerChatIcon open={conversationOpen} />
             {needsYou > 0 && !conversationOpen && <RailDot color="var(--amber)" />}
           </button>
+          {chatCtxMenu && (
+            <ContextMenu
+              x={chatCtxMenu.x}
+              y={chatCtxMenu.y}
+              onClose={() => setChatCtxMenu(null)}
+              items={[
+                {
+                  label: pillHidden ? "Expand floating bar" : "Minimize floating bar",
+                  onClick: () => setPillHidden(!pillHidden),
+                },
+              ]}
+            />
+          )}
         </div>
         {/* Switches above, tabs below: a gap says they're two kinds. */}
         <div className="relative mt-2.5 flex flex-col items-center gap-0.5">

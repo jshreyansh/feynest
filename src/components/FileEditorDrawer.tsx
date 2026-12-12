@@ -272,6 +272,7 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
 
         <button
           className="tc-meta flex items-center gap-1 px-2 h-6 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+          data-grid-back-canvas={embedded ? "" : undefined}
           onClick={() => showFileOnCanvasFromAnywhere(path)}
           title={t.file_tile_show_on_canvas_hint}
         >

@@ -85,6 +85,15 @@ export type ChatPlacement = "dock" | "float" | "full";
 
 const PLACEMENT_KEY = "feynest.chatDock.placement.v1";
 const FLOAT_KEY = "feynest.chatDock.float.v1";
+const PILL_HIDDEN_KEY = "feynest.chatDock.pillHidden.v1";
+
+function loadPillHidden(): boolean {
+  try {
+    return storage()?.getItem(PILL_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export interface FloatRect {
   x: number;
@@ -210,6 +219,9 @@ interface ChatDockStore {
   setResizing: (resizing: boolean) => void;
   /** At the end of a drag: keeps the width for next time. */
   commitWidth: () => void;
+  /** Whether the user tucked the bottom-center canvas manager pill into the left rail. */
+  pillHidden: boolean;
+  setPillHidden: (hidden: boolean) => void;
 }
 
 export const useChatDockStore = create<ChatDockStore>((set, get) => ({
@@ -300,6 +312,15 @@ export const useChatDockStore = create<ChatDockStore>((set, get) => ({
     } catch {
       // Storage blocked: the width still holds for this session.
     }
+  },
+  pillHidden: loadPillHidden(),
+  setPillHidden: (pillHidden) => {
+    try {
+      storage()?.setItem(PILL_HIDDEN_KEY, pillHidden ? "1" : "0");
+    } catch {
+      // Storage blocked: the preference still holds for this session.
+    }
+    set({ pillHidden });
   },
 }));
 

@@ -1,11 +1,13 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
 import { ViewportPortal, useStore, useStoreApi } from "@xyflow/react";
 import { useBoardStore, selectedBoardElements } from "../stores/boardStore";
 import { useCanvasToolStore } from "../stores/canvasToolStore";
 import { useSelectionStore } from "../stores/selectionStore";
 import { beginCanvasDrag } from "../canvas/canvasDrag";
 import { startGroupMove } from "../canvas/groupMove";
-import { alignRect, ALIGN_SNAP } from "../canvas/tileMove";
+import { alignRect, ALIGN_SNAP, MOVE_ANYWHERE_BELOW } from "../canvas/tileMove";
+import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
 import { hasPrimaryModifier } from "../hooks/shortcutTarget";
 import { screenPointToCanvasPoint } from "../canvas/viewportBounds";
 import { useCanvasStore } from "../stores/canvasStore";
@@ -36,6 +38,7 @@ import { AccessBadge } from "./AccessControls";
 import { accessOf } from "./boardAccess";
 import { CanvasAskPins } from "./CanvasAskPins";
 import { AgentCursors } from "./AgentCursors";
+import { CanvasSpotlight } from "./CanvasSpotlight";
 import { useAgentOps } from "./agentOps";
 import { boardTargetLookup, collectTileRects, publishTileRects, tileRects } from "./boardTargets";
 import { useBrowserCardStore } from "../stores/browserCardStore";
@@ -480,7 +483,7 @@ export const BoardLayer = memo(function BoardLayer() {
   const hoverTimer = useRef<number | null>(null);
   const onPointerOver = useCallback((ev: React.PointerEvent) => {
     const t = ev.target as Element;
-    if (t.closest("[data-board-qc]")) {
+    if (t.closest("[data-board-qc], [data-board-expand]")) {
       if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
       return;
     }
@@ -680,6 +683,11 @@ export const BoardLayer = memo(function BoardLayer() {
       const id = (ev.target as Element).closest("[data-board-el]")?.getAttribute("data-board-el");
       if (!id) return;
       ev.stopPropagation();
+      const targetEl = useBoardStore.getState().elements.find((e) => e.id === id);
+      if (targetEl?.type === "sticky" && useCanvasStore.getState().viewport.scale < MOVE_ANYWHERE_BELOW) {
+        openNodeFullScreen({ kind: "note", id });
+        return;
+      }
       startEditing(id);
     },
     [interactive],
@@ -711,8 +719,33 @@ export const BoardLayer = memo(function BoardLayer() {
           {titles}
           {top}
           <AgentCursors />
+          <CanvasSpotlight />
           <CanvasAskPins />
           {resizable && <ResizeZones e={resizable} />}
+          {qcSource?.type === "sticky" && (
+            <button
+              type="button"
+              className="tc-bd-expand"
+              data-board-expand=""
+              data-tile-fullscreen=""
+              data-scene-box-select-block=""
+              aria-label="Open full screen"
+              title="Open full screen in Grid"
+              style={{
+                left: `${qcSource.x + qcSource.w}px`,
+                top: `calc(${qcSource.y}px - 8px * var(--inv))`,
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                openNodeFullScreen({ kind: "note", id: qcSource.id });
+              }}
+            >
+              <Maximize2 size={11} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          )}
           {qcSource &&
             DIRS.map((d) => {
               const s = qcSource as BoxedElement;

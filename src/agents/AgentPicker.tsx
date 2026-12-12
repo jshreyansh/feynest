@@ -119,8 +119,65 @@ export function PickerHeading({ children, trailing }: { children: ReactNode; tra
   );
 }
 
+/** Strip redundant protocol suffixes like "(Claude API)" for cleaner secondary labels. */
+export function compactConnectionName(name?: string): string | undefined {
+  if (!name) return undefined;
+  return name.replace(/\s*\((Claude|OpenAI)\s+API\)/gi, "").trim() || name;
+}
+
+function RowAffordance({ kind }: { kind: "launch" | "next" }) {
+  return (
+    <svg
+      className="tc-ap-arrow"
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {kind === "launch" ? (
+        <path d="M3.5 8h9M8.5 4l4 4-4 4" />
+      ) : (
+        <path d="M6 3.5L10.5 8 6 12.5" />
+      )}
+    </svg>
+  );
+}
+
 /** An agent that's here. */
-export function AgentOption({ type, iconUrl, name, detail, trailing, first, role, disabled, title, onPick }: { type: string; iconUrl?: string; name: string; detail?: string; trailing?: ReactNode; first?: boolean; role?: "menuitem"; disabled?: boolean; title?: string; onPick: () => void }) {
+export function AgentOption({
+  type,
+  iconUrl,
+  name,
+  badge,
+  detail,
+  trailing,
+  affordance,
+  accentDot,
+  first,
+  role,
+  disabled,
+  title,
+  onPick,
+}: {
+  type: string;
+  iconUrl?: string;
+  name: string;
+  badge?: string;
+  detail?: string;
+  trailing?: ReactNode;
+  affordance?: "launch" | "next";
+  accentDot?: boolean;
+  first?: boolean;
+  role?: "menuitem";
+  disabled?: boolean;
+  title?: string;
+  onPick: () => void;
+}) {
   const iconSrc = iconUrl ?? agentIcon(type);
   return (
     <button
@@ -133,27 +190,37 @@ export function AgentOption({ type, iconUrl, name, detail, trailing, first, role
       className={`tc-ap-row${disabled ? " opacity-50 cursor-default" : ""}`}
       onClick={() => !disabled && onPick()}
     >
-      <span className="tc-ap-mark">
+      <span className="tc-ap-mark relative">
         {iconSrc ? (
           <img
             src={iconSrc}
             alt=""
-            width={18}
-            height={18}
+            width={16}
+            height={16}
             draggable={false}
-            className={iconUrl ? "h-[18px] w-[18px] rounded-[4px] bg-white/90 object-contain p-[2px]" : "rounded-[3px] object-contain"}
+            className={iconUrl ? "h-[16px] w-[16px] rounded-[4px] bg-white/92 object-contain p-[1.5px]" : "h-[16px] w-[16px] rounded-[3px] object-contain"}
           />
         ) : (
-          <span className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-[4px] border border-[var(--border)] text-[10px] font-semibold text-[var(--text-secondary)]">
+          <span className="inline-flex h-[16px] w-[16px] items-center justify-center rounded-[4px] border border-[var(--border)] text-[9.5px] font-semibold text-[var(--text-secondary)]">
             {(name.trim()[0] ?? "A").toUpperCase()}
           </span>
         )}
+        {accentDot && (
+          <span
+            aria-hidden="true"
+            className="absolute -bottom-[2px] -right-[2px] h-[7px] w-[7px] rounded-full border border-[var(--surface)]"
+            style={{ background: "var(--accent)" }}
+          />
+        )}
       </span>
       <span className="tc-ap-words">
-        <span className="truncate">{name}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate">{name}</span>
+          {badge && <span className="tc-ap-badge">{badge}</span>}
+        </span>
         {detail && <span className="tc-ap-detail truncate">{detail}</span>}
       </span>
-      {trailing}
+      {trailing ?? (affordance && !disabled ? <RowAffordance kind={affordance} /> : null)}
     </button>
   );
 }
@@ -184,8 +251,7 @@ export function NewAgentTiles({ role, actionLabel, onPick }: { role?: "menuitem"
         ))}
       </div>
       {enabledProfiles.length > 0 && (
-        <>
-          <div className="tc-ap-rule" />
+        <div className="mt-2">
           <PickerHeading>Profiles</PickerHeading>
           <div className="tc-ap-list">
             {enabledProfiles.map((profile) => {
@@ -204,16 +270,15 @@ export function NewAgentTiles({ role, actionLabel, onPick }: { role?: "menuitem"
               );
             })}
           </div>
-        </>
+        </div>
       )}
       {enabledCustomAgents.length > 0 && (
-        <>
-          <div className="tc-ap-rule" />
+        <div className="mt-2">
           <PickerHeading>ACP &amp; Custom CLIs</PickerHeading>
           <div className="tc-ap-list">
             {enabledCustomAgents.map((agent) => {
               const detailParts = [
-                agent.protocol === "acp" ? "ACP Chat" : "Terminal CLI",
+                agent.protocol === "acp" ? "ACP" : "CLI",
                 agent.source === "acp-registry"
                   ? agent.registryVersion
                     ? `v${agent.registryVersion}`
@@ -227,6 +292,7 @@ export function NewAgentTiles({ role, actionLabel, onPick }: { role?: "menuitem"
                   iconUrl={agent.iconUrl}
                   name={agent.name}
                   detail={detailParts.join(" · ")}
+                  affordance="next"
                   role={role}
                   title={actionLabel(agent.name)}
                   onPick={() => onPick(customDockStub, undefined, agent)}
@@ -234,7 +300,7 @@ export function NewAgentTiles({ role, actionLabel, onPick }: { role?: "menuitem"
               );
             })}
           </div>
-        </>
+        </div>
       )}
     </>
   );
@@ -258,7 +324,7 @@ function NewProfileOption({
   const t = useT();
   const { missing, title } = useDockAvailability(entry);
   const detailParts = [
-    connection?.name,
+    compactConnectionName(connection?.name),
     profile.defaultModel ?? connection?.defaultModel,
     profile.homeDir ? "Isolated account" : undefined,
   ].filter(Boolean);
@@ -273,6 +339,8 @@ function NewProfileOption({
       type={profile.harnessId}
       name={profile.label}
       detail={detail}
+      accentDot
+      affordance="next"
       role={role}
       disabled={missing}
       title={missing ? (title ?? t.agent_not_installed) : actionLabel(profile.label)}
@@ -296,7 +364,7 @@ function NewAgentTile({ entry, role, actionLabel, onPick }: { entry: DockEntry; 
       title={missing ? (title ?? t.agent_not_installed) : actionLabel(name)}
       onClick={() => !missing && onPick(entry)}
     >
-      <DockIcon art={entry.art} />
+      <DockIcon art={entry.art} scale={0.92} />
       <span>{name}</span>
       {missing && <small>{t.agent_not_installed}</small>}
     </button>

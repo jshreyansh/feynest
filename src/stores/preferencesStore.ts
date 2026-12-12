@@ -30,6 +30,17 @@ export interface StoredTerminalSize {
   h: number;
 }
 
+export const CHAT_FONT_SCALE_DEFAULT = 100;
+export const CHAT_FONT_SCALE_MIN = 80;
+export const CHAT_FONT_SCALE_MAX = 160;
+export const CHAT_FONT_SCALE_STEP = 10;
+
+export function clampChatFontScale(value: number): number {
+  if (!Number.isFinite(value)) return CHAT_FONT_SCALE_DEFAULT;
+  const snapped = Math.round(value / CHAT_FONT_SCALE_STEP) * CHAT_FONT_SCALE_STEP;
+  return Math.max(CHAT_FONT_SCALE_MIN, Math.min(CHAT_FONT_SCALE_MAX, snapped));
+}
+
 /** Per-agent persisted preferences (T-97), replacing per-agent top-level toggles. */
 export interface AgentPreference {
   fullAccess?: boolean | null;
@@ -42,6 +53,8 @@ interface PreferencesStore {
   wallpaperLook: WallpaperLook;
   managerBackgroundImage: string | null;
   managerWallpaperLook: WallpaperLook;
+  /** Percentage scale for all agent chat views (80–160, default 100). */
+  chatFontScale: number;
   terminalFontSize: number;
   terminalFontFamily: string;
   terminalRenderer: TerminalRendererMode;
@@ -126,6 +139,9 @@ interface PreferencesStore {
   setAgentSleep: (minutes: number | null) => void;
   setManagerBackgroundImage: (url: string | null) => void;
   setManagerWallpaperLook: (change: Partial<WallpaperLook>) => void;
+  setChatFontScale: (scale: number) => void;
+  stepChatFontScale: (direction: "in" | "out") => void;
+  resetChatFontScale: () => void;
   setWallpaperLook: (change: Partial<WallpaperLook>) => void;
   setAttentionPrefs: (change: Partial<AttentionPrefs>) => void;
   setCanvasBackgroundImage: (url: string | null) => void;
@@ -165,6 +181,8 @@ interface SavedPrefs {
   wallpaperLook: WallpaperLook;
   managerBackgroundImage: string | null;
   managerWallpaperLook: WallpaperLook;
+  /** Percentage scale for all agent chat views (80–160, default 100). */
+  chatFontScale: number;
   terminalFontSize: number;
   terminalFontFamily: string;
   terminalRenderer: TerminalRendererMode;
@@ -436,6 +454,7 @@ function loadPreferences(): SavedPrefs {
         canvasBackgroundImage,
         managerBackgroundImage: typeof parsed.managerBackgroundImage === "string" && parsed.managerBackgroundImage.startsWith("tc-attachment://") ? parsed.managerBackgroundImage : null,
         managerWallpaperLook: sanitizeWallpaperLook({ ...DEFAULT_WALLPAPER_LOOK, ...parsed.managerWallpaperLook, showGrid: false }),
+        chatFontScale: typeof parsed.chatFontScale === "number" ? clampChatFontScale(parsed.chatFontScale) : CHAT_FONT_SCALE_DEFAULT,
         wallpaperLook: sanitizeWallpaperLook(parsed.wallpaperLook),
         terminalFontSize: fontSize,
         terminalFontFamily: fontFamily,
@@ -479,6 +498,7 @@ function loadPreferences(): SavedPrefs {
     canvasBackgroundImage: null,
     managerBackgroundImage: null,
     managerWallpaperLook: { ...DEFAULT_WALLPAPER_LOOK, showGrid: false },
+    chatFontScale: CHAT_FONT_SCALE_DEFAULT,
     wallpaperLook: DEFAULT_WALLPAPER_LOOK,
     terminalFontSize: DEFAULT_FONT_SIZE,
     terminalFontFamily: "geist-mono",
@@ -601,6 +621,7 @@ function getSaveState(state: PreferencesStore): SavedPrefs {
     canvasBackgroundImage: state.canvasBackgroundImage,
     managerBackgroundImage: state.managerBackgroundImage,
     managerWallpaperLook: state.managerWallpaperLook,
+    chatFontScale: state.chatFontScale,
     wallpaperLook: state.wallpaperLook,
     terminalFontSize: state.terminalFontSize,
     terminalFontFamily: state.terminalFontFamily,
@@ -644,6 +665,7 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
   canvasBackgroundImage: initialPrefs.canvasBackgroundImage,
   managerBackgroundImage: initialPrefs.managerBackgroundImage,
   managerWallpaperLook: initialPrefs.managerWallpaperLook,
+  chatFontScale: initialPrefs.chatFontScale,
   wallpaperLook: initialPrefs.wallpaperLook,
   terminalFontSize: initialPrefs.terminalFontSize,
   terminalFontFamily: initialPrefs.terminalFontFamily,
@@ -737,6 +759,19 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
   setManagerWallpaperLook: (change) => {
     set({ managerWallpaperLook: sanitizeWallpaperLook({ ...get().managerWallpaperLook, ...change, showGrid: false }) });
     savePreferences(getSaveState(get()));
+  },
+  setChatFontScale: (value) => {
+    const chatFontScale = clampChatFontScale(value);
+    if (get().chatFontScale === chatFontScale) return;
+    set({ chatFontScale });
+    savePreferences(getSaveState({ ...get(), chatFontScale }));
+  },
+  stepChatFontScale: (direction) => {
+    const delta = direction === "in" ? CHAT_FONT_SCALE_STEP : -CHAT_FONT_SCALE_STEP;
+    get().setChatFontScale(get().chatFontScale + delta);
+  },
+  resetChatFontScale: () => {
+    get().setChatFontScale(CHAT_FONT_SCALE_DEFAULT);
   },
   setWallpaperLook: (change) => {
     const wallpaperLook = sanitizeWallpaperLook({ ...get().wallpaperLook, ...change });

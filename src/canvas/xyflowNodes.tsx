@@ -11,6 +11,7 @@ import {
   useTerminalRuntimeStore,
 } from "../terminal/terminalRuntimeStore";
 import { panToTerminal } from "../utils/panToTerminal";
+import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
 import { type TerminalFlowNode, type CanvasFlowNode } from "./nodeProjection";
 import { TaskNode } from "./TaskNode";
 import { FileTileNode } from "./FileTileNode";
@@ -250,9 +251,10 @@ function TerminalNode({ data }: NodeProps<TerminalFlowNode>) {
             width={terminal.width}
             icon={agentIcon(terminal.type) ? <img src={agentIcon(terminal.type)} alt="" className="h-4 w-4 shrink-0 object-contain" draggable={false} /> : undefined}
             title={terminal.customTitle || terminal.title || terminal.type}
-            onOpen={() => panToTerminal(data.terminalId)}
+            onOpen={() => openNodeFullScreen({ kind: "terminal", id: data.terminalId, projectId: data.projectId, worktreeId: data.worktreeId })}
+            onFullScreen={() => openNodeFullScreen({ kind: "terminal", id: data.terminalId, projectId: data.projectId, worktreeId: data.worktreeId })}
           />
-          <TileMoveSurface onOpen={() => panToTerminal(data.terminalId)} />
+          <TileMoveSurface onOpen={() => openNodeFullScreen({ kind: "terminal", id: data.terminalId, projectId: data.projectId, worktreeId: data.worktreeId })} />
         </>
       )}
     </div>

@@ -24,7 +24,9 @@ import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 
 const notifyFailure = (error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
 import { useManagerChatStore, useTakeChatNote } from "../../stores/managerChatStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import { openChatHandoff } from "../../actions/chatHandoff";
+import { chatFontStyle } from "./ChatTextSize";
 
 /**
  * A chat with one session that isn't the manager: a past session continued
@@ -108,6 +110,7 @@ export function ChatComposer({
 /** The conversation, its waiting approvals and the message box. */
 export function SessionChatBody({ terminalId, agent, compact = false }: { terminalId: string; agent: string; compact?: boolean }) {
   const t = useT();
+  const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
   const transcript = useManagerTranscript(terminalId);
   const started = useRef(false);
   // After a restart, or opened from its node: catch up, and start its agent
@@ -134,7 +137,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
   };
   useQueueSender(terminalId, transcript, sendNow);
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-chat-body="">
+    <div className="flex min-h-0 flex-1 flex-col" data-chat-body="" data-chat-surface="" style={chatFontStyle(chatFontScale)}>
       <div className="flex shrink-0 justify-end px-3 pt-1.5 empty:hidden">
         <StartedWithMemory terminalId={terminalId} variant="chat" />
       </div>

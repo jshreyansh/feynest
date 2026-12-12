@@ -2,13 +2,15 @@ import { useRef, useState } from "react";
 import { useT } from "../i18n/useT";
 import { addBrowser, addNote, addTask, addTerminal } from "../actions/dockActions";
 import { NewAgentTiles, PickerHeading, PickerPopover } from "../agents/AgentPicker";
-import { DockIcon, dockEntry } from "../toolbar/dockEntries";
+import { AgentLaunchOptions, shouldShowLaunchOptions } from "../agents/AgentLaunchOptions";
+import { DockIcon, dockEntry, workerFolders, type DockEntry, type WorkerFolder } from "../toolbar/dockEntries";
+import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
+import { isProfileHarnessId, type HarnessProfile } from "../../shared/harness-profiles";
+import type { CustomAgentRecord } from "../../shared/custom-agents";
 import { useIdentityStore } from "../stores/identityStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import type { OpenNode } from "../stores/workdeskViewStore";
 import type { TerminalType } from "../types";
-import type { HarnessProfile } from "../../shared/harness-profiles";
-import type { CustomAgentRecord } from "../../shared/custom-agents";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import { useIdentityManagerStore } from "../stores/identityManagerStore";
 import { orderedBrowserProfiles } from "./browserProfileModel";
@@ -20,11 +22,37 @@ import { isGuestProfile, profileSwatch } from "../browser/profileColor";
  * opens in its tab.
  */
 
-type Step = "root" | "browsers" | "new";
+type Step = "root" | "agent" | "browsers" | "new";
 
-function ProfileAvatar({ id, name }: { id: string; name: string }) {
+interface PendingAgentLaunch {
+  entry: DockEntry;
+  label: string;
+  folders: WorkerFolder[];
+  profiles: HarnessProfile[];
+  pinnedProfile?: HarnessProfile;
+  customAgent?: CustomAgentRecord;
+}
+
+function ProfileAvatar({ id, name, compact = false }: { id: string; name: string; compact?: boolean }) {
   const swatch = profileSwatch(id);
-  return <span aria-hidden="true" className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-[14px] font-semibold" style={isGuestProfile(id) ? { border: "1.5px dashed var(--text-muted)", color: "var(--text-muted)" } : { background: swatch.soft, color: swatch.color, boxShadow: `inset 0 0 0 1px ${swatch.color}` }}>{isGuestProfile(id) ? "" : (name.trim()[0] ?? "?").toUpperCase()}</span>;
+  const size = compact ? "h-[26px] w-[26px] text-[11.5px]" : "h-[30px] w-[30px] text-[12.5px]";
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-flex ${size} shrink-0 items-center justify-center rounded-full font-semibold`}
+      style={
+        isGuestProfile(id)
+          ? { border: "1.5px dashed var(--text-muted)", color: "var(--text-muted)" }
+          : {
+              background: swatch.soft,
+              color: swatch.color,
+              boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${swatch.color} 52%, transparent)`,
+            }
+      }
+    >
+      {isGuestProfile(id) ? "" : (name.trim()[0] ?? "?").toUpperCase()}
+    </span>
+  );
 }
 
 function Row({ onClick, children, more }: { onClick: () => void; children: React.ReactNode; more?: boolean }) {
@@ -51,20 +79,30 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
   const [open, updateOpen] = useState(false);
   const setOpen = (next: boolean) => { updateOpen(next); onOpenChange?.(next); };
   const [step, setStep] = useState<Step>("root");
+  const [pendingAgent, setPendingAgent] = useState<PendingAgentLaunch | null>(null);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const allHarnessProfiles = useHarnessProfilesStore((s) => s.profiles);
   const identities = useIdentityStore((s) => s.identities);
   const activeIdentityId = useIdentityStore((s) => s.activeIdentityId);
   const cards = useBrowserCardStore((s) => s.cards);
   const [profileName, setProfileName] = useState("");
   const done = (node: OpenNode | null) => {
     setOpen(false);
+    setPendingAgent(null);
+    setPickingFolder(false);
     if (node) onAdded(node);
     else useNotificationStore.getState().notify("warn", t.workdesk_add_no_project);
   };
-  const terminal = (type: TerminalType, profile?: HarnessProfile, customAgent?: CustomAgentRecord) => {
+  const terminal = (
+    type: TerminalType,
+    profile?: HarnessProfile,
+    customAgent?: CustomAgentRecord,
+    where?: { projectId: string; worktreeId: string },
+  ) => {
     const id = addTerminal(
       customAgent ? "custom" : type,
-      undefined,
+      where,
       customAgent
         ? { customAgentId: customAgent.id, title: customAgent.name, role: customAgent.name }
         : profile
@@ -72,6 +110,40 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
           : undefined,
     );
     done(id ? { kind: "terminal", id } : null);
+  };
+  const pickAgentOrTerminal = (
+    entry: DockEntry,
+    profile?: HarnessProfile,
+    customAgent?: CustomAgentRecord,
+  ) => {
+    const folders = workerFolders();
+    const harnessProfiles =
+      !profile && !customAgent && entry.group === "agents" && isProfileHarnessId(entry.terminalType)
+        ? selectEnabledProfiles(allHarnessProfiles, entry.terminalType)
+        : [];
+    if (
+      shouldShowLaunchOptions({
+        folders,
+        profiles: harnessProfiles,
+        pinnedProfile: profile,
+        customAgent,
+      })
+    ) {
+      setPendingAgent({
+        entry,
+        label: customAgent ? customAgent.name : profile ? profile.label : entry.label(t),
+        folders,
+        profiles: harnessProfiles,
+        pinnedProfile: profile,
+        customAgent,
+      });
+      setPickingFolder(false);
+      setStep("agent");
+      return;
+    }
+    if (customAgent || entry.terminalType) {
+      terminal(entry.terminalType ?? "custom", profile, customAgent);
+    }
   };
   const shell = dockEntry("shell");
   const browser = dockEntry("browser");
@@ -83,7 +155,17 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
     if (!profileName.trim()) return;
     openProfile(useIdentityStore.getState().createIdentity(profileName));
   };
-  const allProfiles = <button type="button" role="menuitem" data-pick="" className="ml-auto shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-[12px] hover:bg-[var(--surface-hover)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--accent)]" onClick={() => setStep("browsers")}>{t.workdesk_add_all_profiles(profiles.length)} ›</button>;
+  const allProfiles = (
+    <button
+      type="button"
+      role="menuitem"
+      data-pick=""
+      className="ml-auto shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+      onClick={() => setStep("browsers")}
+    >
+      {t.workdesk_add_all_profiles(profiles.length)} ›
+    </button>
+  );
 
   return (
     <div ref={ref} className="relative shrink-0">
@@ -96,6 +178,8 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
         title={t.workdesk_add}
         onClick={() => {
           setStep("root");
+          setPendingAgent(null);
+          setPickingFolder(false);
           setProfileName("");
           setOpen(!open);
         }}
@@ -109,37 +193,72 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
           anchor={ref.current}
           role="menu"
           label={t.workdesk_add}
-          width={336}
+          width={344}
           beside={vertical}
           sideAnchor={vertical ? ref.current.closest("nav") : undefined}
           align={vertical ? "left" : "right"}
           onClose={(refocus) => {
             setOpen(false);
+            setPendingAgent(null);
+            setPickingFolder(false);
             if (refocus) ref.current?.querySelector("button")?.focus();
           }}
           onEscape={() => {
-            if (step !== "root") setStep("root");
-            return step !== "root";
+            if (step === "agent" && pickingFolder) {
+              setPickingFolder(false);
+              return true;
+            }
+            if (step !== "root") {
+              setStep("root");
+              setPendingAgent(null);
+              return true;
+            }
+            return false;
           }}
         >
           {step !== "root" && (
-            <button
-              type="button"
-              role="menuitem"
-              data-pick=""
-              className="tc-eyebrow tc-rail-btn mb-1 flex h-7 w-full items-center gap-1.5 px-2 hover:text-[var(--text-primary)]"
-              onClick={() => setStep(step === "new" ? "browsers" : "root")}
-            >
-              <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M10 3L5 8l5 5" />
-              </svg>
-              {t.workdesk_add_browser_profile}
-            </button>
+            <div className="tc-ap-subhead">
+              <button
+                type="button"
+                role="menuitem"
+                data-pick=""
+                aria-label="Back"
+                className="tc-ap-back"
+                onClick={() => {
+                  if (step === "new") setStep("browsers");
+                  else {
+                    setStep("root");
+                    setPendingAgent(null);
+                    setPickingFolder(false);
+                  }
+                }}
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M10 3.5L5.5 8 10 12.5" />
+                </svg>
+              </button>
+              {step === "agent" && pendingAgent && (
+                pendingAgent.customAgent?.iconUrl ? (
+                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-white/92 p-0.5">
+                    <img src={pendingAgent.customAgent.iconUrl} alt="" className="h-4 w-4 object-contain" draggable={false} />
+                  </span>
+                ) : !pendingAgent.customAgent ? (
+                  <DockIcon art={pendingAgent.entry.art} scale={0.72} />
+                ) : null
+              )}
+              <span className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                {step === "agent"
+                  ? (pendingAgent?.label ?? t.workdesk_add_agent)
+                  : step === "new"
+                    ? t["identity.manager.newIdentity"]
+                    : t.workdesk_add_browser_profile}
+              </span>
+            </div>
           )}
           {step === "root" && (
             <>
               <PickerHeading>{t.workdesk_add_agent}</PickerHeading>
-              <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry, profile, customAgent) => (customAgent || entry.terminalType) && terminal(entry.terminalType ?? "custom", profile, customAgent)} />
+              <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry, profile, customAgent) => pickAgentOrTerminal(entry, profile, customAgent)} />
               <div className="tc-ap-rule" />
               {profiles.length > 1 ? <>
                 <PickerHeading trailing={allProfiles}>{t.dock_browser}</PickerHeading>
@@ -150,50 +269,80 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
               </> : <>
                 <div className="flex items-center">
                   <Row onClick={() => profiles.length ? openProfile(profiles[0].id) : setStep("new")}>
-                    <span className="tc-ap-mark"><DockIcon art={browser.art} scale={0.75} /></span>
-                    {t.dock_browser}<span className="ml-auto truncate text-[12px] text-[var(--text-metadata)]">{profiles[0]?.name ?? t["identity.manager.newIdentity"]}</span>
+                    <span className="tc-ap-mark"><DockIcon art={browser.art} scale={0.7} /></span>
+                    {t.dock_browser}<span className="ml-auto truncate text-[11.5px] font-normal text-[var(--text-muted)]">{profiles[0]?.name ?? t["identity.manager.newIdentity"]}</span>
                   </Row>
                   {allProfiles}
                 </div>
                 <div className="tc-ap-rule" />
               </>}
-              <Row onClick={() => terminal("shell")}>
-                <span className="tc-ap-mark">
-                  <DockIcon art={shell.art} scale={0.7} />
-                </span>
-                {t.dock_terminal}
-              </Row>
-              <Row
-                onClick={() => {
-                  setOpen(false);
-                  addTask();
-                }}
-              >
-                <span className="tc-ap-mark">
-                  <DockIcon art={task.art} scale={0.7} />
-                </span>
-                {t.dock_task}
-              </Row>
-              <Row
-                onClick={() => {
-                  setOpen(false);
-                  done({ kind: "note", id: addNote() });
-                }}
-              >
-                <span className="tc-ap-mark">
-                  <DockIcon art={note.art} scale={0.7} />
-                </span>
-                {t.dock_note}
-              </Row>
+              <div className="tc-ap-actions" data-pick-row="">
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-pick=""
+                  className="tc-ap-action"
+                  onClick={() => pickAgentOrTerminal(shell)}
+                >
+                  <DockIcon art={shell.art} scale={0.56} />
+                  <span className="truncate">{t.dock_terminal}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-pick=""
+                  className="tc-ap-action"
+                  onClick={() => {
+                    setOpen(false);
+                    addTask();
+                  }}
+                >
+                  <DockIcon art={task.art} scale={0.56} />
+                  <span className="truncate">{t.dock_task}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-pick=""
+                  className="tc-ap-action"
+                  onClick={() => {
+                    setOpen(false);
+                    done({ kind: "note", id: addNote() });
+                  }}
+                >
+                  <DockIcon art={note.art} scale={0.56} />
+                  <span className="truncate">{t.dock_note}</span>
+                </button>
+              </div>
             </>
+          )}
+          {step === "agent" && pendingAgent && (
+            <AgentLaunchOptions
+              label={pendingAgent.label}
+              entry={pendingAgent.entry}
+              folders={pendingAgent.folders}
+              profiles={pendingAgent.profiles}
+              pinnedProfile={pendingAgent.pinnedProfile}
+              customAgent={pendingAgent.customAgent}
+              pickingFolder={pickingFolder}
+              onPickingFolderChange={setPickingFolder}
+              onLaunch={(folder, chosenProfile) =>
+                terminal(
+                  pendingAgent.customAgent ? "custom" : (pendingAgent.entry.terminalType ?? "shell"),
+                  chosenProfile ?? pendingAgent.pinnedProfile,
+                  pendingAgent.customAgent,
+                  folder,
+                )
+              }
+            />
           )}
           {step === "browsers" && <>
             <div className="tc-ap-list">
             {profiles.map((profile) => (
               <Row key={profile.id} onClick={() => openProfile(profile.id)}>
-                <ProfileAvatar id={profile.id} name={profile.name} />
+                <ProfileAvatar id={profile.id} name={profile.name} compact />
                 <span className="truncate">{profile.name}</span>
-                {profile.id === activeIdentityId && <span className="ml-auto text-[11px] text-[var(--text-muted)]">{t.workdesk_add_default_profile}</span>}
+                {profile.id === activeIdentityId && <span className="tc-ap-badge ml-auto">{t.workdesk_add_default_profile}</span>}
               </Row>
             ))}
             </div>

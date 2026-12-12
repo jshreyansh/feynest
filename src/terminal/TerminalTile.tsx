@@ -6,7 +6,7 @@ import { openFolderPlace } from "../actions/folderTools";
 import { StartedWithMemory } from "../components/StartedWithMemory";
 import { lazy, Suspense, useEffect, useRef, useCallback, useState } from "react";
 import { createPortal } from "react-dom";
-import { Search, Undo2 } from "lucide-react";
+import { Maximize2, Search, Undo2 } from "lucide-react";
 import type { TerminalData } from "../types";
 import { activateTerminalInScene } from "../actions/sceneSelectionActions";
 import {
@@ -29,6 +29,7 @@ import { useResolvedTerminalRuntimeState } from "../stores/terminalRuntimeStateS
 import { useT } from "../i18n/useT";
 import { getComposerAdapter } from "./cliConfig";
 import { panToTerminal } from "../utils/panToTerminal";
+import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
 import { panToWorktree } from "../utils/panToWorktree";
 import { focusWorktreeInScene } from "../actions/sceneSelectionActions";
 import { requestSummary, useIsSummarizing } from "./summaryScheduler";
@@ -340,11 +341,14 @@ export function TerminalTile({
     worktreeName,
     terminal.title,
   );
-  const zoomIntoTerminalFromOverview = useCallback(() => {
-    activateTerminalInScene(projectId, worktreeId, terminal.id);
-    panToTerminal(terminal.id);
+  const openFullScreen = useCallback(() => {
     useViewportFocusStore.getState().setZoomedOutTerminalId(null);
+    openNodeFullScreen({ kind: "terminal", id: terminal.id, projectId, worktreeId });
   }, [projectId, terminal.id, worktreeId]);
+
+  const zoomIntoTerminalFromOverview = useCallback(() => {
+    openFullScreen();
+  }, [openFullScreen]);
 
   const focusTerminalInOverview = useCallback(() => {
     activateTerminalInScene(projectId, worktreeId, terminal.id);
@@ -916,7 +920,7 @@ export function TerminalTile({
       onWheel={(e) => e.stopPropagation()}
     >
       <div
-        className="tc-tile-header relative flex items-center gap-2 px-3 py-2 select-none shrink-0"
+        className="tc-tile-header @container relative flex items-center gap-1.5 px-2.5 py-2 select-none shrink-0"
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -924,11 +928,7 @@ export function TerminalTile({
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          if (isOverviewMode) {
-            zoomIntoTerminalFromOverview();
-            return;
-          }
-          panToTerminal(terminal.id);
+          openFullScreen();
         }}
       >
         {terminal.origin !== "agent" && (
@@ -938,16 +938,16 @@ export function TerminalTile({
           />
         )}
         <span
-          className="text-[11px] font-medium"
+          className="shrink-0 whitespace-nowrap text-[11px] font-medium"
           style={{ color: config.color, fontFamily: '"Geist Mono", monospace' }}
         >
           {config.label}
         </span>
         <HierarchyBadges terminal={terminal} />
         <BypassBadge terminal={terminal} />
-        <TerminalContextChip terminal={terminal} projectId={projectId} worktreeId={worktreeId} />
+        <TerminalContextChip terminal={terminal} projectId={projectId} worktreeId={worktreeId} responsive="tile" />
         <span
-          className="shrink-0 whitespace-nowrap text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--border)] rounded px-1 py-0.5 transition-colors duration-quick cursor-pointer"
+          className="min-w-0 max-w-[140px] truncate text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--border)] rounded px-1 py-0.5 transition-colors duration-quick cursor-pointer @max-[480px]:hidden"
           style={{ fontFamily: '"Geist Mono", monospace' }}
           title={headerContextLabel}
           onMouseDown={(e) => e.stopPropagation()}
@@ -969,6 +969,7 @@ export function TerminalTile({
           summarizing={isSummarizing}
           // In Grid the tab's own name box takes the rename shortcut.
           listenForRename={!gridMode}
+          className="min-w-[60px]"
           beforeEdit={() => {
             if (!isOverviewMode) return false;
             zoomIntoTerminalFromOverview();
@@ -976,10 +977,16 @@ export function TerminalTile({
           }}
         />
         {activityHeatmapEnabled && (
-          <ActivitySparkline terminalId={terminal.id} />
+          <span className="shrink-0 @max-[480px]:hidden">
+            <ActivitySparkline terminalId={terminal.id} />
+          </span>
         )}
-        <div className="flex items-center gap-0.5">
-          {!terminal.chatMode && !terminal.jobSource && !terminal.minimized && <StartedWithMemory terminalId={terminal.id} variant="tile" />}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {!terminal.chatMode && !terminal.jobSource && !terminal.minimized && (
+            <span className="shrink-0 @max-[450px]:hidden">
+              <StartedWithMemory terminalId={terminal.id} variant="tile" />
+            </span>
+          )}
           {switchable && !terminal.minimized && (
             <AgentModeSwitch terminalId={terminal.id} type={terminal.type} customAgentId={terminal.customAgentId} chatMode={!!terminal.chatMode} busy={agentBusy} size="tile" />
           )}
@@ -1036,6 +1043,22 @@ export function TerminalTile({
               </svg>
             </button>
           )}
+          <button
+            type="button"
+            className="tc-tile-action text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 rounded-md hover:bg-[var(--border)]"
+            data-visible="always"
+            data-tile-fullscreen=""
+            aria-label={t.tile_open_full_screen}
+            title={t.tile_open_full_screen_hint}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              openFullScreen();
+            }}
+          >
+            <Maximize2 size={10} strokeWidth={1.8} aria-hidden="true" />
+          </button>
           <button
             className="tc-tile-action text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 rounded-md hover:bg-[var(--border)]"
             data-visible="always"
@@ -1290,17 +1313,30 @@ export function TerminalTile({
                     ...(chatSession ? [] : [{ type: "separator" as const }]),
                   ]
                 : []),
+              {
+                label: t.tile_open_full_screen,
+                onClick: openFullScreen,
+              },
               ...(chatSession
                 ? [
-
-                    {
-                      label: t.chat_tile_open_grid,
-                      onClick: () => {
-                        activateTerminalInScene(projectId, worktreeId, terminal.id, { focusInput: false });
-                        void import("../workdesk/workdeskModeSwitch").then((m) => m.showGridOnFocusedNode());
-                      },
-                    },
                     { label: t.chat_tile_close, onClick: handleClose },
+                    { type: "separator" as const },
+                    {
+                      label: `Increase text size (${usePreferencesStore.getState().chatFontScale}%)`,
+                      onClick: () => usePreferencesStore.getState().stepChatFontScale("in"),
+                    },
+                    {
+                      label: "Decrease text size",
+                      onClick: () => usePreferencesStore.getState().stepChatFontScale("out"),
+                    },
+                    ...(usePreferencesStore.getState().chatFontScale !== 100
+                      ? [
+                          {
+                            label: "Reset text size (100%)",
+                            onClick: () => usePreferencesStore.getState().resetChatFontScale(),
+                          },
+                        ]
+                      : []),
                     { type: "separator" as const },
                   ]
                 : []),

@@ -44,6 +44,8 @@ function Chip({
   selected,
   onPick,
   hideLabelClass,
+  shrinkable = false,
+  badgeDot = false,
   itemIcon,
   labelNode,
   footer,
@@ -56,6 +58,10 @@ function Chip({
   onPick: (id: string) => void;
   /** The container width under which only the icon shows. */
   hideLabelClass: string;
+  /** Whether the chip label may ellipsize before collapsing to icon-only (true for long model names; false for short Mode/Effort labels so they never crush to a 1px sliver). */
+  shrinkable?: boolean;
+  /** Subtle indicator dot shown when a companion status text (e.g. "from next turn") is collapsed at narrow widths. */
+  badgeDot?: boolean;
   /** Shown at the start of each item in the menu: the model chip's provider mark. */
   itemIcon?: ReactNode | ((item: Item) => ReactNode);
   /** What the chip says, when it's more than its label (the model with its effort). */
@@ -77,12 +83,12 @@ function Chip({
     return () => window.removeEventListener("mousedown", close);
   }, [open]);
   return (
-    <span ref={ref} className="relative inline-flex min-w-0">
+    <span ref={ref} className={`relative inline-flex ${shrinkable ? "min-w-0 shrink" : "shrink-0"}`}>
       {/* No arrow: the chip itself is the control. It reads as one by its
           hover and open fill, the pointer, and the menu it opens above. */}
       <button
         type="button"
-        className="tc-sq-ctl flex h-7 min-w-0 cursor-pointer items-center gap-1.5 px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] aria-expanded:bg-[var(--surface-hover)] aria-expanded:text-[var(--text-primary)]"
+        className={`tc-sq-ctl flex h-7 cursor-pointer items-center gap-1.5 px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] aria-expanded:bg-[var(--surface-hover)] aria-expanded:text-[var(--text-primary)] ${shrinkable ? "min-w-0 max-w-[190px]" : "shrink-0 whitespace-nowrap"}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${title}: ${label}`}
@@ -95,7 +101,14 @@ function Chip({
         }}
       >
         <span className="flex shrink-0 items-center">{icon}</span>
-        <span className={`min-w-0 truncate ${hideLabelClass}`}>{labelNode ?? label}</span>
+        <span className={`${shrinkable ? "min-w-0 truncate" : "whitespace-nowrap"} ${hideLabelClass}`}>{labelNode ?? label}</span>
+        {badgeDot && (
+          <span
+            aria-hidden="true"
+            className="hidden h-1.5 w-1.5 shrink-0 rounded-full @max-[540px]:inline-block"
+            style={{ background: "var(--cyan)" }}
+          />
+        )}
       </button>
       {open && (
         <div
@@ -331,10 +344,10 @@ function ConnectionModelChip({
   };
 
   return (
-    <span ref={ref} className="relative inline-flex min-w-0">
+    <span ref={ref} className="relative inline-flex min-w-0 shrink">
       <button
         type="button"
-        className="tc-sq-ctl flex h-7 min-w-0 cursor-pointer items-center gap-1.5 px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] aria-expanded:bg-[var(--surface-hover)] aria-expanded:text-[var(--text-primary)]"
+        className="tc-sq-ctl flex h-7 min-w-0 max-w-[190px] cursor-pointer items-center gap-1.5 px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] aria-expanded:bg-[var(--surface-hover)] aria-expanded:text-[var(--text-primary)]"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${title}: ${matchedLabel}`}
@@ -552,20 +565,21 @@ export function ComposerSettings({ terminalId, transcript, agent }: { terminalId
   if (!view) return null;
   const modeId = view.mode?.id ?? null;
   return (
-    <span className="flex min-w-0 items-center">
+    <span className="flex min-w-0 flex-1 items-center gap-0.5">
       {view.modes.length > 0 && (
         <Chip
           icon={<span style={{ color: modeWarns(modeId) ? "var(--red)" : undefined }}><ModeIcon mode={modeId} /></span>}
           label={view.mode ? (view.mode.short ?? view.mode.label) : t.chat_settings_mode}
-          title={t.chat_settings_mode}
+          title={view.stillIn ? `${t.chat_settings_mode} (${t.chat_mode_next_turn})` : t.chat_settings_mode}
           items={view.modes}
           selected={modeId}
           onPick={(id) => void configureChat(terminalId, { mode: id })}
-          hideLabelClass="@max-[260px]:hidden"
+          hideLabelClass="@max-[390px]:hidden"
+          badgeDot={Boolean(view.stillIn)}
         />
       )}
       {view.stillIn && (
-        <span className="ml-1 shrink-0 whitespace-nowrap text-[11px] text-[var(--text-muted)] @max-[320px]:hidden" title={t.chat_mode_next_turn_title(view.stillIn.label)}>
+        <span className="ml-0.5 shrink-0 whitespace-nowrap text-[11px] text-[var(--text-muted)] @max-[540px]:hidden" title={t.chat_mode_next_turn_title(view.stillIn.label)}>
           {t.chat_mode_next_turn}
         </span>
       )}
@@ -592,6 +606,7 @@ export function ComposerSettings({ terminalId, transcript, agent }: { terminalId
             selected={view.model?.id ?? null}
             onPick={(id) => void configureChat(terminalId, { model: id })}
             hideLabelClass="@max-[300px]:hidden"
+            shrinkable
           />
         )
       )}
@@ -603,7 +618,7 @@ export function ComposerSettings({ terminalId, transcript, agent }: { terminalId
           items={view.efforts.map((e) => ({ id: e, label: effortLabel(e, t) }))}
           selected={view.effort}
           onPick={(id) => void configureChat(terminalId, { effort: id })}
-          hideLabelClass="@max-[340px]:hidden"
+          hideLabelClass="@max-[460px]:hidden"
         />
       )}
     </span>

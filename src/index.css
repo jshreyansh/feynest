@@ -1564,10 +1564,10 @@ a.tc-kbd[data-dragover="true"] {
 .tc-chat-md h4 {
   color: var(--text-primary);
 }
-.tc-chat-md h1 { font-size: 1.3em; margin: 1.2em 0 0.5em; }
-.tc-chat-md h2 { font-size: 1.15em; margin: 1.15em 0 0.45em; }
-.tc-chat-md h3 { font-size: 1.02em; margin: 1em 0 0.35em; }
-.tc-chat-md h4 { font-size: 1em; margin: 0.9em 0 0.3em; }
+.tc-chat-md h1 { font-size: 1.3em !important; margin: 1.2em 0 0.5em; }
+.tc-chat-md h2 { font-size: 1.15em !important; margin: 1.15em 0 0.45em; }
+.tc-chat-md h3 { font-size: 1.04em !important; margin: 1em 0 0.35em; }
+.tc-chat-md h4 { font-size: 1em !important; margin: 0.9em 0 0.3em; }
 .tc-chat-md > :first-child { margin-top: 0; }
 .tc-chat-md p { margin: 0.55em 0; }
 .tc-chat-md ul,
@@ -2654,11 +2654,11 @@ a.tc-kbd[data-dragover="true"] {
 
 /* A browser's header (BrowserCard): round buttons, one pill for the address
    and what's true of the page, whose profile it is, the menu and close. */
-.tc-br-head { position: relative; display: flex; flex: none; height: 44px; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.tc-br-head { container-type: inline-size; position: relative; display: flex; flex: none; height: 44px; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .tc-br-btn { display: inline-flex; width: 30px; height: 30px; flex: none; align-items: center; justify-content: center; border-radius: 999px; color: var(--text-metadata); transition: background-color var(--duration-instant) var(--ease-out-soft); }
 .tc-br-btn:hover:not(:disabled), .tc-br-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--text-primary) 9%, transparent); color: var(--text-primary); }
 .tc-br-btn:disabled { color: var(--text-faint); cursor: default; }
-.tc-br-address { display: flex; min-width: 0; height: 32px; flex: 1; align-items: center; gap: 8px; margin: 0 6px; padding: 0 6px 0 11px; border-radius: 999px; background: var(--bg); box-shadow: inset 0 0 0 1px transparent; cursor: text; }
+.tc-br-address { display: flex; min-width: 72px; height: 32px; flex: 1; align-items: center; gap: 8px; margin: 0 6px; padding: 0 6px 0 11px; border-radius: 999px; background: var(--bg); box-shadow: inset 0 0 0 1px transparent; cursor: text; }
 .tc-br-address:hover { background: color-mix(in srgb, var(--bg) 88%, var(--text-primary)); }
 .tc-br-address:focus-within { background: var(--bg); box-shadow: inset 0 0 0 1.5px var(--border-hover); }
 .tc-br-url { display: block; min-width: 0; height: 100%; flex: 1; overflow: hidden; border: 0; background: none; padding: 0; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-metadata); outline: none; cursor: text; }
@@ -2669,6 +2669,20 @@ button.tc-br-in:hover { background: color-mix(in srgb, var(--text-primary) 9%, t
 .tc-br-profile { display: inline-flex; height: 30px; min-width: 30px; flex: none; align-items: center; justify-content: center; gap: 7px; border-radius: 999px; font-size: 12px; color: var(--text-metadata); }
 .tc-br-profile[data-wide] { max-width: 170px; padding: 0 10px 0 4px; }
 .tc-br-profile:hover { background: color-mix(in srgb, var(--text-primary) 9%, transparent); }
+@container (max-width: 500px) {
+  .tc-br-level-name { display: none; }
+  .tc-br-btn.tc-br-level { width: 30px; padding: 0; gap: 0; }
+}
+@container (max-width: 440px) {
+  .tc-br-forward { display: none; }
+  .tc-br-profile[data-guest] { max-width: 30px; padding: 0; gap: 0; }
+  .tc-br-profile-guest-label { display: none; }
+  .tc-br-profile[data-wide]:not([data-guest]) { max-width: 96px; }
+}
+@container (max-width: 350px) {
+  .tc-br-back { display: none; }
+  .tc-br-address { margin: 0 3px; padding: 0 4px 0 8px; gap: 5px; }
+}
 /* An agent driving this page (electron/browser-service.ts): who, and Stop. */
 .tc-br-driven { position: absolute; z-index: 3; top: 6px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 16px); padding: 4px 4px 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--surface) 92%, transparent); box-shadow: 0 0 0 1px var(--border), 0 4px 14px rgb(0 0 0 / 0.18); font-size: 12px; color: var(--text-primary); backdrop-filter: blur(8px); }
 .tc-br-driven-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--cyan, #22b8cf); animation: tc-br-driven-pulse 1.6s steps(6, jump-none) infinite; /* loop-frame-rate */ }

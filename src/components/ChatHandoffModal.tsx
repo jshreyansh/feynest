@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRightLeft, RotateCcw, Search, Sparkles, Terminal, X } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, Check, ChevronDown, RotateCcw, Search, Sparkles, Terminal, X } from "lucide-react";
 import {
   buildHandoffBrief,
   collectHandoffTargets,
@@ -22,9 +22,9 @@ import { agentIcon } from "../toolbar/agentIcons";
 function reasonBadge(reason: HandoffReason): { label: string; color: string } | null {
   switch (reason) {
     case "limit":
-      return { label: "Usage limit reached", color: "var(--amber)" };
+      return { label: "Usage limit", color: "var(--amber)" };
     case "error":
-      return { label: "Recovered from error", color: "var(--red)" };
+      return { label: "Recovered", color: "var(--red)" };
     case "context":
       return { label: "Large context", color: "var(--amber)" };
     case "manual":
@@ -32,19 +32,53 @@ function reasonBadge(reason: HandoffReason): { label: string; color: string } | 
   }
 }
 
-function TargetIcon({ target }: { target: HandoffTarget }) {
+function compactSubtitle(target: HandoffTarget): string {
+  if (target.kind === "harness") return "Default CLI";
+  return target.subtitle
+    .replace(/\s*\((Claude|OpenAI)\s+API\)/gi, "")
+    .replace(/\s*·\s*/g, " · ")
+    .trim();
+}
+
+function TargetIcon({ target, size = "md" }: { target: HandoffTarget; size?: "sm" | "md" }) {
+  const box = size === "sm" ? "h-4 w-4 rounded-[4px]" : "h-7 w-7 rounded-[8px]";
+  const img = size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4";
   if (target.iconUrl) {
     return (
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-white/90 p-0.5">
-        <img src={target.iconUrl} alt="" className="h-4 w-4 object-contain" />
+      <span className={`inline-flex shrink-0 items-center justify-center bg-white/92 p-0.5 ${box}`}>
+        <img src={target.iconUrl} alt="" className={`${img} object-contain`} draggable={false} />
       </span>
     );
   }
   const builtIn = agentIcon(target.terminalType);
   if (builtIn) {
-    return <img src={builtIn} alt="" className="h-4 w-4 shrink-0 object-contain" />;
+    return (
+      <span
+        className={`inline-flex shrink-0 items-center justify-center ${
+          size === "sm"
+            ? box
+            : `${box} bg-[color-mix(in_srgb,var(--text-primary)_5.5%,transparent)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--border)_65%,transparent)]`
+        }`}
+      >
+        <img src={builtIn} alt="" className={`${img} rounded-[3px] object-contain`} draggable={false} />
+      </span>
+    );
   }
-  return <Terminal size={14} className="shrink-0 text-[var(--text-muted)]" />;
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center bg-[color-mix(in_srgb,var(--text-primary)_5.5%,transparent)] text-[var(--text-muted)] ${box}`}
+    >
+      <Terminal size={size === "sm" ? 11 : 13} />
+    </span>
+  );
+}
+
+function SourceIcon({ terminalType }: { terminalType?: string }) {
+  const builtIn = terminalType ? agentIcon(terminalType) : undefined;
+  if (builtIn) {
+    return <img src={builtIn} alt="" className="h-3.5 w-3.5 shrink-0 rounded-[3px] object-contain" draggable={false} />;
+  }
+  return <Terminal size={11} className="shrink-0 text-[var(--text-muted)]" />;
 }
 
 export function ChatHandoffModalHost() {
@@ -116,6 +150,7 @@ function ChatHandoffModal({
 
   const [brief, setBrief] = useState(generated.prompt);
   const [edited, setEdited] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(true);
 
   // Sync regenerated brief when manager toggle changes and user hasn't manually edited.
   useEffect(() => {
@@ -149,7 +184,7 @@ function ChatHandoffModal({
     const customItems = filteredTargets.filter((t) => t.kind === "custom");
     return [
       { id: "profile", title: "Profiles", items: profileItems },
-      { id: "harness", title: "Built-in Harnesses", items: harnessItems },
+      { id: "harness", title: "Built-in", items: harnessItems },
       { id: "custom", title: "ACP & Custom CLIs", items: customItems },
     ].filter((g) => g.items.length > 0);
   }, [filteredTargets]);
@@ -189,13 +224,14 @@ function ChatHandoffModal({
   const statsParts = [
     generated.stats.userTurns > 0 ? `${generated.stats.userTurns} turn${generated.stats.userTurns === 1 ? "" : "s"}` : null,
     generated.stats.filesCount > 0 ? `${generated.stats.filesCount} file${generated.stats.filesCount === 1 ? "" : "s"}` : null,
-    generated.stats.hasPlan ? "plan included" : null,
-    generated.stats.hasPendingPrompt ? "pending request included" : null,
+    generated.stats.hasPlan ? "plan" : null,
+    generated.stats.hasPendingPrompt ? "pending prompt" : null,
   ].filter(Boolean);
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[120] flex items-center justify-center p-4"
+      style={{ backgroundColor: "var(--scrim)", backdropFilter: "blur(3px)" }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -204,42 +240,54 @@ function ChatHandoffModal({
         role="dialog"
         aria-modal="true"
         aria-label="Continue in another harness"
-        className="tc-float flex max-h-[86vh] w-full max-w-[580px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+        className="tc-float tc-enter-fade-up flex max-h-[86vh] w-full max-w-[568px] flex-col overflow-hidden"
+        style={{
+          borderRadius: 18,
+          background: "color-mix(in srgb, var(--surface) 97%, var(--bg))",
+          borderColor: "var(--border)",
+        }}
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--text-primary)]">
-              <ArrowRightLeft size={14} />
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                  Continue in another harness
-                </h2>
-                {badge && (
-                  <span
-                    className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
-                    style={{
-                      color: badge.color,
-                      background: `color-mix(in srgb, ${badge.color} 12%, transparent)`,
-                      border: `1px solid color-mix(in srgb, ${badge.color} 30%, transparent)`,
-                    }}
-                  >
-                    {badge.label}
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 truncate text-[12px] text-[var(--text-muted)]">
-                From {sourceLabel}
-                {sourceModel ? ` · ${sourceModel}` : ""}
-              </p>
+        <div className="flex items-start justify-between gap-3 px-5 pb-3.5 pt-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                Continue in another harness
+              </h2>
+              {badge && (
+                <span
+                  className="rounded-full px-2 py-[2px] text-[10.5px] font-medium"
+                  style={{
+                    color: badge.color,
+                    background: `color-mix(in srgb, ${badge.color} 12%, transparent)`,
+                    border: `1px solid color-mix(in srgb, ${badge.color} 28%, transparent)`,
+                  }}
+                >
+                  {badge.label}
+                </span>
+              )}
+            </div>
+            {/* Live source -> destination route */}
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)]">
+              <span className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)] px-2 py-0.5 text-[var(--text-secondary)]">
+                <SourceIcon terminalType={found?.terminal.type} />
+                <span className="truncate">{sourceLabel}</span>
+              </span>
+              <ArrowRight size={11} className="shrink-0 text-[var(--text-muted)]" />
+              {selectedTarget ? (
+                <span className="inline-flex max-w-[240px] items-center gap-1.5 rounded-md bg-[color-mix(in_srgb,var(--accent)_13%,transparent)] px-2 py-0.5 font-medium text-[var(--text-primary)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--accent)_28%,transparent)]">
+                  <TargetIcon target={selectedTarget} size="sm" />
+                  <span className="truncate">{selectedTarget.label}</span>
+                </span>
+              ) : (
+                <span className="text-[var(--text-muted)]">Select destination</span>
+              )}
             </div>
           </div>
           <button
             type="button"
-            className="tc-rail-btn flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            className="tc-rail-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             onClick={onClose}
             aria-label="Close"
           >
@@ -247,40 +295,50 @@ function ChatHandoffModal({
           </button>
         </div>
 
+        <div className="h-px shrink-0 bg-[var(--border)] opacity-75" />
+
         {/* Body */}
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
-          {/* Target Picker */}
+        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4">
+          {/* Destination Picker */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                Target harness or profile
-              </span>
+              <span className="tc-eyebrow">Destination</span>
               {targets.length > 6 && (
-                <div className="relative w-48">
-                  <Search size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+                <div className="relative w-44">
+                  <Search size={11.5} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
                   <input
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Filter targets…"
-                    className="h-7 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] pl-7 pr-2 text-[11.5px] text-[var(--text-primary)] outline-none focus:border-[var(--border-hover)]"
+                    placeholder="Filter…"
+                    className="h-6 w-full rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_75%,transparent)] pl-7 pr-6 text-[11.5px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-hover)]"
                   />
+                  {query && (
+                    <button
+                      type="button"
+                      aria-label="Clear filter"
+                      onClick={() => setQuery("")}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <X size={10} />
+                    </button>
+                  )}
                 </div>
               )}
             </div>
 
-            <div className="flex max-h-[210px] flex-col gap-3 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5">
+            <div className="flex max-h-[308px] flex-col gap-2.5 overflow-y-auto rounded-xl bg-[color-mix(in_srgb,var(--bg)_68%,transparent)] p-2 ring-1 ring-inset ring-[var(--border)]">
               {grouped.length === 0 ? (
-                <div className="py-4 text-center text-[12px] text-[var(--text-muted)]">
+                <div className="py-5 text-center text-[12px] text-[var(--text-muted)]">
                   No matching harnesses or profiles.
                 </div>
               ) : (
                 grouped.map((group) => (
                   <div key={group.id} className="flex flex-col gap-1">
-                    <div className="px-1 text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                    <div className="px-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.07em] text-[var(--text-muted)]">
                       {group.title}
                     </div>
-                    <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                       {group.items.map((item) => {
                         const active = selectedTarget?.key === item.key;
                         return (
@@ -288,30 +346,51 @@ function ChatHandoffModal({
                             key={item.key}
                             type="button"
                             onClick={() => setSelectedKey(item.key)}
-                            className="flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors"
+                            aria-pressed={active}
+                            className={`group flex items-center gap-2.5 rounded-[10px] border px-2.5 py-2 text-left transition-all duration-quick ${
+                              item.isCurrent && !active ? "opacity-75 hover:opacity-100" : ""
+                            }`}
                             style={{
-                              borderColor: active ? "var(--accent)" : "var(--border)",
+                              borderColor: active
+                                ? "color-mix(in srgb, var(--accent) 80%, transparent)"
+                                : "color-mix(in srgb, var(--border) 80%, transparent)",
                               background: active
-                                ? "color-mix(in srgb, var(--accent) 10%, transparent)"
-                                : "var(--surface)",
+                                ? "color-mix(in srgb, var(--accent) 12%, var(--surface))"
+                                : "color-mix(in srgb, var(--surface) 88%, transparent)",
+                              boxShadow: active
+                                ? "inset 0 1px 0 rgba(255,255,255,0.06)"
+                                : "none",
                             }}
                           >
                             <TargetIcon target={item} />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                                <span className="truncate text-[12.5px] font-medium leading-tight text-[var(--text-primary)]">
                                   {item.label}
                                 </span>
                                 {item.isCurrent && (
-                                  <span className="shrink-0 rounded bg-[var(--border)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-muted)]">
+                                  <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)] px-1.5 py-[1px] text-[9.5px] font-medium text-[var(--text-muted)]">
                                     Current
                                   </span>
                                 )}
                               </div>
-                              <div className="truncate text-[11px] text-[var(--text-muted)]">
-                                {item.subtitle}
+                              <div className="mt-0.5 truncate text-[11px] leading-tight text-[var(--text-muted)]">
+                                {compactSubtitle(item)}
                               </div>
                             </div>
+                            <span
+                              aria-hidden="true"
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-opacity duration-quick ${
+                                active ? "opacity-100" : "opacity-0 group-hover:opacity-35"
+                              }`}
+                              style={
+                                active
+                                  ? { background: "var(--accent)", color: "var(--accent-foreground)" }
+                                  : { border: "1px solid var(--border-hover)" }
+                              }
+                            >
+                              {active && <Check size={10} strokeWidth={2.75} />}
+                            </span>
                           </button>
                         );
                       })}
@@ -322,72 +401,94 @@ function ChatHandoffModal({
             </div>
           </div>
 
-          {/* Handoff Brief Preview & Edit */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Sparkles size={12} className="text-[var(--text-muted)]" />
-                <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
+          {/* Handoff Brief Card */}
+          <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_78%,transparent)] transition-colors focus-within:border-[var(--border-hover)]">
+            <div className="flex items-center justify-between gap-2 px-3 py-2">
+              <button
+                type="button"
+                onClick={() => setBriefOpen((v) => !v)}
+                aria-expanded={briefOpen}
+                className="flex min-w-0 items-center gap-1.5 text-left"
+              >
+                <Sparkles size={12} className="shrink-0 text-[var(--text-secondary)]" />
+                <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
                   Handoff brief
                 </span>
-                {statsParts.length > 0 && (
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    · {statsParts.join(" · ")}
-                  </span>
+                <span className="truncate text-[11px] text-[var(--text-muted)]">
+                  {statsParts.length > 0 ? `· ${statsParts.join(" · ")}` : "· Workspace context"}
+                </span>
+              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                {edited && (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    onClick={() => {
+                      setBrief(generated.prompt);
+                      setEdited(false);
+                    }}
+                  >
+                    <RotateCcw size={10.5} />
+                    Reset
+                  </button>
                 )}
-              </div>
-              {edited && (
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  onClick={() => {
-                    setBrief(generated.prompt);
-                    setEdited(false);
-                  }}
+                  onClick={() => setBriefOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                 >
-                  <RotateCcw size={11} />
-                  Reset
+                  {briefOpen ? "Hide" : "Edit"}
+                  <ChevronDown
+                    size={11}
+                    className={`transition-transform duration-quick ${briefOpen ? "rotate-180" : ""}`}
+                  />
                 </button>
-              )}
+              </div>
             </div>
-            <textarea
-              value={brief}
-              onChange={(e) => {
-                setBrief(e.target.value);
-                setEdited(true);
-              }}
-              rows={7}
-              aria-label="Handoff brief"
-              className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--text-primary)] outline-none focus:border-[var(--border-hover)]"
-            />
-            <span className="text-[11px] text-[var(--text-muted)]">
-              Built instantly from this chat&apos;s transcript (no extra API call). Edit anything above before launching.
-            </span>
+            {briefOpen && (
+              <>
+                <div className="h-px bg-[var(--border)] opacity-60" />
+                <textarea
+                  value={brief}
+                  onChange={(e) => {
+                    setBrief(e.target.value);
+                    setEdited(true);
+                  }}
+                  rows={5}
+                  aria-label="Handoff brief"
+                  className="block w-full resize-none bg-transparent px-3 py-2.5 font-mono text-[11.5px] leading-[1.55] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+                />
+                <div className="flex items-center justify-between border-t border-[color-mix(in_srgb,var(--border)_55%,transparent)] bg-[color-mix(in_srgb,var(--surface)_40%,transparent)] px-3 py-1.5 text-[10.5px] text-[var(--text-muted)]">
+                  <span>Built locally from this chat&apos;s transcript — no extra API call</span>
+                  <span>Editable</span>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Manager Seat Toggle */}
           {isManager && (
-            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--text-secondary)]">
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_65%,transparent)] px-3 py-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-hover)]">
               <input
                 type="checkbox"
                 checked={takeOverManager}
                 onChange={(e) => setTakeOverManager(e.target.checked)}
-                className="accent-[var(--accent)]"
+                className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
               />
-              <span>Take over the workdesk Manager seat (uncheck to open as a standalone chat)</span>
+              <span>Take over the workdesk Manager seat</span>
             </label>
           )}
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-5 py-3">
-          <span className="text-[11.5px] text-[var(--text-muted)]">
-            Original chat stays open for reference.
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_35%,transparent)] px-5 py-3">
+          <span className="truncate whitespace-nowrap text-[11.5px] text-[var(--text-muted)]">
+            Original chat stays open
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              className="tc-rail-btn h-8 border border-[var(--border)] px-3 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="tc-rail-btn h-8 shrink-0 whitespace-nowrap rounded-[9px] border border-[var(--border)] px-3 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
               onClick={onClose}
               disabled={launching}
             >
@@ -395,16 +496,23 @@ function ChatHandoffModal({
             </button>
             <button
               type="button"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--text-primary)] px-3.5 text-[12px] font-medium text-[var(--bg)] transition-opacity hover:opacity-90 disabled:opacity-45"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[var(--text-primary)] px-3.5 text-[12px] font-medium text-[var(--bg)] transition-opacity hover:opacity-90 disabled:opacity-45"
               onClick={() => void handleLaunch()}
               disabled={!selectedTarget || launching}
             >
-              <ArrowRightLeft size={13} />
-              {launching
-                ? "Opening…"
-                : selectedTarget
-                  ? `Continue in ${selectedTarget.label}`
-                  : "Continue"}
+              <ArrowRightLeft size={12.5} className="shrink-0" />
+              <span className="max-w-[235px] truncate">
+                {launching
+                  ? "Opening…"
+                  : selectedTarget
+                    ? `Continue in ${selectedTarget.label}`
+                    : "Continue"}
+              </span>
+              {!launching && (
+                <kbd className="ml-0.5 rounded bg-[color-mix(in_srgb,var(--bg)_16%,transparent)] px-1 py-[1px] font-sans text-[10px] font-normal text-[color-mix(in_srgb,var(--bg)_78%,transparent)]">
+                  ⌘↵
+                </kbd>
+              )}
             </button>
           </div>
         </div>

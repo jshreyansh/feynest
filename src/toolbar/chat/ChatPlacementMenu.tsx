@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../../i18n/useT";
 import { useChatDockStore, type ChatPlacement } from "../../stores/chatDockStore";
+import { ChatTextSizeControl } from "./ChatTextSize";
 
 /**
  * The chat header's ⋮: where the chat lives (docked, popped out or full
@@ -9,7 +10,7 @@ import { useChatDockStore, type ChatPlacement } from "../../stores/chatDockStore
  * so the chat's clipped frame doesn't cut it off.
  */
 
-type Extra = { label: string; onClick: () => void; disabled?: boolean };
+type Extra = { label: string; icon?: ReactNode; onClick: () => void; disabled?: boolean };
 
 /** The agent's Terminal or Chat, offered in the menu when it has both. */
 export type ModeChoice = {
@@ -137,8 +138,8 @@ export function ChatPlacementMenu({
             ref={menuRef}
             role="menu"
             aria-label={t.chat_more}
-            className="tc-float tc-enter-fade-down fixed z-[1000] w-[230px] p-1.5"
-            style={{ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.right - 230, window.innerWidth - 238)), borderRadius: 12 }}
+            className="tc-float tc-enter-fade-down fixed z-[1000] w-[252px] p-1.5"
+            style={{ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.right - 252, window.innerWidth - 260)), borderRadius: 12 }}
           >
             {mode && <div className="tc-eyebrow px-2.5 pb-1 pt-0.5">{t.workdesk_view_as}</div>}
             {mode &&
@@ -186,7 +187,9 @@ export function ChatPlacementMenu({
                 {placement === p.id && <Check />}
               </button>
             ))}
-            {showPlaces && extras.length > 0 && <div className="mx-2 my-1 h-px bg-[var(--border)]" />}
+            {showPlaces && <div className="mx-2 my-1 h-px bg-[var(--border)]" />}
+            <ChatTextSizeControl />
+            {extras.length > 0 && <div className="mx-2 my-1 h-px bg-[var(--border)]" />}
             {extras.map((x) => (
               <button
                 key={x.label}
@@ -199,8 +202,10 @@ export function ChatPlacementMenu({
                   x.onClick();
                 }}
               >
-                <span className="w-4 shrink-0" />
-                {x.label}
+                <span className="flex w-4 shrink-0 justify-center text-[var(--text-muted)]">
+                  {x.icon ?? null}
+                </span>
+                <span className="truncate whitespace-nowrap">{x.label}</span>
               </button>
             ))}
           </div>,

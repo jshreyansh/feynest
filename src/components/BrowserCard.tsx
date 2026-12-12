@@ -1,6 +1,7 @@
 /// <reference types="electron" />
 
 import { useEffect, useRef, useCallback, useMemo, useState } from "react";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { browserConsoleError } from "../canvas/wireRules";
 import { updateBrowserCardInScene } from "../actions/sceneCardActions";
 import { activateCardInScene } from "../actions/sceneSelectionActions";
@@ -16,7 +17,7 @@ import { useCardLayoutStore } from "../stores/cardLayoutStore";
 import { useCanvasStore } from "../stores/canvasStore";
 import { TileFarLabelAt, TileMoveSurface } from "../canvas/TileFarChrome";
 import { MOVE_ANYWHERE_BELOW } from "../canvas/tileMove";
-import { flyToBounds } from "../utils/panToTerminal";
+import { openNodeFullScreen, showOpenNodeOnCanvas } from "../workdesk/workdeskModeSwitch";
 import { useSelectionStore } from "../stores/selectionStore";
 import { useIdentityStore, partitionForIdentity } from "../stores/identityStore";
 import { isAgentAllowed } from "../types/workspace";
@@ -423,14 +424,15 @@ export function BrowserCard({ card, projectedLayout }: Props) {
               activateUnlessGrouped();
               handleDragStart(e);
             }}
-            onOpen={() => flyToBounds(card.x, card.y, card.w, card.h)}
+            onOpen={() => openNodeFullScreen({ kind: "browser", id: card.id })}
+            onFullScreen={() => openNodeFullScreen({ kind: "browser", id: card.id })}
           />
           <TileMoveSurface
             onPointerDown={(e) => {
               activateUnlessGrouped();
               handleDragStart(e);
             }}
-            onOpen={() => flyToBounds(card.x, card.y, card.w, card.h)}
+            onOpen={() => openNodeFullScreen({ kind: "browser", id: card.id })}
           />
         </div>
       </div>
@@ -493,13 +495,22 @@ export function BrowserCard({ card, projectedLayout }: Props) {
         className="tc-br-head cursor-grab select-none active:cursor-grabbing"
         data-scene-card-handle=""
         onMouseDown={projectedLayout ? undefined : handleDragStart}
+        onDoubleClick={
+          projectedLayout
+            ? undefined
+            : (e) => {
+                if ((e.target as HTMLElement).closest("button, input")) return;
+                e.stopPropagation();
+                openNodeFullScreen({ kind: "browser", id: card.id });
+              }
+        }
       >
-        <button type="button" className="tc-br-btn" title={t.browser_back} aria-label={t.browser_back} disabled={!connectedBinding && !history.back} onClick={() => (connectedBinding ? void runConnectedAction("back") : webviewRef.current?.goBack())}>
+        <button type="button" className="tc-br-btn tc-br-back" title={t.browser_back} aria-label={t.browser_back} disabled={!connectedBinding && !history.back} onClick={() => (connectedBinding ? void runConnectedAction("back") : webviewRef.current?.goBack())}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M13 8H3.5M7.5 4l-4 4 4 4" />
           </svg>
         </button>
-        <button type="button" className="tc-br-btn" title={t.browser_forward} aria-label={t.browser_forward} disabled={!connectedBinding && !history.forward} onClick={() => (connectedBinding ? void runConnectedAction("forward") : webviewRef.current?.goForward())}>
+        <button type="button" className="tc-br-btn tc-br-forward" title={t.browser_forward} aria-label={t.browser_forward} disabled={!connectedBinding && !history.forward} onClick={() => (connectedBinding ? void runConnectedAction("forward") : webviewRef.current?.goForward())}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M3 8h9.5M8.5 4l4 4-4 4" />
           </svg>
@@ -561,6 +572,7 @@ export function BrowserCard({ card, projectedLayout }: Props) {
             type="button"
             className="tc-br-profile"
             data-wide={connectedBinding || onGuestProfile ? "" : undefined}
+            data-guest={onGuestProfile ? "" : undefined}
             aria-haspopup={connectedBinding ? undefined : "menu"}
             aria-expanded={connectedBinding ? undefined : identityMenuOpen}
             aria-label={connectedBinding ? `${connectedBinding.browser} ${connectedBinding.profileLabel}` : (currentIdentity?.name ?? t.browser_identity_unknown)}
@@ -578,7 +590,7 @@ export function BrowserCard({ card, projectedLayout }: Props) {
           >
             {!connectedBinding && <ProfileAvatar identityId={card.identityId} name={currentIdentity?.name ?? ""} />}
             {connectedBinding && <span className="truncate">{`${connectedBinding.browser}, ${connectedBinding.profileLabel}`}</span>}
-            {onGuestProfile && <span className="truncate">{t.browser_identity_signed_out}</span>}
+            {onGuestProfile && <span className="tc-br-profile-guest-label truncate">{t.browser_identity_signed_out}</span>}
           </button>
           {identityMenuOpen && !connectedBinding && identityButton.current && (
             <PickerPopover
@@ -640,6 +652,36 @@ export function BrowserCard({ card, projectedLayout }: Props) {
         </>
 
         <BrowserLevelPicker cardId={card.id} />
+
+        {projectedLayout ? (
+          <button
+            type="button"
+            className="tc-br-btn"
+            data-grid-back-canvas=""
+            aria-label={t.grid_back_to_canvas_hint}
+            title={t.grid_back_to_canvas_hint}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => void showOpenNodeOnCanvas()}
+          >
+            <Minimize2 size={14} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="tc-br-btn"
+            data-tile-fullscreen=""
+            aria-label={t.tile_open_full_screen}
+            title={t.tile_open_full_screen_hint}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              openNodeFullScreen({ kind: "browser", id: card.id });
+            }}
+          >
+            <Maximize2 size={14} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+        )}
 
         <BrowserNodeMenu cardId={card.id} connected={!!connectedBinding} />
 

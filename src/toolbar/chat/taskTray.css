@@ -34,10 +34,10 @@
   gap: 8px;
   width: 100%;
   min-width: 0;
-  min-height: 34px;
-  padding: 0 12px 0 14px;
+  min-height: calc(34px * var(--chat-scale, 1));
+  padding: 4px 12px 4px 14px;
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--chat-scale, 1));
   color: var(--text-primary);
   background: var(--surface);
   border: 0;
@@ -69,7 +69,7 @@
   align-items: center;
   gap: 6px;
   max-width: 50%;
-  font-size: 12px;
+  font-size: calc(12px * var(--chat-scale, 1));
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -98,8 +98,8 @@
   grid-template-columns: 7px minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 8px;
-  min-height: 30px;
-  font-size: 12.5px;
+  min-height: calc(30px * var(--chat-scale, 1));
+  font-size: calc(12.5px * var(--chat-scale, 1));
 }
 .tc-tray-ptext { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
 .tc-tray-task[data-open] > .tc-tray-row .tc-tray-title,
@@ -108,7 +108,7 @@
 .tc-tray-task[data-open] .tc-tray-part { padding-block: 5px; }
 .tc-tray-part[data-state="done"] .tc-tray-ptext { color: var(--text-muted); }
 .tc-tray-agents { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.tc-tray-unassigned { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.tc-tray-unassigned { font-size: calc(12px * var(--chat-scale, 1)); color: var(--text-muted); white-space: nowrap; }
 
 .tc-tray-agent {
   display: inline-flex;
@@ -116,10 +116,10 @@
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  height: 24px;
-  padding: 0 8px 0 5px;
+  min-height: calc(24px * var(--chat-scale, 1));
+  padding: 2px 8px 2px 5px;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--chat-scale, 1));
   color: var(--text-primary);
   background: var(--tray-chip);
   border: 1px solid transparent;
@@ -156,20 +156,20 @@
 }
 .tc-tray-ask[data-kind="check"] { background: color-mix(in srgb, var(--green) 7%, transparent); border-color: color-mix(in srgb, var(--green) 30%, transparent); }
 .tc-tray-ask[data-more] { padding: 4px; gap: 4px; background: transparent; }
-.tc-tray-ask-what { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 8px; min-width: 0; font-size: 12.5px; }
+.tc-tray-ask-what { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 8px; min-width: 0; font-size: calc(12.5px * var(--chat-scale, 1)); }
 .tc-tray-ask-what b { color: var(--tray-needs); font-weight: 600; overflow-wrap: anywhere; }
 .tc-tray-ask[data-kind="check"] .tc-tray-ask-what b { color: var(--tray-working); }
 .tc-tray-ask-text { grid-column: 1 / -1; grid-row: 2; min-width: 0; color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
-.tc-tray-ask-when { grid-column: 2; grid-row: 1; font-size: 11.5px; color: var(--text-muted); }
+.tc-tray-ask-when { grid-column: 2; grid-row: 1; font-size: calc(11.5px * var(--chat-scale, 1)); color: var(--text-muted); }
 .tc-tray-ask-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .tc-tray-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
-  padding: 0 10px;
+  min-height: calc(24px * var(--chat-scale, 1));
+  padding: 2px 10px;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--chat-scale, 1));
   color: var(--text-primary);
   background: transparent;
   border: 1px solid var(--border-hover);
@@ -187,7 +187,7 @@
   align-self: flex-end;
   padding: 2px 6px;
   font: inherit;
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--chat-scale, 1));
   color: var(--text-muted);
   background: none;
   border: 0;
@@ -201,7 +201,7 @@
   justify-content: space-between;
   gap: 8px;
   padding-top: 6px;
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--chat-scale, 1));
   color: var(--text-muted);
 }
 .tc-tray-link {
@@ -222,7 +222,7 @@
   align-self: stretch;
   padding: 6px 14px;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--chat-scale, 1));
   text-align: left;
   color: var(--text-muted);
   background: none;

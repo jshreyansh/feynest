@@ -54,10 +54,12 @@ export function TerminalContextChip({
   terminal,
   projectId,
   worktreeId,
+  responsive,
 }: {
   terminal: Pick<TerminalData, "id" | "type" | "chatMode" | "customTitle">;
   projectId: string;
   worktreeId: string;
+  responsive?: "composer" | "tile";
 }) {
   const t = useT();
   const telemetry = useTerminalRuntimeStore((s) => s.terminals[terminal.id]?.telemetry ?? null);
@@ -109,6 +111,7 @@ export function TerminalContextChip({
     <ContextSizeChip
       used={used}
       placement="below"
+      responsive={responsive}
       compactBlocked={blocked}
       onCompact={onCompact}
       freshHint={isManager ? t.context_start_fresh_manager : t.context_start_fresh_worker}

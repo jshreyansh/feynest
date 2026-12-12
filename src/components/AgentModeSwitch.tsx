@@ -112,7 +112,9 @@ export function AgentModeSwitch({
         }}
       >
         {to === "chat" ? <ChatGlyph /> : <TerminalGlyph />}
-        {to === "chat" ? t.workdesk_view_chat : t.workdesk_view_terminal}
+        <span className={tile ? "@max-[540px]:hidden" : "@max-[560px]:hidden"}>
+          {to === "chat" ? t.workdesk_view_chat : t.workdesk_view_terminal}
+        </span>
       </button>
     );
   };

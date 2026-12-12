@@ -16,6 +16,7 @@ export function ContextSizeChip({
   freshHint,
   onStartFresh,
   onContinueElsewhere,
+  responsive,
 }: {
   used: number | null | undefined;
   placement: "above" | "below";
@@ -26,6 +27,8 @@ export function ContextSizeChip({
   freshHint: string;
   onStartFresh?: () => void;
   onContinueElsewhere?: () => void;
+  /** Progressively compacts ("274k") then hides in narrow containers so siblings never scramble. */
+  responsive?: "composer" | "tile";
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -49,9 +52,10 @@ export function ContextSizeChip({
       setBusy(false);
     }
   };
+  const hideChipClass = responsive === "composer" ? "@max-[430px]:hidden" : responsive === "tile" ? "@max-[420px]:hidden" : "";
   return (
     <span
-      className="nodrag relative flex shrink-0"
+      className={`nodrag relative flex shrink-0 ${hideChipClass}`}
       data-context-size={level}
       onMouseDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -72,8 +76,20 @@ export function ContextSizeChip({
         title={`${t.context_size_title(size)}\n${t.context_size_why}`}
         onClick={(e) => { e.stopPropagation(); setNote(null); setOpen((v) => !v); }}
       >
-        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: strong ? "var(--amber)" : "var(--text-muted)", opacity: strong ? 1 : 0.7 }} />
-        {t.context_size_label(size)}
+        <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: strong ? "var(--amber)" : "var(--text-muted)", opacity: strong ? 1 : 0.7 }} />
+        {responsive === "composer" ? (
+          <>
+            <span className="@max-[560px]:hidden">{t.context_size_label(size)}</span>
+            <span className="hidden @max-[560px]:inline">{size}</span>
+          </>
+        ) : responsive === "tile" ? (
+          <>
+            <span className="@max-[580px]:hidden">{t.context_size_label(size)}</span>
+            <span className="hidden @max-[580px]:inline">{size}</span>
+          </>
+        ) : (
+          t.context_size_label(size)
+        )}
       </button>
       {open && (
         <div

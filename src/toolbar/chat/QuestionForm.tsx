@@ -31,7 +31,7 @@ function QuestionStep({ question, draft, onChange, onPicked }: { question: ChatQ
       onPicked();
     }
   };
-  const input = "tc-sq-ctl w-full bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]";
+  const input = "tc-sq-ctl w-full bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] px-2.5 py-2 text-[length:var(--text-base)] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]";
   if (!question.options) {
     return (
       <label className="flex">
@@ -76,11 +76,11 @@ function QuestionStep({ question, draft, onChange, onPicked }: { question: ChatQ
             placeholder={t.chat_question_other}
             onFocus={() => onChange({ ...draft, otherOn: true, picked: question.multiSelect ? draft.picked : [] })}
             onChange={(e) => onChange({ ...draft, other: e.target.value, otherOn: true, picked: question.multiSelect ? draft.picked : [] })}
-            className="min-w-0 flex-1 bg-transparent py-2 text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+            className="min-w-0 flex-1 bg-transparent py-2 text-[length:var(--text-base)] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
           /> : <textarea rows={2} value={draft.other} placeholder={t.chat_question_other}
             onFocus={() => onChange({ ...draft, otherOn: true, picked: question.multiSelect ? draft.picked : [] })}
             onChange={(e) => onChange({ ...draft, other: e.target.value, otherOn: true, picked: question.multiSelect ? draft.picked : [] })}
-            className="min-w-0 flex-1 bg-transparent py-2 text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]" />}
+            className="min-w-0 flex-1 bg-transparent py-2 text-[length:var(--text-base)] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]" />}
         </label>
       )}
     </div>

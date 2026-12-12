@@ -39,6 +39,7 @@ import { withMentions } from "../../shared/chat-attachments";
 import type { ChatAttachmentInfo } from "../../shared/chat-events";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import { CanvasAsks } from "../board/CanvasAskCard";
+import { useCanvasGuideStore } from "../board/canvasGuide";
 import { ApprovalCards, ChatThread } from "./chat/ChatThread";
 import { canSwitchToAuto } from "./chat/composerSettingsModel";
 import { QuestionForm } from "./chat/QuestionForm";
@@ -73,6 +74,8 @@ import { PANEL_REVEAL_TRANSITION, PANEL_SHIFT_TRANSITION, PANEL_TRANSITION_DURAT
 import { MOTION, prefersReducedMotion } from "../utils/motion";
 import { clampFloatRect, defaultFloatRect, FLOAT_MIN } from "../stores/chatDockStore";
 import { ChatFullScreenToggle, ChatPlacementMenu } from "./chat/ChatPlacementMenu";
+import { chatFontStyle } from "./chat/ChatTextSize";
+import { ManagerSettingsModal } from "../components/ManagerSettingsModal";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useWindowSize } from "../utils/useWindowSize";
 import { useShortcutStore, formatShortcut } from "../stores/shortcutStore";
@@ -130,6 +133,7 @@ export function WorkspaceManagerPill() {
   const t = useT();
   const managerBackgroundImage = usePreferencesStore((s) => s.managerBackgroundImage);
   const managerWallpaperLook = usePreferencesStore((s) => s.managerWallpaperLook);
+  const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
   // Context recording's controls are in Activity; what others do to it is said here.
   useContextNotices();
   const bottomOffset = useComposerBottomOffset();
@@ -181,6 +185,13 @@ export function WorkspaceManagerPill() {
   const { mounted: dockMounted, revealed: dockRevealed } = usePanelPresence(dockOpen);
   const dockWidth = useChatDockStore((s) => s.width);
   const setDockOpen = useChatDockStore((s) => s.setOpen);
+  const pillHidden = useChatDockStore((s) => s.pillHidden);
+  const setPillHidden = useChatDockStore((s) => s.setPillHidden);
+  const tourActive = useCanvasGuideStore((s) => s.tour !== null);
+  const [pillFocused, setPillFocused] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dismissedReply, setDismissedReply] = useState<string | null>(null);
+  const [minimizedAtReply, setMinimizedAtReply] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   // The note left after undoing the manager's turn in chat mode.
   useTakeChatNote(managerTerminal?.chatMode ? managerTerminal.id : null, setDraft);
@@ -725,23 +736,43 @@ export function WorkspaceManagerPill() {
   const iconButton =
     "tc-rail-btn inline-flex h-8 w-8 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]";
 
-  // ── Resting: the pill at the bottom, the record button right of it ─────
-  // The pill sits on a bare canvas only: not in the grid, and not while a
-  // page or a file is open beside the panels (the Manager row and the rail
-  // say when it needs you there).
-  const restingPill = !dockOpen && !gridMode && !pageOpen && !fileOpen && (
+  // ── Resting: the compact pill at the bottom ───────────────────────────
+  // Sits on a bare canvas only: not in grid, not while a page/file is open,
+  // and automatically yields while a Guided Walkthrough Tour owns bottom-center.
+  // Minimizing collapses it in-place to a whisper-quiet 30px restore chip so
+  // it stays out of the way yet is always 1 click away. Urgent interactive asks
+  // (questions/approvals) still surface so nothing is missed.
+  const hasUrgentAsk = Boolean(
+    managerTerminal && chatMode && (transcript.questions[0] || transcript.approvals.length > 0),
+  );
+  const showRestingInput = !pillHidden && !tourActive;
+  const showMinimizedChip = pillHidden && !tourActive && (Boolean(managerTerminal) || showAssign);
+  const hasNewReplyWhileMinimized = Boolean(
+    showMinimizedChip && !running && lastChatReply && lastChatReply !== minimizedAtReply && lastChatReply !== dismissedReply,
+  );
+  const minimizeFloatingPill = useCallback(() => {
+    setMinimizedAtReply(lastChatReply ?? null);
+    setPillHidden(true);
+  }, [lastChatReply, setPillHidden]);
+  const expandFloatingPill = useCallback(() => {
+    setPillHidden(false);
+    requestAnimationFrame(() => pillInputRef.current?.focus());
+  }, [setPillHidden]);
+  const showPreviewBubble =
+    showRestingInput &&
+    managerTerminal &&
+    chatMode &&
+    transcript.approvals.length === 0 &&
+    (running || (Boolean(lastChatReply) && lastChatReply !== dismissedReply));
+
+  const restingPill = !dockOpen && !gridMode && !pageOpen && !fileOpen && (showRestingInput || showMinimizedChip || hasUrgentAsk) && (
       <div
-        // The pill and its record button share one row, centred together, so
-        // what is being recorded sits beside who you are talking to.
-        className="tc-enter-fade-up pointer-events-none fixed z-[95] flex -translate-x-1/2 items-end gap-2"
         // Centred on the canvas you can see, right of the docked panels.
+        className="tc-enter-fade-up pointer-events-none fixed z-[95] flex -translate-x-1/2 items-end gap-2"
         style={{ bottom: bottomOffset, left: `calc(${leftInset}px + (100vw - ${leftInset}px) / 2)` }}
       >
-        <div className="pointer-events-auto flex flex-col items-center gap-2">
-          {/* One line above the pill: what the manager is doing, or the last
-              thing it said. */}
-          {/* A request waiting on you is answered right here, chat open or not:
-              answering it is what the pill is kept for. */}
+        <div className="pointer-events-auto flex flex-col items-center gap-1.5">
+          {/* A request waiting on you is answered right here, chat open or not. */}
           {managerTerminal && chatMode && transcript.questions[0] && (
             <div className={`w-[min(34rem,calc(100vw-2rem))] rounded-[14px] py-2 ${PILL_GLASS}`}>
               <QuestionForm
@@ -767,41 +798,58 @@ export function WorkspaceManagerPill() {
               />
             </div>
           )}
-          {managerTerminal && chatMode && transcript.approvals.length === 0 && (running || lastChatReply) && (
-            // The reply opens the chat, to read it all.
-            <button
-              type="button"
-              className={`tc-pill flex max-w-[34rem] items-center gap-1.5 px-3 py-1.5 text-left hover:border-[var(--border-hover)] ${PILL_GLASS}`}
-              style={{ fontSize: "var(--text-xs)" }}
-              onClick={() => setDockOpen(true)}
-              title={t.chat_pill_open}
-            >
-              {running ? (
-                <>
-                  <span className="tc-live-pip inline-block h-1.5 w-1.5 rounded-full" style={{ background: "var(--cyan)" }} />
-                  <span style={{ color: "var(--cyan)" }}>{t.chat_working}</span>
-                </>
-              ) : (
-                <span className="truncate text-[var(--text-muted)]">{lastChatReply}</span>
-              )}
-            </button>
-          )}
-          {managerTerminal && !chatMode && conversation && (running || conversation.lastReply) && (
+          {showPreviewBubble && (
             <div
-              className={`tc-pill max-w-[34rem] px-3 py-1.5 ${PILL_GLASS}`}
-              style={{ fontSize: "var(--text-xs)" }}
+              className={`group/peek tc-pill flex max-w-[min(25rem,calc(100vw-24rem))] items-center gap-1.5 py-1 pl-2.5 pr-1.5 hover:border-[var(--border-hover)] ${PILL_GLASS}`}
+              style={{ fontSize: "11.5px" }}
+            >
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                onClick={() => setDockOpen(true)}
+                title={t.chat_pill_open}
+              >
+                {running ? (
+                  <>
+                    <span className="tc-live-pip inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--cyan)" }} />
+                    <span style={{ color: "var(--cyan)" }}>{t.chat_working}</span>
+                  </>
+                ) : (
+                  <span className="truncate text-[var(--text-muted)]">{lastChatReply}</span>
+                )}
+              </button>
+              {!running && lastChatReply && (
+                <button
+                  type="button"
+                  onClick={() => setDismissedReply(lastChatReply)}
+                  aria-label="Dismiss preview"
+                  title="Dismiss preview"
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] opacity-55 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] hover:opacity-100"
+                >
+                  <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )}
+          {showRestingInput && managerTerminal && !chatMode && conversation && (running || conversation.lastReply) && (
+            <div
+              className={`tc-pill max-w-[min(25rem,calc(100vw-24rem))] px-2.5 py-1 ${PILL_GLASS}`}
+              style={{ fontSize: "11.5px" }}
             >
               <PeekLine conversation={conversation} bare />
             </div>
           )}
-          {managerTerminal ? (
-            // A message box, not a button: type and Enter sends without
-            // opening anything (the reply shows on the line above); ↗, ⌘J
-            // or that line opens the whole chat wherever it lives.
+          {showRestingInput && (managerTerminal ? (
+            // Compact resting message bar: gently widens on focus/draft, and
+            // can be tucked completely into the Left Rail anytime.
             <div
-              className={`tc-pill flex min-h-12 items-center gap-2 py-1.5 pl-2.5 pr-1.5 transition-colors duration-quick ${PILL_GLASS}`}
+              className={`group/pill tc-pill flex min-h-[40px] items-center gap-1.5 py-1 pl-2 pr-1.5 transition-[width,border-color] duration-200 ${PILL_GLASS}`}
               style={{
-                width: "min(32rem, calc(100vw - 26rem))",
+                width: pillFocused || draft.length > 0
+                  ? "min(29rem, calc(100vw - 24rem))"
+                  : "min(23.5rem, calc(100vw - 26rem))",
                 borderColor: running ? "color-mix(in srgb, var(--cyan) 40%, transparent)" : undefined,
               }}
               onDragOver={(e) => {
@@ -818,7 +866,7 @@ export function WorkspaceManagerPill() {
                 else attachments.addFiles(Array.from(e.dataTransfer.files));
               }}
             >
-              <ManagerMark agent={managerTerminal.type} size={24} working={managerWorking} />
+              <ManagerMark agent={managerTerminal.type} size={20} working={managerWorking} />
               <label className="min-w-0 flex-1">
                 <span className="sr-only">{t.project_chat_placeholder}</span>
                 <textarea
@@ -826,6 +874,8 @@ export function WorkspaceManagerPill() {
                   rows={1}
                   value={draft}
                   disabled={sending}
+                  onFocus={() => setPillFocused(true)}
+                  onBlur={() => setPillFocused(false)}
                   onChange={(e) => setDraft(e.target.value)}
                   onPaste={(e) => {
                     const files = Array.from(e.clipboardData.files);
@@ -842,7 +892,7 @@ export function WorkspaceManagerPill() {
                     }
                   }}
                   placeholder={running || queuedCount > 0 ? (chatMode ? t.chat_placeholder_queued : t.project_chat_placeholder_running) : t.project_chat_placeholder}
-                  className="block max-h-24 w-full resize-none bg-transparent py-1 text-[13px] leading-snug text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+                  className="block max-h-20 w-full resize-none bg-transparent py-0.5 text-[12.5px] leading-snug text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
                 />
               </label>
               {attachments.items.length > 0 && (
@@ -853,14 +903,26 @@ export function WorkspaceManagerPill() {
               )}
               <button
                 type="button"
-                className="tc-rail-btn flex h-8 shrink-0 items-center gap-1.5 px-2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                className="tc-rail-btn flex h-7 shrink-0 items-center gap-1 px-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 onClick={() => setDockOpen(true)}
                 title={`${t.chat_pill_open} (${shortcutLabel})`}
                 aria-label={t.chat_pill_open}
               >
                 <kbd className="tc-kbd">{shortcutLabel}</kbd>
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M6 3.5h6.5V10M12.5 3.5L4 12" />
+                </svg>
+              </button>
+              <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-[color-mix(in_srgb,var(--border)_70%,transparent)]" />
+              <button
+                type="button"
+                className="tc-rail-btn flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] opacity-60 transition-opacity hover:text-[var(--text-primary)] hover:opacity-100"
+                onClick={minimizeFloatingPill}
+                title="Minimize floating bar"
+                aria-label="Minimize floating manager bar"
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                  <path d="M3.5 8h9" />
                 </svg>
               </button>
             </div>
@@ -879,20 +941,79 @@ export function WorkspaceManagerPill() {
                   <AssignMenu managerId={null} onPicked={() => setAssignOpen(false)} />
                 </div>
               )}
-              <div className={`tc-pill flex h-10 items-center gap-3 pl-4 pr-1.5 text-[13px] text-[var(--text-secondary)] ${PILL_GLASS}`}>
+              <div className={`tc-pill flex h-9 items-center gap-2.5 pl-3.5 pr-1.5 text-[12.5px] text-[var(--text-secondary)] ${PILL_GLASS}`}>
                 {t.assign_none}
                 <button
                   type="button"
                   aria-expanded={assignOpen}
                   aria-haspopup="menu"
-                  className="inline-flex h-7 items-center rounded-full bg-[var(--text-primary)] px-3 text-[12px] font-medium text-[var(--bg)] hover:opacity-90"
+                  className="inline-flex h-6 items-center rounded-full bg-[var(--text-primary)] px-2.5 text-[11.5px] font-medium text-[var(--bg)] hover:opacity-90"
                   onClick={() => setAssignOpen((v) => !v)}
                 >
                   {t.assign_action}
                 </button>
+                <button
+                  type="button"
+                  className="tc-rail-btn flex h-6 w-6 items-center justify-center text-[var(--text-muted)] opacity-60 hover:text-[var(--text-primary)] hover:opacity-100"
+                  onClick={minimizeFloatingPill}
+                  title="Minimize floating bar"
+                  aria-label="Minimize floating manager bar"
+                >
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                    <path d="M3.5 8h9" />
+                  </svg>
+                </button>
               </div>
             </div>
-          ) : null}
+          ) : null)}
+          {showMinimizedChip && (
+            <button
+              type="button"
+              onClick={expandFloatingPill}
+              title={`Expand manager bar (or ${shortcutLabel} for full chat)`}
+              aria-label="Expand floating manager bar"
+              className={`group/chip tc-pill flex h-[30px] items-center gap-1.5 pl-2 pr-2.5 text-[11.5px] text-[var(--text-secondary)] shadow-[0_6px_18px_rgba(0,0,0,0.34)] transition-[border-color,color,transform] duration-150 hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] ${PILL_GLASS}`}
+              style={{
+                background: "color-mix(in srgb, var(--surface) 92%, transparent)",
+                borderColor: running ? "color-mix(in srgb, var(--cyan) 42%, transparent)" : undefined,
+              }}
+            >
+              {managerTerminal ? (
+                <ManagerMark agent={managerTerminal.type} size={16} working={managerWorking} />
+              ) : null}
+              {running ? (
+                <>
+                  <span className="tc-live-pip inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--cyan)" }} />
+                  <span style={{ color: "var(--cyan)" }}>{t.chat_working}</span>
+                </>
+              ) : (
+                <span className="font-medium tracking-[-0.005em]">
+                  {managerTerminal ? t.project_chat_title : t.assign_action}
+                </span>
+              )}
+              {hasNewReplyWhileMinimized && (
+                <span
+                  className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ background: "var(--cyan)" }}
+                  aria-label="New manager reply"
+                />
+              )}
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="opacity-65 transition-transform duration-150 group-hover/chip:-translate-y-[1px] group-hover/chip:opacity-100"
+                aria-hidden="true"
+              >
+                <path d="M4.5 9.75L8 6.25l3.5 3.5" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
   );
@@ -972,12 +1093,14 @@ export function WorkspaceManagerPill() {
     )}
     {dockMounted && (
     <aside
+      data-chat-surface=""
       className={`tc-float tc-manager-panel fixed overflow-hidden ${placement === "float" ? "z-[70]" : placement === "full" ? "z-[39]" : "z-[44]"}`}
       data-placement={placement}
       aria-label={t.project_chat_title}
       aria-hidden={!dockOpen}
       style={
         {
+          ...chatFontStyle(chatFontScale),
           ...frameStyle,
           isolation: "isolate",
           // Reading a predecessor shows their colour on the lit top edge.
@@ -1053,14 +1176,53 @@ export function WorkspaceManagerPill() {
                 }
               : null
           }
-          extras={
-            managerTerminal
+          extras={[
+            ...(managerTerminal
               ? [
-                  { label: "Continue in another harness…", onClick: () => openChatHandoff(managerTerminal.id, "manual") },
-                  { label: t.project_chat_go_to, onClick: flyToManager },
+                  {
+                    label: "Continue in another harness…",
+                    icon: (
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M3 5.5h10M10.5 3L13 5.5 10.5 8M13 10.5H3M5.5 8L3 10.5 5.5 13" />
+                      </svg>
+                    ),
+                    onClick: () => openChatHandoff(managerTerminal.id, "manual"),
+                  },
+                  {
+                    label: t.project_chat_go_to,
+                    icon: (
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="8" cy="8" r="4.5" />
+                        <path d="M8 1.75v2M8 12.25v2M1.75 8h2M12.25 8h2" />
+                      </svg>
+                    ),
+                    onClick: flyToManager,
+                  },
                 ]
-              : []
-          }
+              : []),
+            {
+              label: pillHidden ? "Expand floating bar" : "Minimize floating bar",
+              icon: (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="2" y="2.5" width="12" height="11" rx="2" opacity="0.45" />
+                  <path d="M5 10.5h6" />
+                </svg>
+              ),
+              onClick: () => (pillHidden ? expandFloatingPill() : minimizeFloatingPill()),
+            },
+            {
+              label: "Manager settings…",
+              icon: (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M2.5 4.5h6M11 4.5h2.5M2.5 8h2.5M7.5 8h6M2.5 11.5h7.5M12.5 11.5h1" />
+                  <circle cx="9.75" cy="4.5" r="1.25" />
+                  <circle cx="6.25" cy="8" r="1.25" />
+                  <circle cx="11.25" cy="11.5" r="1.25" />
+                </svg>
+              ),
+              onClick: () => setSettingsOpen(true),
+            },
+          ]}
         />
         <button
           type="button"
@@ -1069,10 +1231,9 @@ export function WorkspaceManagerPill() {
           title={`${t.project_chat_collapse_dock} (${shortcutLabel})`}
           aria-label={t.project_chat_collapse_dock}
         >
-          {/* Down, then left: back into the pill at the bottom left. */}
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M11.5 2.5v6a2 2 0 0 1-2 2H4" />
-            <path d="M6.5 8L4 10.5 6.5 13" />
+          {/* Matches the minimize icon on the floating pill. */}
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+            <path d="M3.5 8h9" />
           </svg>
         </button>
       </div>
@@ -1387,6 +1548,7 @@ export function WorkspaceManagerPill() {
       </div>
     </aside>
     )}
+    <ManagerSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </>
   );
 }
