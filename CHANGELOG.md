@@ -4,6 +4,19 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-13
+
+### Added
+- **Feynest Notch Island (`T-103`)**: System-wide macOS Dynamic Island companion merged flush at `Y = 0` with MacBook hardware notches (and floating pill fallback on notchless/external displays). Stays silent while Feynest is frontmost and comes alive across every other app on your Mac (`⌃⌥Space` to toggle). Includes direct **Manager Chat**, **Agents** list with live inline chat threads, universal **Inbox** (Claude, Codex, OpenCode, Antigravity, Generic ACP, Custom CLIs, `BrowserAsk`, and `TaskAsk` approvals & multi-questions), **Usage** quota gauges, and Feynest's native 3-tile orbit working indicator.
+- **Settings for Notch Island**: Configure presence mode (`Auto-silent inside Feynest`, `Always visible`, `Off`), idle display behavior, and notch position from Settings.
+
+### Changed
+- **Unified Headers & Direct Close Buttons (`T-102`)**: Added top-right `×` close buttons to Overview cards/rows, moved Browser and File `×` close icons outside the overflow menu, tucked Browser `Agent access` configuration inside the `⋮` menu to declutter the toolbar, and unified Grid and Canvas agent/terminal headers (`[Terminal | Chat] [⤢/↙] [⋮] [×]`).
+
+### Fixed
+- **Nested-Frame `arrange_nodes` Layout**: Moving frames or sections via `arrange_nodes` now recursively translates nested child frames/stickies and rigid connector waypoints so multi-level board layouts never detach.
+- **Accurate Restored Terminal Status**: Idle restored terminals sitting in `starting` telemetry state now report `Ready` instead of falsely animating as actively working.
+
 ## [0.47.0] - 2026-12-12
 
 ### Added
