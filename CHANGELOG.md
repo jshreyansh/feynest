@@ -4,6 +4,25 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-12
+
+### Added
+- **Model Connections, Harness Profiles & Live Model Discovery**: Decoupled agent harnesses from model providers. Add Model Connections (unified OpenRouter dual-protocol Anthropic + OpenAI preset, Ollama, or custom OpenAI/Anthropic endpoints), bind them into reusable Harness Profiles, and pick live models (including OpenRouter `:free` and local Ollama models) directly from a searchable dropdown.
+- **Generic ACP Registry & Custom CLIs**: Register any ACP-compatible agent or custom CLI agent alongside Claude Code, Codex, OpenCode and Antigravity, with shared ACP policy, approvals and `UsageWindow[]` quota tracking.
+- **Cross-Harness Handoffs ("Continue in…")**: Hand off an active conversation to another harness or profile with generated context summary while keeping the original chat open as reference.
+- **Manager Canvas Co-Navigation & Guided Tours**: The workdesk manager can spotlight and focus nodes (`focus_node`), walk you through multi-stop guided canvas tours (`present_tour` with spotlight and zero-overlap tour controls), arrange nodes (`arrange_nodes`), group items into sections (`group_in_section`), search notes, and emit clickable `feynest://` jump links in chat.
+- **Chrome-Style Chat Text Zoom & Manager Settings**: Zoom agent and manager chat text (`80%`–`160%`) with `⌘+` / `⌘−` / `⌘0` or the chat `⋮` menu, scaling both messages and above-composer task, job and ask cards. Zoom shortcuts automatically target whichever surface you last interacted with (Chat, Browser or Canvas). Manager wallpaper and chat preferences now live in a dedicated **Manager Settings** modal.
+- **Direct Canvas → Full-Screen Grid Transitions**: Jump straight from any canvas node (terminal, browser, file, task or note) into full-screen Grid view via the `⤢` button or header double-click — even when zoomed far out — and jump back with `⤡ Canvas` in the Grid tab bar.
+
+### Changed
+- **Unified Launcher & Pinnable Profiles/ACPs**: Left Rail, Grid `+` menu and NodeTray (`⌘P`) share a unified launch chooser for folder, worktree and harness profile selection, and custom Harness Profiles, ACP agents and custom CLIs can be pinned directly to the rail.
+- **Grid Respects Manager Chat State**: Opening Grid or full-screening a node keeps Manager Chat collapsed if you had it collapsed instead of auto-opening it into a 50/50 split.
+- **Cleaner Manager Pill & Chrome**: Compact minimized Manager restore chip, consistent `−` collapse icon in the Manager Chat header, and a single-line `⋮` menu with icons.
+
+### Fixed
+- **Responsive Narrow Node Headers & Chat Composer Bars**: Added container-query compaction across terminal, browser, file, task and Grid headers plus Manager and Agent chat composer bottom bars so action buttons, context rings (`AccountContextMeter`) and mode/effort chips never clip or crush at narrow widths.
+- **Universal ACP/Antigravity/OpenCode MCP Normalization**: Normalized bridge tool invocation and naming across ACP harnesses so canvas co-navigation and workspace tools work consistently across every agent.
+
 ## [0.46.3] - 2026-12-07
 
 ### Added
