@@ -4,6 +4,22 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-13
+
+### Added
+- **Multi-Account Switcher, Live Status, Usage, Logs & Analytics (`T-105`)**: Add and switch between multiple isolated sign-ins for **Claude Code** (`CLAUDE_CONFIG_DIR`), **OpenAI Codex** (`CODEX_HOME`), and **Antigravity** (`agy` saved vault active-slot switcher with atomic backup/rollback and simultaneous live quota polling), plus read-only provider summaries for OpenCode.
+- **Launch Ledger, Analytics & Redacted Exports**: Centralized `QuotaHub` with deduplicated polling and 429 backoff, `LaunchLedger` session attribution separating subscription API-equivalent value from real API spend, per-folder default sign-ins (with worktree inheritance), Time-to-Limit forecasts, structured 429 failover handoffs, `account-events.jsonl` audit logs, redacted Markdown/CSV/JSON report exports, a Left Rail **Usage & Accounts** launcher, and Notch Island 1-click account switching with 5-second Undo.
+- **52-Week Workdesk Activity Streak & Share Card**: Multi-signal builder heatmap (Combined, Agent Runs, Code & Commits, Tasks Done) with daily streak tracking, active agent-time and parallel peak metrics, warm Feynest palette, and downloadable Share Week PNG cards.
+- **Multi-Display Notch Island & Hardware Geometry**: Native `NSScreen` probe reads exact MacBook notch dimensions across all scaling modes (including Larger Text, More Space, and auto-hidden menu bars), renders a unified top-edge bezel on external displays, and adds a Settings `Show on` selector (`Auto`, `Main display`, `Built-in`, `Follow mouse`).
+
+### Changed
+- **Consistent Panel Aesthetics**: Unified header chrome and layout framing across Tasks, Memory, and Usage & Accounts panels, and refreshed the Notch Island Inbox to show actionable active-workdesk tasks with working inline replies.
+- **Descriptive Agent Auto-Naming**: Agents that receive prompts or start work automatically upgrade from generic numbered labels to concise prompt/session titles while keeping untouched agents numbered and preserving custom names.
+
+### Fixed
+- **Terminal ↔ Chat View Switching**: Eliminated teardown/reattach race conditions that could leave a blank terminal when toggling rapidly between Terminal and Chat views.
+- **Mac Release Delta Packaging**: `scripts/release-mac.mjs` now runs `rezip-electron` under Node 24 when available on Node 25+ hosts.
+
 ## [0.48.0] - 2026-12-13
 
 ### Added
