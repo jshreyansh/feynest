@@ -1,13 +1,5 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useUsageStore } from "../stores/usageStore";
-import { useCanvasStore } from "../stores/canvasStore";
-import { useCanvasPageStore } from "../stores/canvasPageStore";
-import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
-import {
-  getLeftPanelInset,
-  getRightPanelInset,
-} from "../canvas/viewportBounds";
-import { PaneAsideButton, PaneFrame } from "./PaneFrame";
 import { Segmented } from "./ui/parts";
 import { useAuthStore } from "../stores/authStore";
 import { useQuotaStore } from "../stores/quotaStore";
@@ -392,12 +384,7 @@ function UsageRangeDashboard({
   );
 }
 
-export function UsageOverlay() {
-  const open = useCanvasStore((s) => s.usageOverlayOpen);
-  const close = useCanvasStore((s) => s.closeUsageOverlay);
-  const rightPanelCollapsed = useCanvasStore((s) => s.rightPanelCollapsed);
-  const rightPanelWidth = useCanvasStore((s) => s.rightPanelWidth);
-  const viewMode = useWorkdeskViewStore((s) => s.mode);
+export function UsageView() {
   const t = useT();
 
   const {
@@ -436,13 +423,20 @@ export function UsageOverlay() {
 
   const [animKey, setAnimKey] = useState(0);
   const prevDateRef = useRef(date);
-  const [, setResizeTick] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [isCompact, setIsCompact] = useState(false);
+
   useEffect(() => {
-    if (!open) return;
-    const onResize = () => setResizeTick((n) => n + 1);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [open]);
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = (w: number) => setIsCompact(w > 0 && w < USAGE_COMPACT_MAX);
+    update(el.clientWidth);
+    const observer = new ResizeObserver(([entry]) => {
+      update(entry.contentRect.width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (prevDateRef.current !== date) {
@@ -457,14 +451,13 @@ export function UsageOverlay() {
   );
 
   useEffect(() => {
-    if (!open || !activeRange) return;
+    if (!activeRange) return;
     void fetchRange(activeRange.startDate, activeRange.endDate);
     if (isLoggedIn) {
       void fetchCloudRange(activeRange.startDate, activeRange.endDate);
       void fetchCloudHeatmap();
     }
   }, [
-    open,
     activeRange,
     isLoggedIn,
     fetchRange,
@@ -473,14 +466,11 @@ export function UsageOverlay() {
   ]);
 
   useEffect(() => {
-    if (!open) return;
-    useCanvasPageStore.getState().close();
     void useAuthStore.getState().init();
-  }, [open]);
+  }, []);
 
   const lastFetchRef = useRef(0);
   useEffect(() => {
-    if (!open) return;
     if (summary && Date.now() - lastFetchRef.current < 30_000) return;
     lastFetchRef.current = Date.now();
     void fetchUsage();
@@ -503,7 +493,6 @@ export function UsageOverlay() {
     }, 5 * 60_000);
     return () => clearInterval(interval);
   }, [
-    open,
     isLoggedIn,
     fetchUsage,
     fetchHeatmap,
@@ -517,19 +506,6 @@ export function UsageOverlay() {
   useEffect(() => {
     if (summary) quotaOnCostChanged(summary.totalCost);
   }, [summary?.totalCost, quotaOnCostChanged]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        close();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, close]);
 
   const handleDateChange = useCallback(
     (dateStr: string) => {
@@ -570,16 +546,6 @@ export function UsageOverlay() {
     return { mtd, mtdTokens, daysWithData };
   }, [activeHeatmap, date]);
 
-  if (!open) return null;
-
-  const leftInset = getLeftPanelInset(rightPanelCollapsed, rightPanelWidth);
-  const rightInset = getRightPanelInset(rightPanelCollapsed, rightPanelWidth);
-  const gapWidth =
-    typeof window !== "undefined"
-      ? window.innerWidth - leftInset - rightInset
-      : 1024;
-  const isCompact = gapWidth < USAGE_COMPACT_MAX;
-
   // Labels — resolved once up top so both variants below read the
   // same text without peppering `as unknown as string` fallbacks.
   const labelToday = (t.usage_stat_today as unknown as string) ?? "Today";
@@ -613,31 +579,7 @@ export function UsageOverlay() {
   const effectiveDateRange = activeRange ?? { startDate: date, endDate: date };
 
   return (
-    <PaneFrame
-      label={t.usage_title}
-      title={t.usage_title}
-      glowKey="usage"
-      wide
-    >
-      {/* Unified 52px Pane Header — matches Tasks and Memory pixel-for-pixel */}
-      <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[var(--border)] pl-4 pr-2">
-        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--text-primary)]">
-          {t.usage_title}
-        </span>
-        {viewMode !== "grid" && <PaneAsideButton />}
-        <button
-          type="button"
-          className="tc-sq-ctl inline-flex h-8 w-8 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-          onClick={close}
-          title={`${t.close} (Esc)`}
-          aria-label={t.close}
-        >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
-        </button>
-      </div>
-
+    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
       {/* Unified 48px Secondary Toolbar Strip — aligned with Tasks & Memory */}
       <div className="flex min-h-[48px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2">
         <Segmented
@@ -694,7 +636,6 @@ export function UsageOverlay() {
         <button
           type="button"
           onClick={() => {
-            close();
             useSettingsModalStore.getState().openSettings("agent");
           }}
           className="tc-tk-btn cursor-pointer"
@@ -718,7 +659,6 @@ export function UsageOverlay() {
             <div className="mb-5">
               <AccountsHeadroomStrip
                 onManageSignIns={() => {
-                  close();
                   useSettingsModalStore.getState().openSettings("agent");
                 }}
                 selectedAccountId={selectedAccountId}
@@ -967,6 +907,6 @@ export function UsageOverlay() {
           onClose={() => setExportOpen(false)}
         />
       )}
-    </PaneFrame>
+    </div>
   );
 }

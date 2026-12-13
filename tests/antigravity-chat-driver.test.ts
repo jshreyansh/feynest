@@ -14,6 +14,9 @@ import {
   type AntigravityDriverDeps,
 } from "../electron/manager-chat/antigravity-driver";
 import { acpUsage } from "../shared/chat-usage";
+import { acpToolInput, acpToolName } from "../shared/chat-stream-acp";
+import { findAgentAdapter, MEMORY_BRIEF_ENV, MEMORY_DELIVERED_ENV, withMemoryBrief } from "../shared/agent-adapters";
+import { antigravityTranscriptLines } from "../electron/antigravity-transcript";
 import type { ChatEvent } from "../shared/chat-events";
 
 /** What agy 1.5.25 printed during one chat turn: a file written and `ls` run, each asked for first. */
@@ -365,5 +368,170 @@ test("T-95: startup quota emits 5h + 7d rate_limit for the active model group, u
     cacheRead: 800,
     completeness: "complete",
   });
+  d.stop();
+});
+
+test("Antigravity audit fixes: MCP tool unwrapping, single-underscore names, browser_eval gate, ask_question, resume brief, and transcript decoding", async () => {
+  // 1. call_mcp_tool unwraps Arguments (both object and JSON-stringified) and normalizes name.
+  assert.equal(
+    acpToolName("call_mcp_tool", "execute", { ServerName: "feynest", ToolName: "browser_eval", Arguments: { id: "b1", expression: "1+1" } }),
+    "mcp__feynest__browser_eval",
+  );
+  assert.deepEqual(
+    acpToolInput("call_mcp_tool", { ServerName: "feynest", ToolName: "browser_eval", Arguments: { id: "b1", expression: "1+1" } }),
+    { id: "b1", expression: "1+1" },
+  );
+  assert.equal(
+    acpToolName("call_mcp_tool", "execute", { ServerName: '"feynest"', ToolName: '"present_tour"', Arguments: '{"title":"Tour"}' }),
+    "mcp__feynest__present_tour",
+  );
+  assert.deepEqual(
+    acpToolInput("call_mcp_tool", { ServerName: '"feynest"', ToolName: '"present_tour"', Arguments: '{"title":"Tour"}' }),
+    { title: "Tour" },
+  );
+  assert.equal(acpToolName("mcp_feynest_browser_eval", "execute", {}), "mcp__feynest__browser_eval");
+  assert.equal(acpToolName("mcp_feynest_connect_nodes", "execute", {}), "mcp__feynest__connect_nodes");
+
+  // 2. browser_eval stays gated in Full access across every shape agy can emit.
+  assert.equal(antigravityFullAccessAllows({ name: "mcp_feynest_browser_eval" }), false);
+  assert.equal(
+    antigravityFullAccessAllows({ name: "call_mcp_tool", rawInput: { ServerName: "feynest", ToolName: "browser_eval" } }),
+    false,
+  );
+  assert.equal(
+    antigravityFullAccessAllows({ name: "call_mcp_tool", rawInput: { ServerName: '"feynest"', ToolName: '"browser_eval"' } }),
+    false,
+  );
+  assert.equal(
+    antigravityFullAccessAllows({ title: "MCP Tool browser_eval" }),
+    false,
+  );
+  assert.equal(
+    antigravityFullAccessAllows({
+      kind: "execute",
+      _meta: { antigravity: { autoReview: { trigger: { detail: "mcp(feynest/browser_eval)" } } } },
+    }),
+    false,
+  );
+
+  // 3. Live-captured call_mcp_tool + ask_question flow over ACP driver.
+  const child = new FakeAgy();
+  const origOnWrite = child.onWrite.bind(child);
+  child.onWrite = (msg) => {
+    if (msg.method === "initialize") {
+      child.written.push(msg);
+      child.print({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { protocolVersion: 1, agentCapabilities: { loadSession: true, _meta: { antigravity: { systemPrompt: { append: true } } } } },
+      });
+      return;
+    }
+    origOnWrite(msg);
+  };
+  const events: ChatEvent[] = [];
+  const d = startAntigravityDriver({
+    command: "agy",
+    bridgeArgs: ["--log-file", "/tmp/feynest-t2.log"],
+    cwd: "/tmp/agy-chat",
+    env: { PATH: "/usr/bin:/bin" },
+    sessionId: SESSION,
+    memoryBrief: "Workdesk memory brief",
+    spawn: () => child as unknown as ChildProcessWithoutNullStreams,
+    emit: (e) => events.push(e),
+  });
+  await settle(20);
+
+  // Resumed session receives memoryBrief on session/load too.
+  const loadMsg = child.written.find((m) => m.method === "session/load")!;
+  assert.deepEqual(loadMsg.params._meta, { antigravity: { systemPrompt: { append: "Workdesk memory brief" } } });
+
+  // Switch to Full access, then receive live-shaped call_mcp_tool browser_eval permission request -> must STILL ask, with unwrapped input!
+  d.configure({ mode: "full-access" });
+  await settle();
+  child.print({
+    jsonrpc: "2.0",
+    id: 301,
+    method: "session/request_permission",
+    params: {
+      sessionId: SESSION,
+      toolCall: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_eval_live",
+        name: "call_mcp_tool",
+        kind: "execute",
+        title: "MCP Tool browser_eval",
+        rawInput: { ServerName: "feynest", ToolName: "browser_eval", Arguments: { id: "test", expression: "1+1" } },
+      },
+      options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
+      _meta: { antigravity: { autoReview: { decision: "escalated", mode: "auto", trigger: { type: "effective_grant", detail: "mcp(feynest/browser_eval)" } } } },
+    },
+  });
+  await settle();
+  assert.equal(child.written.find((m) => m.id === 301 && !m.method), undefined, "live call_mcp_tool browser_eval must stay gated");
+  const evalAsk = events.filter((e): e is Extract<ChatEvent, { kind: "approval_request" }> => e.kind === "approval_request").at(-1)!;
+  assert.equal(evalAsk.toolName, "mcp__feynest__browser_eval");
+  assert.equal((evalAsk.input as Record<string, unknown>).expression, "1+1");
+  assert.equal((evalAsk.input as Record<string, unknown>).id, "test");
+
+  // ask_question emits afterTurn question_request and answerQuestion sends the follow-up prompt.
+  child.print({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId: SESSION,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_q1",
+        name: "ask_question",
+        kind: "other",
+        status: "in_progress",
+        title: "Run ask_question",
+        rawInput: {
+          questions: [{ question: "Pick a color?", options: ["(Recommended) Brass", "Sage"], is_multi_select: false }],
+        },
+      },
+    },
+  });
+  await settle();
+  const qReq = events.find((e): e is Extract<ChatEvent, { kind: "question_request" }> => e.kind === "question_request")!;
+  assert.ok(qReq, "ask_question should emit a question_request");
+  assert.equal(qReq.afterTurn, true);
+  assert.equal(qReq.questions[0].question, "Pick a color?");
+  assert.deepEqual(qReq.questions[0].options, [{ label: "Brass", recommended: true }, { label: "Sage" }]);
+
+  d.answerQuestion(qReq.requestId, { [qReq.questions[0].id]: ["Brass"] });
+  await settle();
+  assert.ok(events.some((e) => e.kind === "question_settled" && e.requestId === qReq.requestId));
+  const followUp = child.written.filter((m) => m.method === "session/prompt").at(-1)!;
+  assert.deepEqual(followUp.params.prompt, [{ type: "text", text: "Brass" }]);
+
+  // 4. withMemoryBrief skips MCP brief file when memoryDeliveredByProtocol is true.
+  const agyAdapter = findAgentAdapter("antigravity")!;
+  const basePlan = { args: [], placement: "prepend" as const, env: {}, files: [] };
+  const chatPlan = withMemoryBrief(agyAdapter, basePlan, {
+    terminalId: "t-chat",
+    tempFile: (n) => `/tmp/${n}`,
+    memoryBrief: "Brief",
+    memoryDeliveredByProtocol: true,
+  });
+  assert.equal(chatPlan.env[MEMORY_DELIVERED_ENV], "1");
+  assert.equal(chatPlan.env[MEMORY_BRIEF_ENV], undefined);
+  assert.equal(chatPlan.files.length, 0);
+
+  // 5. antigravityTranscriptLines decodes JSON-encoded argument strings.
+  const exported = antigravityTranscriptLines(
+    JSON.stringify({
+      step_index: 1,
+      type: "PLANNER_RESPONSE",
+      content: "",
+      tool_calls: [{ name: "call_mcp_tool", arguments: { ServerName: '"feynest"', Arguments: '{"all":true}' } }],
+    }),
+    "/tmp/repo",
+  );
+  assert.equal(exported.length, 1);
+  const parsedLine = JSON.parse(exported[0]);
+  assert.deepEqual(parsedLine.tool_calls[0].arguments, { ServerName: "feynest", Arguments: { all: true } });
+
   d.stop();
 });

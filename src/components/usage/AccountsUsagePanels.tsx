@@ -972,6 +972,17 @@ export function ExportUsageReportModal({
   const [error, setError] = useState<string | null>(null);
   const notify = useNotificationStore((s) => s.notify);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
   const runExport = async (mode: "download" | "copy") => {
     if (format === "week-card") return;
     const api = window.feynest?.accounts;

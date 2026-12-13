@@ -130,11 +130,13 @@ export function ConfirmDialog({
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         onCancel();
       }
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
   }, [open, busy, onCancel]);
 
   useEffect(() => {
@@ -176,16 +178,16 @@ export function ConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-[1000] flex items-center justify-center bg-[var(--scrim)]"
+      className="fixed inset-0 z-[1400] flex items-center justify-center bg-[var(--scrim)]"
       onClick={() => {
         if (!busy) onCancel();
       }}
     >
       <div
-        className="w-[420px] max-w-[90vw] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 shadow-xl"
+        className="flex max-h-[85vh] w-[460px] max-w-[90vw] flex-col rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between mb-2">
+        <div className="mb-2 flex shrink-0 items-start justify-between gap-2">
           <div className="text-[12px] font-semibold text-[var(--text-primary)]">
             {title}
           </div>
@@ -206,10 +208,10 @@ export function ConfirmDialog({
             </svg>
           </button>
         </div>
-        <div className="text-[11px] text-[var(--text-muted)] mb-4 leading-relaxed">
+        <div className="mb-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--text-muted)]">
           {body}
         </div>
-        <div className="flex justify-end gap-2">
+        <div className="flex shrink-0 justify-end gap-2">
           <button
             ref={cancelRef}
             type="button"

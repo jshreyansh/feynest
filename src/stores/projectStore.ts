@@ -113,6 +113,11 @@ interface ProjectStore {
     worktreeId: string,
     terminalId: string,
   ) => void;
+  clearTerminalFolderScript: (
+    projectId: string,
+    worktreeId: string,
+    terminalId: string,
+  ) => void;
   /** The size the terminal's process was last told, for its next launch (SHR-95). */
   setTerminalPtySize: (
     projectId: string,
@@ -924,6 +929,22 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       ),
     }));
     markDirty();
+  },
+
+  clearTerminalFolderScript: (projectId, worktreeId, terminalId) => {
+    set((state) => ({
+      projects: mapTerminals(
+        state.projects,
+        projectId,
+        worktreeId,
+        terminalId,
+        (t) => {
+          if (!t.folderScript) return t;
+          const { folderScript: _consumed, ...rest } = t;
+          return rest;
+        },
+      ),
+    }));
   },
 
   updateTerminalType: (projectId, worktreeId, terminalId, type) => {

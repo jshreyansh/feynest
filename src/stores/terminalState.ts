@@ -70,7 +70,12 @@ export function stripTerminalRuntimeState(
   terminal: TerminalData,
   overrides?: Partial<Pick<PersistedTerminalData, "scrollback">>,
 ): PersistedTerminalData {
-  const { ptyId: _ptyId, status: _status, ...persisted } = terminal;
+  const {
+    ptyId: _ptyId,
+    status: _status,
+    folderScript: _folderScript,
+    ...persisted
+  } = terminal;
   return {
     ...persisted,
     ...overrides,

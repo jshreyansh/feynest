@@ -244,6 +244,12 @@ export interface LaunchContext {
    * strongest way its CLI allows, so every CLI starts knowing the same things.
    */
   memoryBrief?: string | null;
+  /**
+   * True when the chat protocol delivers `memoryBrief` natively (e.g. Antigravity
+   * ACP `_meta.antigravity.systemPrompt.append`), so the MCP bridge should mark
+   * `FEYNEST_MEMORY_DELIVERED=1` instead of duplicating the brief in MCP instructions.
+   */
+  memoryDeliveredByProtocol?: boolean;
 }
 
 /** A request for something an agent cannot do. Never swallowed. */
@@ -756,6 +762,9 @@ function withOpenCodeInstructions(content: string | undefined, file: string): st
 export function withMemoryBrief(adapter: AgentAdapter, plan: AgentLaunchPlan, context: LaunchContext): AgentLaunchPlan {
   const text = context.memoryBrief?.trim();
   if (!text) return plan;
+  if (context.memoryDeliveredByProtocol) {
+    return { ...plan, env: { ...plan.env, [MEMORY_DELIVERED_ENV]: "1" } };
+  }
   const safeId = context.terminalId.replace(/[^A-Za-z0-9._-]/g, "_");
   const file = context.tempFile(`feynest-memory-${safeId}.md`);
   const files = [...plan.files, { path: file, contents: `${text}\n` }];

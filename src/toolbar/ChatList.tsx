@@ -4,7 +4,22 @@ import { FolderAddMenu } from "./FolderAddMenu";
 import { FilesContent } from "../components/RightPanel/FilesContent";
 import { openFileInView } from "../actions/openSession";
 import { useWorktreeDiff } from "../hooks/useWorktreeDiff";
-import { folderToolId, openFolderTool, type FolderToolKind } from "../actions/folderTools";
+import { openFolderTool, folderToolId, type FolderToolKind } from "../actions/folderTools";
+import {
+  allocateWorktreePort,
+  normalizeFolderKey,
+  scriptSupportsPreviewPort,
+  type FolderScript,
+} from "../../shared/folder-config";
+import { useFolderConfigStore } from "../stores/folderConfigStore";
+import {
+  mergeWorktreeWithConfirm,
+  openWorktreePreviewBrowser,
+  removeWorktreeWithLifecycle,
+  resolveDefaultAgentLaunch,
+  runFolderScript,
+} from "../actions/folderLifecycle";
+import { dockEntry, startWorker } from "./dockEntries";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
@@ -39,7 +54,7 @@ import { useNotificationStore } from "../stores/notificationStore";
 import { panToTerminal } from "../utils/panToTerminal";
 import { addProjectFromDirectoryPath, promptAndAddProjectToScene } from "../canvas/sceneCommands";
 import { recentFolders } from "../components/canvasEmptyModel";
-import type { ProjectData } from "../types";
+import type { ProjectData, WorktreeData } from "../types";
 import { diffTotals, type DiffTotals } from "./chat/chatPlaceModel";
 import { useLiveTree } from "./LiveSessions";
 import { useSessionStore } from "../stores/sessionStore";
@@ -250,6 +265,35 @@ export function ChatList() {
     window.dispatchEvent(new CustomEvent("feynest:history-hidden"));
   };
   const folderMenuProject = folderMenu ? projects.find((p) => p.id === folderMenu.projectId) ?? null : null;
+  const folderConfigs = useFolderConfigStore((s) => s.configs);
+  const loadFolderConfig = useFolderConfigStore((s) => s.load);
+  const openFolderSettings = useFolderConfigStore((s) => s.openModal);
+  const [worktreeMenu, setWorktreeMenu] = useState<{
+    x: number;
+    y: number;
+    projectId: string;
+    worktreeId: string;
+  } | null>(null);
+
+  useEffect(() => {
+    for (const p of projects) {
+      void loadFolderConfig(p.path);
+    }
+  }, [projects, loadFolderConfig]);
+
+  const folderMenuConfig = folderMenuProject
+    ? folderConfigs[normalizeFolderKey(folderMenuProject.path)]
+    : undefined;
+  const worktreeMenuProject = worktreeMenu
+    ? projects.find((p) => p.id === worktreeMenu.projectId) ?? null
+    : null;
+  const worktreeMenuItem =
+    worktreeMenu && worktreeMenuProject
+      ? worktreeMenuProject.worktrees.find((w) => w.id === worktreeMenu.worktreeId) ?? null
+      : null;
+  const worktreeMenuConfig = worktreeMenuProject
+    ? folderConfigs[normalizeFolderKey(worktreeMenuProject.path)]
+    : undefined;
   const canvasNotes = useNotes();
   const [notesOpen, setNotesOpen] = useState(true);
   const [noteMenu, setNoteMenu] = useState<{ x: number; y: number; id: string; title: string } | null>(null);
@@ -574,7 +618,19 @@ export function ChatList() {
                       {t.chat_list_earlier(more)}
                     </button>
                   )}
-                  {project && git && <Worktrees project={project} />}
+                  {project && git && (
+                    <Worktrees
+                      project={project}
+                      onOpenMenu={(e, worktree) => {
+                        setWorktreeMenu({
+                          x: e.x,
+                          y: e.y,
+                          projectId: project.id,
+                          worktreeId: worktree.id,
+                        });
+                      }}
+                    />
+                  )}
                 </div>
               )}
             </section>
@@ -655,6 +711,36 @@ export function ChatList() {
                 onClick: () => togglePinFolder(folderMenuProject.path),
               },
               {
+                label: "Folder settings…",
+                onClick: () =>
+                  openFolderSettings({
+                    folderPath: folderMenuProject.path,
+                    projectName: folderMenuProject.name,
+                    isGit: gitFolders[folderMenuProject.path] === true,
+                  }),
+              },
+              ...(folderMenuConfig && folderMenuConfig.scripts.filter((s) => !s.runOnWorktreeArchive).length > 0
+                ? [
+                    { type: "separator" as const },
+                    { type: "label" as const, label: "Actions" },
+                    ...folderMenuConfig.scripts
+                      .filter((s) => !s.runOnWorktreeArchive)
+                      .slice(0, 4)
+                      .map((script) => ({
+                        label: `▶ ${script.name}`,
+                        onClick: () => {
+                          const worktree =
+                            folderMenuProject.worktrees.find((w) => w.isPrimary) ??
+                            folderMenuProject.worktrees[0];
+                          if (worktree) {
+                            void runFolderScript({ project: folderMenuProject, worktree, script });
+                          }
+                        },
+                      })),
+                  ]
+                : []),
+              { type: "separator" as const },
+              {
                 label: t.panel_new_terminal,
                 onClick: () => {
                   const worktree = folderMenuProject.worktrees.find((w) => w.isPrimary) ?? folderMenuProject.worktrees[0];
@@ -677,6 +763,119 @@ export function ChatList() {
                 label: t.folder_remove,
                 danger: true,
                 onClick: () => void removeFolder(folderMenuProject.id),
+              },
+            ]}
+          />,
+          document.body,
+        )}
+      {worktreeMenu &&
+        worktreeMenuProject &&
+        worktreeMenuItem &&
+        createPortal(
+          <ContextMenu
+            x={worktreeMenu.x}
+            y={worktreeMenu.y}
+            onClose={() => setWorktreeMenu(null)}
+            items={[
+              {
+                label: `Start chat in ${worktreeMenuItem.name}`,
+                onClick: () => {
+                  const def = resolveDefaultAgentLaunch(worktreeMenuConfig?.defaultAgent ?? null);
+                  const where = {
+                    projectId: worktreeMenuProject.id,
+                    worktreeId: worktreeMenuItem.id,
+                    label: `${worktreeMenuProject.name} · ${worktreeMenuItem.name}`,
+                  };
+                  if (def) {
+                    startWorker(def.entry, where, def.profile, def.customAgent);
+                  } else {
+                    startWorker(dockEntry("claude"), where);
+                  }
+                },
+              },
+              {
+                label: "Open Terminal here",
+                onClick: () => {
+                  createTerminalInScene({
+                    projectId: worktreeMenuProject.id,
+                    worktreeId: worktreeMenuItem.id,
+                    type: "shell",
+                  });
+                },
+              },
+              ...(worktreeMenuConfig &&
+              worktreeMenuConfig.scripts.filter((s) => !s.runOnWorktreeArchive).length > 0
+                ? [
+                    { type: "separator" as const },
+                    { type: "label" as const, label: "Run action here" },
+                    ...worktreeMenuConfig.scripts
+                      .filter((s) => !s.runOnWorktreeArchive)
+                      .slice(0, 4)
+                      .map((script) => ({
+                        label: `▶ ${script.name}`,
+                        onClick: () =>
+                          void runFolderScript({
+                            project: worktreeMenuProject,
+                            worktree: worktreeMenuItem,
+                            script,
+                          }),
+                      })),
+                  ]
+                : []),
+              { type: "separator" as const },
+              ...(() => {
+                const previewScript = worktreeMenuConfig?.scripts.find((s) =>
+                  scriptSupportsPreviewPort(s),
+                );
+                if (!previewScript) return [];
+                const previewPort = allocateWorktreePort(
+                  worktreeMenuProject.path,
+                  worktreeMenuItem.path,
+                  Boolean(worktreeMenuItem.isPrimary),
+                );
+                return [
+                  {
+                    label: `Open Preview (:${previewPort}) in Browser`,
+                    onClick: () => {
+                      openWorktreePreviewBrowser({
+                        project: worktreeMenuProject,
+                        worktree: worktreeMenuItem,
+                        urlTemplate: previewScript.openBrowserUrl,
+                      });
+                    },
+                  },
+                ];
+              })(),
+              {
+                label: "View Diff",
+                onClick: () => openFolderTool({ kind: "changes", path: worktreeMenuItem.path }),
+              },
+              {
+                label: "Merge into primary branch…",
+                onClick: () =>
+                  void mergeWorktreeWithConfirm({
+                    project: worktreeMenuProject,
+                    worktree: worktreeMenuItem,
+                  }),
+              },
+              { type: "separator" as const },
+              ...editorItems({ path: worktreeMenuItem.path }),
+              {
+                label: "Copy worktree path",
+                onClick: () => {
+                  void navigator.clipboard?.writeText(worktreeMenuItem.path);
+                  useNotificationStore.getState().notify("info", `Copied ${worktreeMenuItem.path}`);
+                },
+              },
+              { type: "separator" as const },
+              {
+                label: "Remove worktree…",
+                danger: true,
+                onClick: () =>
+                  void removeWorktreeWithLifecycle({
+                    project: worktreeMenuProject,
+                    worktree: worktreeMenuItem,
+                  }),
               },
             ]}
           />,
@@ -1166,7 +1365,7 @@ function NavRow({
 }
 
 /** Which of a folder's own lists is unfolded in the navigator. */
-type FolderSection = "files" | "changes";
+type FolderSection = "files" | "changes" | "actions";
 
 function Chevron({ open }: { open: boolean }) {
   return (
@@ -1247,6 +1446,11 @@ function FolderTools({
   const [filesHeight, setFilesHeight] = useState(132);
   const toolOpen = useCanvasPageStore((s) => (s.page === "tool" ? s.toolId : null));
   const isOpenTool = (kind: FolderToolKind) => !!path && !!toolOpen && toolOpen.startsWith(`${kind}:${path}`);
+  const folderConfig = useFolderConfigStore((s) => s.getCached(project.path));
+  const openFolderSettings = useFolderConfigStore((s) => s.openModal);
+  const runnableScripts: FolderScript[] = (folderConfig?.scripts ?? []).filter(
+    (s) => !s.runOnWorktreeArchive,
+  );
   return (
     <>
       <NavRow
@@ -1318,6 +1522,86 @@ function FolderTools({
           onClick={() => openFolderTool({ kind: "memory", path })}
         />
       )}
+      {runnableScripts.length > 0 && primary && (
+        <>
+          <NavRow
+            small
+            pick={false}
+            expanded={section === "actions"}
+            icon={
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 3.5l7 4.5-7 4.5z" />
+              </svg>
+            }
+            label="Actions"
+            selected={section === "actions"}
+            onClick={() => onSection(section === "actions" ? null : "actions")}
+            trailing={
+              <span className="flex items-center gap-1.5">
+                <span className="text-[11px] text-[var(--text-muted)]">{runnableScripts.length}</span>
+                <Chevron open={section === "actions"} />
+              </span>
+            }
+          />
+          {section === "actions" && (
+            <div className="flex flex-col gap-px pl-3">
+              {runnableScripts.map((script) => (
+                <div key={script.id} className="group relative flex items-center">
+                  <button
+                    type="button"
+                    title={script.command}
+                    onClick={() => void runFolderScript({ project, worktree: primary, script })}
+                    className="tc-sq-ctl flex h-7 w-full items-center gap-2 px-2 pr-8 text-left transition-colors duration-instant hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)]"
+                  >
+                    <span className="text-[10px] text-[var(--green)]" aria-hidden="true">▶</span>
+                    <span className="min-w-0 shrink-0 text-[12px] font-medium text-[var(--text-primary)]">
+                      {script.name}
+                    </span>
+                    <span className="tc-mono min-w-0 flex-1 truncate text-[10.5px] text-[var(--text-muted)]">
+                      {script.command}
+                    </span>
+                  </button>
+                  {scriptSupportsPreviewPort(script) && (
+                    <button
+                      type="button"
+                      title={`Open preview in Browser tile`}
+                      aria-label={`Open ${script.name} preview in Browser tile`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openWorktreePreviewBrowser({
+                          project,
+                          worktree: primary,
+                          urlTemplate: script.openBrowserUrl,
+                        });
+                      }}
+                      className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--amber)] group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                        <circle cx="8" cy="8" r="5.5" />
+                        <path d="M2.5 8h11M8 2.5c1.8 1.6 1.8 9.4 0 11M8 2.5c-1.8 1.6-1.8 9.4 0 11" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() =>
+                  openFolderSettings({
+                    folderPath: project.path,
+                    projectName: project.name,
+                    isGit: git,
+                    tab: "scripts",
+                  })
+                }
+                className="tc-sq-ctl flex h-6 w-full items-center px-2 text-left text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                Configure actions…
+              </button>
+            </div>
+          )}
+        </>
+      )}
       {shells.length > 0 && (
         <NavRow
           small
@@ -1361,33 +1645,95 @@ function FolderTools({
   );
 }
 
-/** A git folder's other worktrees, each opening the Diff on it. */
-function Worktrees({ project }: { project: ProjectData }) {
+/** A git folder's other worktrees with full lifecycle actions (start chat, run action, preview, diff, merge, remove). */
+function Worktrees({
+  project,
+  onOpenMenu,
+}: {
+  project: ProjectData;
+  onOpenMenu: (pos: { x: number; y: number }, worktree: WorktreeData) => void;
+}) {
   const t = useT();
+  const folderConfig = useFolderConfigStore((s) => s.getCached(project.path));
   const others = project.worktrees.filter((w) => !w.isPrimary);
   if (others.length === 0) return null;
   return (
     <>
       <div className="tc-eyebrow px-2 pb-0.5 pt-2">{t.nav_worktrees}</div>
-      {others.map((w) => (
-        <NavRow
-          key={w.id}
-          small
-          icon={
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-              <circle cx="5" cy="3.5" r="1.5" />
-              <circle cx="5" cy="12.5" r="1.5" />
-              <circle cx="11" cy="5.5" r="1.5" />
-              <path d="M5 5v6M11 7c0 2.5-6 2-6 4" />
-            </svg>
-          }
-          label={w.name}
-          title={w.path}
-          selected={false}
-          onClick={() => openFolderTool({ kind: "changes", path: w.path })}
-          trailing={w.terminals.length > 0 ? <span className="shrink-0 text-[11px] text-[var(--text-muted)]">{w.terminals.length}</span> : undefined}
-        />
-      ))}
+      {others.map((w) => {
+        const port = allocateWorktreePort(project.path, w.path, false);
+        return (
+          <div
+            key={w.id}
+            className="group relative"
+            onContextMenu={(e) => {
+              e.preventDefault();
+              onOpenMenu({ x: e.clientX, y: e.clientY }, w);
+            }}
+          >
+            <NavRow
+              small
+              icon={
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+                  <circle cx="5" cy="3.5" r="1.5" />
+                  <circle cx="5" cy="12.5" r="1.5" />
+                  <circle cx="11" cy="5.5" r="1.5" />
+                  <path d="M5 5v6M11 7c0 2.5-6 2-6 4" />
+                </svg>
+              }
+              label={w.name}
+              title={`${w.path} (FEYNEST_PORT=${port})`}
+              selected={false}
+              onClick={() => openFolderTool({ kind: "changes", path: w.path })}
+              trailing={
+                <span className="flex shrink-0 items-center gap-1 pr-0 transition-opacity duration-quick group-hover:opacity-0">
+                  {w.terminals.length > 0 && (
+                    <span className="text-[11px] text-[var(--text-muted)]">{w.terminals.length}</span>
+                  )}
+                </span>
+              }
+            />
+            <button
+              type="button"
+              title={`Start chat in ${w.name}`}
+              aria-label={`Start chat in ${w.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const def = resolveDefaultAgentLaunch(folderConfig?.defaultAgent ?? null);
+                const where = {
+                  projectId: project.id,
+                  worktreeId: w.id,
+                  label: `${project.name} · ${w.name}`,
+                };
+                if (def) startWorker(def.entry, where, def.profile, def.customAgent);
+                else startWorker(dockEntry("claude"), where);
+              }}
+              className="tc-sq-sm absolute right-7 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+            >
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              title={`Worktree actions for ${w.name}`}
+              aria-label={`Worktree actions for ${w.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                onOpenMenu({ x: rect.left, y: rect.bottom + 4 }, w);
+              }}
+              className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="3.5" cy="8" r="1.2" />
+                <circle cx="8" cy="8" r="1.2" />
+                <circle cx="12.5" cy="8" r="1.2" />
+              </svg>
+            </button>
+          </div>
+        );
+      })}
     </>
   );
 }

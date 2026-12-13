@@ -1,4 +1,5 @@
 import { openFolderPlace } from "../../actions/folderTools";
+import { isUsageOpen, toggleUsage } from "../../actions/openSession";
 import { toggleWorkdeskMode } from "../../workdesk/workdeskModeSwitch";
 import { useChatDockStore } from "../../stores/chatDockStore";
 /**
@@ -289,12 +290,12 @@ function actionCommands(ctx: CommandContext): PaletteCommand[] {
     {
       id: "toggle-usage-overlay",
       section: "action",
-      title: canvas.usageOverlayOpen
+      title: isUsageOpen()
         ? t["palette.cmd.close_usage"]
         : t["palette.cmd.open_usage"],
-      keywords: ["cost", "tokens", "consumption"],
+      keywords: ["cost", "tokens", "consumption", "accounts", "sign-in"],
       hint: shortcutHint("toggleUsageOverlay", isMac),
-      perform: () => useCanvasStore.getState().toggleUsageOverlay(),
+      perform: () => toggleUsage(),
     },
     {
       id: "toggle-global-search",

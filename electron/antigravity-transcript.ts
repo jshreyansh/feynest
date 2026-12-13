@@ -86,6 +86,41 @@ export function readAntigravityUserPrompts(summariesDb: string, conversationId: 
   return prompts;
 }
 
+/** Decodes agy's JSON-encoded string values (e.g. `"\"feynest\""`, `"{\"all\":true}"`) inside tool call args. */
+function decodeJsonStringValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  const first = trimmed[0];
+  if (first !== '"' && first !== "{" && first !== "[") return value;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return value;
+  }
+}
+
+function decodeToolCallArgs(raw: unknown): unknown {
+  const unwrapped = decodeJsonStringValue(raw);
+  if (!unwrapped || typeof unwrapped !== "object" || Array.isArray(unwrapped)) return unwrapped;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(unwrapped as Record<string, unknown>)) {
+    out[k] = decodeJsonStringValue(v);
+  }
+  return out;
+}
+
+function decodeAntigravityToolCalls(toolCalls: readonly unknown[]): unknown[] {
+  return toolCalls.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+    const call = entry as Record<string, unknown>;
+    const patched: Record<string, unknown> = { ...call };
+    if ("arguments" in call) patched.arguments = decodeToolCallArgs(call.arguments);
+    if ("args" in call) patched.args = decodeToolCallArgs(call.args);
+    return patched;
+  });
+}
+
 /** agy's step log as the record's lines; steps that can't be read or carry nothing are skipped. */
 export function antigravityTranscriptLines(text: string, cwd: string | null): string[] {
   const lines: string[] = [];
@@ -104,7 +139,7 @@ export function antigravityTranscriptLines(text: string, cwd: string | null): st
       const said = typedText(content);
       if (said) lines.push(JSON.stringify({ type: "user", ...base, message: { role: "user", content: said } }));
     } else if (step.type === "PLANNER_RESPONSE") {
-      const tools = Array.isArray(step.tool_calls) ? step.tool_calls : undefined;
+      const tools = Array.isArray(step.tool_calls) ? decodeAntigravityToolCalls(step.tool_calls) : undefined;
       if (!content.trim() && !tools?.length) continue;
       lines.push(JSON.stringify({
         type: "assistant",

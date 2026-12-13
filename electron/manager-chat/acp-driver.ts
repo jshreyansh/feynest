@@ -4,6 +4,8 @@ import { acpUsage } from "../../shared/chat-usage";
 import { approvalWhat } from "../../shared/chat-stream-codex";
 import {
   ACP_PLAN_PREFIX,
+  ACP_QUESTION_PREFIX,
+  acpAsyncQuestionReply,
   acpCapabilities,
   acpConfigChanges,
   acpPermissionOutcome,
@@ -67,6 +69,8 @@ export interface AcpFlavorHooks {
   normalizePayload?: (payload: Record<string, unknown>) => Record<string, unknown>;
   /** Extra fields merged into `session/new` params (e.g. `_meta.antigravity.systemPrompt.append`). */
   sessionNewExtras?: (initResult: Record<string, unknown>, options: DriverOptions) => Record<string, unknown> | null;
+  /** Extra fields merged into `session/load` params (e.g. `_meta.antigravity.systemPrompt.append` on resume). */
+  sessionLoadExtras?: (initResult: Record<string, unknown>, options: DriverOptions) => Record<string, unknown> | null;
   /** Called on incoming `session/update` notifications before standard parsing; return true if consumed. */
   onSessionUpdate?: (update: Record<string, unknown>) => boolean;
   /** Called on incoming non-standard JSON-RPC notifications/requests; return true if handled. */
@@ -275,6 +279,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   const prompt = async (text: string, attachments: readonly ChatAttachment[]) => {
     running = true;
     state.lastReply = "";
+    state.asyncQuestions.clear();
     sawCompactedInTurn = false;
     const compacting = text === "/compact";
     const preTokens = compacting ? lastContextUsed : null;
@@ -354,7 +359,10 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     }
     if (message.method === "session/request_permission" && (typeof message.id === "number" || typeof message.id === "string")) {
       const rawToolCall = asObject(params.toolCall);
-      const toolCall = rawToolCall && flavor.normalizePayload ? flavor.normalizePayload(rawToolCall) : params.toolCall;
+      // Forward top-level `_meta` (e.g. Antigravity's `autoReview.trigger.detail`) onto toolCall for policy evaluation.
+      const toolCallWithMeta =
+        rawToolCall && params._meta && !rawToolCall._meta ? { ...rawToolCall, _meta: params._meta } : rawToolCall;
+      const toolCall = toolCallWithMeta && flavor.normalizePayload ? flavor.normalizePayload(toolCallWithMeta) : (toolCallWithMeta ?? params.toolCall);
       const events = parseAcpPermission(state, message.id, { ...params, toolCall });
       const askEvent = events.find((e): e is Extract<ChatEvent, { kind: "approval_request" }> => e.kind === "approval_request");
       const nonApproval = events.filter((e) => e.kind !== "approval_request");
@@ -432,7 +440,8 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     let opened: AcpRpcReply;
     if (options.sessionId) {
       replay = [];
-      opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers });
+      const loadExtras = flavor.sessionLoadExtras?.(initResult, options);
+      opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers, ...(loadExtras ?? {}) });
       const history = replay;
       replay = null;
       if (opened.error) return fail(`${flavor.name} couldn't open session ${options.sessionId}: ${opened.error.message ?? "unknown error"}`);
@@ -518,7 +527,18 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       writeMessage({ id: ask.rpcId, result: acpPermissionOutcome(ask.options, decision) });
       options.emit({ kind: "approval_settled", requestId });
     },
-    answerQuestion: () => {},
+    answerQuestion: (requestId, answers) => {
+      if (!requestId.startsWith(ACP_QUESTION_PREFIX)) return;
+      const asked = state.asyncQuestions.get(requestId);
+      if (!asked) return;
+      state.asyncQuestions.delete(requestId);
+      options.emit({ kind: "question_settled", requestId });
+      const reply = answers ? acpAsyncQuestionReply(asked.questions, answers) : null;
+      if (reply) {
+        options.emit({ kind: "user_message", id: randomUUID(), text: reply, at: new Date().toISOString() });
+        send(reply, []);
+      }
+    },
     configure: (change) => {
       chosen = { ...chosen, ...change };
       if (!ready) {

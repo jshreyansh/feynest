@@ -8,6 +8,7 @@ import { createTerminalInScene } from "../actions/terminalSceneActions";
 import { useEditorItems } from "../editors/useEditorItems";
 import { ContextMenu } from "../components/ContextMenu";
 import { confirmAsync } from "../components/ui/confirmAsync";
+import { useFolderConfigStore } from "../stores/folderConfigStore";
 
 /**
  * Every folder on this workdesk in one strip, with + to add another. A
@@ -105,6 +106,21 @@ export function FolderBar({ inline = false }: { inline?: boolean }) {
             y={menu.y}
             items={[
               { label: t.folder_show, onClick: () => show(menuProject.id) },
+              {
+                label: "Folder settings…",
+                onClick: () => {
+                  void window.feynest?.git
+                    ?.isRepo(menuProject.path)
+                    .catch(() => false)
+                    .then((isGit) => {
+                      useFolderConfigStore.getState().openModal({
+                        folderPath: menuProject.path,
+                        projectName: menuProject.name,
+                        isGit: Boolean(isGit),
+                      });
+                    });
+                },
+              },
               {
                 label: t.panel_new_terminal,
                 onClick: () => {

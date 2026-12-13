@@ -76,10 +76,33 @@ export function withFullAccessMode(modes: readonly ChatModeOption[]): ChatModeOp
 export function bareToolName(raw: unknown): string {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
-  const mcp = /^mcp__[^_]+__(.+)$/.exec(trimmed);
-  if (mcp) return mcp[1];
+  const mcpDouble = /^mcp__[^_]+__(.+)$/.exec(trimmed);
+  if (mcpDouble) return mcpDouble[1];
+  // Antigravity single-underscore direct MCP names (`mcp_feynest_browser_eval`).
+  const mcpSingle = /^mcp_(?:feynest|tacit)_([A-Za-z0-9_]+)$/.exec(trimmed);
+  if (mcpSingle) return mcpSingle[1];
+  // Antigravity autoReview trigger detail (`mcp(feynest/browser_eval)`).
+  const mcpGrant = /^mcp\([^/]+\/([^)]+)\)$/.exec(trimmed);
+  if (mcpGrant) return mcpGrant[1].trim();
+  // Antigravity tool title (`MCP Tool browser_eval`).
+  const mcpTitle = /^MCP Tool\s+([A-Za-z0-9_]+)$/i.exec(trimmed);
+  if (mcpTitle) return mcpTitle[1];
   const slash = /[/:\.]([^/:.]+)$/.exec(trimmed);
   return slash ? slash[1] : trimmed;
+}
+
+function unquoteJsonString(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === "string") return parsed.trim();
+    } catch {
+      // fall through to raw trimmed
+    }
+  }
+  return trimmed;
 }
 
 /**
@@ -94,6 +117,24 @@ export function acpFullAccessAllows(toolCall: unknown, toolName?: string): boole
     const call = toolCall as Record<string, unknown>;
     for (const value of [call.name, call.title]) {
       if (typeof value === "string" && value.trim() !== "") candidates.push(value);
+    }
+    // Unwrap lazy MCP wrapper args (`call_mcp_tool({ ServerName, ToolName })`).
+    for (const container of [call.rawInput, call.args]) {
+      if (container && typeof container === "object" && !Array.isArray(container)) {
+        const rec = container as Record<string, unknown>;
+        for (const key of ["ToolName", "toolName"]) {
+          const unwrapped = unquoteJsonString(rec[key]);
+          if (unwrapped) candidates.push(unwrapped);
+        }
+      }
+    }
+    // Check Antigravity's native autoReview trigger detail (`mcp(feynest/browser_eval)`).
+    const meta = call._meta && typeof call._meta === "object" ? (call._meta as Record<string, unknown>) : null;
+    const agy = meta?.antigravity && typeof meta.antigravity === "object" ? (meta.antigravity as Record<string, unknown>) : null;
+    const autoReview = agy?.autoReview && typeof agy.autoReview === "object" ? (agy.autoReview as Record<string, unknown>) : null;
+    const trigger = autoReview?.trigger && typeof autoReview.trigger === "object" ? (autoReview.trigger as Record<string, unknown>) : null;
+    if (typeof trigger?.detail === "string" && trigger.detail.trim()) {
+      candidates.push(trigger.detail.trim());
     }
   }
   for (const name of candidates) {

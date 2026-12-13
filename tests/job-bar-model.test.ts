@@ -98,6 +98,7 @@ test("counts: kinds include what's waited on; workers and tasks counted apart", 
     agents: 1,
     other: 1,
     workers: 2,
+    workerTypes: ["codex", "claude"],
     tasks: 1,
     // A job the person stopped ended fine; one cut off by a restart did not.
     done: 3,

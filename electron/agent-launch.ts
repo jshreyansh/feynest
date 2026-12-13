@@ -61,6 +61,8 @@ export interface BridgeLaunchOptions {
   runVersion?: (command: string, args: readonly string[], env: Record<string, string | undefined>) => string;
   /** Feynest's memory brief for this agent (shared/memory.ts), or null for none. */
   memoryBrief?: string | null;
+  /** True when the chat protocol delivers the brief natively (avoids double delivery via MCP). */
+  memoryDeliveredByProtocol?: boolean;
 }
 
 const VERSION_TIMEOUT_MS = 5_000;
@@ -207,6 +209,7 @@ export function prepareBridgeLaunch(
     homeDir: options.homeDir ?? os.homedir(),
     version,
     memoryBrief: options.memoryBrief ?? null,
+    ...(options.memoryDeliveredByProtocol ? { memoryDeliveredByProtocol: true } : {}),
   });
 
   const writeFile = options.writeFile ?? writeFileAtomically;

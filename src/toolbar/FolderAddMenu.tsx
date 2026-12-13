@@ -1,51 +1,120 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { GitBranch, Settings2 } from "lucide-react";
 import { useT } from "../i18n/useT";
 import type { ProjectData } from "../types";
-import { useProjectStore } from "../stores/projectStore";
-import { useNotificationStore } from "../stores/notificationStore";
-import { NewAgentTiles, PickerHeading, PickerPopover } from "../agents/AgentPicker";
-import { DockIcon, dockEntry, startWorker, type WorkerFolder } from "./dockEntries";
+import type { CustomAgentRecord } from "../../shared/custom-agents";
+import type { HarnessProfile } from "../../shared/harness-profiles";
+import { AgentOption, NewAgentTiles, PickerHeading, PickerPopover } from "../agents/AgentPicker";
+import { DockIcon, dockEntry, startWorker, type DockEntry, type WorkerFolder } from "./dockEntries";
+import { useFolderConfigStore } from "../stores/folderConfigStore";
+import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
+import { useCustomAgentsStore } from "../stores/customAgentsStore";
+import {
+  createWorktreeWithLifecycle,
+  resolveDefaultAgentLaunch,
+} from "../actions/folderLifecycle";
 
 /**
- * A folder's +: start things where they belong. A new chat with one of the
- * agents, a terminal, or a worktree (for a git folder); whatever
- * starts opens in that folder, on the canvas and in the navigator.
+ * A folder's +: start things where they belong. Respects the folder's
+ * Step B defaults (Default Agent/Profile, Local vs Worktree mode, Base branch)
+ * and runs the full worktree lifecycle (.env copy + blocking setup + agent launch).
  */
-export function FolderAddMenu({ project, git, buttonClassName = "right-1" }: { project: ProjectData; git: boolean; buttonClassName?: string }) {
+export function FolderAddMenu({
+  project,
+  git,
+  buttonClassName = "right-1",
+}: {
+  project: ProjectData;
+  git: boolean;
+  buttonClassName?: string;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [naming, setNaming] = useState(false);
+  const [mode, setMode] = useState<"local" | "worktree">("local");
   const [branch, setBranch] = useState("");
   const [busy, setBusy] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const branchInputRef = useRef<HTMLInputElement>(null);
+
+  const loadFolderConfig = useFolderConfigStore((s) => s.load);
+  const folderConfig = useFolderConfigStore((s) => s.getCached(project.path));
+  const openFolderSettings = useFolderConfigStore((s) => s.openModal);
+  const profiles = useHarnessProfilesStore((s) => s.profiles);
+  const customAgents = useCustomAgentsStore((s) => s.agents);
+
   const primary = project.worktrees.find((w) => w.isPrimary) ?? project.worktrees[0];
-  const where: WorkerFolder | null = primary ? { projectId: project.id, worktreeId: primary.id, label: project.name } : null;
+  const where: WorkerFolder | null = primary
+    ? { projectId: project.id, worktreeId: primary.id, label: project.name }
+    : null;
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void loadFolderConfig(project.path).then((cfg) => {
+      if (!active || !cfg) return;
+      if (git && cfg.workspaceMode === "worktree") {
+        setMode("worktree");
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, project.path, git, loadFolderConfig]);
+
+  const defaultLaunch = useMemo(
+    () => resolveDefaultAgentLaunch(folderConfig?.defaultAgent ?? null),
+    // Re-resolve when profiles or custom agents finish loading
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [folderConfig?.defaultAgent, profiles, customAgents],
+  );
 
   const close = () => {
     setOpen(false);
-    setNaming(false);
+    setMode(git && folderConfig?.workspaceMode === "worktree" ? "worktree" : "local");
     setBranch("");
   };
 
-  const run = (fn: () => void) => {
+  const launchPicked = async (
+    entry: DockEntry,
+    profile?: HarnessProfile,
+    customAgent?: CustomAgentRecord,
+  ) => {
+    if (!where || busy) return;
+    if (git && mode === "worktree") {
+      const name = branch.trim();
+      if (!name) {
+        branchInputRef.current?.focus();
+        return;
+      }
+      setBusy(true);
+      try {
+        const res = await createWorktreeWithLifecycle({
+          project,
+          branch: name,
+          launchAgent: { entry, profile, customAgent },
+          autoLaunchDefaultIfUnset: false,
+        });
+        if (res.ok) close();
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     close();
-    fn();
+    startWorker(entry, where, profile, customAgent);
   };
-  const createWorktree = async () => {
+
+  const createWorktreeOnly = async () => {
     const name = branch.trim();
     if (!name || busy) return;
     setBusy(true);
     try {
-      const result = await window.feynest.project.createWorktree(project.path, name);
-      if (result.ok) {
-        useProjectStore.getState().syncWorktrees(project.path, result.worktrees);
-        useNotificationStore.getState().notify("info", t.panel_worktree_created(name));
-        close();
-      } else {
-        useNotificationStore.getState().notify("error", t.panel_worktree_create_failed(result.error));
-      }
-    } catch (error) {
-      useNotificationStore.getState().notify("error", t.panel_worktree_create_failed(error instanceof Error ? error.message : String(error)));
+      const res = await createWorktreeWithLifecycle({
+        project,
+        branch: name,
+        autoLaunchDefaultIfUnset: true,
+      });
+      if (res.ok) close();
     } finally {
       setBusy(false);
     }
@@ -70,23 +139,71 @@ export function FolderAddMenu({ project, git, buttonClassName = "right-1" }: { p
       {open && where && buttonRef.current && (
         <PickerPopover
           anchor={buttonRef.current}
-          role={naming ? "dialog" : "menu"}
+          role={mode === "worktree" ? "dialog" : "menu"}
           label={t.nav_folder_add(project.name)}
-          width={336}
+          width={344}
           onClose={(refocus) => {
             close();
             if (refocus) buttonRef.current?.focus();
           }}
-          onEscape={() => {
-            if (naming) setNaming(false);
-            return naming;
-          }}
         >
-            {naming ? (
-              <div className="flex flex-col gap-2 p-1.5">
-                <label className="flex flex-col gap-1.5 px-1">
-                  <span className="text-[11.5px] text-[var(--text-muted)]">{t.nav_new_worktree_branch(project.name)}</span>
+          <PickerHeading
+            trailing={
+              <button
+                type="button"
+                title="Folder settings"
+                onClick={() => {
+                  close();
+                  openFolderSettings({
+                    folderPath: project.path,
+                    projectName: project.name,
+                    isGit: git,
+                  });
+                }}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-normal normal-case tracking-normal text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Settings2 size={11} /> Settings
+              </button>
+            }
+          >
+            {t.nav_start_in(project.name)}
+          </PickerHeading>
+
+          {/* Inline Local vs Worktree mode selector for git repos */}
+          {git && (
+            <div className="px-1.5 pb-2">
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_65%,transparent)] p-0.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => setMode("local")}
+                  className={`truncate rounded-md px-2 py-1 text-center font-medium transition-colors ${
+                    mode === "local"
+                      ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                  }`}
+                >
+                  Local{primary?.name ? ` (${primary.name})` : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("worktree");
+                    requestAnimationFrame(() => branchInputRef.current?.focus());
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                    mode === "worktree"
+                      ? "bg-[var(--surface-hover)] text-[var(--amber)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <GitBranch size={11} /> Worktree
+                </button>
+              </div>
+
+              {mode === "worktree" && (
+                <div className="mt-2 flex items-center gap-1.5">
                   <input
+                    ref={branchInputRef}
                     autoFocus
                     value={branch}
                     disabled={busy}
@@ -96,55 +213,98 @@ export function FolderAddMenu({ project, git, buttonClassName = "right-1" }: { p
                       e.stopPropagation();
                       if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                         e.preventDefault();
-                        void createWorktree();
-                      } else if (e.key === "Escape") setNaming(false);
+                        void createWorktreeOnly();
+                      } else if (e.key === "Escape") {
+                        setMode("local");
+                      }
                     }}
-                    className="tc-sq-ctl h-9 bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] px-2.5 text-[13px] text-[var(--text-primary)] outline-none"
+                    className="tc-mono tc-sq-ctl h-8 min-w-0 flex-1 bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none"
                     style={{ boxShadow: "inset 0 0 0 1px var(--border-hover)" }}
                   />
-                </label>
-                <div className="flex items-center gap-1.5 px-1 pb-0.5">
-                  <button type="button" className="tc-sq-ctl h-8 px-2.5 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]" onClick={() => setNaming(false)}>
-                    {t.cancel}
-                  </button>
-                  <span className="flex-1" />
                   <button
                     type="button"
                     disabled={!branch.trim() || busy}
-                    className="tc-sq-ctl h-8 px-3 text-[12.5px] font-medium disabled:opacity-50"
-                    style={{ background: "var(--text-primary)", color: "var(--bg)" }}
-                    onClick={() => void createWorktree()}
+                    onClick={() => void createWorktreeOnly()}
+                    className="tc-sq-ctl h-8 shrink-0 px-2.5 text-[12px] font-medium disabled:opacity-45"
+                    style={{ background: "var(--amber)", color: "var(--bg)" }}
+                    title={
+                      defaultLaunch
+                        ? `Create worktree & start ${defaultLaunch.label}`
+                        : "Create worktree"
+                    }
                   >
                     {busy ? "…" : t.nav_create}
                   </button>
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* Folder Default 1-Click Card */}
+          {defaultLaunch && (
+            <div className="mb-1.5 px-1">
+              <div
+                className="rounded-lg border p-0.5"
+                style={{
+                  borderColor: "color-mix(in srgb, var(--amber) 35%, transparent)",
+                  background: "color-mix(in srgb, var(--amber) 6%, transparent)",
+                }}
+              >
+                <AgentOption
+                  type={
+                    defaultLaunch.customAgent
+                      ? "custom"
+                      : defaultLaunch.profile?.harnessId ?? defaultLaunch.entry.terminalType ?? "claude"
+                  }
+                  iconUrl={defaultLaunch.customAgent?.iconUrl}
+                  name={defaultLaunch.label}
+                  badge="Default"
+                  detail={
+                    mode === "worktree"
+                      ? branch.trim()
+                        ? `Create "${branch.trim()}" & start`
+                        : "Enter branch name above, then click"
+                      : "Folder default · 1-click launch"
+                  }
+                  affordance="launch"
+                  first
+                  disabled={busy}
+                  role="menuitem"
+                  onPick={() =>
+                    void launchPicked(
+                      defaultLaunch.entry,
+                      defaultLaunch.profile,
+                      defaultLaunch.customAgent,
+                    )
+                  }
+                />
               </div>
-            ) : (
-              <>
-                <PickerHeading>{t.nav_start_in(project.name)}</PickerHeading>
-                <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry, profile, customAgent) => run(() => startWorker(entry, where, profile, customAgent))} />
-                <div className="tc-ap-rule" />
-                <button type="button" role="menuitem" data-pick="" className="tc-ap-row" onClick={() => run(() => startWorker(dockEntry("shell"), where))}>
-                  <span className="tc-ap-mark">
-                    <DockIcon art={dockEntry("shell").art} scale={0.62} />
-                  </span>
-                  <span className="flex-1">{t.nav_new_terminal}</span>
-                </button>
-                {git && (
-                  <button type="button" role="menuitem" data-pick="" className="tc-ap-row" onClick={() => setNaming(true)}>
-                    <span className="tc-ap-mark text-[var(--text-secondary)]">
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-                        <circle cx="5" cy="3.5" r="1.5" />
-                        <circle cx="5" cy="12.5" r="1.5" />
-                        <circle cx="11" cy="5.5" r="1.5" />
-                        <path d="M5 5v6M11 7c0 2.5-6 2-6 4" />
-                      </svg>
-                    </span>
-                    <span className="flex-1">{t.nav_new_worktree}</span>
-                  </button>
-                )}
-              </>
-            )}
+            </div>
+          )}
+
+          <NewAgentTiles
+            role="menuitem"
+            actionLabel={t.nav_new_chat_with}
+            onPick={(entry, profile, customAgent) =>
+              void launchPicked(entry, profile, customAgent)
+            }
+          />
+          <div className="tc-ap-rule" />
+          <button
+            type="button"
+            role="menuitem"
+            data-pick=""
+            disabled={busy}
+            className="tc-ap-row"
+            onClick={() => void launchPicked(dockEntry("shell"))}
+          >
+            <span className="tc-ap-mark">
+              <DockIcon art={dockEntry("shell").art} scale={0.62} />
+            </span>
+            <span className="flex-1">
+              {mode === "worktree" ? "New Terminal in worktree" : t.nav_new_terminal}
+            </span>
+          </button>
         </PickerPopover>
       )}
     </>

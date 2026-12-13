@@ -2,6 +2,7 @@ import { toggleWorkdeskMode } from "../workdesk/workdeskModeSwitch";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
+import { toggleUsage } from "../actions/openSession";
 import { useEffect } from "react";
 import { zoomToFitAllTerminals } from "../canvas/zoomActions";
 import { CHROME_BOTTOM, chromeTop } from "../canvas/floatingChrome";
@@ -320,7 +321,7 @@ export function useKeyboardShortcuts() {
       // terminal is never swallowed.
       if (matchesShortcut(e, shortcuts.toggleUsageOverlay)) {
         consumeShortcut();
-        useCanvasStore.getState().toggleUsageOverlay();
+        toggleUsage();
         return;
       }
 

@@ -264,6 +264,7 @@ export function WorkdeskView() {
   const fileTabs = useWorkdeskViewStore((s) => s.fileTabs);
   const toolTabs = useWorkdeskViewStore((s) => s.toolTabs);
   const tasksTab = useWorkdeskViewStore((s) => s.tasksTab);
+  const usageTab = useWorkdeskViewStore((s) => s.usageTab);
   const projects = useProjectStore((s) => s.projects);
   const runtimeTerminals = useTerminalRuntimeStore((s) => s.terminals);
   const browserCards = useBrowserCardStore((s) => s.cards);
@@ -318,11 +319,12 @@ export function WorkdeskView() {
   const extraCards = useMemo<TabCard[]>(
     () => [
       ...(tasksTab ? [{ kind: "tasks", id: "all", title: t.tb.navTasks } as TabCard] : []),
+      ...(usageTab ? [{ kind: "usage", id: "all", title: t.usage_title } as TabCard] : []),
       ...sessionTabs.map((s): TabCard => ({ kind: "session", id: s.id, title: s.title ?? t.reader_loading, agent: s.agent })),
       ...fileTabs.map((p): TabCard => ({ kind: "file", id: p, title: p.split("/").pop() ?? p })),
       ...toolTabs.map((id): TabCard => ({ kind: "tool", id, title: folderToolTitle(parseFolderToolId(id), t) })),
     ],
-    [sessionTabs, fileTabs, toolTabs, tasksTab, t],
+    [sessionTabs, fileTabs, toolTabs, tasksTab, usageTab, t],
   );
   const openCard: TabCard | null = openNode
     ? ([...allCards, ...extraCards].find((c) => c.kind === openNode.kind && c.id === openNode.id) ?? null)
@@ -388,10 +390,11 @@ export function WorkdeskView() {
   };
   const closeTab = (card: TabCard) => {
     // A session or file tab just closes; reading or editing it is all it was.
-    if (card.kind === "session" || card.kind === "file" || card.kind === "tasks" || card.kind === "tool") {
+    if (card.kind === "session" || card.kind === "file" || card.kind === "tasks" || card.kind === "usage" || card.kind === "tool") {
       const next = nextAfter(card);
       if (card.kind === "session") useWorkdeskViewStore.getState().closeSession(card.id);
       else if (card.kind === "tasks") useWorkdeskViewStore.getState().closeTasks();
+      else if (card.kind === "usage") useWorkdeskViewStore.getState().closeUsage();
       else if (card.kind === "tool") useWorkdeskViewStore.getState().closeTool(card.id);
       else useWorkdeskViewStore.getState().closeFile(card.id);
       setOpenNode(next);

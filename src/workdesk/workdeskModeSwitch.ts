@@ -99,6 +99,12 @@ export function showGridOnFocusedNode(): void {
     view.openTasks();
     return;
   }
+  if (page.page === "usage") {
+    page.close();
+    view.setMode("grid");
+    view.openUsage();
+    return;
+  }
   if (page.page === "tool" && page.toolId) {
     const toolId = page.toolId;
     page.close();
@@ -179,6 +185,10 @@ export async function showOpenNodeOnCanvas(): Promise<void> {
       useCanvasPageStore.getState().open("tasks");
       return;
     }
+    case "usage":
+      view.setMode("canvas");
+      useCanvasPageStore.getState().open("usage");
+      return;
     case "terminal":
       view.setMode("canvas");
       // Focuses and selects it too.

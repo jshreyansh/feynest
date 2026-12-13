@@ -95,6 +95,13 @@ export interface TasksTabCard {
   title: string;
 }
 
+/** Usage & connected sign-ins, in a tab of the workdesk view. */
+export interface UsageTabCard {
+  kind: "usage";
+  id: "all";
+  title: string;
+}
+
 /** A folder's changes, history or memory, in a tab of the workdesk view, by tool id. */
 export interface ToolTabCard {
   kind: "tool";
@@ -102,8 +109,8 @@ export interface ToolTabCard {
   title: string;
 }
 
-/** What a tab in the workdesk view can hold: any node, a past session, a file, all the tasks, or a folder's view. */
-export type TabCard = WorkdeskCard | SessionTabCard | FileTabCard | TasksTabCard | ToolTabCard;
+/** What a tab in the workdesk view can hold: any node, a past session, a file, all the tasks, usage, or a folder's view. */
+export type TabCard = WorkdeskCard | SessionTabCard | FileTabCard | TasksTabCard | UsageTabCard | ToolTabCard;
 
 export interface BrowserGroup {
   identityId: string;

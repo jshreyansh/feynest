@@ -51,7 +51,7 @@ export function tabKey(node: OpenNode): string {
 /** A node opened full size in the workdesk view's tabs. */
 export interface OpenNode {
   /** `session`: a past session read in a tab, by its file path; `file`: a file, by its path. */
-  kind: "terminal" | "browser" | "note" | "session" | "file" | "tasks" | "tool";
+  kind: "terminal" | "browser" | "note" | "session" | "file" | "tasks" | "usage" | "tool";
   id: string;
 }
 
@@ -162,6 +162,10 @@ interface WorkdeskViewStore {
   tasksTab: boolean;
   openTasks: () => void;
   closeTasks: () => void;
+  /** Usage & connected sign-ins, as a tab of its own. */
+  usageTab: boolean;
+  openUsage: () => void;
+  closeUsage: () => void;
   openFile: (filePath: string) => void;
   closeFile: (filePath: string) => void;
 }
@@ -214,6 +218,15 @@ export const useWorkdeskViewStore = create<WorkdeskViewStore>((set, get) => ({
   closeTasks: () => {
     get().forgetTab({ kind: "tasks", id: "all" });
     set({ tasksTab: false });
+  },
+  usageTab: false,
+  openUsage: () => {
+    set({ usageTab: true });
+    get().setOpenNode({ kind: "usage", id: "all" });
+  },
+  closeUsage: () => {
+    get().forgetTab({ kind: "usage", id: "all" });
+    set({ usageTab: false });
   },
   openFile: (filePath) => {
     const tabs = get().fileTabs;

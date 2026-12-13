@@ -6,7 +6,7 @@ import { create } from "zustand";
  * to read, or one of a folder's views (its changes, history or memory, by tool
  * id). In the grid the same things are tabs.
  */
-export type CanvasPage = "tasks" | "note" | "session" | "tool";
+export type CanvasPage = "tasks" | "usage" | "note" | "session" | "tool";
 
 interface CanvasPageStore {
   page: CanvasPage | null;
@@ -14,7 +14,7 @@ interface CanvasPageStore {
   toolId: string | null;
   /** For "note": which sticky. */
   noteId: string | null;
-  open: (page: "tasks" | "session") => void;
+  open: (page: "tasks" | "usage" | "session") => void;
   openTool: (toolId: string) => void;
   openNote: (noteId: string) => void;
   close: () => void;

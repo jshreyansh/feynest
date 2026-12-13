@@ -1999,6 +1999,12 @@ async function spawnPty(
     profileId?: string;
     customAgentId?: string;
     accountId?: string;
+    folderScript?: {
+      repoPath: string;
+      scriptId: string;
+      branch?: string;
+      isPrimary?: boolean;
+    };
   } = {
     cwd: runtime.meta.worktreePath,
     terminalId: runtime.meta.terminal.id,
@@ -2009,6 +2015,7 @@ async function spawnPty(
     ...(runtime.meta.terminal.profileId ? { profileId: runtime.meta.terminal.profileId } : {}),
     ...(runtime.meta.terminal.customAgentId ? { customAgentId: runtime.meta.terminal.customAgentId } : {}),
     ...(runtime.meta.terminal.accountId ? { accountId: runtime.meta.terminal.accountId } : {}),
+    ...(runtime.meta.terminal.folderScript ? { folderScript: runtime.meta.terminal.folderScript } : {}),
     // A Axiom worker says so each time it starts, restarts included, so its
     // wire keeps its role and status (electron/axiom-wire-status.ts).
     ...(runtime.meta.terminal.axiom ?? {}),
@@ -2127,6 +2134,21 @@ async function spawnPty(
           runtime.meta.worktreeId,
           runtime.meta.terminal.id,
           boundAccountId,
+        );
+    }
+    if (runtime.meta.terminal.folderScript) {
+      // Consume one-shot folderScript from both runtime and projectStore after spawn
+      // so runtime recreation, restarts, or reloads never re-execute the script.
+      updateTerminalInStore(runtime, (terminal) => {
+        const { folderScript: _consumed, ...rest } = terminal;
+        return rest;
+      });
+      useProjectStore
+        .getState()
+        .clearTerminalFolderScript(
+          runtime.meta.projectId,
+          runtime.meta.worktreeId,
+          runtime.meta.terminal.id,
         );
     }
 

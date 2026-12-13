@@ -28,7 +28,7 @@ import {
 import https from "https";
 import path from "path";
 import fs from "fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { saveWorkdeskMedia } from "./workdesk-media";
 import AdmZip from "adm-zip";
 import os from "os";
@@ -148,6 +148,23 @@ import {
   type ModelConnectionInput,
 } from "../shared/harness-profiles";
 import { HarnessProfileStore } from "./harness-profiles";
+import { FolderConfigStore } from "./folder-config-store";
+import {
+  copyWorktreeFiles,
+  ensureWorktreesGitExcluded,
+  getWorktreeDirtyStatus,
+  getWorktreeSummary,
+  mergeWorktreeIntoPrimary,
+  resolveRegisteredWorktree,
+  runWorktreeScriptCommand,
+} from "./worktree-lifecycle";
+import {
+  buildWorktreeEnvVars,
+  sanitizeBaseBranch,
+  sanitizeLocalFolderSettings,
+  scriptRequiresTrust,
+  type LocalFolderSettings,
+} from "../shared/folder-config";
 import { ModelDiscoveryService } from "./model-discovery";
 import type { ModelDiscoveryRequest } from "../shared/model-discovery";
 import { autoCompactSetting } from "../shared/auto-compact";
@@ -770,6 +787,11 @@ accountRegistry.addMigrationNotices(legacyProfileNotices);
 // are scanned and every session maps cleanly to its subscription account or API connection.
 const launchLedger = new LaunchLedger({ feynestDir: FEYNEST_DIR });
 
+// Step B: Per-folder settings, universal repo config reader, and trust hashes.
+const folderConfigStore = new FolderConfigStore({
+  filePath: path.join(FEYNEST_DIR, "folder-settings.json"),
+});
+
 setAccountUsageDirsResolver(() => ({
   claude: accountRegistry.dirsFor("claude").map((d) => d.dir),
   codex: accountRegistry.dirsFor("codex").map((d) => d.dir),
@@ -887,6 +909,40 @@ async function getRunnerAvailability(force = false): Promise<{ npx: boolean; uvx
 }
 
 /**
+ * Fetches quota for the active Antigravity sign-in through the centralized
+ * QuotaHub (5-min TTL + in-flight deduplication + backoff), preventing
+ * per-chat `agy usage --json` storms from rewriting agy's shared MCP cache.
+ */
+async function fetchActiveAntigravityQuotaViaHub(): Promise<import("../src/types").AntigravityQuotaFetchResult> {
+  const activeAgy = accountRegistry.getAccount(accountRegistry.getDefaultAccountId("antigravity"));
+  const result = activeAgy
+    ? await quotaHub.getQuota({
+        accountId: activeAgy.id,
+        harness: "antigravity",
+        isSystemDefault: activeAgy.isSystemDefault,
+        useLiveHome: true,
+      })
+    : { ok: false, rateLimited: false as const };
+  if (result.ok && result.data?.groups && result.data.groups.length > 0) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      sendToWindow(mainWindow, "accounts:changed", accountRegistry.snapshot());
+    }
+    return {
+      ok: true,
+      groups: result.data.groups.map((g) => ({
+        name: g.name,
+        quota: {
+          fiveHour: g.fiveHour,
+          sevenDay: g.sevenDay,
+          fetchedAt: result.data!.fetchedAt,
+        },
+      })),
+    };
+  }
+  return { ok: false, rateLimited: result.rateLimited };
+}
+
+/**
  * Managers in chat mode (T6.2): the agent runs in its structured protocol
  * under the manager terminal's id, with the same tools, hooks and
  * environment the terminal would give it.
@@ -992,6 +1048,9 @@ const chatEngine = new ChatEngine({
       terminalToken: terminalCredentials.tokenFor(terminalId),
       inheritedEnv: mergedAgentEnv,
       memoryBrief,
+      // Antigravity Chat mode sends the memory brief via ACP `_meta.antigravity.systemPrompt.append`
+      // on both session/new and session/load, so don't duplicate it in MCP server instructions.
+      memoryDeliveredByProtocol: agent === "antigravity",
     });
     const spec = await buildLaunchSpec({
       cwd,
@@ -1112,7 +1171,7 @@ const chatEngine = new ChatEngine({
     telemetryService.recordHookEvent(terminalId, { hook_event_name: "Stop", ...(sessionId ? { session_id: sessionId } : {}) }),
   limits: chatLimitStore(path.join(FEYNEST_DIR, "chat-limits.json")),
   modes: chatModeStore(path.join(FEYNEST_DIR, "chat-modes.json")),
-  fetchAntigravityQuota: async () => (await import("./antigravity-quota-fetcher")).fetchAntigravityQuota(),
+  fetchAntigravityQuota: () => fetchActiveAntigravityQuotaViaHub(),
   // T-16: the workdesk manager's chat compacts from 150k; other chats from 300k.
   defaultContext: (terminalId) => managerRoleLog.getCurrent()?.terminalId === terminalId ? MANAGER_CONTEXT_POLICY : DEFAULT_CONTEXT_POLICY,
   // The agent's own record of the session, so the chat shows what was said
@@ -2894,6 +2953,67 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
     }
     delete options.autoCompactAt;
 
+    // Step B: Scoped interactive script execution for shell terminals.
+    // Main resolves the script command by id from FolderConfigStore, verifies that
+    // `options.cwd` is the repo or one of its registered worktrees, and enforces
+    // trust gating — the renderer never passes raw shell commands.
+    const folderScriptEnv: Record<string, string> = {};
+    if (options.terminalType === "shell" && options.folderScript) {
+      const { repoPath: scriptRepoPath, scriptId, branch, isPrimary } = options.folderScript;
+      const membership = await resolveRegisteredWorktree(scriptRepoPath, options.cwd);
+      if (!membership.ok) {
+        throw new Error(membership.error);
+      }
+      const resolution = await folderConfigStore.resolveScriptForExecutionAsync(
+        scriptRepoPath,
+        scriptId,
+      );
+      if (!resolution) {
+        throw new Error(`Script "${scriptId}" was not found for this folder.`);
+      }
+      if (resolution.requiresTrust) {
+        throw new Error(
+          `Script "${resolution.script.name}" is defined in ${resolution.repoConfigFormat ?? "detected repo"} config and must be trusted before running.`,
+        );
+      }
+      const resolvedBranch =
+        membership.branch || (typeof branch === "string" && branch.trim() ? branch.trim() : "HEAD");
+      const wtEnv = buildWorktreeEnvVars({
+        repoPath: membership.repoPath,
+        worktreePath: membership.worktreePath,
+        branch: resolvedBranch,
+        isPrimary: membership.isPrimary || isPrimary === true,
+      });
+      Object.assign(folderScriptEnv, wtEnv, {
+        CONDUCTOR_PORT: wtEnv.FEYNEST_PORT,
+        CONDUCTOR_ROOT_PATH: wtEnv.FEYNEST_ROOT_PATH,
+        CONDUCTOR_WORKSPACE_PATH: wtEnv.FEYNEST_WORKTREE_PATH,
+        CONDUCTOR_WORKSPACE_NAME: wtEnv.FEYNEST_WORKSPACE_NAME,
+        ROOT_WORKTREE_PATH: wtEnv.FEYNEST_ROOT_PATH,
+        FEYNEST_RUN_CMD: resolution.script.command,
+        FEYNEST_RUN_NAME: resolution.script.name,
+      });
+      if (process.platform === "win32") {
+        options.shell = process.env.ComSpec || "cmd.exe";
+        options.args = ["/k", "%FEYNEST_RUN_CMD%"];
+      } else {
+        const userShell = process.env.SHELL || "/bin/zsh";
+        const isNonPosixShell = /(?:^|\/)(?:fish|nu|nushell|pwsh|csh|tcsh)$/i.test(userShell);
+        // `trap : INT;` ensures Ctrl-C stops the running command (e.g. a dev server)
+        // without terminating the zsh wrapper before it drops into an interactive prompt.
+        const posixWrapper =
+          'trap : INT; printf "\\033[1;33m▸ %s\\033[0m  \\033[2m(port %s)\\033[0m\\n" "$FEYNEST_RUN_NAME" "$FEYNEST_PORT"; eval "$FEYNEST_RUN_CMD"; _ec=$?; if [ $_ec -eq 0 ]; then printf "\\n\\033[32m✓ %s finished (exit 0)\\033[0m\\n" "$FEYNEST_RUN_NAME"; else printf "\\n\\033[31m✕ %s failed (exit %d)\\033[0m\\n" "$FEYNEST_RUN_NAME" "$_ec"; fi; unset FEYNEST_RUN_CMD FEYNEST_RUN_NAME; exec "${SHELL:-/bin/zsh}" -i';
+        if (isNonPosixShell) {
+          options.shell = "/bin/sh";
+          options.args = ["-c", posixWrapper];
+        } else {
+          options.shell = userShell;
+          options.args = ["-ic", posixWrapper];
+        }
+      }
+    }
+    delete options.folderScript;
+
     return {
       ...options,
       extraPathEntries: getTerminalExtraPathEntries(
@@ -2907,6 +3027,7 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
         ...profileEnv,
         ...bridgeEnv,
         ...compactEnv,
+        ...folderScriptEnv,
         ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
       },
       // The agent has read its per-launch config by now; don't let one
@@ -2943,6 +3064,13 @@ interface TerminalCreateRequest {
         customAgentId?: string;
         /** Optional bound Subscription Sign-in account id (T-105) resolved in main process. */
         accountId?: string;
+        /** Optional Step B folder script reference resolved & trust-checked in main. */
+        folderScript?: {
+          repoPath: string;
+          scriptId: string;
+          branch?: string;
+          isPrimary?: boolean;
+        };
 }
 
 function setupIpc() {
@@ -2966,6 +3094,21 @@ function setupIpc() {
       }
       if (options.accountId !== undefined && !isValidAccountId(options.accountId)) {
         throw new Error("Invalid account id");
+      }
+      if (options.folderScript !== undefined) {
+        const fsOpt = options.folderScript as unknown;
+        const rec = fsOpt && typeof fsOpt === "object" ? (fsOpt as Record<string, unknown>) : null;
+        if (
+          !rec ||
+          typeof rec.repoPath !== "string" ||
+          typeof rec.scriptId !== "string" ||
+          !rec.repoPath.trim() ||
+          !rec.scriptId.trim() ||
+          (rec.branch !== undefined && typeof rec.branch !== "string") ||
+          (rec.isPrimary !== undefined && typeof rec.isPrimary !== "boolean")
+        ) {
+          throw new Error("Invalid folder script launch payload");
+        }
       }
       dbg(
         `terminal:create shell=${options.shell ?? "(default)"} args=${JSON.stringify(options.args)} cwd=${options.cwd}${options.asleep ? " asleep" : ""}`,
@@ -3423,72 +3566,337 @@ function setupIpc() {
 
   ipcMain.handle(
     "project:create-worktree",
-    async (_event, repoPath: string, branch: string) => {
-      const trimmedBranch = (branch ?? "").trim();
+    async (
+      _event,
+      repoPath: string,
+      branch: string,
+      options?: { baseBranch?: string | null; copyFiles?: boolean },
+    ) => {
+      if (!isMainWindowSender(_event)) {
+        return { ok: false as const, error: "Worktree creation requires the app window" };
+      }
+      if (typeof repoPath !== "string" || !repoPath.trim()) {
+        return { ok: false as const, error: "Repository path is required" };
+      }
+      if (typeof branch !== "string") {
+        return { ok: false as const, error: "Branch name is required" };
+      }
+      const trimmedBranch = branch.trim();
       if (!trimmedBranch) {
         return { ok: false as const, error: "Branch name is required" };
       }
-      if (
-        /[\s~^:?*\[\\]/.test(trimmedBranch) ||
-        trimmedBranch.startsWith("-")
-      ) {
+      if (!sanitizeBaseBranch(trimmedBranch)) {
         return { ok: false as const, error: "Invalid branch name" };
       }
+      const rawBase =
+        typeof options?.baseBranch === "string" ? options.baseBranch.trim() : "";
+      const trimmedBase = rawBase ? sanitizeBaseBranch(rawBase) : "";
+      if (rawBase && !trimmedBase) {
+        return { ok: false as const, error: "Invalid base branch name" };
+      }
 
-      const resolvedRepo = path.resolve(repoPath);
-      const sanitizedDirName = trimmedBranch.replace(/[\\/]/g, "-");
-      const worktreePath = path.join(
+      const resolvedRepo = await (async () => {
+        const abs = path.resolve(repoPath);
+        try {
+          return await fs.promises.realpath(abs);
+        } catch {
+          return abs;
+        }
+      })();
+      let sanitizedDirName = trimmedBranch.replace(/[\\/]/g, "-");
+      let worktreePath = path.join(
         resolvedRepo,
         ".worktrees",
         sanitizedDirName,
       );
+      // Avoid directory collision (e.g. `feat/a/b` vs `feat-a-b`) before `git worktree add -b`
+      // runs, which would otherwise fail after creating an orphan branch.
+      if (fs.existsSync(worktreePath)) {
+        const suffix = createHash("sha256")
+          .update(trimmedBranch)
+          .digest("hex")
+          .slice(0, 6);
+        sanitizedDirName = `${sanitizedDirName}-${suffix}`;
+        worktreePath = path.join(resolvedRepo, ".worktrees", sanitizedDirName);
+        if (fs.existsSync(worktreePath)) {
+          return {
+            ok: false as const,
+            error: `Worktree directory already exists: ${worktreePath}`,
+          };
+        }
+      }
 
       try {
         const { execFile } = await import("child_process");
         const { promisify } = await import("util");
         const execFileAsync = promisify(execFile);
-        await execFileAsync(
-          "git",
-          ["worktree", "add", "-b", trimmedBranch, worktreePath],
-          { cwd: resolvedRepo, maxBuffer: 10 * 1024 * 1024 },
-        );
-        const worktrees = await projectScanner.listWorktreesAsync(resolvedRepo);
-        return { ok: true as const, path: worktreePath, worktrees };
+        const gitArgs = ["worktree", "add", "-b", trimmedBranch, worktreePath];
+        if (trimmedBase) gitArgs.push(trimmedBase);
+        await execFileAsync("git", gitArgs, {
+          cwd: resolvedRepo,
+          maxBuffer: 10 * 1024 * 1024,
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         // git errors often include stderr on a trailing line
+        return { ok: false as const, error: message };
+      }
+
+      // From here on, the git worktree already exists — never fail the IPC as ok:false
+      // and leave an orphan; collect non-fatal warnings cleanly instead.
+      const copyWarnings: string[] = [];
+      let copiedFiles: string[] = [];
+      let setupScripts: import("../shared/folder-config").FolderScript[] = [];
+      let setupRequiresTrust = false;
+      let repoScriptsHash: string | null = null;
+      let repoConfigFormat: import("../shared/folder-config").RepoConfigFormat | null = null;
+
+      try {
+        await ensureWorktreesGitExcluded(resolvedRepo);
+        const effective = await folderConfigStore.getEffectiveConfigAsync(resolvedRepo);
+        if (options?.copyFiles !== false && effective.copyFiles.length > 0) {
+          const copyResult = await copyWorktreeFiles(resolvedRepo, worktreePath, effective.copyFiles);
+          copiedFiles = copyResult.copied;
+          copyWarnings.push(...copyResult.warnings);
+        }
+        setupScripts = effective.autoSetupWorktrees
+          ? effective.scripts.filter((s) => s.runOnWorktreeCreate)
+          : [];
+        setupRequiresTrust =
+          setupScripts.some((s) => scriptRequiresTrust(s)) && !effective.repoScriptsTrusted;
+        repoScriptsHash = effective.repoScriptsHash;
+        repoConfigFormat = effective.repoConfigFormat;
+      } catch (err) {
+        copyWarnings.push(
+          `Post-create setup warning: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+
+      const wtEnv = buildWorktreeEnvVars({
+        repoPath: resolvedRepo,
+        worktreePath,
+        branch: trimmedBranch,
+        isPrimary: false,
+      });
+      const worktrees = await projectScanner.listWorktreesAsync(resolvedRepo);
+      return {
+        ok: true as const,
+        path: worktreePath,
+        branch: trimmedBranch,
+        port: Number(wtEnv.FEYNEST_PORT),
+        worktrees,
+        copiedFiles,
+        copyWarnings,
+        setupScripts,
+        setupRequiresTrust,
+        repoScriptsHash,
+        repoConfigFormat,
+      };
+    },
+  );
+
+  ipcMain.handle(
+    "project:remove-worktree",
+    async (
+      _event,
+      repoPath: string,
+      worktreePath: string,
+      force?: boolean,
+      options?: { runArchive?: boolean; deleteBranch?: boolean; forceDeleteBranch?: boolean },
+    ) => {
+      if (!isMainWindowSender(_event)) {
+        return { ok: false as const, error: "Worktree removal requires the app window" };
+      }
+      if (typeof repoPath !== "string" || !repoPath.trim() || typeof worktreePath !== "string" || !worktreePath.trim()) {
+        return { ok: false as const, error: "Repository path and worktree path are required" };
+      }
+      const forceRemove = force === true;
+      const resolvedRepo = path.resolve(repoPath);
+      const resolvedWorktree = path.resolve(worktreePath);
+
+      try {
+        // Verify target is a registered, non-primary worktree of this repo BEFORE running any hook.
+        const membership = await resolveRegisteredWorktree(resolvedRepo, resolvedWorktree);
+        if (!membership.ok) {
+          return { ok: false as const, error: membership.error };
+        }
+        if (membership.isPrimary) {
+          return { ok: false as const, error: "Cannot remove the primary repository checkout." };
+        }
+        const verifiedWorktree = membership.worktreePath;
+
+        // Check dirty state BEFORE running archive scripts so teardown never runs if removal will fail.
+        if (!forceRemove && fs.existsSync(verifiedWorktree)) {
+          const dirtyStatus = await getWorktreeDirtyStatus(verifiedWorktree);
+          if (!dirtyStatus.ok) {
+            return {
+              ok: false as const,
+              error: `Cannot verify whether worktree is clean (${dirtyStatus.error}). Confirm --force removal if you still want to delete it.`,
+            };
+          }
+          if (dirtyStatus.dirtyCount > 0) {
+            return {
+              ok: false as const,
+              error: `Worktree contains modified or untracked files (${dirtyStatus.dirtyCount} change${dirtyStatus.dirtyCount === 1 ? "" : "s"}). Commit, stash, or confirm --force removal.`,
+            };
+          }
+        }
+
+        const { execFile } = await import("child_process");
+        const { promisify } = await import("util");
+        const execFileAsync = promisify(execFile);
+
+        // Capture branch name before removal so archive hook & optional branch delete can use it.
+        let branchName = membership.branch ?? "";
+        if (!branchName) {
+          try {
+            const { stdout } = await execFileAsync(
+              "git",
+              ["rev-parse", "--abbrev-ref", "HEAD"],
+              { cwd: verifiedWorktree, encoding: "utf-8" },
+            );
+            branchName = stdout.trim();
+          } catch {
+            // worktree directory may already be missing
+          }
+        }
+
+        // Step B: Run trusted archive/teardown scripts before deleting the worktree.
+        const archiveWarnings: string[] = [];
+        let archiveRan = false;
+        if (options?.runArchive !== false && fs.existsSync(verifiedWorktree)) {
+          const effective = await folderConfigStore.getEffectiveConfigAsync(resolvedRepo);
+          const archiveScripts = effective.scripts.filter((s) => s.runOnWorktreeArchive);
+          if (archiveScripts.length > 0) {
+            const loginEnv = await getLoginShellEnv();
+            for (const script of archiveScripts) {
+              if (scriptRequiresTrust(script) && !effective.repoScriptsTrusted) {
+                archiveWarnings.push(
+                  `Skipped untrusted archive script "${script.name}".`,
+                );
+                continue;
+              }
+              const res = await runWorktreeScriptCommand({
+                repoPath: resolvedRepo,
+                worktreePath: verifiedWorktree,
+                branch: branchName || "HEAD",
+                isPrimary: false,
+                command: script.command,
+                inheritedEnv: loginEnv,
+                timeoutMs: 30_000,
+              });
+              archiveRan = true;
+              if (!res.ok) {
+                archiveWarnings.push(
+                  `Archive script "${script.name}" ${res.timedOut ? "timed out" : `exited with code ${res.exitCode ?? "?"}`}.`,
+                );
+              }
+            }
+          }
+        }
+
+        // Reuse the shared --force builder so the renderer/IPC path matches
+        // the CLI, axiom, and headless paths exactly. Without --force, git
+        // refuses to remove worktrees containing modified or untracked files
+        // — which is exactly what worker worktrees produce by design.
+        const args = forceRemove
+          ? buildGitWorktreeRemoveArgs(verifiedWorktree)
+          : ["worktree", "remove", verifiedWorktree];
+        await execFileAsync("git", args, {
+          cwd: resolvedRepo,
+          maxBuffer: 10 * 1024 * 1024,
+        });
+
+        let branchDeleted = false;
+        let branchDeleteWarning: string | undefined;
+        if (options?.deleteBranch) {
+          if (!branchName || branchName === "HEAD" || !sanitizeBaseBranch(branchName)) {
+            branchDeleteWarning = `Skipped deleting branch${branchName ? ` "${branchName}"` : ""}: detached or invalid branch name.`;
+          } else {
+            try {
+              // Never auto-escalate to `-D` just because worktree removal used `force`;
+              // require explicit `forceDeleteBranch` to discard unmerged commits.
+              const flag = options.forceDeleteBranch === true ? "-D" : "-d";
+              await execFileAsync(
+                "git",
+                ["branch", flag, "--", branchName],
+                { cwd: resolvedRepo, encoding: "utf-8" },
+              );
+              branchDeleted = true;
+            } catch (err) {
+              branchDeleteWarning =
+                err instanceof Error ? err.message : String(err);
+            }
+          }
+        }
+
+        const worktrees = await projectScanner.listWorktreesAsync(resolvedRepo);
+        return {
+          ok: true as const,
+          worktrees,
+          archiveRan,
+          archiveWarnings,
+          branchDeleted,
+          ...(branchDeleteWarning ? { branchDeleteWarning } : {}),
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
         return { ok: false as const, error: message };
       }
     },
   );
 
   ipcMain.handle(
-    "project:remove-worktree",
-    async (_event, repoPath: string, worktreePath: string, force?: boolean) => {
-      const resolvedRepo = path.resolve(repoPath);
-      const resolvedWorktree = path.resolve(worktreePath);
-
-      try {
-        const { execFile } = await import("child_process");
-        const { promisify } = await import("util");
-        const execFileAsync = promisify(execFile);
-        // Reuse the shared --force builder so the renderer/IPC path matches
-        // the CLI, axiom, and headless paths exactly. Without --force, git
-        // refuses to remove worktrees containing modified or untracked files
-        // — which is exactly what worker worktrees produce by design.
-        const args = force
-          ? buildGitWorktreeRemoveArgs(resolvedWorktree)
-          : ["worktree", "remove", resolvedWorktree];
-        await execFileAsync("git", args, {
-          cwd: resolvedRepo,
-          maxBuffer: 10 * 1024 * 1024,
-        });
-        const worktrees = await projectScanner.listWorktreesAsync(resolvedRepo);
-        return { ok: true as const, worktrees };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return { ok: false as const, error: message };
+    "project:worktree-summary",
+    async (_event, repoPath: unknown, worktreePath: unknown) => {
+      if (
+        !isMainWindowSender(_event) ||
+        typeof repoPath !== "string" ||
+        typeof worktreePath !== "string" ||
+        !repoPath.trim() ||
+        !worktreePath.trim()
+      ) {
+        throw new Error("Invalid worktree summary request");
       }
+      const membership = await resolveRegisteredWorktree(repoPath, worktreePath);
+      if (!membership.ok) {
+        throw new Error(membership.error);
+      }
+      const effective = await folderConfigStore.getEffectiveConfigAsync(repoPath);
+      return await getWorktreeSummary(repoPath, membership.worktreePath, effective.baseBranch);
+    },
+  );
+
+  ipcMain.handle(
+    "project:merge-worktree",
+    async (
+      _event,
+      repoPath: unknown,
+      worktreePath: unknown,
+      expectedTargetBranch?: unknown,
+    ) => {
+      if (
+        !isMainWindowSender(_event) ||
+        typeof repoPath !== "string" ||
+        typeof worktreePath !== "string" ||
+        !repoPath.trim() ||
+        !worktreePath.trim() ||
+        (expectedTargetBranch !== undefined &&
+          expectedTargetBranch !== null &&
+          typeof expectedTargetBranch !== "string")
+      ) {
+        return {
+          ok: false as const,
+          branch: "",
+          targetBranch: "",
+          error: "Invalid merge worktree request.",
+        };
+      }
+      return await mergeWorktreeIntoPrimary(
+        repoPath,
+        worktreePath,
+        typeof expectedTargetBranch === "string" ? expectedTargetBranch : undefined,
+      );
     },
   );
 
@@ -5613,31 +6021,9 @@ function setupIpc() {
   ipcMain.handle("antigravity-quota:fetch", async (event) => {
     if (!isMainWindowSender(event)) return { ok: false, rateLimited: false };
     const startedAt = Date.now();
-    const activeAgy = accountRegistry.getAccount(accountRegistry.getDefaultAccountId("antigravity"));
-    const result = activeAgy
-      ? await quotaHub.getQuota({
-          accountId: activeAgy.id,
-          harness: "antigravity",
-          isSystemDefault: activeAgy.isSystemDefault,
-          useLiveHome: true,
-        })
-      : { ok: false, rateLimited: false as const };
-    perfLog("antigravity-quota:fetch", { ms: Date.now() - startedAt, ok: result.ok });
-    if (result.ok && result.data?.groups && result.data.groups.length > 0) {
-      sendToWindow(mainWindow, "accounts:changed", accountRegistry.snapshot());
-      return {
-        ok: true,
-        groups: result.data.groups.map((g) => ({
-          name: g.name,
-          quota: {
-            fiveHour: g.fiveHour,
-            sevenDay: g.sevenDay,
-            fetchedAt: result.data!.fetchedAt,
-          },
-        })),
-      };
-    }
-    return { ok: false, rateLimited: result.rateLimited };
+    const res = await fetchActiveAntigravityQuotaViaHub();
+    perfLog("antigravity-quota:fetch", { ms: Date.now() - startedAt, ok: res.ok });
+    return res;
   });
 
   ipcMain.handle(
@@ -6005,6 +6391,134 @@ function setupIpc() {
       return result;
     },
   );
+
+  // Step B: Per-folder settings, universal repo config reading, trust, and setup runner.
+  const activeSetupRuns = new Map<string, AbortController>();
+  ipcMain.handle("folder-config:get", async (event, folderPath: unknown) => {
+    if (!isMainWindowSender(event) || typeof folderPath !== "string" || !folderPath.trim()) {
+      throw new Error("Invalid folder path");
+    }
+    return await folderConfigStore.getEffectiveConfigAsync(folderPath);
+  });
+  ipcMain.handle(
+    "folder-config:save",
+    async (event, folderPath: unknown, settings: unknown) => {
+      if (!isMainWindowSender(event) || typeof folderPath !== "string" || !folderPath.trim()) {
+        throw new Error("Invalid folder settings payload");
+      }
+      const cleaned: LocalFolderSettings = sanitizeLocalFolderSettings(settings);
+      return await folderConfigStore.saveLocalSettingsAsync(folderPath, cleaned);
+    },
+  );
+  ipcMain.handle("folder-config:reset", async (event, folderPath: unknown) => {
+    if (!isMainWindowSender(event) || typeof folderPath !== "string" || !folderPath.trim()) {
+      throw new Error("Invalid folder path");
+    }
+    return await folderConfigStore.resetLocalSettingsAsync(folderPath);
+  });
+  ipcMain.handle(
+    "folder-config:trust",
+    async (event, folderPath: unknown, expectedHash: unknown) => {
+      if (
+        !isMainWindowSender(event) ||
+        typeof folderPath !== "string" ||
+        !folderPath.trim() ||
+        typeof expectedHash !== "string" ||
+        !expectedHash.trim()
+      ) {
+        return { ok: false as const, error: "Invalid trust request." };
+      }
+      try {
+        const config = await folderConfigStore.trustRepoScriptsAsync(
+          folderPath,
+          expectedHash.trim(),
+        );
+        return { ok: true as const, config };
+      } catch (err) {
+        return {
+          ok: false as const,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    },
+  );
+  ipcMain.handle("folder-config:export-repo", (event, folderPath: unknown) => {
+    if (!isMainWindowSender(event) || typeof folderPath !== "string" || !folderPath.trim()) {
+      return { ok: false as const, error: "Invalid folder path." };
+    }
+    try {
+      const { filePath, effective } = folderConfigStore.exportToRepoConfig(folderPath);
+      return { ok: true as const, filePath, config: effective };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+  ipcMain.handle("folder-config:run-setup", async (event, input: unknown) => {
+    if (!isMainWindowSender(event) || !input || typeof input !== "object") {
+      return { ok: false as const, error: "Invalid setup request." };
+    }
+    const obj = input as Record<string, unknown>;
+    const repoPath = typeof obj.repoPath === "string" ? obj.repoPath.trim() : "";
+    const worktreePath = typeof obj.worktreePath === "string" ? obj.worktreePath.trim() : "";
+    const branch = typeof obj.branch === "string" ? obj.branch.trim() : "";
+    const scriptId = typeof obj.scriptId === "string" ? obj.scriptId.trim() : "";
+    const runId = typeof obj.runId === "string" ? obj.runId.trim().slice(0, 80) : "";
+    if (!repoPath || !worktreePath || !scriptId) {
+      return { ok: false as const, error: "Missing repoPath, worktreePath, or scriptId." };
+    }
+    if (runId && activeSetupRuns.has(runId)) {
+      return { ok: false as const, error: "A setup run with this id is already in progress." };
+    }
+    const controller = new AbortController();
+    // Register BEFORE async awaits so early `cancel-setup` clicks never miss the active run.
+    if (runId) activeSetupRuns.set(runId, controller);
+    try {
+      const membership = await resolveRegisteredWorktree(repoPath, worktreePath);
+      if (!membership.ok) {
+        return { ok: false as const, error: membership.error };
+      }
+      const resolution = await folderConfigStore.resolveScriptForExecutionAsync(repoPath, scriptId);
+      if (!resolution) {
+        return { ok: false as const, error: `Script "${scriptId}" was not found.` };
+      }
+      if (resolution.requiresTrust) {
+        return {
+          ok: false as const,
+          requiresTrust: true as const,
+          error: `Script "${resolution.script.name}" must be trusted before running.`,
+        };
+      }
+      const loginEnv = await getLoginShellEnv();
+      const result = await runWorktreeScriptCommand({
+        repoPath: membership.repoPath,
+        worktreePath: membership.worktreePath,
+        branch: membership.branch || branch || "HEAD",
+        isPrimary: membership.isPrimary,
+        command: resolution.script.command,
+        inheritedEnv: loginEnv,
+        timeoutMs: 5 * 60 * 1000,
+        signal: controller.signal,
+      });
+      return { ok: true as const, result };
+    } finally {
+      if (runId && activeSetupRuns.get(runId) === controller) {
+        activeSetupRuns.delete(runId);
+      }
+    }
+  });
+  ipcMain.handle("folder-config:cancel-setup", (event, runId: unknown) => {
+    if (!isMainWindowSender(event) || typeof runId !== "string" || !runId.trim()) {
+      return false;
+    }
+    const ctrl = activeSetupRuns.get(runId.trim());
+    if (!ctrl) return false;
+    ctrl.abort();
+    activeSetupRuns.delete(runId.trim());
+    return true;
+  });
   ipcMain.handle("accounts:events", (event, options: unknown): AccountEventRecord[] => {
     if (!isMainWindowSender(event)) throw new Error("accounts:events requires the app window");
     const opts = options && typeof options === "object" ? (options as Record<string, unknown>) : {};

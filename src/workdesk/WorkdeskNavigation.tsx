@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { Columns2, PanelTop, Pin, PinOff, File, History, Terminal, StickyNote, ListTodo } from "lucide-react";
+import { BarChart3, Columns2, PanelTop, Pin, PinOff, File, History, Terminal, StickyNote, ListTodo } from "lucide-react";
 import { useT } from "../i18n/useT";
 import { useWorkdeskViewStore, tabKey } from "../stores/workdeskViewStore";
 import { agentIcon } from "../toolbar/agentIcons";
@@ -105,7 +105,7 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
           const icon = card.kind === "terminal" && card.isAgent ? agentIcon(card.type) : card.kind === "session" && card.agent ? agentIcon(card.agent) : null;
           return <div key={tabKey(card)} className="tc-nav-tab" data-selected={selected || undefined}>
             <button type="button" role="tab" tabIndex={selected || (!active && index === 0) ? 0 : -1} aria-selected={selected} aria-label={label} title={description} className="tc-nav-tab-select" onClick={() => select({ kind: card.kind, id: card.id })}>
-              <span className="tc-nav-icon">{icon ? <img src={icon} alt="" draggable={false} /> : card.kind === "browser" ? <BrowserTabIcon cardId={card.id} favicon={card.favicon} /> : card.kind === "note" ? <StickyNote size={14} /> : card.kind === "tasks" ? <ListTodo size={14} /> : card.kind === "session" ? <History size={14} /> : card.kind === "file" || card.kind === "tool" ? <File size={14} /> : <Terminal size={14} />}</span>
+              <span className="tc-nav-icon">{icon ? <img src={icon} alt="" draggable={false} /> : card.kind === "browser" ? <BrowserTabIcon cardId={card.id} favicon={card.favicon} /> : card.kind === "note" ? <StickyNote size={14} /> : card.kind === "tasks" ? <ListTodo size={14} /> : card.kind === "usage" ? <BarChart3 size={14} /> : card.kind === "session" ? <History size={14} /> : card.kind === "file" || card.kind === "tool" ? <File size={14} /> : <Terminal size={14} />}</span>
               <span className="tc-nav-name">{label}</span>
               {card.kind === "browser" && <BrowserTabSound cardId={card.id} className="tc-nav-sound" />}
               {/* A chat's own background jobs, while you're not looking at it (T-3). */}

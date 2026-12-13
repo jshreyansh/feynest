@@ -85,3 +85,42 @@ export function openAllTasks(): void {
   }
   useCanvasPageStore.getState().open("tasks");
 }
+
+/** Whether Usage is currently shown (its grid tab, or its canvas pane). */
+export function isUsageOpen(): boolean {
+  const view = useWorkdeskViewStore.getState();
+  if (view.mode === "grid") return view.openNode?.kind === "usage";
+  return useCanvasPageStore.getState().page === "usage";
+}
+
+/** Usage & connected sign-ins: a tab in the grid, a page beside the panels on the canvas. */
+export function openUsage(): void {
+  const dock = useChatDockStore.getState();
+  if (dock.open && dock.placement === "full") dock.setPlacement("dock");
+  const view = useWorkdeskViewStore.getState();
+  if (view.mode === "grid") {
+    view.openUsage();
+    return;
+  }
+  useCanvasStore.getState().closeFileEditor();
+  useCanvasStore.getState().closeSessionsOverlay();
+  useCanvasPageStore.getState().open("usage");
+}
+
+/** Toggle Usage: opens it when hidden, puts it away when currently shown. */
+export function toggleUsage(): void {
+  const view = useWorkdeskViewStore.getState();
+  if (view.mode === "grid") {
+    if (view.openNode?.kind === "usage") {
+      view.setOpenNode(null);
+    } else {
+      openUsage();
+    }
+    return;
+  }
+  if (useCanvasPageStore.getState().page === "usage") {
+    useCanvasPageStore.getState().close();
+  } else {
+    openUsage();
+  }
+}

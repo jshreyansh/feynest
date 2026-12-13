@@ -82,12 +82,8 @@ interface CanvasStore {
    * covers the entire canvas area (still leaves the left panel).
    */
   fileEditorExpanded: boolean;
-  // Usage, Sessions, and the File Editor all share the canvas-gap
-  // area between the left and right side panels; at most one is
-  // visible at a time (mutual exclusion enforced in their setters).
-  // Each carries an `expanded` flag for two-level (half vs full)
-  // geometry — except Usage which is single-level.
-  usageOverlayOpen: boolean;
+  // Sessions and the File Editor share the canvas-gap area between
+  // the left and right side panels; at most one is visible at a time.
   sessionsOverlayOpen: boolean;
   sessionsOverlayExpanded: boolean;
   registerViewportAdapter: (adapter: CanvasViewportAdapter | null) => void;
@@ -109,9 +105,6 @@ interface CanvasStore {
   closeFileEditor: () => void;
   toggleFileEditorExpanded: () => void;
   setFileEditorExpanded: (expanded: boolean) => void;
-  openUsageOverlay: () => void;
-  closeUsageOverlay: () => void;
-  toggleUsageOverlay: () => void;
   openSessionsOverlay: () => void;
   closeSessionsOverlay: () => void;
   toggleSessionsOverlay: () => void;
@@ -203,7 +196,6 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   rightPanelWidth: DEFAULT_RIGHT_PANEL_WIDTH,
   fileEditorPath: null,
   fileEditorExpanded: true,
-  usageOverlayOpen: false,
   sessionsOverlayOpen: false,
   sessionsOverlayExpanded: true,
 
@@ -259,7 +251,6 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     set({
       fileEditorPath: filePath,
       fileEditorExpanded: true,
-      usageOverlayOpen: false,
       sessionsOverlayOpen: false,
       sessionsOverlayExpanded: false,
     }),
@@ -268,34 +259,12 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   toggleFileEditorExpanded: () =>
     set((state) => ({ fileEditorExpanded: !state.fileEditorExpanded })),
   setFileEditorExpanded: (expanded) => set({ fileEditorExpanded: expanded }),
-  openUsageOverlay: () =>
-    set({
-      usageOverlayOpen: true,
-      fileEditorPath: null,
-      fileEditorExpanded: false,
-      sessionsOverlayOpen: false,
-      sessionsOverlayExpanded: false,
-    }),
-  closeUsageOverlay: () => set({ usageOverlayOpen: false }),
-  toggleUsageOverlay: () =>
-    set((state) => {
-      const nextOpen = !state.usageOverlayOpen;
-      if (!nextOpen) return { usageOverlayOpen: false };
-      return {
-        usageOverlayOpen: true,
-        fileEditorPath: null,
-        fileEditorExpanded: false,
-        sessionsOverlayOpen: false,
-        sessionsOverlayExpanded: false,
-      };
-    }),
   openSessionsOverlay: () =>
     set({
       sessionsOverlayOpen: true,
       sessionsOverlayExpanded: true,
       fileEditorPath: null,
       fileEditorExpanded: false,
-      usageOverlayOpen: false,
     }),
   closeSessionsOverlay: () =>
     set({ sessionsOverlayOpen: false, sessionsOverlayExpanded: false }),
@@ -310,7 +279,6 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         sessionsOverlayExpanded: true,
         fileEditorPath: null,
         fileEditorExpanded: false,
-        usageOverlayOpen: false,
       };
     }),
   toggleSessionsOverlayExpanded: () =>

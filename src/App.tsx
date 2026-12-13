@@ -7,6 +7,7 @@ import { addProjectFromDirectoryPath } from "./canvas/sceneCommands";
 import { TitleStrip } from "./toolbar/TitleStrip";
 import { SettingsModal } from "./components/SettingsModal";
 import { ChatHandoffModalHost } from "./components/ChatHandoffModal";
+import { FolderSettingsModalHost } from "./components/FolderSettingsModal";
 import { useSettingsModalStore } from "./stores/settingsModalStore";
 import { NodeTray } from "./toolbar/NodeTray";
 import { LeftRail } from "./toolbar/LeftRail";
@@ -38,7 +39,6 @@ import {
   initCanvasBridgeEventIPC,
 } from "./stores/bridgeActivityStore";
 import { SearchModal } from "./components/SearchModal";
-import { UsageOverlay } from "./components/UsageOverlay";
 import { SessionsOverlay } from "./components/SessionsOverlay";
 import {
   closeTerminalInScene,
@@ -1599,6 +1599,7 @@ export function App() {
       <TitleStrip />
       <SettingsModalHost />
       <ChatHandoffModalHost />
+      <FolderSettingsModalHost />
       <RulePrompts />
       <LeftRail />
       <WorkdeskView />
@@ -1620,8 +1621,7 @@ export function App() {
       <AgentApprovalDialog />
       {globalSearchEnabled && <SearchModal />}
       <SnapshotHistoryModal />
-      <UsageOverlay />
-      {/* In the grid, sessions and files open as tabs of their own. */}
+      {/* In the grid, sessions, files, tasks, memory and usage open as tabs of their own. */}
       {!gridMode && <SessionsOverlay />}
       {!gridMode && <FileEditorDrawer />}
       {!gridMode && <CanvasPage />}

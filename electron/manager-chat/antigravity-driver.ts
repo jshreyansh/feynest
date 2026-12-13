@@ -21,7 +21,7 @@ export { withFullAccessMode };
 export const antigravityFullAccessAllows = acpFullAccessAllows;
 export const antigravityAllowKey = acpAllowKey;
 
-const QUOTA_REFRESH_MS = 30_000;
+const QUOTA_REFRESH_MS = 5 * 60_000;
 const DEFAULT_MCP_READY_TIMEOUT_MS = 3_000;
 const QUOTA_ERROR_PATTERN = /quota|rate.?limit|usage limit|exhausted|too many requests|429/i;
 
@@ -192,6 +192,11 @@ export function startAntigravityDriver(options: DriverOptions, deps: Antigravity
     defaultExitPlanMode: "default",
     normalizePayload: withCardInput,
     sessionNewExtras: (initResult, opts) => {
+      const brief = opts.memoryBrief?.trim();
+      if (!brief || !supportsAntigravitySystemPromptAppend(initResult)) return null;
+      return { _meta: { antigravity: { systemPrompt: { append: brief } } } };
+    },
+    sessionLoadExtras: (initResult, opts) => {
       const brief = opts.memoryBrief?.trim();
       if (!brief || !supportsAntigravitySystemPromptAppend(initResult)) return null;
       return { _meta: { antigravity: { systemPrompt: { append: brief } } } };

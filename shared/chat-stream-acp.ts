@@ -1,6 +1,6 @@
 import { advertisedCompact } from "./chat-context";
 import { attachmentKind, baseName } from "./chat-attachments";
-import type { ApprovalDecision, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatSettings, PlanStep } from "./chat-events";
+import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep } from "./chat-events";
 import type { ChatJobPatch, ChatJobState } from "./chat-jobs";
 
 /**
@@ -38,13 +38,15 @@ export interface AcpStreamState {
   /** The reply block being written, closed when another starts or the turn ends. */
   open: { key: string; kind: "text" | "thinking"; text: string } | null;
   /** Tool calls by id: whether their card has its input yet, and the input last seen. */
-  tools: Map<string, { key: string; inputDone: boolean; input: Json; resulted: boolean }>;
+  tools: Map<string, { key: string; inputDone: boolean; input: Json; resulted: boolean; name?: string }>;
   /** The person's message being replayed, merged from its chunks, with the files it linked. */
   user: { id: string; text: string; attachments: ChatAttachment[] } | null;
   /** Whether the agent has said anything since the last turn ended (for replayed history). */
   inTurn: boolean;
   /** Permission asks by our request id: the JSON-RPC id to answer and the options offered. */
   permissions: Map<string, { rpcId: number | string; options: AcpPermissionOption[] }>;
+  /** Questions asked as a turn ends (Antigravity's `ask_question`): answered as the next prompt. */
+  asyncQuestions: Map<string, { toolCallId: string; questions: ChatQuestion[] }>;
   /** The turn's last written reply, whole: in Plan, the plan. */
   lastReply: string;
   /** Terminals Feynest runs for the agent, and the tool call each is tied to once one names it. */
@@ -57,13 +59,15 @@ export interface AcpPermissionOption {
 }
 
 export function createAcpStreamState(): AcpStreamState {
-  return { sessionId: null, open: null, tools: new Map(), user: null, inTurn: false, permissions: new Map(), lastReply: "", terminals: new Map() };
+  return { sessionId: null, open: null, tools: new Map(), user: null, inTurn: false, permissions: new Map(), asyncQuestions: new Map(), lastReply: "", terminals: new Map() };
 }
 
 /** Our request id for a permission ask, kept apart from Claude's and Codex's. */
 export const ACP_PERMISSION_PREFIX = "acp-";
 /** A plan offered after a turn in Plan: answered by the driver, not OpenCode. */
 export const ACP_PLAN_PREFIX = "acp-plan-";
+/** Questions offered at turn end (Antigravity's `ask_question`): answered as the next prompt. */
+export const ACP_QUESTION_PREFIX = "acp-q-";
 
 /** Tool names by ACP's kind of tool, as the cards already know them from Claude and Codex. */
 const KIND_NAMES: Record<string, string> = {
@@ -88,27 +92,137 @@ export function acpCodeCalls(input: Json): string[] {
   return [...new Set([...code.matchAll(/\btools\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)\s*\(/g)].map((c) => `${c[1]}.${c[2]}`))];
 }
 
+/** Decodes a JSON-encoded string value (e.g. `"\"feynest\""` or `"{\"all\":true}"`), leaving plain strings untouched. */
+function parseJsonIfEncoded(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  const first = trimmed[0];
+  if (first !== '"' && first !== "{" && first !== "[") return value;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return value;
+  }
+}
+
+function stringField(input: Json, ...keys: string[]): string {
+  for (const key of keys) {
+    const raw = parseJsonIfEncoded(input[key]);
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+  }
+  return "";
+}
+
+/** Extracts normalized MCP server, tool name, and unwrapped arguments from ACP tool calls. */
+function extractAcpMcpCall(name: unknown, input: Json): { server: string; tool: string; args: Json | null } | null {
+  const trimmed = typeof name === "string" ? name.trim() : "";
+  // Antigravity invokes lazy MCP tools via call_mcp_tool({ ServerName, ToolName, Arguments }).
+  if (trimmed === "call_mcp_tool" || (!trimmed && ("ServerName" in input || "serverName" in input))) {
+    const server = stringField(input, "ServerName", "serverName");
+    const tool = stringField(input, "ToolName", "toolName");
+    if (server && tool) {
+      const rawArgs = parseJsonIfEncoded(input.Arguments ?? input.arguments);
+      return { server, tool, args: isObject(rawArgs) ? rawArgs : null };
+    }
+  }
+  if (!trimmed) return null;
+  const doubleUnderscore = /^mcp__([^_]+)__(.+)$/.exec(trimmed);
+  if (doubleUnderscore) return { server: doubleUnderscore[1], tool: doubleUnderscore[2], args: null };
+  // Antigravity also emits direct single-underscore names like `mcp_feynest_ask` or `mcp_feynest_browser_eval`.
+  const singleUnderscore = /^mcp_(feynest|tacit)_([A-Za-z0-9_]+)$/.exec(trimmed);
+  if (singleUnderscore) return { server: "feynest", tool: singleUnderscore[2], args: null };
+  // Generic ACP servers may expose Feynest tools as feynest/tool, feynest:tool, feynest.tool, or feynest__tool.
+  const feynestPrefixed = /^feynest(?:__|[/:\.])([A-Za-z0-9_]+)$/.exec(trimmed);
+  if (feynestPrefixed) return { server: "feynest", tool: feynestPrefixed[1], args: null };
+  // Antigravity title fallback (`"MCP Tool browser_eval"`) when `name` is absent.
+  const titleMcp = /^MCP Tool\s+([A-Za-z0-9_]+)$/i.exec(trimmed);
+  if (titleMcp) {
+    const server = stringField(input, "ServerName", "serverName");
+    const rawArgs = parseJsonIfEncoded(input.Arguments ?? input.arguments);
+    return { server, tool: titleMcp[1], args: isObject(rawArgs) ? rawArgs : null };
+  }
+  return null;
+}
+
+/** Unwraps `call_mcp_tool`'s nested `Arguments` onto top-level input so tool cards read real params. */
+export function acpToolInput(name: unknown, input: Json): Json {
+  const mcp = extractAcpMcpCall(name, input);
+  if (mcp?.args) return mcp.args;
+  return input;
+}
+
 export function acpToolName(name: unknown, kind: unknown, input: Json): string {
   const calls = acpCodeCalls(input);
   if (calls.length === 1) {
     const [server, tool] = calls[0].split(".");
     return `mcp__${server}__${tool}`;
   }
+  const mcp = extractAcpMcpCall(name, input);
+  if (mcp) {
+    return mcp.server ? `mcp__${mcp.server}__${mcp.tool}` : mcp.tool;
+  }
   if (typeof name === "string") {
     const trimmed = name.trim();
     if (trimmed.startsWith("mcp__")) return trimmed;
-    // Antigravity invokes lazy MCP tools via call_mcp_tool({ ServerName, ToolName, Arguments }).
-    if (trimmed === "call_mcp_tool") {
-      const server = typeof input.ServerName === "string" ? input.ServerName : typeof input.serverName === "string" ? input.serverName : "";
-      const tool = typeof input.ToolName === "string" ? input.ToolName : typeof input.toolName === "string" ? input.toolName : "";
-      if (server && tool) return `mcp__${server}__${tool}`;
-    }
-    // Generic ACP servers may expose Feynest tools as feynest/tool, feynest:tool, feynest.tool, or feynest__tool.
-    const feynestPrefixed = /^feynest(?:__|[/:\.])([A-Za-z0-9_]+)$/.exec(trimmed);
-    if (feynestPrefixed) return `mcp__feynest__${feynestPrefixed[1]}`;
   }
   if (typeof kind === "string" && KIND_NAMES[kind]) return KIND_NAMES[kind];
   return typeof name === "string" && name ? name : "tool";
+}
+
+/** Parses Antigravity's `ask_question` tool input into Feynest's structured `ChatQuestion[]`. */
+export function acpQuestions(input: Json): ChatQuestion[] {
+  const rawList = parseJsonIfEncoded(input.questions);
+  if (!Array.isArray(rawList)) return [];
+  const out: ChatQuestion[] = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i];
+    if (!isObject(item)) continue;
+    const question = typeof item.question === "string" ? item.question.trim() : "";
+    if (!question) continue;
+    const rawOptions = Array.isArray(item.options) ? item.options : null;
+    const options = rawOptions
+      ? rawOptions
+          .map((opt) => {
+            if (typeof opt === "string" && opt.trim()) {
+              const recommended = /^\(recommended\)\s*/i.test(opt.trim());
+              const label = opt.trim().replace(/^\(recommended\)\s*/i, "");
+              return label ? { label, ...(recommended ? { recommended: true } : {}) } : null;
+            }
+            if (isObject(opt) && typeof opt.label === "string" && opt.label.trim()) {
+              return {
+                label: opt.label.trim(),
+                ...(typeof opt.description === "string" && opt.description.trim() ? { description: opt.description.trim() } : {}),
+                ...(opt.recommended === true ? { recommended: true } : {}),
+              };
+            }
+            return null;
+          })
+          .filter((o): o is NonNullable<typeof o> => o !== null)
+      : null;
+    const header = typeof item.header === "string" && item.header.trim() ? item.header.trim() : `Question ${i + 1}`;
+    out.push({
+      id: `q${i + 1}`,
+      header,
+      question,
+      options: options && options.length > 0 ? options : null,
+      multiSelect: item.is_multi_select === true || item.multiSelect === true,
+      allowOther: true,
+      secret: false,
+    });
+  }
+  return out;
+}
+
+/** Formats answers to an Antigravity `ask_question` card as a clean follow-up user reply. */
+export function acpAsyncQuestionReply(questions: readonly ChatQuestion[], answers: ChatAnswers): string | null {
+  const lines: string[] = [];
+  for (const q of questions) {
+    const picked = (answers[q.id] ?? []).map((v) => v.trim()).filter(Boolean);
+    if (picked.length === 0) continue;
+    lines.push(questions.length === 1 ? picked.join(", ") : `${q.question}: ${picked.join(", ")}`);
+  }
+  return lines.length > 0 ? lines.join("\n") : null;
 }
 
 /** A tool's result as text: its content blocks' text, or a diff's path. */
@@ -212,6 +326,7 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
       const out: ChatEvent[] = [];
       if (state.user && state.user.id !== id) out.push(...closeUser(state));
       if (state.inTurn) out.push(...acpTurnEnded(state, "success"));
+      state.asyncQuestions.clear();
       out.push(...closeOpen(state));
       const user = state.user ?? { id, text: "", attachments: [] };
       state.user = { ...user, text: user.text + text, attachments: file ? [...user.attachments, file] : user.attachments };
@@ -234,13 +349,15 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
       if (!id) return [];
       const out: ChatEvent[] = [];
       let tool = state.tools.get(id);
+      const rawName = update.name ?? update.title;
       const input = isObject(update.rawInput) ? update.rawInput : null;
       if (!tool) {
         out.push(...closeOpen(state), ...closeUser(state));
-        tool = { key: `tool-${id}`, inputDone: false, input: input ?? {}, resulted: false };
+        const resolvedName = acpToolName(rawName, update.kind, input ?? {});
+        tool = { key: `tool-${id}`, inputDone: false, input: input ?? {}, resulted: false, name: resolvedName };
         state.tools.set(id, tool);
         state.inTurn = true;
-        out.push({ kind: "block_start", key: tool.key, block: "tool", toolCallId: id, toolName: acpToolName(update.name, update.kind, input ?? {}) });
+        out.push({ kind: "block_start", key: tool.key, block: "tool", toolCallId: id, toolName: resolvedName });
       } else if (input) {
         tool.input = input;
       }
@@ -248,11 +365,21 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
       // The card gets its input once the call is under way: before that it's only where it runs.
       if (!tool.inputDone && (status === "in_progress" || status === "completed" || status === "failed")) {
         tool.inputDone = true;
-        const name = acpToolName(update.name, update.kind, tool.input);
+        const name = acpToolName(rawName, update.kind, tool.input);
+        const cardInput = acpToolInput(rawName, tool.input);
         const calls = acpCodeCalls(tool.input);
         // What the card says it's about: the tools its code calls, or OpenCode's title for it.
-        const about = calls.length > 1 ? calls.join(", ") : !name.startsWith("mcp__") && typeof update.title === "string" && !tool.input.command && !tool.input.code ? update.title : null;
-        out.push({ kind: "block_done", key: tool.key, input: { ...tool.input, ...(about ? { description: about } : {}) } });
+        const about = calls.length > 1 ? calls.join(", ") : !name.startsWith("mcp__") && typeof update.title === "string" && !cardInput.command && !cardInput.code ? update.title : null;
+        out.push({ kind: "block_done", key: tool.key, input: { ...cardInput, ...(about ? { description: about } : {}) } });
+        // Antigravity's built-in `ask_question` ends the turn and expects the user's answer as the next prompt.
+        if (name === "ask_question") {
+          const questions = acpQuestions(cardInput);
+          const requestId = `${ACP_QUESTION_PREFIX}${id}`;
+          if (questions.length > 0 && !state.asyncQuestions.has(requestId)) {
+            state.asyncQuestions.set(requestId, { toolCallId: id, questions });
+            out.push({ kind: "question_request", requestId, questions, afterTurn: true });
+          }
+        }
       }
       out.push(...terminalLinks(state, id, update));
       if (!tool.resulted && (status === "completed" || status === "failed")) {
@@ -360,13 +487,16 @@ export function parseAcpPermission(state: AcpStreamState, rpcId: number | string
     .map((o) => ({ optionId: o.optionId, kind: o.kind }));
   const requestId = `${ACP_PERMISSION_PREFIX}${rpcId}`;
   state.permissions.set(requestId, { rpcId, options });
+  const rawName = call.name ?? call.title;
+  const toolName = acpToolName(rawName, call.kind, input);
+  const cardInput = acpToolInput(rawName, input);
   return [
     ...closeOpen(state),
     {
       kind: "approval_request",
       requestId,
-      toolName: acpToolName(call.name ?? call.title, call.kind, input),
-      input: { ...input, ...(typeof call.title === "string" && !input.command ? { description: call.title } : {}) },
+      toolName,
+      input: { ...cardInput, ...(typeof call.title === "string" && !cardInput.command ? { description: call.title } : {}) },
       ...(typeof call.toolCallId === "string" ? { toolCallId: call.toolCallId } : {}),
     },
   ];

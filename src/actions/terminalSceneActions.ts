@@ -45,6 +45,8 @@ interface CreateTerminalInSceneOptions {
   customAgentId?: string;
   /** Optional bound Subscription Sign-in account id (T-105). */
   accountId?: string;
+  /** Optional one-shot Step B folder script reference. */
+  folderScript?: TerminalData["folderScript"];
 }
 
 interface WorktreeGroupMovePreview {
@@ -145,6 +147,7 @@ export function createTerminalInScene({
   profileId,
   customAgentId,
   accountId,
+  folderScript,
 }: CreateTerminalInSceneOptions): TerminalData {
   const made =
     terminal ??
@@ -159,7 +162,8 @@ export function createTerminalInScene({
       customAgentId,
       accountId,
     );
-  const baseTerminal = axiom ? { ...made, axiom } : made;
+  const withAxiom = axiom ? { ...made, axiom } : made;
+  const baseTerminal = folderScript ? { ...withAxiom, folderScript } : withAxiom;
 
   // Compute placement if the caller did not specify explicit x/y on the
   // terminal record. The default createTerminal() returns x=0, y=0, so we

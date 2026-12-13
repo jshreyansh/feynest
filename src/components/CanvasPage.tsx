@@ -4,6 +4,7 @@ import { useCanvasStore } from "../stores/canvasStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { TasksView } from "../tasks/TasksView";
+import { UsageView } from "./UsageOverlay";
 import { NotePage } from "../tasks/NotePage";
 import { useTaskStore } from "../tasks/taskStore";
 import { useNote } from "../board/notes";
@@ -51,10 +52,10 @@ export function CanvasPage() {
     return () => window.removeEventListener("keydown", esc);
   }, [page, close]);
   if (!page) return null;
-  const title = page === "tasks" ? t.tb.navTasks : page === "note" ? (note?.title ?? t.tb.noteLabel) : page === "tool" ? folderToolTitle(toolId ? parseFolderToolId(toolId) : null, t) : t.nav_page_session;
-  const glowKey = page === "tasks" ? "tasks" : page === "note" ? `note:${noteId ?? ""}` : page === "tool" ? `tool:${toolId ?? ""}` : `session:${sessionId ?? ""}`;
+  const title = page === "tasks" ? t.tb.navTasks : page === "usage" ? t.usage_title : page === "note" ? (note?.title ?? t.tb.noteLabel) : page === "tool" ? folderToolTitle(toolId ? parseFolderToolId(toolId) : null, t) : t.nav_page_session;
+  const glowKey = page === "tasks" ? "tasks" : page === "usage" ? "usage" : page === "note" ? `note:${noteId ?? ""}` : page === "tool" ? `tool:${toolId ?? ""}` : `session:${sessionId ?? ""}`;
   return (
-    <PaneFrame label={title} title={title} glowKey={glowKey} wide={page === "tasks" || (page === "tool" && !!toolId && parseFolderToolId(toolId)?.kind === "memory")}>
+    <PaneFrame label={title} title={title} glowKey={glowKey} wide={page === "tasks" || page === "usage" || (page === "tool" && !!toolId && parseFolderToolId(toolId)?.kind === "memory")}>
       {page !== "session" ? (
         <>
           <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[var(--border)] pl-4 pr-2">
@@ -73,7 +74,7 @@ export function CanvasPage() {
             </button>
           </div>
           <div className="flex min-h-0 flex-1 flex-col">
-            {page === "tasks" ? <TasksView /> : page === "note" ? noteId && <NotePage key={noteId} id={noteId} onCanvas /> : toolId && <FolderToolView key={toolId} toolId={toolId} />}
+            {page === "tasks" ? <TasksView /> : page === "usage" ? <UsageView /> : page === "note" ? noteId && <NotePage key={noteId} id={noteId} onCanvas /> : toolId && <FolderToolView key={toolId} toolId={toolId} />}
           </div>
         </>
       ) : (

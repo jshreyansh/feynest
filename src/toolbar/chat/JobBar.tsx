@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AppWindow, Bot, Check, ChevronDown, ChevronUp, Clock, Eye, Square, SquareCheck, Terminal, X, type LucideIcon } from "lucide-react";
+import { AppWindow, ArrowUpRight, Bot, Check, ChevronDown, ChevronUp, Clock, Eye, Square, SquareCheck, Terminal, X, type LucideIcon } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
+import { AgentOrbit } from "../../components/AgentOrbit";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { goToTerminal, openTask } from "../../tasks/taskActions";
-import { canTile, FINISHED_SHOWN, itemDuration, lastLines, type BarCounts, type BarItem, type BarKind } from "./jobBarModel";
+import { agentIcon } from "../agentIcons";
+import { canTile, FINISHED_SHOWN, itemDuration, lastLines, type BarCounts, type BarGroup, type BarItem, type BarKind } from "./jobBarModel";
 import { useJobBar, useJobBarUi, useRunningJobCount } from "./useJobBar";
 import { COMPOSER_DOWN_EVENT } from "./Composer";
 import "./jobBar.css";
@@ -29,6 +31,17 @@ const KIND_ICON: Record<BarKind, LucideIcon> = {
 };
 
 const warn = (text: string) => useNotificationStore.getState().notify("warn", text);
+
+/** Honest heading for a group: only names kinds actually present (never "Tasks" under the Task tray). */
+function groupHeading(group: BarGroup, items: readonly BarItem[], t: Dict): string {
+  if (group !== "delegated") return t.jobBar.groups[group];
+  const dk = t.jobBar.delegatedKinds;
+  const labels: string[] = [];
+  if (items.some((i) => i.source === "worker")) labels.push(dk.workers);
+  if (items.some((i) => i.source === "job" && i.kind === "agent")) labels.push(dk.agents);
+  if (items.some((i) => i.source === "task")) labels.push(dk.tasks);
+  return labels.length > 0 ? labels.join(" · ") : t.jobBar.groups.delegated;
+}
 
 export function JobBar({
   terminalId,
@@ -108,32 +121,35 @@ export function JobBar({
       </button>
       {open && (
         <div className="tc-jobs-list">
-          {view.groups.map(({ group, items }) => (
-            <section key={group} className="tc-jobs-group" aria-label={t.jobBar.groups[group]}>
-              <div className="tc-jobs-group-head">
-                <span>{t.jobBar.groups[group]}</span>
-                <span className="tc-jobs-n">{group === "finished" ? items.length + view.folded : items.length}</span>
-                {group === "finished" && (
-                  <button type="button" className="tc-jobs-link" title={t.jobBar.clearHint} onClick={() => useJobBarUi.getState().dismiss(terminalId, view.finishedKeys)}>
-                    {t.jobBar.clear}
+          {view.groups.map(({ group, items }) => {
+            const heading = groupHeading(group, items, t);
+            return (
+              <section key={group} className="tc-jobs-group" aria-label={heading}>
+                <div className="tc-jobs-group-head">
+                  <span>{heading}</span>
+                  <span className="tc-jobs-n">{group === "finished" ? items.length + view.folded : items.length}</span>
+                  {group === "finished" && (
+                    <button type="button" className="tc-jobs-link" title={t.jobBar.clearHint} onClick={() => useJobBarUi.getState().dismiss(terminalId, view.finishedKeys)}>
+                      {t.jobBar.clear}
+                    </button>
+                  )}
+                </div>
+                {items.map((item) => (
+                  <JobRow key={item.key} item={item} terminalId={terminalId} agentName={agentName} now={now} t={t} />
+                ))}
+                {group === "finished" && view.folded > 0 && (
+                  <button type="button" className="tc-jobs-more" onClick={() => useJobBarUi.getState().setShowAll(terminalId, true)}>
+                    {t.jobBar.more(view.folded)}
                   </button>
                 )}
-              </div>
-              {items.map((item) => (
-                <JobRow key={item.key} item={item} terminalId={terminalId} agentName={agentName} now={now} t={t} />
-              ))}
-              {group === "finished" && view.folded > 0 && (
-                <button type="button" className="tc-jobs-more" onClick={() => useJobBarUi.getState().setShowAll(terminalId, true)}>
-                  {t.jobBar.more(view.folded)}
-                </button>
-              )}
-              {group === "finished" && view.folded === 0 && items.filter((i) => !i.failed).length > FINISHED_SHOWN && (
-                <button type="button" className="tc-jobs-more" onClick={() => useJobBarUi.getState().setShowAll(terminalId, false)}>
-                  {t.jobBar.fewer}
-                </button>
-              )}
-            </section>
-          ))}
+                {group === "finished" && view.folded === 0 && items.filter((i) => !i.failed).length > FINISHED_SHOWN && (
+                  <button type="button" className="tc-jobs-more" onClick={() => useJobBarUi.getState().setShowAll(terminalId, false)}>
+                    {t.jobBar.fewer}
+                  </button>
+                )}
+              </section>
+            );
+          })}
         </div>
       )}
     </div>
@@ -151,11 +167,28 @@ function Counts({ counts, t }: { counts: BarCounts; t: Dict }) {
       </span>
     ) : null;
   const w = t.jobBar.words;
+  const workerIcons = counts.workerTypes.map((type) => agentIcon(type)).filter((src): src is string => Boolean(src)).slice(0, 3);
+  const workerSeg =
+    counts.workers > 0 ? (
+      <span key="workers" className="tc-jobs-seg" data-tone="worker">
+        {workerIcons.length > 0 ? (
+          <span className="tc-jobs-logos" aria-hidden="true">
+            {workerIcons.map((src, idx) => (
+              <img key={idx} src={src} alt="" width={12} height={12} />
+            ))}
+          </span>
+        ) : (
+          <AppWindow size={12} strokeWidth={1.8} aria-hidden="true" />
+        )}
+        <b>{counts.workers}</b>
+        <span className="tc-jobs-word">{w.workers(counts.workers)}</span>
+      </span>
+    ) : null;
   const segs = [
     seg("shells", Terminal, counts.shells, w.shells(counts.shells), "shell"),
     seg("monitors", Eye, counts.monitors, w.monitors(counts.monitors), "monitor"),
     seg("agents", Bot, counts.agents, w.agents(counts.agents), "agent"),
-    seg("workers", AppWindow, counts.workers, w.workers(counts.workers), "worker"),
+    workerSeg,
     seg("tasks", SquareCheck, counts.tasks, w.tasks(counts.tasks), "task"),
     seg("other", Terminal, counts.other, w.other(counts.other), "shell"),
   ].filter(Boolean);
@@ -199,6 +232,22 @@ function itemTone(item: BarItem): string {
 
 function ItemIcon({ item }: { item: BarItem }) {
   const tone = itemTone(item);
+  if (item.source === "worker" && item.worker) {
+    const icon = agentIcon(item.worker.type) ?? null;
+    const active = item.worker.state === "active";
+    const waiting = item.worker.state === "attention";
+    if (icon) {
+      return (
+        <span className="tc-job-ic tc-job-ic--agent" data-tone={tone}>
+          {active || waiting ? (
+            <AgentOrbit icon={icon} still={!active} />
+          ) : (
+            <img src={icon} alt="" width={14} height={14} />
+          )}
+        </span>
+      );
+    }
+  }
   const Icon = tone === "failed" ? X : tone === "done" ? Check : tone === "stopped" ? Square : KIND_ICON[item.kind];
   return (
     <span className="tc-job-ic" data-tone={tone}>
@@ -210,7 +259,10 @@ function ItemIcon({ item }: { item: BarItem }) {
 function meta(item: BarItem, agentName: string, now: number, t: Dict): ReactNode[] {
   const out: ReactNode[] = [];
   if (item.source === "worker" && item.worker) {
-    out.push(findAgentAdapter(item.worker.type)?.displayName ?? item.worker.type, t.jobBar.kinds.worker, t.jobBar.workerStates[item.worker.state]);
+    out.push(
+      findAgentAdapter(item.worker.type)?.displayName ?? item.worker.type,
+      <span className="tc-job-st" data-state={item.worker.state}>{t.jobBar.workerStates[item.worker.state]}</span>,
+    );
     return out;
   }
   if (item.source === "task" && item.task) {
@@ -254,7 +306,11 @@ function JobRow({ item, terminalId, agentName, now, t }: { item: BarItem; termin
   };
   const parts = meta(item, agentName, now, t);
   return (
-    <div className="tc-job" data-faded={(item.state !== "running" && !item.failed) || (item.source === "worker" && item.state !== "running") || undefined}>
+    <div
+      className="tc-job"
+      data-source={item.source}
+      data-faded={(item.state !== "running" && !item.failed) || (item.source === "worker" && item.state !== "running") || undefined}
+    >
       <button type="button" className="tc-job-main" onClick={activate} aria-expanded={item.source === "job" ? peek : undefined} title={item.name}>
         <ItemIcon item={item} />
         <span className="tc-job-text">
@@ -286,13 +342,25 @@ function JobRow({ item, terminalId, agentName, now, t }: { item: BarItem; termin
           </button>
         )}
         {item.source === "worker" && (
-          <button type="button" className="tc-job-btn" onClick={activate}>
-            {t.jobBar.goToTile}
+          <button
+            type="button"
+            className="tc-job-jump"
+            title={t.jobBar.goToTile}
+            aria-label={t.jobBar.goToTile}
+            onClick={activate}
+          >
+            <ArrowUpRight size={13} aria-hidden="true" />
           </button>
         )}
         {item.source === "task" && (
-          <button type="button" className="tc-job-btn" onClick={activate}>
-            {t.jobBar.openTask}
+          <button
+            type="button"
+            className="tc-job-jump"
+            title={t.jobBar.openTask}
+            aria-label={t.jobBar.openTask}
+            onClick={activate}
+          >
+            <ArrowUpRight size={13} aria-hidden="true" />
           </button>
         )}
         {item.source === "job" && item.failed && (

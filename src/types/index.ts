@@ -270,6 +270,13 @@ export interface TerminalData {
   customAgentId?: string;
   /** Bound Subscription Sign-in account id (T-105) persisted at first launch so resume never drifts. */
   accountId?: string;
+  /** Transient Step B folder script reference — consumed once at first spawn, never persisted across reloads. */
+  folderScript?: {
+    repoPath: string;
+    scriptId: string;
+    branch?: string;
+    isPrimary?: boolean;
+  };
 }
 
 export interface TerminalRuntimeState {
@@ -279,7 +286,7 @@ export interface TerminalRuntimeState {
 
 export type PersistedTerminalData = Omit<
   TerminalData,
-  keyof TerminalRuntimeState
+  keyof TerminalRuntimeState | "folderScript"
 >;
 
 export interface StashedTerminal {
@@ -650,6 +657,13 @@ export interface FeynestAPI {
       customAgentId?: string;
       /** Optional bound Subscription Sign-in account id (T-105), resolved in main process. */
       accountId?: string;
+      /** Optional Step B folder script reference resolved & trust-checked in main. */
+      folderScript?: {
+        repoPath: string;
+        scriptId: string;
+        branch?: string;
+        isPrimary?: boolean;
+      };
     }) => Promise<number | { ptyId: number; accountId?: string }>;
     /** Starts a sleeping agent now; false when it isn't asleep. */
     wake?: (ptyId: number) => Promise<boolean>;
@@ -991,11 +1005,20 @@ export interface FeynestAPI {
     createWorktree: (
       repoPath: string,
       branch: string,
+      options?: { baseBranch?: string | null; copyFiles?: boolean },
     ) => Promise<
       | {
           ok: true;
           path: string;
+          branch?: string;
+          port?: number;
           worktrees: { path: string; branch: string; isPrimary: boolean }[];
+          copiedFiles?: string[];
+          copyWarnings?: string[];
+          setupScripts?: import("../../shared/folder-config").FolderScript[];
+          setupRequiresTrust?: boolean;
+          repoScriptsHash?: string | null;
+          repoConfigFormat?: import("../../shared/folder-config").RepoConfigFormat | null;
         }
       | { ok: false; error: string }
     >;
@@ -1003,13 +1026,42 @@ export interface FeynestAPI {
       repoPath: string,
       worktreePath: string,
       force?: boolean,
+      options?: { runArchive?: boolean; deleteBranch?: boolean },
     ) => Promise<
       | {
           ok: true;
           worktrees: { path: string; branch: string; isPrimary: boolean }[];
+          archiveRan?: boolean;
+          archiveWarnings?: string[];
+          branchDeleted?: boolean;
+          branchDeleteWarning?: string;
         }
       | { ok: false; error: string }
     >;
+    worktreeSummary?: (
+      repoPath: string,
+      worktreePath: string,
+    ) => Promise<{
+      branch: string;
+      primaryBranch: string | null;
+      dirtyCount: number;
+      ahead: number;
+      behind: number;
+      baseBranch: string | null;
+      port: number;
+    }>;
+    mergeWorktree?: (
+      repoPath: string,
+      worktreePath: string,
+      expectedTargetBranch?: string,
+    ) => Promise<{
+      ok: boolean;
+      branch: string;
+      targetBranch: string;
+      summary?: string;
+      conflicts?: string[];
+      error?: string;
+    }>;
     deleteFolder: (
       projectPath: string,
     ) => Promise<{ ok: true } | { ok: false; error: string }>;
@@ -1792,6 +1844,58 @@ export interface FeynestAPI {
     onChanged: (
       callback: (snapshot: import("../../shared/accounts").AccountsSnapshot) => void,
     ) => () => void;
+  };
+  folderConfig?: {
+    get: (
+      folderPath: string,
+    ) => Promise<import("../../shared/folder-config").EffectiveFolderConfig>;
+    save: (
+      folderPath: string,
+      settings: import("../../shared/folder-config").LocalFolderSettings,
+    ) => Promise<import("../../shared/folder-config").EffectiveFolderConfig>;
+    reset: (
+      folderPath: string,
+    ) => Promise<import("../../shared/folder-config").EffectiveFolderConfig>;
+    trust: (
+      folderPath: string,
+      expectedHash: string,
+    ) => Promise<
+      | { ok: true; config: import("../../shared/folder-config").EffectiveFolderConfig }
+      | { ok: false; error: string }
+    >;
+    exportRepo: (
+      folderPath: string,
+    ) => Promise<
+      | {
+          ok: true;
+          filePath: string;
+          config: import("../../shared/folder-config").EffectiveFolderConfig;
+        }
+      | { ok: false; error: string }
+    >;
+    runSetup: (input: {
+      repoPath: string;
+      worktreePath: string;
+      branch: string;
+      scriptId: string;
+      runId?: string;
+    }) => Promise<
+      | {
+          ok: true;
+          result: {
+            ok: boolean;
+            exitCode: number | null;
+            timedOut: boolean;
+            cancelled?: boolean;
+            stdoutTail: string;
+            stderrTail: string;
+            durationMs: number;
+            env: import("../../shared/folder-config").WorktreeEnvVars;
+          };
+        }
+      | { ok: false; requiresTrust?: boolean; error: string }
+    >;
+    cancelSetup?: (runId: string) => Promise<boolean>;
   };
   notch?: {
     configure: (

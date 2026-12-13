@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { openNodeFullScreen } from "../src/workdesk/workdeskModeSwitch.ts";
+import { openNodeFullScreen, showGridOnFocusedNode, showOpenNodeOnCanvas } from "../src/workdesk/workdeskModeSwitch.ts";
+import { isUsageOpen, openUsage, toggleUsage } from "../src/actions/openSession.ts";
 import { useWorkdeskViewStore } from "../src/stores/workdeskViewStore.ts";
 import { useChatDockStore } from "../src/stores/chatDockStore.ts";
 import { useCanvasPageStore } from "../src/stores/canvasPageStore.ts";
@@ -23,6 +24,7 @@ function resetStores() {
     fileTabs: [],
     toolTabs: [],
     tasksTab: false,
+    usageTab: false,
   });
   useChatDockStore.setState({ open: false, placement: "dock" });
   useCanvasPageStore.getState().close();
@@ -118,4 +120,45 @@ test("openNodeFullScreen docks a full-screen manager chat so the opened Grid tab
   assert.equal(useCanvasPageStore.getState().page, null);
   assert.equal(useWorkdeskViewStore.getState().mode, "grid");
   assert.deepEqual(useWorkdeskViewStore.getState().openNode, { kind: "note", id: "note-2" });
+});
+
+test("Usage opens as a Canvas pane in Canvas mode and as a real tab in Grid mode, surviving mode switches", async () => {
+  resetStores();
+
+  // Canvas mode: opens inside CanvasPage, closes file editor, toggles cleanly.
+  useCanvasStore.getState().openFileEditor("/tmp/demo/README.md");
+  openUsage();
+  assert.equal(useCanvasPageStore.getState().page, "usage");
+  assert.equal(useCanvasStore.getState().fileEditorPath, null);
+  assert.equal(isUsageOpen(), true);
+
+  // Switching Canvas -> Grid carries Usage over as a Grid tab.
+  showGridOnFocusedNode();
+  assert.equal(useCanvasPageStore.getState().page, null);
+  assert.equal(useWorkdeskViewStore.getState().mode, "grid");
+  assert.equal(useWorkdeskViewStore.getState().usageTab, true);
+  assert.deepEqual(useWorkdeskViewStore.getState().openNode, { kind: "usage", id: "all" });
+  assert.equal(isUsageOpen(), true);
+
+  // Switching Grid -> Canvas carries Usage back into CanvasPage.
+  await showOpenNodeOnCanvas();
+  assert.equal(useWorkdeskViewStore.getState().mode, "canvas");
+  assert.equal(useCanvasPageStore.getState().page, "usage");
+  assert.equal(isUsageOpen(), true);
+
+  // Toggling closes Usage in Canvas mode.
+  toggleUsage();
+  assert.equal(useCanvasPageStore.getState().page, null);
+  assert.equal(isUsageOpen(), false);
+
+  // Grid mode direct open & toggle puts away to overview while keeping tab lifecycle clean.
+  useWorkdeskViewStore.getState().setMode("grid");
+  openUsage();
+  assert.equal(useWorkdeskViewStore.getState().usageTab, true);
+  assert.deepEqual(useWorkdeskViewStore.getState().openNode, { kind: "usage", id: "all" });
+  toggleUsage();
+  assert.equal(useWorkdeskViewStore.getState().openNode, null);
+  assert.equal(isUsageOpen(), false);
+  useWorkdeskViewStore.getState().closeUsage();
+  assert.equal(useWorkdeskViewStore.getState().usageTab, false);
 });

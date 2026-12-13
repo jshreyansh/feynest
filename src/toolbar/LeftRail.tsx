@@ -4,9 +4,9 @@ import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useWaitingHere } from "../attention/waiting";
 import { useMemoryPendingCount } from "../components/MemoryView";
 import { openFolderTool, parseFolderToolId, workdeskMemoryTool } from "../actions/folderTools";
-import { openAllTasks } from "../actions/openSession";
+import { openAllTasks, openUsage } from "../actions/openSession";
 import { ManagerChatIcon, MemoryIcon, NavigatorIcon, TasksIcon, UsageIcon } from "./railIcons";
-import { CHROME_INSET, LEFT_RAIL_WIDTH, useCanvasStore } from "../stores/canvasStore";
+import { CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
 import { useAccountsStore } from "../stores/accountsStore";
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
@@ -430,9 +430,6 @@ export function LeftRail() {
   const node = useWorkdeskViewStore(s => s.openNode);
   const tasksWaiting = useWaitingHere();
   const memoryWaiting = useMemoryPendingCount(workdeskId);
-  const usageOpen = useCanvasStore((s) => s.usageOverlayOpen);
-  const toggleUsageOverlay = useCanvasStore((s) => s.toggleUsageOverlay);
-  const closeUsageOverlay = useCanvasStore((s) => s.closeUsageOverlay);
   const usageShortcut = useShortcutStore((s) => s.shortcuts.toggleUsageOverlay);
   const accounts = useAccountsStore((s) => s.accounts);
   const usageDot = accounts.some((a) => a.status === "rate_limited" || a.status === "expired")
@@ -445,10 +442,6 @@ export function LeftRail() {
   const shownTool = shownToolId ? parseFolderToolId(shownToolId) : null;
   const isMemory = shownTool?.kind === "memory" || shownTool?.kind === "activity";
   const putAway = () => {
-    if (usageOpen) {
-      closeUsageOverlay();
-      return;
-    }
     if (mode === "grid") useWorkdeskViewStore.getState().setOpenNode(null);
     else useCanvasPageStore.getState().close();
   };
@@ -457,21 +450,17 @@ export function LeftRail() {
       key: "tasks",
       label: t.tb.navTasks,
       Icon: TasksIcon,
-      active: !usageOpen && (mode === "grid" ? node?.kind === "tasks" : page === "tasks"),
+      active: mode === "grid" ? node?.kind === "tasks" : page === "tasks",
       dot: tasksWaiting > 0 ? "var(--amber)" : null,
-      open: () => {
-        if (usageOpen) closeUsageOverlay();
-        openAllTasks();
-      },
+      open: openAllTasks,
     },
     {
       key: "memory",
       label: t.mem_title,
       Icon: MemoryIcon,
-      active: !usageOpen && isMemory,
+      active: isMemory,
       dot: memoryWaiting > 0 ? "var(--amber)" : null,
       open: () => {
-        if (usageOpen) closeUsageOverlay();
         if (workdeskId) openFolderTool(workdeskMemoryTool(workdeskId));
       },
     },
@@ -479,9 +468,9 @@ export function LeftRail() {
       key: "usage",
       label: `${t.usage_title} & Accounts (${formatShortcut(usageShortcut, isMac)})`,
       Icon: UsageIcon,
-      active: usageOpen,
+      active: mode === "grid" ? node?.kind === "usage" : page === "usage",
       dot: usageDot,
-      open: toggleUsageOverlay,
+      open: openUsage,
     },
   ];
   const chatOpen = useChatDockStore((s) => s.open);

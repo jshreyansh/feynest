@@ -49,6 +49,18 @@ import type {
   ModelDiscoveryResult,
 } from "../shared/model-discovery";
 import type {
+  EffectiveFolderConfig,
+  FolderScript,
+  LocalFolderSettings,
+  RepoConfigFormat,
+  WorktreeEnvVars,
+} from "../shared/folder-config";
+import type {
+  MergeWorktreeResult,
+  RunWorktreeScriptResult,
+  WorktreeSummary,
+} from "./worktree-lifecycle";
+import type {
   AcpRegistryCatalog,
   CustomAgentInput,
   CustomAgentRecord,
@@ -94,6 +106,13 @@ contextBridge.exposeInMainWorld("feynest", {
       customAgentId?: string;
       /** Optional bound Subscription Sign-in account id (T-105). */
       accountId?: string;
+      /** Optional Step B folder script reference resolved & trust-checked in main. */
+      folderScript?: {
+        repoPath: string;
+        scriptId: string;
+        branch?: string;
+        isPrimary?: boolean;
+      };
     }) => ipcRenderer.invoke("terminal:create", options),
     /** Starts a sleeping agent now (its tile was focused); false when it isn't asleep. */
     wake: (ptyId: number) => ipcRenderer.invoke("terminal:wake", ptyId) as Promise<boolean>,
@@ -525,32 +544,68 @@ contextBridge.exposeInMainWorld("feynest", {
       >,
     rescanWorktrees: (dirPath: string) =>
       ipcRenderer.invoke("project:rescan-worktrees", dirPath),
-    createWorktree: (repoPath: string, branch: string) =>
+    createWorktree: (
+      repoPath: string,
+      branch: string,
+      options?: { baseBranch?: string | null; copyFiles?: boolean },
+    ) =>
       ipcRenderer.invoke(
         "project:create-worktree",
         repoPath,
         branch,
+        options,
       ) as Promise<
         | {
             ok: true;
             path: string;
+            branch: string;
+            port: number;
             worktrees: { path: string; branch: string; isPrimary: boolean }[];
+            copiedFiles: string[];
+            copyWarnings: string[];
+            setupScripts: FolderScript[];
+            setupRequiresTrust: boolean;
+            repoScriptsHash: string | null;
+            repoConfigFormat: RepoConfigFormat | null;
           }
         | { ok: false; error: string }
       >,
-    removeWorktree: (repoPath: string, worktreePath: string, force?: boolean) =>
+    removeWorktree: (
+      repoPath: string,
+      worktreePath: string,
+      force?: boolean,
+      options?: { runArchive?: boolean; deleteBranch?: boolean },
+    ) =>
       ipcRenderer.invoke(
         "project:remove-worktree",
         repoPath,
         worktreePath,
         force,
+        options,
       ) as Promise<
         | {
             ok: true;
             worktrees: { path: string; branch: string; isPrimary: boolean }[];
+            archiveRan?: boolean;
+            archiveWarnings?: string[];
+            branchDeleted?: boolean;
+            branchDeleteWarning?: string;
           }
         | { ok: false; error: string }
       >,
+    worktreeSummary: (repoPath: string, worktreePath: string) =>
+      ipcRenderer.invoke(
+        "project:worktree-summary",
+        repoPath,
+        worktreePath,
+      ) as Promise<WorktreeSummary>,
+    mergeWorktree: (repoPath: string, worktreePath: string, expectedTargetBranch?: string) =>
+      ipcRenderer.invoke(
+        "project:merge-worktree",
+        repoPath,
+        worktreePath,
+        expectedTargetBranch,
+      ) as Promise<MergeWorktreeResult>,
     deleteFolder: (projectPath: string) =>
       ipcRenderer.invoke("project:delete-folder", projectPath) as Promise<
         { ok: true } | { ok: false; error: string }
@@ -1797,6 +1852,35 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.on("accounts:changed", listener);
       return () => ipcRenderer.removeListener("accounts:changed", listener);
     },
+  },
+  folderConfig: {
+    get: (folderPath: string) =>
+      ipcRenderer.invoke("folder-config:get", folderPath) as Promise<EffectiveFolderConfig>,
+    save: (folderPath: string, settings: LocalFolderSettings) =>
+      ipcRenderer.invoke("folder-config:save", folderPath, settings) as Promise<EffectiveFolderConfig>,
+    reset: (folderPath: string) =>
+      ipcRenderer.invoke("folder-config:reset", folderPath) as Promise<EffectiveFolderConfig>,
+    trust: (folderPath: string, expectedHash: string) =>
+      ipcRenderer.invoke("folder-config:trust", folderPath, expectedHash) as Promise<
+        { ok: true; config: EffectiveFolderConfig } | { ok: false; error: string }
+      >,
+    exportRepo: (folderPath: string) =>
+      ipcRenderer.invoke("folder-config:export-repo", folderPath) as Promise<
+        { ok: true; filePath: string; config: EffectiveFolderConfig } | { ok: false; error: string }
+      >,
+    runSetup: (input: {
+      repoPath: string;
+      worktreePath: string;
+      branch: string;
+      scriptId: string;
+      runId?: string;
+    }) =>
+      ipcRenderer.invoke("folder-config:run-setup", input) as Promise<
+        | { ok: true; result: RunWorktreeScriptResult & { env: WorktreeEnvVars } }
+        | { ok: false; requiresTrust?: boolean; error: string }
+      >,
+    cancelSetup: (runId: string) =>
+      ipcRenderer.invoke("folder-config:cancel-setup", runId) as Promise<boolean>,
   },
   profiles: {
     list: () =>

@@ -66,6 +66,8 @@ export interface BarCounts {
   other: number;
   /** Workers at work or asking. */
   workers: number;
+  /** Distinct agent types of active workers (for showing real provider logos when collapsed). */
+  workerTypes: string[];
   /** Open tasks. */
   tasks: number;
   done: number;
@@ -183,12 +185,14 @@ export function buildJobBar(input: BarInput): BarView {
     ...(input.tasks ?? []).map(taskItem).filter((i) => i.state === "running"),
   ].filter((i) => i.state === "running" || i.source !== "job" || !dismissed.has(i.key));
 
-  const counts: BarCounts = { waiting: 0, shells: 0, monitors: 0, agents: 0, other: 0, workers: 0, tasks: 0, done: 0, failed: 0, running: 0 };
+  const counts: BarCounts = { waiting: 0, shells: 0, monitors: 0, agents: 0, other: 0, workers: 0, workerTypes: [], tasks: 0, done: 0, failed: 0, running: 0 };
+  const workerTypeSet = new Set<string>();
   for (const i of items) {
     if (i.source === "worker") {
       if (i.state === "running") {
         counts.workers++;
         counts.running++;
+        if (i.worker?.type) workerTypeSet.add(i.worker.type);
       }
       continue;
     }
@@ -208,6 +212,7 @@ export function buildJobBar(input: BarInput): BarView {
     else counts.done++;
   }
 
+  counts.workerTypes = [...workerTypeSet];
   const of = (g: BarGroup) => items.filter((i) => i.group === g);
   const finishedJobs = of("finished").sort(finishedOrder);
   const failed = finishedJobs.filter((i) => i.failed);

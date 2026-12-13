@@ -5,7 +5,14 @@ import { createPortal } from "react-dom";
 import { StartedWithMemory } from "../components/StartedWithMemory";
 import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
 import { NotePage } from "../tasks/NotePage";
-import { Archive, ArrowRightLeft, Minimize2, Undo2, X } from "lucide-react";
+import { Archive, ArrowRightLeft, Globe, Minimize2, Play, Settings2, Undo2, X } from "lucide-react";
+import {
+  allocateWorktreePort,
+  normalizeFolderKey,
+  scriptSupportsPreviewPort,
+} from "../../shared/folder-config";
+import { useFolderConfigStore } from "../stores/folderConfigStore";
+import { openWorktreePreviewBrowser, runFolderScript } from "../actions/folderLifecycle";
 import { stashTerminalInScene } from "../actions/terminalSceneActions";
 import { openChatHandoff } from "../actions/chatHandoff";
 import { showOpenNodeOnCanvas } from "./workdeskModeSwitch";
@@ -22,6 +29,7 @@ import type { BrowserCard, TabCard, TerminalCard } from "./workdeskModel";
 import { PastSessionTab } from "../toolbar/SessionReader";
 import { TerminalContextChip, useLargeContext } from "../terminal/TerminalContextChip";
 import { TasksView } from "../tasks/TasksView";
+import { UsageView } from "../components/UsageOverlay";
 import { FileEditorDrawer } from "../components/FileEditorDrawer";
 import { SessionChatBody } from "../toolbar/chat/SessionChat";
 import { useManagerTranscript, usePendingManagerMove } from "../stores/managerChatStore";
@@ -45,6 +53,154 @@ const TAB_FONT_SIZE = 13;
 
 const footButton =
   "tc-rail-btn h-7 shrink-0 border border-[var(--border)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]";
+
+/** Compact ▶ Actions menu in Grid tab header for the active folder/worktree's scripts. */
+function TabFolderActionsMenu({ card }: { card: TerminalCard }) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const project = useProjectStore((s) => s.projects.find((p) => p.id === card.projectId) ?? null);
+  const worktree = project?.worktrees.find((w) => w.id === card.worktreeId) ?? null;
+  const loadFolderConfig = useFolderConfigStore((s) => s.load);
+  const folderConfig = useFolderConfigStore((s) =>
+    project ? s.configs[normalizeFolderKey(project.path)] : undefined,
+  );
+  const openFolderSettings = useFolderConfigStore((s) => s.openModal);
+
+  useEffect(() => {
+    if (project) void loadFolderConfig(project.path);
+  }, [project, loadFolderConfig]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (!buttonRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  if (!project || !worktree) return null;
+  const runnable = (folderConfig?.scripts ?? []).filter((s) => !s.runOnWorktreeArchive);
+  if (runnable.length === 0) return null;
+
+  const port = allocateWorktreePort(project.path, worktree.path, worktree.isPrimary);
+  const devScript = runnable.find((s) => scriptSupportsPreviewPort(s));
+  const rect = open ? buttonRef.current?.getBoundingClientRect() : undefined;
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="tc-rail-btn inline-flex h-7 shrink-0 items-center gap-1.5 border border-[var(--border)] px-2 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        data-on={open ? "" : undefined}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={`Run actions in ${worktree.isPrimary ? project.name : `${project.name} · ${worktree.name}`}`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Play size={11} className="text-[var(--green)]" aria-hidden="true" />
+        <span className="@max-[520px]:hidden">Run</span>
+      </button>
+      {open &&
+        rect &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label="Folder actions"
+            className="tc-float tc-enter-fade-down fixed z-[1000] w-[264px] p-1.5"
+            style={{
+              top: rect.bottom + 6,
+              left: Math.max(8, Math.min(rect.right - 264, window.innerWidth - 272)),
+              borderRadius: 12,
+            }}
+          >
+            <div className="tc-eyebrow flex items-center justify-between px-2.5 pb-1 pt-1">
+              <span>{worktree.isPrimary ? project.name : worktree.name}</span>
+              <span className="tc-mono text-[10px] font-normal text-[var(--text-muted)]">:{port}</span>
+            </div>
+            {runnable.map((script) => (
+              <button
+                key={script.id}
+                type="button"
+                role="menuitem"
+                title={script.command}
+                className="tc-rail-btn flex h-8 w-full items-center gap-2 px-2.5 text-left text-[12.5px] text-[var(--text-primary)]"
+                onClick={() => {
+                  setOpen(false);
+                  void runFolderScript({ project, worktree, script });
+                }}
+              >
+                <Play size={11} className="shrink-0 text-[var(--green)]" aria-hidden="true" />
+                <span className="shrink-0 font-medium">{script.name}</span>
+                <span className="tc-mono min-w-0 flex-1 truncate text-[11px] text-[var(--text-muted)]">
+                  {script.command}
+                </span>
+              </button>
+            ))}
+            {devScript && (
+              <>
+                <div className="mx-2 my-1 h-px bg-[var(--border)]" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tc-rail-btn flex h-8 w-full items-center gap-2 px-2.5 text-left text-[12.5px] text-[var(--text-primary)]"
+                  onClick={() => {
+                    setOpen(false);
+                    openWorktreePreviewBrowser({
+                      project,
+                      worktree,
+                      urlTemplate: devScript.openBrowserUrl,
+                    });
+                  }}
+                >
+                  <Globe size={12} className="shrink-0 text-[var(--amber)]" aria-hidden="true" />
+                  <span className="truncate">Open Preview (:{port}) in Browser</span>
+                </button>
+              </>
+            )}
+            <div className="mx-2 my-1 h-px bg-[var(--border)]" />
+            <button
+              type="button"
+              role="menuitem"
+              className="tc-rail-btn flex h-8 w-full items-center gap-2 px-2.5 text-left text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              onClick={() => {
+                setOpen(false);
+                void window.feynest?.git
+                  ?.isRepo(project.path)
+                  .catch(() => false)
+                  .then((isGit) => {
+                    openFolderSettings({
+                      folderPath: project.path,
+                      projectName: project.name,
+                      isGit: Boolean(isGit),
+                      tab: "scripts",
+                    });
+                  });
+              }}
+            >
+              <Settings2 size={12} className="shrink-0" aria-hidden="true" />
+              <span>Folder settings…</span>
+            </button>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
 
 /** Compact ⋮ menu on agent & terminal tabs in Grid mode (secondary actions off the bar). */
 function TerminalTabMoreMenu({ card, t }: { card: TerminalCard; t: Dict }) {
@@ -202,6 +358,7 @@ function TabNameRow({ card, pending = null, onClose, children }: { card: Termina
       )}
       <div className="ml-auto flex shrink-0 items-center gap-1">
         {children}
+        <TabFolderActionsMenu card={card} />
         <button
           type="button"
           className="tc-rail-btn inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -450,6 +607,14 @@ export function WorkdeskTab({ card, onClose }: { card: TabCard; onClose?: () => 
       <div className="flex min-h-0 flex-1 flex-col">
         <TabHeading title={card.title} showCanvasBack />
         <TasksView />
+      </div>
+    );
+  }
+  if (card.kind === "usage") {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <TabHeading title={card.title} showCanvasBack />
+        <UsageView />
       </div>
     );
   }
