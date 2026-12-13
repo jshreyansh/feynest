@@ -108,6 +108,10 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   const state = createAcpStreamState();
   let nextId = 0;
   let exited = false;
+  let resolveExited!: () => void;
+  const waitForExit = new Promise<void>((resolve) => {
+    resolveExited = resolve;
+  });
   let stopping = false;
   let ready = false;
   let running = false;
@@ -401,12 +405,14 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   child.on("error", (error) => {
     if (exited) return;
     exited = true;
+    resolveExited();
     flavor.onDispose?.("error");
     options.emit({ kind: "exited", code: null, error: error.message });
   });
   child.on("exit", (code) => {
     if (exited) return;
     exited = true;
+    resolveExited();
     flavor.onDispose?.("exit");
     for (const resolve of pending.values()) resolve({ error: { message: `${flavor.name} exited.` } });
     pending.clear();
@@ -541,6 +547,15 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       child.stdin.end();
       child.kill("SIGTERM");
     },
+    forceKill: () => {
+      if (exited) return;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already dead
+      }
+    },
+    waitForExit,
     ...(flavor.stopJob ? { stopJob: flavor.stopJob } : {}),
     ...(flavor.jobOutput ? { jobOutput: flavor.jobOutput } : {}),
   };

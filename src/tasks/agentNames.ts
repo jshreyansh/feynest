@@ -12,10 +12,10 @@ import { chatTitle } from "../toolbar/chatHistoryModel";
  *   /rename, OpenCode's title, a Codex thread name). It follows the agent:
  *   when the agent renames its session, the name changes with it.
  * - number: nothing to name it by yet: "Claude 3", a number that never
- *   moves, until the agent names its session.
- * - prompt: from before T-87, a few words of its first prompt. Feynest no
- *   longer makes names from prompts; one kept from then gives way to the
- *   agent's own title when that comes.
+ *   moves, until a real conversation starts or the agent names its session.
+ * - prompt: a short descriptive name from the first substantive user prompt
+ *   in the thread (chat or terminal). Gives way to the agent's own session
+ *   title if the CLI emits one later.
  *
  * A name you give it (customTitle) always wins over all of these, and while
  * it has one the agent's title doesn't touch its name.
@@ -29,8 +29,10 @@ export interface Named {
   customTitle?: string;
   agentName?: string;
   agentNameFrom?: AgentNameSource;
-  /** For a session name: the agent's title it was made from, to see when the agent renames. */
+  /** For a session/prompt name: the raw text it was made from, to avoid rename loops. */
   agentNameBasis?: string;
+  initialPrompt?: string;
+  initialPromptSent?: boolean;
 }
 
 /** The provider's short name, for "Claude 3"; the provider itself is shown by its icon. */
@@ -43,17 +45,19 @@ const MAX_NAME = 36;
 /** Openers that say nothing about the work: no name is better than "Ok". */
 const VAGUE = new Set(["hi", "hey", "hello", "ok", "okay", "yes", "no", "help", "this", "that", "go", "go on", "continue", "thanks", "test", "看看", "继续", "好的"]);
 const ASKING = /^(?:please|pls|could you|can you|would you|help me|i want you to|i need you to|you are|you're|帮我|请你?|麻烦)\s+(?:(?:a|an|the)\s+)?/i;
+/** Leading wire/manager delivery header stripped before deriving a descriptive thread name. */
+const SENDER_PREFIX = /^\[From [^\]]+\]\s*/i;
 
 /**
- * A short name from what another agent asked for, when it asks for a
- * worker (request_agent) without naming it: the worker's role, as the
- * manager would give one. Agents you open aren't named from prompts (T-87):
- * they go by their own session title. Null when there's nothing a person
- * would call it by: a task brief, a manager briefing, only a paste.
+ * A short descriptive name from a prompt or first substantive user message.
+ * Null when there's nothing a person would call it by: a task brief, a
+ * manager briefing, only a paste, or a vague opener ("hi", "ok").
  */
 export function nameFromPrompt(prompt: string | null | undefined): string | null {
-  if (!prompt || isTaskBrief(prompt)) return null;
-  const title = chatTitle(prompt);
+  if (!prompt) return null;
+  const cleaned = prompt.trim().replace(SENDER_PREFIX, "").trim();
+  if (!cleaned || isTaskBrief(cleaned)) return null;
+  const title = chatTitle(cleaned);
   if (title.kind !== "text") return null;
   let text = title.text.replace(ASKING, "").trim();
   const stop = text.search(/[.!?。！？；;](?:\s|$)/);
@@ -66,6 +70,19 @@ export function nameFromPrompt(prompt: string | null | undefined): string | null
   }
   if (text.replace(/[^\p{L}\p{N}]/gu, "").length < 2 || VAGUE.has(text.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").trim())) return null;
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** First substantive prompt name from a chat transcript's user messages (skips vague openers and task briefs). */
+export function firstPromptNameFromMessages(
+  messages: ReadonlyArray<{ role: string; text?: string }> | undefined,
+): string | null {
+  if (!messages || messages.length === 0) return null;
+  for (const m of messages) {
+    if (m.role !== "user" || !m.text) continue;
+    const derived = nameFromPrompt(m.text);
+    if (derived) return derived;
+  }
+  return null;
 }
 
 /** Text Feynest types in for a task or a wire, not something said in a person's words. */
@@ -113,11 +130,19 @@ function escapeRegExp(text: string): string {
  * (settleAgentNames); Feynest doesn't make a name from what it was asked.
  */
 export function nameNewAgent(
-  agent: { type: string; role?: string | null; number?: number },
+  agent: { type: string; role?: string | null; promptName?: string | null; number?: number },
   used: Iterable<string>,
-): { agentName: string; agentNameFrom: AgentNameSource } {
+): { agentName: string; agentNameFrom: AgentNameSource; agentNameBasis?: string } {
   const role = cleanRoleName(agent.role);
   if (role) return { agentName: claimName(role, used), agentNameFrom: "role" };
+  const promptName = cleanRoleName(agent.promptName);
+  if (promptName) {
+    return {
+      agentName: claimName(promptName, used),
+      agentNameFrom: "prompt",
+      agentNameBasis: promptName,
+    };
+  }
   const base = agentShortName(agent.type);
   // An agent from before stable names keeps the number it was shown, if no one has had it.
   if (agent.number && !new Set([...used].map(key)).has(key(`${base} ${agent.number}`))) {
@@ -160,6 +185,7 @@ export function settleAgentNames(
   agents: ReadonlyArray<Named>,
   used: Iterable<string>,
   sessionTitles: ReadonlyMap<string, string | undefined>,
+  promptNames?: ReadonlyMap<string, string | null | undefined>,
 ): NameChange[] {
   const taken = new Set<string>([...used]);
   for (const a of agents) {
@@ -168,19 +194,29 @@ export function settleAgentNames(
   }
   const legacy = legacyNumbers(agents.filter((a) => !a.agentName));
   const changes: NameChange[] = [];
-  const fromTitle = (id: string, title: string, own?: string): NameChange => {
+  const fromDerived = (
+    id: string,
+    title: string,
+    source: "session" | "prompt",
+    own?: string,
+  ): NameChange => {
     // Its own current name doesn't count against it.
     const others = own ? [...taken].filter((n) => n !== own) : taken;
     const agentName = claimName(title, others);
     taken.add(agentName);
-    return { id, agentName, agentNameFrom: "session", agentNameBasis: title };
+    return { id, agentName, agentNameFrom: source, agentNameBasis: title };
   };
   for (const a of agents) {
     const title = cleanSessionTitle(sessionTitles.get(a.id));
+    const promptTitle = cleanSessionTitle(promptNames?.get(a.id));
     const yours = !!a.customTitle?.trim();
     if (!a.agentName) {
       if (title && !yours) {
-        changes.push(fromTitle(a.id, title));
+        changes.push(fromDerived(a.id, title, "session"));
+        continue;
+      }
+      if (promptTitle && !yours) {
+        changes.push(fromDerived(a.id, promptTitle, "prompt"));
         continue;
       }
       const fallbackRole = a.type === "custom" && a.title?.trim() ? a.title.trim() : undefined;
@@ -189,9 +225,15 @@ export function settleAgentNames(
       changes.push({ id: a.id, ...named });
       continue;
     }
-    if (a.agentNameFrom === "role" || yours || !title) continue;
-    if (a.agentNameFrom === "session" && (a.agentNameBasis ?? a.agentName) === title) continue;
-    changes.push(fromTitle(a.id, title, a.agentName));
+    if (a.agentNameFrom === "role" || yours) continue;
+    if (title) {
+      if (a.agentNameFrom === "session" && (a.agentNameBasis ?? a.agentName) === title) continue;
+      changes.push(fromDerived(a.id, title, "session", a.agentName));
+      continue;
+    }
+    if (promptTitle && a.agentNameFrom === "number") {
+      changes.push(fromDerived(a.id, promptTitle, "prompt", a.agentName));
+    }
   }
   return changes;
 }

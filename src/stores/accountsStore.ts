@@ -12,6 +12,7 @@ import type {
 interface AccountsState {
   accounts: AccountView[];
   defaults: Partial<Record<AccountHarnessId, string>>;
+  folderDefaults: Record<string, Partial<Record<AccountHarnessId, string>>>;
   readOnlySummaries: HarnessReadOnlySummary[];
   migrationNotices: string[];
   loaded: boolean;
@@ -24,6 +25,11 @@ interface AccountsState {
   cancelLogin: () => Promise<void>;
   reauth: (accountId: string) => Promise<AccountLoginResult>;
   setDefault: (accountId: string, source?: string) => Promise<AccountMutationResult>;
+  setFolderDefault: (
+    folderPath: string,
+    harness: AccountHarnessId,
+    accountId: string | null,
+  ) => Promise<AccountMutationResult>;
   rename: (accountId: string, label: string) => Promise<AccountMutationResult>;
   remove: (accountId: string) => Promise<AccountMutationResult>;
 }
@@ -31,6 +37,7 @@ interface AccountsState {
 const EMPTY_SNAPSHOT: AccountsSnapshot = {
   accounts: [],
   defaults: {},
+  folderDefaults: {},
   readOnlySummaries: [],
   migrationNotices: [],
 };
@@ -45,6 +52,7 @@ export const useAccountsStore = create<AccountsState>((set) => ({
     set({
       accounts: snapshot.accounts,
       defaults: snapshot.defaults,
+      folderDefaults: snapshot.folderDefaults ?? {},
       readOnlySummaries: snapshot.readOnlySummaries,
       migrationNotices: snapshot.migrationNotices,
       loaded: true,
@@ -61,6 +69,7 @@ export const useAccountsStore = create<AccountsState>((set) => ({
       set({
         accounts: snapshot.accounts,
         defaults: snapshot.defaults,
+        folderDefaults: snapshot.folderDefaults ?? {},
         readOnlySummaries: snapshot.readOnlySummaries,
         migrationNotices: snapshot.migrationNotices,
         loaded: true,
@@ -79,6 +88,7 @@ export const useAccountsStore = create<AccountsState>((set) => ({
       set({
         accounts: snapshot.accounts,
         defaults: snapshot.defaults,
+        folderDefaults: snapshot.folderDefaults ?? {},
         readOnlySummaries: snapshot.readOnlySummaries,
         migrationNotices: snapshot.migrationNotices,
         loaded: true,
@@ -151,6 +161,24 @@ export const useAccountsStore = create<AccountsState>((set) => ({
       set({
         accounts: result.snapshot.accounts,
         defaults: result.snapshot.defaults,
+        folderDefaults: result.snapshot.folderDefaults ?? {},
+        readOnlySummaries: result.snapshot.readOnlySummaries,
+        migrationNotices: result.snapshot.migrationNotices,
+        loaded: true,
+      });
+    }
+    return result;
+  },
+
+  setFolderDefault: async (folderPath, harness, accountId) => {
+    const api = typeof window !== "undefined" ? window.feynest?.accounts : undefined;
+    if (!api?.setFolderDefault) return { ok: false, error: "Accounts API is unavailable." };
+    const result = await api.setFolderDefault(folderPath, harness, accountId);
+    if (result.ok && result.snapshot) {
+      set({
+        accounts: result.snapshot.accounts,
+        defaults: result.snapshot.defaults,
+        folderDefaults: result.snapshot.folderDefaults ?? {},
         readOnlySummaries: result.snapshot.readOnlySummaries,
         migrationNotices: result.snapshot.migrationNotices,
         loaded: true,

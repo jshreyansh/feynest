@@ -153,6 +153,12 @@ export function copyAllowlistedConfigFromDefault(
     return { copied, skipped };
   }
 
+  if (harness === "antigravity") {
+    // Antigravity runs against the user's real ~/.gemini/antigravity-cli (active-slot model),
+    // so settings, skills, and MCP config are already shared natively without copying.
+    return { copied, skipped };
+  }
+
   // Codex: only copy `config.toml` if it contains no obvious inline API key/token assignments.
   // Never copy `auth.json`, `sessions/`, `archived_sessions/`, `history.jsonl`, or `*.sqlite*`.
   const defaultCodex = path.join(homeDir, ".codex");

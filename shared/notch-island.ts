@@ -12,8 +12,19 @@ import { maskSecrets } from "./secret-mask";
 
 export type NotchPresenceMode = "auto-silent" | "urgent-only" | "always";
 export type NotchIdleBehavior = "running-only" | "always-bar";
+export type NotchDisplayMode = "auto" | "builtin" | "primary" | "cursor";
 export type NotchSurfaceState = "hidden" | "pill" | "peek" | "drawer";
 export type NotchDrawerTab = "manager" | "agents" | "inbox" | "usage";
+
+/** Shadow and layout metrics shared between main-process canvas sizing and renderer CSS. */
+export const NOTCH_SHADOW_OFFSET_Y = 22;
+export const NOTCH_SHADOW_BLUR = 42;
+export const NOTCH_SHADOW_PAD_X = 48;
+export const NOTCH_SHADOW_PAD_BOTTOM = NOTCH_SHADOW_OFFSET_Y + NOTCH_SHADOW_BLUR + 6;
+/** Extra horizontal clearance around the physical camera housing (4pt each side). */
+export const NOTCH_CAMERA_CLEARANCE = 8;
+/** Minimum drawer wing width so Inbox + 2-digit badge + Usage + sep + 2 buttons never clip. */
+export const NOTCH_WING_MIN_WIDTH = 236;
 
 export interface NotchPrefs {
   /** Master on/off toggle for the macOS Notch Island companion. */
@@ -27,11 +38,19 @@ export interface NotchPrefs {
   presenceMode: NotchPresenceMode;
   /**
    * When Feynest is unfocused and nothing needs attention:
-   * - `running-only` (default): show the collapsed bar while agents are actively working,
+   * - `always-bar` (default): keep the collapsed notch bar visible whenever away.
+   * - `running-only`: show the collapsed bar while agents are actively working,
    *   and tuck away when every agent is idle (still summonable via hotkey).
-   * - `always-bar`: keep the collapsed notch bar visible whenever away (TopDawg-style).
    */
   idleBehavior: NotchIdleBehavior;
+  /**
+   * Multi-display placement:
+   * - `auto` (default): built-in display when it has a hardware notch, otherwise the main display (covers clamshell).
+   * - `builtin`: built-in internal display when available, else main display.
+   * - `primary`: macOS main display (the one with the active menu bar in Arrangement).
+   * - `cursor`: follows the display under the mouse cursor when collapsed/resting.
+   */
+  displayMode: NotchDisplayMode;
   /** Auto-peek a compact non-focus-stealing action banner when an urgent ask arrives while away. */
   urgentPeek: boolean;
 }
@@ -40,11 +59,13 @@ export const DEFAULT_NOTCH_PREFS: NotchPrefs = {
   enabled: true,
   presenceMode: "auto-silent",
   idleBehavior: "always-bar",
+  displayMode: "auto",
   urgentPeek: true,
 };
 
 const PRESENCE_MODES = new Set<NotchPresenceMode>(["auto-silent", "urgent-only", "always"]);
 const IDLE_BEHAVIORS = new Set<NotchIdleBehavior>(["running-only", "always-bar"]);
+const DISPLAY_MODES = new Set<NotchDisplayMode>(["auto", "builtin", "primary", "cursor"]);
 
 export function sanitizeNotchPrefs(raw: unknown): NotchPrefs {
   const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -58,17 +79,31 @@ export function sanitizeNotchPrefs(raw: unknown): NotchPrefs {
       typeof obj.idleBehavior === "string" && IDLE_BEHAVIORS.has(obj.idleBehavior as NotchIdleBehavior)
         ? (obj.idleBehavior as NotchIdleBehavior)
         : DEFAULT_NOTCH_PREFS.idleBehavior,
+    displayMode:
+      typeof obj.displayMode === "string" && DISPLAY_MODES.has(obj.displayMode as NotchDisplayMode)
+        ? (obj.displayMode as NotchDisplayMode)
+        : DEFAULT_NOTCH_PREFS.displayMode,
     urgentPeek: typeof obj.urgentPeek === "boolean" ? obj.urgentPeek : DEFAULT_NOTCH_PREFS.urgentPeek,
   };
 }
 
 export interface NotchDisplayGeometry {
+  /** Electron Display.id (matches macOS NSScreenNumber). */
+  displayId: number;
   /** True when the target display has a physical MacBook camera notch cutout. */
   hasNotch: boolean;
   /** Width of the physical hardware cutout in logical points (0 on notchless displays). */
   notchWidth: number;
-  /** Height of the hardware notch / menu bar strip in logical points. */
+  /** Height of the physical camera cutout in logical points (0 on notchless displays). */
   notchHeight: number;
+  /** Horizontal offset of the camera cutout center relative to display center in logical points. */
+  notchCenterOffset: number;
+  /** Top menu bar height from workArea.y - bounds.y (0 when auto-hidden). */
+  menuBarHeight: number;
+  /** Resting top-flush bar height: exact notchHeight when notched, else clamped menu bar height. */
+  barHeight: number;
+  /** Whether hardware notch metrics came from native macOS NSScreen APIs or the fallback heuristic. */
+  source: "native" | "heuristic";
   displayBounds: { x: number; y: number; width: number; height: number };
   scaleFactor: number;
 }
@@ -123,27 +158,38 @@ export interface NotchShapeMetrics {
   bodyWidth: number;
   /** Visible island height in logical points. */
   height: number;
-  /** Concave top ear flare size on each side (0 on notchless displays). */
+  /** Top bezel band height inside the island (barHeight when resting; >= 34 when expanded/peeking). */
+  bandHeight: number;
+  /** Center cutout gap reserved for the physical camera housing (0 on notchless displays). */
+  cutoutWidth: number;
+  /** Available horizontal width per wing inside the band (for compact overflow handling). */
+  wingWidth: number;
+  /** Concave top ear flare size on each side. */
   earSize: number;
-  /** Top offset inside the transparent canvas (0 for notched displays, 8 for floating external pill). */
+  /** Top offset inside the transparent canvas (0: flush top edge on notched & notchless displays). */
   topOffset: number;
   /** Exact screen-space bounding rect of the visible island for global cursor hit-testing. */
   screenRect: NotchWindowBounds;
 }
 
 /**
- * Fixed transparent canvas bounds for the Notch panel BrowserWindow (Sikemux-style).
- * Keeping the OS window at a fixed centered canvas (`y = displayBounds.y`) eliminates
- * macOS window-resize flicker and lets the single black island shape spring-morph smoothly
- * with unclipped soft shadows while remaining click-through everywhere outside the shape.
+ * Fixed transparent canvas bounds for the Notch panel BrowserWindow.
+ * Sized dynamically from the largest island shape plus full drop-shadow padding so
+ * outer shadows never clip on any display resolution (including 16" MBP More Space),
+ * while clamping safely to narrow or short screens and preserving negative coordinates.
  */
 export function computeNotchCanvasBounds(geometry: NotchDisplayGeometry): NotchWindowBounds {
-  const { displayBounds } = geometry;
-  const width = Math.min(748, Math.max(420, displayBounds.width - 16));
-  const height = Math.min(540, Math.max(460, displayBounds.height - 40));
-  const centerX = Math.round(displayBounds.x + displayBounds.width / 2);
+  const { displayBounds, hasNotch, notchCenterOffset } = geometry;
+  const drawer = computeNotchShapeMetrics(geometry, "drawer", true);
+  const maxTotalW = drawer.bodyWidth + drawer.earSize * 2;
+  const width = Math.min(displayBounds.width, maxTotalW + NOTCH_SHADOW_PAD_X * 2);
+  const height = Math.min(displayBounds.height, drawer.height + NOTCH_SHADOW_PAD_BOTTOM);
+  const centerX = Math.round(displayBounds.x + displayBounds.width / 2 + (hasNotch ? notchCenterOffset : 0));
+  const minX = displayBounds.x;
+  const maxX = displayBounds.x + displayBounds.width - width;
+  const x = Math.max(minX, Math.min(maxX, Math.round(centerX - width / 2)));
   return {
-    x: Math.round(centerX - width / 2),
+    x,
     y: displayBounds.y,
     width,
     height,
@@ -159,26 +205,36 @@ export function computeNotchShapeMetrics(
   surface: NotchSurfaceState,
   hasActivity = false,
 ): NotchShapeMetrics {
-  const { displayBounds, hasNotch, notchWidth, notchHeight } = geometry;
-  const centerX = Math.round(displayBounds.x + displayBounds.width / 2);
-  const bezelH = Math.max(notchHeight, 32);
+  const { displayBounds, hasNotch, notchWidth, notchHeight, notchCenterOffset } = geometry;
+  const centerX = Math.round(displayBounds.x + displayBounds.width / 2 + (hasNotch ? notchCenterOffset : 0));
+  const barH = Math.max(20, Math.round(geometry.barHeight || notchHeight || 24));
+  const expandedBandH = Math.max(barH, 34);
+  const cutoutWidth = hasNotch ? Math.max(0, Math.round(notchWidth)) + NOTCH_CAMERA_CLEARANCE : 0;
 
   if (surface === "drawer") {
-    const earSize = hasNotch ? 16 : 0;
-    const bodyWidth = hasNotch
-      ? Math.min(672, Math.max(500, displayBounds.width - 64))
-      : Math.min(590, Math.max(380, displayBounds.width - 40));
-    const topOffset = hasNotch ? 0 : 8;
-    const height = hasNotch ? bezelH + 432 : 458;
+    const earSize = 16;
+    const bandPadX = 24; // 12px each side
+    const maxFit = Math.max(360, displayBounds.width - earSize * 2 - 32);
+    const desired = hasNotch
+      ? Math.max(672, cutoutWidth + NOTCH_WING_MIN_WIDTH * 2 + bandPadX)
+      : 612;
+    const bodyWidth = Math.min(desired, maxFit);
+    const height = Math.min(expandedBandH + 432, Math.max(240, displayBounds.height - 24));
+    const wingWidth = hasNotch
+      ? Math.max(0, Math.floor((bodyWidth - bandPadX - cutoutWidth) / 2))
+      : Math.max(0, Math.floor((bodyWidth - bandPadX) / 2));
     const totalW = bodyWidth + earSize * 2;
     return {
       bodyWidth,
       height,
+      bandHeight: expandedBandH,
+      cutoutWidth,
+      wingWidth,
       earSize,
-      topOffset,
+      topOffset: 0,
       screenRect: {
         x: Math.round(centerX - totalW / 2),
-        y: displayBounds.y + topOffset,
+        y: displayBounds.y,
         width: totalW,
         height,
       },
@@ -186,59 +242,79 @@ export function computeNotchShapeMetrics(
   }
 
   if (surface === "peek") {
-    const earSize = hasNotch ? 14 : 0;
-    const bodyWidth = Math.min(488, Math.max(360, displayBounds.width - 56));
-    const topOffset = hasNotch ? 0 : 8;
-    const height = hasNotch ? bezelH + 210 : 238;
+    const earSize = 14;
+    const bandPadX = 20;
+    const maxFit = Math.max(340, displayBounds.width - earSize * 2 - 32);
+    const desired = hasNotch ? Math.max(488, cutoutWidth + 320) : 488;
+    const bodyWidth = Math.min(desired, maxFit);
+    const height = Math.min(expandedBandH + 210, Math.max(180, displayBounds.height - 24));
+    const wingWidth = hasNotch
+      ? Math.max(0, Math.floor((bodyWidth - bandPadX - cutoutWidth) / 2))
+      : Math.max(0, Math.floor((bodyWidth - bandPadX) / 2));
     const totalW = bodyWidth + earSize * 2;
     return {
       bodyWidth,
       height,
-      earSize,
-      topOffset,
-      screenRect: {
-        x: Math.round(centerX - totalW / 2),
-        y: displayBounds.y + topOffset,
-        width: totalW,
-        height,
-      },
-    };
-  }
-
-  // Collapsed resting bar (flush with hardware notch) or external floating pill.
-  if (hasNotch) {
-    const earSize = 10;
-    // Whisper-quiet tight hug when idle; sleek compact logo wings when active.
-    const wings = hasActivity ? 148 : 78;
-    const bodyWidth = Math.min(displayBounds.width - 64, Math.max(notchWidth + wings, 258));
-    const totalW = bodyWidth + earSize * 2;
-    return {
-      bodyWidth,
-      height: bezelH,
+      bandHeight: expandedBandH,
+      cutoutWidth,
+      wingWidth,
       earSize,
       topOffset: 0,
       screenRect: {
         x: Math.round(centerX - totalW / 2),
         y: displayBounds.y,
         width: totalW,
-        height: bezelH,
+        height,
       },
     };
   }
 
-  // Floating dynamic pill on notchless MacBooks and external monitors.
-  const bodyWidth = hasActivity ? 220 : 148;
-  const height = 30;
+  // Collapsed resting bar: top-flush at y = displayBounds.y on BOTH notched and notchless displays.
+  const earSize = Math.min(10, Math.max(6, Math.round(barH * 0.3)));
+  const bandPadX = 20;
+  if (hasNotch) {
+    const wings = hasActivity ? 156 : 76;
+    const desired = cutoutWidth + wings;
+    const maxFit = Math.max(cutoutWidth + 40, displayBounds.width - earSize * 2 - 32);
+    const bodyWidth = Math.min(desired, maxFit);
+    const wingWidth = Math.max(0, Math.floor((bodyWidth - bandPadX - cutoutWidth) / 2));
+    const totalW = bodyWidth + earSize * 2;
+    return {
+      bodyWidth,
+      height: barH,
+      bandHeight: barH,
+      cutoutWidth,
+      wingWidth,
+      earSize,
+      topOffset: 0,
+      screenRect: {
+        x: Math.round(centerX - totalW / 2),
+        y: displayBounds.y,
+        width: totalW,
+        height: barH,
+      },
+    };
+  }
+
+  // External / notchless display: sleek top-edge docked bar sitting inside the empty menu bar center.
+  const desired = hasActivity ? 208 : 132;
+  const maxFit = Math.max(120, displayBounds.width - earSize * 2 - 32);
+  const bodyWidth = Math.min(desired, maxFit);
+  const wingWidth = Math.max(0, Math.floor((bodyWidth - bandPadX) / 2));
+  const totalW = bodyWidth + earSize * 2;
   return {
     bodyWidth,
-    height,
-    earSize: 0,
-    topOffset: 8,
+    height: barH,
+    bandHeight: barH,
+    cutoutWidth: 0,
+    wingWidth,
+    earSize,
+    topOffset: 0,
     screenRect: {
-      x: Math.round(centerX - bodyWidth / 2),
-      y: displayBounds.y + 8,
-      width: bodyWidth,
-      height,
+      x: Math.round(centerX - totalW / 2),
+      y: displayBounds.y,
+      width: totalW,
+      height: barH,
     },
   };
 }
@@ -327,6 +403,7 @@ export type NotchPendingItem =
       requestId: string;
       requestKind: RequestKind;
       text: string;
+      why?: string;
       options?: string[];
       createdAt: number;
     };
@@ -355,6 +432,28 @@ export interface NotchUsageRow {
   harness: string;
   status: "ok" | "warning" | "limited";
   windows: UsageWindow[];
+  /** Bound subscription sign-in ID when this row represents a Claude/Codex account (T-105). */
+  accountId?: string;
+  /** True when this account is currently the harness default for new launches. */
+  isDefault?: boolean;
+  /** True when the harness has >= 2 accounts so "Use next" switching is offered. */
+  canSwitchDefault?: boolean;
+  /** True when live fetch failed and the displayed numbers come from cached quota. */
+  stale?: boolean;
+}
+
+export interface NotchAnswerTaskResult {
+  ok: boolean;
+  error?: string;
+}
+
+export interface NotchSwitchAccountResult {
+  ok: boolean;
+  previousDefaultId?: string;
+  previousLabel?: string;
+  newLabel?: string;
+  harness?: string;
+  error?: string;
 }
 
 export interface NotchSnapshot {

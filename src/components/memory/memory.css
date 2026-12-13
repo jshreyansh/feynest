@@ -87,7 +87,7 @@
 .mp-btn:disabled { opacity: 0.45; }
 
 /* ── Header ────────────────────────────────────────────────────────────── */
-.mp-head { height: 56px; display: flex; align-items: center; gap: 14px; padding: 0 20px 0 24px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.mp-head { min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .mp-head h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: var(--tracking-title); }
 .mp-find {
   flex: 0 1 420px; min-width: 160px; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px;

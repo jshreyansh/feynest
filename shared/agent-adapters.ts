@@ -188,8 +188,8 @@ export interface AgentAdapterCapabilities {
   quotaSource: AgentQuotaSource;
   /** Whether the protocol accepts Feynest's memory brief natively (e.g. ACP _meta). */
   protocolMemoryBrief?: boolean;
-  /** Whether isolated multi-account sign-in directories are supported via env vars (T-105). */
-  accountIsolation?: "env-dir" | "none";
+  /** Whether isolated multi-account sign-in directories or active-slot switching are supported (T-105). */
+  accountIsolation?: "env-dir" | "active-slot" | "none";
 }
 
 export interface AgentAdapter {
@@ -583,7 +583,7 @@ const antigravity: AgentAdapter = {
     supportsMultipleProfiles: true,
     quotaSource: "cli-usage",
     protocolMemoryBrief: true,
-    accountIsolation: "none",
+    accountIsolation: "active-slot",
   },
   // Antigravity CLI (Google's successor to the retired Gemini CLI) reads MCP servers only
   // from ~/.gemini/config/mcp_config.json, which the Antigravity IDE shares;

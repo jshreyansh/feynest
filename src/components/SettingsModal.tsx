@@ -1597,7 +1597,7 @@ export function SettingsModal({ onClose }: Props) {
                     <div className="flex flex-col gap-5" data-settings-section="notch-island">
                       <Eyebrow>Notch Island</Eyebrow>
                       <p className="-mt-2 text-xs text-[var(--text-secondary)]">
-                        Cross-Mac dynamic notch companion for all built-in, ACP, and Custom CLI agents. Shortcut: ⌃⌥Space (toggle drawer).
+                        Shows your agents at the top of the screen while you&apos;re in other apps. Shortcut: ⌃⌥Space.
                       </p>
                       <SettingsRow
                         label="Enable Notch Island"
@@ -1610,6 +1610,21 @@ export function SettingsModal({ onClose }: Props) {
                       </SettingsRow>
                       {notchPrefs.enabled && (
                         <>
+                          <SettingsRow
+                            label="Show on"
+                            description="Choose which display hosts the Notch Island in multi-monitor setups."
+                          >
+                            <ChoiceSegment
+                              value={notchPrefs.displayMode}
+                              options={[
+                                { value: "auto", label: "Auto (notch)" },
+                                { value: "primary", label: "Main" },
+                                { value: "builtin", label: "Built-in" },
+                                { value: "cursor", label: "Follow mouse" },
+                              ]}
+                              onChange={(displayMode) => setNotchPrefs({ displayMode })}
+                            />
+                          </SettingsRow>
                           <SettingsRow
                             label="When Feynest is active"
                             description="Auto-silent hides the island completely while you are working inside Feynest."
@@ -1627,7 +1642,7 @@ export function SettingsModal({ onClose }: Props) {
                           {notchPrefs.presenceMode === "auto-silent" && (
                             <SettingsRow
                               label="When away & idle"
-                              description="Rest quietly inside the MacBook notch so brushing it opens Manager Chat anytime, or hide completely when idle."
+                              description="Keep the small bar at the top of the screen while you're away, or show it only while agents are working."
                             >
                               <ChoiceSegment
                                 value={notchPrefs.idleBehavior}
@@ -1650,7 +1665,7 @@ export function SettingsModal({ onClose }: Props) {
                           </SettingsRow>
                           <SettingsRow
                             label="Preview Notch Island"
-                            description="Summon the notch drawer right now to test approvals, mini-chat, capture, and usage."
+                            description="Open the drawer right now to check Manager chat, approvals, and usage."
                           >
                             <button
                               type="button"

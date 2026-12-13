@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
-import { isAccountHarnessId, type AccountView } from "../../shared/accounts";
+import {
+  isAccountHarnessId,
+  pickBestAccountForHarness,
+  type AccountView,
+} from "../../shared/accounts";
 import type { CustomAgentRecord } from "../../shared/custom-agents";
 import type { HarnessProfile, ModelConnectionView } from "../../shared/harness-profiles";
 import { useAccountsStore } from "../stores/accountsStore";
@@ -108,25 +112,41 @@ export function AgentLaunchOptions({
 }) {
   const connections = useHarnessProfilesStore((s) => s.connections);
   const allAccounts = useAccountsStore((s) => s.accounts);
+  const folderDefaults = useAccountsStore((s) => s.folderDefaults);
   const setDefaultAccount = useAccountsStore((s) => s.setDefault);
   const connectionById = new Map<string, ModelConnectionView>(connections.map((c) => [c.id, c]));
-  const harnessAccounts: AccountView[] =
-    !pinnedProfile && !customAgent && isAccountHarnessId(entry.terminalType)
-      ? allAccounts.filter((a) => a.harness === entry.terminalType)
-      : [];
-  const defaultHarnessAccount =
-    harnessAccounts.find((a) => a.isDefault) ?? harnessAccounts[0];
-  const [selectedAccountId, setSelectedAccountId] = useState<string>(
-    () => defaultHarnessAccount?.id ?? "",
-  );
-  const effectiveAccount =
-    harnessAccounts.find((a) => a.id === selectedAccountId) ?? defaultHarnessAccount;
-  const showAccountChooser = harnessAccounts.length > 1;
-
   const activeFolder = defaultWorkerFolder(folders) ?? folders[0];
   const [selectedFolderKey, setSelectedFolderKey] = useState<string>(() =>
     activeFolder ? workerFolderKey(activeFolder) : "",
   );
+  const selectedFolderForDefaults =
+    folders.find((f) => workerFolderKey(f) === selectedFolderKey) ?? activeFolder;
+  const projects = useProjectStore((s) => s.projects);
+  const selectedProjectPath = selectedFolderForDefaults
+    ? projects.find((p) => p.id === selectedFolderForDefaults.projectId)?.path
+    : undefined;
+  const harnessAccounts: AccountView[] =
+    !pinnedProfile && !customAgent && isAccountHarnessId(entry.terminalType)
+      ? allAccounts.filter((a) => a.harness === entry.terminalType)
+      : [];
+  const folderBoundAccountId =
+    selectedProjectPath && isAccountHarnessId(entry.terminalType)
+      ? folderDefaults[selectedProjectPath]?.[entry.terminalType]
+      : undefined;
+  const defaultHarnessAccount =
+    (folderBoundAccountId ? harnessAccounts.find((a) => a.id === folderBoundAccountId) : undefined) ??
+    harnessAccounts.find((a) => a.isDefault) ??
+    harnessAccounts[0];
+  const bestHeadroomAccount =
+    harnessAccounts.length > 1 && isAccountHarnessId(entry.terminalType)
+      ? pickBestAccountForHarness(harnessAccounts, entry.terminalType)
+      : null;
+  const [selectedAccountId, setSelectedAccountId] = useState<string>("");
+  const effectiveAccount =
+    (selectedAccountId ? harnessAccounts.find((a) => a.id === selectedAccountId) : undefined) ??
+    defaultHarnessAccount;
+  const showAccountChooser = harnessAccounts.length > 1;
+
   const [uncontrolledPicking, setUncontrolledPicking] = useState(false);
 
   const pickingFolder = controlledPickingFolder ?? uncontrolledPicking;
@@ -220,7 +240,11 @@ export function AgentLaunchOptions({
 
         {showAccountChooser && (
           <div className="mt-2.5">
-            <PickerHeading>Sign-in (for this new chat)</PickerHeading>
+            <PickerHeading>
+              {entry.terminalType === "antigravity"
+                ? "Active Antigravity sign-in (1 active at a time)"
+                : "Sign-in (for this new chat)"}
+            </PickerHeading>
             <div className="tc-ap-list rounded-[10px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_78%,transparent)] p-1">
               {harnessAccounts.map((acct) => {
                 const isSelected = effectiveAccount?.id === acct.id;
@@ -237,7 +261,12 @@ export function AgentLaunchOptions({
                       role="menuitem"
                       data-pick=""
                       className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                      onClick={() => setSelectedAccountId(acct.id)}
+                      onClick={() => {
+                        setSelectedAccountId(acct.id);
+                        if (entry.terminalType === "antigravity" && !acct.isDefault) {
+                          void setDefaultAccount(acct.id, "Launcher");
+                        }
+                      }}
                     >
                       <span
                         className={`h-2 w-2 shrink-0 rounded-full ${
@@ -256,6 +285,16 @@ export function AgentLaunchOptions({
                           </span>
                         ) : null}
                       </span>
+                      {bestHeadroomAccount?.id === acct.id && (
+                        <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-medium text-emerald-400">
+                          Best
+                        </span>
+                      )}
+                      {folderBoundAccountId === acct.id && (
+                        <span className="shrink-0 rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--accent)]">
+                          Folder
+                        </span>
+                      )}
                       {pct !== null && (
                         <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-muted)]">
                           {pct}%
@@ -295,7 +334,15 @@ export function AgentLaunchOptions({
                 : "Built-in CLI"
             }
             affordance="launch"
-            onPick={() => onLaunch(selectedFolder, undefined, effectiveAccount?.id)}
+            onPick={() => {
+              if (entry.terminalType === "antigravity" && effectiveAccount && !effectiveAccount.isDefault) {
+                void setDefaultAccount(effectiveAccount.id, "Launcher").then((res) => {
+                  if (res.ok) onLaunch(selectedFolder, undefined, effectiveAccount.id);
+                });
+                return;
+              }
+              onLaunch(selectedFolder, undefined, effectiveAccount?.id);
+            }}
           />
         </div>
 

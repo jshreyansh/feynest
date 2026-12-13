@@ -12,10 +12,10 @@
 
 import path from "node:path";
 import {
-  app,
   BrowserWindow,
   globalShortcut,
   ipcMain,
+  powerMonitor,
   screen,
   type IpcMainInvokeEvent,
 } from "electron";
@@ -30,10 +30,13 @@ import {
   type NotchPrefs,
   type NotchSnapshot,
   type NotchSurfaceState,
+  type NotchSwitchAccountResult,
 } from "../../shared/notch-island";
+import { isValidAccountId } from "../../shared/accounts";
 import type { ApprovalDecision, ChatAnswers } from "../../shared/chat-events";
 import { isBrowserAnswer } from "../../shared/browser-permission";
 import { NotchFocusController } from "./focus-controller";
+import { buildDisplayTopologyKey, NativeScreenProber } from "./native-screen-probe";
 import { resolveTargetNotchGeometry } from "./notch-geometry";
 import type { NotchAggregator } from "./notch-aggregator";
 
@@ -47,6 +50,10 @@ export interface NotchIslandControllerDeps {
   preloadPath: string;
   devServerUrl?: string;
   prodHtmlPath: string;
+  /** Switches the harness default (or active Antigravity slot) from Notch. */
+  switchDefaultAccount?: (
+    accountId: string,
+  ) => Promise<NotchSwitchAccountResult> | NotchSwitchAccountResult;
   log?: (line: string) => void;
 }
 
@@ -54,41 +61,64 @@ export class NotchIslandController {
   private win: BrowserWindow | null = null;
   private ready = false;
   private interactiveFocus = false;
+  private pinned = false;
+  private cursorEnteredOpenIsland = false;
+  private suppressingBlurCollapse = false;
   private mousePassThrough = true;
   private activeTab: NotchDrawerTab = "manager";
   private miniChatTerminalId: string | null = null;
   private geometry: NotchDisplayGeometry;
   private lastSnapshot: NotchSnapshot | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private displayRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private cursorTimer: ReturnType<typeof setInterval> | null = null;
   private hoverOpenTimer: ReturnType<typeof setTimeout> | null = null;
   private hoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+  private cursorDisplayCandidateId: number | null = null;
+  private cursorDisplaySince = 0;
+  private onDisplayChangeListener: (() => void) | null = null;
+  private onWakeListener: (() => void) | null = null;
   private disposed = false;
   private shortcutsRegistered = false;
+  private readonly nativeProber: NativeScreenProber;
   private readonly focusController: NotchFocusController;
 
   constructor(private readonly deps: NotchIslandControllerDeps) {
-    this.geometry = this.safeGeometry();
+    this.nativeProber = new NativeScreenProber(deps.log);
     this.focusController = new NotchFocusController({
       onSurfaceChange: (surface) => this.applySurface(surface),
     });
+    this.geometry = this.safeGeometry();
   }
 
-  private safeGeometry(): NotchDisplayGeometry {
+  private safeGeometry(options?: {
+    cursorDisplayId?: number | null;
+    preferredDisplayId?: number | null;
+  }): NotchDisplayGeometry {
     try {
-      return resolveTargetNotchGeometry(false);
+      const topologyKey = buildDisplayTopologyKey(screen.getAllDisplays());
+      return resolveTargetNotchGeometry(this.focusController.getPrefs().displayMode, {
+        cursorDisplayId: options?.cursorDisplayId,
+        preferredDisplayId: options?.preferredDisplayId,
+        nativeMap: this.nativeProber.getCached(topologyKey),
+      });
     } catch {
       return {
+        displayId: 0,
         hasNotch: false,
         notchWidth: 0,
-        notchHeight: 34,
+        notchHeight: 0,
+        notchCenterOffset: 0,
+        menuBarHeight: 24,
+        barHeight: 24,
+        source: "heuristic",
         displayBounds: { x: 0, y: 0, width: 1440, height: 900 },
         scaleFactor: 2,
       };
     }
   }
 
-  /** Initializes display listeners, shortcuts, and IPC handlers. Call once after app.whenReady(). */
+  /** Initializes display listeners, native NSScreen probe, shortcuts, and IPC handlers. */
   start(): void {
     this.registerIpc();
     if (process.platform !== "darwin") return;
@@ -97,16 +127,23 @@ export class NotchIslandController {
     this.createWindow();
     this.registerShortcuts();
 
-    const onDisplayChange = () => {
-      this.geometry = this.safeGeometry();
-      this.syncWindowBounds();
-      this.pushSnapshotNow();
+    this.onDisplayChangeListener = () => {
+      // Immediately reconcile against Electron display bounds, then run debounced native probe.
+      this.reconcileGeometry();
+      this.scheduleNativeProbe(false);
     };
-    screen.on("display-metrics-changed", onDisplayChange);
-    screen.on("display-added", onDisplayChange);
-    screen.on("display-removed", onDisplayChange);
+    this.onWakeListener = () => {
+      this.scheduleNativeProbe(true);
+    };
+
+    screen.on("display-metrics-changed", this.onDisplayChangeListener);
+    screen.on("display-added", this.onDisplayChangeListener);
+    screen.on("display-removed", this.onDisplayChangeListener);
+    powerMonitor.on("resume", this.onWakeListener);
+    powerMonitor.on("unlock-screen", this.onWakeListener);
 
     this.pushSnapshotNow();
+    void this.probeAndRefreshDisplays(true);
   }
 
   /** Attaches focus/blur/visibility listeners to the main Feynest BrowserWindow. */
@@ -161,6 +198,21 @@ export class NotchIslandController {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = null;
     }
+    if (this.displayRefreshTimer) {
+      clearTimeout(this.displayRefreshTimer);
+      this.displayRefreshTimer = null;
+    }
+    if (this.onDisplayChangeListener) {
+      screen.removeListener("display-metrics-changed", this.onDisplayChangeListener);
+      screen.removeListener("display-added", this.onDisplayChangeListener);
+      screen.removeListener("display-removed", this.onDisplayChangeListener);
+      this.onDisplayChangeListener = null;
+    }
+    if (this.onWakeListener) {
+      powerMonitor.removeListener("resume", this.onWakeListener);
+      powerMonitor.removeListener("unlock-screen", this.onWakeListener);
+      this.onWakeListener = null;
+    }
     this.focusController.dispose();
     if (this.shortcutsRegistered) {
       try {
@@ -200,6 +252,7 @@ export class NotchIslandController {
       show: false,
       focusable: false,
       acceptFirstMouse: true,
+      // Required on macOS so AppKit's constrainFrameRect does not push y = 0 below the menu bar.
       enableLargerThanScreen: true,
       type: "panel",
       webPreferences: {
@@ -228,13 +281,22 @@ export class NotchIslandController {
     });
 
     win.on("blur", () => {
+      if (this.suppressingBlurCollapse) return;
       if (this.interactiveFocus) {
-        this.setInteractiveFocus(false);
+        this.interactiveFocus = false;
+        try {
+          win.setFocusable(false);
+        } catch {
+          // Ignore macOS panel focus transition race.
+        }
       }
-      // If the user clicked outside onto another app while the drawer was open, collapse back to pill.
+      // If the user clicked outside onto another app while the drawer was open, unpin and collapse.
       if (this.focusController.isExpanded()) {
+        this.pinned = false;
+        this.cursorEnteredOpenIsland = false;
         this.focusController.setExpanded(false);
         this.miniChatTerminalId = null;
+        this.pushSnapshotNow();
       }
     });
 
@@ -260,11 +322,15 @@ export class NotchIslandController {
         if (!this.focusController.getPrefs().enabled) return;
         const opened = this.focusController.toggleDrawer(true);
         if (opened) {
+          this.pinned = true;
+          this.cursorEnteredOpenIsland = false;
           this.activeTab = "manager";
           this.miniChatTerminalId = null;
           this.setMousePassThrough(false);
           this.setInteractiveFocus(true);
         } else {
+          this.pinned = false;
+          this.cursorEnteredOpenIsland = false;
           this.setInteractiveFocus(false);
         }
         this.pushSnapshotNow();
@@ -284,7 +350,12 @@ export class NotchIslandController {
         this.win.show();
         this.win.focus();
       } else {
-        this.win.blur();
+        this.suppressingBlurCollapse = true;
+        try {
+          this.win.blur();
+        } finally {
+          this.suppressingBlurCollapse = false;
+        }
       }
     } catch {
       // Ignore macOS panel focus transition race.
@@ -353,23 +424,65 @@ export class NotchIslandController {
     }
 
     const hasActivity = (this.lastSnapshot?.runningCount ?? 0) > 0 || (this.lastSnapshot?.urgentCount ?? 0) > 0;
+
+    // Follow-mouse multi-display switching: only while resting on the collapsed pill, never mid-drawer/peek.
+    if (
+      surface === "pill" &&
+      !this.pinned &&
+      !this.interactiveFocus &&
+      this.focusController.getPrefs().displayMode === "cursor"
+    ) {
+      try {
+        const cursorDisplay = screen.getDisplayNearestPoint(pt);
+        if (cursorDisplay.id !== this.geometry.displayId) {
+          const now = Date.now();
+          if (this.cursorDisplayCandidateId !== cursorDisplay.id) {
+            this.cursorDisplayCandidateId = cursorDisplay.id;
+            this.cursorDisplaySince = now;
+          } else if (now - this.cursorDisplaySince >= 350) {
+            this.cursorDisplayCandidateId = null;
+            this.cursorDisplaySince = 0;
+            this.reconcileGeometry({ cursorDisplayId: cursorDisplay.id });
+            return;
+          }
+        } else {
+          this.cursorDisplayCandidateId = null;
+          this.cursorDisplaySince = 0;
+        }
+      } catch {
+        // Ignore transient screen query errors during display transitions.
+      }
+    } else {
+      this.cursorDisplayCandidateId = null;
+      this.cursorDisplaySince = 0;
+    }
+
     const { screenRect: r } = computeNotchShapeMetrics(this.geometry, surface, hasActivity);
 
     if (surface === "pill") {
-      const inNotch =
+      // Tight click-through bounds (+2pt) avoid swallowing clicks on adjacent menu bar icons,
+      // while hover-to-open uses a slightly gentler margin for effortless notch brushing.
+      const inClickShape =
+        pt.x >= r.x - 2 &&
+        pt.x <= r.x + r.width + 2 &&
+        pt.y >= r.y &&
+        pt.y <= r.y + r.height + 2;
+      const inHoverZone =
         pt.x >= r.x - 6 &&
         pt.x <= r.x + r.width + 6 &&
         pt.y >= r.y &&
         pt.y <= r.y + r.height + 5;
 
-      this.setMousePassThrough(!inNotch);
-      this.focusController.setHovering(inNotch);
+      this.setMousePassThrough(!inClickShape);
+      this.focusController.setHovering(inHoverZone);
 
-      if (inNotch) {
+      if (inHoverZone) {
         if (!this.hoverOpenTimer) {
           this.hoverOpenTimer = setTimeout(() => {
             this.hoverOpenTimer = null;
             if (this.focusController.getSurface() !== "pill") return;
+            this.pinned = false;
+            this.cursorEnteredOpenIsland = true;
             this.setMousePassThrough(false);
             this.focusController.setExpanded(true);
             this.pushSnapshotNow();
@@ -382,18 +495,28 @@ export class NotchIslandController {
       return;
     }
 
-    // Expanded ("drawer") or urgent ("peek")
-    const inIsland =
+    // Expanded ("drawer") or urgent ("peek"):
+    // Tight click-through on the visible shape (+2pt); generous hover-keep tolerance (40pt below).
+    const inClickShape =
+      pt.x >= r.x - 2 &&
+      pt.x <= r.x + r.width + 2 &&
+      pt.y >= r.y &&
+      pt.y <= r.y + r.height + 2;
+    const inHoverZone =
       pt.x >= r.x - 14 &&
       pt.x <= r.x + r.width + 14 &&
       pt.y >= r.y &&
-      pt.y <= r.y + r.height + 14;
+      pt.y <= r.y + r.height + 40;
 
-    this.setMousePassThrough(!inIsland);
-    this.focusController.setHovering(inIsland);
+    if (inClickShape) {
+      this.cursorEnteredOpenIsland = true;
+    }
+
+    this.setMousePassThrough(!inClickShape);
+    this.focusController.setHovering(inHoverZone);
 
     if (surface === "drawer") {
-      if (inIsland || this.interactiveFocus) {
+      if (inHoverZone || this.interactiveFocus || this.pinned || !this.cursorEnteredOpenIsland) {
         if (this.hoverCloseTimer) {
           clearTimeout(this.hoverCloseTimer);
           this.hoverCloseTimer = null;
@@ -401,25 +524,148 @@ export class NotchIslandController {
       } else if (!this.hoverCloseTimer) {
         this.hoverCloseTimer = setTimeout(() => {
           this.hoverCloseTimer = null;
-          if (this.focusController.getSurface() !== "drawer" || this.interactiveFocus) return;
+          if (this.focusController.getSurface() !== "drawer" || this.interactiveFocus || this.pinned) {
+            return;
+          }
+          this.cursorEnteredOpenIsland = false;
           this.miniChatTerminalId = null;
           this.focusController.setExpanded(false);
           this.pushSnapshotNow();
-        }, 280);
+        }, 450);
       }
     }
   }
 
-  private syncWindowBounds(): void {
+  private scheduleNativeProbe(force: boolean): void {
+    if (this.disposed) return;
+    if (this.displayRefreshTimer) {
+      clearTimeout(this.displayRefreshTimer);
+    }
+    this.displayRefreshTimer = setTimeout(() => {
+      this.displayRefreshTimer = null;
+      void this.probeAndRefreshDisplays(force);
+    }, 300);
+  }
+
+  private async probeAndRefreshDisplays(force: boolean): Promise<void> {
+    if (this.disposed || process.platform !== "darwin") return;
+    let topologyKey = "";
+    try {
+      topologyKey = buildDisplayTopologyKey(screen.getAllDisplays());
+    } catch {
+      return;
+    }
+    await this.nativeProber.probe(topologyKey, force);
+    if (this.disposed) return;
+    this.reconcileGeometry();
+  }
+
+  private reconcileGeometry(options?: {
+    cursorDisplayId?: number | null;
+    forceSync?: boolean;
+  }): void {
+    if (this.disposed || process.platform !== "darwin") return;
+
+    let displays: Electron.Display[] = [];
+    try {
+      displays = screen.getAllDisplays();
+    } catch {
+      return;
+    }
+
+    const currentStillConnected = displays.some((d) => d.id === this.geometry.displayId);
+    const surface = this.focusController.getSurface();
+    const openSurface = surface === "drawer" || surface === "peek";
+
+    // If the display hosting an open drawer/peek was unplugged, collapse safely before relocating.
+    if (openSurface && !currentStillConnected) {
+      this.pinned = false;
+      this.cursorEnteredOpenIsland = false;
+      this.miniChatTerminalId = null;
+      this.setInteractiveFocus(false);
+      this.focusController.setExpanded(false);
+    }
+
+    // Keep an active drawer/peek locked to its current display in cursor-follow mode.
+    const lockCurrentDisplay =
+      this.focusController.getPrefs().displayMode === "cursor" &&
+      currentStillConnected &&
+      (openSurface || this.pinned || this.interactiveFocus);
+
+    const next = this.safeGeometry({
+      cursorDisplayId: options?.cursorDisplayId,
+      preferredDisplayId: lockCurrentDisplay ? this.geometry.displayId : null,
+    });
+
+    const displayChanged = next.displayId !== this.geometry.displayId;
+    const geometryChanged =
+      displayChanged ||
+      next.hasNotch !== this.geometry.hasNotch ||
+      next.notchWidth !== this.geometry.notchWidth ||
+      next.notchHeight !== this.geometry.notchHeight ||
+      next.notchCenterOffset !== this.geometry.notchCenterOffset ||
+      next.menuBarHeight !== this.geometry.menuBarHeight ||
+      next.barHeight !== this.geometry.barHeight ||
+      next.source !== this.geometry.source ||
+      next.scaleFactor !== this.geometry.scaleFactor ||
+      next.displayBounds.x !== this.geometry.displayBounds.x ||
+      next.displayBounds.y !== this.geometry.displayBounds.y ||
+      next.displayBounds.width !== this.geometry.displayBounds.width ||
+      next.displayBounds.height !== this.geometry.displayBounds.height;
+
+    if (!geometryChanged && !options?.forceSync) return;
+
+    this.geometry = next;
+    this.applyWindowBounds(displayChanged);
+    this.pushSnapshotNow();
+  }
+
+  private applyWindowBounds(displayChanged: boolean): void {
     if (!this.win || this.win.isDestroyed()) return;
     const bounds = computeNotchCanvasBounds(this.geometry);
+    const wasVisible = this.win.isVisible();
+
+    if (displayChanged && wasVisible) {
+      this.win.hide();
+    }
+
+    this.win.setAlwaysOnTop(true, "screen-saver", 1);
+    this.win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
     this.win.setBounds(bounds, false);
+
+    // Moving a BrowserWindow across mixed-DPI displays (e.g., 2x Retina <-> 1x external)
+    // can scale the first setBounds call using the previous display's backingScaleFactor.
+    // Re-apply once if the resulting bounds differ.
+    const actual = this.win.getBounds();
+    if (
+      actual.x !== bounds.x ||
+      actual.y !== bounds.y ||
+      actual.width !== bounds.width ||
+      actual.height !== bounds.height
+    ) {
+      this.win.setBounds(bounds, false);
+    }
+
+    if (displayChanged && wasVisible && this.focusController.getSurface() !== "hidden") {
+      this.pushSnapshotNow();
+      if (this.interactiveFocus) {
+        this.win.show();
+        this.win.focus();
+      } else {
+        this.win.showInactive();
+      }
+    }
   }
 
   private applySurface(surface: NotchSurfaceState): void {
     if (!this.win || this.win.isDestroyed()) return;
     if (surface === "hidden") {
       this.stopCursorWatch();
+      this.pinned = false;
+      this.cursorEnteredOpenIsland = false;
       if (this.interactiveFocus) {
         this.interactiveFocus = false;
         this.win.setFocusable(false);
@@ -434,7 +680,19 @@ export class NotchIslandController {
     }
 
     this.clearHoverTimers();
-    this.win.setAlwaysOnTop(true, "screen-saver", 1);
+
+    const wasHidden = !this.win.isVisible();
+    if (wasHidden) {
+      if (this.focusController.getPrefs().displayMode === "cursor") {
+        try {
+          const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+          this.reconcileGeometry({ cursorDisplayId: cursorDisplay.id });
+        } catch {
+          // Ignore transient screen query errors when revealing.
+        }
+      }
+      this.applyWindowBounds(false);
+    }
 
     if (surface === "drawer" || surface === "peek") {
       this.setMousePassThrough(false);
@@ -499,8 +757,12 @@ export class NotchIslandController {
     // Settings / Main-window controls
     ipcMain.handle("notch:configure", (event, rawPrefs: unknown) => {
       if (!this.isTrustedSender(event)) return DEFAULT_NOTCH_PREFS;
+      const prevMode = this.focusController.getPrefs().displayMode;
       const prefs = sanitizeNotchPrefs(rawPrefs);
       this.focusController.setPrefs(prefs);
+      if (prevMode !== prefs.displayMode) {
+        this.reconcileGeometry({ forceSync: true });
+      }
       this.pushSnapshotNow();
       return prefs;
     });
@@ -515,10 +777,18 @@ export class NotchIslandController {
       if (process.platform !== "darwin") return false;
       const wantOpen = typeof open === "boolean" ? open : !this.focusController.isExpanded();
       if (wantOpen) {
+        // Pin the preview drawer open so pollCursor's hover-close timer won't collapse it
+        // while the pointer is still over Settings; focus it so Esc or clicking outside dismisses cleanly.
+        this.pinned = true;
+        this.cursorEnteredOpenIsland = false;
+        this.setMousePassThrough(false);
         this.focusController.summonDrawer();
+        this.setInteractiveFocus(true);
         this.pushSnapshotNow();
         return true;
       }
+      this.pinned = false;
+      this.cursorEnteredOpenIsland = false;
       this.setInteractiveFocus(false);
       this.focusController.setExpanded(false);
       this.pushSnapshotNow();
@@ -544,19 +814,18 @@ export class NotchIslandController {
         this.activeTab = tab as NotchDrawerTab;
       }
       if (!expanded) {
+        this.pinned = false;
+        this.cursorEnteredOpenIsland = false;
         this.miniChatTerminalId = null;
         this.setInteractiveFocus(false);
+      } else {
+        this.cursorEnteredOpenIsland = true;
       }
       this.focusController.setExpanded(expanded);
       if (expanded && this.activeTab === "usage") {
         void this.deps.aggregator.refreshExternalUsage().then(() => this.pushSnapshotNow());
       }
       this.pushSnapshotNow();
-    });
-
-    ipcMain.handle("notch:set-hover", (event, hovering: unknown) => {
-      if (!this.isNotchSender(event) || typeof hovering !== "boolean") return;
-      this.focusController.setHovering(hovering);
     });
 
     ipcMain.handle("notch:set-tab", (event, tab: unknown) => {
@@ -591,6 +860,21 @@ export class NotchIslandController {
       if (!this.isNotchSender(event)) return;
       await this.deps.aggregator.refreshExternalUsage(true);
       this.pushSnapshotNow();
+    });
+
+    ipcMain.handle("notch:switch-account", async (event, accountId: unknown): Promise<NotchSwitchAccountResult> => {
+      if (!this.isNotchSender(event) || !isValidAccountId(accountId)) {
+        return { ok: false, error: "Invalid account id." };
+      }
+      if (!this.deps.switchDefaultAccount) {
+        return { ok: false, error: "Account switching unavailable." };
+      }
+      const res = await this.deps.switchDefaultAccount(accountId);
+      if (res.ok) {
+        await this.deps.aggregator.refreshExternalUsage(true);
+        this.pushSnapshotNow();
+      }
+      return res;
     });
 
     // Universal Actions (Chat approvals/questions + Custom CLI prompts + BrowserAsk + TaskAsk + Quick Reply + Jump)
@@ -645,16 +929,18 @@ export class NotchIslandController {
       return ok;
     });
 
-    ipcMain.handle("notch:answer-task", (event, payload: unknown) => {
-      if (!this.isNotchSender(event) || !payload || typeof payload !== "object") return false;
+    ipcMain.handle("notch:answer-task", async (event, payload: unknown) => {
+      if (!this.isNotchSender(event) || !payload || typeof payload !== "object") {
+        return { ok: false, error: "Invalid request." };
+      }
       const { workdesk, taskId, requestId, text } = payload as Record<string, unknown>;
-      if (typeof workdesk !== "string" || !SAFE_ID.test(workdesk)) return false;
-      if (typeof taskId !== "string" || !SAFE_ID.test(taskId)) return false;
-      if (typeof requestId !== "string" || !SAFE_ID.test(requestId)) return false;
-      if (typeof text !== "string" || text.length > 1000) return false;
-      const ok = this.deps.aggregator.answerTaskAsk(workdesk, taskId, requestId, text);
+      if (typeof workdesk !== "string" || !SAFE_ID.test(workdesk)) return { ok: false, error: "Invalid workdesk." };
+      if (typeof taskId !== "string" || !SAFE_ID.test(taskId)) return { ok: false, error: "Invalid task id." };
+      if (typeof requestId !== "string" || !SAFE_ID.test(requestId)) return { ok: false, error: "Invalid request id." };
+      if (typeof text !== "string" || text.length > 1000) return { ok: false, error: "Reply text is invalid." };
+      const result = await this.deps.aggregator.answerTaskAsk(workdesk, taskId, requestId, text);
       this.notifyDataChanged(true);
-      return ok;
+      return result;
     });
 
     ipcMain.handle("notch:send-reply", (event, terminalId: unknown, text: unknown) => {
@@ -686,6 +972,8 @@ export class NotchIslandController {
         clean = { kind: "workdesk" };
       }
       if (!clean) return;
+      this.pinned = false;
+      this.cursorEnteredOpenIsland = false;
       this.setInteractiveFocus(false);
       this.focusController.setExpanded(false);
       this.miniChatTerminalId = null;

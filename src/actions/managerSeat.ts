@@ -175,6 +175,7 @@ export function startManager(
     firstMessage?: string;
     profileId?: string;
     customAgentId?: string;
+    accountId?: string;
     title?: string;
     role?: string;
   },
@@ -193,6 +194,7 @@ export function startManager(
   const profileExtras = {
     ...(start?.profileId ? { profileId: start.profileId } : {}),
     ...(start?.customAgentId ? { customAgentId: start.customAgentId } : {}),
+    ...(start?.accountId ? { accountId: start.accountId } : {}),
     ...(start?.title ? { title: start.title } : {}),
     ...(start?.role ? { role: start.role } : {}),
   };

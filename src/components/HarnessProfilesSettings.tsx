@@ -15,7 +15,7 @@ import {
   type OpenAiWireApi,
   type ProfileHarnessId,
 } from "../../shared/harness-profiles";
-import { isAccountHarnessId } from "../../shared/accounts";
+import { isAccountHarnessId, isParallelAccountHarnessId } from "../../shared/accounts";
 import { useAccountsStore } from "../stores/accountsStore";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { agentIcon } from "../toolbar/agentIcons";
@@ -860,7 +860,7 @@ export function HarnessProfilesSettings() {
                 <div className="rounded-md border border-sky-500/25 bg-sky-500/10 px-2.5 py-2 text-[11px] text-sky-200">
                   Routed via {connectionById.get(profDraft.connectionId)?.name ?? "Model Connection"} — subscription sign-in is not used for this profile.
                 </div>
-              ) : (
+              ) : isParallelAccountHarnessId(profDraft.harnessId) ? (
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] text-[var(--text-metadata)]">
                     Subscription Sign-in (optional — defaults to active harness sign-in)
@@ -883,6 +883,10 @@ export function HarnessProfilesSettings() {
                       ))}
                   </select>
                 </label>
+              ) : (
+                <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/40 px-2.5 py-2 text-[11px] text-[var(--text-secondary)]">
+                  Antigravity uses one active Google sign-in at a time. Switch accounts in Settings → Sign-ins or the Notch Island.
+                </div>
               )
             )}
 

@@ -1,8 +1,34 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
+import { createRequire } from "node:module";
 import { FEYNEST_DIR } from "./state-persistence.ts";
 import { antigravityConversationFolder } from "./antigravity-transcript.ts";
+import type {
+  AccountAnalyticsSummary,
+  AccountEventRecord,
+  AccountModelCell,
+  AccountProjectCell,
+  AccountUsageBreakdown,
+  TimeToLimitForecast,
+  UsageAttributionKind,
+} from "../shared/accounts.ts";
+import {
+  buildWeekShareSlices,
+  computeBuilderScore,
+  computePeakParallel,
+  computeQuartileLevels,
+  computeWorkdeskStreaks,
+  estimateSessionSpans,
+  sumSpanDurationMs,
+  type TimeSpan,
+  type WeekShareCardData,
+  type WorkdeskActivityDay,
+  type WorkdeskActivitySummary,
+} from "../shared/workdesk-activity.ts";
+import type { Task } from "../shared/task.ts";
+
+const nodeRequire = createRequire(import.meta.url);
 
 interface Pricing {
   input: number;
@@ -112,6 +138,12 @@ export interface UsageRecord {
   msgId: string;
   /** Harness that ran this turn (e.g. "claude", "codex", "antigravity", "opencode", "kimi", "wuu"). */
   harness?: string;
+  /** Resolved accountId or connection:<id> or "unattributed" (T-105 Phase 2). */
+  accountId?: string;
+  /** Source session ID (Claude filename / Codex rollout ID / OpenCode session ID). */
+  sessionId?: string;
+  /** Source file path on disk (internal for attribution, never leaked to redacted exports). */
+  sourceFile?: string;
   model: string;
   input: number;
   output: number;
@@ -119,7 +151,25 @@ export interface UsageRecord {
   cacheCreate5m: number;
   cacheCreate1h: number;
   projectPath: string;
+  /** Explicit per-message cost reported by the harness (e.g. OpenCode `cost` field, 0 for free models). */
+  explicitCost?: number;
 }
+
+export interface UsageAttribution {
+  accountId: string;
+  label: string;
+  harness: string;
+  kind: UsageAttributionKind;
+  email?: string;
+  orgName?: string;
+  planTier?: string;
+}
+
+export type UsageAttributionResolver = (input: {
+  harness: string;
+  filePath: string;
+  sessionId?: string;
+}) => UsageAttribution;
 
 export interface UsageBucket {
   label: string;
@@ -203,6 +253,8 @@ export interface UsageSummary {
   buckets: UsageBucket[];
   projects: ProjectUsage[];
   models: ModelUsage[];
+  /** Per-account/connection breakdown (T-105 Phase 2). */
+  byAccount?: AccountUsageBreakdown[];
 }
 
 export interface UsageRangeDay {
@@ -229,6 +281,8 @@ export interface UsageRangeSummary {
   totalCost: number;
   projects: ProjectUsage[];
   models: ModelUsage[];
+  /** Per-account/connection breakdown (T-105 Phase 2). */
+  byAccount?: AccountUsageBreakdown[];
 }
 
 interface CachedUsageSummary {
@@ -244,22 +298,43 @@ interface CachedUsageRangeSummary {
 interface HeatmapDailyTotal {
   tokens: number;
   cost: number;
+  turns: number;
+  activeMs: number;
+  /** Compact [startMs, endMs] work bursts for accurate parallel-agent peak calculation. */
+  spans: Array<[number, number]>;
+  models: Record<string, { tokens: number; cost: number }>;
+}
+
+interface RichDailyAgentBucket {
+  tokens: number;
+  cost: number;
+  turns: number;
+  sessions: number;
+  activeMs: number;
+  spans: TimeSpan[];
+  models: Record<string, { tokens: number; cost: number }>;
 }
 
 interface HeatmapFileCacheEntry {
   mtimeMs: number;
   size: number;
+  /** Harness name for cross-file `(harness, msgId)` deduplication. */
+  harness: string;
+  /** Unique message IDs contained in this file within the cached window. */
+  msgIds: string[];
   days: Record<string, HeatmapDailyTotal>;
 }
 
 interface HeatmapDiskCache {
   version: number;
+  timeZone?: string;
   files: Record<string, HeatmapFileCacheEntry>;
 }
 
 const TODAY_USAGE_CACHE_TTL_MS = 30_000;
 const HEATMAP_CACHE_TTL_MS = 5 * 60_000;
-const HEATMAP_DISK_CACHE_VERSION = 1;
+const WORKDESK_ACTIVITY_CACHE_TTL_MS = 60_000;
+const HEATMAP_DISK_CACHE_VERSION = 4;
 const HEATMAP_DISK_CACHE_FILE = path.join(
   FEYNEST_DIR,
   "usage-heatmap-cache.json",
@@ -269,6 +344,12 @@ const usageSummaryCache = new Map<string, CachedUsageSummary>();
 const usageRangeSummaryCache = new Map<string, CachedUsageRangeSummary>();
 let heatmapCache:
   | { data: Record<string, { tokens: number; cost: number }>; cachedAt: number }
+  | null = null;
+let richAgentActivityCache:
+  | { spanDays: number; data: Record<string, RichDailyAgentBucket>; cachedAt: number }
+  | null = null;
+let workdeskActivityCache:
+  | { spanDays: number; data: WorkdeskActivitySummary; cachedAt: number }
   | null = null;
 let heatmapDiskCache: HeatmapDiskCache | null = null;
 
@@ -324,7 +405,7 @@ export function resolveUsageHarness(record: Pick<UsageRecord, "harness" | "model
   return "other";
 }
 
-function matchPricing(model: string) {
+function matchKnownPricing(model: string) {
   const normalized = normalizeModelForPricing(model);
   if (PRICING[normalized]) return PRICING[normalized];
   for (const key of Object.keys(PRICING)
@@ -332,7 +413,11 @@ function matchPricing(model: string) {
     .sort((a, b) => b.length - a.length)) {
     if (normalized.startsWith(key)) return PRICING[key];
   }
-  return PRICING.default;
+  return null;
+}
+
+function matchPricing(model: string) {
+  return matchKnownPricing(model) ?? PRICING.default;
 }
 
 export function computeCost(model: string, input: number, output: number, cacheRead: number, cacheCreate5m: number, cacheCreate1h: number): number {
@@ -353,6 +438,21 @@ export function computeCost(model: string, input: number, output: number, cacheR
        + (cacheRead / 1e6) * p.cache_read * inputMultiplier
        + (cacheCreate5m / 1e6) * p.cache_create_5m * inputMultiplier
        + (cacheCreate1h / 1e6) * p.cache_create_1h * inputMultiplier;
+}
+
+/** Computes cost for a UsageRecord, honoring explicit harness-reported cost (e.g. OpenCode free models = 0). */
+export function recordCost(record: UsageRecord): number {
+  if (typeof record.explicitCost === "number" && Number.isFinite(record.explicitCost) && record.explicitCost >= 0) {
+    return record.explicitCost;
+  }
+  return computeCost(
+    record.model,
+    record.input,
+    record.output,
+    record.cacheRead,
+    record.cacheCreate5m,
+    record.cacheCreate1h,
+  );
 }
 
 function toLocalDateString(date: Date): string {
@@ -409,12 +509,25 @@ function dateRangeToUtcRange(
 
 function localDateFromUtcTimestamp(
   tsClean: string,
-  tzOffsetHours: number,
+  tzOffsetHours?: number,
 ): string {
-  const utcMs = new Date(tsClean + "Z").getTime();
+  const utcMs = new Date(tsClean.endsWith("Z") ? tsClean : `${tsClean}Z`).getTime();
+  if (!Number.isFinite(utcMs)) return tsClean.slice(0, 10);
+  // Use actual local timezone rules for the historical timestamp so DST transitions are exact.
+  if (tzOffsetHours === undefined) {
+    return toLocalDateString(new Date(utcMs));
+  }
   const localMs = utcMs + tzOffsetHours * 3600_000;
   const localDate = new Date(localMs);
   return `${localDate.getUTCFullYear()}-${String(localDate.getUTCMonth() + 1).padStart(2, "0")}-${String(localDate.getUTCDate()).padStart(2, "0")}`;
+}
+
+function getLocalTimeZoneName(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "local";
+  } catch {
+    return "local";
+  }
 }
 
 function utcToLocalHour(tsClean: string, tzOffsetHours: number): number {
@@ -424,14 +537,19 @@ function utcToLocalHour(tsClean: string, tzOffsetHours: number): number {
 }
 
 function loadHeatmapDiskCache(): HeatmapDiskCache {
-  if (heatmapDiskCache) {
+  const currentTz = getLocalTimeZoneName();
+  if (heatmapDiskCache && heatmapDiskCache.timeZone === currentTz) {
     return heatmapDiskCache;
   }
 
   try {
     const raw = fs.readFileSync(HEATMAP_DISK_CACHE_FILE, "utf-8");
     const parsed = JSON.parse(raw) as HeatmapDiskCache;
-    if (parsed.version === HEATMAP_DISK_CACHE_VERSION && parsed.files) {
+    if (
+      parsed.version === HEATMAP_DISK_CACHE_VERSION &&
+      parsed.timeZone === currentTz &&
+      parsed.files
+    ) {
       heatmapDiskCache = parsed;
       return parsed;
     }
@@ -440,6 +558,7 @@ function loadHeatmapDiskCache(): HeatmapDiskCache {
 
   heatmapDiskCache = {
     version: HEATMAP_DISK_CACHE_VERSION,
+    timeZone: currentTz,
     files: {},
   };
   return heatmapDiskCache;
@@ -451,46 +570,103 @@ function saveHeatmapDiskCache(cache: HeatmapDiskCache): void {
   fs.renameSync(tmp, HEATMAP_DISK_CACHE_FILE);
 }
 
-function bucketHeatmapRecord(
-  target: Record<string, HeatmapDailyTotal>,
-  record: UsageRecord,
-  tzOffsetHours: number,
-): void {
-  const dateStr = localDateFromUtcTimestamp(record.ts, tzOffsetHours);
-
-  const tokens =
-    record.input +
-    record.output +
-    record.cacheRead +
-    record.cacheCreate5m +
-    record.cacheCreate1h;
-  const cost = computeCost(
-    record.model,
-    record.input,
-    record.output,
-    record.cacheRead,
-    record.cacheCreate5m,
-    record.cacheCreate1h,
-  );
-
-  if (!target[dateStr]) {
-    target[dateStr] = { tokens: 0, cost: 0 };
-  }
-  target[dateStr].tokens += tokens;
-  target[dateStr].cost += cost;
-}
-
-function mergeHeatmapDays(
-  target: Record<string, HeatmapDailyTotal>,
+function mergeRichAgentDays(
+  target: Record<string, RichDailyAgentBucket>,
   days: Record<string, HeatmapDailyTotal>,
+  sessionIncrement = 1,
 ): void {
   for (const [dateStr, entry] of Object.entries(days)) {
     if (!target[dateStr]) {
-      target[dateStr] = { tokens: 0, cost: 0 };
+      target[dateStr] = {
+        tokens: 0,
+        cost: 0,
+        turns: 0,
+        sessions: 0,
+        activeMs: 0,
+        spans: [],
+        models: {},
+      };
     }
-    target[dateStr].tokens += entry.tokens;
-    target[dateStr].cost += entry.cost;
+    const bucket = target[dateStr];
+    bucket.tokens += entry.tokens;
+    bucket.cost += entry.cost;
+    bucket.turns += entry.turns ?? 0;
+    bucket.activeMs += entry.activeMs ?? 0;
+    if (entry.tokens > 0 || (entry.turns ?? 0) > 0) {
+      bucket.sessions += sessionIncrement;
+    }
+    if (Array.isArray(entry.spans)) {
+      for (const pair of entry.spans) {
+        if (Array.isArray(pair) && pair.length === 2) {
+          bucket.spans.push({ startMs: pair[0], endMs: pair[1] });
+        }
+      }
+    }
+    if (entry.models) {
+      for (const [model, stats] of Object.entries(entry.models)) {
+        const cur = bucket.models[model];
+        if (cur) {
+          cur.tokens += stats.tokens;
+          cur.cost += stats.cost;
+        } else {
+          bucket.models[model] = { tokens: stats.tokens, cost: stats.cost };
+        }
+      }
+    }
   }
+}
+
+function buildDaysFromRecords(
+  records: readonly UsageRecord[],
+): Record<string, HeatmapDailyTotal> {
+  const days: Record<string, HeatmapDailyTotal> = {};
+  const timestampsByDay = new Map<string, number[]>();
+  for (const record of records) {
+    const dateStr = localDateFromUtcTimestamp(record.ts);
+    const tokens =
+      record.input +
+      record.output +
+      record.cacheRead +
+      record.cacheCreate5m +
+      record.cacheCreate1h;
+    const cost = recordCost(record);
+    if (!days[dateStr]) {
+      days[dateStr] = {
+        tokens: 0,
+        cost: 0,
+        turns: 0,
+        activeMs: 0,
+        spans: [],
+        models: {},
+      };
+    }
+    const day = days[dateStr];
+    day.tokens += tokens;
+    day.cost += cost;
+    day.turns += 1;
+    const m = day.models[record.model];
+    if (m) {
+      m.tokens += tokens;
+      m.cost += cost;
+    } else {
+      day.models[record.model] = { tokens, cost };
+    }
+    const tsMs = Date.parse(record.ts.endsWith("Z") ? record.ts : `${record.ts}Z`);
+    if (Number.isFinite(tsMs) && tsMs > 0) {
+      let arr = timestampsByDay.get(dateStr);
+      if (!arr) {
+        arr = [];
+        timestampsByDay.set(dateStr, arr);
+      }
+      arr.push(tsMs);
+    }
+  }
+  for (const [dateStr, tsList] of timestampsByDay.entries()) {
+    const spans = estimateSessionSpans(tsList);
+    days[dateStr].activeMs = sumSpanDurationMs(spans);
+    days[dateStr].spans = spans.map((s) => [s.startMs, s.endMs]);
+  }
+  return days;
 }
 
 function buildHeatmapEntry(
@@ -502,17 +678,17 @@ function buildHeatmapEntry(
   ) => { records: UsageRecord[] },
   utcStart: string,
   utcEnd: string,
-  tzOffsetHours: number,
   stat: fs.Stats,
 ): HeatmapFileCacheEntry {
-  const days: Record<string, HeatmapDailyTotal> = {};
   const { records } = parser(filePath, utcStart, utcEnd);
-  for (const record of records) {
-    bucketHeatmapRecord(days, record, tzOffsetHours);
-  }
+  const days = buildDaysFromRecords(records);
+  const harness = records.length > 0 ? resolveUsageHarness(records[0]) : "other";
+  const msgIds = [...new Set(records.map((r) => r.msgId))];
   return {
     mtimeMs: stat.mtimeMs,
     size: stat.size,
+    harness,
+    msgIds,
     days,
   };
 }
@@ -535,6 +711,7 @@ function collectJsonlRecursive(dir: string, files: string[], depth = 0): void {
 }
 
 let accountUsageDirsResolver: (() => { claude: string[]; codex: string[] }) | null = null;
+let accountAttributionResolver: UsageAttributionResolver | null = null;
 
 /**
  * Registers the AccountHomes resolver (T-105) so usage collection scans all
@@ -546,8 +723,291 @@ export function setAccountUsageDirsResolver(
   accountUsageDirsResolver = resolver;
 }
 
+/**
+ * Registers the LaunchLedger + AccountHomes attribution resolver (T-105 Phase 2)
+ * so every parsed usage record maps accurately to its subscription account or
+ * API/proxy ModelConnection without guessing.
+ */
+export function setAccountAttributionResolver(
+  resolver: UsageAttributionResolver | null,
+): void {
+  accountAttributionResolver = resolver;
+}
+
 export function invalidateUsageSummaryCache(): void {
   usageSummaryCache.clear();
+  usageRangeSummaryCache.clear();
+  heatmapCache = null;
+  richAgentActivityCache = null;
+  workdeskActivityCache = null;
+}
+
+function defaultAttributionFor(harness: string): UsageAttribution {
+  const display =
+    harness === "claude"
+      ? "Claude"
+      : harness === "codex"
+        ? "Codex"
+        : harness === "antigravity"
+          ? "Antigravity"
+          : harness === "opencode"
+            ? "OpenCode"
+            : harness;
+  return {
+    accountId: `system:${harness}`,
+    label: display,
+    harness,
+    kind: "subscription",
+  };
+}
+
+function attributeRecord(
+  record: UsageRecord,
+  filePath: string,
+  sessionId?: string,
+): UsageAttribution {
+  const harness = resolveUsageHarness(record);
+  if (accountAttributionResolver) {
+    return accountAttributionResolver({ harness, filePath, sessionId });
+  }
+  return defaultAttributionFor(harness);
+}
+
+/**
+ * Deduplicates usage records globally across all scanned account directories by
+ * `(harness, msgId)` so cloned/overlapping folders never double-count tokens or cost.
+ */
+export function dedupeUsageRecords<T extends UsageRecord>(records: readonly T[]): T[] {
+  const byKey = new Map<string, T>();
+  for (const r of records) {
+    const harness = resolveUsageHarness(r);
+    const key = `${harness}:${r.msgId}`;
+    byKey.set(key, r);
+  }
+  return [...byKey.values()];
+}
+
+let openCodeReadErrorLogged = false;
+
+function parseOpenCodeModelName(data: Record<string, unknown>, fallbackModel?: unknown): string {
+  const fromObject = (obj: Record<string, unknown>): string | null => {
+    const id = getString(obj.id) ?? getString(obj.modelID);
+    const provider = getString(obj.providerID);
+    if (id && provider && provider !== "opencode") return `opencode:${provider}/${id}`;
+    if (id) return `opencode:${id}`;
+    return null;
+  };
+
+  // v2 `session_message`: data.model is `{ id, providerID, variant }` (or string)
+  const modelObj = getObject(data.model);
+  if (modelObj) {
+    const parsed = fromObject(modelObj);
+    if (parsed) return parsed;
+  }
+
+  // v1 `message`: data.modelID + data.providerID
+  const v1Parsed = fromObject(data);
+  if (v1Parsed) return v1Parsed;
+
+  // String or JSON-encoded model column fallback
+  const rawStr = getString(data.model) ?? getString(fallbackModel);
+  if (rawStr?.trim()) {
+    const trimmed = rawStr.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsedJson = JSON.parse(trimmed);
+        const obj = getObject(parsedJson);
+        if (obj) {
+          const parsed = fromObject(obj);
+          if (parsed) return parsed;
+        }
+      } catch {
+        // fall through to string handling
+      }
+    }
+    return trimmed.startsWith("opencode:") ? trimmed : `opencode:${trimmed}`;
+  }
+  return "opencode";
+}
+
+function resolveOpenCodeMessageCost(
+  data: Record<string, unknown>,
+  model: string,
+  input: number,
+  output: number,
+  cacheRead: number,
+  cacheWrite: number,
+): number {
+  const reportedCost = data.cost;
+  if (typeof reportedCost === "number" && Number.isFinite(reportedCost) && reportedCost >= 0) {
+    return reportedCost;
+  }
+  // If OpenCode didn't record a cost field, only price recognized models — never fall back to PRICING.default.
+  if (matchKnownPricing(model)) {
+    return computeCost(model, input, output, cacheRead, cacheWrite, 0);
+  }
+  return 0;
+}
+
+/**
+ * Read-only OpenCode usage collector (`~/.local/share/opencode/opencode.db`).
+ * Queries ONLY per-message assistant token rows from `session_message` / `message`
+ * joined with `session_v2` / `session` for project directory — NEVER touches
+ * `credential`, `account`, or `control_account` tables.
+ */
+export function collectOpenCodeUsageRecords(
+  utcStart: string,
+  utcEnd: string,
+  dbPath = path.join(os.homedir(), ".local", "share", "opencode", "opencode.db"),
+): UsageRecord[] {
+  if (!fs.existsSync(dbPath)) return [];
+  const startMs = Date.parse(`${utcStart}Z`);
+  const endMs = Date.parse(`${utcEnd}Z`);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return [];
+
+  let db: { prepare: (sql: string) => { all: (...args: unknown[]) => unknown[] }; close: () => void } | null = null;
+  try {
+    const sqlite = nodeRequire("node:sqlite") as {
+      DatabaseSync: new (
+        p: string,
+        opts?: { readOnly?: boolean },
+      ) => { prepare: (sql: string) => { all: (...args: unknown[]) => unknown[] }; close: () => void };
+    };
+    db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+    const tables = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('session_message', 'message', 'session_v2', 'session')",
+      )
+      .all() as Array<{ name: string }>;
+    const tableNames = new Set(tables.map((t) => t.name));
+
+    const seenMsgIds = new Set<string>();
+    const out: UsageRecord[] = [];
+    // Pad SQL window slightly so messages whose JSON time.completed differs from time_updated aren't clipped.
+    const sqlStartMs = startMs - 3600_000;
+    const sqlEndMs = endMs + 3600_000;
+
+    type RawMsgRow = {
+      id: string;
+      session_id: string;
+      time_created?: number | null;
+      time_updated?: number | null;
+      data?: string | null;
+      directory?: string | null;
+      session_model?: string | null;
+    };
+
+    const ingestRows = (rows: RawMsgRow[], requireAssistantRole: boolean) => {
+      for (const row of rows) {
+        if (!row.id || seenMsgIds.has(row.id) || typeof row.data !== "string") continue;
+        let data: Record<string, unknown> | null = null;
+        try {
+          data = getObject(JSON.parse(row.data));
+        } catch {
+          continue;
+        }
+        if (!data) continue;
+        if (requireAssistantRole && getString(data.role) !== "assistant") continue;
+
+        const tokensObj = getObject(data.tokens);
+        if (!tokensObj) continue;
+        const cacheObj = getObject(tokensObj.cache);
+
+        const input = Math.max(0, Number(tokensObj.input ?? 0) || 0);
+        const output = Math.max(
+          0,
+          (Number(tokensObj.output ?? 0) || 0) + (Number(tokensObj.reasoning ?? 0) || 0),
+        );
+        const cacheRead = Math.max(0, Number(cacheObj?.read ?? 0) || 0);
+        const cacheWrite = Math.max(0, Number(cacheObj?.write ?? 0) || 0);
+        if (input + output + cacheRead + cacheWrite <= 0) continue;
+
+        const timeObj = getObject(data.time);
+        const eventMs =
+          (typeof timeObj?.completed === "number" && Number.isFinite(timeObj.completed) ? timeObj.completed : null) ??
+          (typeof row.time_updated === "number" && Number.isFinite(row.time_updated) ? row.time_updated : null) ??
+          (typeof timeObj?.created === "number" && Number.isFinite(timeObj.created) ? timeObj.created : null) ??
+          (typeof row.time_created === "number" && Number.isFinite(row.time_created) ? row.time_created : null);
+        if (eventMs === null) continue;
+
+        const tsClean = new Date(eventMs).toISOString().replace("Z", "").split(".")[0];
+        if (tsClean < utcStart || tsClean >= utcEnd) continue;
+
+        const model = parseOpenCodeModelName(data, row.session_model);
+        const explicitCost = resolveOpenCodeMessageCost(data, model, input, output, cacheRead, cacheWrite);
+        const pathObj = getObject(data.path);
+        const projectPath =
+          getString(pathObj?.cwd) ??
+          getString(pathObj?.root) ??
+          (typeof row.directory === "string" ? row.directory : "");
+
+        seenMsgIds.add(row.id);
+        out.push({
+          ts: tsClean,
+          msgId: `opencode:${row.id}`,
+          harness: "opencode",
+          sessionId: row.session_id,
+          sourceFile: dbPath,
+          model,
+          input,
+          output,
+          cacheRead,
+          cacheCreate5m: cacheWrite,
+          cacheCreate1h: 0,
+          projectPath,
+          explicitCost,
+        });
+      }
+    };
+
+    if (tableNames.has("session_message")) {
+      const joinSql = tableNames.has("session_v2")
+        ? "LEFT JOIN session_v2 s ON s.id = m.session_id"
+        : tableNames.has("session")
+          ? "LEFT JOIN session s ON s.id = m.session_id"
+          : "";
+      const selectExtra = joinSql ? ", s.directory AS directory, s.model AS session_model" : "";
+      const rows = db
+        .prepare(
+          `SELECT m.id, m.session_id, m.time_created, m.time_updated, m.data${selectExtra} ` +
+            `FROM session_message m ${joinSql} ` +
+            `WHERE m.type = 'assistant' AND m.time_updated >= ? AND m.time_created < ?`,
+        )
+        .all(sqlStartMs, sqlEndMs) as RawMsgRow[];
+      ingestRows(rows, false);
+    }
+
+    if (tableNames.has("message")) {
+      const joinSql = tableNames.has("session")
+        ? "LEFT JOIN session s ON s.id = m.session_id"
+        : tableNames.has("session_v2")
+          ? "LEFT JOIN session_v2 s ON s.id = m.session_id"
+          : "";
+      const selectExtra = joinSql ? ", s.directory AS directory, s.model AS session_model" : "";
+      const rows = db
+        .prepare(
+          `SELECT m.id, m.session_id, m.time_created, m.time_updated, m.data${selectExtra} ` +
+            `FROM message m ${joinSql} ` +
+            `WHERE m.time_updated >= ? AND m.time_created < ?`,
+        )
+        .all(sqlStartMs, sqlEndMs) as RawMsgRow[];
+      ingestRows(rows, true);
+    }
+
+    return out;
+  } catch (err) {
+    if (!openCodeReadErrorLogged) {
+      openCodeReadErrorLogged = true;
+      console.warn("[UsageCollector] Failed to read OpenCode SQLite usage:", err);
+    }
+    return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore close errors
+    }
+  }
 }
 
 function uniqueRealDirs(dirs: readonly string[]): string[] {
@@ -1155,28 +1615,204 @@ export function parseCodexSession(
 }
 
 /**
- * Collect heatmap data for the last 91 days in a single pass.
- * Scans files once, reads each file once, buckets records by local date.
- * Uses setImmediate chunking to avoid blocking the main thread.
+ * Aggregates rich daily agent activity across the provided file sources with
+ * global `(harness, msgId)` deduplication so overlapping/cloned/forked session
+ * files never double-count tokens, cost, turns, or phantom parallel agents.
  */
-export async function collectHeatmapData(): Promise<Record<string, { tokens: number; cost: number }>> {
-  if (
-    heatmapCache &&
-    shouldReuseTimedCache(heatmapCache.cachedAt, HEATMAP_CACHE_TTL_MS)
-  ) {
-    return heatmapCache.data;
+export async function aggregateRichAgentActivityFromSources(params: {
+  fileSources: ReadonlyArray<{
+    files: string[];
+    parser: (
+      filePath: string,
+      us: string,
+      ue: string,
+    ) => { records: UsageRecord[] };
+  }>;
+  utcStart: string;
+  utcEnd: string;
+  startDateStr: string;
+  diskCache?: HeatmapDiskCache;
+  livePaths?: Set<string>;
+  openCodeRecords?: readonly UsageRecord[];
+}): Promise<{
+  result: Record<string, RichDailyAgentBucket>;
+  reusedFiles: number;
+  parsedFiles: number;
+  cacheDirty: boolean;
+}> {
+  const { fileSources, utcStart, utcEnd, startDateStr, diskCache, livePaths, openCodeRecords = [] } = params;
+  const result: Record<string, RichDailyAgentBucket> = {};
+  const seenRecordKeys = new Set<string>();
+  let reusedFiles = 0;
+  let parsedFiles = 0;
+  let cacheDirty = false;
+
+  const mergeEntryWithDedup = (
+    filePath: string,
+    entry: HeatmapFileCacheEntry,
+    parser: (fp: string, us: string, ue: string) => { records: UsageRecord[] },
+  ) => {
+    if (!entry.msgIds || entry.msgIds.length === 0) return;
+    let overlapCount = 0;
+    for (const id of entry.msgIds) {
+      if (seenRecordKeys.has(`${entry.harness}:${id}`)) overlapCount += 1;
+    }
+    if (overlapCount === entry.msgIds.length) {
+      // Entire file was already accounted for (e.g. cloned folder / exact duplicate).
+      return;
+    }
+    if (overlapCount === 0) {
+      for (const id of entry.msgIds) {
+        seenRecordKeys.add(`${entry.harness}:${id}`);
+      }
+      mergeRichAgentDays(result, entry.days, 1);
+      return;
+    }
+    // Partial overlap (e.g. forked/resumed session copying earlier messages):
+    // re-parse only this file and merge strictly the non-duplicate records.
+    const { records } = parser(filePath, utcStart, utcEnd);
+    const uniqueRecords: UsageRecord[] = [];
+    for (const r of records) {
+      const key = `${resolveUsageHarness(r)}:${r.msgId}`;
+      if (seenRecordKeys.has(key)) continue;
+      seenRecordKeys.add(key);
+      uniqueRecords.push(r);
+    }
+    if (uniqueRecords.length > 0) {
+      mergeRichAgentDays(result, buildDaysFromRecords(uniqueRecords), 1);
+    }
+  };
+
+  for (const source of fileSources) {
+    for (let i = 0; i < source.files.length; i++) {
+      if (i > 0) await yieldToEventLoop();
+      const f = source.files[i];
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(f);
+        livePaths?.add(f);
+        const mtimeDate = toLocalDateString(new Date(stat.mtimeMs));
+        if (mtimeDate < startDateStr) continue;
+      } catch {
+        continue;
+      }
+
+      const cached = diskCache?.files[f];
+      if (
+        cached &&
+        cached.mtimeMs === stat.mtimeMs &&
+        cached.size === stat.size &&
+        Array.isArray(cached.msgIds)
+      ) {
+        mergeEntryWithDedup(f, cached, source.parser);
+        reusedFiles += 1;
+        continue;
+      }
+
+      const entry = buildHeatmapEntry(
+        f,
+        source.parser,
+        utcStart,
+        utcEnd,
+        stat,
+      );
+      if (diskCache) {
+        diskCache.files[f] = entry;
+        cacheDirty = true;
+      }
+      mergeEntryWithDedup(f, entry, source.parser);
+      parsedFiles += 1;
+    }
   }
 
-  const HEATMAP_DAYS = 91;
-  const tzOffsetHours = getLocalTzOffsetHours();
+  // Merge OpenCode read-only SQLite usage (no credential tables touched).
+  if (openCodeRecords.length > 0) {
+    const ocBySessionDay = new Map<
+      string,
+      { dateStr: string; tsList: number[]; tokens: number; cost: number; turns: number; models: Record<string, { tokens: number; cost: number }> }
+    >();
+    for (const r of openCodeRecords) {
+      const recKey = `${resolveUsageHarness(r)}:${r.msgId}`;
+      if (seenRecordKeys.has(recKey)) continue;
+      seenRecordKeys.add(recKey);
+      const dateStr = localDateFromUtcTimestamp(r.ts);
+      if (dateStr < startDateStr) continue;
+      const sid = r.sessionId || r.msgId;
+      const key = `${dateStr}::${sid}`;
+      let entry = ocBySessionDay.get(key);
+      if (!entry) {
+        entry = { dateStr, tsList: [], tokens: 0, cost: 0, turns: 0, models: {} };
+        ocBySessionDay.set(key, entry);
+      }
+      const tokens =
+        r.input + r.output + r.cacheRead + r.cacheCreate5m + r.cacheCreate1h;
+      const cost = recordCost(r);
+      entry.tokens += tokens;
+      entry.cost += cost;
+      entry.turns += 1;
+      const m = entry.models[r.model];
+      if (m) {
+        m.tokens += tokens;
+        m.cost += cost;
+      } else {
+        entry.models[r.model] = { tokens, cost };
+      }
+      const tsMs = Date.parse(r.ts.endsWith("Z") ? r.ts : `${r.ts}Z`);
+      if (Number.isFinite(tsMs) && tsMs > 0) entry.tsList.push(tsMs);
+    }
+    for (const entry of ocBySessionDay.values()) {
+      const spans = estimateSessionSpans(entry.tsList);
+      mergeRichAgentDays(
+        result,
+        {
+          [entry.dateStr]: {
+            tokens: entry.tokens,
+            cost: entry.cost,
+            turns: entry.turns,
+            activeMs: sumSpanDurationMs(spans),
+            spans: spans.map((s) => [s.startMs, s.endMs]),
+            models: entry.models,
+          },
+        },
+        1,
+      );
+    }
+  }
+
+  return { result, reusedFiles, parsedFiles, cacheDirty };
+}
+
+/**
+ * Collect rich daily agent activity across the last `spanDays` (default 365)
+ * in a single mtime-cached pass, plus read-only OpenCode usage records.
+ */
+async function collectRichDailyAgentActivity(
+  spanDays = 365,
+): Promise<Record<string, RichDailyAgentBucket>> {
+  if (
+    richAgentActivityCache &&
+    richAgentActivityCache.spanDays === spanDays &&
+    shouldReuseTimedCache(richAgentActivityCache.cachedAt, HEATMAP_CACHE_TTL_MS)
+  ) {
+    return richAgentActivityCache.data;
+  }
 
   const today = new Date();
-  const startLocal = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (HEATMAP_DAYS - 1));
-  const endLocal = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1); // tomorrow midnight
-  const fmt = (ms: number) => new Date(ms).toISOString().replace("Z", "").split(".")[0];
+  const startLocal = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() - (spanDays - 1),
+  );
+  const endLocal = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() + 1,
+  );
+  const fmt = (ms: number) =>
+    new Date(ms).toISOString().replace("Z", "").split(".")[0];
   const utcStart = fmt(startLocal.getTime());
   const utcEnd = fmt(endLocal.getTime());
-  const startDateStr = `${startLocal.getFullYear()}-${String(startLocal.getMonth() + 1).padStart(2, "0")}-${String(startLocal.getDate()).padStart(2, "0")}`;
+  const startDateStr = toLocalDateString(startLocal);
 
   const claudeFiles = findClaudeJsonlFiles();
   const codexFiles = findCodexJsonlFiles();
@@ -1184,172 +1820,37 @@ export async function collectHeatmapData(): Promise<Record<string, { tokens: num
   const wuuFiles = findWuuSessionFiles();
   const antigravityFiles = findAntigravityTranscriptFiles();
   const diskCache = loadHeatmapDiskCache();
-  let cacheDirty = false;
   const livePaths = new Set<string>();
-  let reusedFiles = 0;
-  let parsedFiles = 0;
-
-  const result: Record<string, { tokens: number; cost: number }> = {};
   const startedAt = Date.now();
+  const openCodeRecords = collectOpenCodeUsageRecords(utcStart, utcEnd);
 
-  // Yield between files so large session scans don't monopolize the main
-  for (let i = 0; i < claudeFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = claudeFiles[i];
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(f);
-      livePaths.add(f);
-      const mtimeLocal = new Date(stat.mtimeMs + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < startDateStr) continue;
-    } catch { continue; }
+  const fileSources: Array<{
+    files: string[];
+    parser: (
+      filePath: string,
+      us: string,
+      ue: string,
+    ) => { records: UsageRecord[] };
+  }> = [
+    { files: claudeFiles, parser: parseClaudeSession },
+    { files: codexFiles, parser: parseCodexSession },
+    { files: kimiWireFiles, parser: (fp, us, ue) => parseKimiWireFile(fp, us, ue) },
+    { files: wuuFiles, parser: (fp, us, ue) => parseWuuSession(fp, us, ue) },
+    { files: antigravityFiles, parser: parseAntigravityTranscript },
+  ];
 
-    const cached = diskCache.files[f];
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      mergeHeatmapDays(result, cached.days);
-      reusedFiles += 1;
-      continue;
-    }
-
-    const entry = buildHeatmapEntry(
-      f,
-      parseClaudeSession,
-      utcStart,
-      utcEnd,
-      tzOffsetHours,
-      stat,
-    );
-    diskCache.files[f] = entry;
-    mergeHeatmapDays(result, entry.days);
-    parsedFiles += 1;
-    cacheDirty = true;
-  }
-
-  for (let i = 0; i < codexFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = codexFiles[i];
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(f);
-      livePaths.add(f);
-      const mtimeLocal = new Date(stat.mtimeMs + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < startDateStr) continue;
-    } catch { continue; }
-
-    const cached = diskCache.files[f];
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      mergeHeatmapDays(result, cached.days);
-      reusedFiles += 1;
-      continue;
-    }
-
-    const entry = buildHeatmapEntry(
-      f,
-      parseCodexSession,
-      utcStart,
-      utcEnd,
-      tzOffsetHours,
-      stat,
-    );
-    diskCache.files[f] = entry;
-    mergeHeatmapDays(result, entry.days);
-    parsedFiles += 1;
-    cacheDirty = true;
-  }
-
-  for (let i = 0; i < kimiWireFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = kimiWireFiles[i];
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(f);
-      livePaths.add(f);
-      const mtimeLocal = new Date(stat.mtimeMs + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < startDateStr) continue;
-    } catch { continue; }
-
-    const cached = diskCache.files[f];
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      mergeHeatmapDays(result, cached.days);
-      reusedFiles += 1;
-      continue;
-    }
-
-    const entry = buildHeatmapEntry(
-      f,
-      (fp, us, ue) => parseKimiWireFile(fp, us, ue),
-      utcStart,
-      utcEnd,
-      tzOffsetHours,
-      stat,
-    );
-    diskCache.files[f] = entry;
-    mergeHeatmapDays(result, entry.days);
-    parsedFiles += 1;
-    cacheDirty = true;
-  }
-
-  for (let i = 0; i < wuuFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = wuuFiles[i];
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(f);
-      livePaths.add(f);
-      const mtimeLocal = new Date(stat.mtimeMs + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < startDateStr) continue;
-    } catch { continue; }
-
-    const cached = diskCache.files[f];
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      mergeHeatmapDays(result, cached.days);
-      reusedFiles += 1;
-      continue;
-    }
-
-    const entry = buildHeatmapEntry(
-      f,
-      (fp, us, ue) => parseWuuSession(fp, us, ue),
-      utcStart,
-      utcEnd,
-      tzOffsetHours,
-      stat,
-    );
-    diskCache.files[f] = entry;
-    mergeHeatmapDays(result, entry.days);
-    parsedFiles += 1;
-    cacheDirty = true;
-  }
-
-  for (let i = 0; i < antigravityFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = antigravityFiles[i];
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(f);
-      livePaths.add(f);
-      const mtimeLocal = new Date(stat.mtimeMs + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < startDateStr) continue;
-    } catch { continue; }
-
-    const cached = diskCache.files[f];
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      mergeHeatmapDays(result, cached.days);
-      reusedFiles += 1;
-      continue;
-    }
-
-    const entry = buildHeatmapEntry(f, parseAntigravityTranscript, utcStart, utcEnd, tzOffsetHours, stat);
-    diskCache.files[f] = entry;
-    mergeHeatmapDays(result, entry.days);
-    parsedFiles += 1;
-    cacheDirty = true;
-  }
+  const aggregated = await aggregateRichAgentActivityFromSources({
+    fileSources,
+    utcStart,
+    utcEnd,
+    startDateStr,
+    diskCache,
+    livePaths,
+    openCodeRecords,
+  });
+  const result = aggregated.result;
+  let cacheDirty = aggregated.cacheDirty;
+  const { reusedFiles, parsedFiles } = aggregated;
 
   for (const filePath of Object.keys(diskCache.files)) {
     if (!livePaths.has(filePath)) {
@@ -1362,18 +1863,442 @@ export async function collectHeatmapData(): Promise<Record<string, { tokens: num
     saveHeatmapDiskCache(diskCache);
   }
 
-  heatmapCache = { data: result, cachedAt: Date.now() };
+  richAgentActivityCache = { spanDays, data: result, cachedAt: Date.now() };
   perfLog("usage:heatmap:file-cache", {
     ms: Date.now() - startedAt,
+    spanDays,
     claudeFiles: claudeFiles.length,
     codexFiles: codexFiles.length,
     kimiFiles: kimiWireFiles.length,
     wuuFiles: wuuFiles.length,
     antigravityFiles: antigravityFiles.length,
+    openCodeRecords: openCodeRecords.length,
     reusedFiles,
     parsedFiles,
   });
   return result;
+}
+
+/**
+ * Collect heatmap data for the last 365 days in a single pass.
+ * Preserves the compact `{ tokens, cost }` contract used by TokenHeatmap and cloud sync.
+ */
+export async function collectHeatmapData(): Promise<Record<string, { tokens: number; cost: number }>> {
+  if (
+    heatmapCache &&
+    shouldReuseTimedCache(heatmapCache.cachedAt, HEATMAP_CACHE_TTL_MS)
+  ) {
+    return heatmapCache.data;
+  }
+  const rich = await collectRichDailyAgentActivity(365);
+  const result: Record<string, { tokens: number; cost: number }> = {};
+  for (const [dateStr, bucket] of Object.entries(rich)) {
+    result[dateStr] = { tokens: bucket.tokens, cost: bucket.cost };
+  }
+  heatmapCache = { data: result, cachedAt: Date.now() };
+  return result;
+}
+
+function collectLocalNoteAndEpisodeDates(
+  feynestDir: string,
+  startDateStr: string,
+  endDateStr: string,
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const addMtime = (mtimeMs: number) => {
+    const d = toLocalDateString(new Date(mtimeMs));
+    if (d < startDateStr || d > endDateStr) return;
+    counts[d] = (counts[d] ?? 0) + 1;
+  };
+
+  const scanDir = (dir: string, ext: string, excludeName: string | null, depth: number) => {
+    if (depth > 3) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        scanDir(full, ext, excludeName, depth + 1);
+      } else if (
+        entry.isFile() &&
+        entry.name.endsWith(ext) &&
+        entry.name !== excludeName
+      ) {
+        try {
+          addMtime(fs.statSync(full).mtimeMs);
+        } catch {
+          // ignore race
+        }
+      }
+    }
+  };
+
+  scanDir(path.join(feynestDir, "memory"), ".md", "MEMORY.md", 0);
+  scanDir(path.join(feynestDir, "episodes"), ".json", null, 0);
+  return counts;
+}
+
+function isoToLocalDate(iso: string | undefined): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return toLocalDateString(new Date(ms));
+}
+
+/**
+ * Aggregates full-year (365-day) Workdesk Momentum activity across:
+ *   1. All connected agent sessions, turns, tokens, active time & parallel peaks
+ *   2. Workdesk Tasks completed & touched (from TaskStore)
+ *   3. Local memory notes & workdesk episodes (read-only fs mtime scan)
+ *
+ * Zero extra LLM tokens; quartile-normalized across 5 lenses.
+ */
+export async function collectWorkdeskActivity(opts?: {
+  tasks?: readonly Task[];
+  feynestDir?: string;
+  spanDays?: number;
+  skipCache?: boolean;
+}): Promise<WorkdeskActivitySummary> {
+  const spanDays = opts?.spanDays ?? 365;
+  if (
+    !opts?.skipCache &&
+    workdeskActivityCache &&
+    workdeskActivityCache.spanDays === spanDays &&
+    shouldReuseTimedCache(workdeskActivityCache.cachedAt, WORKDESK_ACTIVITY_CACHE_TTL_MS)
+  ) {
+    return workdeskActivityCache.data;
+  }
+
+  const today = new Date();
+  const endDate = toLocalDateString(today);
+  const startLocal = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() - (spanDays - 1),
+  );
+  const startDate = toLocalDateString(startLocal);
+
+  const richAgent = await collectRichDailyAgentActivity(spanDays);
+  const notesByDay = collectLocalNoteAndEpisodeDates(
+    opts?.feynestDir ?? FEYNEST_DIR,
+    startDate,
+    endDate,
+  );
+
+  const tasksDoneByDay: Record<string, number> = {};
+  const tasksTouchedByDay: Record<string, number> = {};
+  if (opts?.tasks) {
+    for (const task of opts.tasks) {
+      if (task.closed?.as === "done") {
+        const d = isoToLocalDate(task.closed.at);
+        if (d && d >= startDate && d <= endDate) {
+          tasksDoneByDay[d] = (tasksDoneByDay[d] ?? 0) + 1;
+        }
+      }
+      const touchedSet = new Set<string>();
+      const createdDay = isoToLocalDate(task.created);
+      if (createdDay && createdDay >= startDate && createdDay <= endDate) {
+        touchedSet.add(createdDay);
+      }
+      const reportDay = isoToLocalDate(task.report?.at);
+      if (reportDay && reportDay >= startDate && reportDay <= endDate) {
+        touchedSet.add(reportDay);
+      }
+      for (const tr of task.tries ?? []) {
+        const tryDay = isoToLocalDate(tr.at);
+        if (tryDay && tryDay >= startDate && tryDay <= endDate) {
+          touchedSet.add(tryDay);
+        }
+      }
+      for (const d of touchedSet) {
+        tasksTouchedByDay[d] = (tasksTouchedByDay[d] ?? 0) + 1;
+      }
+    }
+  }
+
+  const allDateKeys = new Set<string>([
+    ...Object.keys(richAgent),
+    ...Object.keys(notesByDay),
+    ...Object.keys(tasksDoneByDay),
+    ...Object.keys(tasksTouchedByDay),
+  ]);
+
+  const sortedDates = [...allDateKeys]
+    .filter((d) => d >= startDate && d <= endDate)
+    .sort();
+
+  const rawDays: WorkdeskActivityDay[] = sortedDates.map((date) => {
+    const a = richAgent[date];
+    const sessions = a?.sessions ?? 0;
+    const turns = a?.turns ?? 0;
+    const agentMs = a?.activeMs ?? 0;
+    const peakAgents = a ? computePeakParallel(a.spans) : 0;
+    const tokens = a?.tokens ?? 0;
+    const cost = a?.cost ?? 0;
+    const tasksDone = tasksDoneByDay[date] ?? 0;
+    const tasksTouched = tasksTouchedByDay[date] ?? 0;
+    const notesAndArtifacts = notesByDay[date] ?? 0;
+    const score = computeBuilderScore({
+      sessions,
+      tasksDone,
+      tasksTouched,
+      notesAndArtifacts,
+      agentMs,
+      tokens,
+    });
+    return {
+      date,
+      sessions,
+      turns,
+      agentMs,
+      peakAgents,
+      tasksDone,
+      tasksTouched,
+      notesAndArtifacts,
+      tokens,
+      cost,
+      score,
+      levels: { all: 0, sessions: 0, tasks: 0, tokens: 0, cost: 0 },
+    };
+  });
+
+  const allLevels = computeQuartileLevels(rawDays.map((d) => d.score));
+  const sessionLevels = computeQuartileLevels(rawDays.map((d) => d.sessions));
+  const taskLevels = computeQuartileLevels(
+    rawDays.map((d) => d.tasksDone * 2 + d.tasksTouched * 0.5 + d.notesAndArtifacts * 0.5),
+  );
+  const tokenLevels = computeQuartileLevels(rawDays.map((d) => d.tokens));
+  const costLevels = computeQuartileLevels(rawDays.map((d) => d.cost));
+
+  const daysMap: Record<string, WorkdeskActivityDay> = {};
+  const activeDates: string[] = [];
+  const totals = {
+    sessions: 0,
+    turns: 0,
+    agentMs: 0,
+    peakAgents: 0,
+    tasksDone: 0,
+    notesAndArtifacts: 0,
+    tokens: 0,
+    cost: 0,
+  };
+
+  for (let i = 0; i < rawDays.length; i++) {
+    const d = rawDays[i];
+    d.levels = {
+      all: allLevels[i],
+      sessions: sessionLevels[i],
+      tasks: taskLevels[i],
+      tokens: tokenLevels[i],
+      cost: costLevels[i],
+    };
+    daysMap[d.date] = d;
+    if (d.score > 0) activeDates.push(d.date);
+    totals.sessions += d.sessions;
+    totals.turns += d.turns;
+    totals.agentMs += d.agentMs;
+    if (d.peakAgents > totals.peakAgents) totals.peakAgents = d.peakAgents;
+    totals.tasksDone += d.tasksDone;
+    totals.notesAndArtifacts += d.notesAndArtifacts;
+    totals.tokens += d.tokens;
+    totals.cost += d.cost;
+  }
+
+  const summary: WorkdeskActivitySummary = {
+    spanDays,
+    startDate,
+    endDate,
+    days: daysMap,
+    streaks: computeWorkdeskStreaks(activeDates, endDate),
+    totals,
+  };
+
+  if (!opts?.skipCache) {
+    workdeskActivityCache = { spanDays, data: summary, cachedAt: Date.now() };
+  }
+  return summary;
+}
+
+const SHORT_MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+function formatRangeHuman(startDate: string, endDate: string): string {
+  const [, sm, sd] = startDate.split("-").map(Number);
+  const [, em, ed] = endDate.split("-").map(Number);
+  if (sm === em) {
+    return `${SHORT_MONTHS[sm - 1]} ${sd} – ${ed}`;
+  }
+  return `${SHORT_MONTHS[sm - 1]} ${sd} – ${SHORT_MONTHS[em - 1]} ${ed}`;
+}
+
+/**
+ * Builds privacy-safe 7-day builder summary data for the "Share your week" PNG card.
+ * Contains zero emails, zero project paths, and zero prompt text.
+ */
+export async function collectWeekShareCard(opts?: {
+  tasks?: readonly Task[];
+  feynestDir?: string;
+  days?: number;
+}): Promise<WeekShareCardData> {
+  const daysInWindow = Math.max(1, Math.min(30, opts?.days ?? 7));
+  const activity = await collectWorkdeskActivity({
+    tasks: opts?.tasks,
+    feynestDir: opts?.feynestDir,
+    spanDays: 365,
+  });
+  const richAgent = await collectRichDailyAgentActivity(365);
+
+  const today = new Date();
+  const dates: string[] = [];
+  for (let i = daysInWindow - 1; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    dates.push(toLocalDateString(d));
+  }
+  const startDate = dates[0];
+  const endDate = dates[dates.length - 1];
+
+  let activeDaysInWeek = 0;
+  let sessions = 0;
+  let turns = 0;
+  let tasksDone = 0;
+  let notesAndArtifacts = 0;
+  let agentMs = 0;
+  let peakAgents = 0;
+  let tokens = 0;
+  let cost = 0;
+  const modelTotals = new Map<string, { tokens: number; cost: number }>();
+
+  const dailyDots = dates.map((date) => {
+    const day = activity.days[date];
+    if (day && day.score > 0) {
+      activeDaysInWeek += 1;
+      sessions += day.sessions;
+      turns += day.turns;
+      tasksDone += day.tasksDone;
+      notesAndArtifacts += day.notesAndArtifacts;
+      agentMs += day.agentMs;
+      if (day.peakAgents > peakAgents) peakAgents = day.peakAgents;
+      tokens += day.tokens;
+      cost += day.cost;
+    }
+    const richDay = richAgent[date];
+    if (richDay) {
+      for (const [model, stats] of Object.entries(richDay.models)) {
+        const cur = modelTotals.get(model);
+        if (cur) {
+          cur.tokens += stats.tokens;
+          cur.cost += stats.cost;
+        } else {
+          modelTotals.set(model, { tokens: stats.tokens, cost: stats.cost });
+        }
+      }
+    }
+    return {
+      date,
+      level: day?.levels.all ?? 0,
+      score: day?.score ?? 0,
+    };
+  });
+
+  const slices = buildWeekShareSlices(
+    [...modelTotals.entries()].map(([model, s]) => ({
+      model,
+      tokens: s.tokens,
+      cost: s.cost,
+    })),
+  );
+
+  return {
+    startDate,
+    endDate,
+    rangeLabel: formatRangeHuman(startDate, endDate),
+    daysInWindow,
+    activeDaysInWeek,
+    streaks: activity.streaks,
+    sessions,
+    turns,
+    tasksDone,
+    notesAndArtifacts,
+    agentMs,
+    peakAgents,
+    tokens,
+    cost,
+    slices,
+    dailyDots,
+  };
+}
+
+function tagRecords(
+  records: UsageRecord[],
+  filePath: string,
+  sessionId: string,
+): UsageRecord[] {
+  for (const r of records) {
+    r.sourceFile = filePath;
+    if (!r.sessionId) r.sessionId = sessionId;
+  }
+  return records;
+}
+
+function accumulateAccountBreakdown(
+  records: readonly UsageRecord[],
+): AccountUsageBreakdown[] {
+  const byAccount = new Map<
+    string,
+    { breakdown: AccountUsageBreakdown; sessionKeys: Set<string> }
+  >();
+  for (const r of records) {
+    const attr = attributeRecord(r, r.sourceFile ?? "", r.sessionId);
+    const cost = recordCost(r);
+    const totalTokens =
+      r.input + r.output + r.cacheRead + r.cacheCreate5m + r.cacheCreate1h;
+    let entry = byAccount.get(attr.accountId);
+    if (!entry) {
+      entry = {
+        breakdown: {
+          accountId: attr.accountId,
+          label: attr.label,
+          harness: attr.harness,
+          kind: attr.kind,
+          ...(attr.email ? { email: attr.email } : {}),
+          ...(attr.orgName ? { orgName: attr.orgName } : {}),
+          ...(attr.planTier ? { planTier: attr.planTier } : {}),
+          sessions: 0,
+          calls: 0,
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheCreate5m: 0,
+          cacheCreate1h: 0,
+          totalTokens: 0,
+          cost: 0,
+        },
+        sessionKeys: new Set<string>(),
+      };
+      byAccount.set(attr.accountId, entry);
+    }
+    entry.breakdown.calls += 1;
+    entry.breakdown.input += r.input;
+    entry.breakdown.output += r.output;
+    entry.breakdown.cacheRead += r.cacheRead;
+    entry.breakdown.cacheCreate5m += r.cacheCreate5m;
+    entry.breakdown.cacheCreate1h += r.cacheCreate1h;
+    entry.breakdown.totalTokens += totalTokens;
+    entry.breakdown.cost += cost;
+    entry.sessionKeys.add(r.sessionId || r.sourceFile || r.msgId);
+  }
+  return [...byAccount.values()]
+    .map(({ breakdown, sessionKeys }) => ({
+      ...breakdown,
+      sessions: sessionKeys.size,
+    }))
+    .sort((a, b) => b.cost - a.cost);
 }
 
 /**
@@ -1395,7 +2320,7 @@ export async function collectUsage(
   const tzOffsetHours = getLocalTzOffsetHours();
   const { utcStart, utcEnd } = dateToUtcRange(dateStr);
 
-  const allRecords: UsageRecord[] = [];
+  const rawRecords: UsageRecord[] = [];
   const sessionPaths = new Set<string>();
   const sessionUsage: SessionUsage[] = [];
 
@@ -1412,9 +2337,10 @@ export async function collectUsage(
 
     const { records } = parseClaudeSession(f, utcStart, utcEnd);
     if (records.length > 0) {
-      allRecords.push(...records);
+      const sid = path.basename(f).replace(/\.[^.]+$/, "");
+      rawRecords.push(...tagRecords(records, f, sid));
       sessionPaths.add(f);
-      const session = summarizeSessionUsage(path.basename(f).replace(/\.[^.]+$/, ""), "claude", records);
+      const session = summarizeSessionUsage(sid, "claude", records);
       if (session) sessionUsage.push(session);
     }
   }
@@ -1432,9 +2358,10 @@ export async function collectUsage(
 
     const { records } = parseCodexSession(f, utcStart, utcEnd);
     if (records.length > 0) {
-      allRecords.push(...records);
+      const sid = path.basename(f).replace(/\.[^.]+$/, "");
+      rawRecords.push(...tagRecords(records, f, sid));
       sessionPaths.add(f);
-      const session = summarizeSessionUsage(path.basename(f).replace(/\.[^.]+$/, ""), "codex", records);
+      const session = summarizeSessionUsage(sid, "codex", records);
       if (session) sessionUsage.push(session);
     }
   }
@@ -1452,9 +2379,10 @@ export async function collectUsage(
 
     const { records } = parseKimiWireFile(f, utcStart, utcEnd);
     if (records.length > 0) {
-      allRecords.push(...records);
+      const sid = path.basename(f).replace(/\.[^.]+$/, "");
+      rawRecords.push(...tagRecords(records, f, sid));
       sessionPaths.add(f);
-      const session = summarizeSessionUsage(path.basename(f).replace(/\.[^.]+$/, ""), "kimi", records);
+      const session = summarizeSessionUsage(sid, "kimi", records);
       if (session) sessionUsage.push(session);
     }
   }
@@ -1472,9 +2400,10 @@ export async function collectUsage(
 
     const { records } = parseWuuSession(f, utcStart, utcEnd);
     if (records.length > 0) {
-      allRecords.push(...records);
+      const sid = path.basename(f).replace(/\.[^.]+$/, "");
+      rawRecords.push(...tagRecords(records, f, sid));
       sessionPaths.add(f);
-      const session = summarizeSessionUsage(path.basename(f).replace(/\.[^.]+$/, ""), "wuu", records);
+      const session = summarizeSessionUsage(sid, "wuu", records);
       if (session) sessionUsage.push(session);
     }
   }
@@ -1492,13 +2421,23 @@ export async function collectUsage(
 
     const { records } = parseAntigravityTranscript(f, utcStart, utcEnd);
     if (records.length > 0) {
-      allRecords.push(...records);
-      sessionPaths.add(f);
       // The conversation id is the folder three levels up, not the file's name.
-      const session = summarizeSessionUsage(path.basename(path.resolve(f, "..", "..", "..")), "antigravity", records);
+      const sid = path.basename(path.resolve(f, "..", "..", ".."));
+      rawRecords.push(...tagRecords(records, f, sid));
+      sessionPaths.add(f);
+      const session = summarizeSessionUsage(sid, "antigravity", records);
       if (session) sessionUsage.push(session);
     }
   }
+
+  const openCodeRecords = collectOpenCodeUsageRecords(utcStart, utcEnd);
+  for (const r of openCodeRecords) {
+    rawRecords.push(r);
+    sessionPaths.add(`opencode:${r.sessionId ?? r.msgId}`);
+  }
+
+  // Global cross-folder deduplication on (harness, msgId) (T-105 Phase 2)
+  const allRecords = dedupeUsageRecords(rawRecords);
 
   let totalInput = 0, totalOutput = 0, totalCacheRead = 0, totalCacheCreate5m = 0, totalCacheCreate1h = 0, totalCost = 0;
 
@@ -1516,7 +2455,7 @@ export async function collectUsage(
   const modelMap = new Map<string, ModelUsage>();
 
   for (const r of allRecords) {
-    const cost = computeCost(r.model, r.input, r.output, r.cacheRead, r.cacheCreate5m, r.cacheCreate1h);
+    const cost = recordCost(r);
 
     totalInput += r.input;
     totalOutput += r.output;
@@ -1567,8 +2506,9 @@ export async function collectUsage(
 
   const projects = [...projectMap.values()].sort((a, b) => b.cost - a.cost);
   const models = [...modelMap.values()].sort((a, b) => b.cost - a.cost);
+  const byAccount = accumulateAccountBreakdown(allRecords);
 
-  const summary = {
+  const summary: UsageSummary = {
     date: dateStr,
     sessions: sessionPaths.size,
     sessionUsage: sessionUsage.sort((a, b) => b.input - a.input).slice(0, SESSION_USAGE_LIMIT),
@@ -1581,6 +2521,7 @@ export async function collectUsage(
     buckets,
     projects,
     models,
+    byAccount,
   };
   usageSummaryCache.set(dateStr, { summary, cachedAt: Date.now() });
   return summary;
@@ -1592,7 +2533,7 @@ async function collectUsageRecordsInRange(
 ): Promise<{ records: UsageRecord[]; sessionPaths: Set<string> }> {
   const tzOffsetHours = getLocalTzOffsetHours();
   const { utcStart, utcEnd } = dateRangeToUtcRange(startDate, endDate);
-  const records: UsageRecord[] = [];
+  const rawRecords: UsageRecord[] = [];
   const sessionPaths = new Set<string>();
 
   const scanFiles = async (
@@ -1602,6 +2543,7 @@ async function collectUsageRecordsInRange(
       utcStart: string,
       utcEnd: string,
     ) => { records: UsageRecord[] },
+    sessionIdOf: (filePath: string) => string,
   ) => {
     for (let i = 0; i < files.length; i++) {
       if (i > 0) await yieldToEventLoop();
@@ -1617,23 +2559,38 @@ async function collectUsageRecordsInRange(
 
       const parsed = parse(filePath, utcStart, utcEnd);
       if (parsed.records.length > 0) {
-        records.push(...parsed.records);
+        rawRecords.push(...tagRecords(parsed.records, filePath, sessionIdOf(filePath)));
         sessionPaths.add(filePath);
       }
     }
   };
 
-  await scanFiles(findClaudeJsonlFiles(), parseClaudeSession);
-  await scanFiles(findCodexJsonlFiles(), parseCodexSession);
-  await scanFiles(findKimiWireFiles(), (filePath, start, end) =>
-    parseKimiWireFile(filePath, start, end),
+  const baseId = (filePath: string) => path.basename(filePath).replace(/\.[^.]+$/, "");
+  await scanFiles(findClaudeJsonlFiles(), parseClaudeSession, baseId);
+  await scanFiles(findCodexJsonlFiles(), parseCodexSession, baseId);
+  await scanFiles(
+    findKimiWireFiles(),
+    (filePath, start, end) => parseKimiWireFile(filePath, start, end),
+    baseId,
   );
-  await scanFiles(findWuuSessionFiles(), (filePath, start, end) =>
-    parseWuuSession(filePath, start, end),
+  await scanFiles(
+    findWuuSessionFiles(),
+    (filePath, start, end) => parseWuuSession(filePath, start, end),
+    baseId,
   );
-  await scanFiles(findAntigravityTranscriptFiles(), parseAntigravityTranscript);
+  await scanFiles(
+    findAntigravityTranscriptFiles(),
+    parseAntigravityTranscript,
+    (filePath) => path.basename(path.resolve(filePath, "..", "..", "..")),
+  );
 
-  return { records, sessionPaths };
+  const openCodeRecords = collectOpenCodeUsageRecords(utcStart, utcEnd);
+  for (const r of openCodeRecords) {
+    rawRecords.push(r);
+    sessionPaths.add(`opencode:${r.sessionId ?? r.msgId}`);
+  }
+
+  return { records: dedupeUsageRecords(rawRecords), sessionPaths };
 }
 
 function makeEmptyRangeDay(date: string): UsageRangeDay {
@@ -1685,6 +2642,7 @@ export async function collectUsageRange(
       totalCost: 0,
       projects: [],
       models: [],
+      byAccount: [],
     };
   }
 
@@ -1704,15 +2662,8 @@ export async function collectUsageRange(
   let totalCost = 0;
 
   for (const record of records) {
-    const cost = computeCost(
-      record.model,
-      record.input,
-      record.output,
-      record.cacheRead,
-      record.cacheCreate5m,
-      record.cacheCreate1h,
-    );
-    const date = localDateFromUtcTimestamp(record.ts, tzOffsetHours);
+    const cost = recordCost(record);
+    const date = localDateFromUtcTimestamp(record.ts);
     const day = dayMap.get(date);
     if (day) {
       day.input += record.input;
@@ -1789,7 +2740,224 @@ export async function collectUsageRange(
     totalCost,
     projects: [...projectMap.values()].sort((a, b) => b.cost - a.cost),
     models: [...modelMap.values()].sort((a, b) => b.cost - a.cost),
+    byAccount: accumulateAccountBreakdown(records),
   };
   usageRangeSummaryCache.set(cacheKey, { summary, cachedAt: Date.now() });
   return summary;
+}
+
+/**
+ * Builds rich multi-account analytics (Account breakdown, Account x Project,
+ * Account x Model, daily series by account, subscription API-equivalent vs
+ * real API spend) with optional in-memory accountId and projectPath filters.
+ */
+export async function collectAccountAnalytics(input: {
+  startDate: string;
+  endDate: string;
+  accountId?: string | null;
+  projectPath?: string | null;
+  forecasts?: TimeToLimitForecast[];
+  throttleEvents?: AccountEventRecord[];
+  /** Optional injected records for deterministic unit testing. */
+  recordsOverride?: readonly UsageRecord[];
+}): Promise<AccountAnalyticsSummary> {
+  const { startDate, endDate } = input;
+  const filterAccountId = input.accountId?.trim() || null;
+  const filterProjectPath = input.projectPath?.trim() || null;
+  const dates = enumerateLocalDates(startDate, endDate);
+  const tzOffsetHours = getLocalTzOffsetHours();
+
+  const allRecords = input.recordsOverride
+    ? dedupeUsageRecords(input.recordsOverride)
+    : (await collectUsageRecordsInRange(startDate, endDate)).records;
+
+  const accountMap = new Map<
+    string,
+    { breakdown: AccountUsageBreakdown; sessionKeys: Set<string> }
+  >();
+  const projectCellMap = new Map<string, AccountProjectCell>();
+  const modelCellMap = new Map<string, AccountModelCell>();
+  const dailyMap = new Map<
+    string,
+    {
+      date: string;
+      totalTokens: number;
+      totalCost: number;
+      byAccount: Record<string, { tokens: number; cost: number; calls: number }>;
+    }
+  >(
+    dates.map((date) => [
+      date,
+      { date, totalTokens: 0, totalCost: 0, byAccount: {} },
+    ]),
+  );
+
+  const totalSessions = new Set<string>();
+  const sessionTimestamps = new Map<string, number[]>();
+  let totalCalls = 0;
+  let totalTokens = 0;
+  let subscriptionApiEquivalentUsd = 0;
+  let apiRealSpendUsd = 0;
+  let unattributedApiEquivalentUsd = 0;
+
+  for (const record of allRecords) {
+    const attr = attributeRecord(record, record.sourceFile ?? "", record.sessionId);
+    if (filterAccountId && attr.accountId !== filterAccountId) continue;
+    const projectKey = record.projectPath || "unknown";
+    if (filterProjectPath && projectKey !== filterProjectPath) continue;
+
+    const cost = recordCost(record);
+    const recTokens =
+      record.input +
+      record.output +
+      record.cacheRead +
+      record.cacheCreate5m +
+      record.cacheCreate1h;
+    const sessionKey = `${attr.accountId}:${record.sessionId || record.sourceFile || record.msgId}`;
+
+    totalSessions.add(sessionKey);
+    const tsMs = Date.parse(record.ts.endsWith("Z") ? record.ts : `${record.ts}Z`);
+    if (Number.isFinite(tsMs) && tsMs > 0) {
+      let arr = sessionTimestamps.get(sessionKey);
+      if (!arr) {
+        arr = [];
+        sessionTimestamps.set(sessionKey, arr);
+      }
+      arr.push(tsMs);
+    }
+    totalCalls += 1;
+    totalTokens += recTokens;
+    if (attr.kind === "api_connection") {
+      apiRealSpendUsd += cost;
+    } else if (attr.kind === "subscription") {
+      subscriptionApiEquivalentUsd += cost;
+    } else {
+      unattributedApiEquivalentUsd += cost;
+    }
+
+    let acctEntry = accountMap.get(attr.accountId);
+    if (!acctEntry) {
+      acctEntry = {
+        breakdown: {
+          accountId: attr.accountId,
+          label: attr.label,
+          harness: attr.harness,
+          kind: attr.kind,
+          ...(attr.email ? { email: attr.email } : {}),
+          ...(attr.orgName ? { orgName: attr.orgName } : {}),
+          ...(attr.planTier ? { planTier: attr.planTier } : {}),
+          sessions: 0,
+          calls: 0,
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheCreate5m: 0,
+          cacheCreate1h: 0,
+          totalTokens: 0,
+          cost: 0,
+        },
+        sessionKeys: new Set<string>(),
+      };
+      accountMap.set(attr.accountId, acctEntry);
+    }
+    acctEntry.breakdown.calls += 1;
+    acctEntry.breakdown.input += record.input;
+    acctEntry.breakdown.output += record.output;
+    acctEntry.breakdown.cacheRead += record.cacheRead;
+    acctEntry.breakdown.cacheCreate5m += record.cacheCreate5m;
+    acctEntry.breakdown.cacheCreate1h += record.cacheCreate1h;
+    acctEntry.breakdown.totalTokens += recTokens;
+    acctEntry.breakdown.cost += cost;
+    acctEntry.sessionKeys.add(sessionKey);
+
+    const apKey = `${attr.accountId}::${projectKey}`;
+    let projCell = projectCellMap.get(apKey);
+    if (!projCell) {
+      projCell = {
+        accountId: attr.accountId,
+        accountLabel: attr.label,
+        harness: attr.harness,
+        kind: attr.kind,
+        projectPath: projectKey,
+        projectName: projectKey === "unknown" ? "Other" : path.basename(projectKey),
+        calls: 0,
+        totalTokens: 0,
+        cost: 0,
+      };
+      projectCellMap.set(apKey, projCell);
+    }
+    projCell.calls += 1;
+    projCell.totalTokens += recTokens;
+    projCell.cost += cost;
+
+    const amKey = `${attr.accountId}::${record.model}`;
+    let modelCell = modelCellMap.get(amKey);
+    if (!modelCell) {
+      modelCell = {
+        accountId: attr.accountId,
+        accountLabel: attr.label,
+        harness: attr.harness,
+        kind: attr.kind,
+        model: record.model,
+        calls: 0,
+        totalTokens: 0,
+        cost: 0,
+      };
+      modelCellMap.set(amKey, modelCell);
+    }
+    modelCell.calls += 1;
+    modelCell.totalTokens += recTokens;
+    modelCell.cost += cost;
+
+    const localDate = localDateFromUtcTimestamp(record.ts, tzOffsetHours);
+    const dayBucket = dailyMap.get(localDate);
+    if (dayBucket) {
+      dayBucket.totalTokens += recTokens;
+      dayBucket.totalCost += cost;
+      const cell = dayBucket.byAccount[attr.accountId] ?? {
+        tokens: 0,
+        cost: 0,
+        calls: 0,
+      };
+      cell.tokens += recTokens;
+      cell.cost += cost;
+      cell.calls += 1;
+      dayBucket.byAccount[attr.accountId] = cell;
+    }
+  }
+
+  const accounts = [...accountMap.values()]
+    .map(({ breakdown, sessionKeys }) => ({
+      ...breakdown,
+      sessions: sessionKeys.size,
+    }))
+    .sort((a, b) => b.cost - a.cost);
+
+  const allSessionSpans: TimeSpan[] = [];
+  for (const tsList of sessionTimestamps.values()) {
+    allSessionSpans.push(...estimateSessionSpans(tsList));
+  }
+  const activeAgentMs = sumSpanDurationMs(allSessionSpans);
+  const peakParallelAgents = computePeakParallel(allSessionSpans);
+
+  return {
+    startDate,
+    endDate,
+    filterAccountId,
+    filterProjectPath,
+    totalSessions: totalSessions.size,
+    totalCalls,
+    totalTokens,
+    activeAgentMs,
+    peakParallelAgents,
+    subscriptionApiEquivalentUsd,
+    apiRealSpendUsd,
+    unattributedApiEquivalentUsd,
+    accounts,
+    accountProjects: [...projectCellMap.values()].sort((a, b) => b.cost - a.cost),
+    accountModels: [...modelCellMap.values()].sort((a, b) => b.cost - a.cost),
+    forecasts: input.forecasts ?? [],
+    throttleEvents: input.throttleEvents ?? [],
+    dailyByAccount: [...dailyMap.values()],
+  };
 }

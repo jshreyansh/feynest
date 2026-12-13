@@ -1,5 +1,6 @@
 import { agentSupportsChat, findAgentAdapter, listAgentAdapters } from "./agent-adapters";
 import { customAgentSupportsChat, type CustomAgentRecord } from "./custom-agents";
+import type { AccountView } from "./accounts";
 import type { HarnessProfile, ModelConnectionView, ProfileHarnessId } from "./harness-profiles";
 import type { ChatAssistantMessage, ChatTranscript, ChatUserMessage } from "./chat-transcript";
 
@@ -16,7 +17,7 @@ import type { ChatAssistantMessage, ChatTranscript, ChatUserMessage } from "./ch
 
 export type HandoffReason = "limit" | "error" | "manual" | "context";
 
-export type HandoffTargetKind = "profile" | "harness" | "custom";
+export type HandoffTargetKind = "account" | "profile" | "harness" | "custom";
 
 export interface HandoffTarget {
   readonly key: string;
@@ -24,6 +25,7 @@ export interface HandoffTarget {
   readonly terminalType: ProfileHarnessId | "custom";
   readonly label: string;
   readonly subtitle: string;
+  readonly accountId?: string;
   readonly profileId?: string;
   readonly customAgentId?: string;
   readonly iconUrl?: string;
@@ -33,6 +35,7 @@ export interface HandoffTarget {
 
 export interface HandoffSourceIdentity {
   readonly type: string;
+  readonly accountId?: string;
   readonly profileId?: string;
   readonly customAgentId?: string;
 }
@@ -345,11 +348,50 @@ export function collectHandoffTargets(params: {
   profiles: readonly HarnessProfile[];
   connections: readonly ModelConnectionView[];
   customAgents: readonly CustomAgentRecord[];
+  accounts?: readonly AccountView[];
   current: HandoffSourceIdentity;
 }): HandoffTarget[] {
-  const { profiles, connections, customAgents, current } = params;
+  const { profiles, connections, customAgents, accounts = [], current } = params;
   const connById = new Map(connections.map((c) => [c.id, c]));
   const targets: HandoffTarget[] = [];
+
+  // 0. Alternate subscription sign-ins on harnesses with >= 2 accounts (T-105 Phase 3 failover)
+  const countByHarness = new Map<string, number>();
+  for (const acct of accounts) {
+    countByHarness.set(acct.harness, (countByHarness.get(acct.harness) ?? 0) + 1);
+  }
+  const orderedAccounts = [...accounts].sort((a, b) => {
+    const aSame = a.harness === current.type ? 0 : 1;
+    const bSame = b.harness === current.type ? 0 : 1;
+    if (aSame !== bSame) return aSame - bSame;
+    const score = (acct: AccountView): number => {
+      const rateLimitPenalty = acct.status === "rate_limited" || acct.quota?.rateLimited ? 10 : 0;
+      const util = acct.quota
+        ? Math.max(acct.quota.fiveHour.utilization, acct.quota.sevenDay.utilization)
+        : 0.4;
+      return rateLimitPenalty + util;
+    };
+    return score(a) - score(b);
+  });
+  for (const acct of orderedAccounts) {
+    if ((countByHarness.get(acct.harness) ?? 0) < 2) continue;
+    if (acct.status === "signed_out" || acct.status === "expired") continue;
+    const harnessName = findAgentAdapter(acct.harness)?.displayName ?? acct.harness;
+    const pctText = acct.quota
+      ? `${Math.round(acct.quota.fiveHour.utilization * 100)}% 5h used`
+      : "Sign-in";
+    const subParts = [pctText, acct.planTier, acct.orgName].filter(Boolean);
+    targets.push({
+      key: `account:${acct.id}`,
+      kind: "account",
+      terminalType: acct.harness,
+      label: `${harnessName} · ${acct.label}`,
+      subtitle: subParts.join(" · "),
+      accountId: acct.id,
+      supportsChat: agentSupportsChat(acct.harness),
+      isCurrent: current.type === acct.harness && current.accountId === acct.id && !current.profileId,
+    });
+  }
 
   // 1. Saved Harness Profiles (e.g. Claude · OpenRouter Free, Codex · OpenRouter Free)
   for (const profile of profiles) {
@@ -425,6 +467,7 @@ export function pickDefaultHandoffTarget(
 
   if (reason === "limit" || reason === "error") {
     return (
+      pool.find((t) => t.kind === "account") ??
       pool.find((t) => t.kind === "profile") ??
       pool.find((t) => t.kind === "harness") ??
       pool.find((t) => t.kind === "custom" && t.supportsChat) ??
@@ -433,6 +476,7 @@ export function pickDefaultHandoffTarget(
   }
 
   return (
+    pool.find((t) => t.kind === "account") ??
     pool.find((t) => t.kind === "profile") ??
     pool.find((t) => t.kind === "harness") ??
     pool.find((t) => t.supportsChat) ??

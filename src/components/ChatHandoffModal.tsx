@@ -14,6 +14,7 @@ import {
 } from "../actions/chatHandoff";
 import { currentManagerId } from "../actions/managerSeat";
 import { findTerminal } from "../actions/terminalLookup";
+import { useAccountsStore } from "../stores/accountsStore";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { useManagerChatStore, useManagerTranscript } from "../stores/managerChatStore";
@@ -103,6 +104,7 @@ function ChatHandoffModal({
   const profiles = useHarnessProfilesStore((s) => s.profiles);
   const connections = useHarnessProfilesStore((s) => s.connections);
   const customAgents = useCustomAgentsStore((s) => s.agents);
+  const accounts = useAccountsStore((s) => s.accounts);
 
   const isManager = currentManagerId() === terminalId;
   const sourceLabel = found ? resolveHandoffSourceLabel(found.terminal) : "Current chat";
@@ -114,15 +116,17 @@ function ChatHandoffModal({
         profiles,
         connections,
         customAgents,
+        accounts,
         current: found
           ? {
               type: found.terminal.type,
+              accountId: found.terminal.accountId,
               profileId: found.terminal.profileId,
               customAgentId: found.terminal.customAgentId,
             }
           : { type: "" },
       }),
-    [profiles, connections, customAgents, found],
+    [profiles, connections, customAgents, accounts, found],
   );
 
   const defaultTarget = useMemo(() => pickDefaultHandoffTarget(targets, reason), [targets, reason]);
@@ -179,10 +183,12 @@ function ChatHandoffModal({
   }, [targets, query]);
 
   const grouped = useMemo(() => {
+    const accountItems = filteredTargets.filter((t) => t.kind === "account");
     const profileItems = filteredTargets.filter((t) => t.kind === "profile");
     const harnessItems = filteredTargets.filter((t) => t.kind === "harness");
     const customItems = filteredTargets.filter((t) => t.kind === "custom");
     return [
+      { id: "account", title: "Sign-ins (new chat handoff)", items: accountItems },
       { id: "profile", title: "Profiles", items: profileItems },
       { id: "harness", title: "Built-in", items: harnessItems },
       { id: "custom", title: "ACP & Custom CLIs", items: customItems },

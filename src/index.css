@@ -86,15 +86,17 @@
   --git-graph-amber: #e0b75b;
   --git-graph-pink: #ec7aa8;
   --git-graph-green: #82d96d;
-  --usage-primary: #5ea1ff;
-  --usage-secondary: #65d6ad;
-  --usage-tertiary: #b889f6;
-  --usage-cache: #e0b75b;
-  --usage-danger: #ef7d7d;
-  --usage-heatmap-1: color-mix(in srgb, var(--usage-primary) 22%, transparent);
-  --usage-heatmap-2: color-mix(in srgb, var(--usage-primary) 42%, transparent);
-  --usage-heatmap-3: color-mix(in srgb, var(--usage-primary) 66%, transparent);
-  --usage-heatmap-4: color-mix(in srgb, var(--usage-primary) 92%, transparent);
+  --usage-primary: #d9a756;
+  --usage-secondary: #6cc4b0;
+  --usage-tertiary: #d47452;
+  --usage-cache: #b8b3aa;
+  --usage-danger: #e87272;
+  /* Warm burnished-brass thermal ramp (smoked bronze -> aged brass -> gold -> incandescent brass)
+     matching Feynest's obsidian-stone & brass editorial palette. */
+  --usage-heatmap-1: #473926;
+  --usage-heatmap-2: #785b2f;
+  --usage-heatmap-3: #b3843c;
+  --usage-heatmap-4: #e8be6b;
   /* User-prompt bubble fill in the replay view. Reads as a soft
      surface lift above --bg, never as a colored "you" highlight. The
      dark value (#2a2928) matches --surface-hover by intent — same
@@ -177,15 +179,16 @@
   --git-graph-amber: #b45309;
   --git-graph-pink: #be185d;
   --git-graph-green: #15803d;
-  --usage-primary: #2563eb;
+  --usage-primary: #a66a14;
   --usage-secondary: #0f766e;
-  --usage-tertiary: #7c3aed;
-  --usage-cache: #b45309;
+  --usage-tertiary: #c2593a;
+  --usage-cache: #78716c;
   --usage-danger: #dc2626;
-  --usage-heatmap-1: color-mix(in srgb, var(--usage-primary) 18%, transparent);
-  --usage-heatmap-2: color-mix(in srgb, var(--usage-primary) 34%, transparent);
-  --usage-heatmap-3: color-mix(in srgb, var(--usage-primary) 56%, transparent);
-  --usage-heatmap-4: color-mix(in srgb, var(--usage-primary) 78%, transparent);
+  /* Light-mode warm parchment-to-bronze thermal ramp on cream stone (#f3f2ef). */
+  --usage-heatmap-1: #e4d4b7;
+  --usage-heatmap-2: #d1aa67;
+  --usage-heatmap-3: #b07a28;
+  --usage-heatmap-4: #7c4a0d;
   /* See dark-theme block for rationale. The exact value (#F3F3F4) was
      picked deliberately for the user-prompt bubble; it sits a touch
      cooler than --surface (#f3f2ef) and reads as "soft container" on

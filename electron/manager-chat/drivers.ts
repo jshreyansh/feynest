@@ -86,6 +86,10 @@ export interface ChatDriver {
   /** Changes the model, effort or mode from the next thing the agent does. */
   configure(settings: Partial<ChatSettings>): void;
   stop(): void;
+  /** Sends SIGKILL if the process did not exit after graceful stop(). */
+  forceKill?(): void;
+  /** Resolves once the driver's underlying child process has exited (or errored). */
+  waitForExit?: Promise<void>;
   /**
    * Stops one background job by the agent's id for it (T-3). Absent when the
    * agent gives no way to; the job's end arrives as a chat event, as any end does.
@@ -176,6 +180,10 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
   const pendingStops = new Map<string, string>();
   let interrupting = false;
   let exited = false;
+  let resolveExited!: () => void;
+  const waitForExit = new Promise<void>((resolve) => {
+    resolveExited = resolve;
+  });
   /** Stopped by Feynest (moved to the terminal, closed): not a failure. */
   let stopping = false;
   const err = stderrTail();
@@ -252,11 +260,13 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
   child.on("error", (error) => {
     if (exited) return;
     exited = true;
+    resolveExited();
     options.emit({ kind: "exited", code: null, error: error.message });
   });
   child.on("exit", (code) => {
     if (exited) return;
     exited = true;
+    resolveExited();
     options.log?.(`claude chat exited code=${code} ${err.text()}`);
     if (stopping) options.emit({ kind: "exited", code: null });
     else options.emit({ kind: "exited", code, ...(code ? { error: err.text() || `Claude exited with code ${code}` } : {}) });
@@ -336,6 +346,15 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
       child.stdin.end();
       child.kill("SIGTERM");
     },
+    forceKill: () => {
+      if (exited) return;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already dead
+      }
+    },
+    waitForExit,
   };
 }
 
@@ -344,6 +363,10 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   const state = createCodexStreamState();
   let nextId = 0;
   let exited = false;
+  let resolveExited!: () => void;
+  const waitForExit = new Promise<void>((resolve) => {
+    resolveExited = resolve;
+  });
   /** Stopped by Feynest (moved to the terminal, closed): not a failure. */
   let stopping = false;
   let ready = false;
@@ -542,12 +565,14 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   child.on("error", (error) => {
     if (exited) return;
     exited = true;
+    resolveExited();
     stopJobsTimer();
     options.emit({ kind: "exited", code: null, error: error.message });
   });
   child.on("exit", (code) => {
     if (exited) return;
     exited = true;
+    resolveExited();
     stopJobsTimer();
     for (const resolve of pending.values()) resolve({ error: { message: "Codex exited." } });
     pending.clear();
@@ -675,6 +700,15 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
       child.stdin.end();
       child.kill("SIGTERM");
     },
+    forceKill: () => {
+      if (exited) return;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already dead
+      }
+    },
+    waitForExit,
     stopJob: (jobId) => {
       if (!state.threadId || !state.runningJobs.has(jobId)) return;
       state.stopRequested.add(jobId);

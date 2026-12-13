@@ -1,9 +1,10 @@
 import { isAgentTerminalType } from "../../shared/agent-adapters";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import { useManagerChatStore } from "../stores/managerChatStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
 import type { TerminalData } from "../types";
-import { agentsIn, nameNewAgent, settleAgentNames } from "./agentNames";
+import { agentsIn, firstPromptNameFromMessages, nameFromPrompt, nameNewAgent, settleAgentNames } from "./agentNames";
 
 /**
  * Gives agents on the open workdesk their one name and keeps the workdesk's
@@ -33,10 +34,14 @@ function remember(names: readonly string[]) {
  * A new agent with its name, before it goes on the workdesk: the role the
  * manager gave it, else the next number until the agent names its session.
  */
-export function withAgentName(terminal: TerminalData, role?: string | null): TerminalData {
+export function withAgentName(
+  terminal: TerminalData,
+  role?: string | null,
+  promptName?: string | null,
+): TerminalData {
   if (terminal.agentName || !isAgentTerminalType(terminal.type)) return terminal;
   const effectiveRole = role ?? (terminal.type === "custom" && terminal.title?.trim() ? terminal.title.trim() : undefined);
-  const named = nameNewAgent({ type: terminal.type, role: effectiveRole }, usedNames());
+  const named = nameNewAgent({ type: terminal.type, role: effectiveRole, promptName }, usedNames());
   remember([named.agentName]);
   return { ...terminal, ...named };
 }
@@ -50,11 +55,22 @@ export function settleNamesNow(): void {
   const agents = agentsIn(useProjectStore.getState().projects);
   if (agents.length === 0) return;
   const runtime = useTerminalRuntimeStore.getState().terminals;
+  const transcripts = useManagerChatStore.getState().transcripts;
   // The manager's session is titled after Feynest's briefing, not its work:
   // it keeps the name it has.
   const manager = activeCanvas()?.workspaceManagerTerminalId ?? null;
   const titles = new Map(agents.map((a) => [a.id, a.id === manager ? undefined : runtime[a.id]?.telemetry?.session_title]));
-  const changes = settleAgentNames(agents, usedNames(), titles);
+  const promptNames = new Map(
+    agents.map((a) => {
+      if (a.id === manager) return [a.id, null] as const;
+      const derived =
+        firstPromptNameFromMessages(transcripts[a.id]?.messages) ??
+        nameFromPrompt(runtime[a.id]?.telemetry?.first_user_prompt) ??
+        (a.initialPromptSent ? nameFromPrompt(a.initialPrompt) : null);
+      return [a.id, derived] as const;
+    }),
+  );
+  const changes = settleAgentNames(agents, usedNames(), titles, promptNames);
   // Names already given are remembered too: a workdesk from before this
   // keeps its agents' names out of reach of new ones once they close.
   const kept = agents.flatMap((a) => [a.agentName, a.customTitle?.trim()].filter((n): n is string => !!n));
@@ -83,6 +99,27 @@ export function keepAgentNamesSettled(): () => void {
     }),
     useTerminalRuntimeStore.subscribe((s, prev) => {
       if (s.terminals !== prev.terminals) settle();
+    }),
+    // Chat-mode agents have no terminal runtime; name them when their first real
+    // user message arrives or hydrates (skipping agents that already have a stable non-number name).
+    useManagerChatStore.subscribe((s, prev) => {
+      if (s.transcripts === prev.transcripts) return;
+      const agentsById = new Map(agentsIn(useProjectStore.getState().projects).map((a) => [a.id, a]));
+      for (const id of Object.keys(s.transcripts)) {
+        const nextMsgs = s.transcripts[id]?.messages;
+        const prevMsgs = prev.transcripts[id]?.messages;
+        if ((nextMsgs?.length ?? 0) === (prevMsgs?.length ?? 0)) continue;
+        const agent = agentsById.get(id);
+        if (!agent) continue;
+        if (agent.customTitle?.trim()) continue;
+        if (agent.agentName && agent.agentNameFrom && agent.agentNameFrom !== "number") continue;
+        // Only user messages can derive a prompt name.
+        const added = nextMsgs?.slice(prevMsgs?.length ?? 0) ?? [];
+        if (added.some((m) => m.role === "user")) {
+          settle();
+          return;
+        }
+      }
     }),
     // A workdesk switched to, or restored, settles its own names.
     useCanvasRegistryStore.subscribe((s, prev) => {

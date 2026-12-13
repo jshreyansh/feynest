@@ -2,7 +2,7 @@
    (src/index.css, "Shared corner language"): cards 14, controls 10, the message
    box 20, all squircle; the main action light, the rest quiet; colour only where
    it says something. Unlayered, as the other panels' styles are. */
-.tc-tk-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.tc-tk-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
 .tc-tk-scroll { min-height: 0; flex: 1; overflow-y: auto; }
 .tc-tk-columns-frame { position: relative; display: flex; min-height: 0; flex: 1; }
 .tc-tk-columns-frame::before, .tc-tk-columns-frame::after { content: ""; position: absolute; z-index: 1; top: 0; bottom: 0; width: 28px; opacity: 0; pointer-events: none; transition: opacity 120ms; }

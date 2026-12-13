@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { Activity, Brain } from "lucide-react";
+import { Activity, BarChart3, Brain } from "lucide-react";
 
 /**
  * The left rail's own glyphs (T-29), drawn on lucide's 24px grid at the rail's
@@ -118,6 +118,10 @@ export function MemoryIcon() {
 
 export function ActivityIcon() {
   return <Activity size={RAIL_ICON_SIZE} strokeWidth={RAIL_ICON_STROKE} aria-hidden="true" />;
+}
+
+export function UsageIcon() {
+  return <BarChart3 size={RAIL_ICON_SIZE} strokeWidth={RAIL_ICON_STROKE} aria-hidden="true" />;
 }
 
 /** The canvas: cards laid out freely. */

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentNameOf, agentNames, agentShortName, claimName, nameFromPrompt, nameNewAgent, settleAgentNames } from "../src/tasks/agentNames.ts";
+import { agentNameOf, agentNames, agentShortName, claimName, firstPromptNameFromMessages, nameFromPrompt, nameNewAgent, settleAgentNames } from "../src/tasks/agentNames.ts";
 
 const agent = (id: string, type: string, over: object = {}) => ({ id, type, title: type, ...over });
 
@@ -127,4 +127,104 @@ test("a name never comes back on the workdesk, even after its agent closed", () 
     { a: "Release notes", b: "Release notes" },
   );
   assert.deepEqual(twins.map((c) => c.agentName), ["Release notes", "Release notes 2"]);
+});
+
+test("manager/wire sender headers are stripped when deriving a name from a prompt", () => {
+  assert.equal(
+    nameFromPrompt("[From the workdesk manager] Please audit the login middleware"),
+    "Audit the login middleware",
+  );
+  assert.equal(
+    nameFromPrompt("[From Antigravity 3 (terminal 123), over a wire on the canvas] Fix blank terminal on switch"),
+    "Fix blank terminal on switch",
+  );
+});
+
+test("firstPromptNameFromMessages ignores assistant messages and vague openers, picking the first real user ask", () => {
+  assert.equal(firstPromptNameFromMessages([]), null);
+  assert.equal(
+    firstPromptNameFromMessages([
+      { role: "note", text: "Briefing" },
+      { role: "user", text: "hi" },
+      { role: "assistant", text: "Hello!" },
+      { role: "user", text: "ok" },
+    ]),
+    null,
+  );
+  assert.equal(
+    firstPromptNameFromMessages([
+      { role: "user", text: "hey" },
+      { role: "assistant", text: "How can I help?" },
+      { role: "user", text: "please debug why terminal goes blank" },
+      { role: "user", text: "also fix naming" },
+    ]),
+    "Debug why terminal goes blank",
+  );
+});
+
+test("numbered agents stay numbered while idle, upgrade on first real prompt, and yield to CLI session title later", () => {
+  const idle = agent("idle", "opencode", { agentName: "OpenCode 9", agentNameFrom: "number" as const });
+  const chatting = agent("chat", "claude", { agentName: "Claude 3", agentNameFrom: "number" as const });
+  const roleWorker = agent("role", "codex", { agentName: "QA Reviewer", agentNameFrom: "role" as const });
+  const custom = agent("custom", "claude", { agentName: "Claude 4", agentNameFrom: "number" as const, customTitle: "My Board" });
+
+  // No messages yet -> idle stays numbered, nothing changes.
+  assert.deepEqual(settleAgentNames([idle, chatting], ["OpenCode 9", "Claude 3"], new Map(), new Map()), []);
+
+  // First real message arrives for chatting, roleWorker, and custom; idle still untouched.
+  const promptNames = new Map<string, string | null>([
+    ["idle", null],
+    ["chat", "Debug terminal blank screen"],
+    ["role", "Should not overwrite role"],
+    ["custom", "Should not overwrite custom"],
+  ]);
+  const firstPass = settleAgentNames(
+    [idle, chatting, roleWorker, custom],
+    ["OpenCode 9", "Claude 3", "QA Reviewer", "Claude 4"],
+    new Map(),
+    promptNames,
+  );
+  assert.deepEqual(firstPass, [
+    { id: "chat", agentName: "Debug terminal blank screen", agentNameFrom: "prompt", agentNameBasis: "Debug terminal blank screen" },
+  ]);
+
+  // Once named from prompt, it stays stable (no churn) even if promptNames is passed again.
+  const upgraded = { ...chatting, ...firstPass[0] };
+  assert.deepEqual(
+    settleAgentNames([idle, upgraded], ["OpenCode 9", "Claude 3", "Debug terminal blank screen"], new Map(), promptNames),
+    [],
+  );
+
+  // If the CLI emits its own session_title later, "prompt" upgrades cleanly to "session".
+  const cliPass = settleAgentNames(
+    [idle, upgraded],
+    ["OpenCode 9", "Claude 3", "Debug terminal blank screen"],
+    new Map([["chat", "Fix mode-switch blank screen"]]),
+    promptNames,
+  );
+  assert.deepEqual(cliPass, [
+    { id: "chat", agentName: "Fix mode-switch blank screen", agentNameFrom: "session", agentNameBasis: "Fix mode-switch blank screen" },
+  ]);
+});
+
+test("nameNewAgent with promptName uses agentNameFrom=prompt so a session title can upgrade it later", () => {
+  const initial = nameNewAgent({ type: "claude", promptName: "Audit auth middleware" }, []);
+  assert.equal(initial.agentName, "Audit auth middleware");
+  assert.equal(initial.agentNameFrom, "prompt");
+
+  const spawned = agent("w1", "claude", initial);
+  const upgraded = settleAgentNames(
+    [spawned],
+    [initial.agentName],
+    new Map([["w1", "Auth Middleware Security Audit"]]),
+    new Map(),
+  );
+  assert.deepEqual(upgraded, [
+    {
+      id: "w1",
+      agentName: "Auth Middleware Security Audit",
+      agentNameFrom: "session",
+      agentNameBasis: "Auth Middleware Security Audit",
+    },
+  ]);
 });

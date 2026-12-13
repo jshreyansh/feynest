@@ -15,6 +15,21 @@ import { findCustomAgent } from "../stores/customAgentsStore";
 import { resolveTerminalRuntimeState } from "../stores/terminalRuntimeStateStore";
 import { findTerminal } from "./terminalLookup";
 import { folderIsThere, isMissingFolderError, noteMissingFolder } from "./missingFolders";
+import { destroyTerminalRuntimeAndWait, markTerminalAwakeNextStart } from "../terminal/terminalRuntimeStore";
+
+/** Serializes Terminal ↔ Chat transitions per terminal so rapid toggles never interleave. */
+const inFlightMoves = new Map<string, Promise<void>>();
+
+function runSerializedMove(terminalId: string, fn: () => Promise<void>): Promise<void> {
+  const prev = inFlightMoves.get(terminalId) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  inFlightMoves.set(terminalId, next);
+  return next.finally(() => {
+    if (inFlightMoves.get(terminalId) === next) {
+      inFlightMoves.delete(terminalId);
+    }
+  });
+}
 
 /**
  * Moving the workdesk manager between its terminal tile and the docked chat
@@ -157,24 +172,34 @@ export function runPendingMove(terminalId: string, busy: boolean, chatMode: bool
 }
 
 /** Moves the manager out of its tile and into the chat. */
-export async function moveManagerToChat(terminalId: string): Promise<void> {
-  const found = findTerminal(terminalId);
-  if (!found || !hasChatMode(found.terminal.type, found.terminal.customAgentId)) return;
-  // Stopping the tile's process first, so one owner holds the session.
-  useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, terminalId, true);
-  const ok = await startTerminalChat(terminalId);
-  if (!ok) useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, terminalId, false);
+export function moveManagerToChat(terminalId: string): Promise<void> {
+  return runSerializedMove(terminalId, async () => {
+    const found = findTerminal(terminalId);
+    if (!found || !hasChatMode(found.terminal.type, found.terminal.customAgentId)) return;
+    // Flip to chatMode first so no React effect resurrects the PTY while we tear it down,
+    // then wait for the outgoing PTY process to exit so only one owner holds the session.
+    useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, terminalId, true);
+    await destroyTerminalRuntimeAndWait(terminalId, { caller: "moveManagerToChat", reason: "terminal_moved_to_chat" });
+    const ok = await startTerminalChat(terminalId);
+    if (!ok) {
+      markTerminalAwakeNextStart(terminalId);
+      useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, terminalId, false);
+    }
+  });
 }
 
 /** Moves the manager back into its tile, which resumes the chat's session. */
-export async function moveManagerToTerminal(terminalId: string): Promise<void> {
-  const found = findTerminal(terminalId);
-  if (!found) return;
-  if (hasRunningChatJobs(terminalId) && !(await settleChatJobsBeforeLeaving(terminalId, "switch"))) return;
-  await window.feynest.chat.stop(terminalId);
-  const snapshot = await window.feynest.chat.snapshot(terminalId);
-  if (snapshot.sessionId) recordChatSession(terminalId, snapshot.sessionId);
-  useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, terminalId, false);
+export function moveManagerToTerminal(terminalId: string): Promise<void> {
+  return runSerializedMove(terminalId, async () => {
+    const found = findTerminal(terminalId);
+    if (!found) return;
+    if (hasRunningChatJobs(terminalId) && !(await settleChatJobsBeforeLeaving(terminalId, "switch"))) return;
+    await window.feynest.chat.stop(terminalId);
+    const snapshot = await window.feynest.chat.snapshot(terminalId);
+    if (snapshot.sessionId) recordChatSession(terminalId, snapshot.sessionId);
+    markTerminalAwakeNextStart(terminalId);
+    useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, terminalId, false);
+  });
 }
 
 /**

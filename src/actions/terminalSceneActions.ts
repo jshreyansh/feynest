@@ -37,6 +37,8 @@ interface CreateTerminalInSceneOptions {
   position?: { x: number; y: number };
   /** The agent's name, as the manager gave it (spawn_terminal `name`); see tasks/agentNames.ts. */
   role?: string;
+  /** Prompt-derived fallback name (`agentNameFrom: "prompt"`), yields to session title later. */
+  promptName?: string;
   /** Optional Named Harness Profile id (T-98). */
   profileId?: string;
   /** Optional Custom CLI / ACP Registry agent id (T-99). */
@@ -69,9 +71,10 @@ export function addTerminalToScene(
   worktreeId: string,
   terminal: TerminalData,
   role?: string,
+  promptName?: string,
 ): TerminalData {
   // An agent gets its one name here, as it goes on the workdesk.
-  const named = withAgentName(terminal, role);
+  const named = withAgentName(terminal, role, promptName);
   useProjectStore.getState().addTerminal(projectId, worktreeId, named);
   return named;
 }
@@ -138,6 +141,7 @@ export function createTerminalInScene({
   axiom,
   position,
   role,
+  promptName,
   profileId,
   customAgentId,
   accountId,
@@ -204,7 +208,7 @@ export function createTerminalInScene({
     }
   }
 
-  const created = addTerminalToScene(projectId, worktreeId, placedTerminal, role);
+  const created = addTerminalToScene(projectId, worktreeId, placedTerminal, role, promptName);
   // In the board section it opened in, if any.
   tileDropped(created.id, { x: placement.x, y: placement.y, w: placedTerminal.width, h: placedTerminal.height });
 

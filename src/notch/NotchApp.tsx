@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   computeNotchShapeMetrics,
+  NOTCH_SHADOW_BLUR,
+  NOTCH_SHADOW_OFFSET_Y,
+  NOTCH_WING_MIN_WIDTH,
   type NotchAgentSummary,
   type NotchDrawerTab,
   type NotchJumpTarget,
@@ -209,6 +212,51 @@ export const NotchApp: React.FC = () => {
     }
   }, [chatThread?.messages.length, chatThread?.tailLines.length, activeChatTerminalId]);
 
+  const [switchUndo, setSwitchUndo] = useState<{
+    previousDefaultId: string;
+    message: string;
+  } | null>(null);
+  const switchUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleNotchSwitchAccount = useCallback(async (accountId: string) => {
+    const res = await window.feynest.notch?.switchAccount?.(accountId);
+    if (res?.ok && res.previousDefaultId && res.newLabel) {
+      if (switchUndoTimerRef.current) clearTimeout(switchUndoTimerRef.current);
+      const harnessName =
+        res.harness === "claude"
+          ? "Claude"
+          : res.harness === "codex"
+            ? "Codex"
+            : res.harness === "antigravity"
+              ? "Antigravity"
+              : "Agent";
+      setSwitchUndo({
+        previousDefaultId: res.previousDefaultId,
+        message:
+          res.harness === "antigravity"
+            ? `Active Antigravity sign-in → ${res.newLabel}`
+            : `New ${harnessName} launches → ${res.newLabel} (running chats unchanged)`,
+      });
+      switchUndoTimerRef.current = setTimeout(() => {
+        setSwitchUndo(null);
+      }, 5000);
+    }
+  }, []);
+
+  const handleNotchUndoSwitch = useCallback(async () => {
+    if (!switchUndo) return;
+    const prevId = switchUndo.previousDefaultId;
+    if (switchUndoTimerRef.current) clearTimeout(switchUndoTimerRef.current);
+    setSwitchUndo(null);
+    await window.feynest.notch?.switchAccount?.(prevId);
+  }, [switchUndo]);
+
+  useEffect(() => {
+    return () => {
+      if (switchUndoTimerRef.current) clearTimeout(switchUndoTimerRef.current);
+    };
+  }, []);
+
   const setInteractiveFocus = useCallback((focused: boolean) => {
     void window.feynest.notch?.setInteractiveFocus(focused);
   }, []);
@@ -274,6 +322,31 @@ export const NotchApp: React.FC = () => {
     }
   };
 
+  // Suppress CSS morph transition for 1 frame whenever switching displays or notch mode
+  const [suppressAnim, setSuppressAnim] = useState(false);
+  const prevDisplayKeyRef = useRef<string | null>(null);
+  const displayKey = snapshot
+    ? `${snapshot.geometry.displayId}:${snapshot.geometry.hasNotch ? "1" : "0"}:${snapshot.geometry.source}`
+    : null;
+
+  useEffect(() => {
+    if (!displayKey) return;
+    if (prevDisplayKeyRef.current !== null && prevDisplayKeyRef.current !== displayKey) {
+      setSuppressAnim(true);
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setSuppressAnim(false));
+      });
+      prevDisplayKeyRef.current = displayKey;
+      return () => {
+        cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+      };
+    }
+    prevDisplayKeyRef.current = displayKey;
+    return undefined;
+  }, [displayKey]);
+
   const groupedMessages = useMemo(
     () => (chatThread ? groupChatMessages(chatThread.messages) : []),
     [chatThread],
@@ -287,7 +360,8 @@ export const NotchApp: React.FC = () => {
   const hasNotch = geometry.hasNotch;
   const hasActivity = runningCount > 0 || urgentCount > 0;
   const metrics = computeNotchShapeMetrics(geometry, surface, hasActivity);
-  const bezelHeight = Math.max(geometry.notchHeight, 32);
+  const compactRightWing = hasNotch && metrics.wingWidth < NOTCH_WING_MIN_WIDTH;
+  const pillOrbitSize = metrics.bandHeight <= 26 ? 17 : metrics.bandHeight <= 29 ? 19 : 21;
   const isPill = surface === "pill";
   const isPeek = surface === "peek";
   const isDrawer = surface === "drawer";
@@ -393,30 +467,46 @@ export const NotchApp: React.FC = () => {
   );
 
   return (
-    <div className="notch-canvas">
+    <div
+      className={`notch-canvas ${suppressAnim ? "notch-no-anim" : ""}`}
+      style={
+        {
+          "--n-shadow-y": `${NOTCH_SHADOW_OFFSET_Y}px`,
+          "--n-shadow-blur": `${NOTCH_SHADOW_BLUR}px`,
+        } as React.CSSProperties
+      }
+    >
       <div
-        className={`notch-island-outer ${!isPill ? "notch-island-outer--lifted" : ""}`}
+        className={[
+          "notch-island-outer",
+          !isPill ? "notch-island-outer--lifted" : "",
+          !hasNotch ? "notch-island-outer--external" : "",
+        ].filter(Boolean).join(" ")}
         style={{ marginTop: metrics.topOffset }}
       >
-        {hasNotch && <NotchEar side="left" size={metrics.earSize} />}
+        <NotchEar side="left" size={metrics.earSize} />
 
         <div
           className={[
             "notch-island",
-            hasNotch ? "notch-island--notched" : "notch-island--floating",
+            "notch-island--top-flush",
+            hasNotch ? "notch-island--notched" : "notch-island--external",
             `notch-island--${surface}`,
           ].join(" ")}
           style={{
             width: metrics.bodyWidth,
             height: metrics.height,
           }}
-          data-notch-surface={isPill ? (hasNotch ? "pill-notched" : "pill-floating") : surface}
+          data-notch-surface={isPill ? (hasNotch ? "pill-notched" : "pill-external") : surface}
+          data-notch-source={geometry.source}
+          data-notch-display={geometry.displayId}
           onClick={isPill ? openFromPill : undefined}
         >
-          {/* ========== TOP BEZEL BAND (Hardware-merged at y = 0, flanking physical camera cutout) ========== */}
+          {/* ========== TOP BEZEL BAND (Flush at y = 0; flanks physical camera cutout on notched displays) ========== */}
           <div
             className={`notch-band ${isDrawer ? "notch-band--drawer" : ""}`}
-            style={{ height: isPill && !hasNotch ? metrics.height : bezelHeight }}
+            style={{ height: metrics.bandHeight }}
+            role={isDrawer ? "tablist" : undefined}
           >
             {isPill && (
               <>
@@ -425,7 +515,7 @@ export const NotchApp: React.FC = () => {
                     <span className="n-pill-metric">
                       {runningCount > 0 && pillLogos.length === 1 ? (
                         <>
-                          <NotchOrbit icon={pillLogos[0]} size={21} />
+                          <NotchOrbit icon={pillLogos[0]} size={pillOrbitSize} />
                           <span>{runningCount}</span>
                         </>
                       ) : (
@@ -441,7 +531,7 @@ export const NotchApp: React.FC = () => {
                           )}
                           {runningCount > 0 && (
                             <>
-                              <NotchOrbit size={16} />
+                              <NotchOrbit size={15} />
                               <span>{runningCount}</span>
                             </>
                           )}
@@ -459,8 +549,8 @@ export const NotchApp: React.FC = () => {
                   )}
                 </div>
 
-                {hasNotch && (
-                  <div className="notch-cutout" style={{ width: geometry.notchWidth }} />
+                {metrics.cutoutWidth > 0 && (
+                  <div className="notch-cutout" style={{ width: metrics.cutoutWidth }} />
                 )}
 
                 <div className="notch-wing notch-wing--right">
@@ -516,14 +606,16 @@ export const NotchApp: React.FC = () => {
                   </span>
                 </div>
 
-                {hasNotch && (
-                  <div className="notch-cutout" style={{ width: geometry.notchWidth }} />
+                {metrics.cutoutWidth > 0 && (
+                  <div className="notch-cutout" style={{ width: metrics.cutoutWidth }} />
                 )}
 
                 <div className="notch-wing notch-wing--right">
-                  <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--n-brass)" }}>
-                    Needs you
-                  </span>
+                  {metrics.wingWidth >= 140 && (
+                    <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--n-brass)" }}>
+                      Needs you
+                    </span>
+                  )}
                   <PingDot />
                   {pending.length > 1 && (
                     <span className="notch-cap-badge" style={{ marginLeft: 2 }}>
@@ -545,7 +637,7 @@ export const NotchApp: React.FC = () => {
             {isDrawer && (
               hasNotch ? (
                 <>
-                  <div className="notch-wing notch-wing--left" role="tablist">
+                  <div className="notch-wing notch-wing--left">
                     <button
                       type="button"
                       role="tab"
@@ -568,6 +660,11 @@ export const NotchApp: React.FC = () => {
                         <span className="notch-cap-badge">{agents.length}</span>
                       )}
                     </button>
+                  </div>
+
+                  <div className="notch-cutout" style={{ width: metrics.cutoutWidth }} />
+
+                  <div className="notch-wing notch-wing--right">
                     <button
                       type="button"
                       role="tab"
@@ -580,21 +677,19 @@ export const NotchApp: React.FC = () => {
                         <span className="notch-cap-badge notch-cap-badge--warn">{urgentCount}</span>
                       )}
                     </button>
-                  </div>
-
-                  <div className="notch-cutout" style={{ width: geometry.notchWidth + 6 }} />
-
-                  <div className="notch-wing notch-wing--right">
                     <button
                       type="button"
                       role="tab"
                       aria-selected={!showingSubMiniChat && snapshot.activeTab === "usage"}
+                      aria-label="Usage"
+                      title="Usage"
                       className={`notch-cap-tab ${!showingSubMiniChat && snapshot.activeTab === "usage" ? "notch-cap-tab--active" : ""}`}
                       onClick={() => selectTab("usage")}
                     >
-                      <IconGauge size={11} /> Usage
+                      <IconGauge size={11} />
+                      {!compactRightWing && " Usage"}
                     </button>
-                    <span className="n-bezel-sep" />
+                    {!compactRightWing && <span className="n-bezel-sep" />}
                     <button
                       type="button"
                       className="notch-icon-btn"
@@ -615,7 +710,7 @@ export const NotchApp: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <div className="notch-wing notch-wing--left" role="tablist">
+                  <div className="notch-wing notch-wing--left">
                     <button
                       type="button"
                       role="tab"
@@ -970,6 +1065,36 @@ export const NotchApp: React.FC = () => {
                         </button>
                       </div>
 
+                      {switchUndo && (
+                        <div
+                          role="status"
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            padding: "6px 10px",
+                            borderRadius: 10,
+                            background: "rgba(255,255,255,0.08)",
+                            border: "1px solid rgba(255,255,255,0.14)",
+                            fontSize: 11,
+                            color: "var(--n-ink)",
+                          }}
+                        >
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {switchUndo.message}
+                          </span>
+                          <button
+                            type="button"
+                            className="notch-btn notch-btn--ghost"
+                            style={{ padding: "2px 7px", fontSize: 10.5, fontWeight: 600 }}
+                            onClick={() => void handleNotchUndoSwitch()}
+                          >
+                            Undo
+                          </button>
+                        </div>
+                      )}
+
                       {usage.length === 0 ? (
                         <div className="notch-empty">
                           <div style={{ fontWeight: 600, color: "var(--n-ink)" }}>
@@ -1003,21 +1128,61 @@ export const NotchApp: React.FC = () => {
                                     {row.label}
                                   </span>
                                 </div>
-                                <span
-                                  className={`notch-tag ${
-                                    row.status === "limited"
-                                      ? "notch-tag--coral"
+                                <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                                  {row.canSwitchDefault && row.accountId && (
+                                    row.isDefault ? (
+                                      <span
+                                        style={{
+                                          fontSize: 9.8,
+                                          fontWeight: 600,
+                                          padding: "2px 6px",
+                                          borderRadius: 999,
+                                          background: "rgba(212, 162, 78, 0.16)",
+                                          color: "#e5b869",
+                                        }}
+                                      >
+                                        Default
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="notch-btn notch-btn--ghost"
+                                        style={{ padding: "2px 6px", fontSize: 10 }}
+                                        title="Use for new launches (running chats stay bound)"
+                                        onClick={() => void handleNotchSwitchAccount(row.accountId!)}
+                                      >
+                                        Use next
+                                      </button>
+                                    )
+                                  )}
+                                  {row.stale && (
+                                    <span
+                                      className="notch-tag"
+                                      style={{
+                                        background: "rgba(228, 226, 223, 0.08)",
+                                        color: "var(--n-ink-2)",
+                                      }}
+                                      title="Live quota fetch failed; showing last cached snapshot"
+                                    >
+                                      Cached
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`notch-tag ${
+                                      row.status === "limited"
+                                        ? "notch-tag--coral"
+                                        : row.status === "warning"
+                                          ? "notch-tag--amber"
+                                          : "notch-tag--sage"
+                                    }`}
+                                  >
+                                    {row.status === "limited"
+                                      ? "Limited"
                                       : row.status === "warning"
-                                        ? "notch-tag--amber"
-                                        : "notch-tag--sage"
-                                  }`}
-                                >
-                                  {row.status === "limited"
-                                    ? "Limited"
-                                    : row.status === "warning"
-                                      ? "Near limit"
-                                      : "OK"}
-                                </span>
+                                        ? "Near limit"
+                                        : "OK"}
+                                  </span>
+                                </div>
                               </div>
                               {row.windows.map((win, idx) => {
                                 const pct = Math.max(0, Math.min(100, Math.round(win.usedPercent ?? 0)));
@@ -1069,7 +1234,7 @@ export const NotchApp: React.FC = () => {
           )}
         </div>
 
-        {hasNotch && <NotchEar side="right" size={metrics.earSize} />}
+        <NotchEar side="right" size={metrics.earSize} />
       </div>
     </div>
   );

@@ -611,6 +611,37 @@ export class ChatEngine {
     driver?.stop();
   }
 
+  /**
+   * Stops the agent and waits briefly for its child process to exit so session
+   * files / SQLite locks flush cleanly before a terminal PTY resumes the same
+   * session. Never hangs past `timeoutMs`.
+   */
+  async stopAndWait(terminalId: string, timeoutMs = 1500): Promise<void> {
+    const driver = this.sessions.get(terminalId)?.driver;
+    const wait = driver?.waitForExit;
+    this.stop(terminalId);
+    if (!wait) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
+    try {
+      await Promise.race([
+        wait.catch(() => {}),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, timeoutMs);
+        }),
+      ]);
+      if (timedOut) {
+        this.deps.log?.(`chat-engine: ${terminalId} did not exit within ${timeoutMs}ms; sending SIGKILL`);
+        driver?.forceKill?.();
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   /** Forgets a manager entirely (its terminal was closed). */
   forget(terminalId: string): void {
     this.deps.modes?.setChat?.(terminalId, null);
@@ -637,6 +668,7 @@ export class ChatEngine {
     agent: ChatAgent;
     profileId?: string;
     customAgentId?: string;
+    accountId?: string;
     cwd: string;
     running: boolean;
     turnRunning: boolean;
@@ -650,6 +682,7 @@ export class ChatEngine {
       agent: ChatAgent;
       profileId?: string;
       customAgentId?: string;
+      accountId?: string;
       cwd: string;
       running: boolean;
       turnRunning: boolean;
@@ -664,6 +697,7 @@ export class ChatEngine {
         agent: session.agent,
         ...(session.profileId ? { profileId: session.profileId } : {}),
         ...(session.customAgentId ? { customAgentId: session.customAgentId } : {}),
+        ...(session.accountId ? { accountId: session.accountId } : {}),
         cwd: session.cwd,
         running: session.driver != null,
         turnRunning: session.control.running,

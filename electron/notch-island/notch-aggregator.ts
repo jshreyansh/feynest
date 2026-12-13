@@ -22,6 +22,7 @@ import {
   summarizeApprovalHeadline,
   type NotchAgentStatus,
   type NotchAgentSummary,
+  type NotchAnswerTaskResult,
   type NotchDrawerTab,
   type NotchDisplayGeometry,
   type NotchJumpTarget,
@@ -69,6 +70,12 @@ export interface NotchAggregatorDeps {
   jumpToTarget: (target: NotchJumpTarget) => void;
   /** Optional lazy quota fetchers for Usage tab. */
   fetchExternalQuotas?: () => Promise<NotchUsageRow[]>;
+  /** Optional account metadata lookup so live ChatEngine quota rows use `account:<id>` (T-105). */
+  describeAccount?: (accountId: string) => {
+    label: string;
+    isDefault: boolean;
+    canSwitchDefault: boolean;
+  } | null;
   now?: () => number;
 }
 
@@ -332,17 +339,31 @@ export class NotchAggregator {
                 : []),
             ];
         if (windows.length > 0) {
-          const scopeId = session.profileId
-            ? `profile:${session.profileId}`
-            : session.customAgentId
-              ? `custom:${session.customAgentId}`
-              : `harness:${session.agent}`;
+          const acctMeta = session.accountId ? this.deps.describeAccount?.(session.accountId) : null;
+          const scopeId = session.accountId
+            ? `account:${session.accountId}`
+            : session.profileId
+              ? `profile:${session.profileId}`
+              : session.customAgentId
+                ? `custom:${session.customAgentId}`
+                : `harness:${session.agent}`;
+          const rowLabel =
+            acctMeta && acctMeta.canSwitchDefault
+              ? `${harnessLabel} · ${acctMeta.label}`
+              : harnessLabel;
           usageById.set(scopeId, {
             id: scopeId,
-            label: harnessLabel,
+            label: rowLabel,
             harness: session.agent,
             status: session.limit.status,
             windows,
+            ...(session.accountId
+              ? {
+                  accountId: session.accountId,
+                  isDefault: acctMeta?.isDefault ?? false,
+                  canSwitchDefault: acctMeta?.canSwitchDefault ?? false,
+                }
+              : {}),
           });
         }
       }
@@ -443,12 +464,19 @@ export class NotchAggregator {
       });
     }
 
-    // 4. Workdesk Task asks (`question`, `approve`, `allow` when not already surfaced directly)
-    const tasks: Task[] = this.deps.taskStore.all();
+    const activeWorkdesk = this.deps.getActiveWorkdesk();
+    // 4. Active-workdesk Task asks: ONLY actionable, unanswered decisions & approvals.
+    // Non-answerable notices (`stuck`, `check`, `allow`), closed tasks, and other workdesks stay on their Task Board.
+    const tasks: Task[] = activeWorkdesk.id
+      ? typeof this.deps.taskStore.list === "function"
+        ? this.deps.taskStore.list(activeWorkdesk.id)
+        : this.deps.taskStore.all().filter((t) => t.workdesk === activeWorkdesk.id)
+      : [];
     for (const task of tasks) {
+      if (task.closed) continue;
       for (const req of task.requests) {
-        // Avoid duplicating a permission already shown as a richer live chat_approval / terminal_prompt.
-        if (req.kind === "allow" && req.by && terminalsWithDirectAsk.has(req.by)) continue;
+        if (req.answer) continue;
+        if (req.kind !== "decide" && req.kind !== "approve") continue;
         const id = `task_ask:${task.workdesk}:${task.id}:${req.id}`;
         pending.push({
           kind: "task_ask",
@@ -460,6 +488,7 @@ export class NotchAggregator {
           requestId: req.id,
           requestKind: req.kind,
           text: cleanShort(req.text, 160),
+          ...(req.why ? { why: cleanShort(req.why, 140) } : {}),
           ...(req.options?.length ? { options: req.options.map((o) => o.label) } : {}),
           createdAt: this.firstSeen(id),
         });
@@ -501,7 +530,6 @@ export class NotchAggregator {
     }
 
     const runningCount = agents.filter((a) => a.status === "running").length;
-    const activeWorkdesk = this.deps.getActiveWorkdesk();
 
     const snapshot: NotchSnapshot = {
       surface: state.surface,
@@ -647,12 +675,18 @@ export class NotchAggregator {
     return this.deps.answerBrowserAsk(askId, answer);
   }
 
-  answerTaskAsk(workdesk: string, taskId: string, requestId: string, text: string): boolean {
+  async answerTaskAsk(
+    workdesk: string,
+    taskId: string,
+    requestId: string,
+    text: string,
+  ): Promise<NotchAnswerTaskResult> {
     try {
-      this.deps.taskRunner.answer(workdesk, taskId, requestId, text, "user");
-      return true;
-    } catch {
-      return false;
+      await this.deps.taskRunner.answer(workdesk, taskId, requestId, text, "user");
+      return { ok: true };
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : "Couldn't submit reply.";
+      return { ok: false, error: message };
     }
   }
 

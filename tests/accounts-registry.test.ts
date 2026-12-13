@@ -9,10 +9,13 @@ import {
   buildAccountEnv,
   canonicalAccountIdentityKey,
   computeAccountStatus,
+  parseAgyLoginStatusOutput,
   parseClaudeAuthStatusJson,
   resolveEffectiveAccountId,
   systemAccountId,
 } from "../shared/accounts.ts";
+import { parseAntigravityUsage } from "../electron/antigravity-quota-fetcher.ts";
+import { antigravityEnvForHome } from "../electron/accounts/account-inspector.ts";
 import { claudeKeychainServiceName } from "../electron/quota-fetcher.ts";
 import { parseCodexQuotaFromContent } from "../electron/codex-quota-fetcher.ts";
 import {
@@ -341,7 +344,7 @@ test("AccountRegistry handles homeDir migration, duplicate org detection, same-e
     );
 
     // 3. Switch default -> new launches bind to new default, old session retains old accountId & distinct limit scope
-    const sw = registry.setDefault(add2.account.id, "Test");
+    const sw = await registry.setDefault(add2.account.id, "Test");
     assert.equal(sw.ok, true);
     assert.equal(registry.getDefaultAccountId("claude"), add2.account.id);
     assert.notEqual(
@@ -562,4 +565,303 @@ test("sessionReaderModel detects isolated account Claude/Codex session files and
   assert.equal(accountIdOfSessionFile(sysClaude), "system:claude");
   assert.equal(agentOfSessionFile(sysCodex), "codex");
   assert.equal(accountIdOfSessionFile(sysCodex), "system:codex");
+});
+
+test("parseAgyLoginStatusOutput and parseAntigravityUsage handle Google OAuth status and 100%-remaining omitted reset_time", () => {
+  const signedIn = parseAgyLoginStatusOutput("Signed in as alice@example.com (Google OAuth).\n");
+  assert.equal(signedIn.loggedIn, true);
+  assert.equal(signedIn.email, "alice@example.com");
+  assert.equal(signedIn.authMethod, "Google OAuth");
+
+  const signedOut = parseAgyLoginStatusOutput("", "Error: not signed in; run 'agy login' to sign in\n");
+  assert.equal(signedOut.loggedIn, false);
+
+  const usageJson = JSON.stringify({
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              { window: "5h", remaining_fraction: 0.87, reset_time: "2099-01-01T05:00:00Z" },
+              { window: "weekly", remaining_fraction: 0.76, reset_time: "2099-01-07T00:00:00Z" },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              { window: "5h", remaining_fraction: 1 },
+              { window: "weekly", remaining_fraction: 0.5, reset_time: "2099-01-07T00:00:00Z" },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const groups = parseAntigravityUsage(usageJson, 12345);
+  assert.ok(groups);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[1].name, "Claude and GPT models");
+  assert.equal(groups[1].quota.fiveHour.utilization, 0);
+  assert.equal(groups[1].quota.fiveHour.resetsAt, "");
+  assert.equal(groups[1].quota.sevenDay.utilization, 0.5);
+});
+
+test("antigravityEnvForHome always forces file-backed token storage for vault homes (preventing macOS Keychain Not Found dialogs)", () => {
+  const realHome = makeTempDir("feynest-agy-env-");
+  try {
+    // Vault home: always sets HOME + AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+    assert.deepEqual(antigravityEnvForHome("/tmp/agy-vault-1", realHome), {
+      HOME: "/tmp/agy-vault-1",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    });
+
+    // Live home without token file: omits override so Keychain-only sign-in is still detected
+    assert.deepEqual(antigravityEnvForHome(undefined, realHome), {});
+
+    // Live home with alwaysForceFileStorage (guided re-auth): forces file storage
+    assert.deepEqual(antigravityEnvForHome(undefined, realHome, { alwaysForceFileStorage: true }), {
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    });
+
+    // Live home once token file exists: forces file storage so active slot isn't shadowed by stale Keychain entry
+    const liveToken = path.join(realHome, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+    fs.mkdirSync(path.dirname(liveToken), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(liveToken, "{}", { mode: 0o600 });
+    assert.deepEqual(antigravityEnvForHome(undefined, realHome), {
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    });
+  } finally {
+    fs.rmSync(realHome, { recursive: true, force: true });
+  }
+});
+
+test("AccountRegistry manages Antigravity multi-account active-slot vault: isolated login, backup-before-swap, rollback, and delete guard", async () => {
+  const feynestDir = makeTempDir("feynest-agy-reg-");
+  const fakeHome = makeTempDir("feynest-agy-home-");
+  try {
+    const liveTokenPath = path.join(fakeHome, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+    fs.mkdirSync(path.dirname(liveTokenPath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(liveTokenPath, "TOKEN_PRIMARY_V1", { mode: 0o600 });
+
+    const tokenToEmail = (filePath: string): string | null => {
+      if (!fs.existsSync(filePath)) return null;
+      const raw = fs.readFileSync(filePath, "utf8").trim();
+      if (raw.startsWith("TOKEN_PRIMARY")) return "primary@gmail.com";
+      if (raw.startsWith("TOKEN_WORK")) return "work@company.com";
+      if (raw.startsWith("TOKEN_BROKEN")) return null;
+      return null;
+    };
+
+    const quotaHub = new QuotaHub({
+      fetchAntigravity: async (vaultHome) => {
+        const tokenFile = path.join(vaultHome || fakeHome, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+        const email = tokenToEmail(tokenFile);
+        if (!email) return { ok: false, rateLimited: false };
+        const util = email === "work@company.com" ? 0.15 : 0.65;
+        return {
+          ok: true,
+          groups: [
+            {
+              name: "Gemini Models",
+              quota: {
+                fiveHour: { utilization: util, resetsAt: "2099-01-01T05:00:00Z" },
+                sevenDay: { utilization: util, resetsAt: "2099-01-07T00:00:00Z" },
+                fetchedAt: 1000,
+              },
+            },
+          ],
+        };
+      },
+    });
+
+    const registry = new AccountRegistry({
+      feynestDir,
+      homeDir: fakeHome,
+      quotaHub,
+      inspectReadOnly: async () => [],
+      inspectIdentity: async (harness, configDir) => {
+        if (harness !== "antigravity") return { loggedIn: false, status: "signed_out" };
+        const tokenFile = path.join(configDir || fakeHome, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+        const email = tokenToEmail(tokenFile);
+        return email
+          ? { loggedIn: true, email, authMethod: "Google OAuth", apiProvider: "google", status: "connected" }
+          : { loggedIn: false, status: "signed_out" };
+      },
+      runLogin: async ({ harness, configDir }) => {
+        assert.equal(harness, "antigravity");
+        assert.ok(configDir, "adding second Antigravity account must use isolated vault dir, never live HOME");
+        const vaultToken = path.join(configDir, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+        fs.mkdirSync(path.dirname(vaultToken), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(vaultToken, "TOKEN_WORK_V1", { mode: 0o600 });
+        return {
+          ok: true,
+          identity: {
+            loggedIn: true,
+            email: "work@company.com",
+            authMethod: "Google OAuth",
+            apiProvider: "google",
+            status: "connected",
+          },
+        };
+      },
+      runLogout: async () => true,
+    });
+
+    // 1. Refresh discovers primary live login and backs it up into system-default vault
+    const snap1 = await registry.refreshAll({ forceQuota: true });
+    const sysAgy = snap1.accounts.find((a) => a.id === "system:antigravity");
+    assert.ok(sysAgy);
+    assert.equal(sysAgy.email, "primary@gmail.com");
+    assert.equal(sysAgy.isDefault, true);
+    assert.equal(sysAgy.quota?.fiveHour.utilization, 0.65);
+
+    // 2. Add second Antigravity account -> live token stays UNTOUCHED!
+    const added = await registry.addAccountGuided({ harness: "antigravity", label: "Work Google" });
+    assert.equal(added.ok, true);
+    assert.ok(added.account);
+    assert.equal(added.account.email, "work@company.com");
+    assert.equal(fs.readFileSync(liveTokenPath, "utf8"), "TOKEN_PRIMARY_V1");
+    assert.equal(added.account.quota?.fiveHour.utilization, 0.15);
+
+    // Duplicate email rejected cleanly
+    const dup = await registry.addAccountGuided({ harness: "antigravity", label: "Work Again" });
+    assert.equal(dup.ok, false);
+    assert.equal(dup.errorCode, "duplicate_identity");
+
+    // 3. Simulate live token refresh on primary, then switch to Work -> primary's refreshed token is preserved in vault!
+    fs.writeFileSync(liveTokenPath, "TOKEN_PRIMARY_REFRESHED", { mode: 0o600 });
+    const swWork = await registry.setDefault(added.account.id, "Settings");
+    assert.equal(swWork.ok, true);
+    assert.equal(fs.readFileSync(liveTokenPath, "utf8"), "TOKEN_WORK_V1");
+    assert.equal(registry.getDefaultAccountId("antigravity"), added.account.id);
+
+    // 4. Cannot remove the currently active Antigravity account
+    const blockedRemove = await registry.removeAccount(added.account.id);
+    assert.equal(blockedRemove.ok, false);
+    assert.match(blockedRemove.error ?? "", /Switch to another Antigravity account first/i);
+
+    // 5. Switch back to primary -> restores TOKEN_PRIMARY_REFRESHED!
+    const swPrimary = await registry.setDefault("system:antigravity", "Notch");
+    assert.equal(swPrimary.ok, true);
+    assert.equal(fs.readFileSync(liveTokenPath, "utf8"), "TOKEN_PRIMARY_REFRESHED");
+    assert.equal(registry.getDefaultAccountId("antigravity"), "system:antigravity");
+
+    // 6. Rollback safety: if target vault token fails post-swap verification, previous live token is restored!
+    const workRaw = registry.getAccount(added.account.id)!;
+    const workVaultToken = path.join(workRaw.configDir!, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+    fs.writeFileSync(workVaultToken, "TOKEN_BROKEN", { mode: 0o600 });
+    const failedSwap = await registry.setDefault(added.account.id, "Settings");
+    assert.equal(failedSwap.ok, false);
+    assert.equal(fs.readFileSync(liveTokenPath, "utf8"), "TOKEN_PRIMARY_REFRESHED");
+    assert.equal(registry.getDefaultAccountId("antigravity"), "system:antigravity");
+
+    // 7. Folder defaults rejected cleanly for active-slot harness
+    const folderErr = registry.setFolderDefault(fakeHome, "antigravity", added.account.id);
+    assert.equal(folderErr.ok, false);
+
+    // 8. Now that Work is inactive, removing it succeeds without touching live primary token!
+    const removed = await registry.removeAccount(added.account.id);
+    assert.equal(removed.ok, true);
+    assert.equal(fs.readFileSync(liveTokenPath, "utf8"), "TOKEN_PRIMARY_REFRESHED");
+  } finally {
+    fs.rmSync(feynestDir, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test("AccountRegistry swaps mixed legacy and unified Antigravity auth bundles without leaving stale session flags", async () => {
+  const feynestDir = makeTempDir("feynest-agy-uni-");
+  const fakeHome = makeTempDir("feynest-agy-uni-home-");
+  try {
+    const liveLegacy = path.join(fakeHome, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+    const liveUnified = path.join(fakeHome, ".gemini", "antigravity-cli", "antigravity-unified-oauth-token");
+    const liveFlag = path.join(fakeHome, ".gemini", "antigravity-cli", "antigravity-unified-session");
+    fs.mkdirSync(path.dirname(liveLegacy), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(liveLegacy, "LEGACY_PRIMARY", { mode: 0o600 });
+
+    const inspectHome = (home: string) => {
+      const uni = path.join(home, ".gemini", "antigravity-cli", "antigravity-unified-oauth-token");
+      const flag = path.join(home, ".gemini", "antigravity-cli", "antigravity-unified-session");
+      const leg = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+      if (fs.existsSync(flag) && fs.existsSync(uni)) {
+        const raw = fs.readFileSync(uni, "utf8");
+        if (raw === "UNIFIED_WORK") return "work@company.com";
+        return null;
+      }
+      if (fs.existsSync(leg) && fs.readFileSync(leg, "utf8") === "LEGACY_PRIMARY") {
+        return "primary@gmail.com";
+      }
+      return null;
+    };
+
+    const registry = new AccountRegistry({
+      feynestDir,
+      homeDir: fakeHome,
+      quotaHub: new QuotaHub({
+        fetchAntigravity: async () => ({
+          ok: true,
+          groups: [
+            {
+              name: "Gemini Models",
+              quota: {
+                fiveHour: { utilization: 0.1, resetsAt: "2099-01-01T05:00:00Z" },
+                sevenDay: { utilization: 0.2, resetsAt: "2099-01-07T00:00:00Z" },
+                fetchedAt: Date.now(),
+              },
+            },
+          ],
+        }),
+      }),
+      inspectIdentity: async (harness, configDir) => {
+        if (harness !== "antigravity") return { loggedIn: false, status: "signed_out" };
+        const email = inspectHome(configDir ?? fakeHome);
+        return email
+          ? { loggedIn: true, email, authMethod: "Google OAuth", apiProvider: "google", status: "connected" }
+          : { loggedIn: false, status: "signed_out" };
+      },
+      inspectReadOnly: async () => [],
+      runLogin: async (input) => {
+        // Unified login writes antigravity-unified-oauth-token + antigravity-unified-session (NOT legacy antigravity-oauth-token).
+        const cliDir = path.join(input.configDir!, ".gemini", "antigravity-cli");
+        fs.mkdirSync(cliDir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(cliDir, "antigravity-unified-oauth-token"), "UNIFIED_WORK", { mode: 0o600 });
+        fs.writeFileSync(path.join(cliDir, "antigravity-unified-session"), "1\n", { mode: 0o600 });
+        return {
+          ok: true,
+          identity: {
+            loggedIn: true,
+            email: "work@company.com",
+            authMethod: "Google OAuth",
+            apiProvider: "google",
+            status: "connected",
+          },
+        };
+      },
+    });
+
+    await registry.refreshAll();
+    const added = await registry.addAccountGuided({ harness: "antigravity", label: "Unified Work" });
+    assert.equal(added.ok, true);
+    assert.ok(added.account);
+
+    // Switch legacy -> unified: unified token + flag installed, legacy token cleaned up!
+    const toWork = await registry.setDefault(added.account.id, "Settings");
+    assert.equal(toWork.ok, true);
+    assert.equal(fs.existsSync(liveUnified), true);
+    assert.equal(fs.existsSync(liveFlag), true);
+    assert.equal(fs.existsSync(liveLegacy), false);
+
+    // Switch unified -> legacy: legacy token restored, unified token + flag cleaned up!
+    const toPrimary = await registry.setDefault("system:antigravity", "Notch");
+    assert.equal(toPrimary.ok, true);
+    assert.equal(fs.existsSync(liveLegacy), true);
+    assert.equal(fs.existsSync(liveUnified), false);
+    assert.equal(fs.existsSync(liveFlag), false);
+  } finally {
+    fs.rmSync(feynestDir, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
 });

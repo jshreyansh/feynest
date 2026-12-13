@@ -1214,3 +1214,44 @@ test("T-95: Antigravity chat inherits Full access from tile, downgrades remember
   assert.equal(await modeSent("accept-edits", false), "accept-edits");
   assert.equal(await modeSent(null, undefined), "default");
 });
+
+test("stopAndWait waits for the chat driver child process to exit before returning (bounded by timeout)", async () => {
+  const child = new FakeChild();
+  // Defer exit until 35ms after SIGTERM to simulate real CLI session flush.
+  child.kill = () => {
+    setTimeout(() => child.emit("exit", 0), 35);
+    return true;
+  };
+  const engine = new ChatEngine({
+    spawn: () => child as unknown as ChildProcessWithoutNullStreams,
+    prepare: async () => ({ command: "claude", bridgeArgs: [], env: {} }),
+    onEvent: () => {},
+  });
+  await engine.start({ terminalId: "t-stop", agent: "claude", cwd: "/tmp", sessionId: null });
+  let exited = false;
+  child.on("exit", () => { exited = true; });
+  await engine.stopAndWait("t-stop", 1000);
+  assert.equal(exited, true, "stopAndWait should resolve only after the child exits");
+
+  // Also ensure a hung process does not block past timeoutMs and escalates to SIGKILL.
+  const hung = new FakeChild();
+  const signals: Array<string | number | undefined> = [];
+  hung.kill = (sig?: NodeJS.Signals | number) => {
+    signals.push(sig);
+    return true; // never emits exit
+  };
+  const logs: string[] = [];
+  const engine2 = new ChatEngine({
+    spawn: () => hung as unknown as ChildProcessWithoutNullStreams,
+    prepare: async () => ({ command: "claude", bridgeArgs: [], env: {} }),
+    onEvent: () => {},
+    log: (line) => logs.push(line),
+  });
+  await engine2.start({ terminalId: "t-hung", agent: "claude", cwd: "/tmp", sessionId: null });
+  const t0 = Date.now();
+  await engine2.stopAndWait("t-hung", 50);
+  assert.ok(Date.now() - t0 < 500, "stopAndWait should respect timeoutMs when a child does not exit");
+  assert.ok(signals.includes("SIGTERM"), "should send SIGTERM first");
+  assert.ok(signals.includes("SIGKILL"), "should escalate to SIGKILL after timeout");
+  assert.ok(logs.some((l) => l.includes("SIGKILL")), "should log timeout SIGKILL escalation");
+});

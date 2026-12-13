@@ -80,7 +80,10 @@ export async function executeChatHandoff(options: ExecuteChatHandoffOptions): Pr
 
   const trimmedBrief = brief.trim();
   const isManager = currentManagerId() === terminalId;
-  const namedTitle = target.kind === "profile" || target.kind === "custom" ? target.label : undefined;
+  const namedTitle =
+    target.kind === "profile" || target.kind === "custom" || target.kind === "account"
+      ? target.label
+      : undefined;
 
   // Manager handoff: seat the new harness/profile/custom agent as manager and
   // pass the structured handoff brief as its first message.
@@ -90,6 +93,7 @@ export async function executeChatHandoff(options: ExecuteChatHandoffOptions): Pr
       worktreeId: found.worktree.id,
       ...(target.profileId ? { profileId: target.profileId } : {}),
       ...(target.customAgentId ? { customAgentId: target.customAgentId } : {}),
+      ...(target.accountId ? { accountId: target.accountId } : {}),
       ...(namedTitle ? { title: namedTitle, role: namedTitle } : {}),
       ...(trimmedBrief ? { firstMessage: trimmedBrief } : {}),
     });
@@ -109,6 +113,7 @@ export async function executeChatHandoff(options: ExecuteChatHandoffOptions): Pr
     type: target.terminalType,
     ...(target.profileId ? { profileId: target.profileId } : {}),
     ...(target.customAgentId ? { customAgentId: target.customAgentId } : {}),
+    ...(target.accountId ? { accountId: target.accountId } : {}),
     ...(namedTitle ? { title: namedTitle, role: namedTitle } : {}),
     parentTerminalId: terminalId,
     position: visibleCanvasCenter(),

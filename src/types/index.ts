@@ -31,6 +31,10 @@ import type { BrowserObservationSummary } from "../../shared/browser-observation
 import type { ManagerSessionRow, ManagerTenure } from "../../shared/manager-role";
 import type { AgentDetection } from "../../shared/agent-adapters";
 import type { Task } from "../../shared/task";
+import type {
+  WeekShareCardData,
+  WorkdeskActivitySummary,
+} from "../../shared/workdesk-activity";
 
 export type { Task };
 export type { TaskResult } from "../../shared/task-ops";
@@ -410,6 +414,7 @@ export interface UsageSummary {
   buckets: UsageBucket[];
   projects: ProjectUsage[];
   models: ModelUsage[];
+  byAccount?: import("../../shared/accounts").AccountUsageBreakdown[];
 }
 
 export interface UsageRangeDay {
@@ -436,6 +441,7 @@ export interface UsageRangeSummary {
   totalCost: number;
   projects: ProjectUsage[];
   models: ModelUsage[];
+  byAccount?: import("../../shared/accounts").AccountUsageBreakdown[];
 }
 
 export interface CloudUsageRangeSummary extends UsageRangeSummary {
@@ -1430,6 +1436,8 @@ export interface FeynestAPI {
       endDate: string,
     ) => Promise<CloudUsageRangeSummary | null>;
     heatmap: () => Promise<Record<string, { tokens: number; cost: number }>>;
+    workdeskActivity?: () => Promise<WorkdeskActivitySummary>;
+    weekShareCard?: (days?: number) => Promise<WeekShareCardData>;
     heatmapCloud?: () => Promise<Record<string, { tokens: number; cost: number }> | null>;
   };
   quota: {
@@ -1763,6 +1771,24 @@ export interface FeynestAPI {
       label: string,
     ) => Promise<import("../../shared/accounts").AccountMutationResult>;
     remove: (accountId: string) => Promise<import("../../shared/accounts").AccountMutationResult>;
+    setFolderDefault: (
+      folderPath: string,
+      harness: import("../../shared/accounts").AccountHarnessId,
+      accountId: string | null,
+    ) => Promise<import("../../shared/accounts").AccountMutationResult>;
+    listEvents: (options?: {
+      limit?: number;
+      accountId?: string | null;
+    }) => Promise<import("../../shared/accounts").AccountEventRecord[]>;
+    analytics: (input: {
+      startDate: string;
+      endDate: string;
+      accountId?: string | null;
+      projectPath?: string | null;
+    }) => Promise<import("../../shared/accounts").AccountAnalyticsSummary>;
+    exportReport: (
+      input: import("../../shared/accounts").AccountReportExportInput,
+    ) => Promise<import("../../shared/accounts").AccountReportExportResult>;
     onChanged: (
       callback: (snapshot: import("../../shared/accounts").AccountsSnapshot) => void,
     ) => () => void;
@@ -1781,12 +1807,14 @@ export interface FeynestAPI {
       expanded: boolean,
       tab?: import("../../shared/notch-island").NotchDrawerTab,
     ) => Promise<void>;
-    setHover: (hovering: boolean) => Promise<void>;
     setTab: (tab: import("../../shared/notch-island").NotchDrawerTab) => Promise<void>;
     setMiniChat: (terminalId: string | null) => Promise<void>;
     setInteractiveFocus: (focused: boolean) => Promise<void>;
     dismissPeek: () => Promise<void>;
     refreshUsage: () => Promise<void>;
+    switchAccount: (
+      accountId: string,
+    ) => Promise<import("../../shared/notch-island").NotchSwitchAccountResult>;
     resolveApproval: (
       payload: import("../../shared/notch-island").NotchResolveApprovalInput,
     ) => Promise<boolean>;
@@ -1799,7 +1827,7 @@ export interface FeynestAPI {
     ) => Promise<boolean>;
     answerTask: (
       payload: import("../../shared/notch-island").NotchAnswerTaskAskInput,
-    ) => Promise<boolean>;
+    ) => Promise<import("../../shared/notch-island").NotchAnswerTaskResult>;
     sendReply: (terminalId: string, text: string) => Promise<boolean>;
     jump: (target: import("../../shared/notch-island").NotchJumpTarget) => Promise<void>;
     onState: (

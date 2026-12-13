@@ -8,6 +8,7 @@ import {
   canonicalAccountIdentityKey,
   computeAccountStatus,
   isAccountHarnessId,
+  isParallelAccountHarnessId,
   isValidAccountId,
   resolveEffectiveAccountId,
   systemAccountId,
@@ -23,8 +24,11 @@ import {
   type StartAccountLoginInput,
 } from "../../shared/accounts";
 import {
+  hasAntigravityAuthFiles,
   inspectAccountIdentity,
   inspectReadOnlyHarnessSummaries,
+  listAntigravityAuthFiles,
+  readAntigravityAuthBundle,
   runGuidedAccountLogin,
   runIsolatedAccountLogout,
   type AccountIdentityInspection,
@@ -48,6 +52,7 @@ import { QuotaHub } from "./quota-hub";
 interface StoredAccountsFile {
   version: 1;
   defaults: Partial<Record<AccountHarnessId, string>>;
+  folderDefaults?: Record<string, Partial<Record<AccountHarnessId, string>>>;
   accounts: AccountRecord[];
 }
 
@@ -97,6 +102,11 @@ function generateOpaqueAccountId(): string {
 }
 
 function formatSourceLabel(account: AccountRecord, homeDir: string): string {
+  if (account.harness === "antigravity") {
+    return account.isSystemDefault
+      ? "~/.gemini/antigravity-cli (Active slot · System)"
+      : "Saved Antigravity slot (1 active at a time)";
+  }
   if (account.isSystemDefault) {
     return account.harness === "claude"
       ? "~/.claude (System default)"
@@ -107,6 +117,30 @@ function formatSourceLabel(account: AccountRecord, homeDir: string): string {
     return `~/${dir.slice(homeDir.length + 1)}`;
   }
   return dir;
+}
+
+function defaultSystemDiskDir(homeDir: string, harness: AccountHarnessId): string {
+  if (harness === "claude") return path.join(homeDir, ".claude");
+  if (harness === "antigravity") return path.join(homeDir, ".gemini", "antigravity-cli");
+  return path.join(homeDir, ".codex");
+}
+
+function writeBufferAtomically0600(destPath: string, content: Buffer): void {
+  const dir = path.dirname(destPath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmpPath = `${destPath}.tmp-${randomBytes(4).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmpPath, content, { mode: 0o600 });
+    fs.chmodSync(tmpPath, 0o600);
+    fs.renameSync(tmpPath, destPath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
 }
 
 function isPathInsideDir(childPath: string, parentDir: string): boolean {
@@ -131,6 +165,8 @@ export class AccountRegistry {
   private readonly quotaHub: QuotaHub;
   private readonly accounts = new Map<string, AccountRecord>();
   private readonly defaults: Partial<Record<AccountHarnessId, string>> = {};
+  private readonly folderDefaults = new Map<string, Partial<Record<AccountHarnessId, string>>>();
+  private readonly lastThresholdEventAt = new Map<string, number>();
   private readonly activeLoginAborts = new Map<string, AbortController>();
   private readonly migrationNotices: string[] = [];
   private cachedReadOnlySummaries: HarnessReadOnlySummary[] = [];
@@ -232,10 +268,27 @@ export class AccountRegistry {
         }
       }
       if (parsed.defaults && typeof parsed.defaults === "object") {
-        for (const harness of ["claude", "codex"] as const) {
+        for (const harness of ["claude", "codex", "antigravity"] as const) {
           const defId = parsed.defaults[harness];
           if (isValidAccountId(defId) && this.accounts.get(defId)?.harness === harness) {
             this.defaults[harness] = defId;
+          }
+        }
+      }
+      this.folderDefaults.clear();
+      if (parsed.folderDefaults && typeof parsed.folderDefaults === "object") {
+        for (const [rawFolder, mapping] of Object.entries(parsed.folderDefaults)) {
+          if (!rawFolder.trim() || !mapping || typeof mapping !== "object") continue;
+          const folderKey = path.normalize(rawFolder.trim());
+          const cleaned: Partial<Record<AccountHarnessId, string>> = {};
+          for (const harness of ["claude", "codex"] as const) {
+            const defId = mapping[harness];
+            if (isValidAccountId(defId) && this.accounts.get(defId)?.harness === harness) {
+              cleaned[harness] = defId;
+            }
+          }
+          if (Object.keys(cleaned).length > 0) {
+            this.folderDefaults.set(folderKey, cleaned);
           }
         }
       }
@@ -247,7 +300,7 @@ export class AccountRegistry {
   private ensureSystemDefaults(): void {
     let dirty = false;
     const timestamp = this.now();
-    for (const harness of ["claude", "codex"] as const) {
+    for (const harness of ["claude", "codex", "antigravity"] as const) {
       const sysId = systemAccountId(harness);
       if (!this.accounts.has(sysId)) {
         this.accounts.set(sysId, {
@@ -269,10 +322,121 @@ export class AccountRegistry {
     if (dirty) this.persist();
   }
 
+  private hasLiveAntigravityAuth(): boolean {
+    return hasAntigravityAuthFiles(this.homeDir);
+  }
+
+  /**
+   * Returns env overrides for launching an `antigravity` agent session so `agy`
+   * reads the active file-backed slot (when present) instead of a conflicting macOS Keychain item.
+   */
+  antigravityLaunchEnv(): Record<string, string> {
+    return this.hasLiveAntigravityAuth()
+      ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }
+      : {};
+  }
+
+  private antigravityVaultHome(account: AccountRecord): string {
+    if (!account.isSystemDefault && account.configDir) {
+      return account.configDir;
+    }
+    return path.normalize(path.join(this.accountsRootDir, "antigravity", "system-default"));
+  }
+
+  /**
+   * Atomically replaces the Antigravity auth/session file bundle under `destHome`
+   * with `bundle` (0600 temp+rename for each file, removing stale auth files from
+   * a previous slot such as unified-session flags when switching back to legacy).
+   */
+  private applyAntigravityAuthBundle(destHome: string, bundle: Map<string, Buffer>): void {
+    const existing = listAntigravityAuthFiles(destHome);
+    for (const [relPath, bytes] of bundle.entries()) {
+      writeBufferAtomically0600(path.join(destHome, relPath), bytes);
+    }
+    for (const relPath of existing) {
+      if (!bundle.has(relPath)) {
+        try {
+          fs.rmSync(path.join(destHome, relPath), { force: true });
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    }
+  }
+
+  private backupLiveAntigravityTokenToSlot(account: AccountRecord): boolean {
+    const liveBundle = readAntigravityAuthBundle(this.homeDir);
+    if (liveBundle.size === 0) return false;
+    try {
+      this.applyAntigravityAuthBundle(this.antigravityVaultHome(account), liveBundle);
+      return true;
+    } catch (err) {
+      console.warn(`[AccountRegistry] failed backing up Antigravity credentials for ${account.id}: ${String(err)}`);
+      return false;
+    }
+  }
+
+  /**
+   * Reads live `agy login --status` on real `$HOME`, reconciles `defaults.antigravity`
+   * with the actual active Google account, and atomically backs up the live auth bundle
+   * into that account's vault slot so refreshing or switching never loses it.
+   */
+  private async syncLiveAntigravitySlot(cliOptions: CliCommandEnvOptions): Promise<AccountRecord | null> {
+    let liveInsp: AccountIdentityInspection;
+    try {
+      liveInsp = await this.inspectIdentityFn("antigravity", undefined, cliOptions);
+    } catch {
+      return null;
+    }
+
+    const agyAccounts = [...this.accounts.values()].filter((a) => a.harness === "antigravity");
+    const sysAcct = this.accounts.get(systemAccountId("antigravity")) ?? null;
+
+    if (!liveInsp.loggedIn) {
+      const activeId = this.defaults.antigravity ?? systemAccountId("antigravity");
+      const activeAcct = this.accounts.get(activeId) ?? sysAcct;
+      if (activeAcct && !hasAntigravityAuthFiles(this.antigravityVaultHome(activeAcct))) {
+        this.applyInspection(activeAcct, liveInsp);
+      } else if (activeAcct && !this.hasLiveAntigravityAuth()) {
+        // Live credentials were removed (e.g. `agy logout` outside Feynest); reflect status on active slot.
+        this.applyInspection(activeAcct, liveInsp);
+      }
+      return activeAcct;
+    }
+
+    const liveEmail = liveInsp.email?.trim().toLowerCase();
+    let owner: AccountRecord | null = null;
+    if (liveEmail) {
+      owner = agyAccounts.find((a) => a.email?.trim().toLowerCase() === liveEmail) ?? null;
+    }
+    if (!owner) {
+      const currentDefault = this.defaults.antigravity ? this.accounts.get(this.defaults.antigravity) : null;
+      if (currentDefault && currentDefault.harness === "antigravity" && !currentDefault.email) {
+        owner = currentDefault;
+      } else {
+        owner = sysAcct;
+      }
+    }
+
+    if (owner) {
+      this.defaults.antigravity = owner.id;
+      this.applyInspection(owner, liveInsp);
+      this.backupLiveAntigravityTokenToSlot(owner);
+    }
+    return owner;
+  }
+
   private persist(): void {
+    const folderDefaultsObj: Record<string, Partial<Record<AccountHarnessId, string>>> = {};
+    for (const [folder, mapping] of this.folderDefaults.entries()) {
+      if (Object.keys(mapping).length > 0) {
+        folderDefaultsObj[folder] = { ...mapping };
+      }
+    }
     const payload: StoredAccountsFile = {
       version: 1,
       defaults: { ...this.defaults },
+      ...(Object.keys(folderDefaultsObj).length > 0 ? { folderDefaults: folderDefaultsObj } : {}),
       accounts: [...this.accounts.values()],
     };
     writeFileAtomically(this.filePath, JSON.stringify(payload, null, 2));
@@ -303,6 +467,143 @@ export class AccountRegistry {
   }
 
   /**
+   * Logs a quota warning or rate-limit event with a 30-minute per-(account, type) cooldown
+   * so repeated polls or rapid retries don't flood `account-events.jsonl`.
+   */
+  recordQuotaThresholdEvent(input: {
+    type: "quota.warning" | "quota.rate_limited" | "auth.expired";
+    accountId: string;
+    detail: string;
+    cooldownMs?: number;
+  }): void {
+    const acct = this.accounts.get(input.accountId);
+    if (!acct) return;
+    const key = `${input.accountId}:${input.type}`;
+    const nowMs = Date.now();
+    const lastMs = this.lastThresholdEventAt.get(key) ?? 0;
+    const cooldown = input.cooldownMs ?? 30 * 60_000;
+    if (nowMs - lastMs < cooldown) return;
+    this.lastThresholdEventAt.set(key, nowMs);
+    this.appendEvent({
+      type: input.type,
+      harness: acct.harness,
+      accountId: acct.id,
+      accountLabel: acct.label,
+      detail: input.detail,
+    });
+  }
+
+  /**
+   * Returns recent structured audit events from `${FEYNEST_DIR}/account-events.jsonl`,
+   * newest first. Supports optional filtering by accountId, type, or limit.
+   */
+  listEvents(options: {
+    limit?: number;
+    accountId?: string | null;
+    types?: readonly AccountEventRecord["type"][];
+  } = {}): AccountEventRecord[] {
+    const limit = Math.max(1, Math.min(1000, options.limit ?? 200));
+    let raw: string;
+    try {
+      raw = fs.readFileSync(this.eventLogPath, "utf8");
+    } catch {
+      return [];
+    }
+    const typeSet = options.types?.length ? new Set(options.types) : null;
+    const out: AccountEventRecord[] = [];
+    const lines = raw.split("\n");
+    for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
+      const line = lines[i]?.trim();
+      if (!line) continue;
+      try {
+        const parsed = JSON.parse(line) as AccountEventRecord;
+        if (!parsed || typeof parsed.ts !== "string" || typeof parsed.type !== "string") continue;
+        if (options.accountId && parsed.accountId !== options.accountId) continue;
+        if (typeSet && !typeSet.has(parsed.type)) continue;
+        out.push(parsed);
+      } catch {
+        // skip malformed line
+      }
+    }
+    return out;
+  }
+
+  /** Looks up the per-folder default account for a harness (matches exact folder or nearest parent). */
+  getFolderDefaultAccountId(
+    folderPath: string | null | undefined,
+    harness: AccountHarnessId,
+  ): string | null {
+    if (!folderPath?.trim()) return null;
+    const normalized = path.normalize(folderPath.trim());
+    const direct = this.folderDefaults.get(normalized)?.[harness];
+    if (direct && this.accounts.get(direct)?.harness === harness) {
+      return direct;
+    }
+    // Check parent directories so git worktrees inherit their repository's binding when not explicitly overridden.
+    let bestMatchLen = -1;
+    let bestId: string | null = null;
+    for (const [folderKey, mapping] of this.folderDefaults.entries()) {
+      const candidate = mapping[harness];
+      if (!candidate || this.accounts.get(candidate)?.harness !== harness) continue;
+      const prefix = folderKey.endsWith(path.sep) ? folderKey : folderKey + path.sep;
+      if (normalized.startsWith(prefix) && folderKey.length > bestMatchLen) {
+        bestMatchLen = folderKey.length;
+        bestId = candidate;
+      }
+    }
+    return bestId;
+  }
+
+  /** Binds (or clears when `accountId` is null) a per-folder default sign-in (Phase 3 / Step B). */
+  setFolderDefault(
+    folderPath: string,
+    harness: AccountHarnessId,
+    accountId: string | null,
+  ): AccountMutationResult {
+    const trimmedFolder = folderPath.trim();
+    if (!trimmedFolder || !path.isAbsolute(trimmedFolder)) {
+      return { ok: false, error: "Folder path must be an absolute path." };
+    }
+    if (!isParallelAccountHarnessId(harness)) {
+      return {
+        ok: false,
+        error: "Antigravity uses a single machine-wide active sign-in slot and does not support per-folder overrides.",
+      };
+    }
+    const folderKey = path.normalize(trimmedFolder);
+    if (accountId === null || accountId === "") {
+      const existing = this.folderDefaults.get(folderKey);
+      if (existing) {
+        delete existing[harness];
+        if (Object.keys(existing).length === 0) {
+          this.folderDefaults.delete(folderKey);
+        }
+        this.persist();
+      }
+      return { ok: true, snapshot: this.snapshot() };
+    }
+    if (!isValidAccountId(accountId)) {
+      return { ok: false, error: "Invalid account id." };
+    }
+    const target = this.accounts.get(accountId);
+    if (!target || target.harness !== harness) {
+      return { ok: false, error: "Account not found for harness." };
+    }
+    const existing = this.folderDefaults.get(folderKey) ?? {};
+    existing[harness] = target.id;
+    this.folderDefaults.set(folderKey, existing);
+    this.persist();
+    this.appendEvent({
+      type: "account.switched",
+      harness,
+      accountId: target.id,
+      accountLabel: target.label,
+      detail: `Folder default (${path.basename(folderKey)}): ${target.label}`,
+    });
+    return { ok: true, snapshot: this.snapshot() };
+  }
+
+  /**
    * AccountHomes resolver: returns every registered home directory on disk for a
    * harness (system default + all isolated accounts). Used by quota, usage,
    * session-scanner, session-file, and skill-manager provisioning.
@@ -312,7 +613,7 @@ export class AccountRegistry {
     for (const acct of this.accounts.values()) {
       if (acct.harness !== harness) continue;
       const dir = acct.isSystemDefault
-        ? path.join(this.homeDir, harness === "claude" ? ".claude" : ".codex")
+        ? defaultSystemDiskDir(this.homeDir, harness)
         : acct.configDir;
       if (!dir) continue;
       out.push({
@@ -332,7 +633,7 @@ export class AccountRegistry {
   provisionAllIsolatedAccounts(): void {
     if (!this.provisionHooks) return;
     for (const acct of this.accounts.values()) {
-      if (!acct.isSystemDefault && acct.configDir) {
+      if (!acct.isSystemDefault && acct.configDir && isParallelAccountHarnessId(acct.harness)) {
         try {
           this.provisionHooks(acct.harness, acct.configDir);
         } catch (err) {
@@ -358,7 +659,7 @@ export class AccountRegistry {
     if (acct && acct.harness === harness && !acct.isSystemDefault && acct.configDir) {
       return acct.configDir;
     }
-    return path.join(this.homeDir, harness === "claude" ? ".claude" : ".codex");
+    return defaultSystemDiskDir(this.homeDir, harness);
   }
 
   /** Returns `configDir` ONLY for isolated accounts (`undefined` for system default). */
@@ -385,6 +686,7 @@ export class AccountRegistry {
     explicitAccountId?: string | null;
     profileAccountId?: string | null;
     folderAccountId?: string | null;
+    cwd?: string | null;
     touchLastUsed?: boolean;
   }): ResolvedLaunchAccount {
     const availableIds = new Set(
@@ -392,17 +694,19 @@ export class AccountRegistry {
         .filter((a) => a.harness === input.harness)
         .map((a) => a.id),
     );
+    const folderDefault =
+      input.folderAccountId ?? this.getFolderDefaultAccountId(input.cwd, input.harness);
     const resolvedId = resolveEffectiveAccountId({
       harness: input.harness,
       explicitAccountId: input.explicitAccountId,
       profileAccountId: input.profileAccountId,
-      folderAccountId: input.folderAccountId,
+      folderAccountId: folderDefault,
       harnessDefaultAccountId: this.defaults[input.harness],
       availableAccountIds: availableIds,
     });
     const acct = this.accounts.get(resolvedId) ?? this.accounts.get(systemAccountId(input.harness))!;
     const diskDir = acct.isSystemDefault
-      ? path.join(this.homeDir, input.harness === "claude" ? ".claude" : ".codex")
+      ? defaultSystemDiskDir(this.homeDir, input.harness)
       : acct.configDir!;
 
     // Update lastUsedAt when launching an actual agent session (skipped for passive plain-shell env lookups).
@@ -432,7 +736,7 @@ export class AccountRegistry {
     profileLabel: string;
   }): string {
     const normalized = path.normalize(input.configDir);
-    const sysPath = path.join(this.homeDir, input.harness === "claude" ? ".claude" : ".codex");
+    const sysPath = defaultSystemDiskDir(this.homeDir, input.harness);
     if (normalized === path.normalize(sysPath)) {
       return systemAccountId(input.harness);
     }
@@ -503,9 +807,14 @@ export class AccountRegistry {
       if (a.isSystemDefault !== b.isSystemDefault) return a.isSystemDefault ? -1 : 1;
       return a.createdAt.localeCompare(b.createdAt);
     });
+    const folderDefaultsObj: Record<string, Partial<Record<AccountHarnessId, string>>> = {};
+    for (const [folder, mapping] of this.folderDefaults.entries()) {
+      folderDefaultsObj[folder] = { ...mapping };
+    }
     return {
       accounts: ordered.map((a) => this.toView(a, activeCounts)),
       defaults: { ...this.defaults },
+      folderDefaults: folderDefaultsObj,
       readOnlySummaries: [...this.cachedReadOnlySummaries],
       migrationNotices: [...this.migrationNotices],
     };
@@ -532,9 +841,14 @@ export class AccountRegistry {
   async refreshAll(options?: { forceQuota?: boolean }): Promise<AccountsSnapshot> {
     const cliOptions = await this.getCliOptions();
     const accounts = [...this.accounts.values()];
+    const parallelAccounts = accounts.filter((a) => a.harness !== "antigravity");
+    const agyAccounts = accounts.filter((a) => a.harness === "antigravity");
+
+    // 1. Sync active live Antigravity slot first so `defaults.antigravity` and its vault backup are current.
+    const liveAgyOwner = agyAccounts.length > 0 ? await this.syncLiveAntigravitySlot(cliOptions) : null;
 
     await Promise.all([
-      ...accounts.map(async (acct) => {
+      ...parallelAccounts.map(async (acct) => {
         try {
           const insp = await this.inspectIdentityFn(
             acct.harness,
@@ -546,6 +860,17 @@ export class AccountRegistry {
           // keep last known metadata
         }
       }),
+      ...agyAccounts
+        .filter((acct) => acct.id !== liveAgyOwner?.id)
+        .map(async (acct) => {
+          try {
+            const vaultHome = this.antigravityVaultHome(acct);
+            const insp = await this.inspectIdentityFn("antigravity", vaultHome, cliOptions);
+            this.applyInspection(acct, insp);
+          } catch {
+            // keep last known metadata
+          }
+        }),
       this.inspectReadOnlyFn({ homeDir: this.homeDir })
         .then((summaries) => {
           this.cachedReadOnlySummaries = summaries;
@@ -556,12 +881,24 @@ export class AccountRegistry {
     // Auto-poll quotas for connected/active accounts via QuotaHub (skip signed-out / API-key mode).
     const pollTargets = accounts
       .filter((a) => a.status !== "signed_out" && a.status !== "api_key_mode")
-      .map((a) => ({
-        accountId: a.id,
-        harness: a.harness,
-        isSystemDefault: a.isSystemDefault,
-        configDir: a.configDir,
-      }));
+      .map((a) => {
+        if (a.harness === "antigravity") {
+          const isLiveSlot = this.defaults.antigravity === a.id;
+          return {
+            accountId: a.id,
+            harness: a.harness,
+            isSystemDefault: a.isSystemDefault,
+            useLiveHome: isLiveSlot,
+            configDir: isLiveSlot ? undefined : this.antigravityVaultHome(a),
+          };
+        }
+        return {
+          accountId: a.id,
+          harness: a.harness,
+          isSystemDefault: a.isSystemDefault,
+          configDir: a.configDir,
+        };
+      });
     await this.quotaHub.refreshAll(pollTargets, { force: options?.forceQuota });
 
     // Recompute status now that quotas are updated.
@@ -605,6 +942,11 @@ export class AccountRegistry {
 
     try {
       const cliOptions = await this.getCliOptions();
+      // For Antigravity, snapshot the current live login first so duplicate email checks
+      // and switching back to the original account always have a valid backup.
+      if (input.harness === "antigravity") {
+        await this.syncLiveAntigravitySlot(cliOptions);
+      }
       const loginRes = await this.runLoginFn({
         harness: input.harness,
         configDir: isolatedDir,
@@ -664,11 +1006,13 @@ export class AccountRegistry {
       };
       try {
         // Optional one-time allowlisted copy (never symlinks, never secrets/history).
-        if (input.copyFromDefault) {
+        if (input.copyFromDefault && isParallelAccountHarnessId(input.harness)) {
           copyAllowlistedConfigFromDefault(input.harness, isolatedDir, { homeDir: this.homeDir });
         }
-        // Always provision Feynest's plugin & lifecycle hooks inside the new isolated dir.
-        this.provisionHooks?.(input.harness, isolatedDir);
+        // Always provision Feynest's plugin & lifecycle hooks inside isolated Claude/Codex dirs.
+        if (isParallelAccountHarnessId(input.harness)) {
+          this.provisionHooks?.(input.harness, isolatedDir);
+        }
 
         this.applyInspection(record, loginRes.identity);
         this.accounts.set(id, record);
@@ -685,12 +1029,19 @@ export class AccountRegistry {
         };
       }
 
+      // If this is Antigravity and the machine currently has no active agy sign-in, activate it automatically.
+      if (input.harness === "antigravity" && !this.hasLiveAntigravityAuth()) {
+        await this.setDefault(id, "Add sign-in");
+      }
+
       // Prime quota via QuotaHub.
+      const isLiveAgy = input.harness === "antigravity" && this.defaults.antigravity === id;
       await this.quotaHub.getQuota({
         accountId: id,
         harness: input.harness,
         isSystemDefault: false,
-        configDir: isolatedDir,
+        useLiveHome: isLiveAgy,
+        configDir: isLiveAgy ? undefined : isolatedDir,
       });
 
       this.appendEvent({
@@ -698,7 +1049,10 @@ export class AccountRegistry {
         harness: input.harness,
         accountId: id,
         accountLabel: label,
-        detail: `Added isolated ${input.harness} sign-in (${record.email ?? "connected"})`,
+        detail:
+          input.harness === "antigravity"
+            ? `Added saved Antigravity sign-in slot (${record.email ?? "connected"})`
+            : `Added isolated ${input.harness} sign-in (${record.email ?? "connected"})`,
       });
 
       return {
@@ -730,10 +1084,22 @@ export class AccountRegistry {
     this.activeLoginAborts.set(accountId, abort);
     try {
       const cliOptions = await this.getCliOptions();
+      const isActiveAgy =
+        account.harness === "antigravity" && this.defaults.antigravity === account.id;
+      const loginAsLive =
+        account.harness === "antigravity" ? isActiveAgy : account.isSystemDefault;
+      const loginConfigDir =
+        account.harness === "antigravity"
+          ? isActiveAgy
+            ? undefined
+            : this.antigravityVaultHome(account)
+          : account.isSystemDefault
+            ? undefined
+            : account.configDir;
       const res = await this.runLoginFn({
         harness: account.harness,
-        configDir: account.isSystemDefault ? undefined : account.configDir,
-        isSystemDefault: account.isSystemDefault,
+        configDir: loginConfigDir,
+        isSystemDefault: loginAsLive,
         signal: abort.signal,
         cliOptions,
       });
@@ -744,6 +1110,9 @@ export class AccountRegistry {
           error: res.error ?? "Re-authentication failed.",
         };
       }
+      if (isActiveAgy) {
+        this.backupLiveAntigravityTokenToSlot(account);
+      }
       this.applyInspection(account, res.identity);
       this.persist();
       await this.quotaHub.getQuota(
@@ -751,7 +1120,8 @@ export class AccountRegistry {
           accountId: account.id,
           harness: account.harness,
           isSystemDefault: account.isSystemDefault,
-          configDir: account.configDir,
+          useLiveHome: isActiveAgy,
+          configDir: loginConfigDir,
         },
         { force: true },
       );
@@ -773,7 +1143,7 @@ export class AccountRegistry {
     }
   }
 
-  setDefault(accountId: string, source = "Settings"): AccountMutationResult {
+  async setDefault(accountId: string, source = "Settings"): Promise<AccountMutationResult> {
     if (!isValidAccountId(accountId)) {
       return { ok: false, error: "Invalid account id." };
     }
@@ -784,8 +1154,73 @@ export class AccountRegistry {
     const prevId = this.defaults[target.harness];
     const prevLabel = prevId ? this.accounts.get(prevId)?.label ?? prevId : "none";
     if (prevId === target.id) {
+      if (target.harness !== "antigravity" || this.hasLiveAntigravityAuth()) {
+        return { ok: true, snapshot: this.snapshot() };
+      }
+    }
+
+    if (target.harness === "antigravity") {
+      const cliOptions = await this.getCliOptions();
+      const targetVaultHome = this.antigravityVaultHome(target);
+      const targetBundle = readAntigravityAuthBundle(targetVaultHome);
+      if (targetBundle.size === 0) {
+        return {
+          ok: false,
+          error: `No saved Antigravity credentials found for "${target.label}". Re-authenticate it first.`,
+        };
+      }
+
+      // Snapshot the currently active live auth bundle back to its owner's vault before swapping,
+      // and keep an in-memory copy for immediate rollback if post-swap verification fails.
+      const prevLiveBundle = readAntigravityAuthBundle(this.homeDir);
+      await this.syncLiveAntigravitySlot(cliOptions);
+
+      try {
+        this.applyAntigravityAuthBundle(this.homeDir, targetBundle);
+      } catch (err) {
+        return {
+          ok: false,
+          error: `Failed activating Antigravity sign-in: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+
+      // Verify `agy login --status` on real $HOME matches target; rollback immediately on mismatch.
+      let verified: AccountIdentityInspection;
+      try {
+        verified = await this.inspectIdentityFn("antigravity", undefined, cliOptions);
+      } catch {
+        verified = { loggedIn: false, status: "unknown" };
+      }
+      const expectedEmail = target.email?.trim().toLowerCase();
+      const actualEmail = verified.email?.trim().toLowerCase();
+      const emailMismatch = Boolean(expectedEmail && actualEmail && expectedEmail !== actualEmail);
+      if (!verified.loggedIn || emailMismatch) {
+        try {
+          this.applyAntigravityAuthBundle(this.homeDir, prevLiveBundle);
+        } catch {
+          // best-effort rollback
+        }
+        return {
+          ok: false,
+          error: emailMismatch
+            ? `Antigravity verification saw ${verified.email} instead of ${target.email}; previous sign-in was restored.`
+            : `Antigravity credentials for "${target.label}" could not be verified; previous sign-in was restored.`,
+        };
+      }
+
+      this.defaults.antigravity = target.id;
+      this.applyInspection(target, verified);
+      this.persist();
+      this.appendEvent({
+        type: "account.switched",
+        harness: "antigravity",
+        accountId: target.id,
+        accountLabel: target.label,
+        detail: `Active Antigravity sign-in (${source}): ${prevLabel} -> ${target.label} (machine-wide active slot)`,
+      });
       return { ok: true, snapshot: this.snapshot() };
     }
+
     this.defaults[target.harness] = target.id;
     target.updatedAt = this.now();
     this.persist();
@@ -840,6 +1275,12 @@ export class AccountRegistry {
     if (target.isSystemDefault) {
       return { ok: false, error: "System default sign-in cannot be removed." };
     }
+    if (target.harness === "antigravity" && this.defaults.antigravity === target.id) {
+      return {
+        ok: false,
+        error: `"${target.label}" is currently the active Antigravity sign-in. Switch to another Antigravity account first before removing it.`,
+      };
+    }
 
     const activeSessions = this.getActiveSessionCounts().get(accountId) ?? 0;
     if (activeSessions > 0) {
@@ -872,6 +1313,14 @@ export class AccountRegistry {
     this.quotaHub.clearAccount(accountId);
     if (this.defaults[target.harness] === accountId) {
       this.defaults[target.harness] = systemAccountId(target.harness);
+    }
+    for (const [folderKey, mapping] of this.folderDefaults.entries()) {
+      if (mapping[target.harness] === accountId) {
+        delete mapping[target.harness];
+        if (Object.keys(mapping).length === 0) {
+          this.folderDefaults.delete(folderKey);
+        }
+      }
     }
     onDeleted?.(accountId);
     this.persist();

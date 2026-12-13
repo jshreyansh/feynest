@@ -95,8 +95,23 @@ body,
   transition: transform 280ms var(--n-spring), filter 260ms ease;
 }
 
+.notch-no-anim,
+.notch-no-anim * {
+  transition: none !important;
+}
+
+.notch-island-outer--external {
+  filter: drop-shadow(0 1px 0 rgba(236, 233, 227, 0.14));
+}
+
 .notch-island-outer--lifted {
-  filter: drop-shadow(0 22px 42px rgba(0, 0, 0, 0.78));
+  filter: drop-shadow(0 var(--n-shadow-y, 22px) var(--n-shadow-blur, 42px) rgba(0, 0, 0, 0.78));
+}
+
+.notch-island-outer--external.notch-island-outer--lifted {
+  filter:
+    drop-shadow(0 1px 0 rgba(236, 233, 227, 0.14))
+    drop-shadow(0 var(--n-shadow-y, 22px) var(--n-shadow-blur, 42px) rgba(0, 0, 0, 0.78));
 }
 
 .notch-ear {
@@ -120,40 +135,38 @@ body,
     box-shadow 260ms ease;
 }
 
-.notch-island--notched {
+/* Unified top-flush geometry for both notched MacBooks and external/notchless monitors */
+.notch-island--top-flush {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
 
-.notch-island--notched.notch-island--pill {
-  border-bottom-left-radius: 12px;
-  border-bottom-right-radius: 12px;
+.notch-island--top-flush.notch-island--pill {
+  border-bottom-left-radius: 10px;
+  border-bottom-right-radius: 10px;
   cursor: pointer;
 }
 
-.notch-island--notched.notch-island--peek {
+.notch-island--top-flush.notch-island--peek {
   border-bottom-left-radius: 22px;
   border-bottom-right-radius: 22px;
   box-shadow: inset 0 -1px 0 rgba(236, 233, 227, 0.08);
 }
 
-.notch-island--notched.notch-island--drawer {
+.notch-island--top-flush.notch-island--drawer {
   border-bottom-left-radius: 26px;
   border-bottom-right-radius: 26px;
   box-shadow: inset 0 -1px 0 rgba(236, 233, 227, 0.09);
 }
 
-.notch-island--floating.notch-island--pill {
-  border-radius: 999px;
-  border: 1px solid rgba(236, 233, 227, 0.14);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.56);
-  cursor: pointer;
+/* Subtle bottom hairline on external/notchless displays (no full-height side seam across concave ears) */
+.notch-island--external.notch-island--pill {
+  box-shadow: inset 0 -1px 0 rgba(236, 233, 227, 0.1);
 }
 
-.notch-island--floating.notch-island--peek,
-.notch-island--floating.notch-island--drawer {
-  border-radius: 24px;
-  border: 1px solid rgba(236, 233, 227, 0.12);
+.notch-island--external.notch-island--peek,
+.notch-island--external.notch-island--drawer {
+  box-shadow: inset 0 -1px 0 rgba(236, 233, 227, 0.1);
 }
 
 /* ---------- Official Feynest Brand Squircle Emblem ---------- */
@@ -241,6 +254,7 @@ body,
   display: flex;
   align-items: center;
   gap: 5px;
+  overflow: hidden;
 }
 
 .notch-wing--left {
@@ -1038,7 +1052,7 @@ body,
 
 .n-ask-source {
   font-size: 11.5px;
-  color: var(--n-ink-3);
+  color: var(--n-ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1050,6 +1064,22 @@ body,
   color: var(--n-ink);
   line-height: 1.42;
   word-break: break-word;
+}
+
+.n-ask-why {
+  font-size: 11.5px;
+  color: var(--n-ink-2);
+  line-height: 1.4;
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.n-ask-error {
+  padding: 6px 13px 9px;
+  font-size: 11.5px;
+  color: var(--n-coral);
+  background: rgba(232, 114, 114, 0.08);
+  border-top: 1px solid var(--n-coral-border);
 }
 
 .n-ask-body {

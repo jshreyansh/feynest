@@ -1,4 +1,6 @@
 import type { AccountHarnessId, AccountQuotaSnapshot } from "../../shared/accounts";
+import type { AntigravityQuotaFetchResult } from "../../src/types";
+import { fetchAntigravityQuota } from "../antigravity-quota-fetcher";
 import { fetchQuota, type QuotaFetchResult } from "../quota-fetcher";
 import { fetchCodexQuota } from "../codex-quota-fetcher";
 
@@ -19,6 +21,8 @@ export interface QuotaHubTarget {
   harness: AccountHarnessId;
   isSystemDefault: boolean;
   configDir?: string;
+  /** For active-slot harnesses (Antigravity): true when this account is currently loaded in live `~/.gemini`. */
+  useLiveHome?: boolean;
 }
 
 interface AccountQuotaEntry {
@@ -37,6 +41,7 @@ export interface QuotaHubOptions {
   now?: () => number;
   fetchClaude?: (configDir?: string | null) => Promise<QuotaFetchResult>;
   fetchCodex?: (codexHome?: string | null) => Promise<QuotaFetchResult>;
+  fetchAntigravity?: (vaultHomeDir?: string | null) => Promise<AntigravityQuotaFetchResult>;
 }
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
@@ -57,6 +62,7 @@ export class QuotaHub {
   private readonly now: () => number;
   private readonly fetchClaude: (configDir?: string | null) => Promise<QuotaFetchResult>;
   private readonly fetchCodex: (codexHome?: string | null) => Promise<QuotaFetchResult>;
+  private readonly fetchAntigravity: (vaultHomeDir?: string | null) => Promise<AntigravityQuotaFetchResult>;
 
   constructor(options?: QuotaHubOptions) {
     this.ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
@@ -66,6 +72,9 @@ export class QuotaHub {
     this.now = options?.now ?? (() => Date.now());
     this.fetchClaude = options?.fetchClaude ?? ((configDir) => fetchQuota({ configDir }));
     this.fetchCodex = options?.fetchCodex ?? ((codexHome) => fetchCodexQuota({ codexHome }));
+    this.fetchAntigravity =
+      options?.fetchAntigravity ??
+      ((vaultHomeDir) => fetchAntigravityQuota("agy", vaultHomeDir ? { homeDir: vaultHomeDir } : undefined));
   }
 
   subscribe(listener: (accountId: string, snapshot: AccountQuotaSnapshot | null) => void): () => void {
@@ -157,11 +166,38 @@ export class QuotaHub {
     const run = async (): Promise<AccountQuotaSnapshot | null> => {
       const fetchNow = this.now();
       let res: QuotaFetchResult;
+      let agyGroups: AccountQuotaSnapshot["groups"];
       if (target.harness === "claude") {
         // Serialize Claude OAuth quota fetches to avoid burst 429s across N accounts.
         res = await this.runSerializedClaude(() =>
           this.fetchClaude(target.isSystemDefault ? undefined : target.configDir),
         );
+      } else if (target.harness === "antigravity") {
+        const vaultHome = target.useLiveHome ? undefined : target.configDir;
+        const agy = await this.fetchAntigravity(vaultHome);
+        if (agy.ok && agy.groups.length > 0) {
+          agyGroups = agy.groups.map((g) => ({
+            name: g.name,
+            fiveHour: g.quota.fiveHour,
+            sevenDay: g.quota.sevenDay,
+          }));
+          const tightest5h = [...agy.groups].sort(
+            (a, b) => b.quota.fiveHour.utilization - a.quota.fiveHour.utilization,
+          )[0];
+          const tightest7d = [...agy.groups].sort(
+            (a, b) => b.quota.sevenDay.utilization - a.quota.sevenDay.utilization,
+          )[0];
+          res = {
+            ok: true,
+            data: {
+              fiveHour: tightest5h.quota.fiveHour,
+              sevenDay: tightest7d.quota.sevenDay,
+              fetchedAt: tightest5h.quota.fetchedAt || fetchNow,
+            },
+          };
+        } else {
+          res = { ok: false, rateLimited: Boolean(!agy.ok && agy.rateLimited) };
+        }
       } else {
         res = await this.fetchCodex(target.isSystemDefault ? undefined : target.configDir);
       }
@@ -171,9 +207,15 @@ export class QuotaHub {
           fiveHour: res.data.fiveHour,
           sevenDay: res.data.sevenDay,
           fetchedAt: res.data.fetchedAt || fetchNow,
-          source: target.harness === "claude" ? "oauth-api" : "jsonl",
+          source:
+            target.harness === "claude"
+              ? "oauth-api"
+              : target.harness === "antigravity"
+                ? "agy-cli"
+                : "jsonl",
           stale: false,
           rateLimited: false,
+          ...(agyGroups ? { groups: agyGroups } : {}),
         };
           this.entries.set(target.accountId, {
           snapshot,

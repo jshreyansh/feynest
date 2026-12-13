@@ -675,6 +675,21 @@ function isAnyWorkdeskManager(terminalId: string): boolean {
 const SLEEPS: ReadonlySet<string> = new Set(["claude", "codex"]);
 
 /**
+ * Terminals returning from Chat mode (or explicitly asked to start awake):
+ * consumed once by `startProcess` so switching Chat → Terminal never drops the
+ * user onto an empty sleeping placeholder PTY or waits on a stagger timer.
+ */
+const skipNextSleepIds = new Set<string>();
+
+/** In-flight PTY teardown promises keyed by terminalId so callers can await exit. */
+const pendingPtyDestroys = new Map<string, Promise<void>>();
+
+/** Marks a terminal to start awake (and immediately, with no stagger) on its next runtime start. */
+export function markTerminalAwakeNextStart(terminalId: string): void {
+  skipNextSleepIds.add(terminalId);
+}
+
+/**
  * Restore this agent asleep instead of starting it? Only an agent resuming a
  * session it has (nothing is lost: it picks up where it was), not the
  * manager, not the tile in focus, not one with a first prompt still to send,
@@ -682,6 +697,7 @@ const SLEEPS: ReadonlySet<string> = new Set(["claude", "codex"]);
  */
 function startsAsleep(runtime: ManagedTerminalRuntime): boolean {
   const terminal = runtime.meta.terminal;
+  if (skipNextSleepIds.has(terminal.id)) return false;
   if (!SLEEPS.has(terminal.type)) return false;
   if (usePreferencesStore.getState().agentSleep === null) return false;
   if (typeof window.feynest.terminal.wake !== "function") return false;
@@ -1336,18 +1352,27 @@ function wireInteractiveBindings(runtime: ManagedTerminalRuntime) {
   );
 }
 
+function fitXtermIfMeasurable(fitAddon: FitAddon): void {
+  if (typeof fitAddon.proposeDimensions === "function") {
+    const proposed = fitAddon.proposeDimensions();
+    if (!proposed || proposed.cols <= 0 || proposed.rows <= 0) return;
+  }
+  fitAddon.fit();
+}
+
 function syncAttachedTerminalGeometry(runtime: ManagedTerminalRuntime) {
   if (
     !runtime.xterm ||
     !runtime.fitAddon ||
-    runtime.ptyId === null ||
     !shouldFitAttachedRuntime(runtime)
   ) {
     return;
   }
 
-  runtime.fitAddon.fit();
-  requestPtyResize(runtime, runtime.xterm.cols, runtime.xterm.rows);
+  fitXtermIfMeasurable(runtime.fitAddon);
+  if (runtime.ptyId !== null) {
+    requestPtyResize(runtime, runtime.xterm.cols, runtime.xterm.rows);
+  }
   recordRuntimeDiagnostic(runtime, "terminal_runtime_fit");
 }
 
@@ -2158,6 +2183,11 @@ async function spawnPty(
 
     wireInteractiveBindings(runtime);
     syncAttachedTerminalGeometry(runtime);
+    scheduleRuntimeRefresh(() => {
+      if (runtime.disposed) return;
+      syncAttachedTerminalGeometry(runtime);
+      runtime.xterm?.refresh(0, (runtime.xterm?.rows ?? 1) - 1);
+    });
   } catch (error) {
     if (runtime.hookFallbackTimer) {
       clearTimeout(runtime.hookFallbackTimer);
@@ -2229,6 +2259,10 @@ async function reattachPty(runtime: ManagedTerminalRuntime): Promise<boolean> {
   runtime.wasResumeAttempt = !!found.asleep;
   setAsleep(runtime, !!found.asleep);
   setStatus(runtime, found.asleep ? "idle" : "running");
+  const shouldWake = skipNextSleepIds.delete(terminalId);
+  if (found.asleep && shouldWake) {
+    void window.feynest.terminal.wake?.(found.ptyId);
+  }
 
   const type = runtime.meta.terminal.type;
   if (!runtime.meta.terminal.sessionId && found.sessionId) {
@@ -2249,6 +2283,11 @@ async function reattachPty(runtime: ManagedTerminalRuntime): Promise<boolean> {
   });
   wireInteractiveBindings(runtime);
   syncAttachedTerminalGeometry(runtime);
+  scheduleRuntimeRefresh(() => {
+    if (runtime.disposed) return;
+    syncAttachedTerminalGeometry(runtime);
+    runtime.xterm?.refresh(0, (runtime.xterm?.rows ?? 1) - 1);
+  });
   return true;
 }
 
@@ -2556,9 +2595,11 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
 
   const startProcess = () => {
     if (runtime.disposed) return;
+    const forceAwake = skipNextSleepIds.delete(runtime.meta.terminal.id);
     // Restoring the workdesk: an agent with a session to resume waits asleep
     // until something is sent to it, rather than every agent starting at once.
-    if (startsAsleep(runtime)) {
+    // An explicit switch back from Chat mode (`forceAwake`) starts awake right away.
+    if (!forceAwake && startsAsleep(runtime)) {
       const startAsleep = () => {
         runtime.ptyPromise = spawnPty(runtime, runtime.meta.terminal.sessionId, { asleep: true }).finally(() => {
           runtime.ptyPromise = null;
@@ -2568,12 +2609,11 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
       else startAsleep();
       return;
     }
+    const launchNow = () => (forceAwake ? doSpawn() : scheduleSpawn(doSpawn));
     if (needsPermissionSync) {
-      void syncPermissionMode(runtime, runtime.meta.terminal.sessionId!).then(
-        () => scheduleSpawn(doSpawn),
-      );
+      void syncPermissionMode(runtime, runtime.meta.terminal.sessionId!).then(launchNow);
     } else {
-      scheduleSpawn(doSpawn);
+      launchNow();
     }
   };
 
@@ -2840,12 +2880,14 @@ function setViewFontSize(runtime: ManagedTerminalRuntime, fontSize: number | nul
 
 export function fitTerminalRuntime(terminalId: string) {
   const runtime = runtimeRegistry.get(terminalId);
-  if (!runtime?.xterm || !runtime.fitAddon || runtime.ptyId === null) {
+  if (!runtime?.xterm || !runtime.fitAddon) {
     return;
   }
 
-  runtime.fitAddon.fit();
-  requestPtyResize(runtime, runtime.xterm.cols, runtime.xterm.rows);
+  fitXtermIfMeasurable(runtime.fitAddon);
+  if (runtime.ptyId !== null) {
+    requestPtyResize(runtime, runtime.xterm.cols, runtime.xterm.rows);
+  }
   recordRuntimeDiagnostic(runtime, "terminal_runtime_fit_manual");
 }
 
@@ -2980,14 +3022,57 @@ export function destroyTerminalRuntime(
   if (runtime.ptyId !== null) {
     const ptyId = runtime.ptyId;
     setPtyId(runtime, null);
-    void window.feynest.terminal.destroy(ptyId).catch((error) => {
-      console.error(`[terminalRuntime] failed to destroy PTY ${ptyId}:`, error);
-    });
+    const destroyPromise = window.feynest.terminal
+      .destroy(ptyId)
+      .catch((error) => {
+        console.error(`[terminalRuntime] failed to destroy PTY ${ptyId}:`, error);
+      })
+      .finally(() => {
+        if (pendingPtyDestroys.get(terminalId) === destroyPromise) {
+          pendingPtyDestroys.delete(terminalId);
+        }
+      });
+    pendingPtyDestroys.set(terminalId, destroyPromise);
   }
 
   runtimeRegistry.delete(terminalId);
   removeRuntimeSnapshot(terminalId);
   clearTerminalActivity(terminalId);
+}
+
+/**
+ * Tears down a terminal runtime and waits for its PTY process to exit before
+ * returning (bounded by `timeoutMs`). Used when switching Terminal → Chat so
+ * the outgoing CLI releases session files / SQLite locks before the chat driver
+ * resumes the same session.
+ */
+export async function destroyTerminalRuntimeAndWait(
+  terminalId: string,
+  cause?: TerminalLifecycleCause,
+  timeoutMs = 5000,
+): Promise<void> {
+  const runtime = runtimeRegistry.get(terminalId);
+  const inFlightSpawn = runtime?.ptyPromise ?? null;
+  if (runtime) {
+    destroyTerminalRuntime(terminalId, cause);
+  }
+  const waiters: Promise<unknown>[] = [];
+  if (inFlightSpawn) waiters.push(inFlightSpawn.catch(() => {}));
+  const pendingDestroy = pendingPtyDestroys.get(terminalId);
+  if (pendingDestroy) waiters.push(pendingDestroy);
+  if (waiters.length === 0) return;
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      Promise.all(waiters),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function destroyAllTerminalRuntimes() {

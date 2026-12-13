@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ACCOUNT_CRIT_THRESHOLD,
   ACCOUNT_WARN_THRESHOLD,
+  isParallelAccountHarnessId,
   type AccountHarnessId,
   type AccountStatus,
   type AccountView,
 } from "../../shared/accounts";
 import { useAccountsStore } from "../stores/accountsStore";
+import { useProjectStore } from "../stores/projectStore";
 import { agentIcon } from "../toolbar/agentIcons";
 
 const inputCls =
@@ -112,13 +114,21 @@ function QuotaBar({ label, utilization, resetsAt }: { label: string; utilization
   );
 }
 
-const HARNESS_GROUPS: ReadonlyArray<{ id: AccountHarnessId; name: string }> = [
+const HARNESS_GROUPS: ReadonlyArray<{ id: AccountHarnessId; name: string; modeHint?: string }> = [
   { id: "claude", name: "Claude Code" },
   { id: "codex", name: "OpenAI Codex" },
+  { id: "antigravity", name: "Antigravity", modeHint: "Active slot · 1 active at a time" },
 ];
+
+function harnessLabel(harness: AccountHarnessId): string {
+  if (harness === "claude") return "Claude";
+  if (harness === "antigravity") return "Antigravity";
+  return "Codex";
+}
 
 export function AccountsSettings() {
   const accounts = useAccountsStore((s) => s.accounts);
+  const folderDefaults = useAccountsStore((s) => s.folderDefaults);
   const readOnlySummaries = useAccountsStore((s) => s.readOnlySummaries);
   const migrationNotices = useAccountsStore((s) => s.migrationNotices);
   const refreshing = useAccountsStore((s) => s.refreshing);
@@ -128,8 +138,10 @@ export function AccountsSettings() {
   const cancelLogin = useAccountsStore((s) => s.cancelLogin);
   const reauth = useAccountsStore((s) => s.reauth);
   const setDefault = useAccountsStore((s) => s.setDefault);
+  const setFolderDefault = useAccountsStore((s) => s.setFolderDefault);
   const rename = useAccountsStore((s) => s.rename);
   const remove = useAccountsStore((s) => s.remove);
+  const projects = useProjectStore((s) => s.projects);
 
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -169,7 +181,10 @@ export function AccountsSettings() {
     if (res.ok) {
       setFeedback({
         kind: "ok",
-        text: `Default for new ${acct.harness === "claude" ? "Claude" : "Codex"} launches set to "${acct.label}". Running chats stay bound to their original sign-in.`,
+        text:
+          acct.harness === "antigravity"
+            ? `Active Antigravity sign-in switched to "${acct.label}". New sessions will use this Google account.`
+            : `Default for new ${harnessLabel(acct.harness)} launches set to "${acct.label}". Running chats stay bound to their original sign-in.`,
       });
     } else if (res.error) {
       setFeedback({ kind: "error", text: res.error });
@@ -227,7 +242,10 @@ export function AccountsSettings() {
       setAddLabel("");
       setFeedback({
         kind: "ok",
-        text: `Added isolated ${addHarness === "claude" ? "Claude" : "Codex"} sign-in "${label}".`,
+        text:
+          addHarness === "antigravity"
+            ? `Added Antigravity sign-in "${label}". Click "Set Default" anytime to switch your active agy account.`
+            : `Added isolated ${harnessLabel(addHarness)} sign-in "${label}".`,
       });
     } else {
       setAddError(res.error ?? "Sign-in did not complete.");
@@ -309,6 +327,11 @@ export function AccountsSettings() {
                     />
                   ) : null}
                   {group.name}
+                  {group.modeHint && (
+                    <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-normal text-[var(--text-metadata)]">
+                      {group.modeHint}
+                    </span>
+                  )}
                 </span>
                 <span className="text-[11px] font-normal text-[var(--text-metadata)]">
                   {activeCount} of {group.items.length} active
@@ -508,6 +531,70 @@ export function AccountsSettings() {
         })}
       </div>
 
+      {/* Per-folder default sign-in bindings (Phase 3 / Step B precedence #3; parallel env-dir harnesses only) */}
+      {projects.length > 0 && grouped.some((g) => isParallelAccountHarnessId(g.id) && g.items.length > 1) && (
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)]/30 p-3.5">
+          <div className="mb-2 flex items-center justify-between">
+            <div>
+              <h4 className="text-[12px] font-semibold text-[var(--text-primary)]">
+                Folder defaults
+              </h4>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Optional per-project sign-in override for new sessions (overrides global default).
+              </p>
+            </div>
+          </div>
+          <div className="divide-y divide-[var(--border)]">
+            {projects.map((proj) => {
+              const folderPath = proj.path;
+              const current = folderDefaults[folderPath] ?? {};
+              return (
+                <div
+                  key={proj.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-[11.5px]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-[var(--text-primary)]">
+                      {proj.name}
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-[var(--text-metadata)]">
+                      {folderPath}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {grouped
+                      .filter((g) => isParallelAccountHarnessId(g.id) && g.items.length > 1)
+                      .map((g) => (
+                        <label
+                          key={g.id}
+                          className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]"
+                        >
+                          <span>{harnessLabel(g.id)}:</span>
+                          <select
+                            value={current[g.id] ?? ""}
+                            onChange={(e) => {
+                              const nextVal = e.target.value || null;
+                              void setFolderDefault(folderPath, g.id, nextVal);
+                            }}
+                            className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text-primary)]"
+                          >
+                            <option value="">Global default</option>
+                            {g.items.map((acct) => (
+                              <option key={acct.id} value={acct.id}>
+                                {acct.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {readOnlySummaries.length > 0 && (
         <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)]/30">
           {readOnlySummaries.map((item) => {
@@ -574,14 +661,14 @@ export function AccountsSettings() {
                 <div className="mb-1.5 text-[11.5px] font-medium text-[var(--text-secondary)]">
                   1. Choose CLI harness
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   {HARNESS_GROUPS.map((g) => (
                     <button
                       key={g.id}
                       type="button"
                       disabled={loginInProgress}
                       onClick={() => setAddHarness(g.id)}
-                      className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
                         addHarness === g.id
                           ? "border-[var(--text-primary)] bg-[var(--text-primary)]/[0.06]"
                           : "border-[var(--border)] bg-[var(--surface)]/40 hover:border-[var(--border-hover)]"
@@ -590,8 +677,12 @@ export function AccountsSettings() {
                       <div className="text-[12px] font-semibold text-[var(--text-primary)]">
                         {g.name}
                       </div>
-                      <div className="mt-0.5 font-mono text-[10px] text-[var(--text-metadata)]">
-                        {g.id === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"}
+                      <div className="mt-0.5 font-mono text-[9.5px] text-[var(--text-metadata)] truncate">
+                        {g.id === "claude"
+                          ? "CLAUDE_CONFIG_DIR"
+                          : g.id === "codex"
+                            ? "CODEX_HOME"
+                            : "Active slot"}
                       </div>
                     </button>
                   ))}
@@ -610,50 +701,61 @@ export function AccountsSettings() {
                   onChange={(e) => setAddLabel(e.target.value)}
                 />
                 <div className="mt-1 text-[10.5px] text-[var(--text-metadata)]">
-                  Stored in an opaque isolated folder (mode 0700) with Feynest hooks auto-provisioned. Renaming never moves the folder.
+                  {addHarness === "antigravity"
+                    ? "Signed in via `agy login` in a private 0700 vault without disturbing your current session. Renaming never moves the slot."
+                    : "Stored in an opaque isolated folder (mode 0700) with Feynest hooks auto-provisioned. Renaming never moves the folder."}
                 </div>
               </div>
 
-              <div className="flex flex-col gap-1.5">
-                <label className="flex cursor-pointer items-start gap-2 text-[11.5px] text-[var(--text-primary)]">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={addCopyFromDefault}
-                    disabled={loginInProgress}
-                    onChange={(e) => setAddCopyFromDefault(e.target.checked)}
-                  />
-                  <span>
-                    Copy skills, commands &amp; preferences once from System default{" "}
-                    <span className="text-[var(--text-metadata)]">(never symlinks)</span>
-                  </span>
-                </label>
-                <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/40 px-2.5 py-2 text-[10.5px] leading-relaxed">
-                  {addHarness === "claude" ? (
-                    <>
-                      <div className="text-emerald-300">
-                        ✓ Copies: <code className="font-mono">skills/</code>, <code className="font-mono">commands/</code>,{" "}
-                        <code className="font-mono">agents/</code>, <code className="font-mono">CLAUDE.md</code>, sanitized{" "}
-                        <code className="font-mono">settings.json</code>
-                      </div>
-                      <div className="text-red-300/90">
-                        ✕ Never copies: <code className="font-mono">.claude.json</code>, credentials,{" "}
-                        <code className="font-mono">projects/</code>, <code className="font-mono">history</code>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="text-amber-200">
-                        ⚠ Copies <code className="font-mono">config.toml</code> only when no inline API secrets are detected
-                      </div>
-                      <div className="text-red-300/90">
-                        ✕ Never copies: <code className="font-mono">auth.json</code>, <code className="font-mono">sessions/</code>,{" "}
-                        <code className="font-mono">history.jsonl</code>, <code className="font-mono">*.sqlite</code>
-                      </div>
-                    </>
-                  )}
+              {addHarness === "antigravity" ? (
+                <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/40 px-2.5 py-2 text-[10.5px] leading-relaxed text-[var(--text-secondary)]">
+                  <div className="font-medium text-[var(--text-primary)]">How Antigravity switching works</div>
+                  <div className="mt-0.5">
+                    Antigravity (<code className="font-mono">agy</code>) uses one active Google sign-in at a time. Feynest keeps each login saved in its own vault so you can track live quota for all accounts and 1-click swap atomically whenever you want. Your skills, MCP servers, and settings stay shared automatically.
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  <label className="flex cursor-pointer items-start gap-2 text-[11.5px] text-[var(--text-primary)]">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={addCopyFromDefault}
+                      disabled={loginInProgress}
+                      onChange={(e) => setAddCopyFromDefault(e.target.checked)}
+                    />
+                    <span>
+                      Copy skills, commands &amp; preferences once from System default{" "}
+                      <span className="text-[var(--text-metadata)]">(never symlinks)</span>
+                    </span>
+                  </label>
+                  <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/40 px-2.5 py-2 text-[10.5px] leading-relaxed">
+                    {addHarness === "claude" ? (
+                      <>
+                        <div className="text-emerald-300">
+                          ✓ Copies: <code className="font-mono">skills/</code>, <code className="font-mono">commands/</code>,{" "}
+                          <code className="font-mono">agents/</code>, <code className="font-mono">CLAUDE.md</code>, sanitized{" "}
+                          <code className="font-mono">settings.json</code>
+                        </div>
+                        <div className="text-red-300/90">
+                          ✕ Never copies: <code className="font-mono">.claude.json</code>, credentials,{" "}
+                          <code className="font-mono">projects/</code>, <code className="font-mono">history</code>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-amber-200">
+                          ⚠ Copies <code className="font-mono">config.toml</code> only when no inline API secrets are detected
+                        </div>
+                        <div className="text-red-300/90">
+                          ✕ Never copies: <code className="font-mono">auth.json</code>, <code className="font-mono">sessions/</code>,{" "}
+                          <code className="font-mono">history.jsonl</code>, <code className="font-mono">*.sqlite</code>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {loginInProgress && (
                 <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-200">

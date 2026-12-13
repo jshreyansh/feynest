@@ -198,14 +198,28 @@ import {
   collectUsage,
   collectUsageRange,
   collectHeatmapData,
+  collectWorkdeskActivity,
+  collectWeekShareCard,
+  collectAccountAnalytics,
   invalidateUsageSummaryCache,
+  setAccountAttributionResolver,
   setAccountUsageDirsResolver,
 } from "./usage-collector";
 import {
+  ACCOUNT_CRIT_THRESHOLD,
+  ACCOUNT_WARN_THRESHOLD,
+  buildAccountUsageReport,
+  computeTimeToLimitForecast,
+  isParallelAccountHarnessId,
   isValidAccountId,
+  type AccountEventRecord,
+  type AccountReportExportInput,
+  type AccountReportFormat,
   type StartAccountLoginInput,
+  type TimeToLimitForecast,
 } from "../shared/accounts";
 import { AccountRegistry } from "./accounts/account-registry";
+import { LaunchLedger } from "./accounts/launch-ledger";
 import { QuotaHub } from "./accounts/quota-hub";
 import { buildGitWorktreeRemoveArgs } from "../axiom/src/cleanup";
 import {
@@ -619,6 +633,7 @@ const telemetryService = new TelemetryService({
   onSessionTitle: (terminalId, title) => runTracker.agentTitle(`terminal:${terminalId}`, title),
   // Which agent session each terminal runs: the join to its transcript.
   onSessionLinked: (terminalId, link) => {
+    launchLedger.attachSessionId(terminalId, link.sessionId);
     captureService.record(
       { kind: "session", node: `terminal:${terminalId}`, session_id: link.sessionId, provider: link.provider },
       captureCanvasId,
@@ -732,6 +747,7 @@ const accountRegistry = new AccountRegistry({
     return counts;
   },
   provisionHooks: (harness, configDir) => {
+    if (!isParallelAccountHarnessId(harness)) return;
     provisionIsolatedAccountHooks({
       harness,
       configDir,
@@ -750,11 +766,90 @@ const legacyProfileNotices = harnessProfileStore.migrateLegacyHomeDirs((legacy) 
 );
 accountRegistry.addMigrationNotices(legacyProfileNotices);
 
-// Wire AccountHomes into UsageCollector and SessionScanner so all account dirs are covered.
+// Wire AccountHomes + LaunchLedger into UsageCollector and SessionScanner so all account dirs
+// are scanned and every session maps cleanly to its subscription account or API connection.
+const launchLedger = new LaunchLedger({ feynestDir: FEYNEST_DIR });
+
 setAccountUsageDirsResolver(() => ({
   claude: accountRegistry.dirsFor("claude").map((d) => d.dir),
   codex: accountRegistry.dirsFor("codex").map((d) => d.dir),
 }));
+
+setAccountAttributionResolver(({ harness, filePath, sessionId }) => {
+  // 1. Launch Ledger join on sessionId (solves proxy/API-key attribution: Claude via OpenRouter -> API connection!)
+  const ledgerEntry = launchLedger.lookupBySessionId(sessionId);
+  if (ledgerEntry) {
+    if (ledgerEntry.connectionId) {
+      const conn = harnessProfileStore
+        .snapshot()
+        .connections.find((c) => c.id === ledgerEntry.connectionId);
+      return {
+        accountId: `connection:${ledgerEntry.connectionId}`,
+        label: conn?.name ?? "API Connection",
+        harness: ledgerEntry.harness || harness,
+        kind: "api_connection",
+      };
+    }
+    if (ledgerEntry.accountId) {
+      const acct = accountRegistry.getAccount(ledgerEntry.accountId);
+      if (acct) {
+        return {
+          accountId: acct.id,
+          label: acct.label,
+          harness: acct.harness,
+          kind: "subscription",
+          email: acct.email,
+          orgName: acct.orgName,
+          planTier: acct.planTier,
+        };
+      }
+    }
+  }
+
+  // 2. Directory -> AccountHomes longest-prefix match (handles sessions created outside Feynest)
+  if ((harness === "claude" || harness === "codex") && filePath) {
+    const normFile = path.normalize(filePath);
+    let bestDirLen = -1;
+    let matchedAccountId: string | null = null;
+    for (const entry of accountRegistry.dirsFor(harness)) {
+      const normDir = path.normalize(entry.dir);
+      const prefix = normDir.endsWith(path.sep) ? normDir : normDir + path.sep;
+      if ((normFile === normDir || normFile.startsWith(prefix)) && normDir.length > bestDirLen) {
+        bestDirLen = normDir.length;
+        matchedAccountId = entry.accountId;
+      }
+    }
+    if (matchedAccountId) {
+      const acct = accountRegistry.getAccount(matchedAccountId);
+      if (acct) {
+        return {
+          accountId: acct.id,
+          label: acct.label,
+          harness: acct.harness,
+          kind: "subscription",
+          email: acct.email,
+          orgName: acct.orgName,
+          planTier: acct.planTier,
+        };
+      }
+    }
+  }
+
+  // 3. Read-only harnesses & unattributed fallback (never guess!)
+  if (harness === "antigravity") {
+    return { accountId: "system:antigravity", label: "Antigravity", harness: "antigravity", kind: "subscription" };
+  }
+  if (harness === "opencode") {
+    return { accountId: "system:opencode", label: "OpenCode", harness: "opencode", kind: "subscription" };
+  }
+  return {
+    accountId: "unattributed",
+    label: "Unattributed",
+    harness: harness || "other",
+    kind: "unattributed",
+  };
+});
+
 sessionScanner.setClaudeProjectsDirsResolver(() =>
   accountRegistry.dirsFor("claude").map((d) => path.join(d.dir, "projects")),
 );
@@ -880,6 +975,8 @@ const chatEngine = new ChatEngine({
       } else {
         Object.assign(accountEnvOverrides, resolvedAcct.env);
       }
+    } else if (agent === "antigravity") {
+      Object.assign(accountEnvOverrides, accountRegistry.antigravityLaunchEnv());
     }
     const mergedAgentEnv: Record<string, string | undefined> = { ...loginEnv, ...profileEnv };
     for (const [k, v] of Object.entries(accountEnvOverrides)) {
@@ -923,6 +1020,10 @@ const chatEngine = new ChatEngine({
     };
   },
   onEvent: (terminalId, event) => {
+    // Bind session ID into LaunchLedger so usage attribution joins cleanly on sessionId (T-105 Phase 2).
+    if (event.kind === "session" && event.sessionId) {
+      launchLedger.attachSessionId(terminalId, event.sessionId);
+    }
     // OpenCode has no prompt hook: what's typed to it is read from its
     // database, for the session it says it's on, as for its terminals.
     if (event.kind === "session" && chatEngine.agentOf(terminalId) === "opencode") {
@@ -972,6 +1073,20 @@ const chatEngine = new ChatEngine({
           stale: false,
           rateLimited: event.status === "limited",
         });
+        const maxUtil = Math.max(fiveHour.utilization, sevenDay.utilization);
+        if (event.status === "limited" || maxUtil >= ACCOUNT_CRIT_THRESHOLD) {
+          accountRegistry.recordQuotaThresholdEvent({
+            type: "quota.rate_limited",
+            accountId: chatAccountId,
+            detail: `Hit usage limit (5h ${Math.round(fiveHour.utilization * 100)}% / 7d ${Math.round(sevenDay.utilization * 100)}%)`,
+          });
+        } else if (maxUtil >= ACCOUNT_WARN_THRESHOLD) {
+          accountRegistry.recordQuotaThresholdEvent({
+            type: "quota.warning",
+            accountId: chatAccountId,
+            detail: `Crossed ${Math.round(ACCOUNT_WARN_THRESHOLD * 100)}% quota threshold (5h ${Math.round(fiveHour.utilization * 100)}% / 7d ${Math.round(sevenDay.utilization * 100)}%)`,
+          });
+        }
       }
     }
     sendToWindow(mainWindow, "chat:event", { terminalId, event });
@@ -1247,6 +1362,7 @@ const hookReceiver = new HookReceiver((event) => {
   }
 
   if (event.hook_event_name === "SessionStart" && event.session_id) {
+    launchLedger.attachSessionId(event.terminal_id, event.session_id);
     // Only acts when this terminal currently holds the manager role — that is
     // the join main is uniquely able to make, since the role lives in the
     // renderer and the session id arrives here on the hook socket.
@@ -1739,81 +1855,78 @@ function jumpFromNotch(target: NotchJumpTarget): void {
 async function fetchNotchExternalQuotas(): Promise<NotchUsageRow[]> {
   const rows: NotchUsageRow[] = [];
   const snapshot = accountRegistry.snapshot();
-  const claudeTarget = accountRegistry.getAccount(accountRegistry.getDefaultAccountId("claude"));
-  const codexTarget = accountRegistry.getAccount(accountRegistry.getDefaultAccountId("codex"));
+  const claudeAccounts = snapshot.accounts.filter((a) => a.harness === "claude");
+  const codexAccounts = snapshot.accounts.filter((a) => a.harness === "codex");
+  const agyAccounts = snapshot.accounts.filter((a) => a.harness === "antigravity");
+  const claudeMulti = claudeAccounts.length > 1;
+  const codexMulti = codexAccounts.length > 1;
+  const agyMulti = agyAccounts.length > 1;
 
-  const [claudeRes, codexRes, agyRes] = await Promise.allSettled([
-    claudeTarget
-      ? quotaHub.getQuota({
-          accountId: claudeTarget.id,
-          harness: "claude",
-          isSystemDefault: claudeTarget.isSystemDefault,
-          configDir: claudeTarget.configDir,
-        })
-      : Promise.resolve({ ok: false, data: undefined, rateLimited: false as const }),
-    codexTarget
-      ? quotaHub.getQuota({
-          accountId: codexTarget.id,
-          harness: "codex",
-          isSystemDefault: codexTarget.isSystemDefault,
-          configDir: codexTarget.configDir,
-        })
-      : Promise.resolve({ ok: false, data: undefined, rateLimited: false as const }),
-    import("./antigravity-quota-fetcher").then((m) => m.fetchAntigravityQuota()),
-  ]);
+  // Poll registered accounts via centralized QuotaHub (serialized per harness, TTL & 429 backoff enforced).
+  for (const acct of [...claudeAccounts, ...codexAccounts, ...agyAccounts]) {
+    if (acct.status === "signed_out" || acct.status === "api_key_mode") continue;
+    const raw = accountRegistry.getAccount(acct.id);
+    if (!raw) continue;
+    const isLiveAgy = raw.harness === "antigravity" && acct.isDefault;
+    const res = await quotaHub
+      .getQuota({
+        accountId: raw.id,
+        harness: raw.harness,
+        isSystemDefault: raw.isSystemDefault,
+        useLiveHome: isLiveAgy,
+        configDir: raw.harness === "antigravity" ? (isLiveAgy ? undefined : raw.configDir) : raw.configDir,
+      })
+      .catch(() => ({ ok: false as const, data: undefined, rateLimited: false as const, stale: true as const }));
+    const usingFallbackCache = !res.data && !!acct.quota;
+    const d = res.data ?? acct.quota;
+    if (!d) continue;
+    const isStale = usingFallbackCache || !res.ok || Boolean((res as { stale?: boolean }).stale);
 
-  const claudeMulti = snapshot.accounts.filter((a) => a.harness === "claude").length > 1;
-  if (claudeRes.status === "fulfilled" && claudeRes.value.ok && claudeRes.value.data && claudeTarget) {
-    const d = claudeRes.value.data;
-    const fivePct = Math.round(d.fiveHour.utilization * 100);
-    const sevenPct = Math.round(d.sevenDay.utilization * 100);
-    const maxPct = Math.max(fivePct, sevenPct);
-    rows.push({
-      id: `account:${claudeTarget.id}`,
-      label: claudeMulti ? `Claude · ${claudeTarget.label}` : "Claude",
-      harness: "claude",
-      status: maxPct >= 95 ? "limited" : maxPct >= 80 ? "warning" : "ok",
-      windows: [
-        { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: d.fiveHour.resetsAt },
-        { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: d.sevenDay.resetsAt },
-      ],
-    });
-  }
-
-  const codexMulti = snapshot.accounts.filter((a) => a.harness === "codex").length > 1;
-  if (codexRes.status === "fulfilled" && codexRes.value.ok && codexRes.value.data && codexTarget) {
-    const d = codexRes.value.data;
-    const fivePct = Math.round(d.fiveHour.utilization * 100);
-    const sevenPct = Math.round(d.sevenDay.utilization * 100);
-    const maxPct = Math.max(fivePct, sevenPct);
-    rows.push({
-      id: `account:${codexTarget.id}`,
-      label: codexMulti ? `Codex · ${codexTarget.label}` : "Codex",
-      harness: "codex",
-      status: maxPct >= 95 ? "limited" : maxPct >= 80 ? "warning" : "ok",
-      windows: [
-        { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: d.fiveHour.resetsAt },
-        { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: d.sevenDay.resetsAt },
-      ],
-    });
-  }
-
-  if (agyRes.status === "fulfilled" && agyRes.value.ok) {
-    for (const group of agyRes.value.groups) {
-      const fivePct = Math.round(group.quota.fiveHour.utilization * 100);
-      const sevenPct = Math.round(group.quota.sevenDay.utilization * 100);
-      const maxPct = Math.max(fivePct, sevenPct);
-      rows.push({
-        id: `harness:antigravity:${group.name}`,
-        label: `Antigravity · ${group.name}`,
-        harness: "antigravity",
-        status: maxPct >= 100 ? "limited" : maxPct >= 80 ? "warning" : "ok",
-        windows: [
-          { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: group.quota.fiveHour.resetsAt },
-          { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: group.quota.sevenDay.resetsAt },
-        ],
-      });
+    // Single Antigravity account: keep detailed per-model-group rows (Gemini Models / Claude & GPT models).
+    if (raw.harness === "antigravity" && !agyMulti && d.groups && d.groups.length > 0) {
+      for (const group of d.groups) {
+        const fivePct = Math.round(group.fiveHour.utilization * 100);
+        const sevenPct = Math.round(group.sevenDay.utilization * 100);
+        const maxPct = Math.max(fivePct, sevenPct);
+        rows.push({
+          id: `account:${raw.id}:${group.name}`,
+          label: `Antigravity · ${group.name}`,
+          harness: "antigravity",
+          status: maxPct >= 100 ? "limited" : maxPct >= 80 ? "warning" : "ok",
+          windows: [
+            { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: group.fiveHour.resetsAt },
+            { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: group.sevenDay.resetsAt },
+          ],
+          accountId: raw.id,
+          isDefault: acct.isDefault,
+          canSwitchDefault: false,
+          ...(isStale ? { stale: true } : {}),
+        });
+      }
+      continue;
     }
+
+    const fivePct = Math.round(d.fiveHour.utilization * 100);
+    const sevenPct = Math.round(d.sevenDay.utilization * 100);
+    const maxPct = Math.max(fivePct, sevenPct);
+    const isMulti =
+      raw.harness === "claude" ? claudeMulti : raw.harness === "codex" ? codexMulti : agyMulti;
+    const harnessName =
+      raw.harness === "claude" ? "Claude" : raw.harness === "codex" ? "Codex" : "Antigravity";
+    rows.push({
+      id: `account:${raw.id}`,
+      label: isMulti ? `${harnessName} · ${raw.label}` : harnessName,
+      harness: raw.harness,
+      status: d.rateLimited || maxPct >= 95 ? "limited" : maxPct >= 80 ? "warning" : "ok",
+      windows: [
+        { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: d.fiveHour.resetsAt },
+        { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: d.sevenDay.resetsAt },
+      ],
+      accountId: raw.id,
+      isDefault: acct.isDefault,
+      canSwitchDefault: isMulti,
+      ...(isStale ? { stale: true } : {}),
+    });
   }
 
   return rows;
@@ -1834,6 +1947,16 @@ const notchAggregator = new NotchAggregator({
   getManagerTerminalId: () => readNotchWorkspaceMeta().managerTerminalId,
   jumpToTarget: jumpFromNotch,
   fetchExternalQuotas: fetchNotchExternalQuotas,
+  describeAccount: (accountId) => {
+    const acct = accountRegistry.getAccount(accountId);
+    if (!acct) return null;
+    const harnessCount = accountRegistry.dirsFor(acct.harness).length;
+    return {
+      label: acct.label,
+      isDefault: accountRegistry.getDefaultAccountId(acct.harness) === acct.id,
+      canSwitchDefault: harnessCount > 1,
+    };
+  },
 });
 
 const notchIsland = new NotchIslandController({
@@ -1842,6 +1965,22 @@ const notchIsland = new NotchIslandController({
   preloadPath: path.join(__dirname, "preload.cjs"),
   devServerUrl: process.env.VITE_DEV_SERVER_URL,
   prodHtmlPath: getNotchProdHtmlPath(__dirname),
+  switchDefaultAccount: async (accountId) => {
+    const target = accountRegistry.getAccount(accountId);
+    if (!target) return { ok: false, error: "Account not found." };
+    const previousDefaultId = accountRegistry.getDefaultAccountId(target.harness);
+    const previousLabel = accountRegistry.getAccount(previousDefaultId)?.label ?? previousDefaultId;
+    const result = await accountRegistry.setDefault(accountId, "Notch");
+    if (!result.ok) return { ok: false, error: result.error };
+    sendToWindow(mainWindow, "accounts:changed", accountRegistry.snapshot());
+    return {
+      ok: true,
+      previousDefaultId,
+      previousLabel,
+      newLabel: target.label,
+      harness: target.harness,
+    };
+  },
   log: (line) => dbg(line),
 });
 pokeNotch = (urgent = false) => notchIsland.notifyDataChanged(urgent);
@@ -2655,19 +2794,31 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
         harness: options.terminalType,
         explicitAccountId: options.accountId,
         profileAccountId: resolvedProfile?.profile.accountId,
+        cwd: options.cwd,
       });
       if (resolvedAcct.isSystemDefault) {
         accountEnv[options.terminalType === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] = undefined;
       } else {
         Object.assign(accountEnv, resolvedAcct.env);
       }
+    } else if (options.terminalType === "antigravity") {
+      Object.assign(accountEnv, accountRegistry.antigravityLaunchEnv());
     } else if (options.terminalType === "shell") {
-      const claudeDefault = accountRegistry.resolveLaunchAccount({ harness: "claude", touchLastUsed: false });
-      const codexDefault = accountRegistry.resolveLaunchAccount({ harness: "codex", touchLastUsed: false });
+      const claudeDefault = accountRegistry.resolveLaunchAccount({
+        harness: "claude",
+        cwd: options.cwd,
+        touchLastUsed: false,
+      });
+      const codexDefault = accountRegistry.resolveLaunchAccount({
+        harness: "codex",
+        cwd: options.cwd,
+        touchLastUsed: false,
+      });
       if (claudeDefault.isSystemDefault) accountEnv.CLAUDE_CONFIG_DIR = undefined;
       else Object.assign(accountEnv, claudeDefault.env);
       if (codexDefault.isSystemDefault) accountEnv.CODEX_HOME = undefined;
       else Object.assign(accountEnv, codexDefault.env);
+      Object.assign(accountEnv, accountRegistry.antigravityLaunchEnv());
     }
     delete options.accountId;
 
@@ -2843,6 +2994,7 @@ function setupIpc() {
             harness: options.terminalType,
             explicitAccountId: options.accountId,
             profileAccountId: profileObj?.accountId,
+            cwd: options.cwd,
             touchLastUsed: !options.asleep,
           });
           boundAccountId = resolvedAcct.accountId;
@@ -2872,6 +3024,17 @@ function setupIpc() {
         terminalBoundAccounts.set(terminalId, boundAccountId);
       } else {
         terminalBoundAccounts.delete(terminalId);
+      }
+      if (options.terminalType && options.terminalType !== "shell") {
+        const prof = options.profileId ? harnessProfileStore.getProfile(options.profileId) : null;
+        launchLedger.recordLaunch({
+          terminalId,
+          harness: options.terminalType,
+          ...(boundAccountId ? { accountId: boundAccountId } : {}),
+          ...(prof?.connectionId ? { connectionId: prof.connectionId } : {}),
+          ...(options.profileId ? { profileId: options.profileId } : {}),
+          ...(options.cwd ? { cwd: options.cwd } : {}),
+        });
       }
       recordNodes.created(terminalId, options.terminalType, options.origin);
       nodeEvents.append(`terminal:${terminalId}`, "spawned", {
@@ -4079,6 +4242,7 @@ function setupIpc() {
         harness: agent,
         explicitAccountId: typeof accountId === "string" ? accountId : undefined,
         profileAccountId: profileObj?.accountId,
+        cwd,
       });
       boundAccountId = resolvedAcct.accountId;
       effectiveConfigDir = resolvedAcct.configDir;
@@ -4101,6 +4265,15 @@ function setupIpc() {
       ...(typeof profileId === "string" ? { profileId } : {}),
       ...(typeof customAgentId === "string" ? { customAgentId } : {}),
       ...(boundAccountId ? { accountId: boundAccountId } : {}),
+    });
+    launchLedger.recordLaunch({
+      terminalId,
+      ...(resume ? { sessionId: resume } : {}),
+      harness: agent,
+      ...(boundAccountId ? { accountId: boundAccountId } : {}),
+      ...(profileObj?.connectionId ? { connectionId: profileObj.connectionId } : {}),
+      ...(typeof profileId === "string" ? { profileId } : {}),
+      cwd,
     });
     return { ok: true, ...(boundAccountId ? { accountId: boundAccountId } : {}) };
   });
@@ -4228,8 +4401,10 @@ function setupIpc() {
     }
     chatEngine.configure(terminalId, change);
   });
-  ipcMain.handle("chat:stop", (event, terminalId: unknown) => {
-    if (isMainWindowSender(event) && chatId(terminalId)) chatEngine.stop(terminalId);
+  ipcMain.handle("chat:stop", async (event, terminalId: unknown) => {
+    if (isMainWindowSender(event) && chatId(terminalId)) {
+      await chatEngine.stopAndWait(terminalId);
+    }
   });
   // The manager's terminal was closed: its chat agent goes with it.
   ipcMain.handle("chat:forget", (event, terminalId: unknown) => {
@@ -5339,6 +5514,38 @@ function setupIpc() {
     return result;
   });
 
+  ipcMain.handle("usage:workdesk-activity", async (event) => {
+    if (!isMainWindowSender(event)) {
+      throw new Error("usage:workdesk-activity requires the app window");
+    }
+    const startedAt = Date.now();
+    const result = await collectWorkdeskActivity({
+      tasks: taskStore.all(),
+      feynestDir: FEYNEST_DIR,
+    });
+    perfLog("usage:workdesk-activity", {
+      ms: Date.now() - startedAt,
+      activeDays: result.streaks.activeDays,
+      currentStreak: result.streaks.current,
+    });
+    return result;
+  });
+
+  ipcMain.handle("usage:week-share-card", async (event, days?: unknown) => {
+    if (!isMainWindowSender(event)) {
+      throw new Error("usage:week-share-card requires the app window");
+    }
+    const safeDays =
+      typeof days === "number" && Number.isFinite(days)
+        ? Math.max(1, Math.min(30, Math.round(days)))
+        : 7;
+    return await collectWeekShareCard({
+      tasks: taskStore.all(),
+      feynestDir: FEYNEST_DIR,
+      days: safeDays,
+    });
+  });
+
   ipcMain.handle("usage:query-cloud", async (_event, dateStr: string) => {
     return await queryCloudUsage(dateStr);
   });
@@ -5371,9 +5578,11 @@ function setupIpc() {
       ok: result.ok,
       rateLimited: result.rateLimited,
     });
-    return result.ok && result.data
-      ? { ok: true, data: { fiveHour: result.data.fiveHour, sevenDay: result.data.sevenDay, fetchedAt: result.data.fetchedAt } }
-      : { ok: false, rateLimited: result.rateLimited };
+    if (result.ok && result.data) {
+      sendToWindow(mainWindow, "accounts:changed", accountRegistry.snapshot());
+      return { ok: true, data: { fiveHour: result.data.fiveHour, sevenDay: result.data.sevenDay, fetchedAt: result.data.fetchedAt } };
+    }
+    return { ok: false, rateLimited: result.rateLimited };
   });
 
   ipcMain.handle("codex-quota:fetch", async (event) => {
@@ -5393,19 +5602,42 @@ function setupIpc() {
       ok: result.ok,
       rateLimited: result.rateLimited,
     });
-    return result.ok && result.data
-      ? { ok: true, data: { fiveHour: result.data.fiveHour, sevenDay: result.data.sevenDay, fetchedAt: result.data.fetchedAt } }
-      : { ok: false, rateLimited: result.rateLimited };
+    if (result.ok && result.data) {
+      sendToWindow(mainWindow, "accounts:changed", accountRegistry.snapshot());
+      return { ok: true, data: { fiveHour: result.data.fiveHour, sevenDay: result.data.sevenDay, fetchedAt: result.data.fetchedAt } };
+    }
+    return { ok: false, rateLimited: result.rateLimited };
   });
 
-  // Takes no arguments and runs only `agy usage --json`: no path or command from the renderer.
+  // Takes no arguments and runs only `agy usage --json` via QuotaHub for the active Antigravity sign-in.
   ipcMain.handle("antigravity-quota:fetch", async (event) => {
     if (!isMainWindowSender(event)) return { ok: false, rateLimited: false };
-    const { fetchAntigravityQuota } = await import("./antigravity-quota-fetcher");
     const startedAt = Date.now();
-    const result = await fetchAntigravityQuota();
+    const activeAgy = accountRegistry.getAccount(accountRegistry.getDefaultAccountId("antigravity"));
+    const result = activeAgy
+      ? await quotaHub.getQuota({
+          accountId: activeAgy.id,
+          harness: "antigravity",
+          isSystemDefault: activeAgy.isSystemDefault,
+          useLiveHome: true,
+        })
+      : { ok: false, rateLimited: false as const };
     perfLog("antigravity-quota:fetch", { ms: Date.now() - startedAt, ok: result.ok });
-    return result;
+    if (result.ok && result.data?.groups && result.data.groups.length > 0) {
+      sendToWindow(mainWindow, "accounts:changed", accountRegistry.snapshot());
+      return {
+        ok: true,
+        groups: result.data.groups.map((g) => ({
+          name: g.name,
+          quota: {
+            fiveHour: g.fiveHour,
+            sevenDay: g.sevenDay,
+            fetchedAt: result.data!.fetchedAt,
+          },
+        })),
+      };
+    }
+    return { ok: false, rateLimited: result.rateLimited };
   });
 
   ipcMain.handle(
@@ -5722,12 +5954,12 @@ function setupIpc() {
     if (result.ok) broadcastAccounts();
     return result;
   });
-  ipcMain.handle("accounts:set-default", (event, accountId: unknown, source?: unknown) => {
+  ipcMain.handle("accounts:set-default", async (event, accountId: unknown, source?: unknown) => {
     if (!isMainWindowSender(event) || !isValidAccountId(accountId)) {
       return { ok: false, error: "Invalid account id." };
     }
     const sourceLabel = typeof source === "string" && source.trim() ? source.trim().slice(0, 40) : "Settings";
-    const result = accountRegistry.setDefault(accountId, sourceLabel);
+    const result = await accountRegistry.setDefault(accountId, sourceLabel);
     if (result.ok) broadcastAccounts();
     return result;
   });
@@ -5752,6 +5984,117 @@ function setupIpc() {
       broadcastAccounts();
     }
     return result;
+  });
+  ipcMain.handle(
+    "accounts:set-folder-default",
+    (event, folderPath: unknown, harness: unknown, accountId: unknown) => {
+      if (
+        !isMainWindowSender(event) ||
+        typeof folderPath !== "string" ||
+        !isParallelAccountHarnessId(harness) ||
+        (accountId !== null && accountId !== "" && !isValidAccountId(accountId))
+      ) {
+        return { ok: false, error: "Invalid folder default payload." };
+      }
+      const result = accountRegistry.setFolderDefault(
+        folderPath,
+        harness,
+        typeof accountId === "string" && accountId ? accountId : null,
+      );
+      if (result.ok) broadcastAccounts();
+      return result;
+    },
+  );
+  ipcMain.handle("accounts:events", (event, options: unknown): AccountEventRecord[] => {
+    if (!isMainWindowSender(event)) throw new Error("accounts:events requires the app window");
+    const opts = options && typeof options === "object" ? (options as Record<string, unknown>) : {};
+    const limit = typeof opts.limit === "number" && Number.isFinite(opts.limit) ? opts.limit : 200;
+    const accountId =
+      typeof opts.accountId === "string" && isValidAccountId(opts.accountId) ? opts.accountId : null;
+    return accountRegistry.listEvents({ limit, accountId });
+  });
+  const buildLiveForecasts = (): TimeToLimitForecast[] => {
+    const snap = accountRegistry.snapshot();
+    const out: TimeToLimitForecast[] = [];
+    for (const acct of snap.accounts) {
+      if (!acct.quota || acct.status === "signed_out" || acct.status === "api_key_mode") continue;
+      out.push(
+        computeTimeToLimitForecast({
+          accountId: acct.id,
+          harness: acct.harness,
+          label: acct.label,
+          usedPercent: Math.round(acct.quota.fiveHour.utilization * 100),
+          resetsAt: acct.quota.fiveHour.resetsAt,
+          windowHours: 5,
+        }),
+      );
+    }
+    return out;
+  };
+  const localTodayDateStr = (): string => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  };
+  ipcMain.handle("accounts:analytics", async (event, input: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("accounts:analytics requires the app window");
+    const opts = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+    const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+    const today = localTodayDateStr();
+    const startDate = typeof opts.startDate === "string" && DATE_RE.test(opts.startDate) ? opts.startDate : today;
+    const endDate = typeof opts.endDate === "string" && DATE_RE.test(opts.endDate) ? opts.endDate : startDate;
+    const accountId =
+      typeof opts.accountId === "string" && opts.accountId.trim() && opts.accountId.length <= 128
+        ? opts.accountId.trim()
+        : null;
+    const projectPath =
+      typeof opts.projectPath === "string" && opts.projectPath.trim() && opts.projectPath.length <= 512
+        ? opts.projectPath.trim()
+        : null;
+    const throttleEvents = accountRegistry.listEvents({
+      limit: 100,
+      accountId: accountId && isValidAccountId(accountId) ? accountId : null,
+      types: ["quota.warning", "quota.rate_limited", "auth.expired"],
+    });
+    return collectAccountAnalytics({
+      startDate,
+      endDate,
+      accountId,
+      projectPath,
+      forecasts: buildLiveForecasts(),
+      throttleEvents,
+    });
+  });
+  ipcMain.handle("accounts:export-report", async (event, rawInput: unknown) => {
+    if (!isMainWindowSender(event)) {
+      return { ok: false, filename: "", content: "", mimeType: "text/plain", error: "App window required." };
+    }
+    const input = (rawInput && typeof rawInput === "object" ? rawInput : {}) as Partial<AccountReportExportInput>;
+    const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+    const FORMATS: readonly AccountReportFormat[] = ["markdown", "csv", "json"];
+    const format: AccountReportFormat = FORMATS.includes(input.format as AccountReportFormat)
+      ? (input.format as AccountReportFormat)
+      : "markdown";
+    const today = localTodayDateStr();
+    const startDate = typeof input.startDate === "string" && DATE_RE.test(input.startDate) ? input.startDate : today;
+    const endDate = typeof input.endDate === "string" && DATE_RE.test(input.endDate) ? input.endDate : startDate;
+    const accountId = typeof input.accountId === "string" && input.accountId.trim() ? input.accountId.trim() : null;
+    const projectPath =
+      typeof input.projectPath === "string" && input.projectPath.trim() ? input.projectPath.trim() : null;
+    const redact = input.redact !== false;
+    const throttleEvents = accountRegistry.listEvents({
+      limit: 100,
+      accountId: accountId && isValidAccountId(accountId) ? accountId : null,
+      types: ["quota.warning", "quota.rate_limited", "auth.expired"],
+    });
+    const analytics = await collectAccountAnalytics({
+      startDate,
+      endDate,
+      accountId,
+      projectPath,
+      forecasts: buildLiveForecasts(),
+      throttleEvents,
+    });
+    return buildAccountUsageReport(analytics, { format, redact });
   });
 
   // Model Connections & Named Harness Profiles vault (Phase 2 / T-98).

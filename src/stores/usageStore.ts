@@ -5,6 +5,7 @@ import type {
   UsageRangeSummary,
   CloudUsageRangeSummary,
 } from "../types";
+import type { WorkdeskActivitySummary } from "../../shared/workdesk-activity";
 
 export interface HeatmapEntry {
   tokens: number;
@@ -32,6 +33,12 @@ interface UsageStore {
   heatmapError: boolean;
   heatmapFetchedAt: number;
   fetchHeatmap: () => Promise<void>;
+
+  workdeskActivity: WorkdeskActivitySummary | null;
+  workdeskActivityLoading: boolean;
+  workdeskActivityError: boolean;
+  workdeskActivityFetchedAt: number;
+  fetchWorkdeskActivity: (force?: boolean) => Promise<void>;
 
   cloudSummary: CloudUsageSummary | null;
   cloudRangeSummary: CloudUsageRangeSummary | null;
@@ -173,6 +180,38 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
       set({ heatmapData: data, heatmapLoading: false, heatmapFetchedAt: Date.now() });
     } catch {
       set({ heatmapLoading: false, heatmapError: true });
+    }
+  },
+
+  workdeskActivity: null,
+  workdeskActivityLoading: false,
+  workdeskActivityError: false,
+  workdeskActivityFetchedAt: 0,
+
+  fetchWorkdeskActivity: async (force = false) => {
+    if (get().workdeskActivityLoading) return;
+    if (
+      !force &&
+      get().workdeskActivity &&
+      Date.now() - get().workdeskActivityFetchedAt < 60_000
+    ) {
+      return;
+    }
+    const api = window.feynest?.usage?.workdeskActivity;
+    if (!api) {
+      set({ workdeskActivityError: true });
+      return;
+    }
+    set({ workdeskActivityLoading: true, workdeskActivityError: false });
+    try {
+      const data = await api();
+      set({
+        workdeskActivity: data,
+        workdeskActivityLoading: false,
+        workdeskActivityFetchedAt: Date.now(),
+      });
+    } catch {
+      set({ workdeskActivityLoading: false, workdeskActivityError: true });
     }
   },
 

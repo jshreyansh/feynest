@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
-import { CHROME_HEIGHT, CHROME_TOP } from "../canvas/floatingChrome";
 import { useUsageStore } from "../stores/usageStore";
 import { useCanvasStore } from "../stores/canvasStore";
+import { useCanvasPageStore } from "../stores/canvasPageStore";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import {
   getLeftPanelInset,
   getRightPanelInset,
 } from "../canvas/viewportBounds";
+import { PaneAsideButton, PaneFrame } from "./PaneFrame";
+import { Segmented } from "./ui/parts";
 import { useAuthStore } from "../stores/authStore";
 import { useQuotaStore } from "../stores/quotaStore";
 import { useCodexQuotaStore } from "../stores/codexQuotaStore";
@@ -13,14 +16,21 @@ import { useAntigravityQuotaStore } from "../stores/antigravityQuotaStore";
 import { useT } from "../i18n/useT";
 import { DateNavigator } from "./usage/DateNavigator";
 import { SparklineChart } from "./usage/SparklineChart";
-import { TokenHeatmap } from "./usage/TokenHeatmap";
+import { WorkdeskActivityCard } from "./usage/WorkdeskActivityCard";
 import { InsightsButton } from "./usage/InsightsButton";
 import { LoginButton } from "./LoginButton";
 import { DeviceBreakdown } from "./usage/DeviceBreakdown";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
-import { QuotaStatus } from "./usage/QuotaSection";
+import { useAccountsStore } from "../stores/accountsStore";
 import { MonthlyTrendChart } from "./usage/MonthlyTrendChart";
 import { UsageRangeTrendChart } from "./usage/UsageRangeTrendChart";
+import {
+  AccountsAnalyticsView,
+  AccountsHeadroomStrip,
+  AccountsHistoryView,
+  ExportUsageReportModal,
+  type ExportModalFormat,
+} from "./usage/AccountsUsagePanels";
 import {
   CacheRateSection,
   ProjectsContent,
@@ -67,6 +77,7 @@ import type { HeatmapEntry } from "../stores/usageStore";
 const USAGE_COMPACT_MAX = 640;
 const ROW2_CHART_HEIGHT = 64;
 type UsagePeriodMode = "day" | "thisMonth" | "lastMonth";
+type UsageSectionTab = "overview" | "analytics" | "history";
 
 function dateKey(date: Date): string {
   const year = date.getFullYear();
@@ -182,10 +193,10 @@ function SectionCard({
 }) {
   return (
     <div
-      className={`rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden ${className}`}
+      className={`rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden ${className}`}
     >
       {title && (
-        <div className="px-4 py-2.5 border-b border-[var(--border)] tc-eyebrow tc-mono tc-color-secondary">
+        <div className="px-4 py-2.5 border-b border-[var(--border)] text-[13px] font-semibold text-[var(--text-primary)]">
           {title}
         </div>
       )}
@@ -239,22 +250,22 @@ function OverviewCard({
   children?: React.ReactNode;
 }) {
   return (
-    <section className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-4">
-      <div className="tc-eyebrow tc-mono tc-color-secondary">{label}</div>
+    <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-4 py-4">
+      <div className="text-[13px] font-semibold text-[var(--text-primary)]">{label}</div>
       <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-3">
         <div>
-          <div className="tc-caption tc-mono tc-color-secondary font-medium">
+          <div className="text-[11px] text-[var(--text-secondary)] font-medium">
             {costLabel}
           </div>
           <div className="mt-1 tc-stat-xl">{cost}</div>
         </div>
         <div>
-          <div className="tc-caption tc-mono tc-color-secondary font-medium">
+          <div className="text-[11px] text-[var(--text-secondary)] font-medium">
             {tokenLabel}
           </div>
           <div className="mt-1 tc-stat-xl">{tokens}</div>
         </div>
-        <div className="pb-1 tc-caption tc-mono tc-num tc-color-secondary font-medium">
+        <div className="pb-1 text-[12px] tc-mono tc-num text-[var(--text-secondary)] font-medium">
           {sessions}
         </div>
       </div>
@@ -272,13 +283,11 @@ function UsageRangeDashboard({
   periodLabel,
   t,
   animate,
-  heatmap,
 }: {
   summary: UsageRangeSummary;
   periodLabel: string;
   t: ReturnType<typeof useT>;
   animate: boolean;
-  heatmap: Record<string, HeatmapEntry> | null;
 }): React.ReactElement {
   const totalTokens = totalRangeTokens(summary);
   const activeDays = summary.days.filter((day) => day.cost > 0).length;
@@ -293,7 +302,7 @@ function UsageRangeDashboard({
     <div className="flex flex-col gap-5">
       <OverviewCard
         label={`${periodLabel} · ${summary.startDate} - ${summary.endDate}`}
-        costLabel={t.usage_cost ?? "Cost"}
+        costLabel="API-equivalent"
         cost={fmtCost(summary.totalCost)}
         tokenLabel={t.usage_tokens}
         tokens={fmtTokens(totalTokens)}
@@ -377,17 +386,6 @@ function UsageRangeDashboard({
               </div>
             </SectionCard>
           )}
-          <SectionCard
-            title={t.usage_heatmap}
-            className="hidden @[1100px]:block @[1100px]:col-start-3 @[1100px]:row-start-2"
-          >
-            <TokenHeatmap
-              animate={animate}
-              data={heatmap ?? undefined}
-              bare
-              size="default"
-            />
-          </SectionCard>
         </div>
       )}
     </div>
@@ -399,6 +397,7 @@ export function UsageOverlay() {
   const close = useCanvasStore((s) => s.closeUsageOverlay);
   const rightPanelCollapsed = useCanvasStore((s) => s.rightPanelCollapsed);
   const rightPanelWidth = useCanvasStore((s) => s.rightPanelWidth);
+  const viewMode = useWorkdeskViewStore((s) => s.mode);
   const t = useT();
 
   const {
@@ -427,6 +426,13 @@ export function UsageOverlay() {
 
   const isLoggedIn = user !== null;
   const [periodMode, setPeriodMode] = useState<UsagePeriodMode>("day");
+  const [activeTab, setActiveTab] = useState<UsageSectionTab>("overview");
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [selectedProjectPath, setSelectedProjectPath] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportInitialFormat, setExportInitialFormat] =
+    useState<ExportModalFormat>("markdown");
+  const refreshAccounts = useAccountsStore((s) => s.refresh);
 
   const [animKey, setAnimKey] = useState(0);
   const prevDateRef = useRef(date);
@@ -466,6 +472,12 @@ export function UsageOverlay() {
     fetchCloudHeatmap,
   ]);
 
+  useEffect(() => {
+    if (!open) return;
+    useCanvasPageStore.getState().close();
+    void useAuthStore.getState().init();
+  }, [open]);
+
   const lastFetchRef = useRef(0);
   useEffect(() => {
     if (!open) return;
@@ -475,6 +487,7 @@ export function UsageOverlay() {
     void quotaFetch();
     void codexQuotaFetch();
     void antigravityQuotaFetch();
+    void refreshAccounts({ forceQuota: false });
     if (isLoggedIn) void fetchCloud();
     void fetchHeatmap();
     if (isLoggedIn) void fetchCloudHeatmap();
@@ -597,87 +610,58 @@ export function UsageOverlay() {
         ? labelPeriodThisMonth
         : labelPeriodLastMonth;
 
-  return (
-    /*
-      Container-query root. `@container` gives children access to
-      `@[NNNpx]:` variants that respond to THIS element's inline
-      size — not the browser viewport — which is the right axis for
-      a pane sandwiched between two user-resizable side panels.
-    */
-    <div
-      className="tc-float fixed z-[55] overflow-y-auto usage-overlay-enter @container"
-      style={{
-        top: CHROME_TOP,
-        left: leftInset,
-        right: rightInset,
-        height: CHROME_HEIGHT,
-      }}
-      role="dialog"
-      aria-modal="false"
-      aria-label={t.usage_title}
-    >
-      <div
-        className={`relative w-full mx-auto ${
-          isCompact
-            ? "px-4 py-5 max-w-[520px]"
-            : "px-5 @[900px]:px-7 py-6 @[900px]:py-8 max-w-[1120px]"
-        }`}
-      >
-        {/* Header */}
-        <div className="flex items-center gap-3 mb-4">
-          <h1 className="tc-display">{t.usage_title}</h1>
-          <div className="flex-1" />
-          <button
-            type="button"
-            onClick={() => {
-              close();
-              useSettingsModalStore.getState().openSettings("agent");
-            }}
-            className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            Manage sign-ins ↗
-          </button>
-          <span className="tc-caption tc-mono tc-color-secondary font-medium">Esc</span>
-          <button
-            type="button"
-            onClick={close}
-            className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            aria-label={t.right_panel_collapse}
-          >
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-              <path
-                d="M3 3l6 6M9 3l-6 6"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
-        </div>
+  const effectiveDateRange = activeRange ?? { startDate: date, endDate: date };
 
-        {/* Control strip */}
-        <div className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-visible">
-          <div className="grid grid-cols-[auto_minmax(84px,1fr)_auto] @[760px]:grid-cols-[auto_minmax(92px,1fr)_minmax(0,520px)_auto] @[900px]:grid-cols-[auto_minmax(92px,1fr)_minmax(0,520px)_auto_auto] items-center gap-3 px-3 py-1.5">
-            <div className="flex items-center gap-1 rounded-md bg-[var(--bg)] p-0.5 border border-[var(--border)] min-w-0">
-              {[
-                ["day", labelPeriodDay],
-                ["thisMonth", labelPeriodThisMonth],
-                ["lastMonth", labelPeriodLastMonth],
-              ].map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setPeriodMode(mode as UsagePeriodMode)}
-                  className={`px-2.5 py-1 rounded text-[10px] tc-mono transition-colors ${
-                    periodMode === mode
-                      ? "bg-[var(--surface)] text-[var(--text-primary)] shadow-sm"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+  return (
+    <PaneFrame
+      label={t.usage_title}
+      title={t.usage_title}
+      glowKey="usage"
+      wide
+    >
+      {/* Unified 52px Pane Header — matches Tasks and Memory pixel-for-pixel */}
+      <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[var(--border)] pl-4 pr-2">
+        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--text-primary)]">
+          {t.usage_title}
+        </span>
+        {viewMode !== "grid" && <PaneAsideButton />}
+        <button
+          type="button"
+          className="tc-sq-ctl inline-flex h-8 w-8 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          onClick={close}
+          title={`${t.close} (Esc)`}
+          aria-label={t.close}
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+
+      {/* Unified 48px Secondary Toolbar Strip — aligned with Tasks & Memory */}
+      <div className="flex min-h-[48px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2">
+        <Segmented
+          label="Usage views"
+          value={activeTab}
+          options={[
+            { value: "overview", label: "Overview" },
+            { value: "analytics", label: "Analytics" },
+            { value: "history", label: "History" },
+          ]}
+          onChange={(v) => setActiveTab(v)}
+        />
+        {activeTab !== "history" && (
+          <>
+            <Segmented
+              label="Time period"
+              value={periodMode}
+              options={[
+                { value: "day", label: labelPeriodDay },
+                { value: "thisMonth", label: labelPeriodThisMonth },
+                { value: "lastMonth", label: labelPeriodLastMonth },
+              ]}
+              onChange={(v) => setPeriodMode(v)}
+            />
             <div className="min-w-0">
               {periodMode === "day" ? (
                 <DateNavigator
@@ -687,24 +671,96 @@ export function UsageOverlay() {
                   bare
                 />
               ) : activeRange ? (
-                <div className="tc-caption tc-mono tc-num tc-color-secondary font-medium truncate">
-                  {activeRange.startDate} - {activeRange.endDate}
+                <div className="text-[12px] tc-mono tc-num text-[var(--text-secondary)] font-medium truncate">
+                  {activeRange.startDate} – {activeRange.endDate}
                 </div>
               ) : null}
             </div>
-            <div className="hidden @[760px]:block min-w-0 max-w-full">
-              <QuotaStatus />
-            </div>
-            <div className="justify-self-end">
-              <InsightsButton compact />
-            </div>
-            <div className="hidden @[900px]:block justify-self-end min-w-0 whitespace-nowrap">
-              <LoginButton />
-            </div>
-          </div>
-        </div>
+          </>
+        )}
+        <span className="flex-1" />
+        <LoginButton />
+        {activeTab !== "history" && <InsightsButton toolbar />}
+        <button
+          type="button"
+          onClick={() => {
+            setExportInitialFormat("markdown");
+            setExportOpen(true);
+          }}
+          className="tc-tk-btn cursor-pointer"
+        >
+          Export
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            close();
+            useSettingsModalStore.getState().openSettings("agent");
+          }}
+          className="tc-tk-btn cursor-pointer"
+          data-strong="true"
+        >
+          Manage sign-ins
+        </button>
+      </div>
 
-        {periodMode !== "day" ? (
+      {/* Scrollable Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto @container">
+        <div
+          className={`relative w-full mx-auto ${
+            isCompact
+              ? "px-4 py-4 pb-24 max-w-[520px]"
+              : "px-5 @[900px]:px-6 py-5 pb-24 max-w-[1160px]"
+          }`}
+        >
+          {/* Connected sign-ins & headroom strip (Overview & Analytics) */}
+          {activeTab !== "history" && (
+            <div className="mb-5">
+              <AccountsHeadroomStrip
+                onManageSignIns={() => {
+                  close();
+                  useSettingsModalStore.getState().openSettings("agent");
+                }}
+                selectedAccountId={selectedAccountId}
+                onSelectAccountFilter={(acctId) => {
+                  setSelectedAccountId(acctId);
+                  if (acctId && activeTab === "overview") {
+                    setActiveTab("analytics");
+                  }
+                }}
+              />
+            </div>
+          )}
+
+          {/* Full-year Workdesk Activity & Streak calendar (Overview) */}
+          {activeTab === "overview" && (
+            <div className="mb-5">
+              <WorkdeskActivityCard
+                selectedDate={periodMode === "day" ? date : undefined}
+                onSelectDate={(dateStr) => {
+                  setPeriodMode("day");
+                  handleDateChange(dateStr);
+                }}
+                onShareWeek={() => {
+                  setExportInitialFormat("week-card");
+                  setExportOpen(true);
+                }}
+              />
+            </div>
+          )}
+
+        {activeTab === "history" ? (
+          <AccountsHistoryView selectedAccountId={selectedAccountId} />
+        ) : activeTab === "analytics" ? (
+          <AccountsAnalyticsView
+            startDate={effectiveDateRange.startDate}
+            endDate={effectiveDateRange.endDate}
+            selectedAccountId={selectedAccountId}
+            onSelectAccountId={setSelectedAccountId}
+            selectedProjectPath={selectedProjectPath}
+            onSelectProjectPath={setSelectedProjectPath}
+          />
+        ) : periodMode !== "day" ? (
           rangeLoading && !activeRangeSummary ? (
             <div
               className="px-4 py-8 text-center tc-caption tc-color-secondary font-medium"
@@ -720,7 +776,6 @@ export function UsageOverlay() {
               periodLabel={periodLabel}
               t={t}
               animate={true}
-              heatmap={activeHeatmap}
             />
           ) : (
             <div className="px-4 py-8 text-center tc-caption tc-color-secondary font-medium">
@@ -784,7 +839,7 @@ export function UsageOverlay() {
             <div key={animKey} className="flex flex-col gap-5">
               <OverviewCard
                 label={labelToday}
-                costLabel={t.usage_cost ?? "Cost"}
+                costLabel="API-equivalent"
                 cost={fmtCost(activeSummary.totalCost)}
                 tokenLabel={t.usage_tokens}
                 tokens={fmtTokens(activeTotalTokens)}
@@ -876,17 +931,6 @@ export function UsageOverlay() {
                     </div>
                   </SectionCard>
                 )}
-                <SectionCard
-                  title={t.usage_heatmap}
-                  className="hidden @[1100px]:block @[1100px]:col-start-3 @[1100px]:row-start-2"
-                >
-                  <TokenHeatmap
-                    animate={true}
-                    data={activeHeatmap ?? undefined}
-                    bare
-                    size="default"
-                  />
-                </SectionCard>
               </div>
 
               {isLoggedIn &&
@@ -912,6 +956,17 @@ export function UsageOverlay() {
           </div>
         )}
       </div>
-    </div>
+      </div>
+      {exportOpen && (
+        <ExportUsageReportModal
+          startDate={effectiveDateRange.startDate}
+          endDate={effectiveDateRange.endDate}
+          accountId={selectedAccountId}
+          projectPath={selectedProjectPath}
+          initialFormat={exportInitialFormat}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
+    </PaneFrame>
   );
 }

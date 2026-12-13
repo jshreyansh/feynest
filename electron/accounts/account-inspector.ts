@@ -9,12 +9,12 @@ const nodeRequire = createRequire(import.meta.url);
 import {
   computeAccountStatus,
   formatPlanTier,
+  parseAgyLoginStatusOutput,
   parseClaudeAuthStatusJson,
   type AccountHarnessId,
   type AccountStatus,
   type HarnessReadOnlySummary,
 } from "../../shared/accounts";
-import { fetchAntigravityQuota } from "../antigravity-quota-fetcher";
 
 const execFileAsync = promisify(execFile);
 
@@ -40,6 +40,7 @@ export interface CliCommandEnvOptions {
   baseEnv?: Record<string, string | undefined>;
   claudeBinary?: string;
   codexBinary?: string;
+  antigravityBinary?: string;
   homeDir?: string;
 }
 
@@ -285,18 +286,178 @@ export async function inspectCodexAccount(
   };
 }
 
+const ANTIGRAVITY_AUTH_DIRS = [
+  path.join(".gemini", "antigravity-cli"),
+  path.join(".gemini", "antigravity-cli", "daemon"),
+  ".gemini",
+  path.join(".gemini", "config"),
+  path.join(".gemini", "antigravity"),
+] as const;
+
+const ANTIGRAVITY_AUTH_FILE_RE =
+  /^(\.?antigravity[-_]?unified|.*oauth[-_]?token.*|.*unified[-_]?session.*|.*keyring[-_]?marker.*)$/i;
+
+export function isAntigravityAuthFileName(name: string): boolean {
+  return ANTIGRAVITY_AUTH_FILE_RE.test(name);
+}
+
+/**
+ * Lists relative paths (from `homeDir`) of all file-backed Antigravity auth/session
+ * files (both legacy `antigravity-oauth-token` and unified login files such as
+ * `antigravity-unified-oauth-token` / `*-unified-session`).
+ */
+export function listAntigravityAuthFiles(homeDir: string): string[] {
+  const found: string[] = [];
+  for (const relDir of ANTIGRAVITY_AUTH_DIRS) {
+    const absDir = path.join(homeDir, relDir);
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(absDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (!isAntigravityAuthFileName(entry.name)) continue;
+      found.push(path.join(relDir, entry.name));
+    }
+  }
+  found.sort();
+  return found;
+}
+
+export function hasAntigravityAuthFiles(homeDir: string): boolean {
+  return listAntigravityAuthFiles(homeDir).length > 0;
+}
+
+export function readAntigravityAuthBundle(homeDir: string): Map<string, Buffer> {
+  const bundle = new Map<string, Buffer>();
+  for (const relPath of listAntigravityAuthFiles(homeDir)) {
+    try {
+      const bytes = fs.readFileSync(path.join(homeDir, relPath));
+      if (bytes.length > 0) {
+        bundle.set(relPath, bytes);
+      }
+    } catch {
+      // skip unreadable file
+    }
+  }
+  return bundle;
+}
+
+function listAllRelativeFilesShallow(rootDir: string, maxDepth = 4): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > maxDepth) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      const rel = path.relative(rootDir, full);
+      if (entry.isDirectory()) {
+        if (entry.name === "builtin" || entry.name === "log" || entry.name === "mcp") continue;
+        walk(full, depth + 1);
+      } else if (entry.isFile()) {
+        out.push(rel);
+      }
+    }
+  };
+  walk(rootDir, 0);
+  return out.sort();
+}
+
+/**
+ * Inspects an Antigravity (`agy`) account via `agy login --status`.
+ * - When `vaultHomeDir` is omitted/undefined, inspects the live machine login (`~/.gemini/antigravity-cli`).
+ * - When `vaultHomeDir` is provided (inactive vault slot), sets `HOME` + `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`
+ *   ONLY for this read-only CLI call so live `~/.gemini` and macOS Keychain are never touched.
+ */
+export function antigravityEnvForHome(
+  vaultHomeDir: string | undefined,
+  realHomeDir: string,
+  options?: { alwaysForceFileStorage?: boolean },
+): Record<string, string | undefined> {
+  const trimmedVault = vaultHomeDir?.trim();
+  if (trimmedVault) {
+    // Vault folders never have a macOS Login Keychain (`$HOME/Library/Keychains/`).
+    // Setting AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 bypasses go-keyring so macOS never pops
+    // "A keychain cannot be found to store 'antigravity-unified'" and agy reads/writes
+    // strictly file-backed auth files under `<vaultHome>/.gemini/antigravity-cli/`.
+    return {
+      HOME: trimmedVault,
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    };
+  }
+  if (options?.alwaysForceFileStorage || hasAntigravityAuthFiles(realHomeDir)) {
+    return { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
+  }
+  return {};
+}
+
+export async function inspectAntigravityAccount(
+  vaultHomeDir: string | undefined,
+  options?: CliCommandEnvOptions,
+): Promise<AccountIdentityInspection> {
+  const bin = options?.antigravityBinary?.trim() || "agy";
+  const realHome = options?.homeDir || os.homedir();
+  const env = buildCliEnv(options?.baseEnv, antigravityEnvForHome(vaultHomeDir, realHome));
+  const effectiveHome = vaultHomeDir?.trim() || realHome;
+  const effectiveDir = path.join(effectiveHome, ".gemini", "antigravity-cli");
+
+  let stdout = "";
+  let stderr = "";
+  let notInstalled = false;
+  try {
+    const res = await execFileAsync(bin, ["login", "--status"], {
+      env,
+      encoding: "utf8",
+      timeout: STATUS_TIMEOUT_MS,
+    });
+    stdout = res.stdout ?? "";
+    stderr = res.stderr ?? "";
+  } catch (err) {
+    const execErr = err as { code?: unknown; stdout?: string; stderr?: string };
+    if (execErr.code === "ENOENT") {
+      notInstalled = true;
+    } else {
+      stdout = typeof execErr.stdout === "string" ? execErr.stdout : "";
+      stderr = typeof execErr.stderr === "string" ? execErr.stderr : "";
+    }
+  }
+
+  if (notInstalled) {
+    return { loggedIn: false, status: "unknown", configDirectory: effectiveDir };
+  }
+
+  const parsed = parseAgyLoginStatusOutput(stdout, stderr);
+  return {
+    loggedIn: parsed.loggedIn,
+    ...(parsed.email ? { email: parsed.email } : {}),
+    authMethod: parsed.loggedIn ? parsed.authMethod ?? "Google OAuth" : "none",
+    apiProvider: "google",
+    configDirectory: effectiveDir,
+    loginExpiresAt: null,
+    status: parsed.loggedIn ? "connected" : "signed_out",
+  };
+}
+
 export async function inspectAccountIdentity(
   harness: AccountHarnessId,
   configDir: string | undefined,
   options?: CliCommandEnvOptions,
 ): Promise<AccountIdentityInspection> {
   if (harness === "claude") return inspectClaudeAccount(configDir, options);
+  if (harness === "antigravity") return inspectAntigravityAccount(configDir, options);
   return inspectCodexAccount(configDir, options);
 }
 
 /**
- * Reads safe read-only summaries for single-account / Phase-3 harnesses
- * (Antigravity + OpenCode v2.1.4 SQLite provider count — never reads credential values).
+ * Reads safe read-only summaries for harnesses that don't yet support multi-account switching
+ * (OpenCode v2.1.4 SQLite provider count — never reads credential values).
  */
 export async function inspectReadOnlyHarnessSummaries(
   options?: { homeDir?: string },
@@ -304,31 +465,7 @@ export async function inspectReadOnlyHarnessSummaries(
   const homeDir = options?.homeDir ?? os.homedir();
   const summaries: HarnessReadOnlySummary[] = [];
 
-  // 1. Antigravity (`agy`) — single account today
-  let agyDetail = "System login (~/.gemini/antigravity-cli)";
-  let agyConnected = fs.existsSync(path.join(homeDir, ".gemini", "antigravity-cli", "antigravity-oauth-token"));
-  try {
-    const agyQuota = await fetchAntigravityQuota();
-    if (agyQuota.ok && agyQuota.groups.length > 0) {
-      agyConnected = true;
-      const top = agyQuota.groups[0];
-      const p5 = Math.round(top.quota.fiveHour.utilization * 100);
-      const p7 = Math.round(top.quota.sevenDay.utilization * 100);
-      agyDetail = `${top.name}: 5h ${p5}% · 7d ${p7}%`;
-    }
-  } catch {
-    // keep filesystem fallback
-  }
-  summaries.push({
-    harness: "antigravity",
-    title: "Antigravity",
-    badge: "Single sign-in",
-    detail: agyDetail,
-    note: "agy reads ~/.gemini/antigravity-cli directly",
-    connected: agyConnected,
-  });
-
-  // 2. OpenCode v2.1.4 — read-only provider count from SQLite opencode.db (never reads credential.value!)
+  // OpenCode v2.1.4 — read-only provider count from SQLite opencode.db (never reads credential.value!)
   let openCodeCount = 0;
   const openCodeDb = path.join(
     process.env.XDG_DATA_HOME || path.join(homeDir, ".local", "share"),
@@ -376,7 +513,7 @@ export async function inspectReadOnlyHarnessSummaries(
         : fs.existsSync(openCodeDb)
           ? "opencode.db detected"
           : "Not configured yet",
-    note: "Isolated OpenCode accounts queued for Phase 3 (pending shared-service check)",
+    note: "Usage is tracked read-only; multi-account OpenCode isolation is pending shared-service support.",
     connected: openCodeCount > 0,
   });
 
@@ -405,13 +542,21 @@ export async function runGuidedAccountLogin(input: {
   const bin =
     input.harness === "claude"
       ? input.cliOptions?.claudeBinary?.trim() || "claude"
-      : input.cliOptions?.codexBinary?.trim() || "codex";
+      : input.harness === "antigravity"
+        ? input.cliOptions?.antigravityBinary?.trim() || "agy"
+        : input.cliOptions?.codexBinary?.trim() || "codex";
   const args = input.harness === "claude" ? ["auth", "login"] : ["login"];
 
   const envExtra: Record<string, string | undefined> =
     input.harness === "claude"
       ? { CLAUDE_CONFIG_DIR: input.isSystemDefault ? undefined : input.configDir }
-      : { CODEX_HOME: input.isSystemDefault ? undefined : input.configDir };
+      : input.harness === "antigravity"
+        ? antigravityEnvForHome(
+            input.isSystemDefault ? undefined : input.configDir,
+            input.cliOptions?.homeDir || os.homedir(),
+            { alwaysForceFileStorage: true },
+          )
+        : { CODEX_HOME: input.isSystemDefault ? undefined : input.configDir };
 
   if (!input.isSystemDefault && input.configDir) {
     fs.mkdirSync(input.configDir, { recursive: true, mode: 0o700 });
@@ -441,6 +586,7 @@ export async function runGuidedAccountLogin(input: {
       return;
     }
 
+    let stdout = "";
     let stderr = "";
     let settled = false;
     let timedOut = false;
@@ -451,7 +597,8 @@ export async function runGuidedAccountLogin(input: {
       settled = true;
       clearTimeout(timer);
       input.signal?.removeEventListener("abort", onAbort);
-      resolve({ code, timedOut, cancelled, stderr: stderr.trim() });
+      const combinedErr = [stderr.trim(), stdout.trim()].filter(Boolean).join("\n").slice(0, 1200);
+      resolve({ code, timedOut, cancelled, stderr: combinedErr });
     };
 
     const onAbort = () => {
@@ -467,6 +614,9 @@ export async function runGuidedAccountLogin(input: {
       finish(null);
     }, LOGIN_TIMEOUT_MS);
 
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (stdout.length < 4000) stdout += chunk.toString("utf8");
+    });
     child.stderr?.on("data", (chunk: Buffer) => {
       if (stderr.length < 4000) stderr += chunk.toString("utf8");
     });
@@ -514,6 +664,29 @@ export async function runGuidedAccountLogin(input: {
     }
   }
 
+  if (!input.isSystemDefault && input.configDir && input.harness === "antigravity") {
+    const authFiles = listAntigravityAuthFiles(input.configDir);
+    if (authFiles.length === 0) {
+      const seenFiles = listAllRelativeFilesShallow(input.configDir);
+      console.warn(
+        `[AccountInspector] Antigravity login exited 0 but no auth files found in ${input.configDir}. ` +
+          `loggedIn=${identity.loggedIn} email=${identity.email ?? "none"} seenFiles=${JSON.stringify(seenFiles)} ` +
+          `cliOutput=${JSON.stringify(exitResult.stderr.slice(0, 300))}`,
+      );
+      const detail =
+        seenFiles.length > 0
+          ? ` (files written: ${seenFiles.slice(0, 6).join(", ")})`
+          : exitResult.stderr
+            ? ` (${exitResult.stderr.slice(0, 180)})`
+            : "";
+      return {
+        ok: false,
+        errorCode: "wrong_directory",
+        error: `Antigravity sign-in did not write credentials into the isolated vault folder "${input.configDir}"${detail}. Aborted safely.`,
+      };
+    }
+  }
+
   if (!identity.loggedIn) {
     return {
       ok: false,
@@ -537,13 +710,19 @@ export async function runIsolatedAccountLogout(input: {
   const bin =
     input.harness === "claude"
       ? input.cliOptions?.claudeBinary?.trim() || "claude"
-      : input.cliOptions?.codexBinary?.trim() || "codex";
+      : input.harness === "antigravity"
+        ? input.cliOptions?.antigravityBinary?.trim() || "agy"
+        : input.cliOptions?.codexBinary?.trim() || "codex";
   const args = input.harness === "claude" ? ["auth", "logout"] : ["logout"];
   const env = buildCliEnv(
     input.cliOptions?.baseEnv,
     input.harness === "claude"
       ? { CLAUDE_CONFIG_DIR: input.configDir }
-      : { CODEX_HOME: input.configDir },
+      : input.harness === "antigravity"
+        ? antigravityEnvForHome(input.configDir, input.cliOptions?.homeDir || os.homedir(), {
+            alwaysForceFileStorage: true,
+          })
+        : { CODEX_HOME: input.configDir },
   );
 
   try {

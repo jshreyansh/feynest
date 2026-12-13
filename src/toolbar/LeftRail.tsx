@@ -5,8 +5,9 @@ import { useWaitingHere } from "../attention/waiting";
 import { useMemoryPendingCount } from "../components/MemoryView";
 import { openFolderTool, parseFolderToolId, workdeskMemoryTool } from "../actions/folderTools";
 import { openAllTasks } from "../actions/openSession";
-import { ManagerChatIcon, MemoryIcon, NavigatorIcon, TasksIcon } from "./railIcons";
-import { CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
+import { ManagerChatIcon, MemoryIcon, NavigatorIcon, TasksIcon, UsageIcon } from "./railIcons";
+import { CHROME_INSET, LEFT_RAIL_WIDTH, useCanvasStore } from "../stores/canvasStore";
+import { useAccountsStore } from "../stores/accountsStore";
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { useHubStore } from "../stores/hubStore";
@@ -429,14 +430,59 @@ export function LeftRail() {
   const node = useWorkdeskViewStore(s => s.openNode);
   const tasksWaiting = useWaitingHere();
   const memoryWaiting = useMemoryPendingCount(workdeskId);
+  const usageOpen = useCanvasStore((s) => s.usageOverlayOpen);
+  const toggleUsageOverlay = useCanvasStore((s) => s.toggleUsageOverlay);
+  const closeUsageOverlay = useCanvasStore((s) => s.closeUsageOverlay);
+  const usageShortcut = useShortcutStore((s) => s.shortcuts.toggleUsageOverlay);
+  const accounts = useAccountsStore((s) => s.accounts);
+  const usageDot = accounts.some((a) => a.status === "rate_limited" || a.status === "expired")
+    ? "var(--red)"
+    : accounts.some((a) => a.status === "near_limit")
+      ? "var(--amber)"
+      : null;
   // Pages: one shows at a time; clicking the one showing puts it away.
   const shownToolId = mode === "grid" ? (node?.kind === "tool" ? node.id : null) : (page === "tool" ? toolId : null);
   const shownTool = shownToolId ? parseFolderToolId(shownToolId) : null;
   const isMemory = shownTool?.kind === "memory" || shownTool?.kind === "activity";
-  const putAway = () => (mode === "grid" ? useWorkdeskViewStore.getState().setOpenNode(null) : useCanvasPageStore.getState().close());
-  const destinations: Array<{ key: "tasks" | "memory"; label: string; Icon: () => React.ReactElement; active: boolean; dot: string | null; open: () => void }> = [
-    { key: "tasks", label: t.tb.navTasks, Icon: TasksIcon, active: mode === "grid" ? node?.kind === "tasks" : page === "tasks", dot: tasksWaiting > 0 ? "var(--amber)" : null, open: openAllTasks },
-    { key: "memory", label: t.mem_title, Icon: MemoryIcon, active: isMemory, dot: memoryWaiting > 0 ? "var(--amber)" : null, open: () => workdeskId && openFolderTool(workdeskMemoryTool(workdeskId)) },
+  const putAway = () => {
+    if (usageOpen) {
+      closeUsageOverlay();
+      return;
+    }
+    if (mode === "grid") useWorkdeskViewStore.getState().setOpenNode(null);
+    else useCanvasPageStore.getState().close();
+  };
+  const destinations: Array<{ key: "tasks" | "memory" | "usage"; label: string; Icon: () => React.ReactElement; active: boolean; dot: string | null; open: () => void }> = [
+    {
+      key: "tasks",
+      label: t.tb.navTasks,
+      Icon: TasksIcon,
+      active: !usageOpen && (mode === "grid" ? node?.kind === "tasks" : page === "tasks"),
+      dot: tasksWaiting > 0 ? "var(--amber)" : null,
+      open: () => {
+        if (usageOpen) closeUsageOverlay();
+        openAllTasks();
+      },
+    },
+    {
+      key: "memory",
+      label: t.mem_title,
+      Icon: MemoryIcon,
+      active: !usageOpen && isMemory,
+      dot: memoryWaiting > 0 ? "var(--amber)" : null,
+      open: () => {
+        if (usageOpen) closeUsageOverlay();
+        if (workdeskId) openFolderTool(workdeskMemoryTool(workdeskId));
+      },
+    },
+    {
+      key: "usage",
+      label: `${t.usage_title} & Accounts (${formatShortcut(usageShortcut, isMac)})`,
+      Icon: UsageIcon,
+      active: usageOpen,
+      dot: usageDot,
+      open: toggleUsageOverlay,
+    },
   ];
   const chatOpen = useChatDockStore((s) => s.open);
   const chatFace = useChatDockStore((s) => s.face);

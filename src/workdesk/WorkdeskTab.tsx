@@ -12,7 +12,7 @@ import { showOpenNodeOnCanvas } from "./workdeskModeSwitch";
 import { ChatTextSizeControl } from "../toolbar/chat/ChatTextSize";
 import { useT } from "../i18n/useT";
 import { FolderToolView } from "../components/FolderToolView";
-import { borrowTerminalView, fitTerminalRuntime, useTerminalRuntimeStore, useTerminalViewHolder } from "../terminal/terminalRuntimeStore";
+import { borrowTerminalView, fitTerminalRuntime, useTerminalRuntimeStore, useTerminalViewHolder, wakeTerminalRuntime } from "../terminal/terminalRuntimeStore";
 import { AgentModeSwitch, PendingSwitchLine, usePendingSwitch } from "../components/AgentModeSwitch";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useChatDockStore } from "../stores/chatDockStore";
@@ -267,6 +267,7 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
   // A runtime built after the tab opened (a terminal just added), or rebuilt
   // under it, is borrowed again, as the tile re-attaches (TerminalTile).
   const runtimeEpoch = useTerminalRuntimeStore((s) => s.terminals[card.id]?.epoch ?? 0);
+  const asleep = useTerminalRuntimeStore((s) => !!s.terminals[card.id]?.asleep);
   useLayoutEffect(() => {
     if (!container || card.chatMode || card.jobSource) return;
     const preferred = usePreferencesStore.getState().terminalFontSize;
@@ -281,6 +282,13 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
       giveBack();
     };
   }, [container, card.id, card.chatMode, card.jobSource, runtimeEpoch, reborrow]);
+
+  // Opening a sleeping terminal in a tab wakes it automatically (parity with focusing a canvas tile).
+  useEffect(() => {
+    if (!card.chatMode && !card.jobSource && borrowed && asleep) {
+      wakeTerminalRuntime(card.id);
+    }
+  }, [card.id, card.chatMode, card.jobSource, borrowed, asleep]);
 
   return (
     <>
@@ -334,6 +342,20 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
             <div className="absolute inset-0 flex items-center justify-center text-[13px] text-[var(--text-muted)]">
               {t.workdesk_terminal_canvas_only}
             </div>
+          )}
+          {asleep && borrowed && holder !== "panel" && (
+            <button
+              type="button"
+              className="tc-asleep-chip absolute right-2 bottom-2 z-[5]"
+              title={t.terminal_asleep_hint}
+              aria-label={`${t.terminal_asleep}. ${t.terminal_asleep_hint}`}
+              onClick={() => wakeTerminalRuntime(card.id)}
+            >
+              <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M13.5 10.2A5.8 5.8 0 0 1 5.8 2.5a5.8 5.8 0 1 0 7.7 7.7Z" fill="currentColor" />
+              </svg>
+              {t.terminal_asleep}
+            </button>
           )}
           {borrowed && holder === "panel" && (
             // Its live terminal is in the manager panel; one place draws it at a time.

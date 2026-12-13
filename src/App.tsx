@@ -1254,7 +1254,8 @@ export function App() {
           origin: "agent",
           parentTerminalId: opts.requesterTerminalId,
           position: opts.position,
-          role: cleanRoleName(opts.name) ?? nameFromPrompt(opts.nameFrom) ?? undefined,
+          role: cleanRoleName(opts.name) ?? undefined,
+          promptName: nameFromPrompt(opts.nameFrom) ?? nameFromPrompt(opts.prompt) ?? undefined,
         });
         // No recordDecision here: createTerminalInScene already recorded the
         // spawn, so doing it again would double-count every delegation.

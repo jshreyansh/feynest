@@ -2300,3 +2300,69 @@ test("native Codex permission changes are remembered after a turn, including rev
     usePreferencesStore.setState({ codexFullAccess: old });
   }
 });
+
+test("markTerminalAwakeNextStart prevents Chat -> Terminal from spawning asleep on unfocused tiles", async () => {
+  const { usePreferencesStore } = await import("../src/stores/preferencesStore.ts");
+  const { markTerminalAwakeNextStart } = await import("../src/terminal/terminalRuntimeStore.ts");
+  const oldSleep = usePreferencesStore.getState().agentSleep;
+  const oldApprovals = usePreferencesStore.getState().agentApprovals;
+  usePreferencesStore.setState({
+    agentSleep: 15,
+    agentApprovals: { ...oldApprovals, "/tmp/project-1": "bypass" },
+  });
+  const captured: Array<{ asleep?: boolean }> = [];
+  // Mark terminal-1 awake before its runtime builds (exactly what moveManagerToTerminal does).
+  markTerminalAwakeNextStart("terminal-1");
+  const h = await runtimeSpawningInto(
+    { type: "claude", sessionId: "sess-switch-1", focused: false, autoApprove: true },
+    async () => null,
+    {
+      wake: async () => {},
+      create: async (options: { asleep?: boolean }) => {
+        captured.push({ asleep: options.asleep });
+        return 42;
+      },
+    },
+    { watch: async () => ({ ok: true }), unwatch: async () => {} },
+  );
+  (window.feynest as any).telemetry = {
+    attachSession: async () => ({ ok: true }),
+    detachSession: async () => {},
+  };
+  try {
+    await h.spawned();
+    assert.equal(captured.length, 1);
+    assert.notEqual(captured[0].asleep, true, "switching back from Chat must never spawn an asleep placeholder PTY");
+  } finally {
+    h.cleanup();
+    usePreferencesStore.setState({ agentSleep: oldSleep, agentApprovals: oldApprovals });
+  }
+});
+
+test("destroyTerminalRuntimeAndWait awaits the outgoing PTY destroy before resolving", async () => {
+  let resolveDestroy!: () => void;
+  let destroyFinished = false;
+  const destroyPromise = new Promise<void>((resolve) => {
+    resolveDestroy = () => {
+      destroyFinished = true;
+      resolve();
+    };
+  });
+  const h = await runtimeSpawningInto(
+    { type: "shell", focused: true },
+    async () => null,
+    { destroy: () => destroyPromise },
+  );
+  const { destroyTerminalRuntimeAndWait } = await import("../src/terminal/terminalRuntimeStore.ts");
+  try {
+    await h.spawned();
+    const wait = destroyTerminalRuntimeAndWait("terminal-1", { caller: "test", reason: "terminal_moved_to_chat" });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(destroyFinished, false, "must stay pending while PTY destroy is still running");
+    resolveDestroy();
+    await wait;
+    assert.equal(destroyFinished, true, "resolves once PTY destroy completes");
+  } finally {
+    h.cleanup();
+  }
+});

@@ -9,7 +9,8 @@ type CliTool = "claude" | "codex";
 
 export function InsightsButton({
   compact = false,
-}: { compact?: boolean } = {}) {
+  toolbar = false,
+}: { compact?: boolean; toolbar?: boolean } = {}) {
   const t = useT();
   const insightsApi = window.feynest?.insights;
   const [running, setRunning] = useState(false);
@@ -20,8 +21,20 @@ export function InsightsButton({
   } | null>(null);
   const [reportPath, setReportPath] = useState<string | null>(null);
   const [showPicker, setShowPicker] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const currentJobIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!showPicker) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setShowPicker(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [showPicker]);
 
   useEffect(() => {
     if (!insightsApi) {
@@ -85,13 +98,18 @@ export function InsightsButton({
     if (reportPath && insightsApi) insightsApi.openReport(reportPath);
   };
 
-  if (compact) {
+  if (compact || toolbar) {
     return (
-      <div className="relative inline-flex">
+      <div ref={containerRef} className="relative inline-flex">
         <button
+          type="button"
           disabled={running || !insightsApi}
           onClick={() => setShowPicker((v) => !v)}
-          className="w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50 cursor-pointer"
+          className={
+            toolbar
+              ? "tc-tk-btn cursor-pointer"
+              : "w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50 cursor-pointer"
+          }
           title={t.insights_generate}
         >
           {running ? (
@@ -118,12 +136,16 @@ export function InsightsButton({
               />
             </svg>
           )}
+          {toolbar && <span>{running ? "Running…" : "Insights"}</span>}
         </button>
         {showPicker && (
-          <div className="absolute top-full left-0 mt-1 rounded-md border border-[var(--border)] bg-[var(--surface)] shadow-lg overflow-hidden z-50 min-w-[140px]">
+          <div
+            className={`absolute top-full ${toolbar ? "right-0" : "left-0"} mt-1.5 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] shadow-lg overflow-hidden z-50 min-w-[168px] py-1`}
+          >
             {reportPath && !running && (
               <button
-                className="w-full px-3 py-1.5 text-[11px] text-left text-[var(--usage-secondary)] hover:bg-[var(--border)]/20 transition-colors duration-quick cursor-pointer border-b border-[var(--border)]"
+                type="button"
+                className="w-full px-3 py-1.5 text-[12px] text-left text-[var(--usage-secondary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer border-b border-[var(--border)]"
                 onClick={() => {
                   setShowPicker(false);
                   openReport();
@@ -134,8 +156,9 @@ export function InsightsButton({
             )}
             {(["claude", "codex"] as const).map((tool) => (
               <button
+                type="button"
                 key={tool}
-                className="w-full px-3 py-1.5 text-[11px] text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]/20 transition-colors duration-quick cursor-pointer"
+                className="w-full px-3 py-1.5 text-[12px] text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
                 onClick={() => handleSelect(tool)}
               >
                 {t.insights_select_cli}{" "}

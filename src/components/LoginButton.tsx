@@ -2,6 +2,10 @@ import { useState, useRef, useEffect } from "react";
 import { useAuthStore } from "../stores/authStore";
 import { useT } from "../i18n/useT";
 
+const CLOUD_AUTH_CONFIGURED =
+  Boolean(import.meta.env.VITE_SUPABASE_URL) &&
+  Boolean(import.meta.env.VITE_SUPABASE_ANON_KEY);
+
 export function LoginButton() {
   const {
     user,
@@ -27,6 +31,10 @@ export function LoginButton() {
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
   }, [menuOpen]);
+
+  if (!CLOUD_AUTH_CONFIGURED && !user) {
+    return null;
+  }
 
   if (loading) {
     return (

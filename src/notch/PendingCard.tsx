@@ -71,11 +71,12 @@ export const PendingCard: React.FC<PendingCardProps> = ({
           </div>
           <button
             type="button"
-            className="notch-btn notch-btn--ghost"
+            className="notch-icon-btn"
             onClick={() => onJump({ kind: "terminal", terminalId: item.terminalId })}
-            title="Open in Feynest"
+            title="Jump to agent in Feynest"
+            aria-label="Jump to agent in Feynest"
           >
-            <IconOpenExternal /> Open
+            <IconOpenExternal />
           </button>
         </div>
 
@@ -189,10 +190,12 @@ export const PendingCard: React.FC<PendingCardProps> = ({
           </div>
           <button
             type="button"
-            className="notch-btn notch-btn--ghost"
+            className="notch-icon-btn"
             onClick={() => onJump({ kind: "browser", cardId: item.cardId })}
+            title="Jump to browser in Feynest"
+            aria-label="Jump to browser in Feynest"
           >
-            <IconOpenExternal /> Open
+            <IconOpenExternal />
           </button>
         </div>
 
@@ -320,10 +323,12 @@ const ChatQuestionCard: React.FC<{
         </div>
         <button
           type="button"
-          className="notch-btn notch-btn--ghost"
+          className="notch-icon-btn"
           onClick={() => onJump({ kind: "terminal", terminalId: item.terminalId })}
+          title="Jump to agent in Feynest"
+          aria-label="Jump to agent in Feynest"
         >
-          <IconOpenExternal /> Open
+          <IconOpenExternal />
         </button>
       </div>
 
@@ -461,10 +466,12 @@ const TerminalPromptCard: React.FC<{
         </div>
         <button
           type="button"
-          className="notch-btn notch-btn--ghost"
+          className="notch-icon-btn"
           onClick={() => onJump({ kind: "terminal", terminalId: item.terminalId })}
+          title="Jump to agent in Feynest"
+          aria-label="Jump to agent in Feynest"
         >
-          <IconOpenExternal /> Open
+          <IconOpenExternal />
         </button>
       </div>
 
@@ -518,18 +525,30 @@ const TaskAskCard: React.FC<{
 }> = ({ item, onFocusInput, onJump }) => {
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const send = async (text: string) => {
     if (busy || !text.trim()) return;
     setBusy(true);
+    setError(null);
     try {
-      await window.feynest.notch?.answerTask({
+      const res = await window.feynest.notch?.answerTask({
         workdesk: item.workdesk,
         taskId: item.taskId,
         requestId: item.requestId,
         text: text.trim(),
       });
-      setReply("");
+      if (res?.ok) {
+        setReply("");
+      } else {
+        setError(res?.error || "Couldn't submit reply — open the task in Feynest to respond.");
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Couldn't submit reply — open the task in Feynest to respond.",
+      );
     } finally {
       setBusy(false);
     }
@@ -550,16 +569,19 @@ const TaskAskCard: React.FC<{
               <span className="n-ask-source">· {item.taskTitle}</span>
             </div>
             <div className="n-ask-title">{item.text}</div>
+            {item.why && <div className="n-ask-why">{item.why}</div>}
           </div>
         </div>
         <button
           type="button"
-          className="notch-btn notch-btn--ghost"
+          className="notch-icon-btn"
           onClick={() =>
             onJump({ kind: "task", workdesk: item.workdesk, taskId: item.taskId })
           }
+          title="Jump to task in Feynest"
+          aria-label="Jump to task in Feynest"
         >
-          <IconOpenExternal /> Open
+          <IconOpenExternal />
         </button>
       </div>
 
@@ -583,7 +605,7 @@ const TaskAskCard: React.FC<{
             ))}
           </div>
         </div>
-      ) : item.requestKind === "approve" || item.requestKind === "allow" ? (
+      ) : item.requestKind === "approve" ? (
         <div className="n-ask-foot">
           <button
             type="button"
@@ -630,6 +652,7 @@ const TaskAskCard: React.FC<{
           </button>
         </div>
       )}
+      {error && <div className="n-ask-error">{error}</div>}
     </div>
   );
 };

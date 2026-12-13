@@ -27,8 +27,13 @@ import type { WatchDirFailure, WatchDirResult } from "../shared/file-watch";
 import type { FileTileInfo } from "../shared/file-tiles";
 import type { TerminalAttachment } from "../shared/terminal-attach";
 import type {
+  AccountAnalyticsSummary,
+  AccountEventRecord,
+  AccountHarnessId,
   AccountLoginResult,
   AccountMutationResult,
+  AccountReportExportInput,
+  AccountReportExportResult,
   AccountsSnapshot,
   StartAccountLoginInput,
 } from "../shared/accounts";
@@ -53,12 +58,14 @@ import type {
   NotchAnswerBrowserAskInput,
   NotchAnswerQuestionInput,
   NotchAnswerTaskAskInput,
+  NotchAnswerTaskResult,
   NotchDrawerTab,
   NotchJumpTarget,
   NotchMiniChatThread,
   NotchPrefs,
   NotchResolveApprovalInput,
   NotchSnapshot,
+  NotchSwitchAccountResult,
 } from "../shared/notch-island";
 
 type SessionTelemetryProvider = Exclude<TelemetryProvider, "unknown">;
@@ -1148,6 +1155,9 @@ contextBridge.exposeInMainWorld("feynest", {
     queryRange: (startDate: string, endDate: string) =>
       ipcRenderer.invoke("usage:query-range", startDate, endDate),
     heatmap: () => ipcRenderer.invoke("usage:heatmap"),
+    workdeskActivity: () => ipcRenderer.invoke("usage:workdesk-activity"),
+    weekShareCard: (days?: number) =>
+      ipcRenderer.invoke("usage:week-share-card", days),
     queryCloud: (dateStr: string) =>
       ipcRenderer.invoke("usage:query-cloud", dateStr),
     queryRangeCloud: (startDate: string, endDate: string) =>
@@ -1767,6 +1777,18 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("accounts:rename", accountId, label) as Promise<AccountMutationResult>,
     remove: (accountId: string) =>
       ipcRenderer.invoke("accounts:remove", accountId) as Promise<AccountMutationResult>,
+    setFolderDefault: (folderPath: string, harness: AccountHarnessId, accountId: string | null) =>
+      ipcRenderer.invoke("accounts:set-folder-default", folderPath, harness, accountId) as Promise<AccountMutationResult>,
+    listEvents: (options?: { limit?: number; accountId?: string | null }) =>
+      ipcRenderer.invoke("accounts:events", options) as Promise<AccountEventRecord[]>,
+    analytics: (input: {
+      startDate: string;
+      endDate: string;
+      accountId?: string | null;
+      projectPath?: string | null;
+    }) => ipcRenderer.invoke("accounts:analytics", input) as Promise<AccountAnalyticsSummary>,
+    exportReport: (input: AccountReportExportInput) =>
+      ipcRenderer.invoke("accounts:export-report", input) as Promise<AccountReportExportResult>,
     onChanged: (callback: (snapshot: AccountsSnapshot) => void) => {
       const listener = (
         _event: Electron.IpcRendererEvent,
@@ -1846,8 +1868,6 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("notch:get-mini-chat", terminalId) as Promise<NotchMiniChatThread | null>,
     setExpanded: (expanded: boolean, tab?: NotchDrawerTab) =>
       ipcRenderer.invoke("notch:set-expanded", expanded, tab) as Promise<void>,
-    setHover: (hovering: boolean) =>
-      ipcRenderer.invoke("notch:set-hover", hovering) as Promise<void>,
     setTab: (tab: NotchDrawerTab) =>
       ipcRenderer.invoke("notch:set-tab", tab) as Promise<void>,
     setMiniChat: (terminalId: string | null) =>
@@ -1858,6 +1878,8 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("notch:dismiss-peek") as Promise<void>,
     refreshUsage: () =>
       ipcRenderer.invoke("notch:refresh-usage") as Promise<void>,
+    switchAccount: (accountId: string) =>
+      ipcRenderer.invoke("notch:switch-account", accountId) as Promise<NotchSwitchAccountResult>,
     resolveApproval: (payload: NotchResolveApprovalInput) =>
       ipcRenderer.invoke("notch:resolve-approval", payload) as Promise<boolean>,
     answerQuestion: (payload: NotchAnswerQuestionInput) =>
@@ -1867,7 +1889,7 @@ contextBridge.exposeInMainWorld("feynest", {
     answerBrowser: (payload: NotchAnswerBrowserAskInput) =>
       ipcRenderer.invoke("notch:answer-browser", payload) as Promise<boolean>,
     answerTask: (payload: NotchAnswerTaskAskInput) =>
-      ipcRenderer.invoke("notch:answer-task", payload) as Promise<boolean>,
+      ipcRenderer.invoke("notch:answer-task", payload) as Promise<NotchAnswerTaskResult>,
     sendReply: (terminalId: string, text: string) =>
       ipcRenderer.invoke("notch:send-reply", terminalId, text) as Promise<boolean>,
     jump: (target: NotchJumpTarget) =>

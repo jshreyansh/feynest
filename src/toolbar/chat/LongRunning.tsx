@@ -15,6 +15,8 @@ import { startFreshFrom } from "../../terminal/TerminalContextChip";
 import { findTerminal } from "../../actions/terminalLookup";
 import { currentManagerId } from "../../actions/managerSeat";
 import { openChatHandoff } from "../../actions/chatHandoff";
+import { pickBestAccountForHarness } from "../../../shared/accounts";
+import { useAccountsStore } from "../../stores/accountsStore";
 
 /**
  * A chat that runs long (Phase L): messages written while the agent works
@@ -453,7 +455,13 @@ export function LimitCard({
   const t = useT();
   const waitUntil = useManagerChatStore((s) => s.waitUntil[terminalId] ?? null);
   const queued = useQueue(terminalId).length;
+  const accounts = useAccountsStore((s) => s.accounts);
   if (transcript.limit?.status !== "limited" || transcript.running) return null;
+  const foundTerm = findTerminal(terminalId)?.terminal;
+  const bestAlternateAccount =
+    foundTerm && (foundTerm.type === "claude" || foundTerm.type === "codex")
+      ? pickBestAccountForHarness(accounts, foundTerm.type, foundTerm.accountId)
+      : null;
   const resets = resetLabel(transcript.limit.resetsAt);
   const store = useManagerChatStore.getState();
   if (waitUntil) {
@@ -482,7 +490,9 @@ export function LimitCard({
           className="tc-rail-btn min-h-8 border border-[var(--border-hover)] px-3 py-1 text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]"
           onClick={() => openChatHandoff(terminalId, "limit")}
         >
-          Continue in another harness…
+          {bestAlternateAccount
+            ? `Continue in new chat on ${bestAlternateAccount.label} (handoff)…`
+            : "Continue in another harness…"}
         </button>
         {handOver && (
           <button type="button" className="tc-rail-btn min-h-8 border border-[var(--border)] px-3 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]" onClick={handOver.run}>
