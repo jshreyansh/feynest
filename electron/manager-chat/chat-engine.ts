@@ -51,6 +51,8 @@ export interface ChatStartRequest {
   profileId?: string;
   /** Registered ACP Registry or Custom ACP agent id when `agent === "custom"` (T-99). */
   customAgentId?: string;
+  /** Bound subscription sign-in account id (T-105) persisted at first launch. */
+  accountId?: string;
 }
 
 export interface ChatLaunch {
@@ -81,7 +83,7 @@ export interface ChatEngineDeps {
    * when there's no record to read. It replaces what the chat held, since
    * the record has everything, including what was said outside the chat.
    */
-  loadHistory?: (agent: ChatAgent, sessionId: string, profileId?: string) => Promise<ChatEvent[] | null>;
+  loadHistory?: (agent: ChatAgent, sessionId: string, profileId?: string, accountId?: string) => Promise<ChatEvent[] | null>;
   /**
    * The agent's (or profile's) last usage-limit reading, kept across chats and
    * restarts: built-in subscriptions and custom-connection profiles keep
@@ -168,10 +170,16 @@ export function limitStillHolds(limit: ChatLimitEvent, now: Date): boolean {
   return Number.isFinite(at) && at > now.getTime();
 }
 
-/** Limit cache key: profiles & custom agents keep independent rate-limit scopes from built-ins. */
-export function chatLimitScope(agent: ChatAgent, profileId?: string, customAgentId?: string): string {
-  if (profileId) return `${agent}:profile:${profileId}`;
+/** Limit cache key: profiles, custom agents & accounts keep independent rate-limit scopes. */
+export function chatLimitScope(
+  agent: ChatAgent,
+  profileId?: string,
+  customAgentId?: string,
+  accountId?: string,
+): string {
+  if (profileId) return accountId ? `${agent}:profile:${profileId}:account:${accountId}` : `${agent}:profile:${profileId}`;
   if (customAgentId) return `${agent}:custom:${customAgentId}`;
+  if (accountId) return `${agent}:account:${accountId}`;
   return agent;
 }
 
@@ -179,6 +187,7 @@ interface ChatSession {
   agent: ChatAgent;
   profileId?: string;
   customAgentId?: string;
+  accountId?: string;
   driver: ChatDriver | null;
   events: ChatEvent[];
   /** Bounded control state: never replay the full transcript on every send or turn end. */
@@ -247,6 +256,21 @@ export class ChatEngine {
     return this.sessions.get(terminalId)?.driver != null;
   }
 
+  /** Open chat count (running or idle) per bound accountId (T-105) so removal blocks while sessions are bound. */
+  activeAccountCounts(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const session of this.sessions.values()) {
+      if (session.accountId) {
+        counts.set(session.accountId, (counts.get(session.accountId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
+  accountOf(terminalId: string): string | undefined {
+    return this.sessions.get(terminalId)?.accountId;
+  }
+
   /** Chat processes have no PTY; discovery still must respect their sessions. */
   sessionsHeldByOthers(agent: ChatAgent, exceptTerminal: string | null): Set<string> {
     const held = new Set<string>();
@@ -286,10 +310,11 @@ export class ChatEngine {
 
   private async launch(request: ChatStartRequest): Promise<void> {
     const existing = this.sessions.get(request.terminalId);
-    const session: ChatSession = existing ?? { agent: request.agent, profileId: request.profileId, customAgentId: request.customAgentId, driver: null, events: [], control: EMPTY_TRANSCRIPT, sessionId: request.sessionId, cwd: request.cwd, jobs: this.restoredJobs(request.terminalId), generation: null };
+    const session: ChatSession = existing ?? { agent: request.agent, profileId: request.profileId, customAgentId: request.customAgentId, accountId: request.accountId, driver: null, events: [], control: EMPTY_TRANSCRIPT, sessionId: request.sessionId, cwd: request.cwd, jobs: this.restoredJobs(request.terminalId), generation: null };
     session.agent = request.agent;
     session.profileId = request.profileId;
     session.customAgentId = request.customAgentId;
+    if (request.accountId) session.accountId = request.accountId;
     session.cwd = request.cwd;
     session.sessionId = request.sessionId ?? session.sessionId;
     this.sessions.set(request.terminalId, session);
@@ -299,7 +324,7 @@ export class ChatEngine {
     const ownsSession = () => this.sessions.get(request.terminalId) === session && session.generation === generation;
     if (session.sessionId && this.deps.loadHistory && !replaysHistory(request.agent)) {
       try {
-        const history = await this.deps.loadHistory(request.agent, session.sessionId, request.profileId);
+        const history = await this.deps.loadHistory(request.agent, session.sessionId, request.profileId, session.accountId);
         if (!ownsSession()) return;
         if (history) { session.events = [...history]; session.control = history.reduce(reduceControl, EMPTY_TRANSCRIPT); }
       } catch (error) {
@@ -310,7 +335,7 @@ export class ChatEngine {
     this.record(request.terminalId, { kind: "context_policy", policy: this.contextPolicyFor(request.terminalId) });
     this.record(request.terminalId, { kind: "context_controls", controls: { compact: false } });
     session.control = { ...session.control, contextStale: true, running: false, approvals: [], questions: [], compaction: null };
-    const kept = this.deps.limits?.get(chatLimitScope(request.agent, request.profileId, request.customAgentId));
+    const kept = this.deps.limits?.get(chatLimitScope(request.agent, request.profileId, request.customAgentId, session.accountId));
     if (kept && limitStillHolds(kept, this.deps.now?.() ?? new Date())) this.record(request.terminalId, kept);
     let launch: ChatLaunch;
     try {
@@ -400,7 +425,7 @@ export class ChatEngine {
     if (event.kind === "job") session.jobs = patchJob(session.jobs, event.job, event.at);
     if (event.kind === "jobs_running") session.jobs = settleRunning(session.jobs, event.ids, event.at);
     if (session.jobs !== previousJobs) this.deps.jobState?.set(terminalId, session.jobs.map((job) => ({ ...job })));
-    if (event.kind === "rate_limit") this.deps.limits?.set(chatLimitScope(session.agent, session.profileId, session.customAgentId), event);
+    if (event.kind === "rate_limit") this.deps.limits?.set(chatLimitScope(session.agent, session.profileId, session.customAgentId, session.accountId), event);
     if (event.kind === "history") {
       // Replaces the conversation held; what the agent said about itself stays.
       const incoming = new Set(event.events.map((e) => e.kind));

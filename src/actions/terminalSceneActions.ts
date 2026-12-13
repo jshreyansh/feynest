@@ -41,6 +41,8 @@ interface CreateTerminalInSceneOptions {
   profileId?: string;
   /** Optional Custom CLI / ACP Registry agent id (T-99). */
   customAgentId?: string;
+  /** Optional bound Subscription Sign-in account id (T-105). */
+  accountId?: string;
 }
 
 interface WorktreeGroupMovePreview {
@@ -138,6 +140,7 @@ export function createTerminalInScene({
   role,
   profileId,
   customAgentId,
+  accountId,
 }: CreateTerminalInSceneOptions): TerminalData {
   const made =
     terminal ??
@@ -150,6 +153,7 @@ export function createTerminalInScene({
       parentTerminalId,
       profileId,
       customAgentId,
+      accountId,
     );
   const baseTerminal = axiom ? { ...made, axiom } : made;
 

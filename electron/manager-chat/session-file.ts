@@ -62,13 +62,15 @@ export function findSessionFile(
  * sessions: Claude's projects, Codex's sessions and archived sessions, and
  * Kimi's sessions.
  */
-export function sessionRoots(homeDir: string): string[] {
-  return [
+export function sessionRoots(homeDir: string, extraRoots: readonly string[] = []): string[] {
+  const roots = [
     path.join(homeDir, ".claude", "projects"),
     path.join(homeDir, ".codex", "sessions"),
     path.join(homeDir, ".codex", "archived_sessions"),
     path.join(homeDir, ".kimi", "sessions"),
+    ...extraRoots,
   ];
+  return [...new Set(roots)];
 }
 
 /**
@@ -76,7 +78,11 @@ export function sessionRoots(homeDir: string): string[] {
  * `.jsonl` file inside one of the session folders, once links and `..` are
  * resolved, so a path can't step out of them.
  */
-export function isSessionFile(filePath: unknown, homeDir: string): filePath is string {
+export function isSessionFile(
+  filePath: unknown,
+  homeDir: string,
+  extraRoots: readonly string[] = [],
+): filePath is string {
   if (typeof filePath !== "string" || !filePath.endsWith(".jsonl")) return false;
   let real: string;
   try {
@@ -85,7 +91,7 @@ export function isSessionFile(filePath: unknown, homeDir: string): filePath is s
   } catch {
     return false;
   }
-  return sessionRoots(homeDir).some((root) => {
+  return sessionRoots(homeDir, extraRoots).some((root) => {
     let realRoot: string;
     try {
       realRoot = fs.realpathSync(root);

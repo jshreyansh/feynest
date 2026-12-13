@@ -58,6 +58,10 @@ const LOGIN_SHELL_ENV_BLOCKLIST = new Set([
   "TERM_PROGRAM",
   "TERM_PROGRAM_VERSION",
   "TERM_SESSION_ID",
+  // Feynest plain shells export CLAUDE_CONFIG_DIR when an isolated Claude sign-in
+  // is default (T-105). Strip it from the login-shell seed so launching Feynest
+  // from a Feynest shell never pollutes System Default Claude launches.
+  "CLAUDE_CONFIG_DIR",
 ]);
 
 const LOGIN_SHELL_ENV_BLOCKED_PREFIXES = [

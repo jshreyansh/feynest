@@ -22,6 +22,8 @@ export interface ResumeTarget {
   projectId: string;
   worktreeId: string;
   title: string;
+  /** Bound sign-in account id inferred from the session file path (T-105). */
+  accountId?: string;
 }
 
 /** The worktree on this canvas a session ran in, to resume it there. */
@@ -30,11 +32,21 @@ export function resumeTargetFor(
   sessionId: string,
   projectDir: string,
   title: string,
+  accountId?: string,
 ): ResumeTarget | null {
   if (!agent) return null;
   for (const project of useProjectStore.getState().projects) {
     for (const worktree of project.worktrees) {
-      if (worktree.path === projectDir) return { agent, sessionId, projectId: project.id, worktreeId: worktree.id, title };
+      if (worktree.path === projectDir) {
+        return {
+          agent,
+          sessionId,
+          projectId: project.id,
+          worktreeId: worktree.id,
+          title,
+          ...(accountId ? { accountId } : {}),
+        };
+      }
     }
   }
   return null;
@@ -52,7 +64,16 @@ export function terminalHoldingSession(sessionId: string): string | null {
 }
 
 function newTerminal(target: ResumeTarget, sessionId: string, chatMode: boolean) {
-  const base = createTerminal(target.agent, target.title.slice(0, 60) || undefined, undefined, undefined, "user");
+  const base = createTerminal(
+    target.agent,
+    target.title.slice(0, 60) || undefined,
+    undefined,
+    undefined,
+    "user",
+    undefined,
+    undefined,
+    target.accountId,
+  );
   base.sessionId = sessionId;
   if (chatMode) base.chatMode = true;
   return createTerminalInScene({ projectId: target.projectId, worktreeId: target.worktreeId, terminal: base, origin: "user" });

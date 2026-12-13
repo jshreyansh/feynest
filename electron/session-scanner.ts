@@ -211,6 +211,12 @@ export class SessionScanner {
   private scanGeneration = 0;
   private scanning = false;
   private published = false;
+  private claudeProjectsDirsResolver: (() => string[]) | null = null;
+
+  /** Registers an AccountHomes resolver (T-105) so live session discovery covers all Claude accounts. */
+  setClaudeProjectsDirsResolver(resolver: (() => string[]) | null): void {
+    this.claudeProjectsDirsResolver = resolver;
+  }
 
   start(onChange: (sessions: SessionInfo[]) => void): void {
     this.stop();
@@ -237,7 +243,11 @@ export class SessionScanner {
     if (this.scanning) return;
     this.scanning = true;
     const generation = this.scanGeneration;
-    const claudeDir = path.join(os.homedir(), ".claude", "projects");
+    const candidateDirs = [
+      path.join(os.homedir(), ".claude", "projects"),
+      ...(this.claudeProjectsDirsResolver?.() ?? []),
+    ];
+    const existingDirs = [...new Set(candidateDirs)].filter((d) => fs.existsSync(d));
     const finalize = (claudeFiles: string[]) => {
       if (generation !== this.scanGeneration) return;
       try {
@@ -249,14 +259,14 @@ export class SessionScanner {
       }
     };
 
-    if (!fs.existsSync(claudeDir)) {
+    if (existingDirs.length === 0) {
       finalize([]);
       return;
     }
 
     execFile(
       "find",
-      [claudeDir, "-maxdepth", "2", "-name", "*.jsonl", "-mmin", "-1440"],
+      [...existingDirs, "-maxdepth", "2", "-name", "*.jsonl", "-mmin", "-1440"],
       { timeout: FIND_TIMEOUT_MS },
       (err, stdout) => {
         if (generation !== this.scanGeneration) return;

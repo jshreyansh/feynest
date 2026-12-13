@@ -15,6 +15,8 @@ import {
   type OpenAiWireApi,
   type ProfileHarnessId,
 } from "../../shared/harness-profiles";
+import { isAccountHarnessId } from "../../shared/accounts";
+import { useAccountsStore } from "../stores/accountsStore";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { agentIcon } from "../toolbar/agentIcons";
 import { ModelPickerCombobox } from "./ModelPickerCombobox";
@@ -36,13 +38,6 @@ const dangerTextBtnCls =
 
 function harnessDisplayName(id: ProfileHarnessId): string {
   return findAgentAdapter(id)?.displayName ?? id;
-}
-
-function homeDirHint(harnessId: ProfileHarnessId): string {
-  if (harnessId === "claude") return "e.g. ~/.claude-work (sets CLAUDE_CONFIG_DIR)";
-  if (harnessId === "codex") return "e.g. ~/.codex-work (sets CODEX_HOME)";
-  if (harnessId === "opencode") return "e.g. ~/.config/opencode-work (sets OPENCODE_CONFIG_DIR)";
-  return "e.g. ~/.gemini-work (sets GEMINI_CLI_HOME)";
 }
 
 function parseEnvText(text: string): { env?: Record<string, string>; error?: string } {
@@ -136,8 +131,8 @@ interface ProfileDraft {
   harnessId: ProfileHarnessId;
   label: string;
   connectionId: string;
+  accountId: string;
   defaultModel: string;
-  homeDir: string;
   envText: string;
   enabled: boolean;
 }
@@ -147,8 +142,8 @@ function newProfileDraft(): ProfileDraft {
     harnessId: "claude",
     label: "",
     connectionId: "",
+    accountId: "",
     defaultModel: "",
-    homeDir: "",
     envText: "",
     enabled: true,
   };
@@ -160,14 +155,15 @@ function draftFromProfile(p: HarnessProfile): ProfileDraft {
     harnessId: p.harnessId,
     label: p.label,
     connectionId: p.connectionId ?? "",
+    accountId: p.accountId ?? "",
     defaultModel: p.defaultModel ?? "",
-    homeDir: p.homeDir ?? "",
     envText: formatEnvText(p.env),
     enabled: p.enabled,
   };
 }
 
 export function HarnessProfilesSettings() {
+  const accounts = useAccountsStore((s) => s.accounts);
   const {
     connections,
     profiles,
@@ -272,8 +268,8 @@ export function HarnessProfilesSettings() {
         harnessId: profDraft.harnessId,
         label: profDraft.label,
         connectionId: profDraft.connectionId || null,
+        accountId: profDraft.connectionId ? null : profDraft.accountId || null,
         defaultModel: profDraft.defaultModel || undefined,
-        homeDir: profDraft.homeDir || undefined,
         env: parsedEnv.env,
         enabled: profDraft.enabled,
       });
@@ -672,11 +668,12 @@ export function HarnessProfilesSettings() {
           <div className="overflow-hidden rounded-md border border-[var(--border)]">
             {profiles.map((prof, idx) => {
               const conn = prof.connectionId ? connectionById.get(prof.connectionId) : undefined;
+              const boundAcct = prof.accountId ? accounts.find((a) => a.id === prof.accountId) : undefined;
               const details = [
                 harnessDisplayName(prof.harnessId),
-                conn?.name,
+                conn ? `Routed via ${conn.name} (sign-in not used)` : undefined,
+                !conn && boundAcct ? `Sign-in: ${boundAcct.label}` : undefined,
                 prof.defaultModel ?? conn?.defaultModel,
-                prof.homeDir ? `Home: ${prof.homeDir}` : undefined,
               ].filter(Boolean);
               return (
                 <div
@@ -713,9 +710,9 @@ export function HarnessProfilesSettings() {
                           harnessId: prof.harnessId,
                           label: prof.label,
                           connectionId: prof.connectionId ?? null,
+                          accountId: prof.accountId ?? null,
                           defaultModel: prof.defaultModel,
                           customModels: prof.customModels,
-                          homeDir: prof.homeDir,
                           env: prof.env,
                           enabled: !prof.enabled,
                         })
@@ -858,19 +855,36 @@ export function HarnessProfilesSettings() {
               </div>
             </div>
 
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-[var(--text-metadata)]">
-                Isolated Config Folder (optional — for multiple accounts)
-              </span>
-              <input
-                type="text"
-                aria-label="Isolated config folder"
-                className={inputCls}
-                value={profDraft.homeDir}
-                placeholder={homeDirHint(profDraft.harnessId)}
-                onChange={(e) => setProfDraft({ ...profDraft, homeDir: e.target.value })}
-              />
-            </label>
+            {isAccountHarnessId(profDraft.harnessId) && (
+              profDraft.connectionId ? (
+                <div className="rounded-md border border-sky-500/25 bg-sky-500/10 px-2.5 py-2 text-[11px] text-sky-200">
+                  Routed via {connectionById.get(profDraft.connectionId)?.name ?? "Model Connection"} — subscription sign-in is not used for this profile.
+                </div>
+              ) : (
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[var(--text-metadata)]">
+                    Subscription Sign-in (optional — defaults to active harness sign-in)
+                  </span>
+                  <select
+                    aria-label="Subscription sign-in"
+                    className={selectCls}
+                    value={profDraft.accountId}
+                    onChange={(e) => setProfDraft({ ...profDraft, accountId: e.target.value })}
+                  >
+                    <option value="">Follow active default sign-in</option>
+                    {accounts
+                      .filter((a) => a.harness === profDraft.harnessId)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.label}
+                          {a.email ? ` (${a.email})` : ""}
+                          {a.isDefault ? " ★" : ""}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )
+            )}
 
             <label className="flex flex-col gap-1">
               <span className="text-[11px] text-[var(--text-metadata)]">

@@ -862,8 +862,8 @@ function ensureCodexHookTrustStatesInToml(
   return changed ? output.join("\n") : content;
 }
 
-function ensureCodexHooks(scriptPath: string, home: string): void {
-  const hooksFile = path.join(getCodexConfigDir(home), "hooks.json");
+function ensureCodexHooksAtDir(scriptPath: string, codexConfigDir: string): void {
+  const hooksFile = path.join(codexConfigDir, "hooks.json");
   let data: { hooks?: Record<string, unknown[]> } = {};
   try {
     data = JSON.parse(fs.readFileSync(hooksFile, "utf-8"));
@@ -895,6 +895,10 @@ function ensureCodexHooks(scriptPath: string, home: string): void {
   const tmp = hooksFile + ".tmp." + process.pid;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
   fs.renameSync(tmp, hooksFile);
+}
+
+function ensureCodexHooks(scriptPath: string, home: string): void {
+  ensureCodexHooksAtDir(scriptPath, getCodexConfigDir(home));
 }
 
 function removeCodexHooks(home: string): void {
@@ -1250,6 +1254,59 @@ export function uninstallSkillLinks({
     return true;
   } catch (err) {
     console.error("[SkillManager] uninstall failed:", err);
+    return false;
+  }
+}
+
+/**
+ * Provisions Feynest's plugin and lifecycle/memory hooks inside an isolated
+ * account directory (`CLAUDE_CONFIG_DIR` or `CODEX_HOME`) so extra accounts
+ * keep memory hooks and status telemetry without mutating `~/.claude` or `~/.codex`.
+ */
+export function provisionIsolatedAccountHooks({
+  harness,
+  configDir,
+  sourceDir,
+  appVersion = "1.0.0",
+}: {
+  harness: "claude" | "codex";
+  configDir: string;
+  sourceDir: string;
+  appVersion?: string;
+}): boolean {
+  try {
+    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    const hookScript = path.join(sourceDir, "scripts", "feynest-hook.mjs");
+    if (harness === "claude") {
+      const pluginsFile = path.join(configDir, "plugins", "installed_plugins.json");
+      const settingsFile = path.join(configDir, "settings.json");
+      if (!isClaudePluginCurrent(pluginsFile, sourceDir)) {
+        registerClaudePlugin(pluginsFile, sourceDir, appVersion);
+      }
+      ensurePluginEnabled(settingsFile, sourceDir);
+      ensureLifecycleHooks(settingsFile, hookScript);
+      return true;
+    }
+    if (harness === "codex") {
+      ensureCodexHooksAtDir(hookScript, configDir);
+      const configFile = path.join(configDir, "config.toml");
+      let content = "";
+      try {
+        content = fs.readFileSync(configFile, "utf-8");
+      } catch {
+        // create on demand
+      }
+      const next = ensureCodexHooksFeatureFlagInToml(content, detectCodexHooksFeatureFlag());
+      if (next !== content) {
+        const tmp = configFile + ".tmp." + process.pid;
+        fs.writeFileSync(tmp, next, "utf-8");
+        fs.renameSync(tmp, configFile);
+      }
+      return true;
+    }
+    return false;
+  } catch (err) {
+    console.error(`[SkillManager] isolated account provisioning failed (${harness}):`, err);
     return false;
   }
 }

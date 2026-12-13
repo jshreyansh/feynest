@@ -264,6 +264,8 @@ export interface TerminalData {
   profileId?: string;
   /** Optional Custom CLI / ACP Registry agent id (T-99), resolved in main for Terminal and Chat. */
   customAgentId?: string;
+  /** Bound Subscription Sign-in account id (T-105) persisted at first launch so resume never drifts. */
+  accountId?: string;
 }
 
 export interface TerminalRuntimeState {
@@ -640,7 +642,9 @@ export interface FeynestAPI {
       profileId?: string;
       /** Optional Custom CLI / ACP Registry agent id (T-99), resolved in main process. */
       customAgentId?: string;
-    }) => Promise<number>;
+      /** Optional bound Subscription Sign-in account id (T-105), resolved in main process. */
+      accountId?: string;
+    }) => Promise<number | { ptyId: number; accountId?: string }>;
     /** Starts a sleeping agent now; false when it isn't asleep. */
     wake?: (ptyId: number) => Promise<boolean>;
     /** A sleeping agent's process started (electron/pty-manager.ts). */
@@ -864,7 +868,7 @@ export interface FeynestAPI {
   chat: {
     configureContext: (terminalId: string, policy: import("../../shared/chat-context").ContextPolicy) => Promise<{ ok: boolean; reason?: string }>;
     compact: (terminalId: string) => Promise<{ ok: boolean; reason?: string }>;
-    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity" | "custom"; cwd: string; sessionId: string | null; fullAccess?: boolean; profileId?: string; customAgentId?: string }) => Promise<{ ok: boolean; error?: string }>;
+    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity" | "custom"; cwd: string; sessionId: string | null; fullAccess?: boolean; profileId?: string; customAgentId?: string; accountId?: string }) => Promise<{ ok: boolean; error?: string; accountId?: string }>;
     /** Sends a message with the files attached to it, by id; rejects when a file is gone. */
     send: (terminalId: string, text: string, attachmentIds?: string[]) => Promise<boolean>;
     /** The open dialog, starting in the chat's folder. */
@@ -1740,6 +1744,27 @@ export interface FeynestAPI {
     >;
     onChanged: (
       callback: (snapshot: import("../../shared/custom-agents").CustomAgentsSnapshot) => void,
+    ) => () => void;
+  };
+  accounts?: {
+    list: () => Promise<import("../../shared/accounts").AccountsSnapshot>;
+    refresh: (options?: { forceQuota?: boolean }) => Promise<import("../../shared/accounts").AccountsSnapshot>;
+    startLogin: (
+      input: import("../../shared/accounts").StartAccountLoginInput,
+    ) => Promise<import("../../shared/accounts").AccountLoginResult>;
+    cancelLogin: () => Promise<{ ok: boolean }>;
+    reauth: (accountId: string) => Promise<import("../../shared/accounts").AccountLoginResult>;
+    setDefault: (
+      accountId: string,
+      source?: string,
+    ) => Promise<import("../../shared/accounts").AccountMutationResult>;
+    rename: (
+      accountId: string,
+      label: string,
+    ) => Promise<import("../../shared/accounts").AccountMutationResult>;
+    remove: (accountId: string) => Promise<import("../../shared/accounts").AccountMutationResult>;
+    onChanged: (
+      callback: (snapshot: import("../../shared/accounts").AccountsSnapshot) => void,
     ) => () => void;
   };
   notch?: {

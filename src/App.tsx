@@ -130,6 +130,7 @@ import { appendSnapshotToHistory } from "./snapshotHistory";
 import { recordDecision, setCaptureCanvas } from "./capture";
 import { installRunStartCheckpoint, recordTopologyCheckpoint } from "./captureTopology";
 import { installManagerChatListener } from "./actions/managerChatMode";
+import { initAccountsStore } from "./stores/accountsStore";
 import { initHarnessProfilesStore } from "./stores/harnessProfilesStore";
 import { initCustomAgentsStore } from "./stores/customAgentsStore";
 import { SnapshotHistoryModal } from "./components/SnapshotHistoryModal";
@@ -561,6 +562,7 @@ export function App() {
   useEffect(() => installZoomSurfaceTracking(), []);
   useEffect(() => installRunStartCheckpoint(), []);
   useEffect(() => installManagerChatListener(), []);
+  useEffect(() => initAccountsStore(), []);
   useEffect(() => initHarnessProfilesStore(), []);
   useEffect(() => initCustomAgentsStore(), []);
   useEffect(() => {

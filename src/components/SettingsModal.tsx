@@ -16,6 +16,7 @@ import { checkForUpdates } from "../stores/updaterStore";
 import { WALLPAPER_LIMITS, type WallpaperLook } from "../canvas/wallpaper";
 import { WallpaperLayers } from "../canvas/WallpaperLayers";
 import { PROVIDER_PRESETS, getPreset } from "../agentProviders";
+import { AccountsSettings } from "./AccountsSettings";
 import { HarnessProfilesSettings } from "./HarnessProfilesSettings";
 import { CustomAgentsSettings } from "./CustomAgentsSettings";
 import type { TerminalType } from "../types";
@@ -1795,6 +1796,7 @@ export function SettingsModal({ onClose }: Props) {
                       />
                     </SettingsRow>
                   </div>
+                  <AccountsSettings />
                   <HarnessProfilesSettings />
                   <CustomAgentsSettings />
 

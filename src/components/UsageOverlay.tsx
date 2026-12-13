@@ -17,6 +17,7 @@ import { TokenHeatmap } from "./usage/TokenHeatmap";
 import { InsightsButton } from "./usage/InsightsButton";
 import { LoginButton } from "./LoginButton";
 import { DeviceBreakdown } from "./usage/DeviceBreakdown";
+import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { QuotaStatus } from "./usage/QuotaSection";
 import { MonthlyTrendChart } from "./usage/MonthlyTrendChart";
 import { UsageRangeTrendChart } from "./usage/UsageRangeTrendChart";
@@ -626,6 +627,16 @@ export function UsageOverlay() {
         <div className="flex items-center gap-3 mb-4">
           <h1 className="tc-display">{t.usage_title}</h1>
           <div className="flex-1" />
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              useSettingsModalStore.getState().openSettings("agent");
+            }}
+            className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            Manage sign-ins ↗
+          </button>
           <span className="tc-caption tc-mono tc-color-secondary font-medium">Esc</span>
           <button
             type="button"

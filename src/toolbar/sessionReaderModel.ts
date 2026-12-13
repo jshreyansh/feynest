@@ -10,12 +10,38 @@ import { chatTitle, type ChatTitle } from "./chatHistoryModel";
 
 export type ResumableAgent = "claude" | "codex";
 
-/** Which agent wrote a session file, from where the agent keeps them. */
+/** Which agent wrote a session file, from where the agent keeps them (system default or isolated account). */
 export function agentOfSessionFile(filePath: string): ResumableAgent | null {
   const p = filePath.replace(/\\/g, "/");
-  if (p.includes("/.claude/projects/")) return "claude";
-  if (p.includes("/.codex/sessions/")) return "codex";
+  if (
+    p.includes("/.claude/projects/") ||
+    /\/accounts\/claude\/[^/]+\/projects\//.test(p) ||
+    (p.includes("/projects/") && p.endsWith(".jsonl") && !p.includes("/sessions/"))
+  ) {
+    return "claude";
+  }
+  if (
+    p.includes("/.codex/sessions/") ||
+    p.includes("/.codex/archived_sessions/") ||
+    /\/accounts\/codex\/[^/]+\/(?:archived_)?sessions\//.test(p) ||
+    (/\/(?:archived_)?sessions\//.test(p) && p.endsWith(".jsonl"))
+  ) {
+    return "codex";
+  }
   return null;
+}
+
+/**
+ * Infers which bound Subscription Sign-in (`accountId`) a past session file belongs to,
+ * so resuming from History targets the right isolated account folder instead of the current default.
+ */
+export function accountIdOfSessionFile(filePath: string): string | undefined {
+  const p = filePath.replace(/\\/g, "/");
+  const isolatedMatch = /\/accounts\/(claude|codex)\/(acct_[a-f0-9]+)\/(?:projects|sessions|archived_sessions)\//i.exec(p);
+  if (isolatedMatch) return isolatedMatch[2];
+  if (p.includes("/.claude/projects/")) return "system:claude";
+  if (p.includes("/.codex/sessions/") || p.includes("/.codex/archived_sessions/")) return "system:codex";
+  return undefined;
 }
 
 /** The command that resumes a session in the agent's own terminal. */

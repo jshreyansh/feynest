@@ -163,6 +163,7 @@ import {
   ensureSkillLinks,
   getSkillsSourceDir,
   installSkillLinks,
+  provisionIsolatedAccountHooks,
 } from "./skill-manager";
 import {
   readCliIntegrationState,
@@ -197,7 +198,15 @@ import {
   collectUsage,
   collectUsageRange,
   collectHeatmapData,
+  invalidateUsageSummaryCache,
+  setAccountUsageDirsResolver,
 } from "./usage-collector";
+import {
+  isValidAccountId,
+  type StartAccountLoginInput,
+} from "../shared/accounts";
+import { AccountRegistry } from "./accounts/account-registry";
+import { QuotaHub } from "./accounts/quota-hub";
 import { buildGitWorktreeRemoveArgs } from "../axiom/src/cleanup";
 import {
   installDownloadedUpdate,
@@ -698,6 +707,73 @@ const harnessProfileStore = new HarnessProfileStore(
 const modelDiscoveryService = new ModelDiscoveryService();
 
 /**
+ * Centralized QuotaHub & Multi-Account Sign-in Registry (T-105).
+ * Owns `${FEYNEST_DIR}/accounts.json`, isolated account directories,
+ * and centralized TTL/backoff quota polling shared by Renderer and Notch Island.
+ */
+const quotaHub = new QuotaHub();
+/** Live PTY terminalId -> bound concrete accountId (T-105) for removal safety & wake consistency. */
+const terminalBoundAccounts = new Map<string, string>();
+
+const accountRegistry = new AccountRegistry({
+  feynestDir: FEYNEST_DIR,
+  quotaHub,
+  getCliOptions: async () => ({
+    baseEnv: await getLoginShellEnv(),
+    homeDir: os.homedir(),
+  }),
+  getActiveSessionCounts: () => {
+    const counts = chatEngine.activeAccountCounts();
+    for (const [tid, acctId] of terminalBoundAccounts) {
+      if (ptyManager.findByTerminal(tid) !== undefined && !chatEngine.accountOf(tid)) {
+        counts.set(acctId, (counts.get(acctId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  },
+  provisionHooks: (harness, configDir) => {
+    provisionIsolatedAccountHooks({
+      harness,
+      configDir,
+      sourceDir: getSkillSourceDir(),
+      appVersion: app.getVersion(),
+    });
+  },
+  moveToTrash: async (dirPath) => {
+    await shell.trashItem(dirPath);
+  },
+});
+
+// One-time startup migration: convert legacy HarnessProfile.homeDir into first-class Sign-ins.
+const legacyProfileNotices = harnessProfileStore.migrateLegacyHomeDirs((legacy) =>
+  accountRegistry.registerLegacyProfileHome(legacy),
+);
+accountRegistry.addMigrationNotices(legacyProfileNotices);
+
+// Wire AccountHomes into UsageCollector and SessionScanner so all account dirs are covered.
+setAccountUsageDirsResolver(() => ({
+  claude: accountRegistry.dirsFor("claude").map((d) => d.dir),
+  codex: accountRegistry.dirsFor("codex").map((d) => d.dir),
+}));
+sessionScanner.setClaudeProjectsDirsResolver(() =>
+  accountRegistry.dirsFor("claude").map((d) => path.join(d.dir, "projects")),
+);
+
+function getExtraSessionRoots(): string[] {
+  const roots: string[] = [];
+  for (const entry of accountRegistry.dirsFor("claude")) {
+    if (!entry.isSystemDefault) roots.push(path.join(entry.dir, "projects"));
+  }
+  for (const entry of accountRegistry.dirsFor("codex")) {
+    if (!entry.isSystemDefault) {
+      roots.push(path.join(entry.dir, "sessions"));
+      roots.push(path.join(entry.dir, "archived_sessions"));
+    }
+  }
+  return roots;
+}
+
+/**
  * Official ACP Registry client & Custom CLI / Custom ACP agent store (Phase 3 / T-99).
  */
 const acpRegistryClient = new AcpRegistryClient(
@@ -741,7 +817,7 @@ const chatEngine = new ChatEngine({
       return null;
     }
   },
-  prepare: async ({ terminalId, agent, cwd, profileId, customAgentId }) => {
+  prepare: async ({ terminalId, agent, cwd, profileId, customAgentId, accountId }) => {
     const loginEnv = await getLoginShellEnv();
     if (agent === "custom") {
       const resolvedCustom = customAgentStore.resolveChatLaunch(customAgentId);
@@ -790,6 +866,26 @@ const chatEngine = new ChatEngine({
       mode: "chat",
     });
     const profileEnv = resolvedProfile?.plan.env ?? {};
+    // Resolve isolated sign-in env for Claude/Codex unless the profile overrides auth via an API Model Connection.
+    // For system default, explicitly clear any inherited CLAUDE_CONFIG_DIR / CODEX_HOME so a Feynest-launched shell never leaks in.
+    const accountEnvOverrides: Record<string, string | undefined> = {};
+    if ((agent === "claude" || agent === "codex") && !resolvedProfile?.connection) {
+      const resolvedAcct = accountRegistry.resolveLaunchAccount({
+        harness: agent,
+        explicitAccountId: accountId,
+        profileAccountId: resolvedProfile?.profile.accountId,
+      });
+      if (resolvedAcct.isSystemDefault) {
+        accountEnvOverrides[agent === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] = undefined;
+      } else {
+        Object.assign(accountEnvOverrides, resolvedAcct.env);
+      }
+    }
+    const mergedAgentEnv: Record<string, string | undefined> = { ...loginEnv, ...profileEnv };
+    for (const [k, v] of Object.entries(accountEnvOverrides)) {
+      if (v === undefined) delete mergedAgentEnv[k];
+      else mergedAgentEnv[k] = v;
+    }
     const memoryBrief = await memoryBriefText(terminalId, agent, cwd);
     const plan = prepareBridgeLaunch({
       terminalType: agent,
@@ -797,7 +893,7 @@ const chatEngine = new ChatEngine({
       serverPath: getFeynestBridgeCliPath(),
       portFile: PORT_FILE,
       terminalToken: terminalCredentials.tokenFor(terminalId),
-      inheritedEnv: { ...loginEnv, ...profileEnv },
+      inheritedEnv: mergedAgentEnv,
       memoryBrief,
     });
     const spec = await buildLaunchSpec({
@@ -808,6 +904,7 @@ const chatEngine = new ChatEngine({
       terminalType: agent,
       extraPathEntries: getTerminalExtraPathEntries(getCliDir(), agent),
       envOverrides: {
+        ...accountEnvOverrides,
         ...profileEnv,
         ...(plan?.env ?? {}),
         ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
@@ -839,6 +936,44 @@ const chatEngine = new ChatEngine({
       recordNodes.detected(terminalId, "antigravity");
       telemetryService.attachSessionSource({ terminalId, provider: "antigravity", sessionId: event.sessionId, confidence: "strong", sessionFile: sessionFile ?? undefined });
     }
+    if (event.kind === "rate_limit") {
+      const chatAgent = chatEngine.agentOf(terminalId);
+      const chatAccountId = chatEngine.accountOf(terminalId);
+      if ((chatAgent === "claude" || chatAgent === "codex") && chatAccountId) {
+        const prev = quotaHub.getCached(chatAccountId);
+        let fiveHour = prev?.fiveHour ?? { utilization: 0, resetsAt: "" };
+        let sevenDay = prev?.sevenDay ?? { utilization: 0, resetsAt: "" };
+        const normPct = (pct?: number): number =>
+          typeof pct === "number" && Number.isFinite(pct) ? Math.max(0, Math.min(1, pct / 100)) : 0;
+        const applyWindow = (label: string | undefined, pct: number | undefined, resetsAt: string | undefined) => {
+          if (typeof pct !== "number" || !Number.isFinite(pct)) return;
+          const lower = (label ?? "").toLowerCase();
+          if (lower.includes("7d") || lower.includes("seven") || lower.includes("week")) {
+            sevenDay = { utilization: normPct(pct), resetsAt: resetsAt ?? sevenDay.resetsAt };
+          } else {
+            fiveHour = { utilization: normPct(pct), resetsAt: resetsAt ?? fiveHour.resetsAt };
+          }
+        };
+        if (event.windows && event.windows.length > 0) {
+          for (const w of event.windows) {
+            applyWindow(w.label ?? w.window, w.usedPercent, w.resetsAt);
+          }
+        } else {
+          applyWindow(event.window ?? "5h", event.usedPercent, event.resetsAt);
+          if (event.secondary) {
+            applyWindow(event.secondary.window ?? "7d", event.secondary.usedPercent, event.secondary.resetsAt);
+          }
+        }
+        quotaHub.recordLiveQuota(chatAccountId, {
+          fiveHour,
+          sevenDay,
+          fetchedAt: Date.now(),
+          source: chatAgent === "codex" ? "app-server" : "stream",
+          stale: false,
+          rateLimited: event.status === "limited",
+        });
+      }
+    }
     sendToWindow(mainWindow, "chat:event", { terminalId, event });
     // A chat has no screen output: what comes through its stream is how a task sees it working (T-81).
     taskRunner.chatActivity(terminalId, event);
@@ -867,10 +1002,14 @@ const chatEngine = new ChatEngine({
   defaultContext: (terminalId) => managerRoleLog.getCurrent()?.terminalId === terminalId ? MANAGER_CONTEXT_POLICY : DEFAULT_CONTEXT_POLICY,
   // The agent's own record of the session, so the chat shows what was said
   // in the terminal and before a restart, as the terminal does.
-  loadHistory: async (agent, sessionId, profileId) => {
+  loadHistory: async (agent, sessionId, profileId, accountId) => {
     // OpenCode, agy, and custom ACP agents replay their history on session/load; there's no file.
     if (agent === "opencode" || agent === "antigravity" || agent === "custom") return null;
-    const configDir = profileId ? harnessProfileStore.getProfile(profileId)?.homeDir : undefined;
+    const profile = profileId ? harnessProfileStore.getProfile(profileId) : null;
+    const boundId = accountId ?? profile?.accountId;
+    const configDir = boundId
+      ? accountRegistry.isolatedConfigDirForAccount(agent, boundId)
+      : profile?.homeDir;
     const file = findSessionFile(agent, sessionId, os.homedir(), configDir);
     if (!file) return null;
     const replay = await sessionScanner.loadReplay(file);
@@ -1599,22 +1738,41 @@ function jumpFromNotch(target: NotchJumpTarget): void {
 
 async function fetchNotchExternalQuotas(): Promise<NotchUsageRow[]> {
   const rows: NotchUsageRow[] = [];
+  const snapshot = accountRegistry.snapshot();
+  const claudeTarget = accountRegistry.getAccount(accountRegistry.getDefaultAccountId("claude"));
+  const codexTarget = accountRegistry.getAccount(accountRegistry.getDefaultAccountId("codex"));
+
   const [claudeRes, codexRes, agyRes] = await Promise.allSettled([
-    import("./quota-fetcher").then((m) => m.fetchQuota()),
-    import("./codex-quota-fetcher").then((m) => m.fetchCodexQuota()),
+    claudeTarget
+      ? quotaHub.getQuota({
+          accountId: claudeTarget.id,
+          harness: "claude",
+          isSystemDefault: claudeTarget.isSystemDefault,
+          configDir: claudeTarget.configDir,
+        })
+      : Promise.resolve({ ok: false, data: undefined, rateLimited: false as const }),
+    codexTarget
+      ? quotaHub.getQuota({
+          accountId: codexTarget.id,
+          harness: "codex",
+          isSystemDefault: codexTarget.isSystemDefault,
+          configDir: codexTarget.configDir,
+        })
+      : Promise.resolve({ ok: false, data: undefined, rateLimited: false as const }),
     import("./antigravity-quota-fetcher").then((m) => m.fetchAntigravityQuota()),
   ]);
 
-  if (claudeRes.status === "fulfilled" && claudeRes.value.ok) {
+  const claudeMulti = snapshot.accounts.filter((a) => a.harness === "claude").length > 1;
+  if (claudeRes.status === "fulfilled" && claudeRes.value.ok && claudeRes.value.data && claudeTarget) {
     const d = claudeRes.value.data;
     const fivePct = Math.round(d.fiveHour.utilization * 100);
     const sevenPct = Math.round(d.sevenDay.utilization * 100);
     const maxPct = Math.max(fivePct, sevenPct);
     rows.push({
-      id: "harness:claude",
-      label: "Claude",
+      id: `account:${claudeTarget.id}`,
+      label: claudeMulti ? `Claude · ${claudeTarget.label}` : "Claude",
       harness: "claude",
-      status: maxPct >= 100 ? "limited" : maxPct >= 80 ? "warning" : "ok",
+      status: maxPct >= 95 ? "limited" : maxPct >= 80 ? "warning" : "ok",
       windows: [
         { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: d.fiveHour.resetsAt },
         { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: d.sevenDay.resetsAt },
@@ -1622,16 +1780,17 @@ async function fetchNotchExternalQuotas(): Promise<NotchUsageRow[]> {
     });
   }
 
-  if (codexRes.status === "fulfilled" && codexRes.value.ok) {
+  const codexMulti = snapshot.accounts.filter((a) => a.harness === "codex").length > 1;
+  if (codexRes.status === "fulfilled" && codexRes.value.ok && codexRes.value.data && codexTarget) {
     const d = codexRes.value.data;
     const fivePct = Math.round(d.fiveHour.utilization * 100);
     const sevenPct = Math.round(d.sevenDay.utilization * 100);
     const maxPct = Math.max(fivePct, sevenPct);
     rows.push({
-      id: "harness:codex",
-      label: "Codex",
+      id: `account:${codexTarget.id}`,
+      label: codexMulti ? `Codex · ${codexTarget.label}` : "Codex",
       harness: "codex",
-      status: maxPct >= 100 ? "limited" : maxPct >= 80 ? "warning" : "ok",
+      status: maxPct >= 95 ? "limited" : maxPct >= 80 ? "warning" : "ok",
       windows: [
         { kind: "session", label: "5h", window: "five_hour", usedPercent: fivePct, resetsAt: d.fiveHour.resetsAt },
         { kind: "weekly", label: "7d", window: "seven_day", usedPercent: sevenPct, resetsAt: d.sevenDay.resetsAt },
@@ -2466,8 +2625,9 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
     // Named Harness Profile overrides (T-98): resolved in main so secrets stay
     // strictly inside main-process env and never appear in renderer or argv.
     let profileEnv: Record<string, string | undefined> = {};
+    let resolvedProfile: ReturnType<typeof harnessProfileStore.resolveLaunch> = null;
     if (options.profileId) {
-      const resolvedProfile = harnessProfileStore.resolveLaunch(options.profileId, {
+      resolvedProfile = harnessProfileStore.resolveLaunch(options.profileId, {
         expectedHarnessId: options.terminalType,
         inheritedEnv: loginEnv,
         mode: "terminal",
@@ -2478,6 +2638,44 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
       }
     }
     delete options.profileId;
+
+    // Subscription Sign-in isolation env (T-105): applies to Claude/Codex terminals
+    // (unless routed via an API Model Connection) and plain shells so CLI shims follow defaults.
+    const accountEnv: Record<string, string | undefined> = {};
+    if (
+      (options.terminalType === "claude" || options.terminalType === "codex") &&
+      !resolvedProfile?.connection
+    ) {
+      if (options.accountId && !accountRegistry.hasAccountForHarness(options.terminalType, options.accountId)) {
+        throw new Error(
+          `The sign-in (${options.accountId}) bound to this terminal was removed. Start a new terminal to use another sign-in.`,
+        );
+      }
+      const resolvedAcct = accountRegistry.resolveLaunchAccount({
+        harness: options.terminalType,
+        explicitAccountId: options.accountId,
+        profileAccountId: resolvedProfile?.profile.accountId,
+      });
+      if (resolvedAcct.isSystemDefault) {
+        accountEnv[options.terminalType === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] = undefined;
+      } else {
+        Object.assign(accountEnv, resolvedAcct.env);
+      }
+    } else if (options.terminalType === "shell") {
+      const claudeDefault = accountRegistry.resolveLaunchAccount({ harness: "claude", touchLastUsed: false });
+      const codexDefault = accountRegistry.resolveLaunchAccount({ harness: "codex", touchLastUsed: false });
+      if (claudeDefault.isSystemDefault) accountEnv.CLAUDE_CONFIG_DIR = undefined;
+      else Object.assign(accountEnv, claudeDefault.env);
+      if (codexDefault.isSystemDefault) accountEnv.CODEX_HOME = undefined;
+      else Object.assign(accountEnv, codexDefault.env);
+    }
+    delete options.accountId;
+
+    const mergedInheritedEnv: Record<string, string | undefined> = { ...loginEnv, ...profileEnv };
+    for (const [k, v] of Object.entries(accountEnv)) {
+      if (v === undefined) delete mergedInheritedEnv[k];
+      else mergedInheritedEnv[k] = v;
+    }
 
     // Every agent terminal — manager, canvas worker, spawned worker — gets
     // the workspace tools through its adapter (shared/agent-adapters.ts).
@@ -2491,7 +2689,7 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
           terminalToken: terminalCredentials.tokenFor(options.terminalId),
           serverPath: getFeynestBridgeCliPath(),
           portFile: PORT_FILE,
-          inheritedEnv: { ...loginEnv, ...profileEnv },
+          inheritedEnv: mergedInheritedEnv,
           command: options.shell,
           memoryBrief: findAgentAdapter(options.terminalType)
             ? await memoryBriefText(options.terminalId, options.terminalType, options.cwd)
@@ -2526,7 +2724,7 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
     const compactAt = autoCompactSetting(options.autoCompactAt);
     if (options.terminalId && compactAt !== undefined) {
       try {
-        const compact = await autoCompactLaunch(options.terminalType, compactAt, options.cwd, await getLoginShellEnv(), options.args);
+        const compact = await autoCompactLaunch(options.terminalType, compactAt, options.cwd, mergedInheritedEnv, options.args);
         if (compact.applied) {
           options.args = [...compact.args, ...(options.args ?? [])];
           compactEnv = compact.env;
@@ -2554,6 +2752,7 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
       shellIntegrationDir: SHELL_INTEGRATION_DIR,
       envOverrides: {
         ...customEnv,
+        ...accountEnv,
         ...profileEnv,
         ...bridgeEnv,
         ...compactEnv,
@@ -2591,6 +2790,8 @@ interface TerminalCreateRequest {
         profileId?: string;
         /** Optional Custom CLI / ACP Registry agent id (T-99) resolved in main process. */
         customAgentId?: string;
+        /** Optional bound Subscription Sign-in account id (T-105) resolved in main process. */
+        accountId?: string;
 }
 
 function setupIpc() {
@@ -2612,6 +2813,9 @@ function setupIpc() {
       if (options.customAgentId !== undefined && (typeof options.customAgentId !== "string" || !CUSTOM_AGENT_ID_RE.test(options.customAgentId))) {
         throw new Error("Invalid custom agent id");
       }
+      if (options.accountId !== undefined && !isValidAccountId(options.accountId)) {
+        throw new Error("Invalid account id");
+      }
       dbg(
         `terminal:create shell=${options.shell ?? "(default)"} args=${JSON.stringify(options.args)} cwd=${options.cwd}${options.asleep ? " asleep" : ""}`,
       );
@@ -2624,21 +2828,51 @@ function setupIpc() {
         // PtyManager serializes replacement, including concurrent creates.
       }
 
+      // Bind concrete accountId before create/createAsleep so terminals survive default switches
+      // across sleep/wake and app restarts (T-105).
+      let boundAccountId: string | undefined;
+      if (options.terminalType === "claude" || options.terminalType === "codex") {
+        const profileObj = options.profileId ? harnessProfileStore.getProfile(options.profileId) : null;
+        if (!profileObj?.connectionId) {
+          if (options.accountId && !accountRegistry.hasAccountForHarness(options.terminalType, options.accountId)) {
+            throw new Error(
+              `The sign-in (${options.accountId}) bound to this terminal was removed. Start a new terminal to use another sign-in.`,
+            );
+          }
+          const resolvedAcct = accountRegistry.resolveLaunchAccount({
+            harness: options.terminalType,
+            explicitAccountId: options.accountId,
+            profileAccountId: profileObj?.accountId,
+            touchLastUsed: !options.asleep,
+          });
+          boundAccountId = resolvedAcct.accountId;
+        }
+      }
+
       // An agent restored asleep starts when something is sent to it, or
       // it's woken (electron/pty-manager.ts sleepers): its launch is
       // prepared then, with the tools, memory brief and size of that moment.
       const asleep = options.asleep === true && !!options.terminalId && !!findAgentAdapter(options.terminalType) && !keepsAwake(options.terminalId);
-      const { asleep: _asleep, ...launchOptions } = options;
+      const { asleep: _asleep, ...rawLaunchOptions } = options;
+      const launchOptions: TerminalCreateRequest = {
+        ...rawLaunchOptions,
+        ...(boundAccountId ? { accountId: boundAccountId } : {}),
+      };
       const ptyId = asleep
         ? await ptyManager.createAsleep(
             { terminalId: options.terminalId!, cols: options.cols, rows: options.rows },
             () => prepareTerminalLaunch({ ...launchOptions }),
           )
-        : await ptyManager.create(await prepareTerminalLaunch(launchOptions));
+        : await ptyManager.create(await prepareTerminalLaunch({ ...launchOptions }));
       const pid = ptyManager.getPid(ptyId);
       ptyManager.claim(ptyId, rendererGeneration);
       dbg(`terminal:create => ptyId=${ptyId} pid=${pid ?? "null"}${asleep ? " (asleep)" : ""}`);
       const terminalId = options.terminalId ?? `pty-${ptyId}`;
+      if (boundAccountId) {
+        terminalBoundAccounts.set(terminalId, boundAccountId);
+      } else {
+        terminalBoundAccounts.delete(terminalId);
+      }
       recordNodes.created(terminalId, options.terminalType, options.origin);
       nodeEvents.append(`terminal:${terminalId}`, "spawned", {
         ...(options.terminalType ? { harness: options.terminalType } : {}),
@@ -2672,10 +2906,13 @@ function setupIpc() {
         dbg(
           `terminal:exit ptyId=${ptyId} pid=${ptyManager.getPid(ptyId) ?? pid ?? "null"} exitCode=${exitCode}`,
         );
+        if (ptyManager.findByTerminal(terminalId) === ptyId || ptyManager.findByTerminal(terminalId) === undefined) {
+          terminalBoundAccounts.delete(terminalId);
+        }
         telemetryService.recordPtyExitByPtyId(ptyId, exitCode);
         sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
       });
-      return ptyId;
+      return { ptyId, ...(boundAccountId ? { accountId: boundAccountId } : {}) };
     },
   );
 
@@ -3795,13 +4032,16 @@ function setupIpc() {
   const CHAT_DECISIONS: readonly ApprovalDecision[] = ["allow_once", "allow_always", "deny"];
   ipcMain.handle("chat:start", async (event, request: unknown) => {
     if (!isMainWindowSender(event) || typeof request !== "object" || request === null) return { ok: false, error: "invalid request" };
-    const { terminalId, agent, cwd, sessionId, fullAccess, profileId, customAgentId } = request as Record<string, unknown>;
+    const { terminalId, agent, cwd, sessionId, fullAccess, profileId, customAgentId, accountId } = request as Record<string, unknown>;
     if (fullAccess !== undefined && typeof fullAccess !== "boolean") return { ok: false, error: "invalid permission mode" };
     if (profileId !== undefined && profileId !== null && (typeof profileId !== "string" || !PROFILE_ID_RE.test(profileId))) {
       return { ok: false, error: "invalid profile" };
     }
     if (customAgentId !== undefined && customAgentId !== null && (typeof customAgentId !== "string" || !CUSTOM_AGENT_ID_RE.test(customAgentId))) {
       return { ok: false, error: "invalid custom agent" };
+    }
+    if (accountId !== undefined && accountId !== null && !isValidAccountId(accountId)) {
+      return { ok: false, error: "invalid account" };
     }
     if (!chatId(terminalId)) return { ok: false, error: "invalid terminal" };
     if (agent !== "claude" && agent !== "codex" && agent !== "opencode" && agent !== "antigravity" && agent !== "custom") {
@@ -3825,11 +4065,33 @@ function setupIpc() {
     // yet) can't be resumed: the agent answers "No conversation found". The
     // chat starts a fresh one instead.
     let resume = (sessionId as string | null | undefined) ?? null;
-    const profileConfigDir =
-      typeof profileId === "string"
-        ? harnessProfileStore.getProfile(profileId)?.homeDir
-        : undefined;
-    if (resume && (agent === "claude" || agent === "codex") && !findSessionFile(agent, resume, os.homedir(), profileConfigDir)) resume = null;
+    const profileObj = typeof profileId === "string" ? harnessProfileStore.getProfile(profileId) : null;
+    let boundAccountId: string | undefined;
+    let effectiveConfigDir: string | undefined = profileObj?.homeDir;
+    if ((agent === "claude" || agent === "codex") && !profileObj?.connectionId) {
+      if (typeof accountId === "string" && !accountRegistry.hasAccountForHarness(agent, accountId)) {
+        return {
+          ok: false,
+          error: `The sign-in (${accountId}) bound to this chat was removed. Start a new chat to continue on another sign-in.`,
+        };
+      }
+      const resolvedAcct = accountRegistry.resolveLaunchAccount({
+        harness: agent,
+        explicitAccountId: typeof accountId === "string" ? accountId : undefined,
+        profileAccountId: profileObj?.accountId,
+      });
+      boundAccountId = resolvedAcct.accountId;
+      effectiveConfigDir = resolvedAcct.configDir;
+      // If resuming a session bound to an isolated account whose folder no longer exists,
+      // surface a clear error instead of silently creating a blank session (AGENTS.md).
+      if (resume && !resolvedAcct.isSystemDefault && resolvedAcct.configDir && !fs.existsSync(resolvedAcct.configDir)) {
+        return {
+          ok: false,
+          error: `The isolated sign-in folder for this chat (${resolvedAcct.accountId}) is missing on disk. Restore it or start a new chat.`,
+        };
+      }
+    }
+    if (resume && (agent === "claude" || agent === "codex") && !findSessionFile(agent, resume, os.homedir(), effectiveConfigDir)) resume = null;
     await chatEngine.start({
       terminalId,
       agent: agent as ChatAgent,
@@ -3838,8 +4100,9 @@ function setupIpc() {
       ...(typeof fullAccess === "boolean" ? { fullAccess } : {}),
       ...(typeof profileId === "string" ? { profileId } : {}),
       ...(typeof customAgentId === "string" ? { customAgentId } : {}),
+      ...(boundAccountId ? { accountId: boundAccountId } : {}),
     });
-    return { ok: true };
+    return { ok: true, ...(boundAccountId ? { accountId: boundAccountId } : {}) };
   });
   // A message names its files by the ids they got when attached; an unknown
   // one fails the send rather than going without it.
@@ -4167,7 +4430,7 @@ function setupIpc() {
 
   ipcMain.handle("sessions:load-replay", async (event, filePath: unknown) => {
     if (!isMainWindowSender(event)) throw new Error("sessions:load-replay is only for the app's window");
-    if (!isSessionFile(filePath, os.homedir())) throw new Error("Not an agent session file");
+    if (!isSessionFile(filePath, os.homedir(), getExtraSessionRoots())) throw new Error("Not an agent session file");
     return sessionScanner.loadReplay(filePath);
   });
 
@@ -4180,7 +4443,7 @@ function setupIpc() {
       targetProvider?: unknown,
     ) => {
       if (!isMainWindowSender(event)) throw new Error("sessions:fork is only for the app's window");
-      if (!isSessionFile(sourceFilePath, os.homedir())) throw new Error("Not an agent session file");
+      if (!isSessionFile(sourceFilePath, os.homedir(), getExtraSessionRoots())) throw new Error("Not an agent session file");
       if (typeof turnIndex !== "number" || !Number.isInteger(turnIndex) || turnIndex < 0) throw new Error("Invalid turn");
       if (targetProvider !== undefined && targetProvider !== "claude" && targetProvider !== "codex") throw new Error("Invalid provider");
       const { forkSession } = await import("./session-fork.js");
@@ -5091,28 +5354,48 @@ function setupIpc() {
     return await queryCloudHeatmap();
   });
 
-  ipcMain.handle("quota:fetch", async () => {
-    const { fetchQuota } = await import("./quota-fetcher");
+  ipcMain.handle("quota:fetch", async (event) => {
+    if (!isMainWindowSender(event)) return { ok: false, rateLimited: false };
     const startedAt = Date.now();
-    const result = await fetchQuota();
+    const activeClaude = accountRegistry.getAccount(accountRegistry.getDefaultAccountId("claude"));
+    const result = activeClaude
+      ? await quotaHub.getQuota({
+          accountId: activeClaude.id,
+          harness: "claude",
+          isSystemDefault: activeClaude.isSystemDefault,
+          configDir: activeClaude.configDir,
+        })
+      : { ok: false, rateLimited: false as const };
     perfLog("quota:fetch", {
       ms: Date.now() - startedAt,
       ok: result.ok,
-      rateLimited: result.ok ? false : result.rateLimited,
+      rateLimited: result.rateLimited,
     });
-    return result;
+    return result.ok && result.data
+      ? { ok: true, data: { fiveHour: result.data.fiveHour, sevenDay: result.data.sevenDay, fetchedAt: result.data.fetchedAt } }
+      : { ok: false, rateLimited: result.rateLimited };
   });
 
-  ipcMain.handle("codex-quota:fetch", async () => {
-    const { fetchCodexQuota } = await import("./codex-quota-fetcher");
+  ipcMain.handle("codex-quota:fetch", async (event) => {
+    if (!isMainWindowSender(event)) return { ok: false, rateLimited: false };
     const startedAt = Date.now();
-    const result = await fetchCodexQuota();
+    const activeCodex = accountRegistry.getAccount(accountRegistry.getDefaultAccountId("codex"));
+    const result = activeCodex
+      ? await quotaHub.getQuota({
+          accountId: activeCodex.id,
+          harness: "codex",
+          isSystemDefault: activeCodex.isSystemDefault,
+          configDir: activeCodex.configDir,
+        })
+      : { ok: false, rateLimited: false as const };
     perfLog("codex-quota:fetch", {
       ms: Date.now() - startedAt,
       ok: result.ok,
-      rateLimited: result.ok ? false : result.rateLimited,
+      rateLimited: result.rateLimited,
     });
-    return result;
+    return result.ok && result.data
+      ? { ok: true, data: { fiveHour: result.data.fiveHour, sevenDay: result.data.sevenDay, fetchedAt: result.data.fetchedAt } }
+      : { ok: false, rateLimited: result.rateLimited };
   });
 
   // Takes no arguments and runs only `agy usage --json`: no path or command from the renderer.
@@ -5393,6 +5676,82 @@ function setupIpc() {
       throw new Error("safeStorage unavailable");
     }
     return safeStorage.decryptString(Buffer.from(base64, "base64"));
+  });
+
+  // Multi-Account Sign-ins & centralized QuotaHub (T-105).
+  // Narrow sender-validated handlers; renderer never passes paths or receives secrets.
+  const broadcastAccounts = () => {
+    sendToWindow(mainWindow, "accounts:changed", accountRegistry.snapshot());
+    pokeNotch?.(false);
+  };
+  ipcMain.handle("accounts:list", (event) => {
+    if (!isMainWindowSender(event)) throw new Error("accounts:list requires the app window");
+    return accountRegistry.snapshot();
+  });
+  ipcMain.handle("accounts:refresh", async (event, options: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("accounts:refresh requires the app window");
+    const forceQuota = Boolean(
+      options && typeof options === "object" && (options as { forceQuota?: unknown }).forceQuota === true,
+    );
+    const snap = await accountRegistry.refreshAll({ forceQuota });
+    sendToWindow(mainWindow, "accounts:changed", snap);
+    pokeNotch?.(false);
+    return snap;
+  });
+  ipcMain.handle("accounts:start-login", async (event, input: unknown) => {
+    if (!isMainWindowSender(event)) {
+      return { ok: false, errorCode: "invalid_input", error: "accounts:start-login requires the app window" };
+    }
+    const result = await accountRegistry.addAccountGuided(input as StartAccountLoginInput);
+    if (result.ok) {
+      invalidateUsageSummaryCache();
+      broadcastAccounts();
+    }
+    return result;
+  });
+  ipcMain.handle("accounts:cancel-login", (event) => {
+    if (!isMainWindowSender(event)) return { ok: false };
+    accountRegistry.cancelPendingLogins();
+    return { ok: true };
+  });
+  ipcMain.handle("accounts:reauth", async (event, accountId: unknown) => {
+    if (!isMainWindowSender(event) || !isValidAccountId(accountId)) {
+      return { ok: false, errorCode: "invalid_input", error: "Invalid account id." };
+    }
+    const result = await accountRegistry.reauthAccount(accountId);
+    if (result.ok) broadcastAccounts();
+    return result;
+  });
+  ipcMain.handle("accounts:set-default", (event, accountId: unknown, source?: unknown) => {
+    if (!isMainWindowSender(event) || !isValidAccountId(accountId)) {
+      return { ok: false, error: "Invalid account id." };
+    }
+    const sourceLabel = typeof source === "string" && source.trim() ? source.trim().slice(0, 40) : "Settings";
+    const result = accountRegistry.setDefault(accountId, sourceLabel);
+    if (result.ok) broadcastAccounts();
+    return result;
+  });
+  ipcMain.handle("accounts:rename", (event, accountId: unknown, label: unknown) => {
+    if (!isMainWindowSender(event) || !isValidAccountId(accountId) || typeof label !== "string") {
+      return { ok: false, error: "Invalid rename payload." };
+    }
+    const result = accountRegistry.renameAccount(accountId, label);
+    if (result.ok) broadcastAccounts();
+    return result;
+  });
+  ipcMain.handle("accounts:remove", async (event, accountId: unknown) => {
+    if (!isMainWindowSender(event) || !isValidAccountId(accountId)) {
+      return { ok: false, error: "Invalid account id." };
+    }
+    const result = await accountRegistry.removeAccount(accountId, (deletedId) => {
+      harnessProfileStore.clearDeletedAccountId(deletedId);
+      sendToWindow(mainWindow, "profiles:changed", harnessProfileStore.snapshot());
+    });
+    if (result.ok) {
+      invalidateUsageSummaryCache();
+      broadcastAccounts();
+    }
+    return result;
   });
 
   // Model Connections & Named Harness Profiles vault (Phase 2 / T-98).
@@ -5761,10 +6120,12 @@ function installSkill(): boolean {
 }
 
 function ensureSkillInstalled(): boolean {
-  return ensureSkillLinks({
+  const ok = ensureSkillLinks({
     sourceDir: getSkillSourceDir(),
     appVersion: app.getVersion(),
   });
+  accountRegistry.provisionAllIsolatedAccounts();
+  return ok;
 }
 
 if (process.defaultApp) {

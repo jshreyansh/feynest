@@ -30,6 +30,7 @@ import { openChatHandoff } from "../actions/chatHandoff";
 import { projectName, stamp } from "./chatHistoryModel";
 import {
   READER_TWO_COLUMN_MIN,
+  accountIdOfSessionFile,
   agentOfSessionFile,
   filterTurns,
   mayBeRunningElsewhere,
@@ -311,6 +312,7 @@ function PastSession({ timeline, onClose, onLive, headerExtra }: { timeline: Rep
   };
 
   const agent = agentOfSessionFile(timeline.filePath);
+  const sessionAccountId = accountIdOfSessionFile(timeline.filePath);
   const agentName = agent ? (findAgentAdapter(agent)?.displayName ?? agent) : "";
   const title = readerTitle(timeline.events);
   const manager = title.kind === "manager";
@@ -328,7 +330,7 @@ function PastSession({ timeline, onClose, onLive, headerExtra }: { timeline: Rep
   const shownTurns = useMemo(() => filterTurns(turns, query), [turns, query]);
   const messages = useMemo(() => messageCount(timeline.events), [timeline]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const target = useMemo(() => resumeTargetFor(agent, timeline.sessionId, timeline.projectDir, titleText), [timeline, projects, titleText]);
+  const target = useMemo(() => resumeTargetFor(agent, timeline.sessionId, timeline.projectDir, titleText, sessionAccountId), [timeline, projects, titleText, sessionAccountId]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const holding = useMemo(() => terminalHoldingSession(timeline.sessionId), [timeline, projects]);
   const holdingTerminal = holding ? findTerminal(holding)?.terminal : null;

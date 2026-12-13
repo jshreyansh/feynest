@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writeFileAtomically } from "./agent-launch";
+import { isValidAccountId } from "../shared/accounts";
 import {
   PROFILE_ID_RE,
   connectionCompatibleWithHarness,
@@ -250,6 +251,7 @@ export class HarnessProfileStore {
                 typeof p.connectionId === "string" && this.connections.has(p.connectionId)
                   ? p.connectionId
                   : null,
+              ...(isValidAccountId(p.accountId) ? { accountId: p.accountId } : p.accountId === null ? { accountId: null } : {}),
               ...(typeof p.defaultModel === "string" && p.defaultModel ? { defaultModel: p.defaultModel } : {}),
               ...(Array.isArray(p.customModels) && p.customModels.length > 0
                 ? { customModels: p.customModels.filter((m): m is string => typeof m === "string" && Boolean(m.trim())) }
@@ -457,7 +459,15 @@ export class HarnessProfileStore {
 
     const defaultModel = validateModelName(input.defaultModel);
     const customModels = sanitizeCustomModels(input.customModels);
-    const homeDir = normalizeHomeDir(input.homeDir, this.homeDir);
+    const accountId =
+      input.accountId === null
+        ? null
+        : isValidAccountId(input.accountId)
+          ? input.accountId
+          : input.accountId === undefined
+            ? existing?.accountId
+            : undefined;
+    const homeDir = accountId ? undefined : normalizeHomeDir(input.homeDir, this.homeDir);
     const env = validateProfileEnv(input.env);
     const timestamp = this.now();
     const id = existing?.id ?? input.id ?? makeSlugId("prof", `${input.harnessId}-${label}`);
@@ -467,6 +477,7 @@ export class HarnessProfileStore {
       harnessId: input.harnessId,
       label,
       connectionId,
+      ...(accountId !== undefined ? { accountId } : {}),
       ...(defaultModel ? { defaultModel } : {}),
       ...(customModels ? { customModels } : {}),
       ...(homeDir ? { homeDir } : {}),
@@ -489,6 +500,75 @@ export class HarnessProfileStore {
     if (!this.profiles.delete(id)) return false;
     this.persist();
     return true;
+  }
+
+  /**
+   * One-time startup migration (T-105): converts legacy `profile.homeDir` entries
+   * into first-class Accounts owned by `AccountRegistry`, links `profile.accountId`,
+   * and clears `homeDir` so there is never dual ownership of `CLAUDE_CONFIG_DIR` / `CODEX_HOME`.
+   */
+  migrateLegacyHomeDirs(
+    registerLegacyHome: (input: {
+      harness: "claude" | "codex";
+      configDir: string;
+      profileId: string;
+      profileLabel: string;
+    }) => string,
+  ): string[] {
+    const notices: string[] = [];
+    let dirty = false;
+    const timestamp = this.now();
+
+    for (const [id, profile] of this.profiles.entries()) {
+      if (!profile.homeDir?.trim()) continue;
+      const normalized = normalizeHomeDir(profile.homeDir, this.homeDir);
+      if (!normalized) continue;
+
+      if (profile.harnessId === "claude" || profile.harnessId === "codex") {
+        // API-connected profiles use a Model Connection (not a subscription sign-in),
+        // so preserve their isolated homeDir untouched instead of converting it to a subscription account.
+        if (profile.connectionId) continue;
+        const accountId = registerLegacyHome({
+          harness: profile.harnessId,
+          configDir: normalized,
+          profileId: profile.id,
+          profileLabel: profile.label,
+        });
+        const next: HarnessProfile = { ...profile, accountId, updatedAt: timestamp };
+        delete next.homeDir;
+        this.profiles.set(id, next);
+        dirty = true;
+        notices.push(`Migrated profile "${profile.label}" home folder into Sign-ins.`);
+      } else if (profile.harnessId === "opencode") {
+        notices.push(
+          `Profile "${profile.label}" uses OpenCode config folder "${normalized}", which does not isolate OpenCode credentials (SQLite opencode.db).`,
+        );
+      } else if (profile.harnessId === "antigravity") {
+        const next: HarnessProfile = { ...profile, updatedAt: timestamp };
+        delete next.homeDir;
+        this.profiles.set(id, next);
+        dirty = true;
+        notices.push(
+          `Cleared unused config folder on Antigravity profile "${profile.label}" (agy always uses system login).`,
+        );
+      }
+    }
+
+    if (dirty) this.persist();
+    return notices;
+  }
+
+  /** Clears `accountId` references on any profile pointing to a deleted account. */
+  clearDeletedAccountId(accountId: string): void {
+    let dirty = false;
+    const timestamp = this.now();
+    for (const [id, profile] of this.profiles.entries()) {
+      if (profile.accountId === accountId) {
+        this.profiles.set(id, { ...profile, accountId: null, updatedAt: timestamp });
+        dirty = true;
+      }
+    }
+    if (dirty) this.persist();
   }
 
   /**

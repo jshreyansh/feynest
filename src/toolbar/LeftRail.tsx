@@ -146,9 +146,9 @@ function RailLaunchPopover({
         customAgent={customAgent}
         pickingFolder={pickingFolder}
         onPickingFolderChange={setPickingFolder}
-        onLaunch={(folder, profile) => {
+        onLaunch={(folder, profile, accountId) => {
           onClose(false);
-          startWorker(entry, folder, profile ?? pinnedProfile, customAgent);
+          startWorker(entry, folder, profile ?? pinnedProfile, customAgent, accountId);
         }}
       />
     </PickerPopover>
@@ -189,7 +189,7 @@ function DockRailButton({ entry }: { entry: DockEntry }) {
             return;
           }
           const folders = isAgent && !missing ? workerFolders() : [];
-          if (shouldShowLaunchOptions({ folders, profiles: harnessProfiles })) {
+          if (shouldShowLaunchOptions({ folders, profiles: harnessProfiles, harnessId: entry.terminalType })) {
             setPickerFolders(folders);
             return;
           }

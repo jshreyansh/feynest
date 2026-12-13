@@ -201,6 +201,7 @@ export function startWorker(
   where: WorkerFolder,
   profile?: HarnessProfile,
   customAgent?: CustomAgentRecord,
+  accountId?: string,
 ): void {
   const terminalType = customAgent ? "custom" : entry.terminalType;
   if (!terminalType) return;
@@ -211,7 +212,9 @@ export function startWorker(
       ? { customAgentId: customAgent.id, title: customAgent.name, role: customAgent.name }
       : profile
         ? { profileId: profile.id, title: profile.label, role: profile.label }
-        : undefined,
+        : accountId
+          ? { accountId }
+          : undefined,
   );
   if (!id) return;
   const t = getTranslations();

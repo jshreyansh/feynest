@@ -522,6 +522,7 @@ export function NodeTray() {
         profiles: harnessProfiles,
         pinnedProfile,
         customAgent,
+        harnessId: entry.terminalType,
       })
     ) {
       setPickingFolder(false);
@@ -538,7 +539,7 @@ export function NodeTray() {
     if (createFromDock(entry, missingReason, missing, pinnedProfile, customAgent)) close();
   };
 
-  const confirmTrayLaunch = (folder: WorkerFolder, chosenProfile?: HarnessProfile) => {
+  const confirmTrayLaunch = (folder: WorkerFolder, chosenProfile?: HarnessProfile, accountId?: string) => {
     if (!launchTarget) return;
     const { entry, pinnedProfile, customAgent } = launchTarget;
     close();
@@ -549,7 +550,7 @@ export function NodeTray() {
       if (view.mode === "grid") view.setOpenNode({ kind: "terminal", id });
       return;
     }
-    startWorker(entry, folder, chosenProfile ?? pinnedProfile, customAgent);
+    startWorker(entry, folder, chosenProfile ?? pinnedProfile, customAgent, accountId);
   };
 
   const tileGrid = (entries: DockEntry[], offset: number, label: string) =>

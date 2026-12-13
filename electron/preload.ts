@@ -27,6 +27,12 @@ import type { WatchDirFailure, WatchDirResult } from "../shared/file-watch";
 import type { FileTileInfo } from "../shared/file-tiles";
 import type { TerminalAttachment } from "../shared/terminal-attach";
 import type {
+  AccountLoginResult,
+  AccountMutationResult,
+  AccountsSnapshot,
+  StartAccountLoginInput,
+} from "../shared/accounts";
+import type {
   HarnessProfile,
   HarnessProfileInput,
   HarnessProfilesSnapshot,
@@ -79,6 +85,8 @@ contextBridge.exposeInMainWorld("feynest", {
       profileId?: string;
       /** Optional Custom CLI / ACP Registry agent id (T-99) resolved in the main process. */
       customAgentId?: string;
+      /** Optional bound Subscription Sign-in account id (T-105). */
+      accountId?: string;
     }) => ipcRenderer.invoke("terminal:create", options),
     /** Starts a sleeping agent now (its tile was focused); false when it isn't asleep. */
     wake: (ptyId: number) => ipcRenderer.invoke("terminal:wake", ptyId) as Promise<boolean>,
@@ -370,8 +378,8 @@ contextBridge.exposeInMainWorld("feynest", {
   chat: {
     configureContext: (terminalId: string, policy: import("../shared/chat-context").ContextPolicy) => ipcRenderer.invoke("chat:context-policy", terminalId, policy) as Promise<{ ok: boolean; reason?: string }>,
     compact: (terminalId: string) => ipcRenderer.invoke("chat:compact", terminalId) as Promise<{ ok: boolean; reason?: string }>,
-    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity" | "custom"; cwd: string; sessionId: string | null; fullAccess?: boolean; profileId?: string; customAgentId?: string }) =>
-      ipcRenderer.invoke("chat:start", request) as Promise<{ ok: boolean; error?: string }>,
+    start: (request: { terminalId: string; agent: "claude" | "codex" | "opencode" | "antigravity" | "custom"; cwd: string; sessionId: string | null; fullAccess?: boolean; profileId?: string; customAgentId?: string; accountId?: string }) =>
+      ipcRenderer.invoke("chat:start", request) as Promise<{ ok: boolean; error?: string; accountId?: string }>,
     send: (terminalId: string, text: string, attachmentIds?: string[]) =>
       ipcRenderer.invoke("chat:send", terminalId, text, attachmentIds ?? []) as Promise<boolean>,
     pickAttachments: (terminalId: string) => ipcRenderer.invoke("chat:attach-pick", terminalId) as Promise<ChatAttachResult>,
@@ -1740,6 +1748,32 @@ contextBridge.exposeInMainWorld("feynest", {
       return () => {
         ipcRenderer.removeListener("tasks:event", listener);
       };
+    },
+  },
+  accounts: {
+    list: () =>
+      ipcRenderer.invoke("accounts:list") as Promise<AccountsSnapshot>,
+    refresh: (options?: { forceQuota?: boolean }) =>
+      ipcRenderer.invoke("accounts:refresh", options) as Promise<AccountsSnapshot>,
+    startLogin: (input: StartAccountLoginInput) =>
+      ipcRenderer.invoke("accounts:start-login", input) as Promise<AccountLoginResult>,
+    cancelLogin: () =>
+      ipcRenderer.invoke("accounts:cancel-login") as Promise<{ ok: boolean }>,
+    reauth: (accountId: string) =>
+      ipcRenderer.invoke("accounts:reauth", accountId) as Promise<AccountLoginResult>,
+    setDefault: (accountId: string, source?: string) =>
+      ipcRenderer.invoke("accounts:set-default", accountId, source) as Promise<AccountMutationResult>,
+    rename: (accountId: string, label: string) =>
+      ipcRenderer.invoke("accounts:rename", accountId, label) as Promise<AccountMutationResult>,
+    remove: (accountId: string) =>
+      ipcRenderer.invoke("accounts:remove", accountId) as Promise<AccountMutationResult>,
+    onChanged: (callback: (snapshot: AccountsSnapshot) => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        snapshot: AccountsSnapshot,
+      ) => callback(snapshot);
+      ipcRenderer.on("accounts:changed", listener);
+      return () => ipcRenderer.removeListener("accounts:changed", listener);
     },
   },
   profiles: {

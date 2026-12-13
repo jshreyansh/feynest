@@ -188,6 +188,8 @@ export interface AgentAdapterCapabilities {
   quotaSource: AgentQuotaSource;
   /** Whether the protocol accepts Feynest's memory brief natively (e.g. ACP _meta). */
   protocolMemoryBrief?: boolean;
+  /** Whether isolated multi-account sign-in directories are supported via env vars (T-105). */
+  accountIsolation?: "env-dir" | "none";
 }
 
 export interface AgentAdapter {
@@ -272,6 +274,7 @@ const claude: AgentAdapter = {
     customEndpoint: "anthropic",
     supportsMultipleProfiles: true,
     quotaSource: "stream",
+    accountIsolation: "env-dir",
   },
   // Claude Code merges --mcp-config with the servers the user already has, so
   // this adds the bridge without hiding anything. The file is per terminal
@@ -347,6 +350,7 @@ const codex: AgentAdapter = {
     customEndpoint: "openai-codex",
     supportsMultipleProfiles: true,
     quotaSource: "stream",
+    accountIsolation: "env-dir",
   },
   // Codex has no --mcp-config; each `-c` overrides one dotted key of
   // ~/.codex/config.toml for this run only. The file is never written, and
@@ -478,6 +482,7 @@ const opencode: AgentAdapter = {
     customEndpoint: "opencode-config",
     supportsMultipleProfiles: true,
     quotaSource: "none",
+    accountIsolation: "none",
   },
   // OpenCode merges OPENCODE_CONFIG_CONTENT over its config files, so the
   // bridge rides in the environment and nothing is written. Verified against
@@ -578,6 +583,7 @@ const antigravity: AgentAdapter = {
     supportsMultipleProfiles: true,
     quotaSource: "cli-usage",
     protocolMemoryBrief: true,
+    accountIsolation: "none",
   },
   // Antigravity CLI (Google's successor to the retired Gemini CLI) reads MCP servers only
   // from ~/.gemini/config/mcp_config.json, which the Antigravity IDE shares;
@@ -769,7 +775,8 @@ export function withMemoryBrief(adapter: AgentAdapter, plan: AgentLaunchPlan, co
     case "claude":
       return { ...plan, args: [...plan.args, "--append-system-prompt-file", file], files };
     case "codex": {
-      const config = context.homeDir ? context.readFile?.(`${context.homeDir}/.codex/config.toml`) ?? null : null;
+      const codexHome = context.inheritedEnv?.CODEX_HOME?.trim() || (context.homeDir ? `${context.homeDir}/.codex` : "");
+      const config = codexHome ? context.readFile?.(`${codexHome}/config.toml`) ?? null : null;
       const ownInstructions = config && /^[ \t]*developer_instructions[ \t]*=/m.test(codexTopLevel(config));
       const base = ownInstructions ? viaBridge() : { ...plan, args: [...plan.args, "-c", `developer_instructions=${tomlString(text)}`] };
       const metadata = { [MEMORY_DELIVERED_ENV]: ownInstructions ? "0" : "1", ...(ownInstructions ? { [MEMORY_BRIEF_ENV]: file } : {}) };

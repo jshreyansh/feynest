@@ -85,13 +85,13 @@ function getDatabaseSyncCtor(): DatabaseSyncCtor | null {
   return cachedDatabaseSyncCtor;
 }
 
-export function getOpenCodeDataDir(homeDir = os.homedir()): string {
-  const xdgData = process.env.XDG_DATA_HOME ?? path.join(homeDir, ".local", "share");
+export function getOpenCodeDataDir(homeDir = os.homedir(), xdgDataHomeOverride?: string): string {
+  const xdgData = xdgDataHomeOverride?.trim() || process.env.XDG_DATA_HOME || path.join(homeDir, ".local", "share");
   return path.join(xdgData, "opencode");
 }
 
-export function getOpenCodeDbPath(homeDir = os.homedir()): string {
-  return path.join(getOpenCodeDataDir(homeDir), "opencode.db");
+export function getOpenCodeDbPath(homeDir = os.homedir(), xdgDataHomeOverride?: string): string {
+  return path.join(getOpenCodeDataDir(homeDir, xdgDataHomeOverride), "opencode.db");
 }
 
 function withOpenCodeDb<T>(

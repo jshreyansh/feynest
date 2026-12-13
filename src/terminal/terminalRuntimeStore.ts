@@ -711,6 +711,9 @@ export function sleepLaunchFor(terminalId: string): Record<string, unknown> | nu
     theme: useThemeStore.getState().theme,
     autoCompactAt: usePreferencesStore.getState().agentAutoCompactAt,
     ...(terminal.axiom ?? {}),
+    ...(terminal.profileId ? { profileId: terminal.profileId } : {}),
+    ...(terminal.customAgentId ? { customAgentId: terminal.customAgentId } : {}),
+    ...(terminal.accountId ? { accountId: terminal.accountId } : {}),
     shell: launch.shell,
     args: launch.args,
   };
@@ -1970,6 +1973,7 @@ async function spawnPty(
     asleep?: boolean;
     profileId?: string;
     customAgentId?: string;
+    accountId?: string;
   } = {
     cwd: runtime.meta.worktreePath,
     terminalId: runtime.meta.terminal.id,
@@ -1979,6 +1983,7 @@ async function spawnPty(
     autoCompactAt: usePreferencesStore.getState().agentAutoCompactAt,
     ...(runtime.meta.terminal.profileId ? { profileId: runtime.meta.terminal.profileId } : {}),
     ...(runtime.meta.terminal.customAgentId ? { customAgentId: runtime.meta.terminal.customAgentId } : {}),
+    ...(runtime.meta.terminal.accountId ? { accountId: runtime.meta.terminal.accountId } : {}),
     // A Axiom worker says so each time it starts, restarts included, so its
     // wire keeps its role and status (electron/axiom-wire-status.ts).
     ...(runtime.meta.terminal.axiom ?? {}),
@@ -2080,10 +2085,24 @@ async function spawnPty(
   });
 
   try {
-    const ptyId = await window.feynest.terminal.create(options);
+    const created = await window.feynest.terminal.create(options);
+    const ptyId = typeof created === "number" ? created : created.ptyId;
+    const boundAccountId = typeof created === "number" ? undefined : created.accountId;
     if (runtime.disposed) {
       await window.feynest.terminal.destroy(ptyId);
       return;
+    }
+
+    if (boundAccountId && boundAccountId !== runtime.meta.terminal.accountId) {
+      updateTerminalInStore(runtime, (terminal) => ({ ...terminal, accountId: boundAccountId }));
+      useProjectStore
+        .getState()
+        .updateTerminalAccountId(
+          runtime.meta.projectId,
+          runtime.meta.worktreeId,
+          runtime.meta.terminal.id,
+          boundAccountId,
+        );
     }
 
     setPtyId(runtime, ptyId);

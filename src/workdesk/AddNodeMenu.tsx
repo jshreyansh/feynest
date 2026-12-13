@@ -99,6 +99,7 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
     profile?: HarnessProfile,
     customAgent?: CustomAgentRecord,
     where?: { projectId: string; worktreeId: string },
+    accountId?: string,
   ) => {
     const id = addTerminal(
       customAgent ? "custom" : type,
@@ -107,7 +108,9 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
         ? { customAgentId: customAgent.id, title: customAgent.name, role: customAgent.name }
         : profile
           ? { profileId: profile.id, title: profile.label, role: profile.label }
-          : undefined,
+          : accountId
+            ? { accountId }
+            : undefined,
     );
     done(id ? { kind: "terminal", id } : null);
   };
@@ -127,6 +130,7 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
         profiles: harnessProfiles,
         pinnedProfile: profile,
         customAgent,
+        harnessId: entry.terminalType,
       })
     ) {
       setPendingAgent({
@@ -326,12 +330,13 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
               customAgent={pendingAgent.customAgent}
               pickingFolder={pickingFolder}
               onPickingFolderChange={setPickingFolder}
-              onLaunch={(folder, chosenProfile) =>
+              onLaunch={(folder, chosenProfile, accountId) =>
                 terminal(
                   pendingAgent.customAgent ? "custom" : (pendingAgent.entry.terminalType ?? "shell"),
                   chosenProfile ?? pendingAgent.pinnedProfile,
                   pendingAgent.customAgent,
                   folder,
+                  accountId,
                 )
               }
             />

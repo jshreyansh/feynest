@@ -90,6 +90,7 @@ export async function startTerminalChat(terminalId: string): Promise<boolean> {
     sessionId: currentSessionId(found.terminal),
     ...(found.terminal.profileId ? { profileId: found.terminal.profileId } : {}),
     ...(found.terminal.customAgentId ? { customAgentId: found.terminal.customAgentId } : {}),
+    ...(found.terminal.accountId ? { accountId: found.terminal.accountId } : {}),
     ...(found.terminal.type === "codex"
       ? { fullAccess: !!found.terminal.autoApprove }
       : found.terminal.type === "antigravity" && found.terminal.autoApprove !== undefined
@@ -103,6 +104,13 @@ export async function startTerminalChat(terminalId: string): Promise<boolean> {
     }
     useNotificationStore.getState().notify("warn", result.error ?? "The chat couldn't start the agent.");
     return false;
+  }
+  // Persist the concrete resolved accountId on first launch so future default switches
+  // never break session resume or history lookup (T-105).
+  if (result.accountId && found.terminal.accountId !== result.accountId) {
+    useProjectStore
+      .getState()
+      .updateTerminalAccountId(found.project.id, found.worktree.id, terminalId, result.accountId);
   }
   // Starting read the session's history from the agent's record: the chat
   // shows it, including what was said in the terminal.

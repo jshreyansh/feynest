@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
+import { isAccountHarnessId, type AccountView } from "../../shared/accounts";
 import type { CustomAgentRecord } from "../../shared/custom-agents";
 import type { HarnessProfile, ModelConnectionView } from "../../shared/harness-profiles";
+import { useAccountsStore } from "../stores/accountsStore";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { useProjectStore } from "../stores/projectStore";
 import type { DockEntry, WorkerFolder } from "../toolbar/dockEntries";
@@ -65,12 +67,16 @@ export function shouldShowLaunchOptions(opts: {
   profiles: readonly HarnessProfile[];
   pinnedProfile?: HarnessProfile;
   customAgent?: CustomAgentRecord;
+  harnessId?: string;
 }): boolean {
   if (opts.folders.length === 0) return false;
   if (opts.pinnedProfile || opts.customAgent) {
     return opts.folders.length > 1;
   }
-  return opts.folders.length > 1 || opts.profiles.length > 0;
+  const hasMultipleAccounts =
+    isAccountHarnessId(opts.harnessId) &&
+    useAccountsStore.getState().accounts.filter((a) => a.harness === opts.harnessId).length > 1;
+  return opts.folders.length > 1 || opts.profiles.length > 0 || hasMultipleAccounts;
 }
 
 /**
@@ -98,10 +104,25 @@ export function AgentLaunchOptions({
   customAgent?: CustomAgentRecord;
   pickingFolder?: boolean;
   onPickingFolderChange?: (open: boolean) => void;
-  onLaunch: (folder: WorkerFolder, profile?: HarnessProfile) => void;
+  onLaunch: (folder: WorkerFolder, profile?: HarnessProfile, accountId?: string) => void;
 }) {
   const connections = useHarnessProfilesStore((s) => s.connections);
+  const allAccounts = useAccountsStore((s) => s.accounts);
+  const setDefaultAccount = useAccountsStore((s) => s.setDefault);
   const connectionById = new Map<string, ModelConnectionView>(connections.map((c) => [c.id, c]));
+  const harnessAccounts: AccountView[] =
+    !pinnedProfile && !customAgent && isAccountHarnessId(entry.terminalType)
+      ? allAccounts.filter((a) => a.harness === entry.terminalType)
+      : [];
+  const defaultHarnessAccount =
+    harnessAccounts.find((a) => a.isDefault) ?? harnessAccounts[0];
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(
+    () => defaultHarnessAccount?.id ?? "",
+  );
+  const effectiveAccount =
+    harnessAccounts.find((a) => a.id === selectedAccountId) ?? defaultHarnessAccount;
+  const showAccountChooser = harnessAccounts.length > 1;
+
   const activeFolder = defaultWorkerFolder(folders) ?? folders[0];
   const [selectedFolderKey, setSelectedFolderKey] = useState<string>(() =>
     activeFolder ? workerFolderKey(activeFolder) : "",
@@ -116,7 +137,7 @@ export function AgentLaunchOptions({
 
   const selectedFolder = folders.find((f) => workerFolderKey(f) === selectedFolderKey) ?? activeFolder;
   const activeKey = activeFolder ? workerFolderKey(activeFolder) : "";
-  const showProfileChooser = !pinnedProfile && !customAgent && profiles.length > 0;
+  const showProfileChooser = !pinnedProfile && !customAgent && (profiles.length > 0 || showAccountChooser);
 
   if (showProfileChooser && selectedFolder) {
     return (
@@ -197,6 +218,69 @@ export function AgentLaunchOptions({
           </div>
         )}
 
+        {showAccountChooser && (
+          <div className="mt-2.5">
+            <PickerHeading>Sign-in (for this new chat)</PickerHeading>
+            <div className="tc-ap-list rounded-[10px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_78%,transparent)] p-1">
+              {harnessAccounts.map((acct) => {
+                const isSelected = effectiveAccount?.id === acct.id;
+                const pct = acct.quota ? Math.round(acct.quota.fiveHour.utilization * 100) : null;
+                return (
+                  <div
+                    key={acct.id}
+                    className={`flex items-center justify-between gap-2 rounded-[7px] px-2 py-1.5 ${
+                      isSelected ? "bg-[color-mix(in_srgb,var(--accent)_11%,transparent)]" : ""
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-pick=""
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      onClick={() => setSelectedAccountId(acct.id)}
+                    >
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          acct.status === "signed_out" || acct.status === "expired" || acct.status === "rate_limited"
+                            ? "bg-red-400"
+                            : acct.status === "near_limit"
+                              ? "bg-amber-400"
+                              : "bg-emerald-400"
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[var(--text-primary)]">
+                        {acct.label}
+                        {acct.orgName && acct.orgName !== acct.label ? (
+                          <span className="ml-1 font-normal text-[var(--text-muted)]">
+                            · {acct.orgName}
+                          </span>
+                        ) : null}
+                      </span>
+                      {pct !== null && (
+                        <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-muted)]">
+                          {pct}%
+                        </span>
+                      )}
+                    </button>
+                    {acct.isDefault ? (
+                      <span className="tc-ap-badge">Default</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="rounded px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text-primary)]"
+                        title="Set as default for future launches (running chats stay bound)"
+                        onClick={() => void setDefaultAccount(acct.id, "Launcher")}
+                      >
+                        ★ Default
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="mt-2.5">
           <PickerHeading>Launch</PickerHeading>
           <AgentOption
@@ -204,38 +288,47 @@ export function AgentLaunchOptions({
             role="menuitem"
             type={entry.terminalType ?? entry.id}
             name={label}
-            badge="Default"
-            detail="Built-in CLI"
+            badge={showAccountChooser && effectiveAccount ? effectiveAccount.label : "Default"}
+            detail={
+              showAccountChooser && effectiveAccount?.email
+                ? effectiveAccount.email
+                : "Built-in CLI"
+            }
             affordance="launch"
-            onPick={() => onLaunch(selectedFolder)}
+            onPick={() => onLaunch(selectedFolder, undefined, effectiveAccount?.id)}
           />
         </div>
 
-        <div className="mt-2">
-          <PickerHeading>Profiles</PickerHeading>
-          <div className="tc-ap-list">
-            {profiles.map((profile) => {
-              const connection = profile.connectionId ? connectionById.get(profile.connectionId) : undefined;
-              const detailParts = [
-                compactConnectionName(connection?.name),
-                profile.defaultModel ?? connection?.defaultModel,
-                profile.homeDir ? "Isolated account" : undefined,
-              ].filter(Boolean);
-              return (
-                <AgentOption
-                  key={profile.id}
-                  role="menuitem"
-                  type={profile.harnessId}
-                  name={profile.label}
-                  detail={detailParts.length > 0 ? detailParts.join(" · ") : "Custom profile"}
-                  accentDot
-                  affordance="launch"
-                  onPick={() => onLaunch(selectedFolder, profile)}
-                />
-              );
-            })}
+        {profiles.length > 0 && (
+          <div className="mt-2">
+            <PickerHeading>Profiles</PickerHeading>
+            <div className="tc-ap-list">
+              {profiles.map((profile) => {
+                const connection = profile.connectionId ? connectionById.get(profile.connectionId) : undefined;
+                const boundAcct = profile.accountId
+                  ? allAccounts.find((a) => a.id === profile.accountId)
+                  : undefined;
+                const detailParts = [
+                  compactConnectionName(connection?.name),
+                  profile.defaultModel ?? connection?.defaultModel,
+                  !connection && boundAcct ? `Sign-in: ${boundAcct.label}` : undefined,
+                ].filter(Boolean);
+                return (
+                  <AgentOption
+                    key={profile.id}
+                    role="menuitem"
+                    type={profile.harnessId}
+                    name={profile.label}
+                    detail={detailParts.length > 0 ? detailParts.join(" · ") : "Custom profile"}
+                    accentDot
+                    affordance="launch"
+                    onPick={() => onLaunch(selectedFolder, profile)}
+                  />
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     );
   }

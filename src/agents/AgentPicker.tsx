@@ -6,6 +6,7 @@ import { agentIcon } from "../toolbar/agentIcons";
 import { DOCK_ENTRIES, DockIcon, useDockAvailability, type DockEntry } from "../toolbar/dockEntries";
 import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { selectEnabledCustomAgents, useCustomAgentsStore } from "../stores/customAgentsStore";
+import { useAccountsStore } from "../stores/accountsStore";
 import type { HarnessProfile, ModelConnectionView } from "../../shared/harness-profiles";
 import type { CustomAgentRecord } from "../../shared/custom-agents";
 import "./agent-picker.css";
@@ -323,10 +324,19 @@ function NewProfileOption({
 }) {
   const t = useT();
   const { missing, title } = useDockAvailability(entry);
+  const accounts = useAccountsStore((s) => s.accounts);
+  const boundAccount = profile.accountId ? accounts.find((a) => a.id === profile.accountId) : undefined;
+  const accountBadge = !connection
+    ? boundAccount
+      ? `Sign-in: ${boundAccount.label}`
+      : profile.accountId || profile.homeDir
+        ? "Isolated account"
+        : undefined
+    : undefined;
   const detailParts = [
     compactConnectionName(connection?.name),
     profile.defaultModel ?? connection?.defaultModel,
-    profile.homeDir ? "Isolated account" : undefined,
+    accountBadge,
   ].filter(Boolean);
   const detail = missing
     ? t.agent_not_installed

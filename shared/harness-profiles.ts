@@ -219,9 +219,11 @@ export interface HarnessProfile {
   harnessId: ProfileHarnessId;
   label: string;
   connectionId?: string | null;
+  /** Optional bound Subscription Sign-in (`AccountRecord.id`). `null`/omitted follows the harness default. */
+  accountId?: string | null;
   defaultModel?: string;
   customModels?: string[];
-  /** Optional isolated config/account directory (CLAUDE_CONFIG_DIR, CODEX_HOME, etc.). */
+  /** @deprecated Migrated to `accountId` on startup (T-105). Kept temporarily for backward-compatible reads. */
   homeDir?: string;
   /** Optional non-secret extra env vars (e.g. CLAUDE_CODE_USE_BEDROCK=1, AWS_REGION=us-east-1). */
   env?: Record<string, string>;
@@ -235,8 +237,10 @@ export interface HarnessProfileInput {
   harnessId: ProfileHarnessId;
   label: string;
   connectionId?: string | null;
+  accountId?: string | null;
   defaultModel?: string;
   customModels?: string[];
+  /** @deprecated Prefer `accountId`. */
   homeDir?: string;
   env?: Record<string, string>;
   enabled?: boolean;
@@ -603,11 +607,8 @@ export function planProfileLaunch(
     };
   }
 
-  // Antigravity: multi-model subscription harness — profiles supply model,
-  // isolated config home, and custom non-secret env vars.
-  if (profile.homeDir?.trim()) {
-    env.GEMINI_CLI_HOME = profile.homeDir.trim();
-  }
+  // Antigravity: multi-model single-account harness (`agy` reads `$HOME/.gemini/antigravity-cli`
+  // directly and ignores GEMINI_CLI_HOME, so profiles supply model and custom non-secret env vars only).
   return {
     args: [],
     placement: "prepend",

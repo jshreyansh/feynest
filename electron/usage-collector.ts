@@ -534,61 +534,125 @@ function collectJsonlRecursive(dir: string, files: string[], depth = 0): void {
   } catch { /* skip */ }
 }
 
-export function findClaudeJsonlFiles(): string[] {
-  const claudeDir = path.join(os.homedir(), ".claude");
-  const projectsDir = path.join(claudeDir, "projects");
-  const files: string[] = [];
+let accountUsageDirsResolver: (() => { claude: string[]; codex: string[] }) | null = null;
 
-  if (fs.existsSync(projectsDir)) {
-    collectJsonlRecursive(projectsDir, files);
+/**
+ * Registers the AccountHomes resolver (T-105) so usage collection scans all
+ * registered Claude and Codex account homes without duplicating paths.
+ */
+export function setAccountUsageDirsResolver(
+  resolver: (() => { claude: string[]; codex: string[] }) | null,
+): void {
+  accountUsageDirsResolver = resolver;
+}
+
+export function invalidateUsageSummaryCache(): void {
+  usageSummaryCache.clear();
+}
+
+function uniqueRealDirs(dirs: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of dirs) {
+    if (!raw?.trim()) continue;
+    let key = path.normalize(raw.trim());
+    try {
+      key = fs.realpathSync(key);
+    } catch {
+      // keep normalized path when dir doesn't exist yet
+    }
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(raw.trim());
+    }
   }
+  return out;
+}
 
-  try {
-    const rootJsonls = fs.readdirSync(claudeDir).filter((f) => f.endsWith(".jsonl"));
-    for (const f of rootJsonls) files.push(path.join(claudeDir, f));
-  } catch { /* skip */ }
+export function findClaudeJsonlFiles(extraClaudeDirs: readonly string[] = []): string[] {
+  const resolved = accountUsageDirsResolver?.().claude ?? [];
+  const claudeDirs = uniqueRealDirs([
+    path.join(os.homedir(), ".claude"),
+    ...resolved,
+    ...extraClaudeDirs,
+  ]);
+  const files: string[] = [];
+  const seenFiles = new Set<string>();
+
+  for (const claudeDir of claudeDirs) {
+    const projectsDir = path.join(claudeDir, "projects");
+    const found: string[] = [];
+    if (fs.existsSync(projectsDir)) {
+      collectJsonlRecursive(projectsDir, found);
+    }
+    try {
+      const rootJsonls = fs.readdirSync(claudeDir).filter((f) => f.endsWith(".jsonl"));
+      for (const f of rootJsonls) found.push(path.join(claudeDir, f));
+    } catch { /* skip */ }
+
+    for (const f of found) {
+      if (!seenFiles.has(f)) {
+        seenFiles.add(f);
+        files.push(f);
+      }
+    }
+  }
 
   return files;
 }
 
-export function findCodexJsonlFiles(): string[] {
-  const codexDir = path.join(os.homedir(), ".codex");
+export function findCodexJsonlFiles(extraCodexDirs: readonly string[] = []): string[] {
+  const resolved = accountUsageDirsResolver?.().codex ?? [];
+  const codexDirs = uniqueRealDirs([
+    path.join(os.homedir(), ".codex"),
+    ...resolved,
+    ...extraCodexDirs,
+  ]);
   const files: string[] = [];
+  const seenFiles = new Set<string>();
+  const addFile = (f: string) => {
+    if (!seenFiles.has(f)) {
+      seenFiles.add(f);
+      files.push(f);
+    }
+  };
 
-  // Active sessions: ~/.codex/sessions/YYYY/MM/DD/*.jsonl
-  const sessionsDir = path.join(codexDir, "sessions");
-  if (fs.existsSync(sessionsDir)) {
-    try {
-      const years = fs.readdirSync(sessionsDir);
-      for (const y of years) {
-        const yDir = path.join(sessionsDir, y);
-        try {
-          const months = fs.readdirSync(yDir);
-          for (const m of months) {
-            const mDir = path.join(yDir, m);
-            try {
-              const days = fs.readdirSync(mDir);
-              for (const d of days) {
-                const dDir = path.join(mDir, d);
-                try {
-                  const jsonls = fs.readdirSync(dDir).filter((f) => f.endsWith(".jsonl"));
-                  for (const f of jsonls) files.push(path.join(dDir, f));
-                } catch { /* skip */ }
-              }
-            } catch { /* skip */ }
-          }
-        } catch { /* skip */ }
-      }
-    } catch { /* skip */ }
-  }
+  for (const codexDir of codexDirs) {
+    // Active sessions: <codexDir>/sessions/YYYY/MM/DD/*.jsonl
+    const sessionsDir = path.join(codexDir, "sessions");
+    if (fs.existsSync(sessionsDir)) {
+      try {
+        const years = fs.readdirSync(sessionsDir);
+        for (const y of years) {
+          const yDir = path.join(sessionsDir, y);
+          try {
+            const months = fs.readdirSync(yDir);
+            for (const m of months) {
+              const mDir = path.join(yDir, m);
+              try {
+                const days = fs.readdirSync(mDir);
+                for (const d of days) {
+                  const dDir = path.join(mDir, d);
+                  try {
+                    const jsonls = fs.readdirSync(dDir).filter((f) => f.endsWith(".jsonl"));
+                    for (const f of jsonls) addFile(path.join(dDir, f));
+                  } catch { /* skip */ }
+                }
+              } catch { /* skip */ }
+            }
+          } catch { /* skip */ }
+        }
+      } catch { /* skip */ }
+    }
 
-  // Archived sessions: ~/.codex/archived_sessions/*.jsonl
-  const archivedDir = path.join(codexDir, "archived_sessions");
-  if (fs.existsSync(archivedDir)) {
-    try {
-      const jsonls = fs.readdirSync(archivedDir).filter((f) => f.endsWith(".jsonl"));
-      for (const f of jsonls) files.push(path.join(archivedDir, f));
-    } catch { /* skip */ }
+    // Archived sessions: <codexDir>/archived_sessions/*.jsonl
+    const archivedDir = path.join(codexDir, "archived_sessions");
+    if (fs.existsSync(archivedDir)) {
+      try {
+        const jsonls = fs.readdirSync(archivedDir).filter((f) => f.endsWith(".jsonl"));
+        for (const f of jsonls) addFile(path.join(archivedDir, f));
+      } catch { /* skip */ }
+    }
   }
 
   return files;
@@ -904,9 +968,11 @@ export function parseClaudeSession(
     return { records: [], projectPath };
   }
 
-  const projectsDir = path.join(os.homedir(), ".claude", "projects");
-  const rel = path.relative(projectsDir, filePath);
-  const topDir = rel.split(path.sep)[0];
+  // Resolve project directory relative to whichever `<configDir>/projects/` holds `filePath`
+  // so isolated CLAUDE_CONFIG_DIR accounts attribute projects accurately (T-105).
+  const normalizedParts = path.normalize(filePath).split(path.sep);
+  const projectsIdx = normalizedParts.lastIndexOf("projects");
+  const topDir = projectsIdx >= 0 ? normalizedParts[projectsIdx + 1] : undefined;
   if (topDir && topDir.startsWith("-")) {
     const cleaned = topDir.replace(/(--worktrees-|-.worktrees-).*$/, "");
     projectPath = cleaned.replace(/-/g, "/");
