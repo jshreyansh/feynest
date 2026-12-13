@@ -4,6 +4,18 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-13
+
+### Added
+- **Per-Folder Settings, Trusted Project Scripts & Worktree Ergonomics (Step B)**: Configure per-folder default agent/profile/model, workspace mode (current branch vs. new worktree), base branch, and auto-copied files (`.env*`, `.worktreeinclude` with symlink/path-escape protection). Define or import 1-click Setup, Dev, Test, Build, and Archive scripts (with SHA-256 repo-script trust verification, deterministic per-worktree port allocation via `FEYNEST_PORT`, cancelable blocking setup, and `.feynest.json` / `conductor.json` / `.cursor` / `t3` / `codex` compatibility), plus full worktree lifecycle actions (Create, Open Preview, Merge into primary with branch verification, and Safe Remove).
+- **Native Usage Panel Integration**: Usage & Accounts now opens as a first-class Grid tab and Canvas `PaneFrame` matching Tasks and Memory instead of floating over the workspace.
+
+### Changed
+- **Cleaner Bottom Tray (`JobBar`)**: Running workers now display their actual agent provider logos (Claude, Codex, OpenCode, Antigravity) with the orbiting activity indicator, dynamic group headings that avoid repeating "Tasks" under Tasks, single-line worker rows, and inline `↗` jump controls.
+
+### Fixed
+- **Antigravity (`agy`) Chat & MCP Reliability**: Normalized `call_mcp_tool` and `mcp_feynest_*` wire frames so Feynest tool cards render with unwrapped arguments, enforced the `browser_eval` always-ask safety gate across all ACP payload shapes even in Full access, wired interactive `ask_question` cards to submit answers back into the chat, preserved workspace memory briefs across `session/load` resumes without duplicate injection, and routed Antigravity quota polling through `QuotaHub` (5-minute TTL) to prevent shared MCP cache clobbering.
+
 ## [0.49.0] - 2026-12-13
 
 ### Added

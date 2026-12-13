@@ -1,6 +1,6 @@
 {
   "name": "feynest",
-  "version": "0.49.0",
+  "version": "0.50.0",
   "packageManager": "pnpm@10.33.0",
   "description": "A workdesk for AI-pilled builders: your agents, apps, browsers and devices on one canvas.",
   "main": "dist-electron/main.js",
