@@ -125,23 +125,29 @@ run("pnpm", ["exec", "electron-builder", "--mac", "--publish", "never"], { env }
 step("Optimizing the zips for delta updates");
 const zips = fs.readdirSync(OUT).filter((name) => name.endsWith(".zip"));
 if (zips.length !== 2) fail(`Expected an arm64 and an x64 zip; found ${zips.join(", ") || "none"}.`);
-// @indutny/rezip-electron hits a Node 25+ unsettled-top-level-await exit-13 bug
-// on large app zips; run it under Homebrew's Node 24 when available.
+// @indutny/rezip-electron (exit-13 TLA) and better-blockmap (yargs@17 CJS/ESM)
+// hit Node 25+ bugs on this host; run both under Homebrew's Node 24 when available.
 const nodeMajor = Number(process.versions.node.split(".")[0]);
-const rezipNode =
+const compatNode24 =
   nodeMajor >= 25
     ? ["/opt/homebrew/opt/node@24/bin/node", "/usr/local/opt/node@24/bin/node"].find((p) => fs.existsSync(p)) ?? null
     : null;
 const rezipBin = path.join(ROOT, "node_modules/@indutny/rezip-electron/bin/rezip-electron.js");
+const blockmapBin = path.join(ROOT, "node_modules/better-blockmap/bin/blockmap.js");
 for (const zip of zips) {
   const file = path.join(OUT, zip);
-  if (rezipNode && fs.existsSync(rezipBin)) {
-    run(rezipNode, [rezipBin, "optimize", file, "-o", `${file}.tmp`]);
+  if (compatNode24 && fs.existsSync(rezipBin)) {
+    run(compatNode24, [rezipBin, "optimize", file, "-o", `${file}.tmp`]);
   } else {
     run("pnpm", ["exec", "rezip-electron", "optimize", file, "-o", `${file}.tmp`]);
   }
   fs.renameSync(`${file}.tmp`, file);
-  run("pnpm", ["exec", "better-blockmap", "--input", file, "--output", `${file}.blockmap`, "--compression", "gzip", "--detect-zip-boundary"]);
+  const blockmapArgs = ["--input", file, "--output", `${file}.blockmap`, "--compression", "gzip", "--detect-zip-boundary"];
+  if (compatNode24 && fs.existsSync(blockmapBin)) {
+    run(compatNode24, [blockmapBin, ...blockmapArgs]);
+  } else {
+    run("pnpm", ["exec", "better-blockmap", ...blockmapArgs]);
+  }
 }
 run("node", ["scripts/update-mac-yml.cjs"]);
 
