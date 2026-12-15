@@ -5,8 +5,9 @@
  * (electron/pty-manager.ts sleepers).
  *
  * Only an agent with nothing going on: no input or output for the whole idle
- * time, not mid-turn or waiting on a person, nothing queued for it, no
- * question it owes an answer to, no task try under way. The window decides the rest
+ * time, not mid-turn or waiting on a person, nothing it started still running
+ * in the background (a build, a server: both would die with it), nothing
+ * queued for it, no question it owes an answer to, no task try under way. The window decides the rest
  * (terminalRuntimeStore sleepLaunchFor): that the person lets agents sleep,
  * that it has a session to resume, and that it isn't the manager or the tile
  * in focus. If anything arrives after it's judged idle, it isn't put to sleep.
@@ -28,6 +29,8 @@ export interface SleepCandidate {
     active_tool_calls?: number;
     foreground_tool?: string | null;
   } | null;
+  /** What it started and left running in the background. */
+  runningJobs?: number;
   /** Messages queued for it in the wire mailbox. */
   mailWaiting: number;
   /** It owes someone an answer (electron/wire-asks.ts). */
@@ -42,6 +45,7 @@ export function whyAwake(candidate: SleepCandidate, now: number, afterMs: number
   if (now - last < afterMs) return "active";
   const s = candidate.snapshot;
   if (s && (BUSY_TURN_STATES.has(s.turn_state ?? "") || (s.active_tool_calls ?? 0) > 0 || !!s.foreground_tool)) return "busy";
+  if ((candidate.runningJobs ?? 0) > 0) return "jobs";
   if (candidate.mailWaiting > 0) return "mail";
   if (candidate.awaitsAnswer) return "owes-answer";
   if (candidate.activeTask) return "task";

@@ -19,6 +19,7 @@ import type { Task, TaskRequest } from "../shared/task.js";
 import * as T from "../shared/task.js";
 import type { TaskChange } from "./task-store";
 import type { TaskTerminal } from "./task-runner";
+import type { WakeItem, WakeOutbox, WakeRecipient } from "./wake-outbox";
 
 export type NoticeKind = "done" | TaskRequest["kind"];
 
@@ -32,6 +33,8 @@ export interface Notice {
   ref: string;
   /** The terminal that handed the try out. */
   to: string;
+  /** The worker terminal that produced this task change, when known (used for episode dedupe with watches). */
+  worker?: string;
   at: number;
   /** When to try again, after it couldn't be delivered. */
   retryAt?: number;
@@ -45,6 +48,15 @@ export interface NoticeDeps {
   manager: (workdesk: string) => Promise<string | null>;
   /** Into its chat or its terminal's mailbox, said as about no task of its own. */
   send: (to: TaskTerminal, text: string) => Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }>;
+  /**
+   * Optional shared host-owned wake outbox (T-108 Phase 2). When provided,
+   * task notices flow through the unified outbox so they share coalescing,
+   * busy/draft/Stop holding, hourly caps, and `ask > task > watch` episode
+   * dedupe with node watches.
+   */
+  outbox?: WakeOutbox;
+  /** Returns the worker's current episode key (`<workerId>:<episode>`) for cross-source dedupe. */
+  episodeKeyOf?: (workerId: string) => string | undefined;
   /** Where what's waiting and what's been told are kept. Absent: kept in memory only. */
   file?: string;
   now: () => number;
@@ -81,14 +93,14 @@ export function noticesOf({ before, task }: Pick<TaskChange, "before" | "task">,
     const tryId = task.report?.try ?? task.tries.at(-1)?.id;
     const h = handerOf(tryId);
     // Closed by the one who handed it out: it knows.
-    if (h && task.closed.by !== `terminal:${h.to}`) out.push({ ...base, key: `${task.workdesk}/${task.id}|done|${task.closed.at}`, kind: "done", ref: task.closed.at, to: h.to });
+    if (h && task.closed.by !== `terminal:${h.to}`) out.push({ ...base, key: `${task.workdesk}/${task.id}|done|${task.closed.at}`, kind: "done", ref: task.closed.at, to: h.to, worker: h.worker });
   }
   const had = new Set((before?.requests ?? []).map((r) => r.id));
   for (const r of task.requests) {
     if (had.has(r.id) || !r.try || r.kind === "allow") continue;
     const h = handerOf(r.try);
     if (!h || r.by === `terminal:${h.to}`) continue;
-    out.push({ ...base, key: `${task.workdesk}/${task.id}|${r.kind}|${r.id}`, kind: r.kind, ref: r.id, to: h.to });
+    out.push({ ...base, key: `${task.workdesk}/${task.id}|${r.kind}|${r.id}`, kind: r.kind, ref: r.id, to: h.to, worker: h.worker });
   }
   return out;
 }
@@ -98,6 +110,34 @@ function stillTrue(n: Notice, task: Task | null): boolean {
   if (!task) return false;
   if (n.kind === "done") return task.closed?.as === "done" && task.closed.at === n.ref;
   return task.requests.some((r) => r.id === n.ref);
+}
+
+/** Checks if a `WakeItem` created from a task `Notice` is still live. */
+export function isTaskWakeStillValid(
+  item: WakeItem,
+  getTask: (workdesk: string, id: string) => Task | null,
+): boolean {
+  const n = item.meta?.taskNotice as Notice | undefined;
+  if (!n) return true;
+  if (n.kind === "allow") return false;
+  return stillTrue(n, getTask(n.workdesk, n.task));
+}
+
+/** Renders a `WakeItem` created from a task `Notice`, returning null if the recipient owns the task itself. */
+export function renderTaskWakeLine(
+  item: WakeItem,
+  recipient: WakeRecipient,
+  getTask: (workdesk: string, id: string) => Task | null,
+): string | null {
+  const n = item.meta?.taskNotice as Notice | undefined;
+  if (!n) return item.text;
+  const task = getTask(n.workdesk, n.task);
+  if (!task || !stillTrue(n, task)) return null;
+  // The manager now is the agent on it: it knows.
+  if (recipient.id !== n.to && task.tries.some((x) => x.terminal === recipient.id)) {
+    return null;
+  }
+  return noticeLine(n, task);
 }
 
 /** One line for one notice. */
@@ -141,15 +181,55 @@ export class ManagerNotices {
 
   constructor(private readonly deps: NoticeDeps) {
     this.load();
+    if (this.deps.outbox && this.pending.length > 0) {
+      // Migrate any legacy pending notices into the unified wake outbox.
+      for (const n of this.pending) {
+        if (n.kind === "allow") {
+          this.sent.add(n.key);
+          continue;
+        }
+        this.enqueueInOutbox(n);
+      }
+      this.pending = [];
+      this.save();
+    }
+  }
+
+  private enqueueInOutbox(n: Notice): void {
+    const outbox = this.deps.outbox;
+    if (!outbox) return;
+    const task = this.deps.get(n.workdesk, n.task);
+    const episodeKey = n.worker ? this.deps.episodeKeyOf?.(n.worker) : undefined;
+    outbox.enqueue({
+      key: n.key,
+      subscriberId: n.to,
+      workdesk: n.workdesk,
+      source: "task",
+      group: "task",
+      fallbackToManager: true,
+      ...(episodeKey ? { episodeKey } : {}),
+      ...(n.worker ? { targetId: n.worker } : {}),
+      text: task ? noticeLine(n, task) : n.key,
+      meta: { taskNotice: n },
+      at: n.at,
+    });
   }
 
   /** What was waiting when the app last closed goes as soon as it can. */
   start(): void {
+    if (this.deps.outbox) {
+      this.deps.outbox.start();
+      return;
+    }
     this.sweeper ??= setInterval(() => void this.flush(), RETRY_MS);
     this.sweeper.unref?.();
     if (this.pending.length) this.schedule();
   }
   stop(): void {
+    if (this.deps.outbox) {
+      this.deps.outbox.stop();
+      return;
+    }
     if (this.timer) clearTimeout(this.timer);
     if (this.sweeper) clearInterval(this.sweeper);
     this.timer = null;
@@ -160,6 +240,10 @@ export class ManagerNotices {
   observe(change: Pick<TaskChange, "before" | "task">): void {
     const fresh = noticesOf(change, this.deps.now()).filter((n) => !this.sent.has(n.key) && !this.pending.some((p) => p.key === n.key));
     if (!fresh.length) return;
+    if (this.deps.outbox) {
+      for (const n of fresh) this.enqueueInOutbox(n);
+      return;
+    }
     this.pending.push(...fresh);
     this.save();
     this.schedule();
@@ -167,6 +251,12 @@ export class ManagerNotices {
 
   /** What's waiting, for tests and the doc. */
   waiting(): readonly Notice[] {
+    if (this.deps.outbox) {
+      return this.deps.outbox
+        .waiting()
+        .filter((i) => i.source === "task" && i.meta?.taskNotice)
+        .map((i) => i.meta!.taskNotice as Notice);
+    }
     return this.pending;
   }
 
@@ -181,6 +271,7 @@ export class ManagerNotices {
 
   /** Sends what's due, one message per terminal. */
   flush(): Promise<void> {
+    if (this.deps.outbox) return this.deps.outbox.flush();
     if (this.flushing) return this.flushing;
     this.flushing = this.doFlush().finally(() => {
       this.flushing = null;

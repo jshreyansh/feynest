@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { busyStateOf, closeNode, type BusyState, type NodeCloseDeps } from "../electron/node-close.ts";
 import type { PromptTargetNode } from "../electron/node-prompt.ts";
+import { claude, rig, settle } from "./agent-activity-rig.ts";
 
 const MANAGER = "mgr";
 
@@ -149,4 +150,60 @@ test("a non-manager closing its own busy terminal still requires force", async (
   assert.equal(closed.length, 0);
   await closeNode(deps, WORKER, { kind: "terminal", id: "t-own", force: true }, { isManager: false });
   assert.equal(closed.length, 1);
+});
+
+// Through the tools' own path, with real telemetry and activity (agent-activity-rig.ts).
+
+const claudeShell = (command: string) =>
+  `/bin/zsh -c source /Users/me/.claude/shell-snapshots/snapshot-zsh-1-ab.sh 2>/dev/null || true && eval '${command}' < /dev/null && pwd -P >| /tmp/claude-1-cwd`;
+
+test("a chat in the middle of a turn is refused without force, and closes when idle", async (t) => {
+  const x = rig(t);
+  await x.startChat();
+  x.engine.send(x.id, "hi");
+  assert.equal((await x.nodeState()).busy, "busy");
+  await rejectsWith(x.close(), 409, "busy");
+  assert.deepEqual(x.closed, []);
+  await x.close(true);
+  assert.deepEqual(x.closed, [x.id]);
+  x.agent().print(claude.says("Hi."));
+  x.agent().print(claude.done);
+  await settle();
+  assert.equal((await x.nodeState()).busy, "idle");
+  await x.close();
+  assert.equal(x.closed.length, 2);
+});
+
+test("a chat with a background job is refused without force, and the refusal names it", async (t) => {
+  const x = rig(t);
+  await x.startChat();
+  x.engine.send(x.id, "start it");
+  x.agent().print({ type: "system", subtype: "task_started", task_id: "b1", tool_use_id: "toolu_1", description: "npm run dev", task_type: "local_bash", is_backgrounded: true });
+  x.agent().print(claude.done);
+  await settle();
+  const state = await x.nodeState();
+  assert.equal(state.busy, "busy");
+  assert.deepEqual(state.background_jobs, [{ name: "npm run dev", class: "unknown" }]);
+  await rejectsWith(x.close(), 409, "busy");
+  await assert.rejects(x.close(), /npm run dev/);
+  await x.close(true);
+  assert.deepEqual(x.closed, [x.id]);
+});
+
+test("a terminal whose turn ended with a command still running is refused without force, until it ends", async (t) => {
+  const x = rig(t);
+  x.startTerminal();
+  x.hook("UserPromptSubmit", { prompt: "serve" });
+  x.hook("Stop");
+  // Started since Feynest last looked: closing looks again first.
+  x.processes.list = ["(node)", claudeShell("npm run dev")];
+  await rejectsWith(x.close(), 409, "busy");
+  await assert.rejects(x.close(), /npm run dev/);
+  assert.equal((await x.nodeState()).busy, "busy");
+  x.processes.list = ["(node)"];
+  const idle = await x.nodeState();
+  assert.equal(idle.busy, "idle");
+  assert.equal("background_jobs" in idle, false);
+  await x.close();
+  assert.deepEqual(x.closed, [x.id]);
 });

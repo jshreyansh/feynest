@@ -1,5 +1,6 @@
 import type { NodeEvent, NodeEventKind, NodeEventLog } from "./node-events";
 import type { PromptTargetNode } from "./node-prompt";
+import { agentTracksTurns } from "../shared/agent-adapters";
 
 /**
  * Backs the wait_for_nodes MCP tool (T3.3): the manager is told when a
@@ -61,15 +62,11 @@ const TURN_KINDS: ReadonlySet<NodeEventKind> = new Set([
   "errored",
 ]);
 
-/**
- * Agents whose turns reach Feynest (hooks or session files). Antigravity's
- * come from its conversation summaries since T-91. A shell has no turns.
- */
-const TURN_TRACKED: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "antigravity", "kimi", "wuu"]);
-
 export interface NodeWaitDeps {
   findNode: (id: string) => Promise<PromptTargetNode | null>;
   log: NodeEventLog;
+  /** True when the terminal is currently running in structured Chat mode. */
+  isInChat?: (id: string) => boolean;
 }
 
 export interface NodeWaitResult {
@@ -119,7 +116,7 @@ export async function waitForNodes(deps: NodeWaitDeps, body: unknown): Promise<N
       if (!node) fail(404, "not_found", `No node with id "${id}" on this canvas. Call list_nodes for current ids.`);
       if (node.kind === "note" || node.kind === "task") fail(400, "not_a_worker", `"${id}" is a ${node.kind}; it doesn't start or end turns.`);
       const onlyTurnKinds = [...kinds].every((kind) => TURN_KINDS.has(kind));
-      const trackable = node.kind === "terminal" && TURN_TRACKED.has(node.terminalType ?? "");
+      const trackable = node.kind === "terminal" && agentTracksTurns(node.terminalType, deps.isInChat?.(node.id) === true);
       if (wantsTurns && onlyTurnKinds && !trackable) {
         const what = node.kind === "browser" ? "a browser" : `a ${node.terminalType ?? "terminal"} terminal`;
         fail(

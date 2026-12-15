@@ -48,8 +48,8 @@ export const FEYNEST_MEMORY_TOOLS: readonly string[] = ["recall", "remember", "f
  */
 export const FEYNEST_TASK_TOOLS: readonly string[] = ["list_tasks", "get_task", "create_task", "take_part", "report_part", "finish_task", "ask_user", "ask_approval", "request_agent", "withdraw_question", "suggest_task_text"];
 
-/** What's on the workdesk, only read or passive wait. Asking to reach another agent starts with looking. */
-export const FEYNEST_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_state", "read_canvas", "wait_for_nodes"];
+/** What's on the workdesk, only read, passive watch, or self-reported background status. */
+export const FEYNEST_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_state", "read_canvas", "wait_for_nodes", "watch_node", "unwatch_node", "report_background"];
 /** Drawing, notes, guiding, and tidying on the canvas: read-safe or 1-click undoable on the agent's own open workdesk. */
 export const FEYNEST_CANVAS_TOOLS: readonly string[] = ["draw", "change_drawing", "delete_drawing", "focus_node", "present_tour", "arrange_nodes", "group_in_section", "spawn_note", "update_note"];
 /**
@@ -165,6 +165,18 @@ export type AgentCustomEndpointSupport = "anthropic" | "openai-codex" | "opencod
  * Pure metadata shared between main and renderer so feature checks read one
  * source of truth instead of scattering per-agent conditionals across the codebase.
  */
+/** Per-adapter activity & wake-delivery capabilities (T-108 Phase 2 & 3). */
+export interface AgentActivityCapabilities {
+  /** How Feynest observes turn boundaries in terminal mode (chats observe natively via protocol). */
+  turns: "hooks" | "db" | "summary_db" | "none";
+  /** How Feynest observes background jobs in chat / terminal modes. */
+  jobs: { chat: "native" | "none"; terminal: "transcript_and_ps" | "ps" | "db" | "none" };
+  /** How Feynest reads the agent's final reply. */
+  reply: { chat: "transcript" | "chat_engine"; terminal: "transcript" | "db" | "none" };
+  /** Whether chat mode natively steers a mid-turn prompt (ACP cannot steer mid-turn). */
+  midTurnSteer: boolean;
+}
+
 export interface AgentAdapterCapabilities {
   /** Structured protocol used for chat mode, or `pty-only` for terminal-only CLIs. */
   protocol: AgentProtocol;
@@ -190,6 +202,8 @@ export interface AgentAdapterCapabilities {
   protocolMemoryBrief?: boolean;
   /** Whether isolated multi-account sign-in directories or active-slot switching are supported (T-105). */
   accountIsolation?: "env-dir" | "active-slot" | "none";
+  /** Declarative activity, background-job, reply and wake-delivery support (T-108). */
+  activity?: AgentActivityCapabilities;
 }
 
 export interface AgentAdapter {
@@ -281,6 +295,12 @@ const claude: AgentAdapter = {
     supportsMultipleProfiles: true,
     quotaSource: "stream",
     accountIsolation: "env-dir",
+    activity: {
+      turns: "hooks",
+      jobs: { chat: "native", terminal: "transcript_and_ps" },
+      reply: { chat: "transcript", terminal: "transcript" },
+      midTurnSteer: true,
+    },
   },
   // Claude Code merges --mcp-config with the servers the user already has, so
   // this adds the bridge without hiding anything. The file is per terminal
@@ -357,6 +377,12 @@ const codex: AgentAdapter = {
     supportsMultipleProfiles: true,
     quotaSource: "stream",
     accountIsolation: "env-dir",
+    activity: {
+      turns: "hooks",
+      jobs: { chat: "native", terminal: "ps" },
+      reply: { chat: "transcript", terminal: "transcript" },
+      midTurnSteer: true,
+    },
   },
   // Codex has no --mcp-config; each `-c` overrides one dotted key of
   // ~/.codex/config.toml for this run only. The file is never written, and
@@ -489,6 +515,12 @@ const opencode: AgentAdapter = {
     supportsMultipleProfiles: true,
     quotaSource: "none",
     accountIsolation: "none",
+    activity: {
+      turns: "db",
+      jobs: { chat: "native", terminal: "db" },
+      reply: { chat: "chat_engine", terminal: "db" },
+      midTurnSteer: false,
+    },
   },
   // OpenCode merges OPENCODE_CONFIG_CONTENT over its config files, so the
   // bridge rides in the environment and nothing is written. Verified against
@@ -590,6 +622,12 @@ const antigravity: AgentAdapter = {
     quotaSource: "cli-usage",
     protocolMemoryBrief: true,
     accountIsolation: "active-slot",
+    activity: {
+      turns: "summary_db",
+      jobs: { chat: "none", terminal: "none" },
+      reply: { chat: "chat_engine", terminal: "none" },
+      midTurnSteer: false,
+    },
   },
   // Antigravity CLI (Google's successor to the retired Gemini CLI) reads MCP servers only
   // from ~/.gemini/config/mcp_config.json, which the Antigravity IDE shares;
@@ -704,6 +742,41 @@ export function agentReplaysHistory(id: string | undefined): boolean {
 /** Whether explicit Full-access choices persist for this agent across new tiles/chats. */
 export function agentSupportsStickyFullAccess(id: string | undefined): boolean {
   return agentCapabilities(id)?.stickyFullAccess ?? false;
+}
+
+/** Whether chat mode natively steers a mid-turn message (ACP agents cannot steer mid-turn). */
+export function agentSupportsMidTurnSteer(id: string | undefined): boolean {
+  return agentCapabilities(id)?.activity?.midTurnSteer ?? false;
+}
+
+/** Whether Feynest can observe turn boundaries for this terminal type / mode. */
+export function agentTracksTurns(terminalType: string | null | undefined, inChat = false): boolean {
+  if (!terminalType) return false;
+  if (inChat) return terminalType === "custom" || agentSupportsChat(terminalType);
+  const turns = agentCapabilities(terminalType)?.activity?.turns;
+  if (turns) return turns !== "none";
+  // Legacy session-tracked terminals (kimi, wuu).
+  return terminalType === "kimi" || terminalType === "wuu";
+}
+
+/** How reliably Feynest observes turns and background work for this node (`full | turn_only | process_only`). */
+export function watchConfidenceFor(
+  terminalType: string | null | undefined,
+  inChat = false,
+): "full" | "turn_only" | "process_only" {
+  if (!terminalType) return "process_only";
+  const activity = agentCapabilities(terminalType)?.activity;
+  if (inChat) {
+    if (activity) return activity.jobs.chat === "native" ? "full" : "turn_only";
+    // Custom ACP chat: turns are observed via ACP prompt responses, jobs aren't guaranteed.
+    return terminalType === "custom" ? "turn_only" : "process_only";
+  }
+  if (activity) {
+    if (activity.turns === "none") return "process_only";
+    return activity.jobs.terminal !== "none" ? "full" : "turn_only";
+  }
+  if (terminalType === "kimi" || terminalType === "wuu") return "turn_only";
+  return "process_only";
 }
 
 /**

@@ -249,3 +249,58 @@ test("resend tells the window again what is waiting, e.g. after it reloaded", as
   h.box.resend();
   assert.deepEqual(h.changes.slice(before), [["cx", 1]]);
 });
+
+test("an agent whose turn begins as the message is sent gets the next one when that turn ends", async () => {
+  const typed: string[] = [];
+  let busy = false;
+  const box = new WireMailbox({
+    isBusy: () => busy,
+    turnStartedAt: () => null,
+    // A chat: sending starts the turn, then and there.
+    deliver: async (item) => {
+      typed.push(item.text);
+      busy = true;
+      return { ok: true };
+    },
+    changed: () => {},
+    now: () => 1_000,
+  });
+  const item = (text: string): MailItem => ({ id: text, terminalId: "c", text, from: "terminal:a", preview: text, at: 0 });
+  await box.submit(item("one"));
+  await box.submit(item("two"));
+  assert.deepEqual(typed, ["one"]);
+  busy = false;
+  await box.poke("c");
+  assert.deepEqual(typed, ["one", "two"], "without waiting out the grace");
+});
+
+test("an agent between its terminal and its chat is busy; a chat's turn is, however long it's quiet", () => {
+  assert.equal(snapshotSaysBusy({ turn_state: "turn_complete", moving: true }), true);
+  assert.equal(snapshotSaysBusy({ turn_state: "tool_running", chat_alive: true }), true);
+  assert.equal(snapshotSaysBusy({ turn_state: "tool_running" }), false, "a terminal's needs evidence");
+  assert.equal(snapshotSaysBusy({ turn_state: "turn_complete", chat_alive: true }), false);
+});
+
+test("what waits for an agent that moved goes to its chat at once, and is held for its terminal", async () => {
+  const h = harness();
+  h.busy.set("cx", true);
+  await h.box.submit(h.item("one"));
+  h.busy.set("cx", false);
+  h.box.moved("cx", { hold: true });
+  await h.box.poke("cx");
+  assert.deepEqual(h.typed, []);
+  assert.equal(h.box.waiting("cx")[0].target, undefined, "the terminal it was for is gone");
+  // Into its chat after all.
+  h.box.moved("cx", { hold: false });
+  await h.box.poke("cx");
+  assert.deepEqual(h.typed, ["one"]);
+
+  // The app's own restart holds for a chat too, until it has had a turn.
+  h.busy.set("cx", true);
+  await h.box.submit(h.item("two"));
+  h.box.holdAfterRestart();
+  h.busy.set("cx", false);
+  h.box.moved("cx", { hold: false });
+  await h.box.poke("cx");
+  assert.deepEqual(h.typed, ["one"]);
+});

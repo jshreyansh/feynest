@@ -97,7 +97,15 @@ export function useQueueSender(
 }
 
 /** The queue above the message box: each message can go now, be edited, or removed. */
-export function QueuedMessages({ terminalId, onSendNow }: { terminalId: string; onSendNow: (text: string, attachments?: ChatAttachmentInfo[]) => void }) {
+export function QueuedMessages({
+  terminalId,
+  onSendNow,
+  interruptsOnSendNow = false,
+}: {
+  terminalId: string;
+  onSendNow: (text: string, attachments?: ChatAttachmentInfo[]) => void;
+  interruptsOnSendNow?: boolean;
+}) {
   const t = useT();
   const queue = useQueue(terminalId);
   const [editing, setEditing] = useState<string | null>(null);
@@ -105,6 +113,7 @@ export function QueuedMessages({ terminalId, onSendNow }: { terminalId: string; 
   if (queue.length === 0) return null;
   const store = useManagerChatStore.getState();
   const icon = "tc-sq-ctl inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]";
+  const sendNowTitle = interruptsOnSendNow ? t.chat_queued_interrupt_send_now : t.chat_queued_send_now;
   // Behind the message box, like everything else waiting on its turn.
   return (
     <div className="tc-behind flex flex-col">
@@ -143,8 +152,9 @@ export function QueuedMessages({ terminalId, onSendNow }: { terminalId: string; 
           <button
             type="button"
             className={icon}
-            title={t.chat_queued_send_now}
-            aria-label={t.chat_queued_send_now}
+            title={sendNowTitle}
+            aria-label={sendNowTitle}
+            style={interruptsOnSendNow ? { color: "var(--amber)" } : undefined}
             onClick={() => {
               store.removeQueued(terminalId, q.id);
               onSendNow(q.text, q.attachments);

@@ -431,6 +431,10 @@ contextBridge.exposeInMainWorld("feynest", {
       return { attachments: results.flatMap((r) => r.attachments), errors: results.flatMap((r) => r.errors) };
     },
     interrupt: (terminalId: string) => ipcRenderer.invoke("chat:interrupt", terminalId) as Promise<void>,
+    sendNow: (terminalId: string, text: string, attachmentIds: string[] = []) =>
+      ipcRenderer.invoke("chat:send-now", terminalId, text, attachmentIds) as Promise<boolean>,
+    setDraftState: (terminalId: string, hasDraft: boolean) =>
+      ipcRenderer.invoke("chat:set-draft", terminalId, hasDraft) as Promise<void>,
     answer: (terminalId: string, requestId: string, decision: ApprovalDecision, note?: string) =>
       ipcRenderer.invoke("chat:answer", terminalId, requestId, decision, note) as Promise<void>,
     answerQuestion: (terminalId: string, requestId: string, answers: Record<string, string[]> | null) =>
@@ -440,6 +444,8 @@ contextBridge.exposeInMainWorld("feynest", {
     setFallbackModel: (terminalId: string, model: string | null) =>
       ipcRenderer.invoke("chat:fallback-model", terminalId, model) as Promise<{ ok: boolean; reason?: string }>,
     stop: (terminalId: string) => ipcRenderer.invoke("chat:stop", terminalId) as Promise<void>,
+    /** The terminal's agent is about to be stopped for its chat to take over: it's moving, not closing. */
+    expectMove: (terminalId: string) => ipcRenderer.invoke("chat:expect-move", terminalId) as Promise<void>,
     /** Stops one of the chat agent's background jobs (T-3); false when it can't be stopped. */
     stopJob: (terminalId: string, jobId: string) => ipcRenderer.invoke("chat:stop-job", terminalId, jobId) as Promise<boolean>,
     /** The latest output of one of the chat agent's background jobs, or null. */

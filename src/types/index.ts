@@ -906,6 +906,10 @@ export interface FeynestAPI {
     /** Part of Feynest's own window, as an image for the message (CSS px, clamped to the window). */
     attachScreenshot: (rect: { x: number; y: number; width: number; height: number }) => Promise<import("../../shared/chat-events").ChatAttachResult>;
     interrupt: (terminalId: string) => Promise<void>;
+    /** Cancels an open ACP turn and sends immediately, or steers on steering drivers (T-108 Phase 2). */
+    sendNow: (terminalId: string, text: string, attachmentIds?: string[]) => Promise<boolean>;
+    /** Reports whether the chat composer currently holds unsent text so host wakes wait (T-108 Phase 2). */
+    setDraftState: (terminalId: string, hasDraft: boolean) => Promise<void>;
     /** `note`: what the person said with a deny; keeping on planning, what they'd change. */
     answer: (terminalId: string, requestId: string, decision: ApprovalDecision, note?: string) => Promise<void>;
     /** Answers the agent's questions, by question id; null skips them. */
@@ -915,6 +919,8 @@ export interface FeynestAPI {
     /** The model this agent's chats may switch to when theirs fails (T-107 step 3); null: never. Only a model the agent offers. */
     setFallbackModel: (terminalId: string, model: string | null) => Promise<{ ok: boolean; reason?: string }>;
     stop: (terminalId: string) => Promise<void>;
+    /** The terminal's agent is about to be stopped for its chat to take over: it's moving, not closing. */
+    expectMove: (terminalId: string) => Promise<void>;
     /** Stops one of the chat agent's background jobs (T-3); false when it can't be stopped. */
     stopJob: (terminalId: string, jobId: string) => Promise<boolean>;
     /** The latest output of one of the chat agent's background jobs, or null. */

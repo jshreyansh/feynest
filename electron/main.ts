@@ -34,6 +34,7 @@ import AdmZip from "adm-zip";
 import os from "os";
 import { fileURLToPath, pathToFileURL } from "url";
 import { PtyManager, OutputBatcher, type PtyCreateOptions } from "./pty-manager";
+import { AgentActivityTracker } from "./agent-activity";
 import { AgentSleeper } from "./agent-sleep";
 import { ProjectScanner } from "./project-scanner";
 import { StatePersistence, FEYNEST_DIR } from "./state-persistence";
@@ -107,7 +108,9 @@ import { CanvasRequests } from "./canvas-requests";
 import { TaskStore } from "./task-store";
 import { TaskFiles } from "./task-files";
 import { TaskRunner, type TaskTerminal } from "./task-runner";
-import { ManagerNotices } from "./manager-notices";
+import { isTaskWakeStillValid, ManagerNotices, renderTaskWakeLine } from "./manager-notices";
+import { WakeOutbox } from "./wake-outbox";
+import { NodeWatches } from "./node-watches";
 import { TaskEvidence } from "./task-evidence";
 import { landedState } from "./task-landed";
 import { registerTaskIpc } from "./task-ipc";
@@ -567,10 +570,12 @@ const webReads = new WebReadTracker();
 // dock badge (T16); see attention-notifier.ts. Shown notifications are
 // held here so a click still reaches its handler.
 const shownNotifications = new Map<string, Notification>();
+let isWatchedByActiveManager: ((terminalId: string) => boolean) | null = null;
 const attention = new AttentionNotifier({
   isFocused: () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused(),
   harnessOf: (terminalId) => recordNodes.harnessOf(`terminal:${terminalId}`),
   startedByAgent: (terminalId) => recordNodes.startedByAgent(terminalId),
+  isWatchedByActiveManager: (terminalId) => isWatchedByActiveManager?.(terminalId) === true,
   requestText: (notice) => sendToWindow(mainWindow, "attention:notice", notice),
   show: ({ id, title, body, target }) => {
     if (!Notification.isSupported()) return;
@@ -632,6 +637,14 @@ function promptHandoffRefs(terminalId: string, text: string | null): CaptureRefe
  * message waiting for it may go now (electron/wire-mailbox.ts). */
 let pokeTasks: ((terminalId: string, snapshot: import("./task-runner").SnapshotView) => void) | null = null;
 let pokeWireMailbox: ((terminalId: string, snapshot: { turn_state?: string; derived_status?: string }) => void) | null = null;
+let pokeWatches: ((terminalId: string, changes: ReadonlyArray<{ kind: import("./node-events").NodeEventKind; detail?: string }>) => void) | null = null;
+let pokeWakeSubscriber: ((terminalId: string) => void) | null = null;
+let onChatUserTurn: ((terminalId: string) => void) | null = null;
+let onChatInterrupt: ((terminalId: string) => void) | null = null;
+/** Chat composers that currently have unsent user text (T-108 Phase 2). */
+const chatDrafts = new Set<string>();
+/** Unique id for this app launch; persisted watches from prior launches report "interrupted". */
+const FEYNEST_LAUNCH_ID = randomUUID().slice(0, 12);
 let pokeNotch: ((urgent?: boolean) => void) | null = null;
 
 // A checkpoint of the folder at each agent turn's start and end, so the
@@ -682,6 +695,8 @@ const telemetryService = new TelemetryService({
     pokeWireMailbox?.(terminalId, snapshot);
     pokeTasks?.(terminalId, snapshot);
     const changes = nodeEvents.observeSnapshot(terminalId, snapshot);
+    pokeWatches?.(terminalId, changes);
+    pokeWakeSubscriber?.(terminalId);
     attention.observeTerminal(terminalId, snapshot, changes);
     const urgentChange = changes.some((c) => c.kind === "waiting_for_human" || c.kind === "errored" || c.kind === "turn_completed");
     pokeNotch?.(urgentChange);
@@ -943,6 +958,16 @@ async function fetchActiveAntigravityQuotaViaHub(): Promise<import("../src/types
   return { ok: false, rateLimited: result.rateLimited };
 }
 
+/** What every agent is doing, in its terminal or its chat (electron/agent-activity.ts). */
+const agentActivity = new AgentActivityTracker({
+  telemetry: telemetryService,
+  chat: {
+    running: (terminalId) => chatEngine.isRunning(terminalId),
+    jobs: (terminalId) => chatEngine.jobs(terminalId),
+  },
+  log: (line) => dbg(line),
+});
+
 /**
  * Managers in chat mode (T6.2): the agent runs in its structured protocol
  * under the manager terminal's id, with the same tools, hooks and
@@ -1097,6 +1122,13 @@ const chatEngine = new ChatEngine({
       recordNodes.detected(terminalId, "antigravity");
       telemetryService.attachSessionSource({ terminalId, provider: "antigravity", sessionId: event.sessionId, confidence: "strong", sessionFile: sessionFile ?? undefined });
     }
+    // The others say it themselves: an answer asked over a wire is read from the session telemetry names.
+    if (event.kind === "session" && event.sessionId) {
+      const provider = chatEngine.agentOf(terminalId);
+      if ((provider === "claude" || provider === "codex") && telemetryService.getTerminalSnapshot(terminalId)?.session_id !== event.sessionId) {
+        telemetryService.recordSessionAttached({ terminalId, provider, sessionId: event.sessionId, confidence: "strong" });
+      }
+    }
     if (event.kind === "rate_limit") {
       const chatAgent = chatEngine.agentOf(terminalId);
       const chatAccountId = chatEngine.accountOf(terminalId);
@@ -1167,9 +1199,13 @@ const chatEngine = new ChatEngine({
       event.kind === "exited";
     pokeNotch?.(urgentChatEvent);
   },
-  // Stream-json fires no Stop hook; the turn's end is the stream's own.
-  onTurnEnded: (terminalId, sessionId) =>
-    telemetryService.recordHookEvent(terminalId, { hook_event_name: "Stop", ...(sessionId ? { session_id: sessionId } : {}) }),
+  onTurn: (terminalId, turn) => {
+    agentActivity.chatTurn(terminalId, turn);
+    if (turn.state === "ended") pokeWakeSubscriber?.(terminalId);
+  },
+  onRuntime: (terminalId, live) => agentActivity.chatRuntime(terminalId, live),
+  onUserTurn: (terminalId) => onChatUserTurn?.(terminalId),
+  onInterrupt: (terminalId) => onChatInterrupt?.(terminalId),
   limits: chatLimitStore(path.join(FEYNEST_DIR, "chat-limits.json")),
   modes: chatModeStore(path.join(FEYNEST_DIR, "chat-modes.json")),
   fetchAntigravityQuota: () => fetchActiveAntigravityQuotaViaHub(),
@@ -1496,11 +1532,12 @@ const taskRunner: TaskRunner = new TaskRunner({
   terminal: async (id): Promise<TaskTerminal | null> => {
     const found = await apiServer.taskTerminal(id);
     if (!found) return null;
-    const running = found.ptyId != null || chatEngine.isRunning(id);
+    const running = found.ptyId != null || chatEngine.isRunning(id) || telemetryService.getTerminalSnapshot(id)?.moving === true;
     return { ...found, running, agent: isAgentTerminalType(found.type) };
   },
   send: async (to, text, tag, images = []) => {
-    if (chatEngine.isRunning(to.id)) {
+    // On its way to its terminal or back, it's told once it's there (apiServer.deliverForTask).
+    if (chatEngine.isRunning(to.id) && !telemetryService.getTerminalSnapshot(to.id)?.moving) {
       // A chat takes pictures as pictures; a terminal gets their paths in the words.
       const pictures = images.filter((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile()).map((p) => ({ name: baseName(p), path: p, kind: "image" as const }));
       // While it compacts the chat holds the message and sends it after: queued, not refused.
@@ -1546,9 +1583,72 @@ taskStore.on("removed", (gone) => {
 });
 
 /**
+ * Unified host-owned wake outbox (T-108 Phase 2): shared by task notices
+ * (`ManagerNotices`) and non-blocking watches (`NodeWatches`), enforcing
+ * `ask > task > watch` episode dedupe, 4s coalescing, Bug F busy/draft/Stop
+ * holding, and hourly caps.
+ */
+const wakeOutbox: WakeOutbox = new WakeOutbox({
+  recipient: async (id) => {
+    const found = await apiServer.taskTerminal(id);
+    if (!found) return null;
+    const inChat = chatEngine.isRunning(id);
+    return {
+      id: found.id,
+      name: found.name,
+      running: found.ptyId != null || inChat,
+      inChat,
+    };
+  },
+  manager: (workdesk) => apiServer.managerOf(workdesk),
+  isBusy: (terminalId) => {
+    if (chatEngine.isRunning(terminalId)) return chatEngine.isBusy(terminalId);
+    const snap = telemetryService.getTerminalSnapshot(terminalId);
+    if (snap?.moving) return true;
+    return snapshotSaysBusy(snap);
+  },
+  hasDraft: (terminalId) => {
+    if (chatDrafts.has(terminalId)) return true;
+    return telemetryService.hasDraftPending(terminalId);
+  },
+  stillValid: (item) =>
+    item.source === "task" ? isTaskWakeStillValid(item, (wd, id) => taskStore.get(wd, id)) : true,
+  renderItem: (item, recipient) =>
+    item.source === "task" ? renderTaskWakeLine(item, recipient, (wd, id) => taskStore.get(wd, id)) : item.text,
+  deliver: async (to, text) => {
+    const found = await apiServer.taskTerminal(to.id);
+    if (!found) return { status: "failed", detail: `${to.name} isn't available` };
+    return apiServer.deliverForTask(
+      { ...found, running: found.ptyId != null || chatEngine.isRunning(to.id), agent: isAgentTerminalType(found.type) },
+      text,
+      "",
+    );
+  },
+  onWakeDelivered: (subscriberId, targetIds) => nodeWatches.markWakeCaused(subscriberId, targetIds),
+  onCapHit: (_subscriberId, detail) => sendToWindow(mainWindow, "wire:notice", { message: detail }),
+  file: path.join(FEYNEST_DIR, "wake-outbox.json"),
+  now: () => Date.now(),
+  log: (line) => console.log(line),
+});
+
+const nodeWatches: NodeWatches = new NodeWatches({
+  launchId: FEYNEST_LAUNCH_ID,
+  outbox: wakeOutbox,
+  activityOf: (terminalId) => agentActivity.activity(terminalId),
+  titleOf: (terminalId) => {
+    const meta = readNotchWorkspaceMeta().terminals.find((t) => t.id === terminalId);
+    return meta?.title || terminalId;
+  },
+  readReplySummary: (terminalId) => apiServer.readReplySummary(terminalId),
+  changed: () => apiServer.saveWireStateNow(),
+  onCapHit: (_subscriberId, detail) => sendToWindow(mainWindow, "wire:notice", { message: detail }),
+  log: (line) => console.log(line),
+});
+
+/**
  * Whoever handed a task out is told when it comes back: finished, waiting for
- * the user, or stuck (docs/architecture/manager-notifications.md). Kept on disk,
- * so what's waiting survives a restart and nothing is told twice.
+ * the user, or stuck (docs/architecture/manager-notifications.md). Routed
+ * through `wakeOutbox` so tasks and watches share one outbox and dedupe table.
  */
 const managerNotices = new ManagerNotices({
   get: (workdesk, id) => taskStore.get(workdesk, id),
@@ -1560,6 +1660,8 @@ const managerNotices = new ManagerNotices({
   manager: (workdesk) => apiServer.managerOf(workdesk),
   // Untagged: about no task of its own, into its chat or its terminal's mailbox.
   send: (to, text) => apiServer.deliverForTask(to, text, ""),
+  outbox: wakeOutbox,
+  episodeKeyOf: (workerId) => nodeWatches.episodeKeyOf(workerId),
   file: path.join(FEYNEST_DIR, "manager-notices.json"),
   now: () => Date.now(),
   log: (line) => console.log(line),
@@ -1727,13 +1829,18 @@ async function memoryBriefText(terminalId: string, harness: string | undefined, 
   }
 }
 
-const apiServer = new ApiServer({
+const apiServer: ApiServer = new ApiServer({
   // Chats have no PTY: what's sent to one over a wire goes into the chat.
   chat: {
     running: (id) => chatEngine.isRunning(id),
-    send: (id, text) => chatEngine.send(id, text, []),
+    send: (id, text, opts) => chatEngine.send(id, text, [], opts),
     steers: (id) => chatEngine.agentOf(id) === "codex",
+    waitingToRetry: (id) => chatEngine.waitingToRetry(id),
+    lastReply: (id) => chatEngine.lastAssistantReply(id),
   },
+  activity: agentActivity,
+  watches: nodeWatches,
+  wakeOutbox,
   curatorAgent: (): AgentCuratorRunner | null => curatorSetup.agent(),
   memoryStore,
   memoryEngine,
@@ -1832,6 +1939,22 @@ const apiServer = new ApiServer({
 });
 pokeWireMailbox = (terminalId, snapshot) => apiServer.onTerminalSnapshot(terminalId, snapshot);
 pokeTasks = (terminalId, snapshot) => taskRunner.onSnapshot(terminalId, snapshot);
+pokeWatches = (terminalId, changes) => {
+  const act = agentActivity.activity(terminalId);
+  if (act) nodeWatches.observeActivity(terminalId, act, changes);
+};
+pokeWakeSubscriber = (terminalId) => wakeOutbox.pokeSubscriber(terminalId);
+isWatchedByActiveManager = (terminalId) => {
+  const managerId = managerRoleLog.getCurrent()?.terminalId;
+  return !!managerId && nodeWatches.isWatchedBy(terminalId, (sub) => sub === managerId);
+};
+onChatUserTurn = (terminalId) => {
+  wakeOutbox.onSubscriberUserTurn(terminalId);
+  nodeWatches.noteUserTurn(terminalId);
+};
+onChatInterrupt = (terminalId) => {
+  wakeOutbox.onSubscriberInterrupted(terminalId);
+};
 
 /** Reads active workdesk metadata and saved terminal titles for the Notch Island companion. */
 function readNotchWorkspaceMeta(): {
@@ -2782,6 +2905,7 @@ const agentSleeper = new AgentSleeper({
       lastActivityAt: ptyManager.lastActivityAt(ptyId),
       startedAt: ptyManager.processStartedAt(ptyId) ?? Date.now(),
       snapshot: telemetryService.getTerminalSnapshot(terminalId) ?? null,
+      runningJobs: agentActivity.runningJobs(terminalId).length,
       mailWaiting: apiServer.wireMailbox.waiting(terminalId).length,
       awaitsAnswer: apiServer.awaitsAnswer(terminalId),
       activeTask: taskRunner.hasActiveTry(terminalId),
@@ -3188,9 +3312,12 @@ function setupIpc() {
         });
       }
       recordNodes.created(terminalId, options.terminalType, options.origin);
-      nodeEvents.append(`terminal:${terminalId}`, "spawned", {
-        ...(options.terminalType ? { harness: options.terminalType } : {}),
-      });
+      // Back from its chat, it's the same agent.
+      if (!telemetryService.getTerminalSnapshot(terminalId)?.moving) {
+        nodeEvents.append(`terminal:${terminalId}`, "spawned", {
+          ...(options.terminalType ? { harness: options.terminalType } : {}),
+        });
+      }
       telemetryService.registerTerminal({
         terminalId,
         worktreePath: options.cwd,
@@ -3213,9 +3340,11 @@ function setupIpc() {
         ptyId,
         shellPid: pid ?? null,
       });
+      agentActivity.ptyCreated(terminalId);
       ptyManager.onData(ptyId, (data: string) => {
         ptyManager.captureOutput(ptyId, data);
         telemetryService.recordPtyOutputByPtyId(ptyId, data);
+        if (data.length > 0) nodeWatches.noteProcessOutput(terminalId);
         outputBatcher.push(ptyId, data);
       });
       ptyManager.onExit(ptyId, (exitCode: number) => {
@@ -3291,7 +3420,12 @@ function setupIpc() {
 
   ipcMain.on("terminal:input", (_event, ptyId: number, data: string) => {
     ptyManager.write(ptyId, data);
+    const tid = telemetryService.terminalForPty(ptyId);
+    const hadDraft = tid ? telemetryService.hasDraftPending(tid) : false;
     telemetryService.recordPtyInputByPtyId(ptyId, data);
+    if (tid && hadDraft && !telemetryService.hasDraftPending(tid)) {
+      wakeOutbox.pokeSubscriber(tid);
+    }
   });
 
   ipcMain.on(
@@ -3306,7 +3440,10 @@ function setupIpc() {
   });
 
   ipcMain.handle("terminal:destroy", async (_event, ptyId: number) => {
+    // A sleeping one has no process whose exit would say it's gone.
+    const asleep = ptyManager.isAsleep(ptyId);
     await ptyManager.destroy(ptyId);
+    if (asleep) telemetryService.recordPtyExitByPtyId(ptyId, 0);
   });
 
   ipcMain.handle("terminal:get-pid", (_event, ptyId: number) => {
@@ -4640,69 +4777,78 @@ function setupIpc() {
         terminalId,
         worktreePath: cwd,
         provider: agent === "custom" ? "unknown" : agent,
+        moving: true,
       });
     }
-    // A session the terminal started but never wrote (nothing was said in it
-    // yet) can't be resumed: the agent answers "No conversation found". The
-    // chat starts a fresh one instead.
-    let resume = (sessionId as string | null | undefined) ?? null;
-    // Backup recovery for OpenCode: if the renderer switched to chat before
-    // copying telemetry's linked sessionId into projectStore, pick it up here
-    // rather than creating a blank session that would overwrite the old one.
-    if (!resume && agent === "opencode") {
-      const linked = telemetryService.getTerminalSnapshot(terminalId)?.session_id;
-      if (typeof linked === "string" && chatId(linked)) {
-        resume = linked;
+    const startChat = async () => {
+      // A session the terminal started but never wrote (nothing was said in it
+      // yet) can't be resumed: the agent answers "No conversation found". The
+      // chat starts a fresh one instead.
+      let resume = (sessionId as string | null | undefined) ?? null;
+      // Backup recovery for OpenCode: if the renderer switched to chat before
+      // copying telemetry's linked sessionId into projectStore, pick it up here
+      // rather than creating a blank session that would overwrite the old one.
+      if (!resume && agent === "opencode") {
+        const linked = telemetryService.getTerminalSnapshot(terminalId)?.session_id;
+        if (typeof linked === "string" && chatId(linked)) {
+          resume = linked;
+        }
       }
-    }
-    const profileObj = typeof profileId === "string" ? harnessProfileStore.getProfile(profileId) : null;
-    let boundAccountId: string | undefined;
-    let effectiveConfigDir: string | undefined = profileObj?.homeDir;
-    if ((agent === "claude" || agent === "codex") && !profileObj?.connectionId) {
-      if (typeof accountId === "string" && !accountRegistry.hasAccountForHarness(agent, accountId)) {
-        return {
-          ok: false,
-          error: `The sign-in (${accountId}) bound to this chat was removed. Start a new chat to continue on another sign-in.`,
-        };
+      const profileObj = typeof profileId === "string" ? harnessProfileStore.getProfile(profileId) : null;
+      let boundAccountId: string | undefined;
+      let effectiveConfigDir: string | undefined = profileObj?.homeDir;
+      if ((agent === "claude" || agent === "codex") && !profileObj?.connectionId) {
+        if (typeof accountId === "string" && !accountRegistry.hasAccountForHarness(agent, accountId)) {
+          return {
+            ok: false,
+            error: `The sign-in (${accountId}) bound to this chat was removed. Start a new chat to continue on another sign-in.`,
+          };
+        }
+        const resolvedAcct = accountRegistry.resolveLaunchAccount({
+          harness: agent,
+          explicitAccountId: typeof accountId === "string" ? accountId : undefined,
+          profileAccountId: profileObj?.accountId,
+          cwd,
+        });
+        boundAccountId = resolvedAcct.accountId;
+        effectiveConfigDir = resolvedAcct.configDir;
+        // If resuming a session bound to an isolated account whose folder no longer exists,
+        // surface a clear error instead of silently creating a blank session (AGENTS.md).
+        if (resume && !resolvedAcct.isSystemDefault && resolvedAcct.configDir && !fs.existsSync(resolvedAcct.configDir)) {
+          return {
+            ok: false,
+            error: `The isolated sign-in folder for this chat (${resolvedAcct.accountId}) is missing on disk. Restore it or start a new chat.`,
+          };
+        }
       }
-      const resolvedAcct = accountRegistry.resolveLaunchAccount({
+      if (resume && (agent === "claude" || agent === "codex") && !findSessionFile(agent, resume, os.homedir(), effectiveConfigDir)) resume = null;
+      await chatEngine.start({
+        terminalId,
+        agent: agent as ChatAgent,
+        cwd,
+        sessionId: resume,
+        ...(typeof fullAccess === "boolean" ? { fullAccess } : {}),
+        ...(typeof profileId === "string" ? { profileId } : {}),
+        ...(typeof customAgentId === "string" ? { customAgentId } : {}),
+        ...(boundAccountId ? { accountId: boundAccountId } : {}),
+      });
+      launchLedger.recordLaunch({
+        terminalId,
+        ...(resume ? { sessionId: resume } : {}),
         harness: agent,
-        explicitAccountId: typeof accountId === "string" ? accountId : undefined,
-        profileAccountId: profileObj?.accountId,
+        ...(boundAccountId ? { accountId: boundAccountId } : {}),
+        ...(profileObj?.connectionId ? { connectionId: profileObj.connectionId } : {}),
+        ...(typeof profileId === "string" ? { profileId } : {}),
         cwd,
       });
-      boundAccountId = resolvedAcct.accountId;
-      effectiveConfigDir = resolvedAcct.configDir;
-      // If resuming a session bound to an isolated account whose folder no longer exists,
-      // surface a clear error instead of silently creating a blank session (AGENTS.md).
-      if (resume && !resolvedAcct.isSystemDefault && resolvedAcct.configDir && !fs.existsSync(resolvedAcct.configDir)) {
-        return {
-          ok: false,
-          error: `The isolated sign-in folder for this chat (${resolvedAcct.accountId}) is missing on disk. Restore it or start a new chat.`,
-        };
-      }
+      return { ok: true, ...(boundAccountId ? { accountId: boundAccountId } : {}) };
+    };
+    agentActivity.chatStarting(terminalId);
+    try {
+      return await startChat();
+    } finally {
+      agentActivity.chatStartSettled(terminalId);
     }
-    if (resume && (agent === "claude" || agent === "codex") && !findSessionFile(agent, resume, os.homedir(), effectiveConfigDir)) resume = null;
-    await chatEngine.start({
-      terminalId,
-      agent: agent as ChatAgent,
-      cwd,
-      sessionId: resume,
-      ...(typeof fullAccess === "boolean" ? { fullAccess } : {}),
-      ...(typeof profileId === "string" ? { profileId } : {}),
-      ...(typeof customAgentId === "string" ? { customAgentId } : {}),
-      ...(boundAccountId ? { accountId: boundAccountId } : {}),
-    });
-    launchLedger.recordLaunch({
-      terminalId,
-      ...(resume ? { sessionId: resume } : {}),
-      harness: agent,
-      ...(boundAccountId ? { accountId: boundAccountId } : {}),
-      ...(profileObj?.connectionId ? { connectionId: profileObj.connectionId } : {}),
-      ...(typeof profileId === "string" ? { profileId } : {}),
-      cwd,
-    });
-    return { ok: true, ...(boundAccountId ? { accountId: boundAccountId } : {}) };
   });
   // A message names its files by the ids they got when attached; an unknown
   // one fails the send rather than going without it.
@@ -4710,7 +4856,25 @@ function setupIpc() {
     if (!isMainWindowSender(event) || !chatId(terminalId) || typeof text !== "string" || text.length > 200_000) return false;
     const attachments = chatAttachments.resolve(attachmentIds);
     if (!text.trim() && attachments.length === 0) return false;
+    chatDrafts.delete(terminalId);
     return chatEngine.send(terminalId, text, attachments);
+  });
+  ipcMain.handle("chat:send-now", (event, terminalId: unknown, text: unknown, attachmentIds: unknown) => {
+    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof text !== "string" || text.length > 200_000) return false;
+    const attachments = chatAttachments.resolve(attachmentIds);
+    if (!text.trim() && attachments.length === 0) return false;
+    chatDrafts.delete(terminalId);
+    return chatEngine.sendNow(terminalId, text, attachments);
+  });
+  ipcMain.handle("chat:set-draft", (event, terminalId: unknown, hasDraft: unknown) => {
+    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof hasDraft !== "boolean") return;
+    const had = chatDrafts.has(terminalId);
+    if (hasDraft) {
+      chatDrafts.add(terminalId);
+    } else if (had) {
+      chatDrafts.delete(terminalId);
+      wakeOutbox.pokeSubscriber(terminalId);
+    }
   });
   // Attaching files: picked in the open dialog (starting in the chat's
   // folder), dropped on the message box, or a pasted image.
@@ -4836,12 +5000,24 @@ function setupIpc() {
   });
   ipcMain.handle("chat:stop", async (event, terminalId: unknown) => {
     if (isMainWindowSender(event) && chatId(terminalId)) {
+      // Stopped for its terminal to take over, or to be started again.
+      agentActivity.expectMove(terminalId);
       await chatEngine.stopAndWait(terminalId);
     }
   });
+  // Its terminal is about to be stopped for its chat to take over, so that
+  // isn't its agent closing. It only marks a terminal telemetry knows, and
+  // runs out by itself (MOVE_WINDOW_MS).
+  ipcMain.handle("chat:expect-move", (event, terminalId: unknown) => {
+    if (isMainWindowSender(event) && chatId(terminalId)) agentActivity.expectMove(terminalId);
+  });
   // The manager's terminal was closed: its chat agent goes with it.
   ipcMain.handle("chat:forget", (event, terminalId: unknown) => {
-    if (isMainWindowSender(event) && chatId(terminalId)) chatEngine.forget(terminalId);
+    if (!isMainWindowSender(event) || !chatId(terminalId)) return;
+    chatDrafts.delete(terminalId);
+    wakeOutbox.forgetSubscriber(terminalId);
+    agentActivity.closing(terminalId);
+    chatEngine.forget(terminalId);
   });
   // One background job of the chat's agent (T-3): only a job id the chat holds, for that chat.
   ipcMain.handle("chat:stop-job", (event, terminalId: unknown, jobId: unknown) => {
@@ -7410,6 +7586,17 @@ app.on("will-quit", (event) => {
   event.preventDefault();
   isQuitting = true;
   chromeLoginWatch?.close();
+  // Before the agents stop, so their exits don't drop what waits for them or
+  // count against the tasks they're on.
+  try {
+    apiServer.prepareToQuit();
+    taskRunner.agentsStopping();
+  } catch (error) {
+    console.error("[quit] couldn't save what agents were waiting on", error);
+  }
+  agentActivity.dispose();
+  nodeWatches.dispose();
+  wakeOutbox.stop();
   // Chat-mode managers are child processes; they end with the app.
   chatEngine.stopAll("restart");
   renderDiagnostics.recordMainEvent("app_will_quit", {
@@ -7421,8 +7608,6 @@ app.on("will-quit", (event) => {
     // forever — window alive, unable to exit, and any pending update installer
     // waiting on a process that will never die.
     try {
-      // Before the agents stop, so their exits don't drop what waits for them.
-      apiServer.prepareToQuit();
       await requestFinalFlushAndWait(mainWindow);
       outputBatcher.dispose();
       await ptyManager.destroyAll();

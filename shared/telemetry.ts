@@ -97,7 +97,15 @@ export interface TerminalTelemetrySnapshot {
   last_session_event_kind?: string;
   turn_state: TelemetryTurnState;
   turn_started_at?: string;
+  /** Its terminal's process runs. An agent in a chat has none: ask `isLive` (shared/agent-activity.ts). */
   pty_alive: boolean;
+  /** Its chat's agent runs (electron/manager-chat/chat-engine.ts). */
+  chat_alive?: boolean;
+  /**
+   * Between two processes (terminal to chat, back, or restarting): it hasn't
+   * closed, and what's on its way to it waits for the next one.
+   */
+  moving?: boolean;
   // PID of the PTY's direct child (the login shell). Populated asynchronously
   // after the renderer spawns the PTY, so it may be null for a short window
   // after terminalCreate. Stable once set for the lifetime of the shell.

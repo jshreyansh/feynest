@@ -8,10 +8,12 @@ import {
   loadWorkbench,
   type WorkbenchRecord,
 } from "../axiom/src/workflow-store.ts";
-import { getProcessSnapshot } from "./process-detector.ts";
+import { getProcessSnapshot, listeningAncestorPids, readListeningPids, type ProcessSnapshot } from "./process-detector.ts";
+import { classifyTerminalJobs, hasRuntime, isLive, parseClaudeTranscriptBackgroundJobs, shellJobCommandFor, type ActivityJob, type ChatTurn } from "../shared/agent-activity.ts";
 import {
   extractOpenCodeFirstUserPrompt,
   isOpenCodeProvider,
+  readOpenCodeActiveTerminalJobs,
   readOpenCodeSessionTelemetry,
 } from "./opencode-session.ts";
 import { readAntigravitySessionTelemetry } from "./antigravity-session.ts";
@@ -107,6 +109,12 @@ interface TerminalState {
   agentTerminal: boolean;
   /** Reads an agent terminal's output for failures it prints; made on first output. */
   outputScanner: TerminalFailureScanner | null;
+  /** In a chat: its turn as the chat's engine knows it, which outranks what hooks and timers guess. */
+  chatTurn: ChatTurn | null;
+  /** Claude's subagents started in a turn and not reported finished: id to type and when last heard from (ms). */
+  openSubagents: Map<string, { type: string | null; at: number }>;
+  /** Descendant PIDs (expanded to ancestor wrappers) listening on a TCP port (service hint). */
+  listeningPids: Set<number>;
   snapshot: TerminalTelemetrySnapshot;
 }
 
@@ -121,6 +129,8 @@ interface RegisterTerminalInput {
   shellPid?: number | null;
   /** It runs an agent (any but a plain shell): its output is read for failures it prints (T-107). */
   agentTerminal?: boolean;
+  /** Its process is about to start: registering it doesn't read as one that exited. */
+  moving?: boolean;
 }
 
 interface UpdateTerminalInput {
@@ -277,6 +287,15 @@ function toSessionProvider(
   return null;
 }
 
+/**
+ * Whether its turn comes from a chat's engine rather than being read from a
+ * terminal: no heartbeat, output or stall heuristic applies. The same while
+ * it moves with nothing running.
+ */
+function turnIsKnown(snapshot: TerminalTelemetrySnapshot): boolean {
+  return snapshot.chat_alive === true || (!snapshot.pty_alive && snapshot.moving === true);
+}
+
 export function deriveTelemetryStatus(
   snapshot: TerminalTelemetrySnapshot,
   nowMs = Date.now(),
@@ -291,8 +310,15 @@ export function deriveTelemetryStatus(
         ? DEFAULT_KIMI_STALL_MS
         : DEFAULT_CLAUDE_STALL_MS);
 
-  if (!snapshot.pty_alive) {
+  if (!isLive(snapshot)) {
     return "exited";
+  }
+
+  // In a chat, or between a chat and a terminal, the turn is known, not guessed.
+  if (turnIsKnown(snapshot)) {
+    if (snapshot.turn_state === "turn_complete" && snapshot.last_hook_error) return "error";
+    if (snapshot.turn_state === "turn_complete" && snapshot.assignment_id && !snapshot.result_exists) return "awaiting_contract";
+    return isActiveTurnState(snapshot.turn_state) || snapshot.turn_state === "awaiting_input" ? "progressing" : "idle";
   }
 
   // The agent printed that its turn failed (T-107): signed out, model, quota, service.
@@ -433,6 +459,11 @@ export function deriveTelemetryTaskStatus(
   nowMs = Date.now(),
   sessionHeartbeatMs = DEFAULT_SESSION_HEARTBEAT_MS,
 ): { status: TelemetryTaskStatus; source: TelemetryTaskStatusSource } {
+  if (turnIsKnown(snapshot)) {
+    const running = isActiveTurnState(snapshot.turn_state) || snapshot.turn_state === "awaiting_input";
+    return { status: running ? "running" : "idle", source: "turn_state" };
+  }
+
   if (snapshot.active_tool_calls > 0) {
     return { status: "running", source: "active_tool_calls" };
   }
@@ -507,6 +538,36 @@ export function claudeSubagentActive(sessionFile: string | undefined, nowMs: num
     }
   }
   return false;
+}
+
+const CLAUDE_BG_TAIL_BYTES = 256 * 1024;
+
+/**
+ * Reads the tail of a Claude Code `.jsonl` transcript for active background
+ * tasks/shells/monitors that haven't emitted a `<task-notification>` completion.
+ */
+export function claudeTranscriptBackgroundJobs(sessionFile: string | undefined): ActivityJob[] {
+  if (!sessionFile?.endsWith(".jsonl")) return [];
+  let fd: number | null = null;
+  try {
+    const size = fs.statSync(sessionFile).size;
+    if (size === 0) return [];
+    const readSize = Math.min(CLAUDE_BG_TAIL_BYTES, size);
+    const buf = Buffer.alloc(readSize);
+    fd = fs.openSync(sessionFile, "r");
+    fs.readSync(fd, buf, 0, readSize, size - readSize);
+    return parseClaudeTranscriptBackgroundJobs(buf.toString("utf8"));
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error on read-only handle.
+      }
+    }
+  }
 }
 
 const HEAD_LINES_FOR_FIRST_PROMPT = 40;
@@ -656,6 +717,8 @@ export function maskProcess<T extends object>(process: T): T {
 }
 
 const COMPACT_PENDING_MS = 5 * 60_000;
+/** A subagent that never said it finished, not heard from for this long, isn't counted as working. */
+const SUBAGENT_SILENT_MS = 10 * 60_000;
 /** How often a Codex thread's name is read from Codex's state database (T-87). */
 const CODEX_TITLE_READ_MS = 5_000;
 
@@ -678,6 +741,8 @@ export class TelemetryService {
   private readonly onUserPrompt?: (terminalId: string, prompt: { text: string; sessionId: string | null }) => void;
   private readonly onToolUse?: (terminalId: string, tool: string, at: string) => void;
   private readonly onSessionLinked?: (terminalId: string, session: SessionLink) => void;
+  private readonly readProcesses: (shellPid: number) => Promise<ProcessSnapshot>;
+  private readonly readListening: (pids: readonly number[]) => Promise<Set<number>>;
 
   constructor(options?: {
     eventLimit?: number;
@@ -701,6 +766,9 @@ export class TelemetryService {
     onSessionLinked?: (terminalId: string, session: SessionLink) => void;
     /** Reads a Codex thread's own name; Codex's state database unless a test gives one. */
     codexTitleReader?: (sessionId: string) => string | null;
+    /** Reads what runs under a terminal's process; `ps` unless a test gives one. */
+    readProcesses?: (shellPid: number) => Promise<ProcessSnapshot>;
+    readListeningPids?: (pids: readonly number[]) => Promise<Set<number>>;
   }) {
     this.eventLimit = options?.eventLimit ?? DEFAULT_EVENT_LIMIT;
     this.now = options?.now ?? Date.now;
@@ -717,6 +785,8 @@ export class TelemetryService {
     this.onUserPrompt = options?.onUserPrompt;
     this.onToolUse = options?.onToolUse;
     this.onSessionLinked = options?.onSessionLinked;
+    this.readProcesses = options?.readProcesses ?? getProcessSnapshot;
+    this.readListening = options?.readListeningPids ?? readListeningPids;
     this.codexTitleReader = options?.codexTitleReader ?? ((sessionId) => readCodexThreadTitle(sessionId));
   }
 
@@ -729,6 +799,7 @@ export class TelemetryService {
       input.assignmentId ?? state.snapshot.assignment_id;
     state.snapshot.repo_path = input.repoPath ?? state.snapshot.repo_path;
     if (input.agentTerminal !== undefined) state.agentTerminal = input.agentTerminal;
+    if (input.moving !== undefined) state.snapshot.moving = input.moving;
     if (input.ptyId !== undefined) {
       if (state.ptyId !== null && state.ptyId !== input.ptyId) {
         this.ptyToTerminal.delete(state.ptyId);
@@ -823,6 +894,9 @@ export class TelemetryService {
     const since = Date.parse(input.at ?? "");
     state.ptySince = Number.isFinite(since) ? since : this.now();
     this.endTurnOfAnotherProcess(state);
+    // What ran under the last process isn't this one's.
+    state.openSubagents.clear();
+    state.snapshot.descendant_processes = [];
     this.ptyToTerminal.set(input.ptyId, input.terminalId);
     this.appendEvent(state, input.at, "pty", "pty_created", {
       pty_id: input.ptyId,
@@ -912,7 +986,11 @@ export class TelemetryService {
     state.activeToolCalls.clear();
     state.lastTerminalTurnAtMs = null;
     state.snapshot.pty_alive = false;
-    state.snapshot.exit_code = exitCode;
+    state.openSubagents.clear();
+    // Stopped so its agent can go on in the chat: its turn ends here, and how
+    // the process went isn't news.
+    if (state.snapshot.moving) this.endTurnOfAnotherProcess(state);
+    state.snapshot.exit_code = state.snapshot.moving || state.snapshot.chat_alive ? undefined : exitCode;
     state.snapshot.active_tool_calls = 0;
     state.snapshot.foreground_tool = undefined;
     this.stopProcessPolling(state);
@@ -931,6 +1009,99 @@ export class TelemetryService {
       return;
     }
     this.recordPtyExit(terminalId, exitCode, at);
+  }
+
+  /**
+   * A chat's agent started or stopped. `moving` on the way out says another
+   * process is expected: set in the same change, so nobody sees it closed
+   * in between.
+   */
+  recordChatRuntime(terminalId: string, live: boolean, options?: { moving?: boolean }): void {
+    if (!live && !this.terminals.has(terminalId)) return;
+    const state = this.ensureState(terminalId);
+    if (!live && !state.snapshot.chat_alive && options?.moving === undefined) return;
+    state.chatTurn = null;
+    state.openSubagents.clear();
+    if (live) {
+      state.snapshot.exit_code = undefined;
+      state.snapshot.output_failure = undefined;
+      state.snapshot.last_hook_error = undefined;
+      state.snapshot.last_hook_error_details = undefined;
+    }
+    this.endTurnOfAnotherProcess(state);
+    state.snapshot.chat_alive = live;
+    if (options?.moving !== undefined) state.snapshot.moving = options.moving;
+    this.appendEvent(state, isoNow(this.now), "session", live ? "chat_started" : "chat_stopped", {});
+    this.updateDerivedStatus(state, { force: true });
+  }
+
+  /** A chat's turn changed, as its engine knows it. */
+  recordChatTurn(terminalId: string, turn: ChatTurn): void {
+    const state = this.terminals.get(terminalId);
+    if (!state?.snapshot.chat_alive) return;
+    const at = isoNow(this.now);
+    const began = turn.state !== "ended" && (state.chatTurn === null || state.chatTurn.state === "ended");
+    state.chatTurn = turn;
+    if (began) {
+      state.snapshot.turn_started_at = at;
+      state.snapshot.last_reply = undefined;
+      state.snapshot.last_hook_error = undefined;
+      state.snapshot.last_hook_error_details = undefined;
+    }
+    state.snapshot.last_meaningful_progress_at = at;
+    this.appendEvent(state, at, "session", "chat_turn", { state: turn.state, ...(turn.state === "ended" ? { outcome: turn.outcome } : {}) });
+    this.updateDerivedStatus(state, { force: true });
+  }
+
+  /** Whether it's between two processes: see `moving` in shared/telemetry.ts. */
+  setMoving(terminalId: string, moving: boolean): void {
+    const state = this.terminals.get(terminalId);
+    if (!state || (state.snapshot.moving === true) === moving) return;
+    state.snapshot.moving = moving;
+    this.updateDerivedStatus(state, { force: true });
+  }
+
+  /** True when the user has unsent typed input sitting in this terminal's prompt. */
+  hasDraftPending(terminalId: string): boolean {
+    return this.terminals.get(terminalId)?.draftPending === true;
+  }
+
+  /**
+   * What an agent in a terminal left running: the commands under its process
+   * (with TCP listening-port service hint), Claude's subagents & transcript
+   * background tasks (`<task-notification>`), and OpenCode's DB-tracked active jobs.
+   */
+  backgroundJobs(terminalId: string): ActivityJob[] {
+    const state = this.terminals.get(terminalId);
+    if (!state?.snapshot.pty_alive) return [];
+    const { provider, descendant_processes, session_file, session_id } = state.snapshot;
+    const extraJobs: ActivityJob[] = [];
+    const nowMs = this.now();
+    for (const [id, agent] of state.openSubagents) {
+      if (nowMs - agent.at > SUBAGENT_SILENT_MS) state.openSubagents.delete(id);
+      else extraJobs.push({ name: agent.type ? `${agent.type} subagent` : "a subagent", class: "finite" });
+    }
+    if (provider === "claude") {
+      if (state.openSubagents.size === 0 && claudeSubagentActive(session_file, nowMs)) {
+        extraJobs.push({ name: "a subagent", class: "finite" });
+      }
+      extraJobs.push(...claudeTranscriptBackgroundJobs(session_file));
+    } else if (provider === "opencode" && session_file && session_id) {
+      extraJobs.push(...readOpenCodeActiveTerminalJobs(session_file, session_id));
+    }
+    return classifyTerminalJobs({
+      provider,
+      descendants: descendant_processes,
+      listeningPids: state.listeningPids,
+      extraJobs,
+    });
+  }
+
+  /** Looks at what runs under a terminal now, rather than at the next poll. */
+  async refreshProcesses(terminalId: string): Promise<void> {
+    const state = this.terminals.get(terminalId);
+    if (!state?.snapshot.pty_alive || state.shellPid === null) return;
+    await this.pollProcesses(terminalId, state.shellPid);
   }
 
   /**
@@ -1450,7 +1621,7 @@ export class TelemetryService {
   anyTerminalRunning(): boolean {
     const nowMs = this.now();
     for (const state of this.terminals.values()) {
-      if (!state.snapshot.pty_alive) continue;
+      if (!hasRuntime(state.snapshot)) continue;
       if (state.snapshot.task_status === "running") return true;
       if (state.snapshot.provider === "claude" && claudeSubagentActive(state.snapshot.session_file, nowMs)) return true;
     }
@@ -1464,7 +1635,7 @@ export class TelemetryService {
   sessionsHeldByOthers(provider: string, terminalId: string | null): Set<string> {
     const held = new Set<string>();
     for (const [id, state] of this.terminals) {
-      if (id === terminalId || !state.snapshot.pty_alive) continue;
+      if (id === terminalId || !isLive(state.snapshot)) continue;
       if (state.snapshot.provider === provider && state.snapshot.session_id) held.add(state.snapshot.session_id);
     }
     return held;
@@ -1474,8 +1645,8 @@ export class TelemetryService {
   axiomWorkers(): Array<{ terminalId: string; workflowId: string; assignmentId: string; repoPath: string }> {
     const out: Array<{ terminalId: string; workflowId: string; assignmentId: string; repoPath: string }> = [];
     for (const [id, state] of this.terminals) {
-      const { workflow_id, assignment_id, repo_path, pty_alive } = state.snapshot;
-      if (!pty_alive || !workflow_id || !assignment_id || !repo_path) continue;
+      const { workflow_id, assignment_id, repo_path } = state.snapshot;
+      if (!hasRuntime(state.snapshot) || !workflow_id || !assignment_id || !repo_path) continue;
       out.push({ terminalId: id, workflowId: workflow_id, assignmentId: assignment_id, repoPath: repo_path });
     }
     return out;
@@ -1485,8 +1656,8 @@ export class TelemetryService {
   agentsIn(worktreePath: string, exceptTerminalId: string): Array<{ terminalId: string; provider: string; running: boolean }> {
     const out: Array<{ terminalId: string; provider: string; running: boolean }> = [];
     for (const [id, state] of this.terminals) {
-      const { pty_alive, provider, worktree_path, task_status } = state.snapshot;
-      if (id === exceptTerminalId || !pty_alive || provider === "unknown" || worktree_path !== worktreePath) continue;
+      const { provider, worktree_path, task_status } = state.snapshot;
+      if (id === exceptTerminalId || !hasRuntime(state.snapshot) || provider === "unknown" || worktree_path !== worktreePath) continue;
       out.push({ terminalId: id, provider, running: task_status === "running" });
     }
     return out;
@@ -1636,6 +1807,8 @@ export class TelemetryService {
         // What a subagent reads still reaches the agent that asked for it.
         this.onToolUse?.(terminalId, event.tool_name, at);
       }
+      const agent = state.openSubagents.get(event.agent_id);
+      if (agent) agent.at = this.now();
       this.appendEvent(state, at, "session", "hook_subagent_tool", {
         hook: event.hook_event_name,
         agent_id: event.agent_id,
@@ -1698,6 +1871,8 @@ export class TelemetryService {
         this.appendEvent(state, at, "session", "hook_stop", {
           last_assistant_message: event.last_assistant_message ?? null,
         });
+        // What's still running now is what it left running, not the turn's.
+        if (state.processPollTimer) void this.refreshProcesses(terminalId);
         break;
 
       case "StopFailure":
@@ -1910,6 +2085,11 @@ export class TelemetryService {
         break;
 
       case "SubagentStart":
+        // One started with no turn on is Claude's own helper, not work it was given.
+        if (typeof event.agent_id === "string" && event.agent_id && !turnHasEnded(state.snapshot.turn_state)) {
+          const type = typeof event.agent_type === "string" && event.agent_type ? maskSecrets(event.agent_type).slice(0, 60) : null;
+          state.openSubagents.set(event.agent_id, { type, at: this.now() });
+        }
         state.snapshot.last_meaningful_progress_at = at;
         this.appendEvent(state, at, "session", "hook_subagent_start", {
           agent_id: event.agent_id ?? null,
@@ -1918,6 +2098,7 @@ export class TelemetryService {
         break;
 
       case "SubagentStop":
+        if (typeof event.agent_id === "string") state.openSubagents.delete(event.agent_id);
         // A tool call that began after the turn ended, with no prompt, was
         // the subagent's (Claude's after-turn helper), even when the hook
         // didn't say so; it won't report finishing, and the turn is over.
@@ -2020,6 +2201,9 @@ export class TelemetryService {
       shellPid: registration?.shellPid ?? null,
       agentTerminal: registration?.agentTerminal ?? false,
       outputScanner: null,
+      chatTurn: null,
+      openSubagents: new Map(),
+      listeningPids: new Set(),
       snapshot: buildBaseSnapshot(
         registration ?? {
           terminalId,
@@ -2167,6 +2351,7 @@ export class TelemetryService {
     state: TerminalState,
     options?: { force?: boolean },
   ): void {
+    if (state.snapshot.chat_alive) this.applyChatTurn(state);
     const prev = state.snapshot.derived_status;
     const prevTurn = state.snapshot.turn_state;
     const prevTool = state.snapshot.foreground_tool;
@@ -2202,6 +2387,63 @@ export class TelemetryService {
     }
   }
 
+  /**
+   * In a chat the engine's word stands: hooks, session files and the
+   * waiting-for-you timer also write the turn, and can be late, or wrong
+   * about a turn that failed and is about to be tried again.
+   */
+  private applyChatTurn(state: TerminalState): void {
+    const turn = state.chatTurn;
+    const snapshot = state.snapshot;
+    if (turn === null) {
+      this.endTurnOfAnotherProcess(state);
+      return;
+    }
+    if (turn.state === "active") {
+      if (!isActiveTurnState(snapshot.turn_state)) snapshot.turn_state = "in_turn";
+      return;
+    }
+    if (turn.state === "waiting_human") {
+      snapshot.turn_state = "awaiting_input";
+      return;
+    }
+    this.clearTurnTools(state);
+    snapshot.turn_state = turn.outcome === "aborted" ? "turn_aborted" : "turn_complete";
+    snapshot.last_hook_error = turn.outcome === "error" ? maskSecrets(turn.error ?? "unknown") : undefined;
+    if (turn.outcome !== "error") snapshot.last_hook_error_details = undefined;
+  }
+
+  private async pollProcesses(terminalId: string, shellPid: number): Promise<void> {
+    try {
+      const snapshot = await this.readProcesses(shellPid);
+      // Another process took its place while we looked.
+      const state = this.terminals.get(terminalId);
+      if (!state || state.shellPid !== shellPid) return;
+      // Only probe listening TCP ports when there is at least one shell-wrapper
+      // background job under this terminal (zero overhead when idle).
+      const hasShellJobs = snapshot.descendantProcesses.some(
+        (p) => shellJobCommandFor(state.snapshot.provider, p.command) !== null,
+      );
+      if (hasShellJobs) {
+        const directListening = await this.readListening(snapshot.descendantProcesses.map((p) => p.pid)).catch(() => new Set<number>());
+        if (this.terminals.get(terminalId)?.shellPid !== shellPid) return;
+        state.listeningPids = listeningAncestorPids(snapshot.descendantProcesses, directListening);
+      } else {
+        state.listeningPids = new Set();
+      }
+      this.recordProcessSnapshot(terminalId, {
+        descendantProcesses: snapshot.descendantProcesses.map((process) => ({
+          pid: process.pid,
+          command: process.command,
+          cli_type: process.cliType,
+        })),
+        foregroundTool: snapshot.foregroundTool,
+      });
+    } catch {
+      // `ps` failed: the next poll looks again.
+    }
+  }
+
   private startProcessPolling(terminalId: string, shellPid: number): void {
     if (this.processPollIntervalMs <= 0) {
       return;
@@ -2210,22 +2452,9 @@ export class TelemetryService {
     this.stopProcessPolling(state);
     state.shellPid = shellPid;
     state.snapshot.shell_pid = shellPid;
-    const poll = async () => {
-      try {
-        const snapshot = await getProcessSnapshot(shellPid);
-        this.recordProcessSnapshot(terminalId, {
-          descendantProcesses: snapshot.descendantProcesses.map((process) => ({
-            pid: process.pid,
-            command: process.command,
-            cli_type: process.cliType,
-          })),
-          foregroundTool: snapshot.foregroundTool,
-        });
-      } catch {}
-    };
-    void poll();
+    void this.pollProcesses(terminalId, shellPid);
     state.processPollTimer = setInterval(() => {
-      void poll();
+      void this.pollProcesses(terminalId, shellPid);
     }, this.processPollIntervalMs);
   }
 
@@ -2370,18 +2599,23 @@ export class TelemetryService {
   private endTurnOfAnotherProcess(state: TerminalState): void {
     const turn = state.snapshot.turn_state;
     if (!isActiveTurnState(turn) && turn !== "awaiting_input") return;
+    this.clearTurnTools(state);
+    state.lastTerminalTurnAtMs = this.now();
+    state.snapshot.turn_state = "turn_aborted";
+  }
+
+  /** The turn is over: no tool of it is running or waiting for you. */
+  private clearTurnTools(state: TerminalState): void {
     if (state.awaitingInputTimer) {
       clearTimeout(state.awaitingInputTimer);
       state.awaitingInputTimer = null;
     }
     state.pendingPreToolUse = false;
     state.activeToolCalls.clear();
-    state.lastTerminalTurnAtMs = this.now();
     state.snapshot.pending_tool_use_at = undefined;
     state.snapshot.active_tool_calls = 0;
     state.snapshot.foreground_tool = undefined;
     state.snapshot.turn_started_at = undefined;
-    state.snapshot.turn_state = "turn_aborted";
   }
 
   private replaySessionTail(state: TerminalState): void {
@@ -2584,7 +2818,7 @@ export class TelemetryService {
         sessionId: snap.session_id,
         projectDir: snap.worktree_path,
         filePath: snap.session_file,
-        isLive: snap.pty_alive,
+        isLive: isLive(snap),
         isManaged: true,
         status: this.mapTurnStateToStatus(snap.turn_state, snap.derived_status),
         currentTool: snap.foreground_tool,

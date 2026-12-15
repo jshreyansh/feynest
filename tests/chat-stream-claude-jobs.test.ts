@@ -205,7 +205,6 @@ function engineWithClaude() {
     spawn: () => child as unknown as ChildProcessWithoutNullStreams,
     prepare: async () => ({ command: "claude", bridgeArgs: [], env: {} }),
     onEvent: (_id, event) => events.push(event),
-    onTurnEnded: () => {},
     now: () => new Date("2026-11-30T10:00:00Z"),
     log: (line) => logged.push(line),
   });

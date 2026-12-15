@@ -1,3 +1,4 @@
+import { hasRuntime, type LivenessView } from "../shared/agent-activity";
 import { AssignmentManager } from "../axiom/src/assignment/manager";
 import type { AssignmentStatus } from "../axiom/src/assignment/types";
 
@@ -32,12 +33,14 @@ export const NOT_STARTED_AFTER_MS = 20_000;
 /** Whether a working worker is waiting on the user, from its telemetry. */
 export function workerNeedsYou(
   status: AssignmentStatus,
-  snapshot: { pty_alive?: boolean; session_attached?: boolean; turn_state?: string } | null,
+  snapshot: (LivenessView & { session_attached?: boolean; turn_state?: string }) | null,
   waitingFor: number,
 ): boolean {
   if (status !== "pending" && status !== "claimed" && status !== "in_progress") return false;
-  if (!snapshot?.pty_alive) return false;
+  if (!snapshot || !hasRuntime(snapshot)) return false;
   if (snapshot.turn_state === "awaiting_input") return true;
+  // A chat's questions come through its own stream, the ones at the start too.
+  if (snapshot.chat_alive) return false;
   return !snapshot.session_attached && waitingFor >= NOT_STARTED_AFTER_MS;
 }
 

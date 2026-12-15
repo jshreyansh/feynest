@@ -122,10 +122,20 @@ export class WireAsks {
     void this.deps.answer(ask, `[${ask.targetTitle} (terminal ${ask.targetId}) didn't get ${about(ask)}: it was discarded before it was delivered.]`);
   }
 
-  /** The target's turn ended: if it was answering, send the answer back. */
-  async turnEnded(targetId: string): Promise<void> {
+  /**
+   * The target's turn ended: if it was answering, send the answer back.
+   * `failed` is why, when the turn failed: the last thing it said is then
+   * from before the question, and isn't an answer to it.
+   */
+  async turnEnded(targetId: string, failed?: string): Promise<void> {
     const ask = this.active.get(targetId);
     if (!ask) return;
+    if (failed) {
+      this.active.delete(targetId);
+      this.deps.changed();
+      await this.deps.answer(ask, `[${ask.targetTitle} (terminal ${ask.targetId}) couldn't answer ${about(ask)}: its turn failed (${envelopePreview(failed, 200)}).]`);
+      return;
+    }
     let reply: ReplyRead = { status: "mid-task" };
     for (let attempt = 1; attempt <= ANSWER_READ_ATTEMPTS; attempt += 1) {
       await this.deps.wait(ANSWER_SETTLE_MS);

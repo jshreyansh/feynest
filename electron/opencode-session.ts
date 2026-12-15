@@ -6,6 +6,7 @@ import type {
   NormalizedSessionTelemetryEvent,
   TelemetryProvider,
 } from "../shared/telemetry.ts";
+import type { ActivityJob } from "../shared/agent-activity.ts";
 import type { ReplyExtraction } from "../shared/agent-reply.ts";
 import {
   isFailedToolResult,
@@ -632,6 +633,81 @@ export function readOpenCodeFinalReply(dbPath: string, sessionId: string): Reply
     }
     return finalReplyFromOpenCodeMessages(messages, parts);
   });
+}
+
+/**
+ * Reads running background jobs/shells for an OpenCode terminal session from
+ * its SQLite DB (T-108 Phase 3). Supports both v2 (`session_message` tool parts
+ * and synthetic shell notifications) and v1 (`part` table with `status: running`).
+ */
+export function readOpenCodeActiveTerminalJobs(dbPath: string, sessionId: string): ActivityJob[] {
+  if (!dbPath || !sessionId) return [];
+  const found = withOpenCodeDb(dbPath, (db) => {
+    const active = new Map<string, ActivityJob>();
+    const labelOf = (tool: string, input: Record<string, unknown> | null): string => {
+      const raw =
+        (typeof input?.description === "string" && input.description) ||
+        (typeof input?.command === "string" && input.command) ||
+        tool;
+      const line = raw.replace(/\s+/g, " ").trim();
+      return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line || "a background command";
+    };
+    const classOf = (tool: string): ActivityJob["class"] =>
+      tool === "task" || tool === "agent" || tool === "subagent" ? "finite" : "unknown";
+
+    if (isOpenCodeV2(db)) {
+      const rows = db
+        .prepare("SELECT id, type, data FROM session_message WHERE session_id = ? ORDER BY seq DESC LIMIT 200")
+        .all(sessionId) as Array<{ id?: string; type?: string; data?: string }>;
+      const endedShells = new Set<string>();
+      for (const row of rows) {
+        const parsed = safeParseObject(row.data);
+        if (!parsed) continue;
+        if (row.type === "synthetic" && parsed.source === "shell") {
+          const shellId = typeof parsed.shellId === "string" ? parsed.shellId : typeof parsed.id === "string" ? parsed.id : null;
+          if (shellId && (parsed.status === "completed" || parsed.status === "failed" || parsed.status === "exited" || typeof parsed.exitCode === "number")) {
+            endedShells.add(shellId);
+          }
+          continue;
+        }
+        const parts = Array.isArray(parsed.parts) ? parsed.parts : [parsed];
+        for (const p of parts) {
+          const part = getObject(p);
+          if (!part || part.type !== "tool") continue;
+          const tool = typeof part.tool === "string" ? part.tool.toLowerCase() : "";
+          if (!["bash", "shell", "task", "agent", "subagent"].includes(tool)) continue;
+          const state = getObject(part.state);
+          const status = typeof state?.status === "string" ? state.status.toLowerCase() : "";
+          const callId = (typeof part.callID === "string" && part.callID) || (typeof part.id === "string" && part.id) || row.id || "";
+          if (status === "running" || status === "pending") {
+            if (!callId || !endedShells.has(callId)) {
+              const name = labelOf(tool, getObject(state?.input));
+              active.set(callId || name, { name, class: classOf(tool) });
+            }
+          }
+        }
+      }
+      return [...active.values()];
+    }
+
+    // v1 schema: `part` table
+    const rows = db
+      .prepare("SELECT id, data FROM part WHERE session_id = ? ORDER BY time_created DESC LIMIT 200")
+      .all(sessionId) as Array<{ id?: string; data?: string }>;
+    for (const row of rows) {
+      const part = safeParseObject(row.data);
+      if (!part || part.type !== "tool") continue;
+      const tool = typeof part.tool === "string" ? part.tool.toLowerCase() : "";
+      if (!["bash", "shell", "task", "agent", "subagent"].includes(tool)) continue;
+      const state = getObject(part.state);
+      const status = typeof state?.status === "string" ? state.status.toLowerCase() : "";
+      if (status !== "running" && status !== "pending") continue;
+      const name = labelOf(tool, getObject(state?.input));
+      active.set(row.id || name, { name, class: classOf(tool) });
+    }
+    return [...active.values()];
+  });
+  return found ?? [];
 }
 
 export function resolveOpenCodeSessionFile(

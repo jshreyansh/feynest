@@ -59,6 +59,7 @@ test("a tile goes to the chat with the session its terminal just reported, and b
   const { moveManagerToChat, moveManagerToTerminal } = await import("../src/actions/managerChatMode");
   const previous = useProjectStore.getState();
   const started: Array<string | null> = [];
+  const expected: string[] = [];
   let chatSession: string | null = null;
   (window as unknown as { feynest: unknown }).feynest = {
     chat: {
@@ -68,6 +69,9 @@ test("a tile goes to the chat with the session its terminal just reported, and b
       },
       snapshot: async () => ({ events: [], running: true, sessionId: chatSession }),
       stop: async () => {},
+      expectMove: async (id: string) => {
+        expected.push(id);
+      },
     },
   };
   try {
@@ -93,6 +97,7 @@ test("a tile goes to the chat with the session its terminal just reported, and b
 
     await moveManagerToChat("c1");
     assert.deepEqual(started, ["said-hey"], "the chat resumes the terminal's conversation");
+    assert.deepEqual(expected, ["c1"], "main heard it was moving before its process stopped");
 
     // The chat went on in a session of its own; the terminal resumes that one.
     chatSession = "chat-session";

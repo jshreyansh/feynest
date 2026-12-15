@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { AppWindow, ArrowUpRight, Bot, Check, ChevronDown, ChevronUp, Clock, Eye, Square, SquareCheck, Terminal, X, type LucideIcon } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
+import { classOfJob } from "../../../shared/agent-activity";
 import { AgentOrbit } from "../../components/AgentOrbit";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { goToTerminal, openTask } from "../../tasks/taskActions";
@@ -277,7 +278,7 @@ function meta(item: BarItem, agentName: string, now: number, t: Dict): ReactNode
   const took = itemDuration(item, now);
   if (took) out.push(took);
   if (job.detail) out.push(job.detail);
-  if (job.state === "running" && !job.awaited && item.kind === "shell") out.push(t.jobBar.leftRunning);
+  if (job.state === "running" && (classOfJob(job) === "service" || (!job.awaited && item.kind === "shell"))) out.push(t.jobBar.leftRunning);
   if (job.connectionLost) out.push(job.connectionLost === "restart" ? t.jobBar.restarted : t.jobBar.disconnected);
   else if (job.cutOff) out.push(t.jobBar.cutOff);
   else if (job.state === "stopped") out.push(t.jobBar.stopped);

@@ -9,6 +9,7 @@ import { ChatEngine, appendEvent, chatAgentCommand, chatSettingsChange, keptMode
 import { FALLBACK_DISABLED } from "../shared/chat-failure";
 import type { ChatEvent } from "../shared/chat-events";
 import type { ChatJob } from "../shared/chat-jobs";
+import type { ChatTurn } from "../shared/agent-activity";
 import { replayChat } from "../shared/chat-transcript";
 
 /** What Feynest wrote to Claude after asking what it offers (the initialize request it sends at start). */
@@ -53,6 +54,7 @@ function setup(
   const spawned: Array<{ command: string; args: readonly string[]; cwd?: string; env?: Record<string, string> }> = [];
   const events: ChatEvent[] = [];
   const turnsEnded: Array<string | null> = [];
+  const turns: ChatTurn[] = [];
   const engine = new ChatEngine({
     spawn: (command, args, options) => {
       spawned.push({ command, args, cwd: options.cwd as string, env: options.env as Record<string, string> });
@@ -60,14 +62,17 @@ function setup(
     },
     prepare: async (req) => ({ command: req.agent, bridgeArgs: ["--mcp-config", "/tmp/feynest-mcp-t1.json"], env: { FEYNEST_TERMINAL_ID: req.terminalId } }),
     onEvent: (_id, event) => events.push(event),
-    onTurnEnded: (_id, session) => turnsEnded.push(session),
+    onTurn: (id, turn) => {
+      turns.push(turn);
+      if (turn.state === "ended") turnsEnded.push(engine.sessionIdOf(id));
+    },
     now: () => new Date("2026-10-17T12:00:00Z"),
     log: (line) => logged.push(line),
     ...(loadHistory ? { loadHistory } : {}),
     ...deps,
   });
   const started = engine.start({ terminalId: "t1", agent, cwd: "/repo", sessionId });
-  return { child, spawned, events, turnsEnded, engine, started, logged };
+  return { child, spawned, events, turns, turnsEnded, engine, started, logged };
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));

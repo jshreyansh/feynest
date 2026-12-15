@@ -257,8 +257,8 @@ export interface AskDeliveryDeps extends Pick<WireMessageDeps, "wiresOf" | "puls
     text: string;
     ask: { id: string; askerId: string; askerTitle: string; targetTitle: string; question: string } | null;
   }) => Promise<{ ok: boolean; detail?: string; queued?: boolean; waiting?: number }>;
-  /** Whether this kind of agent's reply can be read back from its transcript. */
-  answersComeBack: (terminalType: string) => boolean;
+  /** Whether this kind of agent's reply can be read back from its transcript or chat engine. */
+  answersComeBack: (terminalType: string, targetId?: string) => boolean;
 }
 
 /** Backs the ask MCP tool: a question whose answer comes back to the asker. */
@@ -273,7 +273,7 @@ export async function askAlongWire(deps: AskDeliveryDeps, senderId: string, body
     fail(403, "asker_is_a_shell", "A shell can't receive an answer: it would run it as a command. Use send_to_connected to send the message.");
   }
   const end = oneTarget(wires.ends, input.to, "ask");
-  const comesBack = deps.answersComeBack(end.terminalType!);
+  const comesBack = deps.answersComeBack(end.terminalType!, end.id);
   const id = deps.newId();
   const text = comesBack
     ? questionText(wires.sender, question)

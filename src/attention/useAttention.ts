@@ -8,6 +8,7 @@ import type { AttentionNotice, AttentionTarget } from "../../shared/attention";
 import { findTerminal } from "../actions/terminalLookup";
 import { useT } from "../i18n/useT";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import { useChatDockStore } from "../stores/chatDockStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
@@ -33,10 +34,18 @@ function placeOf(terminalId: string) {
   };
 }
 
+/** The manager's chat is open beside whatever else is on screen. */
+function inManagerChat(terminalId: string): boolean {
+  const { open, face } = useChatDockStore.getState();
+  const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
+  return open && face === "chat" && canvases.find((c) => c.id === activeCanvasId)?.workspaceManagerTerminalId === terminalId;
+}
+
 /** They already have this agent or task in front of them, so a toast would say nothing new. */
 function isViewing(target: AttentionTarget): boolean {
   const { mode, openNode } = useWorkdeskViewStore.getState();
   if (target.kind === "terminal") {
+    if (inManagerChat(target.terminalId)) return true;
     if (mode === "grid") return openNode?.kind === "terminal" && openNode.id === target.terminalId;
     return !!findTerminal(target.terminalId)?.terminal.focused;
   }

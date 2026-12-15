@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { eventsForTransition, NodeEventLog, type NodeSnapshotView } from "../electron/node-events.ts";
+import { claude, rig, settle } from "./agent-activity-rig.ts";
 
 const alive = (fields: Partial<NodeSnapshotView>): NodeSnapshotView => ({ pty_alive: true, ...fields });
 const kinds = (prev: NodeSnapshotView | undefined, next: NodeSnapshotView) =>
@@ -115,4 +116,53 @@ test("a wait without a cursor waits from now, not from launch", async () => {
   log.append("terminal:a", "turn_started");
   const page = await waiting;
   assert.deepEqual(page.events.map((e) => e.kind), ["turn_started"]);
+});
+
+// The same events from a chat, whose agent has no PTY: its engine, the
+// activity tracker and telemetry are the real ones (agent-activity-rig.ts).
+test("a chat's turn starts, waits for you and ends, as a terminal's does", async (t) => {
+  const x = rig(t);
+  await x.startChat();
+  assert.deepEqual(x.kinds(), [], "starting isn't a turn, or a closing");
+  x.engine.send(x.id, "push it");
+  assert.deepEqual(x.kinds(), ["turn_started"]);
+  x.agent().print(claude.asks);
+  await settle();
+  assert.deepEqual(x.kinds(), ["turn_started", "waiting_for_human"]);
+  assert.equal(x.tracker.busyState("claude", x.id), "busy");
+  x.engine.answer(x.id, "r1", "allow_once");
+  await settle();
+  x.agent().print(claude.says("Pushed."));
+  x.agent().print(claude.done);
+  await settle();
+  assert.deepEqual(x.kinds(), ["turn_started", "waiting_for_human", "turn_completed"]);
+  assert.equal(x.tracker.busyState("claude", x.id), "idle");
+});
+
+test("a chat's turn that fails for good is errored, not completed, and one you stop is aborted", async (t) => {
+  const x = rig(t);
+  await x.startChat();
+  x.engine.send(x.id, "hi");
+  x.agent().print(claude.failed("401 Invalid authentication credentials"));
+  await settle();
+  const kinds = x.kinds();
+  assert.equal(kinds.length, 2, kinds.join(", "));
+  assert.match(kinds[1], /^errored:.*401/);
+
+  const stopped = rig(t);
+  await stopped.startChat();
+  stopped.engine.send(stopped.id, "hi");
+  await stopped.engine.stopAndWait(stopped.id);
+  assert.deepEqual(stopped.kinds(), ["turn_started", "turn_completed:aborted"], "and isn't closed while it may start again");
+});
+
+test("a chat that dies mid-turn is errored, then closed when nothing starts it again", async (t) => {
+  const x = rig(t, { windowMs: 20 });
+  await x.startChat();
+  x.engine.send(x.id, "hi");
+  x.agent().emit("exit", 1);
+  assert.match(x.kinds()[1], /^errored/);
+  await settle(20);
+  assert.equal(x.kinds().length, 3);
+  assert.equal(x.kinds()[2], "closed");
 });

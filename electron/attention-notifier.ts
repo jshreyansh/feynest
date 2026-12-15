@@ -1,3 +1,4 @@
+import { isLive, type LivenessView } from "../shared/agent-activity";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -34,6 +35,11 @@ export interface AttentionDeps {
   harnessOf(terminalId: string): string | null;
   /** A manager or Axiom started it. */
   startedByAgent(terminalId: string): boolean;
+  /**
+   * True when an active workdesk manager watch covers this terminal (T-108 Phase 3):
+   * suppresses routine "finished" OS/toast noise while still surfacing waiting/errored.
+   */
+  isWatchedByActiveManager?(terminalId: string): boolean;
   /** Asks the window for the notice's words; it answers through `answer`. */
   requestText(notice: AttentionNotice): void;
   show(notification: { id: string; title: string; body: string; target: AttentionTarget }): void;
@@ -42,7 +48,7 @@ export interface AttentionDeps {
 }
 
 /** The telemetry fields this reads. */
-export interface AttentionSnapshotView {
+export interface AttentionSnapshotView extends LivenessView {
   turn_state?: string;
   pty_alive: boolean;
 }
@@ -102,7 +108,7 @@ export class AttentionNotifier {
     events: ReadonlyArray<{ kind: NodeEventKind; detail?: string }>,
   ): void {
     const isAgent = this.isAgent(terminalId);
-    if (isAgent && snapshot.pty_alive && snapshot.turn_state === "awaiting_input") this.waiting.add(terminalId);
+    if (isAgent && isLive(snapshot) && snapshot.turn_state === "awaiting_input") this.waiting.add(terminalId);
     else this.waiting.delete(terminalId);
     this.updateBadge();
 
@@ -198,6 +204,7 @@ export class AttentionNotifier {
 
   private wantsFinished(terminalId: string): boolean {
     if (!this.prefs.finished) return false;
+    if (this.deps.isWatchedByActiveManager?.(terminalId) && !this.typedTurns.has(terminalId)) return false;
     return !this.deps.startedByAgent(terminalId) || this.prefs.workersFinished || this.typedTurns.has(terminalId);
   }
 

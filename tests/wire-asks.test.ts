@@ -185,3 +185,14 @@ test("a question restored from disk is answered as usual once it's typed in", as
   assert.equal(h.answers.length, 1);
   assert.match(h.answers[0].text, /answered after the restart$/);
 });
+
+test("a turn that failed is no answer: the asker hears why, not the reply from before", async () => {
+  const h = harness(() => ({ status: "ready", text: "Something said before the question." }));
+  h.asks.register(h.ask());
+  h.asks.started("q1");
+  await h.asks.turnEnded("cx", "529 overloaded");
+  assert.equal(h.answers.length, 1);
+  assert.match(h.answers[0].text, /Codex \(terminal cx\) couldn't answer .*its turn failed \(529 overloaded\)/);
+  await h.asks.turnEnded("cx");
+  assert.equal(h.answers.length, 1);
+});

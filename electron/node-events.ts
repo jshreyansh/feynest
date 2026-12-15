@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { isLive, type LivenessView } from "../shared/agent-activity";
+
 /**
  * The node event log (T3.5): an ordered list of worker state changes, so a
  * manager can ask "what changed since I last looked?" and miss nothing
@@ -38,7 +40,7 @@ export interface NodeEvent {
 }
 
 /** The telemetry fields a transition is read from. */
-export interface NodeSnapshotView {
+export interface NodeSnapshotView extends LivenessView {
   task_status?: "running" | "idle" | "unknown";
   turn_state?: string;
   pty_alive: boolean;
@@ -53,14 +55,14 @@ export interface NodeSnapshotView {
  *   agent that asks a question in its reply ends its turn instead, and shows
  *   up as turn_completed.
  * - turn_completed / errored: its turn ended, cleanly or with an error.
- * - closed: its process exited.
+ * - closed: it has no process left, its terminal's or its chat's. One that is
+ *   only moving between the two, or restarting, hasn't closed.
  */
 export function eventsForTransition(
   prev: NodeSnapshotView | undefined,
   next: NodeSnapshotView,
 ): Array<{ kind: NodeEventKind; detail?: string }> {
-  if (prev?.pty_alive && !next.pty_alive) return [{ kind: "closed" }];
-  if (!next.pty_alive) return [];
+  if (!isLive(next)) return prev && isLive(prev) ? [{ kind: "closed" }] : [];
 
   const events: Array<{ kind: NodeEventKind; detail?: string }> = [];
   const wasRunning = prev?.task_status === "running";
@@ -142,7 +144,7 @@ export class NodeEventLog {
   observeSnapshot(terminalId: string, snapshot: NodeSnapshotView): NodeEvent[] {
     const node = `terminal:${terminalId}`;
     const prev = this.lastSnapshot.get(node);
-    if (snapshot.pty_alive) this.lastSnapshot.set(node, { ...snapshot });
+    if (isLive(snapshot)) this.lastSnapshot.set(node, { ...snapshot });
     return eventsForTransition(prev, snapshot).map((e) => this.append(node, e.kind, { detail: e.detail }));
   }
 

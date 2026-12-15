@@ -467,9 +467,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "wait_for_nodes",
     {
-      title: "Wait until a node changes state",
+      title: "Wait briefly until a node changes state",
       description:
-        "Waits, without using any of your turns, until one of the named nodes (or any node, if you name none) changes state, then returns what happened: turn_completed (its turn ended; it may be waiting for its next instruction), waiting_for_human (blocked on a person approving something), errored, closed, or any other kinds you ask for. Returns at once if something already happened after the cursor you pass. Holds at most 30 seconds; on timed_out: true, call again with the returned cursor. Always pass back the cursor from your last call so nothing that happened in between is missed; expired: true means some events were lost. turn_completed means the agent stopped and is idle, not that every background task it started has finished. Works for Claude, Codex, OpenCode and Antigravity terminals; for other agents wait for closed, or ask them to report with emit_event. Open to any agent on its own open workdesk.",
+        "Short blocking wait (at most 30 s) until one of the named nodes (or any node, if you name none) changes state. For anything longer than a few seconds, prefer watch_node (or spawn_terminal with watch: true) instead — watch_node returns immediately so your turn stays free and Feynest wakes you automatically when the worker settles. Returns at once if something already happened after the cursor you pass; on timed_out: true, call again with the returned cursor. Always pass back the cursor from your last call so nothing in between is missed. Open to any agent on its own open workdesk.",
       inputSchema: {
         nodes: z
           .array(z.string())
@@ -509,6 +509,87 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/wait-nodes`,
         { nodes, events, after, timeout_s },
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "watch_node",
+    {
+      title: "Watch a node without blocking (host wakes you when it finishes)",
+      description:
+        "Registers a non-blocking, host-owned watch on a terminal on your open workdesk and returns immediately so your turn stays free (do NOT use sleep loops or schedule timers to poll workers). When the target finishes (`until: \"settled\"` waits until its turn AND finite background jobs finish; `\"turn_end\"` wakes as soon as its turn ends), fails after retries, or closes, Feynest wakes you automatically with one coalesced message. `waiting_for_human` is always shown to the user and only wakes you if you pass `include_waiting: true`. One-shot by default. Manager may watch any terminal on its workdesk; non-managers may watch terminals they started or have a wire to ask.",
+      inputSchema: {
+        id: z.string().describe("Target terminal id, from list_nodes or spawn_terminal."),
+        until: z
+          .enum(["settled", "turn_end"])
+          .optional()
+          .describe('When to wake you: "settled" (default — turn ended and finite background work finished) or "turn_end".'),
+        include_waiting: z
+          .boolean()
+          .optional()
+          .describe("Also wake you if the target stops for human approval/input (default: false; the user is already notified)."),
+      },
+    },
+    async ({ id, until, include_waiting }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) {
+        return textResult("Not running inside a Feynest terminal.");
+      }
+      const result = await apiRequest(
+        "POST",
+        `/terminal/${encodeURIComponent(terminalId)}/watch`,
+        { id, until, include_waiting },
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "unwatch_node",
+    {
+      title: "Cancel an active node watch",
+      description: "Cancels an active watch you registered with watch_node or spawn_terminal(watch: true).",
+      inputSchema: {
+        watch_id: z.string().describe("The watch_id returned by watch_node or spawn_terminal."),
+      },
+    },
+    async ({ watch_id }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) {
+        return textResult("Not running inside a Feynest terminal.");
+      }
+      const result = await apiRequest(
+        "POST",
+        `/terminal/${encodeURIComponent(terminalId)}/unwatch`,
+        { watch_id },
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "report_background",
+    {
+      title: "Declare a background process class (finite job vs service)",
+      description:
+        "Tells Feynest whether a background process you left running is a finite job (`kind: \"finite\"` — e.g. a build or test suite that should hold \"settled\" watches until it finishes) or a long-running service (`kind: \"service\"` — e.g. a dev server or log watcher that should be shown as \"left running\" without blocking watches). Open to any agent on its own open workdesk.",
+      inputSchema: {
+        kind: z.enum(["finite", "service"]).describe('"finite" (ends on its own, holds watches) or "service" (stays running, settles watches as left running).'),
+        label: z.string().describe("Short human-readable label for the background process, e.g. 'Feynest dev server' or 'macOS release build'."),
+        job: z.string().optional().describe("Optional command/job name substring to classify a specific running background process."),
+      },
+    },
+    async ({ kind, label, job }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) {
+        return textResult("Not running inside a Feynest terminal.");
+      }
+      const result = await apiRequest(
+        "POST",
+        `/terminal/${encodeURIComponent(terminalId)}/report-background`,
+        { kind, label, job },
       );
       return textResult(JSON.stringify(result, null, 2));
     },
@@ -1088,16 +1169,18 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
     {
       title: "Get one node's live state",
       description:
-        "Reads live detail on one specific node by kind and id — a terminal's title/status/worktree/startedBy, a browser's current url/title, a note's text, or a task. A terminal also has busy: \"busy\", \"idle\" or \"unknown\", the same check close_node makes. Use busy, not status, to tell whether a worker is mid-task: status follows screen output, so a command that prints nothing shows as waiting. Open to any terminal.",
+        "Reads live detail on one specific node by kind and id — a terminal's title/status/worktree/startedBy, a browser's current url/title, a note's text, or a task. A terminal also reports busy (\"busy\", \"idle\" or \"unknown\", matching close_node), turn (active/waiting_human/ended/unknown), work (none/holding/left_running), jobs, confidence (full/turn_only/process_only), and your active watches on it. Use busy/turn/work, not status, to tell whether a worker is mid-task. Open to any terminal.",
       inputSchema: {
         kind: z.enum(["terminal", "browser", "note", "task"]).describe("Node kind"),
         id: z.string().describe("Node id, from list_nodes"),
       },
     },
     async ({ kind, id }) => {
+      const terminalId = getTerminalId();
+      const query = terminalId ? `?for=${encodeURIComponent(terminalId)}` : "";
       const result = await apiRequest(
         "GET",
-        `/workspace/node/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+        `/workspace/node/${encodeURIComponent(kind)}/${encodeURIComponent(id)}${query}`,
       );
       return textResult(JSON.stringify(result, null, 2));
     },
@@ -1260,9 +1343,13 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
           .describe("Absolute path of one of this workdesk's folders or worktrees to open in (a task's folder, say). Omit for your own folder. Any other path is refused."),
         position: positionSchema,
         connectTo: connectToSchema,
+        watch: z
+          .boolean()
+          .optional()
+          .describe("When true, registers a non-blocking host watch right at spawn so Feynest wakes you when this worker settles (closes the early-finish race)."),
       },
     },
-    async ({ type, prompt, name, folder, position, connectTo }) => {
+    async ({ type, prompt, name, folder, position, connectTo, watch }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Feynest terminal.");
@@ -1270,7 +1357,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/spawn-terminal`,
-        { type, prompt, name, folder, position, connectTo },
+        { type, prompt, name, folder, position, connectTo, ...(watch !== undefined ? { watch } : {}) },
       );
       return textResult(JSON.stringify(result, null, 2));
     },

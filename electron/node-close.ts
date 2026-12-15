@@ -1,4 +1,5 @@
 import type { PromptTargetNode } from "./node-prompt";
+import { isLive, type ActivityJob, type LivenessView } from "../shared/agent-activity";
 
 /**
  * Backs the close_node MCP tool: closing an agent-started terminal or browser
@@ -13,7 +14,7 @@ import type { PromptTargetNode } from "./node-prompt";
 export type BusyState = "busy" | "idle" | "unknown";
 
 /** The telemetry fields the busy check reads. */
-export interface BusySnapshot {
+export interface BusySnapshot extends LivenessView {
   task_status?: "running" | "idle" | "unknown";
   pty_alive: boolean;
   foreground_tool?: string;
@@ -23,23 +24,29 @@ export interface BusySnapshot {
  * Whether a terminal is in the middle of something. An agent's comes from its
  * turn tracking. A shell has no turns, so it is busy while a command runs in
  * it. An agent Feynest can't track (Antigravity today, SHR-108) is unknown.
+ * Work it left running in the background keeps it busy after its turn ends:
+ * closing it would end that too.
  */
 export function busyStateOf(
   terminalType: string | null | undefined,
   snapshot: BusySnapshot | null,
+  runningJobs: readonly ActivityJob[] = [],
 ): BusyState {
   if (!snapshot) return "unknown";
-  // Its process has exited: nothing left to lose.
-  if (!snapshot.pty_alive) return "idle";
+  // It has no process left, in its terminal or its chat: nothing to lose.
+  if (!isLive(snapshot)) return "idle";
   if (terminalType === "shell") return snapshot.foreground_tool ? "busy" : "idle";
-  if (snapshot.task_status === "running") return "busy";
+  if (snapshot.task_status === "running" || runningJobs.length > 0) return "busy";
   if (snapshot.task_status === "idle") return "idle";
   return "unknown";
 }
 
 export interface NodeCloseDeps {
   findNode: (id: string) => Promise<PromptTargetNode | null>;
-  busyState: (node: PromptTargetNode) => BusyState;
+  /** May look at its processes first, so it's asked just before closing. */
+  busyState: (node: PromptTargetNode) => BusyState | Promise<BusyState>;
+  /** What it left running in the background, to say why it's busy. */
+  runningJobs?: (node: PromptTargetNode) => readonly ActivityJob[];
   close: (input: {
     kind: "terminal" | "browser";
     id: string;
@@ -49,6 +56,13 @@ export interface NodeCloseDeps {
 
 function fail(status: number, code: string, message: string): never {
   throw Object.assign(new Error(message), { status, code });
+}
+
+/** Why it's busy, when its turn is over but its background work isn't. */
+function stillRunning(jobs: readonly ActivityJob[]): string {
+  const shown = jobs.slice(0, 3).map((job) => `"${job.name}"`).join(", ");
+  const more = jobs.length > 3 ? ` and ${jobs.length - 3} more` : "";
+  return ` It has work running in the background: ${shown}${more}.`;
 }
 
 export interface NodeCloseOptions {
@@ -113,12 +127,13 @@ export async function closeNode(
   }
 
   if (kind === "terminal" && force !== true) {
-    const state = deps.busyState(node);
+    const state = await deps.busyState(node);
     if (state === "busy") {
+      const jobs = deps.runningJobs?.(node) ?? [];
       fail(
         409,
         "busy",
-        `Terminal "${id}" is in the middle of a task, so it was not closed; closing now would lose that work. Wait for it to finish, or pass force: true.`,
+        `Terminal "${id}" is in the middle of a task, so it was not closed; closing now would lose that work.${jobs.length > 0 ? stillRunning(jobs) : ""} Wait for it to finish, or pass force: true.`,
       );
     }
     if (state === "unknown") {

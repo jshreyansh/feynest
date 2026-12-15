@@ -1,4 +1,5 @@
 import { DEFAULT_CONTEXT_POLICY, contextPolicy, type ContextPolicy } from "../../shared/chat-context";
+import type { ChatTurn } from "../../shared/agent-activity";
 import { EMPTY_TRANSCRIPT, reduceChat, type ChatTranscript } from "../../shared/chat-transcript";
 import { randomUUID } from "node:crypto";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatModelOption, ChatSettings } from "../../shared/chat-events";
@@ -77,8 +78,19 @@ export interface ChatEngineDeps {
   /** The command, Feynest's bridge wiring and environment for this manager. */
   prepare: (request: ChatStartRequest) => Promise<ChatLaunch>;
   onEvent: (terminalId: string, event: ChatEvent) => void;
-  /** A turn ended: telemetry needs to hear it, since stream-json fires no Stop hook. */
-  onTurnEnded?: (terminalId: string, sessionId: string | null) => void;
+  /**
+   * The chat's turn changed: working, waiting for the person, or ended and
+   * how. A failed turn that will be tried again is still being worked on, so
+   * `error` is said once the retries and the fallback are used up. Feynest's
+   * own compactions aren't turns.
+   */
+  onTurn?: (terminalId: string, turn: ChatTurn) => void;
+  /** The chat's agent started, or is gone (stopped or died). */
+  onRuntime?: (terminalId: string, live: boolean) => void;
+  /** The person sent a new message (not a host-delivered wake). */
+  onUserTurn?: (terminalId: string) => void;
+  /** The person pressed Stop on this chat. */
+  onInterrupt?: (terminalId: string) => void;
   /**
    * The session's history from the agent's own record, as chat events: null
    * when there's no record to read. It replaces what the chat held, since
@@ -230,6 +242,16 @@ interface ChatSession {
   retry?: { attempt: number; timer: ReturnType<typeof setTimeout> | null };
   /** It switched to the fallback model for the current message: a second failure isn't chased. */
   fellBack?: boolean;
+  /** `onRuntime` was told its agent is there. */
+  live?: boolean;
+  /** The turn as last told to `onTurn`; null since the agent started. */
+  turnTold?: ChatTurn | null;
+  /** How the last turn ended, told once nothing will try it again. */
+  ended?: Extract<ChatTurn, { state: "ended" }>;
+  /** Above zero while a change is half made, so what's in between isn't told. */
+  turnHold?: number;
+  /** Feynest is stopping it: its exit isn't a failure. */
+  stopping?: boolean;
 }
 
 /** Where a fallback model is kept: per agent, and per custom agent or profile, whose models differ. */
@@ -293,6 +315,29 @@ export function silentStop(watch: TurnWatch | undefined, event: Extract<ChatEven
     ? classifyFailure("The agent's usage limit was reached, so it couldn't answer.", "out_of_quota")
     : { ...classifyFailure(null, "silent_stop"), raw: "The agent ended its turn without saying or doing anything." };
   return { ...event, outcome: "error", error: failure.raw, failure };
+}
+
+function endedAs(event: Extract<ChatEvent, { kind: "turn_ended" }>): Extract<ChatTurn, { state: "ended" }> {
+  if (event.outcome === "success") return { state: "ended", outcome: "ok" };
+  if (event.outcome === "interrupted") return { state: "ended", outcome: "aborted" };
+  return { state: "ended", outcome: "error", error: event.error ?? event.failure?.raw ?? "The turn failed." };
+}
+
+/** Where a chat's turn is; null when there has been none to speak of. */
+function turnNow(session: ChatSession): ChatTurn | null {
+  const { running, approvals, questions } = session.control;
+  if (running) {
+    // A compaction Feynest asked for between turns.
+    if (session.requestedCompaction && !session.turnWatch) return null;
+    return { state: approvals.length > 0 || questions.some((q) => !q.afterTurn) ? "waiting_human" : "active" };
+  }
+  if (session.retry) return { state: "active" };
+  return session.ended ?? null;
+}
+
+function sameTurn(a: ChatTurn | null | undefined, b: ChatTurn): boolean {
+  if (!a || a.state !== b.state) return false;
+  return a.state !== "ended" || b.state !== "ended" || (a.outcome === b.outcome && a.error === b.error);
 }
 
 /** What a replayed history doesn't replace: the agent's own state, not the conversation. */
@@ -465,6 +510,11 @@ export class ChatEngine {
     // A synchronous spawn failure may already have ended this generation.
     if (!ownsSession()) return;
     session.driver = driver;
+    session.live = true;
+    session.turnTold = null;
+    session.ended = undefined;
+    this.deps.onRuntime?.(request.terminalId, true);
+    this.tellTurn(request.terminalId, session);
     // What failed before is behind it: the card goes until something fails again.
     if (session.control.failure || session.control.problem) this.record(request.terminalId, { kind: "started", at: (this.deps.now?.() ?? new Date()).toISOString() });
     this.cancelRetry(request.terminalId, session, "restarted");
@@ -511,7 +561,8 @@ export class ChatEngine {
     }
     if (event.kind === "turn_ended" || event.kind === "exited") {
       const view = session.control;
-      if (view.compaction?.status === "running") this.record(terminalId, { kind: "compaction", compaction: { status: event.kind === "exited" || event.outcome === "interrupted" ? "interrupted" : "failed", error: "The agent ended without confirming compaction." } });
+      const status = event.kind === "exited" || event.outcome === "interrupted" ? "interrupted" : "failed";
+      if (view.compaction?.status === "running") this.holdingTurn(session, () => this.record(terminalId, { kind: "compaction", compaction: { status, error: "The agent ended without confirming compaction." } }));
     }
     if (event.kind === "session") session.sessionId = event.sessionId;
     if (event.kind === "exited") {
@@ -554,11 +605,17 @@ export class ChatEngine {
       // Replaces the conversation held; what the agent said about itself stays.
       const incoming = new Set(event.events.map((e) => e.kind));
       session.events = [...event.events, ...session.events.filter((e) => KEPT_ACROSS_HISTORY.has(e.kind) && !(incoming.has(e.kind) && (e.kind === "context" || e.kind === "context_controls")))];
-      session.control = session.events.reduce(reduceControl, EMPTY_TRANSCRIPT);
+      // What was said before is over, however the record of it ends: the same
+      // as the chat shows it (reduceChat's "history").
+      session.control = { ...session.events.reduce(reduceControl, EMPTY_TRANSCRIPT), running: false, approvals: [] };
       this.deps.onEvent(terminalId, event);
       return;
     }
     event = this.watchTurn(terminalId, session, event);
+    if (event.kind === "turn_ended" && !event.housekeeping) session.ended = endedAs(event);
+    else if (event.kind === "exited" && session.turnTold && session.turnTold.state !== "ended") {
+      session.ended = session.stopping ? { state: "ended", outcome: "aborted" } : { state: "ended", outcome: "error", error: event.error ?? event.failure?.raw ?? "The agent stopped unexpectedly." };
+    }
     session.control = reduceControl(session.control, event);
     appendEvent(session.events, event);
     this.deps.onEvent(terminalId, event);
@@ -570,12 +627,23 @@ export class ChatEngine {
       session.chosen = rest;
     }
     if (event.kind === "turn_ended" && !event.housekeeping) {
-      if (event.outcome === "error") this.recover(terminalId, session, event);
+      const failed = event;
+      if (event.outcome === "error") this.holdingTurn(session, () => this.recover(terminalId, session, failed));
       // Through, or stopped by the person: no more tries for it.
       else session.retry = undefined;
     }
+    if (event.kind === "exited" && session.retry) {
+      // Nobody left to send it to again: it failed.
+      if (session.retry.timer) clearTimeout(session.retry.timer);
+      session.retry = undefined;
+    }
+    // Before what was held goes: that starts the next turn.
+    this.tellTurn(terminalId, session);
+    if (event.kind === "exited" && session.live) {
+      session.live = false;
+      this.deps.onRuntime?.(terminalId, false);
+    }
     this.releaseHeld(terminalId, session);
-    if (event.kind === "turn_ended" && !event.housekeeping) this.deps.onTurnEnded?.(terminalId, session.sessionId);
     if (event.kind === "turn_ended" && event.outcome === "success") {
       // Let native queues and the renderer's queued messages settle first. Recheck
       // generation and activity when executing, never interrupt a newly started turn.
@@ -590,6 +658,31 @@ export class ChatEngine {
         this.compact(terminalId);
       }, 0);
     }
+  }
+
+  /** Runs a change made of several records; its turn is told when the whole of it is done. */
+  private holdingTurn(session: ChatSession, change: () => void): void {
+    session.turnHold = (session.turnHold ?? 0) + 1;
+    try {
+      change();
+    } finally {
+      session.turnHold -= 1;
+    }
+  }
+
+  /** Tells `onTurn` where the turn is, if that changed. */
+  private tellTurn(terminalId: string, session: ChatSession): void {
+    if (!session.live || session.turnHold) return;
+    const turn = turnNow(session);
+    if (!turn || sameTurn(session.turnTold, turn)) return;
+    session.turnTold = turn;
+    this.deps.onTurn?.(terminalId, turn);
+  }
+
+  /** A turn failed and its message goes again shortly: sent now, another message starts the next turn. */
+  waitingToRetry(terminalId: string): boolean {
+    const session = this.sessions.get(terminalId);
+    return !!session?.retry?.timer && !session.control.running;
   }
 
   private contextPolicyFor(terminalId: string): ContextPolicy {
@@ -636,25 +729,51 @@ export class ChatEngine {
     if (!session.held?.length || !session.driver || session.control.compaction?.status === "running" || session.control.running) return;
     const held = session.held;
     session.held = [];
-    for (const message of held) this.send(terminalId, message.text, message.attachments);
+    // `onUserTurn` already fired when the message was first accepted into `held`.
+    for (const message of held) this.send(terminalId, message.text, message.attachments, { fromHost: true });
   }
 
   /**
-   * Sends the person's message and its files. False when no agent is running
-   * for this manager. While it compacts the message is held, not refused, and
-   * goes when compaction ends (or with the next driver if the agent exits).
+   * True when the chat shouldn't receive a host-delivered wake right now
+   * (mid-turn, waiting for approval/question, retrying, or compacting).
    */
-  send(terminalId: string, text: string, attachments: readonly ChatAttachment[] = []): boolean {
+  isBusy(terminalId: string): boolean {
+    const session = this.sessions.get(terminalId);
+    if (!session) return false;
+    const view = session.control;
+    return (
+      view.running ||
+      view.compaction?.status === "running" ||
+      view.approvals.length > 0 ||
+      view.questions.some((q) => !q.afterTurn) ||
+      !!session.retry?.timer
+    );
+  }
+
+  /**
+   * Sends a message and its files. False when no agent is running for this
+   * chat. While it compacts the message is held, not refused, and goes when
+   * compaction ends (or with the next driver if the agent exits).
+   * Pass `{ fromHost: true }` for automated host wakes so they don't clear
+   * a user Stop pause.
+   */
+  send(
+    terminalId: string,
+    text: string,
+    attachments: readonly ChatAttachment[] = [],
+    opts?: { fromHost?: boolean },
+  ): boolean {
     const session = this.sessions.get(terminalId);
     if (!session?.driver) return false;
     if (text.trim() === "/compact" && attachments.length === 0) return this.compact(terminalId).ok;
+    if (!opts?.fromHost) this.deps.onUserTurn?.(terminalId);
     const view = session.control;
     if (view.compaction?.status === "running") {
       (session.held ??= []).push({ text, attachments: [...attachments] });
       return true;
     }
-    // A new message calls off a retry of the last one.
-    this.cancelRetry(terminalId, session, "new message");
+    // A new message calls off a retry of the last one, and the work goes on with it.
+    this.holdingTurn(session, () => this.cancelRetry(terminalId, session, "new message"));
     session.retry = undefined;
     this.record(terminalId, {
       kind: "user_message",
@@ -665,6 +784,27 @@ export class ChatEngine {
     });
     session.driver.send(text, attachments);
     return true;
+  }
+
+  /**
+   * Sends a message immediately: on ACP drivers that cannot steer mid-turn,
+   * cancels the open prompt first and dispatches this message as soon as the
+   * cancelled prompt settles (via `releaseHeld`, keeping transcript ordering
+   * and `turnWatch` exact). On steering drivers, steers immediately.
+   */
+  sendNow(terminalId: string, text: string, attachments: readonly ChatAttachment[] = []): boolean {
+    const session = this.sessions.get(terminalId);
+    if (!session?.driver) return false;
+    if (text.trim() === "/compact" && attachments.length === 0) return this.compact(terminalId).ok;
+    this.deps.onUserTurn?.(terminalId);
+    if (session.driver.interruptAndSend && session.control.running) {
+      this.holdingTurn(session, () => this.cancelRetry(terminalId, session, "new message"));
+      session.retry = undefined;
+      (session.held ??= []).push({ text, attachments: [...attachments] });
+      session.driver.interrupt();
+      return true;
+    }
+    return this.send(terminalId, text, attachments);
   }
 
   /** What the chat's agent runs in the background now and ran before, oldest first. */
@@ -715,6 +855,8 @@ export class ChatEngine {
   interrupt(terminalId: string): void {
     const session = this.sessions.get(terminalId);
     if (!session) return;
+    this.deps.onInterrupt?.(terminalId);
+    if (session.held?.length && session.control.compaction?.status !== "running") session.held = [];
     const waiting = !!session.retry?.timer;
     this.cancelRetry(terminalId, session, "stopped");
     session.retry = undefined;
@@ -891,6 +1033,8 @@ export class ChatEngine {
     const prompt = session.lastPrompt;
     if (this.sessions.get(terminalId) !== session || !generation || session.generation !== generation || !session.driver || session.control.running || !prompt) {
       session.retry = undefined;
+      // It isn't tried again after all: the turn ended as it failed.
+      if (this.sessions.get(terminalId) === session) this.tellTurn(terminalId, session);
       return;
     }
     this.record(terminalId, { kind: "retry", status: "sending", attempt, max });
@@ -899,11 +1043,12 @@ export class ChatEngine {
   }
 
   /** Calls off a retry waiting to go; one already sent runs its course. */
-  private cancelRetry(terminalId: string, session: ChatSession, why: string): void {
+  private cancelRetry(terminalId: string, session: ChatSession, why: "new message" | "stopped" | "chat stopped" | "restarted"): void {
     const retry = session.retry;
     if (!retry?.timer) return;
     clearTimeout(retry.timer);
     session.retry = undefined;
+    if (why !== "new message") session.ended = { state: "ended", outcome: "aborted" };
     this.deps.log?.(`[chat] ${terminalId} (${session.agent}) retry ${retry.attempt}/${RETRY_LIMIT} called off: ${why}`);
     this.record(terminalId, { kind: "retry", status: "cancelled", attempt: retry.attempt, max: RETRY_LIMIT });
   }
@@ -927,12 +1072,14 @@ export class ChatEngine {
     if (!session) return;
     const driver = session.driver;
     const active = session.generation !== null;
+    session.stopping = true;
     this.cancelRetry(terminalId, session, "chat stopped");
     // Invalidate before stop(): killing may emit synchronously or much later.
     session.generation = null;
     session.driver = null;
     this.starting.delete(terminalId);
     if (active) this.record(terminalId, { kind: "exited", code: null }, reason);
+    session.stopping = false;
     driver?.stop();
   }
 
@@ -1049,5 +1196,26 @@ export class ChatEngine {
     const session = this.sessions.get(terminalId);
     if (!session) return null;
     return session.events.reduce(reduceChat, EMPTY_TRANSCRIPT);
+  }
+
+  /**
+   * Final assistant reply text from the live chat transcript (T-108 Phase 3).
+   * Gives Antigravity and Custom ACP chats reliable replies for `ask` and
+   * `watch_node` without needing a disk transcript parser.
+   */
+  lastAssistantReply(terminalId: string): { text: string; turn?: string } | null {
+    const transcript = this.transcriptOf(terminalId);
+    if (!transcript) return null;
+    for (let i = transcript.messages.length - 1; i >= 0; i--) {
+      const msg = transcript.messages[i];
+      if (msg.role !== "assistant") continue;
+      const parts = msg.parts
+        .filter((p): p is Extract<typeof p, { type: "text" }> => p.type === "text" && typeof p.text === "string" && p.text.trim().length > 0)
+        .map((p) => p.text.trim());
+      if (parts.length > 0) {
+        return { text: parts.join("\n\n"), turn: msg.id };
+      }
+    }
+    return null;
   }
 }

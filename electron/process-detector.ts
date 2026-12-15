@@ -14,6 +14,7 @@ export interface ProcessEntry {
 
 export interface ProcessSnapshotEntry {
   pid: number;
+  ppid?: number;
   command: string;
   cliType: string | null;
   depth: number;
@@ -139,6 +140,7 @@ function collectDescendantProcesses(
     if (!proc) continue;
     results.push({
       pid: proc.pid,
+      ppid: proc.ppid,
       command: proc.args,
       cliType: matchCli(proc.args),
       depth: entry.depth,
@@ -437,4 +439,60 @@ export async function getProcessSnapshot(
   shellPid: number,
 ): Promise<ProcessSnapshot> {
   return buildProcessSnapshotFromEntries(await readSharedProcessTable(), [shellPid]);
+}
+
+/**
+ * Returns the subset of `pids` that currently have a listening TCP socket
+ * (T-108 Phase 3: service hint so dev servers aren't mistaken for finite builds).
+ * Uses non-shell `execFile("lsof", ...)` with a short timeout; returns an empty
+ * set on non-POSIX platforms or errors.
+ */
+export async function readListeningPids(pids: readonly number[]): Promise<Set<number>> {
+  const valid = [...new Set(pids.filter((p) => Number.isInteger(p) && p > 0))];
+  if (valid.length === 0 || process.platform === "win32") return new Set();
+  return new Promise((resolve) => {
+    execFile(
+      "lsof",
+      ["-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-p", valid.join(","), "-F", "p"],
+      { timeout: 600, maxBuffer: 64 * 1024 },
+      (_err, stdout) => {
+        const found = new Set<number>();
+        if (typeof stdout === "string" && stdout) {
+          for (const line of stdout.split("\n")) {
+            if (line.startsWith("p")) {
+              const pid = Number.parseInt(line.slice(1), 10);
+              if (Number.isInteger(pid) && pid > 0) found.add(pid);
+            }
+          }
+        }
+        resolve(found);
+      },
+    );
+  });
+}
+
+/**
+ * Expands `listeningPids` upward through `descendants`' `ppid` links so if a
+ * child process (e.g. `node vite`) listens on TCP, its enclosing shell wrapper
+ * PID is also marked as listening.
+ */
+export function listeningAncestorPids(
+  descendants: ReadonlyArray<{ pid: number; ppid?: number }>,
+  listeningPids: ReadonlySet<number>,
+): Set<number> {
+  if (listeningPids.size === 0) return new Set();
+  const ppidByPid = new Map<number, number>();
+  for (const d of descendants) {
+    if (typeof d.ppid === "number" && d.ppid > 0) ppidByPid.set(d.pid, d.ppid);
+  }
+  const expanded = new Set<number>();
+  for (const pid of listeningPids) {
+    let cur: number | undefined = pid;
+    let guard = 0;
+    while (cur !== undefined && !expanded.has(cur) && guard++ < 64) {
+      expanded.add(cur);
+      cur = ppidByPid.get(cur);
+    }
+  }
+  return expanded;
 }

@@ -34,6 +34,10 @@ import { DefaultMemoryEngine, fuseRecallHits, sessionRecallDoc, searchMemory, ty
 import { createApiAuthToken, isAuthorizedBearer } from "./api-auth";
 import type { ConnectedBrowserBroker } from "./connected-browser-broker";
 import { BrowserService, checkBrowserCaller, type BrowserTileContext, type GuestPage } from "./browser-service";
+import type { AgentActivityTracker } from "./agent-activity";
+import { hasRuntime, type LivenessView, type WatchUntil } from "../shared/agent-activity";
+import type { NodeWatches } from "./node-watches";
+import type { WakeOutbox } from "./wake-outbox";
 import { READ_ONLY_BROWSER_ACTIONS } from "../shared/browser-controller";
 import { TERMINAL_ID_HEADER, TERMINAL_TOKEN_HEADER, terminalCredentials } from "./terminal-credentials";
 import { CONNECTED_BROWSER_PROTOCOL_VERSION } from "../shared/browser-connection";
@@ -61,7 +65,7 @@ import type { Reach } from "../shared/task";
 import { canReadFinalReply } from "../shared/agent-reply";
 import { snapshotSaysBusy, WireMailbox, type MailItem } from "./wire-mailbox";
 import { envelopePreview, stepFromMessage } from "../shared/wire-envelope";
-import { findAgentAdapter } from "../shared/agent-adapters";
+import { findAgentAdapter, watchConfidenceFor } from "../shared/agent-adapters";
 import { busyStateOf, closeNode } from "./node-close";
 import { managerEndRun, managerStartRun, type RunTracker } from "./run-tracker";
 import { WorkerAdmission } from "./worker-admission";
@@ -94,10 +98,22 @@ interface ApiServerDeps {
    */
   chat?: {
     running(terminalId: string): boolean;
-    send(terminalId: string, text: string): boolean;
+    send(terminalId: string, text: string, opts?: { fromHost?: boolean }): boolean;
     /** It takes a message sent mid-turn into that turn (Codex steers); the others run it as the next turn. */
     steers(terminalId: string): boolean;
+    /** Its last message failed and goes again shortly; one sent now takes its place and starts a turn. */
+    waitingToRetry?(terminalId: string): boolean;
+    /** Final assistant reply text from the live chat transcript (Antigravity & Custom ACP). */
+    lastReply?(terminalId: string): { text: string; turn?: string } | null;
   };
+  /** What agents are doing, in their terminals and chats alike (electron/agent-activity.ts). */
+  activity?: Pick<AgentActivityTracker, "runningJobs" | "busyState" | "refresh" | "activity"> & {
+    declareBackgroundJob?: (terminalId: string, job: { job?: string; kind: "finite" | "service"; label: string }) => { ok: boolean; declared: { name: string; class: "finite" | "service" } };
+  };
+  /** Host-owned non-blocking watches (T-108 Phase 2). */
+  watches?: NodeWatches;
+  /** Unified host-owned wake outbox (T-108 Phase 2). */
+  wakeOutbox?: WakeOutbox;
   /** The agent the person assigned to curate memory, if any (electron/curator-agent-runner.ts). */
   curatorAgent?: () => {
     terminal: string;
@@ -248,7 +264,9 @@ export class ApiServer {
   /** Last turn state seen per terminal, to notice a turn ending. */
   private readonly lastTurnState = new Map<string, string | undefined>();
   /** Questions a busy chat took, to be answered by the turn after the one it's in. */
-  private readonly chatAsksWaiting = new Map<string, string[]>();
+  private readonly chatAsksWaiting = new Map<string, Array<{ askId: string; text: string; from: CaptureNodeRef }>>();
+  /** Agents between their terminal and their chat, or being restarted; true once the process they leave is gone. */
+  private readonly movingAgents = new Map<string, boolean>();
   private readonly wireStateFile: WireStateFile;
   /** What was saved when the app last closed, until the first restart takes it in. */
   private savedWireState: WireState | null;
@@ -321,16 +339,28 @@ export class ApiServer {
     this.wireAsks = new WireAsks({
       readReply: (ask) => {
         const snapshot = this.deps.telemetryService.getTerminalSnapshot(ask.targetId);
-        return readFinalAssistantReply({
+        const disk = readFinalAssistantReply({
           sessionId: snapshot?.session_id ?? "",
           provider: snapshot?.provider ?? "unknown",
           cwd: ask.cwd,
         });
+        if (disk.status === "ready" || disk.status === "mid-task") return disk;
+        if (this.deps.chat?.running(ask.targetId)) {
+          const live = this.deps.chat.lastReply?.(ask.targetId);
+          if (live) return { status: "ready", text: live.text, ...(live.turn ? { turn: live.turn } : {}) };
+        }
+        return disk;
       },
       answer: async (ask, text) => {
+        if (this.deps.wakeOutbox && this.deps.watches) {
+          this.deps.wakeOutbox.recordHandledEpisode(
+            ask.askerId,
+            this.deps.watches.episodeKeyOf(ask.targetId),
+            "ask",
+          );
+        }
         const asker = await this.findNode(ask.askerId);
-        const inChat = this.deps.chat?.running(ask.askerId) === true;
-        if (!asker || asker.kind !== "terminal" || (asker.ptyId == null && !inChat) || !asker.terminalType || !asker.worktreePath) {
+        if (!asker || asker.kind !== "terminal" || (asker.ptyId == null && !this.takesMailWithoutPty(ask.askerId)) || !asker.terminalType || !asker.worktreePath) {
           console.warn(`[wire-asks] ${ask.askerId} is gone; the answer from ${ask.targetId} wasn't delivered`);
           return;
         }
@@ -700,7 +730,7 @@ export class ApiServer {
     }
     if (method === "GET" && pathname.match(/^\/workspace\/node\/[^/]+\/[^/]+$/)) {
       const parts = pathname.split("/");
-      return this.workspaceNodeState(parts[3], parts[4]);
+      return this.workspaceNodeState(parts[3], parts[4], caller ?? url.searchParams.get("for"));
     }
     if (method === "GET" && pathname === "/workspace/summary") {
       return this.workspaceSummary();
@@ -722,6 +752,15 @@ export class ApiServer {
     }
     if (method === "POST" && WAIT_NODES_ROUTE.test(pathname)) {
       return this.waitForNodesFor(pathname.split("/")[2], body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/watch$/)) {
+      return this.watchNodeFor(pathname.split("/")[2], body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/unwatch$/)) {
+      return this.unwatchNodeFor(pathname.split("/")[2], body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/report-background$/)) {
+      return this.reportBackgroundFor(pathname.split("/")[2], body);
     }
     if (method === "POST" && CANVAS_READ_ROUTE.test(pathname)) {
       return this.readCanvas(pathname.split("/")[2], body);
@@ -1272,14 +1311,43 @@ export class ApiServer {
    * no task of the agent's own (a notice to a manager).
    */
   async deliverForTask(to: TaskTerminal, text: string, tag: string): Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }> {
-    if (this.deps.chat?.running(to.id)) {
+    const moving = this.isMoving(to.id);
+    if (!moving && this.deps.chat?.running(to.id)) {
       // Untagged, it's about no task of its own: its next turn isn't read as one.
       if (!tag) this.deps.tasks.spokenTo(to.id);
-      return this.deps.chat.send(to.id, text) ? { status: "delivered" } : { status: "failed", detail: `${to.name} isn't taking messages right now` };
+      return this.deps.chat.send(to.id, text, !tag ? { fromHost: true } : undefined)
+        ? { status: "delivered" }
+        : { status: "failed", detail: `${to.name} isn't taking messages right now` };
     }
-    if (to.ptyId == null || !to.worktree) return { status: "failed", detail: `${to.name} isn't running` };
-    const sent = await this.deliverAlongWire({ terminalId: to.id, ptyId: to.ptyId, terminalType: to.type, worktreePath: to.worktree, text, from: "app:tasks", tag });
+    if ((to.ptyId == null && !moving) || !to.worktree) return { status: "failed", detail: `${to.name} isn't running` };
+    const sent = await this.deliverAlongWire({ terminalId: to.id, ptyId: to.ptyId ?? null, terminalType: to.type, worktreePath: to.worktree, text, from: "app:tasks", tag });
     return { status: sent.queued ? "queued" : sent.ok ? "delivered" : "failed", ...(sent.detail ? { detail: sent.detail } : {}) };
+  }
+
+  /**
+   * Read the final reply text of a terminal (disk transcript, DB, or live chat
+   * engine transcript for Antigravity/Custom ACP). Used by NodeWatches to attach
+   * a sanitized snippet to watch wakes.
+   */
+  readReplySummary(terminalId: string): string | null {
+    const snapshot = this.deps.telemetryService.getTerminalSnapshot(terminalId);
+    const cwd = snapshot?.worktree_path ?? "";
+    const disk = readFinalAssistantReply({
+      sessionId: snapshot?.session_id ?? "",
+      provider: snapshot?.provider ?? "unknown",
+      cwd,
+    });
+    if (disk.status === "ready") return disk.text;
+    if (this.deps.chat?.running(terminalId)) {
+      return this.deps.chat.lastReply?.(terminalId)?.text ?? null;
+    }
+    return null;
+  }
+
+  /** Allows main.ts to attach `NodeWatches` and `WakeOutbox` after ApiServer construction. */
+  attachWatchSystem(watches: NodeWatches, wakeOutbox: WakeOutbox): void {
+    this.deps.watches = watches;
+    this.deps.wakeOutbox = wakeOutbox;
   }
 
   /** Why an agent can't be opened here, as the dock says it; null when it can, or isn't known. */
@@ -1686,6 +1754,11 @@ export class ApiServer {
       throw Object.assign(new Error("type is required"), { status: 400 });
     }
     const payload = (body?.payload ?? {}) as Record<string, unknown>;
+
+    if (kind === "terminal") {
+      const summary = typeof payload.summary === "string" ? payload.summary : typeof payload.message === "string" ? payload.message : type;
+      this.deps.watches?.noteExplicitReport(id, summary);
+    }
 
     const connected = (await this.execRenderer(
       `window.__tcApi.getConnectionsForNode(${JSON.stringify(kind)}, ${JSON.stringify(id)})`,
@@ -2182,7 +2255,7 @@ export class ApiServer {
   }
 
   /** Backs the get_node_state MCP tool — open to any terminal, no gating. */
-  private async workspaceNodeState(kind: string, id: string) {
+  private async workspaceNodeState(kind: string, id: string, caller?: string | null) {
     if (kind === "pin" || kind === "task" || kind === "note") {
       const task = kind === "note" ? null : this.deps.taskStore.all().find((t) => t.id === id);
       if (task) return { ...task, kind: "task", work: task.kind, column: columnOf(task) };
@@ -2200,7 +2273,21 @@ export class ApiServer {
     // `status` is the tile's display state, which follows screen output: a
     // silent `sleep 60` shows "waiting". `busy` is what close_node decides
     // by, so the two can't disagree (9 Oct).
-    return { ...state, busy: this.terminalBusyState(state.type, id) };
+    await this.deps.activity?.refresh(id);
+    const jobs = state.type === "shell" ? [] : (this.deps.activity?.runningJobs(id) ?? []);
+    const act = this.deps.activity?.activity(id) ?? null;
+    const inChat = this.deps.chat?.running(id) === true;
+    const confidence = watchConfidenceFor(state.type, inChat);
+    const callerWatches = caller && this.deps.watches ? this.deps.watches.watchesFor(caller, id) : undefined;
+    return {
+      ...state,
+      busy: this.terminalBusyState(state.type, id),
+      ...(act ? { turn: act.turn, work: act.work } : {}),
+      jobs,
+      confidence,
+      ...(callerWatches !== undefined ? { watches: callerWatches } : {}),
+      ...(jobs.length > 0 ? { background_jobs: jobs } : {}),
+    };
   }
 
   /** A node on the open canvas by id alone, with what the manager tools need. */
@@ -2211,7 +2298,7 @@ export class ApiServer {
   }
 
   private terminalBusyState(terminalType: string | null | undefined, id: string) {
-    return busyStateOf(terminalType, this.deps.telemetryService.getTerminalSnapshot(id));
+    return this.deps.activity?.busyState(terminalType, id) ?? busyStateOf(terminalType, this.deps.telemetryService.getTerminalSnapshot(id));
   }
 
   /**
@@ -2460,7 +2547,11 @@ export class ApiServer {
       }
       throw err;
     }
-    return this.nodePrompts.send(terminalId, body);
+    const result = await this.nodePrompts.send(terminalId, body);
+    if (result?.ok && typeof body?.id === "string") {
+      this.deps.watches?.notePromptSent(body.id);
+    }
+    return result;
   }
 
   private async wiresOf(terminalId: string) {
@@ -2468,14 +2559,28 @@ export class ApiServer {
       `window.__tcApi.getWiresOfTerminal(${JSON.stringify(terminalId)})`,
     )) as { sender: WireSender; ends: WireEnd[] } | null;
     // A chat has no PTY, and takes messages all the same.
-    const chat = this.deps.chat;
-    if (wires && chat) for (const end of wires.ends) if (end.kind === "terminal" && end.ptyId == null && chat.running(end.id)) end.chat = true;
+    if (wires) for (const end of wires.ends) if (end.kind === "terminal" && end.ptyId == null && this.takesMailWithoutPty(end.id)) end.chat = true;
     return wires;
+  }
+
+  /** Between its terminal and its chat: what's sent to it waits in its mailbox for the one that comes up. */
+  private isMoving(terminalId: string): boolean {
+    return this.deps.telemetryService.getTerminalSnapshot(terminalId)?.moving === true;
+  }
+
+  private takesMailWithoutPty(terminalId: string): boolean {
+    return this.deps.chat?.running(terminalId) === true || this.isMoving(terminalId);
   }
 
   /** Backs the send_to_connected MCP tool: open to any terminal, gated by the wire. */
   /** Types one waiting message into its agent and records it as a prompt. */
   private async typeMailItem(item: MailItem): Promise<{ ok: boolean; detail?: string }> {
+    // It went into its chat while this waited.
+    if (this.deps.chat?.running(item.terminalId)) {
+      const sent = this.sendIntoChat(item.terminalId, item);
+      if (sent.ok && item.tag) this.deps.tasks.mailDelivered(item.tag, item.terminalId);
+      return sent;
+    }
     let target = item.target;
     if (!target) {
       // Queued before a restart: the terminal has a new PTY now.
@@ -2507,10 +2612,24 @@ export class ApiServer {
    * answer a question asked over a wire, and lets the next waiting message
    * go; a terminal that exited takes nothing more.
    */
-  onTerminalSnapshot(terminalId: string, snapshot: { turn_state?: string; derived_status?: string }): void {
+  onTerminalSnapshot(terminalId: string, snapshot: { turn_state?: string; derived_status?: string; last_hook_error?: string } & LivenessView): void {
     // While agents are being stopped and started again (onAgentsStopping),
     // an exit isn't a closing; nothing is delivered until the window is back.
     if (!this.windowReady) return;
+    if (snapshot.moving) {
+      // The turn it was in ended with its process, not with an answer: a
+      // question it was on stays open for the turn it goes on with.
+      const gone = !hasRuntime(snapshot);
+      this.movingAgents.set(terminalId, gone || this.movingAgents.get(terminalId) === true);
+      const finished = !gone && snapshot.turn_state === "turn_complete" && this.lastTurnState.get(terminalId) !== "turn_complete";
+      if (gone || finished) this.lastTurnState.set(terminalId, snapshot.turn_state);
+      // It finished just before its process stopped: that is an answer.
+      if (finished) void this.wireAsks.turnEnded(terminalId, snapshot.last_hook_error);
+      if (gone) this.keepChatAsks(terminalId);
+      return;
+    }
+    const moved = this.movingAgents.get(terminalId) === true;
+    this.movingAgents.delete(terminalId);
     if (snapshot.derived_status === "exited") {
       this.lastTurnState.delete(terminalId);
       this.chatAsksWaiting.delete(terminalId);
@@ -2519,17 +2638,22 @@ export class ApiServer {
       this.wireMailbox.forget(terminalId);
       return;
     }
+    if (moved) {
+      this.lastTurnState.set(terminalId, snapshot.turn_state);
+      this.wireMailbox.moved(terminalId, { hold: !snapshot.chat_alive });
+      return;
+    }
     const before = this.lastTurnState.get(terminalId);
     this.lastTurnState.set(terminalId, snapshot.turn_state);
     const ended = snapshot.turn_state === "turn_complete" || snapshot.turn_state === "turn_aborted";
     if (ended && before !== snapshot.turn_state) {
       // Read the answer before anything else is typed in and starts a turn.
       // A question a chat queued behind that turn is being answered now.
-      void this.wireAsks.turnEnded(terminalId).then(() => {
+      void this.wireAsks.turnEnded(terminalId, snapshot.turn_state === "turn_complete" ? snapshot.last_hook_error : undefined).then(() => {
         const waiting = this.chatAsksWaiting.get(terminalId);
         const next = waiting?.shift();
         if (!waiting?.length) this.chatAsksWaiting.delete(terminalId);
-        if (next) this.wireAsks.started(next);
+        if (next) this.wireAsks.started(next.askId);
         return this.wireMailbox.poke(terminalId);
       });
       return;
@@ -2537,7 +2661,15 @@ export class ApiServer {
     void this.wireMailbox.poke(terminalId);
   }
 
-  /** The waiting badge's Discard: questions in it are answered as dropped. */
+  /** Questions a chat held behind its turn went with its process: they wait for the next one. */
+  private keepChatAsks(terminalId: string): void {
+    const waiting = this.chatAsksWaiting.get(terminalId) ?? [];
+    this.chatAsksWaiting.delete(terminalId);
+    for (const { askId, text, from } of waiting) {
+      void this.wireMailbox.submit({ ...this.heldMail(terminalId, text, from), askId });
+    }
+  }
+
   /**
    * Every agent was restarted: the app started, or the window reloaded and
    * took its terminals with it (main.ts, did-finish-load). Waiting messages,
@@ -2569,6 +2701,7 @@ export class ApiServer {
     this.wireMailbox.holdAfterRestart(saved?.mail ?? []);
     const interrupted = this.wireAsks.restart(saved?.asks);
     if (saved) this.trackedHandoffs.restore(saved.handoffs);
+    this.deps.watches?.restart(saved?.watches);
     this.restartFollowUp = {
       interrupted: [...(this.restartFollowUp?.interrupted ?? []), ...interrupted],
       ...(this.restartFollowUp?.problem ? { problem: this.restartFollowUp.problem } : {}),
@@ -2657,6 +2790,7 @@ export class ApiServer {
         mail: this.wireMailbox.allWaiting(),
         asks: this.wireAsks.snapshot(),
         handoffs: this.trackedHandoffs.all(),
+        watches: this.deps.watches?.snapshot() ?? [],
       });
       this.wireStateSaveFailed = false;
     } catch (err) {
@@ -2675,6 +2809,7 @@ export class ApiServer {
     return this.wireAsks.alreadyAnswered(fromId, toId, key);
   }
 
+  /** The waiting badge's Discard: questions in it are answered as dropped. */
   discardWaiting(terminalId: string): number {
     for (const item of this.wireMailbox.waiting(terminalId)) if (item.askId) this.wireAsks.dropped(item.askId);
     return this.wireMailbox.discard(terminalId);
@@ -2696,28 +2831,15 @@ export class ApiServer {
     askId?: string;
     tag?: string;
   }): Promise<{ ok: boolean; detail?: string; queued?: boolean; waiting?: number }> {
+    const moving = this.isMoving(delivery.terminalId);
     // A chat queues behind the turn it's in, and starts one when idle, by itself.
-    if (this.deps.chat?.running(delivery.terminalId)) {
-      const id = delivery.terminalId;
-      const busy = snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(id));
-      if (!delivery.tag) this.deps.tasks.spokenTo(id);
-      const ok = this.deps.chat.send(id, delivery.text);
-      if (!ok) return { ok: false, detail: "the chat isn't taking messages right now (it may be compacting); try again shortly" };
-      this.deps.recordAgentPrompt({ targetTerminalId: id, by: delivery.from, text: delivery.text });
-      if (delivery.askId) {
-        // Its answer is the reply of the turn that takes the question: this one
-        // when it steers or is idle, else the next, once this one ends.
-        if (busy && !this.deps.chat.steers(id)) this.chatAsksWaiting.set(id, [...(this.chatAsksWaiting.get(id) ?? []), delivery.askId]);
-        else this.wireAsks.started(delivery.askId);
-      }
-      return busy ? { ok: true, queued: true, waiting: 1 } : { ok: true };
-    }
-    if (delivery.ptyId == null) return { ok: false, detail: "that terminal isn't running" };
-    const ptyId = delivery.ptyId;
+    if (!moving && this.deps.chat?.running(delivery.terminalId)) return this.sendIntoChat(delivery.terminalId, delivery);
+    if (delivery.ptyId == null && !moving) return { ok: false, detail: "that terminal isn't running" };
     const item: MailItem = {
       id: randomUUID(),
       terminalId: delivery.terminalId,
-      target: { ptyId, terminalType: delivery.terminalType, worktreePath: delivery.worktreePath },
+      // Moving, where it goes is looked up once it's there.
+      ...(delivery.ptyId == null || moving ? {} : { target: { ptyId: delivery.ptyId, terminalType: delivery.terminalType, worktreePath: delivery.worktreePath } }),
       text: delivery.text,
       from: delivery.from,
       preview: envelopePreview(delivery.text),
@@ -2730,6 +2852,24 @@ export class ApiServer {
     return result.status === "queued"
       ? { ok: true, queued: true, waiting: result.waiting }
       : { ok: result.ok, detail: result.detail };
+  }
+
+  /** Sends a message into an agent's chat, as whoever it's from. */
+  private sendIntoChat(id: string, message: { text: string; from: string; askId?: string; tag?: string }): { ok: boolean; detail?: string; queued?: boolean; waiting?: number } {
+    const chat = this.deps.chat!;
+    const busy = snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(id)) && chat.waitingToRetry?.(id) !== true;
+    if (!message.tag) this.deps.tasks.spokenTo(id);
+    const ok = chat.send(id, message.text);
+    if (!ok) return { ok: false, detail: "the chat isn't taking messages right now (it may be compacting); try again shortly" };
+    const from = message.from as CaptureNodeRef;
+    this.deps.recordAgentPrompt({ targetTerminalId: id, by: from, text: message.text });
+    if (message.askId) {
+      // Its answer is the reply of the turn that takes the question: this one
+      // when it steers or is idle, else the next, once this one ends.
+      if (busy && !chat.steers(id)) this.chatAsksWaiting.set(id, [...(this.chatAsksWaiting.get(id) ?? []), { askId: message.askId, text: message.text, from }]);
+      else this.wireAsks.started(message.askId);
+    }
+    return busy ? { ok: true, queued: true, waiting: 1 } : { ok: true };
   }
 
   /** The pulse along a wire while something is on its way. */
@@ -2774,7 +2914,8 @@ export class ApiServer {
           }
           return this.deliverAlongWire({ ...delivery, from: `terminal:${terminalId}`, ...(ask ? { askId: ask.id } : {}) });
         },
-        answersComeBack: (terminalType) => canReadFinalReply(terminalType),
+        answersComeBack: (terminalType, targetId) =>
+          canReadFinalReply(terminalType) || (typeof targetId === "string" && this.deps.chat?.running(targetId) === true),
         pulse: this.wirePulse(terminalId),
         newId: () => randomUUID(),
       },
@@ -2786,8 +2927,7 @@ export class ApiServer {
   /** Types text into a terminal found by id, through its mailbox if it's an agent. */
   private async typeIntoTerminal(terminalId: string, text: string, from: CaptureNodeRef): Promise<void> {
     const node = await this.findNode(terminalId);
-    const inChat = this.deps.chat?.running(terminalId) === true;
-    if (!node || node.kind !== "terminal" || (node.ptyId == null && !inChat) || !node.terminalType || !node.worktreePath) {
+    if (!node || node.kind !== "terminal" || (node.ptyId == null && !this.takesMailWithoutPty(terminalId)) || !node.terminalType || !node.worktreePath) {
       console.warn(`[wires] ${terminalId} is gone; a message for it wasn't delivered`);
       return;
     }
@@ -2891,9 +3031,108 @@ export class ApiServer {
       {
         findNode: (nodeId) => this.findNode(nodeId),
         log: this.deps.nodeEvents,
+        isInChat: (nodeId) => this.deps.chat?.running(nodeId) === true,
       },
       body,
     );
+  }
+
+  /**
+   * Backs the watch_node MCP tool (T-108 Phase 2): non-blocking watch on a
+   * node on the caller's open workdesk. Manager may watch any terminal on its
+   * workdesk; non-managers may only watch nodes they started or have a wire to ask.
+   */
+  private async watchNodeFor(terminalId: string, body: any) {
+    await this.requireOpenWorkdesk(terminalId);
+    if (!this.deps.watches) {
+      throw Object.assign(new Error("Node watches are not enabled in this session."), { status: 503, code: "watches_unavailable" });
+    }
+    const targetId = typeof body?.id === "string" ? body.id.trim() : "";
+    if (!targetId) {
+      throw Object.assign(new Error("id is required (a terminal id from list_nodes or spawn_terminal)."), { status: 400, code: "invalid_id" });
+    }
+    const untilRaw = body?.until;
+    if (untilRaw !== undefined && untilRaw !== "settled" && untilRaw !== "turn_end") {
+      throw Object.assign(new Error('until must be "settled" or "turn_end".'), { status: 400, code: "invalid_until" });
+    }
+    const includeWaitingRaw = body?.include_waiting;
+    if (includeWaitingRaw !== undefined && typeof includeWaitingRaw !== "boolean") {
+      throw Object.assign(new Error("include_waiting must be a boolean."), { status: 400, code: "invalid_include_waiting" });
+    }
+    const node = await this.findNode(targetId);
+    if (!node) {
+      throw Object.assign(new Error(`No node with id "${targetId}" on this canvas.`), { status: 404, code: "not_found" });
+    }
+    if (node.kind !== "terminal") {
+      throw Object.assign(new Error(`"${targetId}" is a ${node.kind}; only terminals can be watched.`), { status: 400, code: "not_a_terminal" });
+    }
+    const isManager = Boolean(await this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`));
+    if (!isManager) {
+      const startedByCaller = node.startedBy === `terminal:${terminalId}`;
+      const wiredToAsk = startedByCaller ? true : await this.reachesAgent(terminalId, targetId);
+      if (!startedByCaller && !wiredToAsk) {
+        throw Object.assign(
+          new Error(`Only the workdesk manager, the agent that started "${targetId}", or an agent wired to ask it may watch it.`),
+          { status: 403, code: "watch_not_permitted" },
+        );
+      }
+    }
+    const workdesk = (await this.execRenderer("window.__tcApi.getActiveCanvasId()")) as string;
+    await this.deps.activity?.refresh(targetId);
+    const inChat = this.deps.chat?.running(targetId) === true;
+    const confidence = watchConfidenceFor(node.terminalType, inChat);
+    const meta = await this.taskTerminal(targetId).catch(() => null);
+    return this.deps.watches.register({
+      subscriberId: terminalId,
+      targetId,
+      targetTitle: meta?.name ?? targetId,
+      workdesk,
+      until: (untilRaw as WatchUntil | undefined) ?? "settled",
+      includeWaiting: includeWaitingRaw === true,
+      confidence,
+    });
+  }
+
+  /** Backs the unwatch_node MCP tool: cancels a watch owned by the caller. */
+  private async unwatchNodeFor(terminalId: string, body: any) {
+    await this.requireOpenWorkdesk(terminalId);
+    if (!this.deps.watches) {
+      throw Object.assign(new Error("Node watches are not enabled in this session."), { status: 503, code: "watches_unavailable" });
+    }
+    const watchId = typeof body?.watch_id === "string" ? body.watch_id.trim() : "";
+    if (!watchId) {
+      throw Object.assign(new Error("watch_id is required."), { status: 400, code: "invalid_watch_id" });
+    }
+    const removed = this.deps.watches.unwatch(terminalId, watchId);
+    if (!removed) {
+      throw Object.assign(new Error(`No active watch "${watchId}" owned by this terminal.`), { status: 404, code: "watch_not_found" });
+    }
+    return { ok: true, watch_id: watchId };
+  }
+
+  /**
+   * Backs the report_background MCP tool (T-108 Phase 3): lets any agent
+   * declare whether its background process is a finite job (holds "settled")
+   * or a long-running service (settles immediately as "left running").
+   */
+  private async reportBackgroundFor(terminalId: string, body: any) {
+    await this.requireOpenWorkdesk(terminalId);
+    const kind = body?.kind;
+    if (kind !== "finite" && kind !== "service") {
+      throw Object.assign(new Error('kind must be "finite" or "service".'), { status: 400, code: "invalid_kind" });
+    }
+    const label = typeof body?.label === "string" ? body.label.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    if (!label) {
+      throw Object.assign(new Error("label is required (short description of the background process)."), { status: 400, code: "invalid_label" });
+    }
+    const job = typeof body?.job === "string" ? body.job.replace(/\s+/g, " ").trim().slice(0, 120) : undefined;
+    if (!this.deps.activity?.declareBackgroundJob) {
+      throw Object.assign(new Error("Background job reporting is unavailable."), { status: 503, code: "activity_unavailable" });
+    }
+    const res = this.deps.activity.declareBackgroundJob(terminalId, { ...(job ? { job } : {}), kind, label });
+    const act = this.deps.activity.activity(terminalId);
+    if (act) this.deps.watches?.observeActivity(terminalId, act, []);
+    return res;
   }
 
   /** Backs the close_node MCP tool: managers can close any agent-started node; non-managers can only close nodes they started themselves. */
@@ -2907,7 +3146,12 @@ export class ApiServer {
     return closeNode(
       {
         findNode: (id) => this.findNode(id),
-        busyState: (node) => this.terminalBusyState(node.terminalType, node.id),
+        busyState: async (node) => {
+          // What it left running may have ended, or begun, since the last look.
+          await this.deps.activity?.refresh(node.id);
+          return this.terminalBusyState(node.terminalType, node.id);
+        },
+        runningJobs: (node) => (node.terminalType === "shell" ? [] : (this.deps.activity?.runningJobs(node.id) ?? [])),
         close: async (input) => {
           const result = await this.execRenderer(
             `window.__tcApi.closeNode(${JSON.stringify({
@@ -2955,8 +3199,34 @@ export class ApiServer {
     }
     // Its name, as the manager gives it: one line, kept on the agent wherever it's shown.
     const name = typeof body?.name === "string" && body.name.trim() ? body.name.replace(/\s+/g, " ").trim().slice(0, 80) : undefined;
+    if (body?.watch !== undefined && typeof body.watch !== "boolean") {
+      throw Object.assign(new Error("watch must be a boolean."), { status: 400, code: "invalid_watch" });
+    }
+    const watch = body?.watch === true;
     const result = await this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: body?.connectTo, folder, ...(name ? { name } : {}) });
     if (result?.ok === false && result.code === "not_a_workdesk_folder") throw Object.assign(new Error(result.reason ?? "That isn't a folder this workdesk has"), { status: 400, code: result.code });
+    if (watch && result?.ok && typeof result.id === "string" && this.deps.watches) {
+      const workdesk = (await this.execRenderer("window.__tcApi.getActiveCanvasId()")) as string;
+      const sinceEpisode = prompt ? this.deps.watches.episodeOf(result.id) : undefined;
+      const confidence = watchConfidenceFor(type, false);
+      const registered = this.deps.watches.register({
+        subscriberId: terminalId,
+        targetId: result.id,
+        targetTitle: name ?? result.id,
+        workdesk,
+        until: "settled",
+        includeWaiting: false,
+        confidence,
+        ...(sinceEpisode ? { sinceEpisode } : {}),
+      });
+      return {
+        ...result,
+        watch_id: registered.watch_id,
+        watch_state: registered.state,
+        confidence: registered.confidence,
+        ...(registered.note ? { watch_note: registered.note } : {}),
+      };
+    }
     return result;
   }
 
@@ -2973,6 +3243,7 @@ export class ApiServer {
         by: `terminal:${terminalId}`,
         text: prompt,
       });
+      this.deps.watches?.notePromptSent(result.id);
     }
     return result;
   }

@@ -48,13 +48,16 @@ import { QuestionForm } from "./chat/QuestionForm";
 import { ComposerSettings } from "./chat/ComposerSettings";
 import { useManagerTranscript, usePendingManagerMove, useTakeChatNote } from "../stores/managerChatStore";
 import { isWorkspaceManagerBriefing } from "../../shared/manager-role";
+import { agentSupportsMidTurnSteer } from "../../shared/agent-adapters";
 import {
   answerManagerApproval,
   ensureManagerChat,
   hasChatMode,
   canSwitchAgentMode,
   interruptManagerChat,
+  sendNowToManagerChat,
   sendToManagerChat,
+  setChatDraftState,
   answerChatQuestion,
   configureChat,
   runPendingMove,
@@ -619,6 +622,46 @@ export function WorkspaceManagerPill() {
     },
     [chatTerminalId, t],
   );
+  const sendNowQueued = useCallback(
+    async (text: string, files?: ChatAttachmentInfo[]) => {
+      if (!chatTerminalId) return false;
+      const ok = await sendNowToManagerChat(chatTerminalId, text, files);
+      if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
+      return ok;
+    },
+    [chatTerminalId, t],
+  );
+  const hasComposerDraft = chatMode && draft.trim().length > 0;
+  useEffect(() => {
+    if (!chatTerminalId) return;
+    void setChatDraftState(chatTerminalId, hasComposerDraft).catch(() => {});
+  }, [chatTerminalId, hasComposerDraft]);
+  useEffect(() => {
+    if (!chatTerminalId) return;
+    return () => {
+      void setChatDraftState(chatTerminalId, false).catch(() => {});
+    };
+  }, [chatTerminalId]);
+  const interruptsOnSendNow = chatMode && !agentSupportsMidTurnSteer(managerTerminal?.type);
+  const sendTypedNow = useCallback(async () => {
+    if (!chatTerminalId || sending) return;
+    const text = draft.trim();
+    if (!text && attachments.items.length === 0) return;
+    setSending(true);
+    try {
+      const ok = await sendNowToManagerChat(chatTerminalId, text, attachments.items);
+      if (ok) {
+        setDraft("");
+        attachments.clear();
+      } else {
+        useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
+      }
+    } catch (error) {
+      useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
+    } finally {
+      setSending(false);
+    }
+  }, [chatTerminalId, sending, draft, attachments, t]);
   useQueueSender(chatTerminalId, transcript, sendQueued);
   const queuedCount = useQueue(chatTerminalId).length;
   useEffect(() => {
@@ -1460,14 +1503,16 @@ export function WorkspaceManagerPill() {
             canSend={(!!draft.trim() || attachments.items.length > 0) && !attachments.busy && !sending}
             running={running && chatMode && pendingMove !== "terminal"}
             onStop={() => void interruptManagerChat(managerTerminal.id)}
+            onSendNow={interruptsOnSendNow ? () => void sendTypedNow() : undefined}
             behind={
               chatMode ? (
                 <>
                   <TaskTray terminalId={managerTerminal.id} agent={managerTerminal.type} holder={t.project_chat_title} />
                   <QueuedMessages
                     terminalId={managerTerminal.id}
+                    interruptsOnSendNow={interruptsOnSendNow}
                     onSendNow={(text, files) =>
-                      void sendQueued(text, files).catch((error: unknown) =>
+                      void sendNowQueued(text, files).catch((error: unknown) =>
                         useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)),
                       )
                     }

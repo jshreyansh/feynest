@@ -3,11 +3,12 @@ import path from "node:path";
 import type { MailItem } from "./wire-mailbox";
 import type { PendingAsk } from "./wire-asks";
 import type { TrackedHandoff } from "./tracked-handoff";
+import type { PersistedWatch } from "./node-watches";
 
 /**
  * What the wires are in the middle of, kept on disk so a restart doesn't
  * lose it: messages waiting for busy agents, questions waiting for answers,
- * and tracked hand-offs waiting for results.
+ * tracked hand-offs waiting for results, and active node watches.
  *
  * One small JSON file in the Feynest data folder, written whole (to a temporary
  * file, then renamed over the old one) whenever any of it changes, and
@@ -23,6 +24,7 @@ export interface WireState {
   mail: MailItem[];
   asks: { queued: PendingAsk[]; active: PendingAsk[] };
   handoffs: TrackedHandoff[];
+  watches?: PersistedWatch[];
 }
 
 export const EMPTY_WIRE_STATE: WireState = {
@@ -68,6 +70,27 @@ function isTrackedHandoff(value: unknown): value is TrackedHandoff {
   );
 }
 
+function isPersistedWatch(value: unknown): value is PersistedWatch {
+  return (
+    isObject(value) &&
+    isString(value.id) &&
+    isString(value.subscriberId) &&
+    isString(value.targetId) &&
+    typeof value.targetTitle === "string" &&
+    isString(value.workdesk) &&
+    isString(value.launchId) &&
+    (value.until === "settled" || value.until === "turn_end") &&
+    typeof value.includeWaiting === "boolean" &&
+    typeof value.oneShot === "boolean" &&
+    (value.confidence === "full" || value.confidence === "turn_only" || value.confidence === "process_only") &&
+    typeof value.sinceEpisode === "number" &&
+    Number.isFinite(value.sinceEpisode) &&
+    typeof value.createdAt === "number" &&
+    Number.isFinite(value.createdAt) &&
+    (value.hadActiveWork === undefined || typeof value.hadActiveWork === "boolean")
+  );
+}
+
 /** A saved file's contents, or why they can't be used. */
 export function parseWireState(raw: string): { ok: true; state: WireState } | { ok: false; reason: string } {
   let data: unknown;
@@ -92,6 +115,8 @@ export function parseWireState(raw: string): { ok: true; state: WireState } | { 
   if (!(lists.queued as unknown[]).every(isPendingAsk)) return bad("asks.queued");
   if (!(lists.active as unknown[]).every(isPendingAsk)) return bad("asks.active");
   if (!(lists.handoffs as unknown[]).every(isTrackedHandoff)) return bad("handoffs");
+  const watches = data.watches === undefined ? [] : data.watches;
+  if (!Array.isArray(watches) || !watches.every(isPersistedWatch)) return bad("watches");
   return {
     ok: true,
     state: {
@@ -99,12 +124,19 @@ export function parseWireState(raw: string): { ok: true; state: WireState } | { 
       mail: lists.mail as MailItem[],
       asks: { queued: lists.queued as PendingAsk[], active: lists.active as PendingAsk[] },
       handoffs: lists.handoffs as TrackedHandoff[],
+      ...(data.watches !== undefined ? { watches: watches as PersistedWatch[] } : {}),
     },
   };
 }
 
 export function isEmptyWireState(state: WireState): boolean {
-  return state.mail.length === 0 && state.asks.queued.length === 0 && state.asks.active.length === 0 && state.handoffs.length === 0;
+  return (
+    state.mail.length === 0 &&
+    state.asks.queued.length === 0 &&
+    state.asks.active.length === 0 &&
+    state.handoffs.length === 0 &&
+    (state.watches?.length ?? 0) === 0
+  );
 }
 
 export class WireStateFile {

@@ -79,6 +79,12 @@ export interface ChatDriver {
   compact?(): void;
   /** The person's message, with any files sent with it. */
   send(text: string, attachments?: readonly ChatAttachment[]): void;
+  /**
+   * Cancels any open turn and sends this message immediately (ACP "Send now"
+   * escape hatch when a turn cannot be steered mid-flight, e.g. an open
+   * `schedule` timer).
+   */
+  interruptAndSend?(text: string, attachments?: readonly ChatAttachment[]): void;
   interrupt(): void;
   /** `note`: what the person said with a deny; for a plan, what they'd change while they keep planning. */
   answer(requestId: string, decision: ApprovalDecision, note?: string): void;

@@ -85,6 +85,7 @@ export function ComposerBox({
   place,
   running = false,
   onStop,
+  onSendNow,
   agent,
 }: {
   value: string;
@@ -114,6 +115,8 @@ export function ComposerBox({
   /** A turn is running: with nothing typed, Send becomes Stop. */
   running?: boolean;
   onStop?: () => void;
+  /** Interrupts the current ACP turn and sends immediately when running and text is typed. */
+  onSendNow?: () => void;
   /** Whose chat it is, for the / commands it takes. */
   agent?: string;
 }) {
@@ -301,6 +304,23 @@ export function ComposerBox({
         <span className="flex min-w-0 flex-1 items-center">{settings}</span>
         {meter && <span className="flex shrink-0 items-center">{meter}</span>}
         {trailing}
+        {running && canSend && onSendNow && (
+          <button
+            type="button"
+            data-testid="chat-send-now"
+            className="tc-sq-ctl ml-1 inline-flex h-8 shrink-0 items-center gap-1 px-2.5 text-[11.5px] font-medium transition-opacity duration-quick hover:opacity-95"
+            style={{
+              background: "color-mix(in srgb, var(--amber) 18%, var(--surface))",
+              color: "var(--amber)",
+              border: "1px solid color-mix(in srgb, var(--amber) 42%, transparent)",
+            }}
+            onClick={onSendNow}
+            aria-label={t.chat_send_now_hint}
+            title={t.chat_send_now_hint}
+          >
+            {t.chat_send_now}
+          </button>
+        )}
         {stopping ? (
           <button
             type="button"

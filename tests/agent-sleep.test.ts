@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { AgentSleeper, whyAwake, type SleepCandidate } from "../electron/agent-sleep.ts";
+import { rig } from "./agent-activity-rig.ts";
 
 /** Which idle agents are put to sleep (electron/agent-sleep.ts). */
 
@@ -80,4 +81,25 @@ test("nothing sleeps when the person turned it off, or the window says no", asyn
 test("an agent that got input after it was judged idle isn't counted as asleep", async () => {
   const { s } = sleeper({ sleeps: false });
   assert.deepEqual(await s.check(), []);
+});
+
+test("a quiet terminal with something still running in it stays awake", async (t) => {
+  assert.equal(whyAwake(idle({ runningJobs: 1 }), NOW, 20 * MIN), "jobs");
+  assert.equal(whyAwake(idle({ runningJobs: 0 }), NOW, 20 * MIN), null);
+
+  // What main.ts counts, from what runs under a terminal whose turn is over.
+  const x = rig(t);
+  x.startTerminal();
+  x.hook("UserPromptSubmit", { prompt: "serve" });
+  x.hook("Stop");
+  const candidate = () => idle({ terminalId: x.id, snapshot: x.telemetry.getTerminalSnapshot(x.id), runningJobs: x.tracker.runningJobs(x.id).length });
+  x.processes.list = ["(node)", "/Applications/Feynest.app/Contents/Resources/feynest-mcp"];
+  await x.tracker.refresh(x.id);
+  assert.equal(whyAwake(candidate(), NOW, 20 * MIN), null, "its tools' servers are always there");
+  x.processes.list.push(`/bin/zsh -c source /Users/me/.claude/shell-snapshots/snapshot-zsh-1-ab.sh 2>/dev/null || true && eval 'npm run dev' < /dev/null`);
+  await x.tracker.refresh(x.id);
+  assert.equal(whyAwake(candidate(), NOW, 20 * MIN), "jobs");
+  const { s, slept } = sleeper({ candidates: [candidate()] });
+  await s.check();
+  assert.deepEqual(slept, []);
 });

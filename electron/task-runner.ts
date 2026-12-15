@@ -561,7 +561,8 @@ export class TaskRunner {
     } else if (turn === "awaiting_input") {
       this.unsettle(terminal);
       const x = this.at(terminal);
-      if (x && T.isLive(x.try.state)) this.signal(x.task, x.try.id, { saw: "permission", text: permissionText(snap) });
+      // A chat's own stream says what it asks, in its words (chatAsks).
+      if (x && T.isLive(x.try.state) && !this.deps.inChat(terminal)) this.signal(x.task, x.try.id, { saw: "permission", text: permissionText(snap) });
     } else if (ENDED.has(turn)) {
       this.unsettle(terminal);
       this.elsewhere.delete(terminal);

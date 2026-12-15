@@ -206,10 +206,13 @@ test.before(async () => {
 });
 
 test("the bridge lists its tools in-process, as an agent receives them", () => {
-  assert.equal(bridgeTools.length, 60);
+  assert.equal(bridgeTools.length, 63);
   assert.ok(bridgeTools.some((tool) => tool.name === "get_procedure"));
   assert.ok(bridgeTools.some((tool) => tool.name === "focus_node"));
   assert.ok(bridgeTools.some((tool) => tool.name === "present_tour"));
+  assert.ok(bridgeTools.some((tool) => tool.name === "watch_node"));
+  assert.ok(bridgeTools.some((tool) => tool.name === "unwatch_node"));
+  assert.ok(bridgeTools.some((tool) => tool.name === "report_background"));
   for (const tool of bridgeTools) {
     assert.ok(tool.inputSchema && typeof tool.inputSchema === "object", tool.name);
   }

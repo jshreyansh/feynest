@@ -515,20 +515,45 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     void prompt(text, attachments);
   };
 
+  const cancelPendingPermissions = () => {
+    for (const [requestId, ask] of state.permissions) {
+      writeMessage({ id: ask.rpcId, result: { outcome: { outcome: "cancelled" } } });
+      options.emit({ kind: "approval_settled", requestId });
+    }
+    state.permissions.clear();
+    asking.clear();
+  };
+
+  const interrupt = () => {
+    if (!state.sessionId) return;
+    writeMessage({ method: "session/cancel", params: { sessionId: state.sessionId } });
+    cancelPendingPermissions();
+    queued.length = 0;
+  };
+
+  const interruptAndSend = (text: string, attachments: readonly ChatAttachment[]) => {
+    if (!ready) {
+      queued.splice(0, queued.length, { text, attachments });
+      return;
+    }
+    if (!running) {
+      void prompt(text, attachments);
+      return;
+    }
+    // Cancel the open prompt and place this message first so it fires immediately
+    // when the cancelled `session/prompt` resolves.
+    if (state.sessionId) {
+      writeMessage({ method: "session/cancel", params: { sessionId: state.sessionId } });
+    }
+    cancelPendingPermissions();
+    queued.splice(0, queued.length, { text, attachments });
+  };
+
   return {
     compact: () => send("/compact", []),
     send: (text, attachments = []) => send(text, attachments),
-    interrupt: () => {
-      if (!state.sessionId) return;
-      writeMessage({ method: "session/cancel", params: { sessionId: state.sessionId } });
-      for (const [requestId, ask] of state.permissions) {
-        writeMessage({ id: ask.rpcId, result: { outcome: { outcome: "cancelled" } } });
-        options.emit({ kind: "approval_settled", requestId });
-      }
-      state.permissions.clear();
-      asking.clear();
-      queued.length = 0;
-    },
+    interruptAndSend: (text, attachments = []) => interruptAndSend(text, attachments),
+    interrupt,
     answer: (requestId, decision, note) => {
       if (requestId.startsWith(ACP_PLAN_PREFIX)) {
         options.emit({ kind: "approval_settled", requestId });

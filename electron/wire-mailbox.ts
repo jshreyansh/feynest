@@ -75,8 +75,8 @@ interface TerminalState {
   queue: MailItem[];
   /** Set right after a delivery until its turn has come and gone. */
   awaiting: { since: number; sawBusy: boolean } | null;
-  /** Set by a restart until the agent has had a turn since. */
-  held: { since: number; sawNewTurn: boolean } | null;
+  /** Set by a restart until the agent has had a turn since; `moved` when only this agent restarted. */
+  held: { since: number; sawNewTurn: boolean; moved?: boolean } | null;
   delivering: boolean;
 }
 
@@ -156,11 +156,31 @@ export class WireMailbox {
     this.emit(item.terminalId, state);
   }
 
+  /**
+   * Its agent went from its terminal to its chat or back, or was restarted:
+   * the old process is gone, and what waits is for the new one. A terminal
+   * just started may be at a question, so there it's held as after a restart;
+   * a chat says when it has one, and takes it now. The app's own restart
+   * holds for either.
+   */
+  moved(terminalId: string, options: { hold: boolean }): void {
+    const state = this.states.get(terminalId);
+    if (!state) return;
+    state.awaiting = null;
+    if (state.queue.length === 0) return;
+    for (const item of state.queue) delete item.target;
+    if (options.hold) state.held ??= { since: this.deps.now(), sawNewTurn: false, moved: true };
+    else if (state.held?.moved) state.held = null;
+    this.emit(terminalId, state);
+    void this.poke(terminalId);
+  }
+
   private async deliverNow(state: TerminalState, item: MailItem) {
     state.delivering = true;
     try {
       const result = await this.deps.deliver(item);
-      if (result.ok) state.awaiting = { since: this.deps.now(), sawBusy: false };
+      if (result.ok) // A chat's turn begins as it's sent, before this is set.
+ state.awaiting = { since: this.deps.now(), sawBusy: this.deps.isBusy(item.terminalId) };
       return result;
     } finally {
       state.delivering = false;
@@ -270,7 +290,9 @@ export const BUSY_EVIDENCE_MS = 45_000;
  * Whether a telemetry snapshot says the agent is in the middle of a turn.
  * "Awaiting input" always counts as busy, however quiet: the agent asked its
  * user something, and a wire message typed in then would be taken as the
- * answer, or pick an option in a permission prompt.
+ * answer, or pick an option in a permission prompt. So does an agent between
+ * its terminal and its chat: there is nothing to type into. A chat's turn is
+ * known, not guessed, and one in the middle of a long step shows nothing.
  */
 export function snapshotSaysBusy(
   snapshot: {
@@ -279,11 +301,13 @@ export function snapshotSaysBusy(
     foreground_tool?: string | null;
     last_output_at?: string | null;
     last_session_event_at?: string | null;
+    chat_alive?: boolean;
+    moving?: boolean;
   } | null,
   now: number = Date.now(),
 ): boolean {
   if (!snapshot) return false;
-  if (snapshot.turn_state === "awaiting_input") return true;
+  if (snapshot.moving || snapshot.turn_state === "awaiting_input") return true;
   const mid =
     (snapshot.active_tool_calls ?? 0) > 0 ||
     !!snapshot.foreground_tool ||
@@ -292,6 +316,7 @@ export function snapshotSaysBusy(
     snapshot.turn_state === "tool_running" ||
     snapshot.turn_state === "tool_pending";
   if (!mid) return false;
+  if (snapshot.chat_alive) return true;
   const latest = Math.max(
     Date.parse(snapshot.last_output_at ?? "") || 0,
     Date.parse(snapshot.last_session_event_at ?? "") || 0,

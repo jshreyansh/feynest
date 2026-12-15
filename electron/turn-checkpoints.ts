@@ -1,3 +1,4 @@
+import { hasRuntime, type LivenessView } from "../shared/agent-activity";
 import type { CheckpointFileChange, CheckpointSkipReason, TurnPreview, TurnRecord, TurnRefusal } from "../shared/turns";
 import { CHECKPOINT_REF_ROOT, isSafeRefSegment, type CheckpointRef, type CheckpointStore, type TurnSpan } from "./checkpoints";
 
@@ -380,10 +381,9 @@ export type TurnRequest =
   | { ok: true; terminalId: string; seq: number | null; dir: string }
   | { ok: false; reason: TurnRequestRefusal };
 
-interface TerminalView {
+interface TerminalView extends LivenessView {
   worktree_path?: string;
   task_status?: string;
-  pty_alive?: boolean;
 }
 
 /**
@@ -405,7 +405,7 @@ export function resolveTurnRequest(
   }
   const snapshot = snapshotOf(terminalId);
   if (!snapshot?.worktree_path) return { ok: false, reason: "unknown-terminal" };
-  if (options.changesFiles && snapshot.pty_alive && snapshot.task_status === "running") {
+  if (options.changesFiles && hasRuntime(snapshot) && snapshot.task_status === "running") {
     return { ok: false, reason: "turn-running" };
   }
   return { ok: true, terminalId, seq: options.needsSeq ? (seq as number) : null, dir: snapshot.worktree_path };

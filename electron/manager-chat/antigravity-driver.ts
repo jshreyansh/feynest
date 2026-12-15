@@ -195,6 +195,15 @@ export function antigravityRateLimit(
   };
 }
 
+export const ANTIGRAVITY_WATCH_GUIDANCE =
+  "Feynest worker coordination: when waiting on another agent or terminal, call `watch_node` (or pass `watch: true` to `spawn_terminal`) and end your turn — NEVER call `schedule` or sleep timers to poll workers, because an open `schedule` timer blocks this chat until it fires. Feynest wakes you automatically as soon as the worker settles.";
+
+/** Combines Feynest's memory brief with Antigravity's watch guidance for ACP system-prompt append. */
+export function antigravitySystemPromptAppend(memoryBrief?: string | null): string {
+  const brief = memoryBrief?.trim();
+  return brief ? `${brief}\n\n${ANTIGRAVITY_WATCH_GUIDANCE}` : ANTIGRAVITY_WATCH_GUIDANCE;
+}
+
 export function startAntigravityDriver(options: DriverOptions, deps: AntigravityDriverDeps = {}): ChatDriver {
   const now = deps.now ?? (() => Date.now());
   const mcpTimeoutMs = deps.mcpReadyTimeoutMs ?? DEFAULT_MCP_READY_TIMEOUT_MS;

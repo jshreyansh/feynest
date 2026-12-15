@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { StartedWithMemory } from "../../components/StartedWithMemory";
 import { useT } from "../../i18n/useT";
-import { findAgentAdapter } from "../../../shared/agent-adapters";
+import { agentSupportsMidTurnSteer, findAgentAdapter } from "../../../shared/agent-adapters";
 import { useManagerTranscript } from "../../stores/managerChatStore";
 import {
   answerChatQuestion,
@@ -9,7 +9,9 @@ import {
   configureChat,
   ensureManagerChat,
   interruptManagerChat,
+  sendNowToManagerChat,
   sendToManagerChat,
+  setChatDraftState,
 } from "../../actions/managerChatMode";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { CanvasAsks } from "../../board/CanvasAskCard";
@@ -41,6 +43,7 @@ export function ChatComposer({
   running,
   placeholder,
   onSend,
+  onSendNow,
   onStop,
   compact = false,
   settings,
@@ -53,6 +56,7 @@ export function ChatComposer({
   running: boolean;
   placeholder: string;
   onSend: (text: string, attachments: ChatAttachmentInfo[]) => Promise<boolean>;
+  onSendNow?: (text: string, attachments: ChatAttachmentInfo[]) => Promise<boolean>;
   onStop: () => void;
   compact?: boolean;
   /** The model, effort and mode chips, under the text. */
@@ -70,12 +74,21 @@ export function ChatComposer({
   useTakeChatNote(terminalId, setDraft);
   const [sending, setSending] = useState(false);
   const attachments = useAttachments(terminalId);
+  const hasDraft = draft.trim().length > 0;
+  useEffect(() => {
+    void setChatDraftState(terminalId, hasDraft).catch(() => {});
+  }, [terminalId, hasDraft]);
+  useEffect(() => {
+    return () => {
+      void setChatDraftState(terminalId, false).catch(() => {});
+    };
+  }, [terminalId]);
   const ready = (draft.trim() || attachments.items.length > 0) && !attachments.busy;
-  const send = async () => {
+  const dispatch = async (fn: (text: string, files: ChatAttachmentInfo[]) => Promise<boolean>) => {
     if (!ready || sending) return;
     setSending(true);
     try {
-      if (await onSend(draft.trim(), attachments.items)) {
+      if (await fn(draft.trim(), attachments.items)) {
         setDraft("");
         attachments.clear();
       }
@@ -90,7 +103,7 @@ export function ChatComposer({
       <ComposerBox
         value={draft}
         onChange={setDraft}
-        onSubmit={() => void send()}
+        onSubmit={() => void dispatch(onSend)}
         placeholder={placeholder}
         rows={compact ? 1 : 2}
         attachments={attachments}
@@ -100,6 +113,7 @@ export function ChatComposer({
         canSend={!!ready && !sending}
         running={running}
         onStop={onStop}
+        onSendNow={onSendNow ? () => void dispatch(onSendNow) : undefined}
         behind={behind}
         place={place}
         agent={agent}
@@ -125,6 +139,12 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
   const queue = useQueue(terminalId);
   const sendNow = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
     const ok = await sendToManagerChat(terminalId, text, attachments);
+    if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
+    return ok;
+  };
+  const interruptsOnSendNow = !agentSupportsMidTurnSteer(agent);
+  const interruptAndSend = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
+    const ok = await sendNowToManagerChat(terminalId, text, attachments);
     if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
     return ok;
   };
@@ -161,6 +181,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
         running={transcript.running}
         placeholder={t.reader_message_session}
         onSend={send}
+        onSendNow={interruptsOnSendNow ? interruptAndSend : undefined}
         onStop={() => void interruptManagerChat(terminalId)}
         compact={compact}
         agent={agent}
@@ -169,7 +190,11 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
         behind={
           <>
             <TaskTray terminalId={terminalId} agent={agent} />
-            <QueuedMessages terminalId={terminalId} onSendNow={(text, attachments) => void sendNow(text, attachments).catch(notifyFailure)} />
+            <QueuedMessages
+              terminalId={terminalId}
+              interruptsOnSendNow={interruptsOnSendNow}
+              onSendNow={(text, attachments) => void interruptAndSend(text, attachments).catch(notifyFailure)}
+            />
             <CanvasAsks terminalId={terminalId} />
             <ApprovalCards
               approvals={transcript.approvals}

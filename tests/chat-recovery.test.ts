@@ -9,6 +9,7 @@ import { toThreadMessages } from "../src/toolbar/chat/threadMessages";
 import { TerminalFailureScanner, stripAnsi, terminalFailureLabel, terminalLineFailure } from "../shared/terminal-failure";
 import { TelemetryService } from "../electron/telemetry-service";
 import { getTelemetryBadgeLabel } from "../src/terminal/telemetryPresentation";
+import { claude, rig, settle } from "./agent-activity-rig";
 
 // T-107 step 3: Feynest's own retries, the opt-in fallback model, and failures printed in a terminal.
 
@@ -333,4 +334,77 @@ test("Claude system:api_retry emits agent retry events and ignores subagents", (
     parseClaudeLine(state, JSON.stringify({ type: "system", subtype: "api_retry", parent_tool_use_id: "sub1", attempt: 1, max_retries: 3 }), now),
     [],
   );
+});
+
+// How a failed turn reaches everything outside the chat: through the real
+// engine, telemetry and node events (agent-activity-rig.ts).
+
+test("a turn Feynest will try again is still going: no completion, no Stop, no error", async (t) => {
+  const x = rig(t, { engine: { retryDelay: () => 60_000 } });
+  await x.startChat();
+  x.engine.send(x.id, "hi");
+  x.agent().print(claude.failed("API Error: 529 overloaded_error"));
+  await settle();
+  assert.equal(x.engine.waitingToRetry(x.id), true);
+  assert.deepEqual(x.kinds(), ["turn_started"]);
+  assert.equal(x.tracker.busyState("claude", x.id), "busy");
+  // Nobody counts on it any more: the turn ended with the person's stop.
+  x.engine.interrupt(x.id);
+  await settle();
+  assert.deepEqual(x.kinds(), ["turn_started", "turn_completed:aborted"]);
+});
+
+test("a turn that fails through every retry is errored once, after the last", async (t) => {
+  const x = rig(t);
+  await x.startChat();
+  x.engine.send(x.id, "hi");
+  for (let tries = 1; tries <= 4; tries++) {
+    assert.equal(x.agent().heard().length, tries);
+    assert.deepEqual(x.kinds(), ["turn_started"], `before try ${tries} failed`);
+    x.agent().print(claude.failed("API Error: 529 overloaded_error"));
+    await settle(10);
+  }
+  assert.equal(x.agent().heard().length, 4, "the first and three more");
+  assert.equal(x.kinds().length, 2, x.kinds().join(", "));
+  assert.match(x.kinds()[1], /^errored:.*529/);
+  assert.equal(x.telemetry.getTerminalSnapshot(x.id)?.derived_status, "error");
+});
+
+test("a retry that gets through is one turn, completed", async (t) => {
+  const x = rig(t);
+  await x.startChat();
+  x.engine.send(x.id, "hi");
+  x.agent().print(claude.failed("API Error: 529 overloaded_error"));
+  await settle(10);
+  x.agent().print(claude.says("Hello."));
+  x.agent().print(claude.done);
+  await settle();
+  assert.deepEqual(x.kinds(), ["turn_started", "turn_completed"]);
+  assert.equal(x.telemetry.getTerminalSnapshot(x.id)?.last_hook_error, undefined);
+});
+
+test("an agent that dies before its message goes again has failed", async (t) => {
+  const x = rig(t, { engine: { retryDelay: () => 60_000 } });
+  await x.startChat();
+  x.engine.send(x.id, "hi");
+  x.agent().print(claude.failed("API Error: 529 overloaded_error"));
+  await settle();
+  x.agent().emit("exit", 1);
+  await settle();
+  assert.equal(x.kinds().length, 2, x.kinds().join(", "));
+  assert.match(x.kinds()[1], /^errored/);
+  assert.equal(x.engine.waitingToRetry(x.id), false);
+});
+
+test("in a chat the engine's word stands over a hook's: a Stop before the retry completes nothing", async (t) => {
+  const x = rig(t, { engine: { retryDelay: () => 60_000 } });
+  await x.startChat();
+  x.engine.send(x.id, "hi");
+  x.agent().print(claude.failed("API Error: 529 overloaded_error"));
+  await settle();
+  x.hook("Stop");
+  x.hook("StopFailure", { error: "server_error" });
+  await settle();
+  assert.deepEqual(x.kinds(), ["turn_started"]);
+  assert.equal(x.telemetry.getTerminalSnapshot(x.id)?.turn_state, "in_turn");
 });

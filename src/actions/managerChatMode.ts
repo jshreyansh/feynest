@@ -226,6 +226,8 @@ export function moveManagerToChat(terminalId: string): Promise<void> {
     // Flip to chatMode first so no React effect resurrects the PTY while we tear it down,
     // then wait for the outgoing PTY process to exit so only one owner holds the session.
     useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, terminalId, true);
+    // Before its process stops, so what waits for it, and who waits on it, carry over.
+    await window.feynest.chat.expectMove(terminalId);
     await destroyTerminalRuntimeAndWait(terminalId, { caller: "moveManagerToChat", reason: "terminal_moved_to_chat" });
     if (found.terminal.type === "opencode" && !prevSessionId) {
       await captureOpenCodeSessionBeforeChat(terminalId, found.worktree.path, launchStartedAt, currentSessionId(found.terminal));
@@ -300,6 +302,16 @@ export async function restartChat(terminalId: string): Promise<boolean> {
 /** Sends a message and its files. Rejects when an attached file is no longer available. */
 export function sendToManagerChat(terminalId: string, text: string, attachments: readonly ChatAttachmentInfo[] = []): Promise<boolean> {
   return window.feynest.chat.send(terminalId, text, attachments.map((a) => a.id));
+}
+
+/** Interrupts an open ACP prompt and sends immediately, or steers on steering drivers. */
+export function sendNowToManagerChat(terminalId: string, text: string, attachments: readonly ChatAttachmentInfo[] = []): Promise<boolean> {
+  return window.feynest.chat.sendNow(terminalId, text, attachments.map((a) => a.id));
+}
+
+/** Reports whether the chat composer currently has unsent text so host wakes hold until sent/cleared. */
+export function setChatDraftState(terminalId: string, hasDraft: boolean): Promise<void> {
+  return window.feynest.chat.setDraftState(terminalId, hasDraft);
 }
 
 /** The open dialog, for files to send with a message. */
