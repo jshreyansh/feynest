@@ -20,7 +20,7 @@ export interface FileTileData {
 interface FileTileStore {
   tiles: Record<string, FileTileData>;
   /** A tile for this file, or the one already showing it. */
-  add: (path: string, rect: { x: number; y: number; w: number; h: number }) => string;
+  add: (path: string, rect: { x: number; y: number; w: number; h: number }, preferredId?: string) => string;
   update: (id: string, patch: Partial<Omit<FileTileData, "id">>) => void;
   remove: (id: string) => void;
   /** A workdesk's tiles, when it opens. */
@@ -31,10 +31,10 @@ let counter = 0;
 
 export const useFileTileStore = create<FileTileStore>((set, get) => ({
   tiles: {},
-  add: (path, rect) => {
+  add: (path, rect, preferredId) => {
     const existing = Object.values(get().tiles).find((tile) => tile.path === path);
     if (existing) return existing.id;
-    const id = `file-${Date.now()}-${++counter}`;
+    const id = preferredId && !get().tiles[preferredId] ? preferredId : `file-${Date.now()}-${++counter}`;
     set((s) => ({ tiles: { ...s.tiles, [id]: { id, path, ...rect } } }));
     useWorkspaceStore.getState().markDirty();
     return id;

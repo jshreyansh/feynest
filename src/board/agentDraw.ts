@@ -22,7 +22,10 @@ export interface DrawContext {
   newId: (prefix: string) => string;
 }
 export interface NewFile extends BoardRect {
+  id: string;
   path: string;
+  /** True when the file already had a tile on the canvas (keep its existing id and position). */
+  existing?: boolean;
 }
 export interface Drawing {
   /** In the order they appear: the frame, boxes, then what joins them. */
@@ -49,7 +52,7 @@ function realId(id: string, ctx: Pick<DrawContext, "elements" | "tiles">): strin
   return ctx.tiles.find((t) => t.id === id || tileIdFor(t.id) === id)?.id ?? null;
 }
 
-function lookupIn(elements: readonly BoardElement[], tiles: readonly CanvasTile[]): TargetLookup {
+function lookupIn(elements: readonly BoardElement[], tiles: ReadonlyArray<{ id: string } & BoardRect>): TargetLookup {
   const byTile = new Map(tiles.map((t) => [t.id, t]));
   const byId = new Map(elements.map((e) => [e.id, e]));
   return (id): Target | null => {
@@ -136,8 +139,8 @@ export function crosses(a: { x: number; y: number }, b: { x: number; y: number }
  * Arrows whose way no longer holds (an end was moved or grew) taken round
  * again, as patches. The rest of the drawing's arrows stay where they are.
  */
-export function waysAgain(elements: readonly BoardElement[]): Record<string, Partial<BoardElement>> {
-  const look = lookupIn(elements, []);
+export function waysAgain(elements: readonly BoardElement[], tiles: ReadonlyArray<{ id: string } & BoardRect> = []): Record<string, Partial<BoardElement>> {
+  const look = lookupIn(elements, tiles);
   const broken = elements.filter((e): e is BoardArrow => e.type === "arrow" && !!e.via && !viaNow(e, look));
   const patches: Record<string, Partial<BoardElement>> = {};
   const byId = new Map(elements.map((e) => [e.id, e]));
@@ -151,7 +154,7 @@ export function waysAgain(elements: readonly BoardElement[]): Record<string, Par
     const only = new Set(broken.filter((e) => top(e.id) === frame).map((e) => e.id));
     const now = mine.map((e) => (e.type === "arrow" && e.via && !only.has(e.id) ? { ...e, via: { ...e.via, ...viaNow(e, look) } } : e));
     const flow = broken.find((e) => only.has(e.id))!.via!.flow ?? "down";
-    for (const e of routed(now, flow, only)) if (e.type === "arrow" && only.has(e.id)) patches[e.id] = { via: e.via === broken.find((x) => x.id === e.id)!.via ? undefined : e.via } as Partial<BoardElement>;
+    for (const e of routed(now, flow, only, tiles)) if (e.type === "arrow" && only.has(e.id)) patches[e.id] = { via: e.via === broken.find((x) => x.id === e.id)!.via ? undefined : e.via } as Partial<BoardElement>;
   }
   return patches;
 }
@@ -283,11 +286,16 @@ function flowItems(source: string, size: CanvasSize, author: AgentAuthor, newId:
 const labelWidth = (label: string | undefined) => (label ? wordWidth(label, 13) + 18 : 0);
 
 /** Its arrows taken round its boxes. Only those whose ends are both in it. */
-export function routed(elements: BoardElement[], flow: "down" | "right", only?: ReadonlySet<string>): BoardElement[] {
+export function routed(
+  elements: BoardElement[],
+  flow: "down" | "right",
+  only?: ReadonlySet<string>,
+  extraBoxes: ReadonlyArray<{ id: string } & BoardRect> = [],
+): BoardElement[] {
   const boxes = elements.filter((e): e is Extract<BoardElement, { type: "shape" | "sticky" | "text" }> => e.type === "shape" || e.type === "sticky" || e.type === "text");
   const tables = elements.filter((e): e is Extract<BoardElement, { type: "section" }> => e.type === "section" && elements.some((x) => x.type === "arrow" && [x.a, x.b].some((end) => "ref" in end && end.ref === e.id)));
   const inTable = (e: BoardElement) => tables.some((t) => t.id === e.parent);
-  const ends = [...boxes.filter((b) => !inTable(b)), ...tables];
+  const ends = [...boxes.filter((b) => !inTable(b)), ...tables, ...extraBoxes];
   const ids = new Set(ends.map((b) => b.id));
   const arrows = elements.filter((e): e is BoardArrow => e.type === "arrow" && "ref" in e.a && "ref" in e.b && ids.has(e.a.ref) && ids.has(e.b.ref));
   const mine = arrows.filter((e) => !only || only.has(e.id));
@@ -305,7 +313,7 @@ export function routed(elements: BoardElement[], flow: "down" | "right", only?: 
     return p !== undefined && p === parentOf(ref(e.b)) && elements.some((x) => x.id === p && x.type === "section") ? flow : other;
   };
   const ways = routeArrows(
-    ends.map((b) => ({ id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, ...(b.type === "shape" ? { shape: b.shape } : {}) })),
+    ends.map((b) => ({ id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, ...("type" in b && b.type === "shape" && "shape" in b ? { shape: b.shape as BoardShapeKind } : {}) })),
     mine.map((e) => ({ id: e.id, from: ref(e.a), to: ref(e.b), label: labelWidth(e.label), flow: flowOf(e) })),
     [...names, ...heads],
     arrows.filter((e) => !mine.includes(e) && e.via).map((e) => ({ from: ref(e.a), to: ref(e.b), points: e.via!.points })),
@@ -405,11 +413,14 @@ export function buildDrawing(req: CanvasDraw, ctx: DrawContext): Drawing | { err
   const before = lookupIn(ctx.elements, ctx.tiles);
   const keys: Record<string, string> = {};
   const notes: string[] = [];
-  const files: NewFile[] = [];
   /** What goes in the frame, placed from its own origin. */
   let inside: BoardElement[] = [];
   /** What goes on or beside things already there. */
   const outside: BoardElement[] = [];
+  /** New files placed inside this drawing's coordinate space (shifted with the frame). */
+  const insideFiles: Array<NewFile & { sectionId?: string }> = [];
+  /** Files already on the canvas, or anchored beside/above/below something already on the canvas. */
+  const outsideFiles: NewFile[] = [];
 
   const into = req.into ? ctx.elements.find((e) => e.id === req.into) : null;
   if (req.into && (!into || into.type !== "frame")) return { error: `into must be the id of a drawing an agent made; ${req.into} isn't. To add beside something else, use near, beside, above or below.` };
@@ -431,9 +442,42 @@ export function buildDrawing(req: CanvasDraw, ctx: DrawContext): Drawing | { err
     inside.push(...(top ? cells.map((c) => shifted(c, top.x, top.y + top.h + 80)) : cells));
   }
 
-  const boxes = req.items.filter((x) => x.type !== "arrow" && x.type !== "pen" && x.type !== "file");
+  const placeables = req.items.filter((x) => x.type !== "arrow" && x.type !== "pen");
+  const boxes = placeables.filter((x) => x.type !== "file");
   const made = new Map<CanvasItem, BoardElement>();
-  for (const item of boxes) {
+  const plannedFiles = new Map<CanvasItem, NewFile & { sectionId?: string }>();
+  const plannedByPath = new Map<string, NewFile>();
+  for (const item of placeables) {
+    if (item.type === "file") {
+      const existingTile = ctx.tiles.find((t) => t.kind === "file" && t.path === item.path);
+      if (existingTile) {
+        if (item.key) {
+          if (keys[item.key] || flowKeys[item.key]) return { error: `Two things have the key ${item.key}.` };
+          keys[item.key] = existingTile.id;
+        }
+        if (!outsideFiles.some((f) => f.id === existingTile.id)) {
+          outsideFiles.push({ id: existingTile.id, path: item.path!, x: existingTile.x, y: existingTile.y, w: existingTile.w, h: existingTile.h, existing: true });
+        }
+        continue;
+      }
+      const dup = plannedByPath.get(item.path!);
+      if (dup) {
+        if (item.key) {
+          if (keys[item.key] || flowKeys[item.key]) return { error: `Two things have the key ${item.key}.` };
+          keys[item.key] = dup.id;
+        }
+        continue;
+      }
+      const id = newId("file");
+      if (item.key) {
+        if (keys[item.key] || flowKeys[item.key]) return { error: `Two things have the key ${item.key}.` };
+        keys[item.key] = id;
+      }
+      const file: NewFile & { sectionId?: string } = { id, path: item.path!, x: item.x ?? 0, y: item.y ?? 0, w: item.w ?? 420, h: item.h ?? 320 };
+      plannedFiles.set(item, file);
+      plannedByPath.set(item.path!, file);
+      continue;
+    }
     const id = newId(item.type === "sticky" ? "k" : item.type === "section" ? "s" : item.type === "text" ? "t" : "b");
     if (item.key) {
       if (keys[item.key] || flowKeys[item.key]) return { error: `Two things have the key ${item.key}.` };
@@ -441,76 +485,155 @@ export function buildDrawing(req: CanvasDraw, ctx: DrawContext): Drawing | { err
     }
     made.set(item, boxElement(item, id, { x: item.x ?? 0, y: item.y ?? 0 }, author, req.size));
   }
+  const activePlaceables = placeables.filter((x) => (x.type === "file" ? plannedFiles.has(x) : made.has(x)));
+  const rectOfItem = (x: CanvasItem): BoardRect => (x.type === "file" ? plannedFiles.get(x)! : (made.get(x) as unknown as BoardRect));
   // With no place given: rows, under what has one.
   const anchored = (x: CanvasItem) => !!(x.beside || x.above || x.below);
-  const loose = boxes.filter((x) => (x.x === undefined || x.y === undefined) && !anchored(x));
+  const loose = activePlaceables.filter((x) => (x.x === undefined || x.y === undefined) && !anchored(x));
   if (loose.length) {
-    const placed = [...inside.filter(isBoxed), ...boxes.filter((x) => !loose.includes(x) && !anchored(x)).map((x) => made.get(x) as unknown as BoardRect)] as BoardRect[];
+    const placed = [...inside.filter(isBoxed), ...activePlaceables.filter((x) => !loose.includes(x) && !anchored(x)).map(rectOfItem)] as BoardRect[];
     const under = unionRect(placed);
-    const spots = flowIntoRows(loose.map((x) => made.get(x) as unknown as BoardRect), under ? { x: under.x, y: under.y + under.h + 60 } : { x: 0, y: 0 });
-    loose.forEach((x, i) => made.set(x, { ...(made.get(x) as BoardElement), ...spots[i] } as BoardElement));
+    const spots = flowIntoRows(loose.map(rectOfItem), under ? { x: under.x, y: under.y + under.h + 60 } : { x: 0, y: 0 });
+    loose.forEach((x, i) => {
+      if (x.type === "file") {
+        const f = plannedFiles.get(x)!;
+        plannedFiles.set(x, { ...f, ...spots[i] });
+      } else {
+        made.set(x, { ...(made.get(x) as BoardElement), ...spots[i] } as BoardElement);
+      }
+    });
   }
-  for (const item of boxes) {
-    let e = made.get(item)!;
+
+  // Validate `in` and place all non-anchored items first so same-call `above`/`below`/`beside` can target them.
+  for (const item of activePlaceables) {
     if (item.in) {
       const section = keys[item.in];
       const holder = boxes.find((b) => b.key === item.in);
       if (!section || holder?.type !== "section") return { error: `in must be the key of a section in this drawing; ${item.in} isn't.` };
       if (item === holder) return { error: `${item.in} can't be in itself.` };
-      e = { ...e, parent: section };
+      if (item.type === "file") {
+        const f = plannedFiles.get(item)!;
+        plannedFiles.set(item, { ...f, sectionId: section });
+      } else {
+        made.set(item, { ...made.get(item)!, parent: section });
+      }
     }
+    if (!anchored(item)) {
+      if (item.type === "file") insideFiles.push(plannedFiles.get(item)!);
+      else inside.push(made.get(item)!);
+    }
+  }
+
+  type AnchorTarget = { id: string; rect: BoardRect; isInside: boolean; el?: BoardElement };
+  const resolveAnchor = (ref: string): AnchorTarget | null => {
+    const own = keys[ref] ?? flowKeys[ref];
+    if (own) {
+      const inEl = inside.find((x) => x.id === own);
+      if (inEl) return { id: own, rect: bounds(inEl, lookupIn(inside, insideFiles)), isInside: true, el: inEl };
+      const inFile = insideFiles.find((x) => x.id === own);
+      if (inFile) return { id: own, rect: inFile, isInside: true };
+      const outEl = outside.find((x) => x.id === own);
+      if (outEl) return { id: own, rect: bounds(outEl, lookupIn([...ctx.elements, ...outside], [...ctx.tiles, ...outsideFiles])), isInside: false, el: outEl };
+      const outFile = outsideFiles.find((x) => x.id === own);
+      if (outFile) return { id: own, rect: outFile, isInside: false };
+    }
+    const target = realId(ref, ctx);
+    if (!target) return null;
+    const el = ctx.elements.find((x) => x.id === target);
+    const rect = before(target)?.rect ?? (el ? bounds(el, before) : null);
+    return rect ? { id: target, rect, isInside: false, el } : null;
+  };
+
+  for (const item of activePlaceables) {
+    if (!anchored(item)) continue;
     const edge = item.above ?? item.below;
     if (edge) {
-      const target = realId(edge, ctx);
-      const el = target ? ctx.elements.find((x) => x.id === target) : undefined;
-      const at = target ? (before(target)?.rect ?? (el ? bounds(el, before) : null)) : null;
-      if (!at) return { error: `There's nothing on the canvas with the id ${edge} to put this ${item.above ? "above" : "below"}.` };
-      const r = e as unknown as BoardRect;
+      const found = resolveAnchor(edge);
+      if (!found) return { error: `There's nothing on the canvas with the id ${edge} to put this ${item.above ? "above" : "below"}.` };
+      const r = rectOfItem(item);
       // Clear of a section's or drawing's own name, which is above it.
-      const name = el && isContainer(el) && item.above ? 48 : 0;
-      const x = Math.round(at.x + (at.w - r.w) / 2);
-      const y = Math.round(item.above ? at.y - r.h - 20 - name : at.y + at.h + 20);
+      const name = found.el && isContainer(found.el) && item.above ? 48 : 0;
+      const x = Math.round(found.rect.x + (found.rect.w - r.w) / 2);
+      const y = Math.round(item.above ? found.rect.y - r.h - 20 - name : found.rect.y + found.rect.h + 20);
+      if (found.isInside) {
+        const parent = found.el && isContainer(found.el) ? found.el.id : found.el?.parent;
+        if (item.type === "file") {
+          const f = plannedFiles.get(item)!;
+          insideFiles.push({ ...f, x, y, ...(parent && !f.sectionId ? { sectionId: parent } : {}) });
+        } else {
+          const e = made.get(item)!;
+          inside.push({ ...e, x, y, ...(parent && !e.parent ? { parent } : {}) } as BoardElement);
+        }
+        continue;
+      }
+      if (item.type === "file") {
+        const f = plannedFiles.get(item)!;
+        outsideFiles.push({ id: f.id, path: f.path, x, y, w: f.w, h: f.h });
+        continue;
+      }
       // It goes along when that's moved: in it when it's a drawing or section, else in what that's in.
-      const parent = el && isContainer(el) ? el.id : el?.parent;
-      const placed = { ...e, x, y, ...(parent ? { parent } : {}) } as BoardElement;
-      const over = [...ctx.tiles.filter((t) => overlaps(t, placed as unknown as BoardRect)).map((t) => t.name), ...ctx.elements.filter((x2) => x2.id !== target && isBoxed(x2) && !isContainer(x2) && overlaps(x2, placed as unknown as BoardRect)).map(drawingName)];
+      const parent = found.el && isContainer(found.el) ? found.el.id : found.el?.parent;
+      const placed = { ...made.get(item)!, x, y, ...(parent ? { parent } : {}) } as BoardElement;
+      const over = [...ctx.tiles.filter((t) => t.id !== found.id && overlaps(t, placed as unknown as BoardRect)).map((t) => t.name), ...ctx.elements.filter((x2) => x2.id !== found.id && isBoxed(x2) && !isContainer(x2) && overlaps(x2, placed as unknown as BoardRect)).map(drawingName)];
       if (over.length) notes.push(`${JSON.stringify(drawingName(placed))} is over ${over.slice(0, 3).map((n) => JSON.stringify(n)).join(", ")}: make it smaller, or move it with change_drawing.`);
       outside.push(placed);
       continue;
     }
     if (item.beside) {
-      const target = realId(item.beside, ctx);
-      const at = target ? (before(target)?.rect ?? (() => { const el = ctx.elements.find((x) => x.id === target); return el ? bounds(el, before) : null; })()) : null;
-      if (!at) return { error: `There's nothing on the canvas with the id ${item.beside} to put this beside.` };
-      const r = e as unknown as BoardRect;
+      const found = resolveAnchor(item.beside);
+      if (!found) return { error: `There's nothing on the canvas with the id ${item.beside} to put this beside.` };
+      const r = rectOfItem(item);
+      if (found.isInside) {
+        const insideLook = lookupIn(inside, insideFiles);
+        const takenInside = [...inside.filter((x) => x.type !== "arrow" && x.type !== "section").map((x) => bounds(x, insideLook)), ...insideFiles];
+        const spot = clearSpot(r, found.rect, takenInside, 32, true);
+        if (item.type === "file") {
+          const f = plannedFiles.get(item)!;
+          insideFiles.push({ ...f, ...spot });
+        } else {
+          inside.push({ ...made.get(item)!, ...spot } as BoardElement);
+        }
+        continue;
+      }
       // In the section the thing is in, which then holds it: a section isn't in the way. Clear of a loop drawn round it, too.
       const loops = req.items.flatMap((m) => {
         const t = m.type === "pen" && m.around ? realId(m.around, ctx) : null;
         const on = t ? before(t) : null;
         return on ? [{ ...unionRect(handLoop(on.rect, on.shape).map((q) => ({ ...q, w: 0, h: 0 })))!, of: t }] : [];
       });
-      const about = loops.find((l) => l.of === target) ?? at;
-      const spot = clearSpot(r, about, [...occupied(ctx, before, false), ...loops, ...outside.filter((x) => x.type !== "arrow").map((x) => bounds(x, before))], 32, true, (ctx.elements.find((x) => x.type === "section" && x.id === ctx.elements.find((y) => y.id === target)?.parent) as BoardRect | undefined) ?? null);
-      const section = sectionAt({ x: spot.x + r.w / 2, y: spot.y + r.h / 2 }, ctx.elements);
-      outside.push({ ...e, ...spot, ...(section ? { parent: section } : {}) } as BoardElement);
-    } else inside.push(e);
+      const about = loops.find((l) => l.of === found.id) ?? found.rect;
+      const spot = clearSpot(r, about, [...occupied(ctx, before, false), ...loops, ...outside.filter((x) => x.type !== "arrow").map((x) => bounds(x, before)), ...outsideFiles.filter((f) => !f.existing)], 32, true, (ctx.elements.find((x) => x.type === "section" && x.id === ctx.elements.find((y) => y.id === found.id)?.parent) as BoardRect | undefined) ?? null);
+      if (item.type === "file") {
+        const f = plannedFiles.get(item)!;
+        outsideFiles.push({ id: f.id, path: f.path, ...spot, w: f.w, h: f.h });
+      } else {
+        const section = sectionAt({ x: spot.x + r.w / 2, y: spot.y + r.h / 2 }, ctx.elements);
+        outside.push({ ...made.get(item)!, ...spot, ...(section ? { parent: section } : {}) } as BoardElement);
+      }
+    }
   }
   // Round what's in it: a section drawn smaller than its contents grows to hold them.
   for (const item of boxes) {
     if (item.type !== "section") continue;
     const id = made.get(item)!.id;
-    const held = inside.filter((x) => x.parent === id && isBoxed(x)) as unknown as BoardRect[];
+    const heldFiles = insideFiles.filter((f) => f.sectionId === id);
+    const held = [...(inside.filter((x) => x.parent === id && isBoxed(x)) as unknown as BoardRect[]), ...heldFiles];
     const at = inside.findIndex((x) => x.id === id);
     const box = unionRect(held);
-    if (at < 0 || !box) continue;
+    if (at < 0) continue;
     const s = inside[at] as Extract<BoardElement, { type: "section" }>;
+    const tilesIn = heldFiles.length ? [...new Set([...(s.tiles ?? []), ...heldFiles.map((f) => f.id)])] : s.tiles;
+    if (!box) {
+      if (tilesIn) inside[at] = { ...s, tiles: tilesIn };
+      continue;
+    }
     const asked = item.w !== undefined || item.h !== undefined;
     const round = { x: box.x - 36, y: box.y - 36, w: box.w + 72, h: box.h + 72 };
-    inside[at] = { ...s, ...(asked ? unionRect([s, round])! : round) };
+    inside[at] = { ...s, ...(asked ? unionRect([s, round])! : round), ...(tilesIn ? { tiles: tilesIn } : {}) };
   }
 
   const refOf = (ref: string): string | null => keys[ref] ?? flowKeys[ref] ?? realId(ref, ctx);
-  const inFrame = new Set(inside.map((e) => e.id));
+  const inFrame = new Set([...inside.map((e) => e.id), ...insideFiles.map((f) => f.id)]);
   /** Arrows it left the way of to Feynest. */
   const freeArrows = new Set<string>();
   for (const item of req.items) {
@@ -539,44 +662,56 @@ export function buildDrawing(req: CanvasDraw, ctx: DrawContext): Drawing | { err
       }
       const own = keys[mark] ?? flowKeys[mark];
       const ours = own ? inside.find((e) => e.id === own) : undefined;
-      const target = ours ? null : realId(mark, ctx);
+      const oursFile = own && !ours ? insideFiles.find((f) => f.id === own) : undefined;
+      const outFile = own && !ours && !oursFile ? outsideFiles.find((f) => f.id === own) : undefined;
+      const target = ours || oursFile || outFile ? null : realId(mark, ctx);
       const el = target ? ctx.elements.find((e) => e.id === target) : undefined;
-      const at = ours ? bounds(ours, before) : target ? (before(target)?.rect ?? (el ? bounds(el, before) : null)) : null;
+      const at = ours
+        ? bounds(ours, before)
+        : oursFile
+          ? oursFile
+          : outFile
+            ? outFile
+            : target
+              ? (before(target)?.rect ?? (el ? bounds(el, before) : null))
+              : null;
       if (!at) return { error: `There's nothing called ${mark} in this drawing or on the canvas to mark.` };
       // A mark goes with what it marks when its section is moved.
-      const parent = ours ? undefined : ctx.elements.find((e) => e.id === el?.parent && e.type === "section")?.id;
-      (ours ? inside : outside).push({ id, type: "pen", author, color, weight: "medium", points: item.around ? handLoop(at, (ours?.type === "shape" ? ours.shape : el?.type === "shape" ? el.shape : undefined)) : handUnderline(at), ...(parent ? { parent } : {}) });
-    } else if (item.type === "file") {
-      files.push({ path: item.path!, x: item.x ?? 0, y: item.y ?? 0, w: item.w ?? 420, h: item.h ?? 320 });
+      const parent = ours || oursFile ? undefined : ctx.elements.find((e) => e.id === el?.parent && e.type === "section")?.id;
+      (ours || oursFile ? inside : outside).push({ id, type: "pen", author, color, weight: "medium", points: item.around ? handLoop(at, (ours?.type === "shape" ? ours.shape : el?.type === "shape" ? el.shape : undefined)) : handUnderline(at), ...(parent ? { parent } : {}) });
     }
   }
 
   // Straight where that's clear; otherwise round what's in the way.
   if (freeArrows.size) {
-    const here = lookupIn(inside, []);
-    const solid = inside.filter((e) => e.type === "shape" || e.type === "sticky");
+    const here = lookupIn(inside, insideFiles);
+    const solid: Array<{ id: string } & BoardRect> = [
+      ...(inside.filter((e) => e.type === "shape" || e.type === "sticky") as unknown as Array<{ id: string } & BoardRect>),
+      ...insideFiles,
+    ];
     const blocked = new Set(
       [...freeArrows].filter((id) => {
         const e = inside.find((x) => x.id === id);
         if (e?.type !== "arrow") return false;
         const g = arrowEnds(e, here);
-        return solid.some((b) => !("ref" in e.a && e.a.ref === b.id) && !("ref" in e.b && e.b.ref === b.id) && crosses(g.a, g.b, bounds(b, here)));
+        return solid.some((b) => !("ref" in e.a && e.a.ref === b.id) && !("ref" in e.b && e.b.ref === b.id) && crosses(g.a, g.b, b));
       }),
     );
-    const span = unionRect(solid.map((e) => bounds(e, here)));
-    if (blocked.size) inside = routed(inside, span && span.w > span.h * 1.3 ? "right" : "down", blocked);
+    const span = unionRect(solid);
+    if (blocked.size) inside = routed(inside, span && span.w > span.h * 1.3 ? "right" : "down", blocked, insideFiles);
   }
 
   // Where it goes.
-  const look = lookupIn([...ctx.elements, ...inside], ctx.tiles);
+  const look = lookupIn([...ctx.elements, ...inside], [...ctx.tiles, ...insideFiles, ...outsideFiles]);
   // With the ways its arrows take: one may go outside every box.
   const ways = inside.flatMap((e) => (e.type === "arrow" && e.via ? e.via.points.map((p) => ({ ...p, w: 0, h: 0 })) : []));
-  const area = unionRect([...inside.filter((e) => e.type !== "arrow").map((e) => bounds(e, look)), ...ways]);
+  const area = unionRect([...inside.filter((e) => e.type !== "arrow").map((e) => bounds(e, look)), ...ways, ...insideFiles]);
   const beside = nearId ? (before(nearId)?.rect ?? null) : (ctx.tiles.find((t) => t.id === author.terminalId) ?? null);
   const home: BoardRect = beside ?? (nearId ? bounds(ctx.elements.find((e) => e.id === nearId)!, before) : { x: 0, y: 0, w: 0, h: 0 });
   let frame: string | null = null;
-  const taken = [...occupied(ctx, before), ...outside.filter((x) => x.type !== "arrow").map((x) => bounds(x, before))];
+  const taken = [...occupied(ctx, before), ...outside.filter((x) => x.type !== "arrow").map((x) => bounds(x, before)), ...outsideFiles.filter((f) => !f.existing)];
   let result: BoardElement[] = inside;
+  let shiftedFiles: NewFile[] = insideFiles.map(({ sectionId: _s, ...f }) => f);
   if (area && req.exact && into) {
     // Where it said, in that drawing, which grows to hold it.
     const box = into as Extract<BoardElement, { type: "frame" }>;
@@ -597,12 +732,13 @@ export function buildDrawing(req: CanvasDraw, ctx: DrawContext): Drawing | { err
     const dx = box.x + FRAME_PAD - area.x;
     const dy = box.y + box.h - area.y;
     result = inside.map((e) => ({ ...shifted(e, dx, dy), ...(e.parent ? {} : { parent: box.id }) }));
+    shiftedFiles = shiftedFiles.map((f) => ({ ...f, x: Math.round(f.x + dx), y: Math.round(f.y + dy) }));
     frame = box.id;
     const grown = { ...box, w: Math.max(box.w, area.w + FRAME_PAD * 2), h: box.h + area.h + FRAME_PAD };
     result = [grown, ...result];
   } else if (area) {
     // One thing on its own needs no frame, unless it's named.
-    const framed = req.title !== null || inside.length > 1;
+    const framed = req.title !== null || inside.length + insideFiles.length > 1;
     const pad = framed ? FRAME_PAD : 0;
     // A section's name is above it, and grows as you zoom out: room for it under the frame's.
     const head = framed && inside.some((e) => e.type === "section") ? 64 : 0;
@@ -611,6 +747,7 @@ export function buildDrawing(req: CanvasDraw, ctx: DrawContext): Drawing | { err
     const dx = spot.x + pad - area.x;
     const dy = spot.y + pad + head + (framed ? 30 : 0) - area.y;
     result = inside.map((e) => shifted(e, dx, dy));
+    shiftedFiles = shiftedFiles.map((f) => ({ ...f, x: Math.round(f.x + dx), y: Math.round(f.y + dy) }));
     if (framed) {
       frame = newId("f");
       result = [
@@ -620,14 +757,9 @@ export function buildDrawing(req: CanvasDraw, ctx: DrawContext): Drawing | { err
     }
     taken.push({ ...spot, w: want.w, h: want.h });
   }
-  const placedFiles = files.map((f) => {
-    if (req.exact && f.x !== undefined) return f;
-    const spot = clearSpot(f, home, taken);
-    taken.push({ ...spot, w: f.w, h: f.h });
-    return { ...f, ...spot };
-  });
+  const placedFiles = [...shiftedFiles, ...outsideFiles];
   const all = [...result, ...outside];
-  const after = lookupIn([...ctx.elements.filter((e) => !all.some((x) => x.id === e.id)), ...all], ctx.tiles);
+  const after = lookupIn([...ctx.elements.filter((e) => !all.some((x) => x.id === e.id)), ...all], [...ctx.tiles, ...placedFiles]);
   notes.push(...overOneAnother(all.filter((e) => !isContainer(e)), after));
   return { elements: all, files: placedFiles, frame, keys, notes };
 }
@@ -763,14 +895,19 @@ export function buildDelete(ids: readonly string[], ctx: Omit<DrawContext, "newI
 /** What the agent is told it drew. */
 export function drawnWords(d: Drawing, title: string | null, fileIds: readonly string[] = []): string {
   const named = Object.entries(d.keys);
+  const keyedIds = new Set(Object.values(d.keys));
   const place = (id: string) => {
     const e = d.elements.find((x) => x.id === id);
-    return e && isBoxed(e) ? ` ${Math.round(e.x)},${Math.round(e.y)} ${Math.round(e.w)}×${Math.round(e.h)}` : "";
+    if (e && isBoxed(e)) return ` ${Math.round(e.x)},${Math.round(e.y)} ${Math.round(e.w)}×${Math.round(e.h)}`;
+    const f = d.files.find((x) => x.id === id);
+    return f ? ` ${Math.round(f.x)},${Math.round(f.y)} ${Math.round(f.w)}×${Math.round(f.h)}` : "";
   };
-  const at = d.frame ?? d.elements.find((e) => e.type !== "arrow")?.id ?? fileIds[0] ?? null;
+  const unkeyedFiles = d.files.filter((f) => !keyedIds.has(f.id));
+  const at = d.frame ?? d.elements.find((e) => e.type !== "arrow")?.id ?? fileIds[0] ?? d.files[0]?.id ?? null;
   return [
     `Drawn${title ? ` ${JSON.stringify(title)}` : ""}${at ? ` (id ${at})` : ""}. The user sees it on the canvas.`,
     ...(named.length ? [`Ids${named.length <= 12 ? " (x,y w×h)" : ""}: ${named.map(([k, id]) => `${k} ${id}${named.length <= 12 ? place(id) : ""}`).join("; ")}`] : []),
+    ...(unkeyedFiles.length ? [`Files${unkeyedFiles.length <= 12 ? " (x,y w×h)" : ""}: ${unkeyedFiles.map((f) => `${f.path.split(/[\\/]/).pop() || f.path} ${f.id}${unkeyedFiles.length <= 12 ? ` ${Math.round(f.x)},${Math.round(f.y)} ${Math.round(f.w)}×${Math.round(f.h)}` : ""}`).join("; ")}`] : []),
     ...(d.notes.length ? [`Worth a look: ${d.notes.join(" ")}`] : []),
   ].join("\n");
 }

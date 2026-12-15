@@ -93,7 +93,9 @@ const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
 function animate(drawn: BoardElement[], author: AgentAuthor): void {
   const now = performance.now();
   const step = calm() ? 0 : Math.max(35, Math.min(160, 2_800 / Math.max(1, drawn.length)));
-  const lookup = boardTargetLookup();
+  const baseLookup = boardTargetLookup();
+  const fileTiles = useFileTileStore.getState().tiles;
+  const lookup = (id: string) => baseLookup(id) ?? (fileTiles[id] ? { rect: fileTiles[id] } : null);
   const delays = Object.fromEntries(drawn.map((e, i) => [e.id, Math.round(i * step)]));
   useAgentOps.setState((s) => ({ delays: { ...s.delays, ...delays } }));
   useBoardStore.setState((s) => ({ bornAt: { ...s.bornAt, ...Object.fromEntries(drawn.map((e) => [e.id, now + delays[e.id]])) } }));
@@ -186,8 +188,8 @@ export function agentDraws(terminalId: string, req: CanvasDraw): { text: string 
     return [...els.map((e) => (grown && e.id === grown.id ? ({ ...e, x: grown.x + dx, y: grown.y + dy, w: grown.w, h: grown.h } as BoardElement) : e)), ...placed];
   });
   const files = made.files.map((f) => {
-    const was = Object.values(useFileTileStore.getState().tiles).find((t) => t.path === f.path);
-    const id = useFileTileStore.getState().add(f.path, { x: f.x, y: f.y, w: f.w, h: f.h });
+    const was = f.existing || !!Object.values(useFileTileStore.getState().tiles).find((t) => t.path === f.path);
+    const id = useFileTileStore.getState().add(f.path, { x: f.x, y: f.y, w: f.w, h: f.h }, f.id);
     if (was) made.notes.push(`${f.path.split("/").pop()} was already on the canvas (id ${id}).`);
     return { id, fresh: !was };
   });
@@ -306,8 +308,9 @@ export function undoAgentOp(id: string): void {
   board.checkpoint();
   const was = new Map(op.before.map((e) => [e.id, e]));
   const gone = new Set(op.added);
+  const removed = new Set([...op.added, ...op.files]);
   useBoardStore.setState((s) => {
-    const kept = s.elements.filter((e) => !gone.has(e.id) && !(e.type === "arrow" && [e.a, e.b].some((end) => "ref" in end && gone.has(end.ref))));
+    const kept = s.elements.filter((e) => !gone.has(e.id) && !(e.type === "arrow" && [e.a, e.b].some((end) => "ref" in end && removed.has(end.ref))));
     const here = new Set(kept.map((e) => e.id));
     const back = op.kind === "delete" ? op.before.filter((e) => !here.has(e.id)) : [];
     return { elements: [...kept.map((e) => was.get(e.id) ?? (e.parent && gone.has(e.parent) ? ({ ...e, parent: undefined } as BoardElement) : e)), ...back] };

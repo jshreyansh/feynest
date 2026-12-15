@@ -219,3 +219,149 @@ test("a note beside something in a section goes in it, and marks move with it", 
   assert.deepEqual(d.elements.map((e) => e.parent), ["sec", "sec"]);
   assert.ok(rects(d.elements)[0].y >= 2000 && rects(d.elements)[0].x > 200);
 });
+
+test("files and pictures support keys, arrows, pens, labels, sections, and stay in the drawing layout", () => {
+  const withCanvasTiles = {
+    ...ctx(),
+    tiles: [
+      ...tiles,
+      { id: "task-1", kind: "task" as const, name: "T-64 Approved Email", x: 0, y: 600, w: 300, h: 160 },
+      { id: "file-existing", kind: "file" as const, name: "existing.png", path: "/repo/docs/existing.png", x: 1600, y: 0, w: 400, h: 300 },
+    ],
+  };
+  const d = draw(
+    {
+      title: "Approved Email flow",
+      items: [
+        { type: "section", key: "sec", text: "Evidence" },
+        { type: "file", key: "s1", path: "/repo/docs/step1.png", in: "sec", x: 0, y: 80, w: 400, h: 260 },
+        { type: "file", key: "s2", path: "/repo/docs/step2.png", in: "sec", x: 520, y: 80, w: 400, h: 260 },
+        { type: "text", key: "h1", text: "1. Draft", above: "s1" },
+        { type: "sticky", key: "n2", text: "Missing CTA", beside: "s2" },
+        { type: "pen", around: "s1", color: "pink" },
+        { type: "arrow", from: "s1", to: "s2", text: "approve" },
+        { type: "arrow", from: "s2", to: "task-1" },
+        { type: "arrow", from: "s2", to: "file-existing" },
+      ],
+    },
+    withCanvasTiles,
+  );
+
+  // File keys resolve to pre-assigned file tile IDs.
+  assert.equal(d.files.length, 2);
+  assert.equal(d.keys.s1, d.files[0].id);
+  assert.equal(d.keys.s2, d.files[1].id);
+  assert.equal(d.files[0].x + 520, d.files[1].x, "relative horizontal spacing between pictures is preserved");
+  assert.equal(d.files[0].y, d.files[1].y, "pictures stay aligned on the same row");
+
+  // Frame and section enclose the pictures and list them in section.tiles.
+  const frame = d.elements.find((e) => e.id === d.frame) as Extract<BoardElement, { type: "frame" }>;
+  assert.ok(frame, "named drawing with pictures gets a frame");
+  for (const f of d.files) {
+    assert.ok(f.x >= frame.x && f.y >= frame.y && f.x + f.w <= frame.x + frame.w && f.y + f.h <= frame.y + frame.h, "file sits inside the frame");
+  }
+  const sec = d.elements.find((e) => e.id === d.keys.sec) as Extract<BoardElement, { type: "section" }>;
+  assert.deepEqual(sec.tiles, [d.files[0].id, d.files[1].id]);
+  for (const f of d.files) {
+    assert.ok(f.x > sec.x && f.y > sec.y && f.x + f.w < sec.x + sec.w && f.y + f.h < sec.y + sec.h, "section expands round files in it");
+  }
+
+  // Same-call heading above s1 and sticky beside s2 shifted with the pictures.
+  const h1 = d.elements.find((e) => e.id === d.keys.h1) as Extract<BoardElement, { type: "text" }>;
+  assert.ok(h1.y + h1.h < d.files[0].y && Math.abs(h1.x + h1.w / 2 - (d.files[0].x + d.files[0].w / 2)) <= 2, "heading stays centered above s1 after frame shift");
+  const n2 = d.elements.find((e) => e.id === d.keys.n2) as Extract<BoardElement, { type: "sticky" }>;
+  assert.ok(!overlaps(n2, d.files[1]), "sticky beside s2 doesn't overlap it");
+
+  // Pen loop shifted with s1 and still surrounds s1.
+  const pen = d.elements.find((e) => e.type === "pen") as Extract<BoardElement, { type: "pen" }>;
+  assert.equal(penWords(pen.points, [{ name: "step1.png", ...d.files[0] }]), 'loop around "step1.png"');
+
+  // Arrows attach to new files, tasks/notes, and existing files.
+  const arrows = d.elements.filter((e): e is Extract<BoardElement, { type: "arrow" }> => e.type === "arrow");
+  assert.deepEqual(
+    arrows.map((a) => [a.a, a.b]),
+    [
+      [{ ref: d.keys.s1 }, { ref: d.keys.s2 }],
+      [{ ref: d.keys.s2 }, { ref: "task-1" }],
+      [{ ref: d.keys.s2 }, { ref: "file-existing" }],
+    ],
+  );
+  assert.equal(arrows[0].parent, frame.id, "arrow between two files in the drawing lives in the frame");
+  assert.equal(arrows[1].parent, undefined, "arrow to an external task isn't parented to the frame");
+
+  // drawnWords includes keyed file coordinates.
+  const summary = drawnWords(d, "Approved Email flow");
+  assert.match(summary, new RegExp(`s1 ${d.files[0].id} \\d+,\\d+ 400×260`));
+  assert.match(summary, new RegExp(`s2 ${d.files[1].id} \\d+,\\d+ 400×260`));
+});
+
+test("loose files flow into non-overlapping rows, unkeyed files report ids, and blocked arrows route round pictures", () => {
+  // Single unnamed file needs no frame.
+  const lone = draw({ items: [{ type: "file", path: "/repo/one.png" }] });
+  assert.equal(lone.frame, null);
+  assert.equal(lone.files.length, 1);
+  assert.match(drawnWords(lone, null), new RegExp(`Files \\(x,y w×h\\): one\\.png ${lone.files[0].id} `));
+
+  // Three pictures in a row: arrow s1 -> s3 crosses s2, so it routes around s2.
+  const row = draw({
+    items: [
+      { type: "file", key: "s1", path: "/repo/1.png", w: 300, h: 200 },
+      { type: "file", key: "s2", path: "/repo/2.png", w: 300, h: 200 },
+      { type: "file", key: "s3", path: "/repo/3.png", w: 300, h: 200 },
+      { type: "arrow", from: "s1", to: "s3", text: "skip" },
+    ],
+  });
+  assert.equal(row.files.length, 3);
+  for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) assert.ok(!overlaps(row.files[i], row.files[j]), `files ${i} and ${j} don't overlap`);
+  const skip = row.elements.find((e) => e.type === "arrow") as Extract<BoardElement, { type: "arrow" }>;
+  assert.ok(skip.via && skip.via.points.length >= 2, "blocked arrow between pictures is routed around the middle picture");
+});
+
+test("existing canvas files and exact file layouts reuse ids without duplicating or shifting", () => {
+  const c = {
+    ...ctx(),
+    tiles: [...tiles, { id: "file-99", kind: "file" as const, name: "shot.png", path: "/repo/shot.png", x: 1800, y: 200, w: 400, h: 300 }],
+  };
+  const d = draw(
+    {
+      items: [
+        { type: "file", key: "shot", path: "/repo/shot.png" },
+        { type: "sticky", key: "note", text: "Check header", beside: "shot" },
+        { type: "arrow", from: "note", to: "shot" },
+      ],
+    },
+    c,
+  );
+  assert.equal(d.keys.shot, "file-99");
+  assert.equal(d.files.length, 1);
+  assert.equal(d.files[0].existing, true);
+  assert.deepEqual([d.files[0].x, d.files[0].y], [1800, 200], "existing canvas file stays where it is");
+  const arrow = d.elements.find((e) => e.type === "arrow") as Extract<BoardElement, { type: "arrow" }>;
+  assert.deepEqual([arrow.a, arrow.b], [{ ref: d.keys.note }, { ref: "file-99" }]);
+
+  // Duplicate path in the same call reuses one file tile id without duplicating.
+  const dup = draw({
+    items: [
+      { type: "file", key: "first", path: "/repo/dup.png", x: 0, y: 0, w: 300, h: 200 },
+      { type: "file", key: "alias", path: "/repo/dup.png" },
+      { type: "sticky", key: "s", text: "Note", x: 400, y: 0 },
+      { type: "arrow", from: "s", to: "alias" },
+    ],
+  });
+  assert.equal(dup.files.length, 1);
+  assert.equal(dup.keys.first, dup.keys.alias);
+
+  // exact: true preserves coordinates and wraps with a titled frame.
+  const exact = draw({
+    exact: true,
+    title: "Exact",
+    items: [
+      { type: "file", key: "a", path: "/repo/a.png", x: 2000, y: 100, w: 320, h: 200 },
+      { type: "file", key: "b", path: "/repo/b.png", x: 2420, y: 100, w: 320, h: 200 },
+      { type: "arrow", from: "a", to: "b" },
+    ],
+  });
+  assert.deepEqual([exact.files[0].x, exact.files[0].y], [2000, 100]);
+  assert.deepEqual([exact.files[1].x, exact.files[1].y], [2420, 100]);
+  assert.ok(exact.frame, "titled exact drawing with files gets a frame");
+});
