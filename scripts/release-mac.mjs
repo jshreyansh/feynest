@@ -108,6 +108,8 @@ console.log(
 
 step("Building");
 fs.rmSync(OUT, { recursive: true, force: true });
+fs.rmSync(path.join(ROOT, "dist"), { recursive: true, force: true });
+fs.rmSync(path.join(ROOT, "dist-electron"), { recursive: true, force: true });
 run("pnpm", ["build"]);
 
 if (local) {

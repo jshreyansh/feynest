@@ -14,6 +14,7 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 ### Fixed
 - **Chat Visibility Across Telemetry, Wires & Node Close (`T-108`)**: Chat-mode agents now report real live runtime state, turn endings, approvals, and failures to telemetry and node events instead of appearing `exited`/`idle`, fixing premature `ask` cancellations and unsafe non-forced closes, and preserving wires and mailbox messages across Terminal ↔ Chat switches.
 - **Canvas `draw` File Keys, Arrows & Unified Layout**: `draw` now registers `key` for `type: "file"` items (images, videos, audio, PDFs, code/text, or any workdesk file) so arrows, pen marks, labels, `above`/`below`/`beside` placement, and `in` sections attach directly to files and pictures in the same call alongside agents, browsers, notes, tasks, and shapes, and existing canvas file tiles are reused cleanly.
+- **Clean Release Bundles**: Pruned stale hashed chunks from `dist-electron` before builds and releases, significantly shrinking the macOS app bundle and installer download size.
 
 ## [0.51.0] - 2026-12-15
 

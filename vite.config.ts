@@ -263,10 +263,23 @@ function buildAgentShims(): Plugin {
   };
 }
 
+function cleanDistElectron(): Plugin {
+  let cleaned = false;
+  return {
+    name: "clean-dist-electron",
+    buildStart() {
+      if (cleaned) return;
+      cleaned = true;
+      fs.rmSync("dist-electron", { recursive: true, force: true });
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    cleanDistElectron(),
     buildPreload("electron/preload.ts", "dist-electron/preload.cjs"),
     buildPreload("electron/memory-search/worker.ts", "dist-electron/memory-worker.cjs"),
     buildPreload(
