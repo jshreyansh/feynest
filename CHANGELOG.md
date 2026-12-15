@@ -4,6 +4,23 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-15
+
+### Added
+- **Agent Failure Detection & Recovery (`T-107`)**: When an agent fails, its chat now says why (signed out, model unavailable, out of quota, can't reach its service, stopped unexpectedly, or ended without answering) and offers the ways out: restart the session, pick another model, switch account, open in terminal, or copy diagnostics. Agent terminals are read for the same failures, and failed agents show as needing attention in Overview, the bottom tray and the Notch Island.
+- **Automatic Retry & Fallback Model**: A message that failed on a server or network error is sent again up to three times with increasing waits. If the model is unavailable or out of quota, the chat switches to the next available model and says so. `Auto (next available)` is the default; pin a specific model or choose `Don't switch models` in the composer settings. Feynest only resends a message when the agent hadn't started acting on it.
+- **Live Reconnecting Banners**: Chats with OpenCode, Codex and Claude show when the agent is reconnecting, rate limited or has no internet connection, with the attempt count and a Stop button.
+- **Starred Tiles (`T-90`)**: Starred agents and terminals are pinned on top in Chats and first in the Grid tabs, `⌘]` / `⌘[` cycle through starred tiles whenever there are any (in Grid and on the canvas), and Overview has a Starred filter.
+
+### Changed
+- **More Canvas Tools for Every Agent**: Any agent on the open workdesk, not only the manager, can now arrange and group canvas items, create and update notes, open a browser for itself (`spawn_browser`), list the browser profiles it may use, wait for other nodes (`wait_for_nodes`), and log activity. Agents other than the manager can close only the nodes they started, wiring a new browser to another node still needs the manager, and notes set to `Only me` can't be edited by agents.
+
+### Fixed
+- **OpenCode Terminal ↔ Chat Handoff & Session Restore**: Switching an OpenCode agent from Terminal to Chat keeps its conversation instead of starting an empty one, its earlier messages are restored from OpenCode's own database, and OpenCode sessions now appear in history and search.
+- **Agent ↔ Browser Drag-to-Connect**: Dragging a wire across or onto a browser no longer loses the drag, dropping on a tile's outer dot connects, dragging from a browser to an agent connects the right way round, and `Esc` cancels. Connecting an agent in Chat view no longer stalls and shows a false warning.
+- **Canvas Scrolling**: The mouse wheel now scrolls agents in Chat view, job output and other scrollable tiles on the canvas.
+- **Notch Island Polish (`T-68` / `T-46`)**: The island stays aligned when it is pushed against the edge of a narrow display, and reopening the drawer right after it loses focus no longer closes it.
+
 ## [0.50.0] - 2026-12-13
 
 ### Added
