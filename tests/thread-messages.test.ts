@@ -43,7 +43,8 @@ test("a stopped turn and a failed one end with a note saying so", () => {
 
   const failed = toThreadMessages(replayChat([{ kind: "turn_ended", outcome: "error", error: "Usage limit reached" }]).messages)[0];
   assert.deepEqual(failed.status, { type: "incomplete", reason: "error", error: "Usage limit reached" });
-  assert.deepEqual(failed.content, [{ type: "data-turn-note", data: { kind: "error", error: "Usage limit reached" } }]);
+  // Its kind rides along (T-107), for the note to say in plain words.
+  assert.deepEqual(failed.content, [{ type: "data-turn-note", data: { kind: "error", error: "Usage limit reached", failure: "out_of_quota" } }]);
 
   const ok = toThreadMessages(replayChat([{ kind: "block_start", key: "a", block: "text" }, { kind: "text_delta", key: "a", text: "done" }, { kind: "turn_ended", outcome: "success" }]).messages)[0];
   assert.deepEqual(ok.status, { type: "complete", reason: "stop" });

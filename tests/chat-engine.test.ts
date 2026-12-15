@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { ChatEngine, appendEvent, chatAgentCommand, chatSettingsChange, keptMode, type ChatEngineDeps } from "../electron/manager-chat/chat-engine";
+import { FALLBACK_DISABLED } from "../shared/chat-failure";
 import type { ChatEvent } from "../shared/chat-events";
 import type { ChatJob } from "../shared/chat-jobs";
 import { replayChat } from "../shared/chat-transcript";
@@ -180,7 +181,19 @@ test("Claude and Codex stopped by Feynest leave without a failure; a crash still
     crashed.child.stderr.write("boom\n");
     await tick();
     crashed.child.emit("exit", 1);
-    assert.deepEqual(crashed.events.at(-1), { kind: "exited", code: 1, error: "boom" }, agent);
+    // Ended unasked (T-107): marked so, with its words classified.
+    assert.deepEqual(crashed.events.at(-1), { kind: "exited", code: 1, error: "boom", unexpected: true, failure: { kind: "crashed", raw: "boom", code: 1, exited: true, actions: ["restart", "open_terminal", "copy_diagnostics"] } }, agent);
+
+    // Exiting cleanly but unasked is no less a failure: the chat can't go on.
+    const quiet = setup(agent);
+    if (agent === "codex") codexServer(quiet.child);
+    await quiet.started;
+    await tick();
+    quiet.child.emit("exit", 0, null);
+    const last = quiet.events.at(-1);
+    assert.ok(last?.kind === "exited" && last.unexpected === true && last.code === 0, agent);
+    assert.match(last.error ?? "", /exited with code 0 without being asked to/, agent);
+    assert.equal(replayChat(quiet.events).problem?.kind, "crashed", agent);
   }
 });
 
@@ -599,7 +612,9 @@ test("OpenCode starts `opencode acp`, opens a session in the folder, offers its 
   assert.deepEqual(caps.models.map((m) => [m.id, m.short, m.efforts]), [["opencode/big-pickle", "Big Pickle", []], ["anthropic/claude-opus", "Claude Opus", ["low", "high"]]]);
   assert.deepEqual(caps.modes.map((m) => m.id), ["build", "full-access", "plan"]);
   assert.deepEqual(events.find((e) => e.kind === "settings"), { kind: "settings", settings: { model: "anthropic/claude-opus", effort: null, mode: "build" } });
-  assert.ok(events.some((e) => e.kind === "turn_ended" && e.outcome === "success"));
+  // This stand-in ends the turn having said and done nothing: the chat says so (T-107) rather than showing a success.
+  const ended = events.find((e) => e.kind === "turn_ended");
+  assert.ok(ended && ended.kind === "turn_ended" && ended.outcome === "error" && ended.failure?.kind === "silent_stop");
 });
 
 test("OpenCode streams its thinking, reply and tool calls into the chat; a change of model, effort or mode is set on the session", async () => {
@@ -736,7 +751,7 @@ test("OpenCode stopped by Feynest leaves without a failure; exiting on its own s
   crashed.child.stderr.write("boom\n");
   await settle(3);
   crashed.child.emit("exit", 1);
-  assert.deepEqual(crashed.events.at(-1), { kind: "exited", code: 1, error: "boom" });
+  assert.deepEqual(crashed.events.at(-1), { kind: "exited", code: 1, error: "boom", unexpected: true, failure: { kind: "crashed", raw: "boom", code: 1, exited: true, actions: ["restart", "open_terminal", "copy_diagnostics"] } });
 });
 
 test("a model, effort or mode the renderer picks gets through, OpenCode's provider/model ids too; anything else applies nothing", () => {
@@ -1254,4 +1269,381 @@ test("stopAndWait waits for the chat driver child process to exit before returni
   assert.ok(signals.includes("SIGTERM"), "should send SIGTERM first");
   assert.ok(signals.includes("SIGKILL"), "should escalate to SIGKILL after timeout");
   assert.ok(logs.some((l) => l.includes("SIGKILL")), "should log timeout SIGKILL escalation");
+});
+
+// T-107: failures every agent shares.
+
+test("a turn that answers is a success; a slash command that says nothing is left alone", async () => {
+  const { child, events, engine, started } = setup("opencode");
+  const server = openCodeServer(child, { holdPrompt: true });
+  await started;
+  await settle();
+  engine.send("t1", "hello");
+  await settle();
+  child.print({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "ses_new1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi!" } } } });
+  await settle();
+  server.release();
+  await settle();
+  engine.send("t1", "/status");
+  await settle();
+  server.release();
+  await settle();
+  const ended = events.filter((e): e is Extract<ChatEvent, { kind: "turn_ended" }> => e.kind === "turn_ended");
+  assert.deepEqual(ended.map((e) => e.outcome), ["success", "success"]);
+  assert.equal(engine.listSessions()[0].problem, null);
+  engine.stop("t1");
+});
+
+test("a person's turn that ends with nothing said or done comes back as a silent stop, on the notch's list too", async () => {
+  const { child, events, engine, started, logged } = setup("opencode");
+  openCodeServer(child);
+  await started;
+  await settle();
+  engine.send("t1", "hello?");
+  await settle();
+  const ended = events.find((e): e is Extract<ChatEvent, { kind: "turn_ended" }> => e.kind === "turn_ended");
+  assert.equal(ended?.outcome, "error");
+  assert.equal(ended?.failure?.kind, "silent_stop");
+  assert.ok(logged.some((l) => l.includes("turn ended with nothing said or done")));
+  const listed = engine.listSessions()[0];
+  assert.equal(listed.problem?.kind, "silent_stop");
+  assert.equal(listed.failure, "OpenCode stopped without answering");
+  assert.equal(replayChat(events).problem?.kind, "silent_stop");
+  engine.stop("t1");
+});
+
+test("an agent that exits on its own with code 0 is a failure; starting again clears it", async () => {
+  const { child, events, engine, started, logged } = setup("opencode");
+  openCodeServer(child);
+  await started;
+  await settle();
+  child.emit("exit", 0, null);
+  await settle();
+  const exited = events.find((e): e is Extract<ChatEvent, { kind: "exited" }> => e.kind === "exited");
+  assert.equal(exited?.unexpected, true);
+  assert.equal(exited?.failure?.kind, "crashed");
+  assert.ok(logged.some((l) => l.includes("chat exited code=0") && l.includes("(unexpected)")));
+  assert.ok(replayChat(events).failure);
+  assert.equal(engine.isRunning("t1"), false);
+  await engine.start({ terminalId: "t1", agent: "opencode", cwd: "/repo", sessionId: null });
+  assert.ok(events.some((e) => e.kind === "started"));
+  const after = replayChat(engine.snapshot("t1"));
+  assert.equal(after.failure, null);
+  assert.equal(after.problem, null);
+  engine.stop("t1");
+});
+
+test("a remembered model the agent no longer offers is dropped with a notice, not set", async () => {
+  const { child, events, engine, started, logged } = setup("opencode");
+  const { requests } = openCodeServer(child);
+  // Picked in an earlier run and remembered, so set as the agent starts; this OpenCode lists other models.
+  engine.configure("t1", { model: "retired/model-x", effort: "high" });
+  await started;
+  await settle();
+  const notice = events.find((e): e is Extract<ChatEvent, { kind: "notice" }> => e.kind === "notice");
+  assert.equal(notice?.code, "stale_model");
+  assert.equal(notice?.model, "retired/model-x");
+  assert.ok(!requests.some((r) => r.method === "session/set_config_option" && r.params?.value === "retired/model-x"));
+  // What else was picked is still set.
+  assert.ok(requests.some((r) => r.method === "session/set_config_option" && r.params?.configId === "effort" && r.params?.value === "high"));
+  assert.ok(logged.some((l) => l.includes("retired/model-x") && l.includes("isn't offered")));
+  assert.ok(logged.some((l) => l.includes("model -> retired/model-x") && l.includes("effort -> high")));
+  // Shown once, though the engine and the driver both saw it.
+  assert.equal(replayChat(events).messages.filter((m) => m.role === "note" && m.kind === "notice").length, 1);
+  engine.stop("t1");
+});
+
+test("a model the agent says is missing is dropped from what's set again on restart", async () => {
+  const { child, engine, started, logged } = setup("opencode");
+  const server = openCodeServer(child, { holdPrompt: true });
+  await started;
+  await settle();
+  engine.configure("t1", { model: "opencode/big-pickle" });
+  await settle();
+  engine.send("t1", "hi");
+  await settle();
+  // OpenCode answers the prompt with an error naming the model.
+  const prompt = server.requests.filter((r) => r.method === "session/prompt").at(-1);
+  child.print({ jsonrpc: "2.0", id: prompt?.id, error: { code: -32603, message: "Model not found: opencode/big-pickle" } });
+  await settle();
+  assert.ok(logged.some((l) => l.includes("model opencode/big-pickle unavailable")));
+  engine.stop("t1");
+  const before = server.requests.length;
+  await engine.start({ terminalId: "t1", agent: "opencode", cwd: "/repo", sessionId: null });
+  await settle();
+  assert.ok(!server.requests.slice(before).some((r) => r.method === "session/set_config_option" && r.params?.value === "opencode/big-pickle"));
+  engine.stop("t1");
+});
+
+// T-107 step 3: Feynest's own retries and the opt-in fallback model.
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function failingOpenCode(deps: Partial<ChatEngineDeps> = {}) {
+  const harness = setup("opencode", null, undefined, { retryDelay: () => 5, ...deps });
+  const server = openCodeServer(harness.child, { holdPrompt: true });
+  const prompts = () => server.requests.filter((r) => r.method === "session/prompt");
+  const fail = (message: string) => harness.child.print({ jsonrpc: "2.0", id: prompts().at(-1)?.id, error: { code: -32603, message } });
+  const retries = () => harness.events.filter((e): e is Extract<ChatEvent, { kind: "retry" }> => e.kind === "retry");
+  return { ...harness, server, prompts, fail, retries };
+}
+
+test("a server failure on a turn that did nothing is sent again after a wait, shown as it goes", async () => {
+  const { engine, started, prompts, fail, retries, server, events, logged, child } = failingOpenCode();
+  await started;
+  await settle();
+  engine.send("t1", "count to 3");
+  await settle();
+  fail("503 Service Unavailable");
+  await settle();
+  assert.deepEqual(retries().map((r) => [r.status, r.attempt, r.max]), [["waiting", 1, 3]]);
+  assert.ok(retries()[0].dueAt);
+  await wait(20);
+  await settle();
+  assert.deepEqual(retries().map((r) => r.status), ["waiting", "sending"]);
+  assert.equal(prompts().length, 2);
+  assert.deepEqual(prompts()[1].params?.prompt, prompts()[0].params?.prompt);
+  // Only one message in the chat: the same one went again.
+  assert.equal(events.filter((e) => e.kind === "user_message").length, 1);
+  harnessSay(child, "1 2 3");
+  server.release();
+  await settle();
+  const t = replayChat(events);
+  assert.equal(t.retry, null);
+  assert.equal(t.problem, null);
+  assert.ok(logged.some((l) => l.includes("retry 1/3")));
+  engine.stop("t1");
+});
+
+test("retries stop after three; the card is left to the person", async () => {
+  const { engine, started, prompts, fail, retries, events, logged } = failingOpenCode();
+  await started;
+  await settle();
+  engine.send("t1", "hi");
+  await settle();
+  for (let i = 0; i < 4; i++) {
+    fail("overloaded_error: 529");
+    await settle();
+    await wait(20);
+    await settle();
+  }
+  assert.equal(prompts().length, 4, "the first try and three more");
+  assert.deepEqual(retries().filter((r) => r.status === "sending").map((r) => r.attempt), [1, 2, 3]);
+  assert.equal(replayChat(events).problem?.kind, "server_or_network");
+  assert.ok(logged.some((l) => l.includes("still failing after 3 retries")));
+  engine.stop("t1");
+});
+
+test("no retry for a turn that already did something, or for a sign-in, model or quota failure when fallback is off", async () => {
+  for (const [message, acted] of [["503 Service Unavailable", true], ["401 Unauthorized", false], ["Model not found: x", false], ["429 Too Many Requests", false]] as const) {
+    const { engine, started, prompts, fail, retries, child } = failingOpenCode({ modes: fallbackModes(FALLBACK_DISABLED).modes });
+    await started;
+    await settle();
+    engine.send("t1", "hi");
+    await settle();
+    if (acted) child.print({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "ses_new1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Half an answer" } } } });
+    await settle();
+    fail(message);
+    await settle();
+    await wait(20);
+    await settle();
+    assert.equal(retries().length, 0, message);
+    assert.equal(prompts().length, 1, message);
+    engine.stop("t1");
+  }
+});
+
+test("stopping or sending a new message calls a waiting retry off", async () => {
+  const stopped = failingOpenCode({ retryDelay: () => 60 });
+  await stopped.started;
+  await settle();
+  stopped.engine.send("t1", "hi");
+  await settle();
+  stopped.fail("ECONNRESET");
+  await settle();
+  stopped.engine.interrupt("t1");
+  await wait(90);
+  await settle();
+  assert.deepEqual(stopped.retries().map((r) => r.status), ["waiting", "cancelled"]);
+  assert.equal(stopped.prompts().length, 1);
+  // Nothing was running: the agent isn't asked to cancel anything.
+  assert.ok(!stopped.server.requests.some((r) => r.method === "session/cancel"));
+  assert.equal(replayChat(stopped.events).retry, null);
+  stopped.engine.stop("t1");
+
+  const replaced = failingOpenCode({ retryDelay: () => 60 });
+  await replaced.started;
+  await settle();
+  replaced.engine.send("t1", "first");
+  await settle();
+  replaced.fail("ECONNRESET");
+  await settle();
+  replaced.engine.send("t1", "second");
+  await wait(90);
+  await settle();
+  assert.deepEqual(replaced.retries().map((r) => r.status), ["waiting", "cancelled"]);
+  assert.deepEqual(replaced.prompts().map((p) => p.params?.prompt?.[0]?.text), ["first", "second"]);
+  replaced.engine.stop("t1");
+});
+
+function harnessSay(child: FakeChild, text: string) {
+  child.print({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "ses_new1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
+}
+
+function fallbackModes(initial: string | null) {
+  let fallback = initial;
+  const saved: Array<[string, string | null]> = [];
+  return {
+    saved,
+    modes: {
+      get: () => null,
+      set: () => {},
+      getFallback: () => fallback,
+      setFallback: (scope: string, model: string | null) => {
+        fallback = model;
+        saved.push([scope, model]);
+      },
+    },
+  };
+}
+
+test("with a fallback chosen, a missing model switches to it, says so, and sends the message again once", async () => {
+  const { modes } = fallbackModes("opencode/big-pickle");
+  const { engine, started, prompts, fail, events, server, logged } = failingOpenCode({ modes });
+  await started;
+  await settle();
+  engine.send("t1", "hi");
+  await settle();
+  fail("ProviderModelNotFoundError: anthropic/claude-opus");
+  await settle();
+  await wait(10);
+  await settle();
+  const notice = events.find((e): e is Extract<ChatEvent, { kind: "notice" }> => e.kind === "notice" && e.code === "fallback_model");
+  assert.equal(notice?.model, "opencode/big-pickle");
+  assert.equal(notice?.from, "anthropic/claude-opus");
+  assert.ok(server.requests.some((r) => r.method === "session/set_config_option" && r.params?.value === "opencode/big-pickle"));
+  assert.equal(prompts().length, 2);
+  assert.ok(logged.some((l) => l.includes("switching to fallback opencode/big-pickle")));
+  // Failing again on the fallback isn't chased.
+  fail("quota exceeded");
+  await settle();
+  await wait(10);
+  await settle();
+  assert.equal(prompts().length, 2);
+  assert.equal(replayChat(events).problem?.kind, "out_of_quota");
+  engine.stop("t1");
+});
+
+test("by default (Auto), a missing model switches automatically to the next offered model, says so, and sends once", async () => {
+  const { engine, started, prompts, fail, events, server } = failingOpenCode();
+  await started;
+  await settle();
+  engine.send("t1", "hi");
+  await settle();
+  fail("Model not found: anthropic/claude-opus");
+  await settle();
+  await wait(10);
+  await settle();
+  const notice = events.find((e): e is Extract<ChatEvent, { kind: "notice" }> => e.kind === "notice" && e.code === "fallback_model");
+  assert.equal(notice?.model, "opencode/big-pickle");
+  assert.equal(notice?.from, "anthropic/claude-opus");
+  assert.equal(notice?.auto, true);
+  assert.ok(server.requests.some((r) => r.method === "session/set_config_option" && r.params?.value === "opencode/big-pickle"));
+  assert.equal(prompts().length, 2);
+  // Failing again on the auto-picked fallback is never chased in a loop.
+  fail("Model not found: opencode/big-pickle");
+  await settle();
+  await wait(10);
+  await settle();
+  assert.equal(prompts().length, 2);
+  engine.stop("t1");
+});
+
+test("when fallback is explicitly disabled (__never__), a chat never switches models by itself", async () => {
+  const { modes } = fallbackModes(FALLBACK_DISABLED);
+  const { engine, started, prompts, fail, events, server } = failingOpenCode({ modes });
+  await started;
+  await settle();
+  engine.send("t1", "hi");
+  await settle();
+  fail("Model not found: anthropic/claude-opus");
+  await settle();
+  await wait(10);
+  await settle();
+  assert.ok(!events.some((e) => e.kind === "notice" && e.code === "fallback_model"));
+  assert.ok(!server.requests.some((r) => r.method === "session/set_config_option" && r.params?.configId === "model"));
+  assert.equal(prompts().length, 1);
+  engine.stop("t1");
+});
+
+test("a fallback can be Auto (null), disabled (__never__), or an offered model; it's kept per agent and every chat hears it", async () => {
+  const { modes, saved } = fallbackModes(null);
+  const { engine, started, events } = failingOpenCode({ modes });
+  await started;
+  await settle();
+  assert.equal(engine.setFallbackModel("t1", "made-up/model").ok, false);
+  assert.equal(engine.setFallbackModel("nope", "opencode/big-pickle").ok, false);
+  assert.deepEqual(engine.setFallbackModel("t1", "opencode/big-pickle"), { ok: true });
+  assert.deepEqual(saved, [["opencode", "opencode/big-pickle"]]);
+  assert.equal(replayChat(events).fallbackModel, "opencode/big-pickle");
+  assert.deepEqual(engine.setFallbackModel("t1", FALLBACK_DISABLED), { ok: true });
+  assert.equal(replayChat(events).fallbackModel, FALLBACK_DISABLED);
+  assert.deepEqual(engine.setFallbackModel("t1", null), { ok: true });
+  assert.equal(replayChat(events).fallbackModel, null);
+  engine.stop("t1");
+});
+
+test("OpenCode opencode/retry updates surface in listSessions, coalesce in snapshots, and clear on reply", async () => {
+  const { engine, started, child, events } = failingOpenCode();
+  await started;
+  await settle();
+  engine.send("t1", "hello offline");
+  await settle();
+  child.print({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId: "ses_new1",
+      update: {
+        sessionUpdate: "session_info_update",
+        _meta: { "opencode/retry": { attempt: 1, nextRetryAt: "2026-12-14T16:00:02Z", error: { message: "ECONNREFUSED" } } },
+      },
+    },
+  });
+  child.print({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId: "ses_new1",
+      update: {
+        sessionUpdate: "session_info_update",
+        _meta: { "opencode/retry": { attempt: 2, nextRetryAt: "2026-12-14T16:00:06Z", error: { message: "ECONNREFUSED" } } },
+      },
+    },
+  });
+  await settle();
+  const snapRetries = engine.snapshot("t1").filter((e) => e.kind === "retry");
+  assert.equal(snapRetries.length, 1, "consecutive retry events coalesce in snapshot");
+  assert.equal(engine.listSessions()[0]?.retry?.attempt, 2);
+  assert.equal(replayChat(events).retry?.attempt, 2);
+  harnessSay(child, "reconnected!");
+  await settle();
+  assert.equal(engine.listSessions()[0]?.retry, null);
+  assert.equal(replayChat(events).retry, null);
+  engine.stop("t1");
+});
+
+test("a remembered model no longer offered gives way to the chosen fallback, not the default", async () => {
+  const { modes } = fallbackModes("opencode/big-pickle");
+  const { child, events, engine, started } = setup("opencode", null, undefined, { modes });
+  const { requests } = openCodeServer(child);
+  engine.configure("t1", { model: "retired/model-x" });
+  await started;
+  await settle();
+  assert.ok(!requests.some((r) => r.method === "session/set_config_option" && r.params?.value === "retired/model-x"));
+  assert.ok(requests.some((r) => r.method === "session/set_config_option" && r.params?.value === "opencode/big-pickle"));
+  const notice = events.find((e): e is Extract<ChatEvent, { kind: "notice" }> => e.kind === "notice" && e.code === "fallback_model");
+  assert.equal(notice?.from, "retired/model-x");
+  assert.equal(replayChat(events).fallbackModel, "opencode/big-pickle");
+  engine.stop("t1");
 });

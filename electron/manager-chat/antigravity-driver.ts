@@ -4,6 +4,8 @@ import type { AntigravityQuotaFetchResult, AntigravityQuotaGroup } from "../../s
 import type { ChatDriver, DriverOptions } from "./drivers";
 import { startAcpDriver } from "./acp-driver";
 import { acpAllowKey, acpFullAccessAllows, withFullAccessMode } from "./acp-policy";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { classifyFailure } from "../../shared/chat-failure";
 
 /**
  * Antigravity (`agy acp`) chat flavor (T-91, T-95, T-97).
@@ -31,6 +33,63 @@ export interface AntigravityDriverDeps {
   now?: () => number;
   /** Max time to wait when `agy` signals async MCP loading for `feynest`. */
   mcpReadyTimeoutMs?: number;
+  /** Reads agy's own log from a byte offset (T-107); the default reads the file. */
+  readLog?: LogReader;
+}
+
+/** agy's log: its size now, and what was written after a byte offset. */
+export interface LogReader {
+  size(path: string): number;
+  since(path: string, from: number): string;
+}
+
+/** At most this much of a turn's log is read: an executor error is logged as the turn fails, near the end. */
+const LOG_READ_LIMIT = 256 * 1024;
+
+const readLogFile: LogReader = {
+  size: (path) => statSync(path).size,
+  since: (path, from) => {
+    const size = statSync(path).size;
+    // A log that started again (agy truncated it) is read from its start.
+    const start = Math.max(size < from ? 0 : from, size - LOG_READ_LIMIT);
+    if (size <= start) return "";
+    const buffer = Buffer.alloc(size - start);
+    const fd = openSync(path, "r");
+    try {
+      readSync(fd, buffer, 0, buffer.length, start);
+    } finally {
+      closeSync(fd);
+    }
+    return buffer.toString("utf8");
+  },
+};
+
+/** The log file Feynest gave this agy (`--log-file`, shared/agent-adapters.ts), from its arguments. */
+export function antigravityLogFile(args: readonly string[]): string | null {
+  const at = args.indexOf("--log-file");
+  const path = at >= 0 ? args[at + 1] : undefined;
+  return path && !path.startsWith("-") ? path : null;
+}
+
+const EXECUTOR_ERROR = /(?:agent executor error|failed to construct executor)\s*:?\s*(.*)$/i;
+
+/**
+ * What agy's log says broke its executor during a turn, or null. agy ends
+ * such a turn with `end_turn` as if it went through (seen 14 Dec 2026:
+ * `failed to construct executor: unknown model key …`, and 429s logged as
+ * `agent executor error: … RESOURCE_EXHAUSTED`).
+ */
+export function antigravityTurnFailure(logText: string): string | null {
+  const lines = logText.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    const match = EXECUTOR_ERROR.exec(line);
+    if (!match) continue;
+    const marker = /failed to construct executor/i.test(line) ? "failed to construct executor" : "agent executor error";
+    const detail = match[1]?.trim();
+    return detail ? `Antigravity ${marker}: ${detail}` : `Antigravity ${marker}.`;
+  }
+  return null;
 }
 
 function asObject(value: unknown): Record<string, unknown> | null {
@@ -184,6 +243,28 @@ export function startAntigravityDriver(options: DriverOptions, deps: Antigravity
       });
   };
 
+  // agy's own log, read from where each turn began: what broke a turn it ended as a success.
+  const logPath = antigravityLogFile(options.bridgeArgs);
+  const readLog = deps.readLog ?? readLogFile;
+  let logOffset = 0;
+  const logSize = (): number => {
+    if (!logPath) return 0;
+    try {
+      return readLog.size(logPath);
+    } catch {
+      return 0;
+    }
+  };
+  const executorFailure = (): string | null => {
+    if (!logPath) return null;
+    try {
+      return antigravityTurnFailure(readLog.since(logPath, logOffset));
+    } catch (error) {
+      options.log?.(`antigravity: log ${logPath} unreadable: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  };
+
   return startAcpDriver(options, {
     name: "Antigravity",
     logPrefix: "antigravity",
@@ -250,16 +331,23 @@ export function startAntigravityDriver(options: DriverOptions, deps: Antigravity
         emitQuotaForModel(lastQuotaGroups);
       }
     },
+    stderrNoise: /not logged in(to)? antigravity/i,
+    onTurnStart: () => {
+      logOffset = logSize();
+    },
     onTurnDone: ({ text, stop, sawCompacted, preTokens, emit }) => {
       if (text === "/compact" && stop.outcome === "success" && !sawCompacted) {
         emit({ kind: "compacted", ...(preTokens ? { preTokens } : {}) });
       }
-      if (stop.outcome === "error" && stop.error && QUOTA_ERROR_PATTERN.test(stop.error)) {
+      const hidden = stop.outcome === "success" ? executorFailure() : null;
+      const error = hidden ?? (stop.outcome === "error" ? stop.error : undefined);
+      if (error && QUOTA_ERROR_PATTERN.test(error)) {
         options.emit({ kind: "rate_limit", status: "limited" });
         refreshQuota(true);
       } else {
         refreshQuota();
       }
+      return hidden ? { error: hidden, failure: classifyFailure(hidden) } : undefined;
     },
     onDispose: () => {
       disposed = true;

@@ -195,6 +195,7 @@ import { buildLaunchSpec, getLoginShellEnv } from "./pty-launch.js";
 import { spawn as spawnChild } from "node:child_process";
 import { registerContextIpc } from "./manager-chat/context-ipc";
 import { ChatEngine, chatAgentCommand, chatSettingsChange, type ChatAgent } from "./manager-chat/chat-engine";
+import { FALLBACK_DISABLED } from "../shared/chat-failure";
 import { chatJobStore } from "./manager-chat/job-store";
 import { JOB_ID } from "../shared/chat-jobs";
 import { findSessionFile, isSessionFile } from "./manager-chat/session-file";
@@ -328,7 +329,7 @@ import { parseNulSeparatedGitPaths } from "./git-paths";
 import { HIDDEN_DIRS, describeFsError, listDirectory, listWorktreeFiles } from "./file-listing";
 import { createMenu } from "./menu";
 import { taskTerminalFromSnapshot } from "./task-terminal-snapshot";
-import { handleGuestSelectAll, isSelectAllShortcutInput } from "./select-all-shortcut";
+import { handleGuestSelectAll, isSelectAllShortcutInput, routeSelectAll } from "./select-all-shortcut";
 import { isReloadShortcutInput } from "./reload-shortcut";
 import {
   createReloadLimiter,
@@ -396,7 +397,7 @@ import {
   isAgentHarness,
   loadHandoffKey,
 } from "./handoff-tracker";
-import { getOpenCodeDbPath } from "./opencode-session";
+import { getOpenCodeDbPath, loadOpenCodeReplay } from "./opencode-session";
 import { SessionScanner } from "./session-scanner.ts";
 import { SessionListPublisher } from "./session-list.ts";
 import { CheckpointStore, reposInside } from "./checkpoints";
@@ -1177,8 +1178,13 @@ const chatEngine = new ChatEngine({
   // The agent's own record of the session, so the chat shows what was said
   // in the terminal and before a restart, as the terminal does.
   loadHistory: async (agent, sessionId, profileId, accountId) => {
-    // OpenCode, agy, and custom ACP agents replay their history on session/load; there's no file.
-    if (agent === "opencode" || agent === "antigravity" || agent === "custom") return null;
+    // agy and custom ACP agents replay their history on session/load; there's no file.
+    if (agent === "antigravity" || agent === "custom") return null;
+    if (agent === "opencode") {
+      const replay = loadOpenCodeReplay(getOpenCodeDbPath(), sessionId);
+      if (replay.events.length === 0) return null;
+      return timelineToChatEvents(replay.events);
+    }
     const profile = profileId ? harnessProfileStore.getProfile(profileId) : null;
     const boundId = accountId ?? profile?.accountId;
     const configDir = boundId
@@ -2462,7 +2468,9 @@ const TITLE_STRIP_HEIGHT = 28;
     }
 
     event.preventDefault();
-    mainWindow?.webContents.send("menu:select-all");
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      routeSelectAll(mainWindow.webContents, webContents.getFocusedWebContents());
+    }
   });
 
   mainWindow.once("ready-to-show", () => {
@@ -3192,6 +3200,8 @@ function setupIpc() {
           options.terminalType === "wuu"
             ? options.terminalType
             : "unknown",
+        // Any agent, custom CLIs included; plain shells and lazygit are never read for failures (T-107).
+        agentTerminal: !!options.terminalType && options.terminalType !== "shell" && options.terminalType !== "lazygit",
         workflowId: options.workflowId,
         assignmentId: options.assignmentId,
         repoPath: options.repoPath,
@@ -4636,6 +4646,15 @@ function setupIpc() {
     // yet) can't be resumed: the agent answers "No conversation found". The
     // chat starts a fresh one instead.
     let resume = (sessionId as string | null | undefined) ?? null;
+    // Backup recovery for OpenCode: if the renderer switched to chat before
+    // copying telemetry's linked sessionId into projectStore, pick it up here
+    // rather than creating a blank session that would overwrite the old one.
+    if (!resume && agent === "opencode") {
+      const linked = telemetryService.getTerminalSnapshot(terminalId)?.session_id;
+      if (typeof linked === "string" && chatId(linked)) {
+        resume = linked;
+      }
+    }
     const profileObj = typeof profileId === "string" ? harnessProfileStore.getProfile(profileId) : null;
     let boundAccountId: string | undefined;
     let effectiveConfigDir: string | undefined = profileObj?.homeDir;
@@ -4808,6 +4827,12 @@ function setupIpc() {
       return;
     }
     chatEngine.configure(terminalId, change);
+  });
+  // Fallback preference when a model fails (T-107): null = Auto, FALLBACK_DISABLED = never, or an offered model name.
+  ipcMain.handle("chat:fallback-model", (event, terminalId: unknown, model: unknown) => {
+    if (!isMainWindowSender(event) || !chatId(terminalId)) return { ok: false, reason: "Refused." };
+    if (model !== null && model !== FALLBACK_DISABLED && (typeof model !== "string" || !chatSettingsChange({ model }))) return { ok: false, reason: "Not a model name." };
+    return chatEngine.setFallbackModel(terminalId, model);
   });
   ipcMain.handle("chat:stop", async (event, terminalId: unknown) => {
     if (isMainWindowSender(event) && chatId(terminalId)) {
@@ -5027,6 +5052,7 @@ function setupIpc() {
     ) => {
       if (!isMainWindowSender(event)) throw new Error("sessions:fork is only for the app's window");
       if (!isSessionFile(sourceFilePath, os.homedir(), getExtraSessionRoots())) throw new Error("Not an agent session file");
+      if (!sourceFilePath.endsWith(".jsonl")) throw new Error("Forking is only supported for Claude and Codex sessions");
       if (typeof turnIndex !== "number" || !Number.isInteger(turnIndex) || turnIndex < 0) throw new Error("Invalid turn");
       if (targetProvider !== undefined && targetProvider !== "claude" && targetProvider !== "codex") throw new Error("Invalid provider");
       const { forkSession } = await import("./session-fork.js");

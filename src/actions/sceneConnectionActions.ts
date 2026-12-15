@@ -19,6 +19,7 @@ import {
 } from "../../shared/connection-types";
 import { wireNoticeText } from "../../shared/wire-notice";
 import { abilitiesFor, endpointRole, nodeTitle } from "../canvas/wireEnds";
+import { orientManualEndpoints } from "../canvas/wireDropTarget";
 import { migrateWires } from "../canvas/wireMigration";
 import { sendStandingNote } from "../canvas/rereadNotes";
 import type { WireRole, WireTracking } from "../../shared/wire-tracking";
@@ -60,6 +61,11 @@ export function createConnectionInScene(
   options: CreateConnectionOptions = {},
 ): string | null {
   const origin = options.origin ?? "manual";
+  // Auto-orient manual `browser -> terminal` wires to `terminal -> browser`:
+  // browsers never start actions, so a reverse wire would grant zero abilities.
+  const oriented = origin === "manual" ? orientManualEndpoints(from, to) : { from, to };
+  const effectiveFrom = oriented.from;
+  const effectiveTo = oriented.to;
   // Spawn wires stay silent by default: notifyWireEnds pushes
   // a real auto-submitted turn into the terminal, and firing that while the
   // agent is still inside its own spawn_browser tool call would interrupt
@@ -67,11 +73,11 @@ export function createConnectionInScene(
   // text tells the agent it can drive the page instead.
   const announce = options.announce ?? origin === "manual";
   const existing = useConnectionStore.getState().connections;
-  const id = useConnectionStore.getState().addConnection(from, to, origin);
+  const id = useConnectionStore.getState().addConnection(effectiveFrom, effectiveTo, origin);
   // Stamped so the record says what the pair meant when it was drawn; what
   // the wire allows comes from its ends (shared/node-contracts.ts).
   if (id && !existing[id] && origin === "manual") {
-    useConnectionStore.getState().setConnectionType(id, defaultConnectionType(from.kind, to.kind));
+    useConnectionStore.getState().setConnectionType(id, defaultConnectionType(effectiveFrom.kind, effectiveTo.kind));
   }
   if (id && !existing[id] && announce) void notifyWireEnds(id);
   // addConnection returns the existing id for an already-wired pair, so
@@ -81,13 +87,13 @@ export function createConnectionInScene(
   if (id && !existing[id] && options.capture !== false) {
     recordDecision({
       kind: "wire",
-      from: captureRef(from),
-      to: captureRef(to),
+      from: captureRef(effectiveFrom),
+      to: captureRef(effectiveTo),
       origin,
       by: options.by ?? "user",
       // Resolved rather than read, so a wire that never had a type stamped
       // still records the meaning it actually has.
-      connection_type: resolveConnectionType({ from, to }),
+      connection_type: resolveConnectionType({ from: effectiveFrom, to: effectiveTo }),
     });
   }
   return id;
@@ -485,10 +491,17 @@ async function notifyWireEnds(
 }
 
 async function sendWireNotice(terminalId: string, text: string): Promise<void> {
+  // Chat-mode agents run over structured RPC (no PTY), and the wire's
+  // capability grant is already active on every tool call. Never stall 20s
+  // waiting for a PTY that doesn't exist or pop a false warning toast.
+  const current = findTerminal(terminalId);
+  if (current?.terminal.chatMode) return;
+
   // A terminal's ptyId is null until its real PTY process finishes spawning
   // — wiring a terminal within the first moment or two of creating it would
   // otherwise silently drop the notice with no PTY to write into yet.
   const found = await waitForTerminalReady(terminalId);
+  if (found?.terminal.chatMode) return;
   const ptyId = found ? getLivePtyId(terminalId) : null;
   if (!found || ptyId == null) {
     useNotificationStore

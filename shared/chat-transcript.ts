@@ -1,6 +1,7 @@
 import type { ChatUsage } from "./chat-usage";
 import { DEFAULT_CONTEXT_POLICY, type ContextPolicy, type ContextControls, type Compaction } from "./chat-context";
 import { cutOffAll, patchJob, settleRunning, type ChatJob } from "./chat-jobs";
+import { classifyFailure, type ChatFailure, type ChatFailureKind } from "./chat-failure";
 import type { ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep, UsageWindow } from "./chat-events";
 
 /**
@@ -48,10 +49,17 @@ export interface ChatNoteMessage {
    * `briefing`: the role briefing Feynest sent the agent, shown as a line.
    * `background`: a background job reported and the agent took a turn on
    * its own; `text` is what it reported, when known.
+   * `notice`: Feynest telling the person about the chat itself (T-107).
    */
-  kind: "compacted" | "briefing" | "background" | "allowed";
+  kind: "compacted" | "briefing" | "background" | "allowed" | "notice";
   preTokens?: number;
   text?: string;
+  tone?: "info" | "warn";
+  /** A notice's subject and the model it names; for a fallback, `from` is the model it left (T-107). */
+  code?: "stale_model" | "fallback_model";
+  model?: string;
+  from?: string;
+  auto?: boolean;
 }
 
 export interface ChatAssistantMessage {
@@ -61,6 +69,8 @@ export interface ChatAssistantMessage {
   done: boolean;
   outcome?: "success" | "error" | "interrupted";
   error?: string;
+  /** Why the turn failed, in the shared kinds (T-107). */
+  failure?: ChatFailure;
   durationMs?: number;
 }
 
@@ -87,6 +97,28 @@ export interface ChatTranscript {
   approvals: PendingApproval[];
   /** Set when the agent process ended unexpectedly. */
   failure: string | null;
+  /**
+   * What went wrong last, in the kinds every agent shares (T-107): a turn
+   * that failed or stopped silently, or a process that ended unasked. The
+   * failure card and the tile, notch and tab status read it. Cleared by the
+   * next message, a new session or a turn that goes through.
+   */
+  problem: ChatFailure | null;
+  /**
+   * A retry or reconnect in progress: either Feynest retrying a failed turn
+   * or the agent retrying mid-turn (OpenCode, Codex, Claude). Null when none.
+   */
+  retry: {
+    status: "waiting" | "sending";
+    attempt: number;
+    max?: number;
+    dueAt?: string;
+    source?: "feynest" | "agent";
+    error?: string;
+    failureKind?: ChatFailureKind;
+  } | null;
+  /** Fallback preference for this agent's chats: null = Auto (next available), FALLBACK_DISABLED = never, or a model id. */
+  fallbackModel: string | null;
   /** How full the context window is. */
   context: { used: number; window: number | null } | null;
   /** The plan of the running or last turn. */
@@ -125,6 +157,9 @@ export const EMPTY_TRANSCRIPT: ChatTranscript = {
   running: false,
   approvals: [],
   failure: null,
+  problem: null,
+  retry: null,
+  fallbackModel: null,
   context: null,
   plan: null,
   limit: null,
@@ -147,10 +182,10 @@ function withAssistant(t: ChatTranscript, update: (m: ChatAssistantMessage) => C
   if (current) {
     const messages = t.messages.slice();
     messages[current.index] = update(current.message);
-    return { ...t, messages, running: true };
+    return { ...t, messages, running: true, ...(t.retry ? { retry: null } : {}) };
   }
   const fresh: ChatAssistantMessage = { role: "assistant", id: `a${++assistantSeq}`, parts: [], done: false };
-  return { ...t, messages: [...t.messages, update(fresh)], running: true };
+  return { ...t, messages: [...t.messages, update(fresh)], running: true, ...(t.retry ? { retry: null } : {}) };
 }
 
 function updatePart(m: ChatAssistantMessage, key: string, update: (p: ChatPart) => ChatPart): ChatAssistantMessage {
@@ -192,7 +227,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
     case "context_controls": return { ...t, contextControls: event.controls };
     case "compaction": return { ...t, compaction: event.compaction, contextStale: true, running: event.compaction.status === "running" ? true : t.running };
     case "session":
-      return { ...t, ...(t.sessionId && t.sessionId !== event.sessionId ? { context: null, usage: {}, compaction: null, contextControls: null, contextStale: false } : {}), sessionId: event.sessionId, model: event.model ?? t.model, failure: null };
+      return { ...t, ...(t.sessionId && t.sessionId !== event.sessionId ? { context: null, usage: {}, compaction: null, contextControls: null, contextStale: false } : {}), sessionId: event.sessionId, model: event.model ?? t.model, failure: null, problem: null };
 
     case "user_message": {
       // A message sent mid-turn closes nothing: it steers the running turn.
@@ -204,6 +239,8 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         ...t,
         running: true,
         failure: null,
+        problem: null,
+        retry: null,
         // A question asked as the last turn ended is answered by this message, or passed over.
         questions: t.questions.filter((q) => !q.afterTurn),
         ...(steered ? {} : { plan: null }),
@@ -272,6 +309,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       if (t.questions.some((q) => q.requestId === event.requestId)) return t;
       return {
         ...t,
+        ...(t.retry ? { retry: null } : {}),
         questions: [...t.questions, { requestId: event.requestId, questions: event.questions, ...(event.afterTurn ? { afterTurn: true } : {}) }],
       };
 
@@ -332,8 +370,10 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         }),
       );
 
-    case "tool_result":
-      return updateToolCall(t, event.toolCallId, (p) => ({ ...p, status: event.isError ? "error" : "done", output: event.output }));
+    case "tool_result": {
+      const updated = updateToolCall(t, event.toolCallId, (p) => ({ ...p, status: event.isError ? "error" : "done", output: event.output }));
+      return updated.retry ? { ...updated, retry: null } : updated;
+    }
 
     case "subagent_activity":
       return updateToolCall(t, event.parentToolCallId, (p) => ({ ...p, subagentSteps: p.subagentSteps + 1 }));
@@ -342,6 +382,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       if (t.approvals.some((a) => a.requestId === event.requestId)) return t;
       return {
         ...t,
+        ...(t.retry ? { retry: null } : {}),
         approvals: [
           ...t.approvals,
           { requestId: event.requestId, toolName: event.toolName, input: event.input, ...(event.toolCallId ? { toolCallId: event.toolCallId } : {}) },
@@ -353,11 +394,16 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
 
     case "turn_ended": {
       const current = currentAssistant(t);
+      const failure = event.outcome === "error" ? (event.failure ?? classifyFailure(event.error)) : undefined;
+      // A failure stays until something goes through; housekeeping (a
+      // compaction Feynest asked for) going through says nothing about it.
+      const problem = failure ?? (event.outcome === "success" && !event.housekeeping ? null : t.problem);
       const settle = (m: ChatAssistantMessage): ChatAssistantMessage => ({
         ...m,
         done: true,
         outcome: event.outcome,
         ...(event.error ? { error: event.error } : {}),
+        ...(failure ? { failure } : {}),
         ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
         // Whatever was still streaming stops where it is; a tool call that
         // never got its result ran out with the turn.
@@ -368,14 +414,14 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       if (current) {
         const messages = t.messages.slice();
         messages[current.index] = settle(current.message);
-        return { ...t, messages, running: false, approvals: [], questions: t.questions.filter((q) => q.afterTurn) };
+        return { ...t, messages, running: false, problem, retry: null, approvals: [], questions: t.questions.filter((q) => q.afterTurn) };
       }
       // A turn that produced nothing still ends, and an error says why.
       if (event.outcome !== "success") {
         const empty: ChatAssistantMessage = settle({ role: "assistant", id: `a${++assistantSeq}`, parts: [], done: false });
-        return { ...t, messages: [...t.messages, empty], running: false, approvals: [], questions: t.questions.filter((q) => q.afterTurn) };
+        return { ...t, messages: [...t.messages, empty], running: false, problem, retry: null, approvals: [], questions: t.questions.filter((q) => q.afterTurn) };
       }
-      return { ...t, running: false, approvals: [], questions: t.questions.filter((q) => q.afterTurn) };
+      return { ...t, running: false, problem, retry: null, approvals: [], questions: t.questions.filter((q) => q.afterTurn) };
     }
 
     case "history": {
@@ -394,7 +440,47 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         usage: { ...h.usage, ...t.usage },
         contextControls: h.contextControls ?? t.contextControls,
         failure: null,
+        problem: null,
       };
+    }
+
+    case "started":
+      return t.failure || t.problem || t.retry ? { ...t, failure: null, problem: null, retry: null } : t;
+
+    case "retry":
+      if (event.status === "cancelled") return t.retry ? { ...t, retry: null } : t;
+      return {
+        ...t,
+        retry: {
+          status: event.status,
+          attempt: event.attempt,
+          ...(event.max !== undefined ? { max: event.max } : {}),
+          ...(event.dueAt ? { dueAt: event.dueAt } : {}),
+          ...(event.source ? { source: event.source } : {}),
+          ...(event.error ? { error: event.error } : {}),
+          ...(event.failureKind ? { failureKind: event.failureKind } : {}),
+        },
+        // Sent again (or agent retrying mid-turn), the turn is on and what failed is behind it, unless it fails again.
+        ...(event.status === "sending" || event.source === "agent" ? { running: true, problem: null } : {}),
+      };
+
+    case "fallback_model":
+      return t.fallbackModel === event.model ? t : { ...t, fallbackModel: event.model };
+
+    case "notice": {
+      if (t.messages.some((m) => m.id === event.id)) return t;
+      const note: ChatNoteMessage = {
+        role: "note",
+        id: event.id,
+        kind: "notice",
+        text: event.text,
+        ...(event.tone ? { tone: event.tone } : {}),
+        ...(event.code ? { code: event.code } : {}),
+        ...(event.model ? { model: event.model } : {}),
+        ...(event.from ? { from: event.from } : {}),
+        ...(event.auto ? { auto: true } : {}),
+      };
+      return { ...t, messages: [...t.messages, note] };
     }
 
     case "job":
@@ -404,9 +490,25 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       return { ...t, jobs: settleRunning(t.jobs, event.ids, event.at) };
 
     case "exited": {
-      const failed = event.error || (event.code !== null && event.code !== 0);
-      const ended = t.running ? reduceChat(t, { kind: "turn_ended", outcome: failed ? "error" : "interrupted", ...(event.error ? { error: event.error } : {}) }) : t;
-      return { ...ended, contextStale: true, jobs: cutOffAll(ended.jobs), running: false, approvals: [], questions: [], failure: failed ? (event.error ?? `The agent exited with code ${event.code}`) : null };
+      // Ended without being asked to, whatever its code, is a failure; a
+      // stop Feynest asked for (code null, nothing else) is clean.
+      const failed = !!(event.unexpected || event.failure || event.error || (event.code !== null && event.code !== 0));
+      const failure = failed ? { ...(event.failure ?? classifyFailure(event.error, "crashed", event.code)), exited: true } : undefined;
+      const ended = t.running
+        ? reduceChat(t, { kind: "turn_ended", outcome: failed ? "error" : "interrupted", ...(event.error ? { error: event.error } : {}), ...(failure ? { failure } : {}) })
+        : t;
+      const text = event.error ?? failure?.raw ?? (event.code !== null && event.code !== 0 ? `The agent exited with code ${event.code}` : "The agent stopped unexpectedly.");
+      return {
+        ...ended,
+        contextStale: true,
+        jobs: cutOffAll(ended.jobs),
+        running: false,
+        approvals: [],
+        questions: [],
+        failure: failed ? text : null,
+        problem: failure ?? null,
+        retry: null,
+      };
     }
   }
 }

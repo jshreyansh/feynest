@@ -8,11 +8,14 @@ import { chatTitle, type ChatTitle } from "./chatHistoryModel";
  * named in its text as chips. Pure, so it is tested without a DOM.
  */
 
-export type ResumableAgent = "claude" | "codex";
+export type ResumableAgent = "claude" | "codex" | "opencode";
 
 /** Which agent wrote a session file, from where the agent keeps them (system default or isolated account). */
 export function agentOfSessionFile(filePath: string): ResumableAgent | null {
   const p = filePath.replace(/\\/g, "/");
+  if (/opencode\.db#[^/]+$/i.test(p)) {
+    return "opencode";
+  }
   if (
     p.includes("/.claude/projects/") ||
     /\/accounts\/claude\/[^/]+\/projects\//.test(p) ||
@@ -31,6 +34,11 @@ export function agentOfSessionFile(filePath: string): ResumableAgent | null {
   return null;
 }
 
+/** Whether a past session can be forked at a turn (JSONL-backed agents only). */
+export function canForkAgent(agent: ResumableAgent | null): boolean {
+  return agent === "claude" || agent === "codex";
+}
+
 /**
  * Infers which bound Subscription Sign-in (`accountId`) a past session file belongs to,
  * so resuming from History targets the right isolated account folder instead of the current default.
@@ -46,7 +54,14 @@ export function accountIdOfSessionFile(filePath: string): string | undefined {
 
 /** The command that resumes a session in the agent's own terminal. */
 export function resumeCommand(agent: ResumableAgent, sessionId: string): string {
-  return agent === "claude" ? `claude --resume ${sessionId}` : `codex resume ${sessionId}`;
+  if (agent === "claude") return `claude --resume ${sessionId}`;
+  if (agent === "opencode") return `opencode -s ${sessionId}`;
+  return `codex resume ${sessionId}`;
+}
+
+/** Filesystem path to reveal in Finder/Explorer (strips virtual `#<sessionId>` suffixes). */
+export function revealPathOfSessionFile(filePath: string): string {
+  return filePath.replace(/#[^/\\]+$/, "");
 }
 
 export interface ReaderTurn {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNodes } from "@xyflow/react";
 import { useCanvasStore } from "../stores/canvasStore";
 import {
@@ -55,6 +55,8 @@ import { connectionLabelLayout } from "./connectionLabelScale";
 import { WirePanel } from "./WirePanel";
 import { handoffKey, useWireMailboxStore } from "../stores/wireMailboxStore";
 import { abilitiesFor } from "./wireEnds";
+import { beginCanvasDrag } from "./canvasDrag";
+import { findFallbackDropEndpoint, orientManualEndpoints } from "./wireDropTarget";
 
 /**
  * Draws every connection between canvas items — terminals, browser tiles and
@@ -320,6 +322,8 @@ export function ConnectionLayer() {
     () => collectEndpointRects(terminalNodes, taskNodes, browserCardMap, notes),
     [terminalNodes, taskNodes, browserCardMap, notes],
   );
+  const rectsRef = useRef(rects);
+  rectsRef.current = rects;
   const rectByKey = useMemo(() => {
     const map = new Map<string, EndpointRect>();
     for (const rect of rects) map.set(`${rect.kind}:${rect.id}`, rect);
@@ -461,9 +465,12 @@ export function ConnectionLayer() {
   // (BrowserCard's root / TerminalNode's root both carry one) rather than
   // trying to have each handle claim the event itself, which would race
   // against a window-level listener in an order-sensitive way.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!pending) return;
     const store = useConnectionStore.getState();
+    // Disable pointer events on browser <webview>/<iframe> while dragging a wire
+    // so dragging across or dropping onto a browser tile never loses mousemove/mouseup.
+    const endDrag = beginCanvasDrag();
 
     const toFlow = (clientX: number, clientY: number): Point => {
       const container = containerRef.current;
@@ -490,12 +497,26 @@ export function ConnectionLayer() {
         if (!match) continue;
         const kind = match.dataset.connectKind as ConnectionEndpointKind | undefined;
         const id = match.dataset.connectId;
-        if (!kind || !id) return null;
-        // The node the wire starts from isn't somewhere it can end.
-        if (kind === pending.from.kind && id === pending.from.id) return null;
+        if (!kind || !id) continue;
+        // The node the wire starts from isn't somewhere it can end; keep
+        // scanning underneath in case it slightly overlaps a valid target.
+        if (kind === pending.from.kind && id === pending.from.id) continue;
         return { kind, id };
       }
-      return null;
+      // Fallback: connector dots protrude HANDLE_HIT_RADIUS outside the card's
+      // DOM border, so dropping directly onto a target node's outer dot should
+      // still connect cleanly.
+      return findFallbackDropEndpoint(
+        toFlow(clientX, clientY),
+        rectsRef.current,
+        pending.from,
+        HANDLE_HIT_RADIUS / viewport.scale,
+      );
+    };
+
+    const cancel = () => {
+      setDropTargetKey(null);
+      store.endPending(undefined);
     };
 
     const handleMove = (event: MouseEvent) => {
@@ -510,15 +531,27 @@ export function ConnectionLayer() {
       const over = endpointAt(event.clientX, event.clientY);
       const resolved = store.endPending(over ?? undefined);
       if (resolved) {
-        createConnectionInScene(resolved.from, resolved.to);
+        const oriented = orientManualEndpoints(resolved.from, resolved.to);
+        createConnectionInScene(oriented.from, oriented.to);
       }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      cancel();
     };
 
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("blur", cancel);
     return () => {
+      endDrag();
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("blur", cancel);
     };
   }, [pending !== null, viewport.x, viewport.y, viewport.scale]);
 
@@ -749,9 +782,15 @@ export function ConnectionLayer() {
               const from = rectByKey.get(`${pending.from.kind}:${pending.from.id}`);
               if (!from) return null;
               // Over a node it could connect to, the wire snaps to the side it
-              // would arrive at, so you see the wire you'll get.
+              // would arrive at, so you see the wire you'll get (including
+              // auto-orientation when dragging Browser -> Agent).
               const target = dropTargetKey ? rectByKey.get(dropTargetKey) : undefined;
-              const [s1, s2] = target ? facingAnchors(from, target) : anchorToward(from, pending.cursor);
+              const reoriented = target
+                ? orientManualEndpoints(pending.from, { kind: target.kind, id: target.id }).reoriented
+                : false;
+              const [s1, s2] = target
+                ? (reoriented ? facingAnchors(target, from) : facingAnchors(from, target))
+                : anchorToward(from, pending.cursor);
               const curve = wireCurve(s1, s2);
               const arrow = ARROW_PX / viewport.scale;
               return (
@@ -840,10 +879,12 @@ export function ConnectionLayer() {
             // the node a wire is being dragged from, and while it is busy. The
             // hit circles stay live on every node, so moving off a node's edge
             // onto its dot doesn't make the dot vanish under the pointer.
+            const isDropTarget = pending !== null && dropTargetKey === rectKey;
             const showDots =
               hoveredKey === rectKey ||
               hoveredHandle?.startsWith(`${rectKey}:`) === true ||
               isDragSource ||
+              isDropTarget ||
               isActive;
 
             return handlePoints(rect).map((point, index) => {

@@ -45,7 +45,7 @@ export function useTerminalStates(): (terminalId: string) => WorkerInput["state"
       const terminal = findTerminal(projects, id);
       if (terminal?.chatMode) {
         const chat = transcripts[id];
-        if (chat?.approvals.length || chat?.questions.length || chat?.failure) return "attention";
+        if (chat?.approvals.length || chat?.questions.length || chat?.failure || chat?.problem) return "attention";
         return chat?.running ? "active" : "idle";
       }
       return terminal ? deriveTerminalState(terminal, runtime[id]?.telemetry, undefined).state : "idle";

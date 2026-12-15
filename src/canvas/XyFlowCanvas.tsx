@@ -62,6 +62,8 @@ import { PetOverlay } from "../pet/PetOverlay";
 import { useBoxSelect } from "../hooks/useBoxSelect";
 import { useTrackpadSwipeFocus } from "./trackpadSwipeFocus";
 import {
+  isScrollableOverflow,
+  mergeScrollRooms,
   resolveTerminalWheelConsumer,
   scrollRoomFromScrollElement,
   scrollRoomFromXtermBuffer,
@@ -907,45 +909,115 @@ function XyFlowCanvasInner() {
     await promptAndAddProjectToScene(t);
   }, [t]);
 
-  // Terminal renderers mount into one of these hosts: the xterm engine into
-  // `.tc-xterm-host`, the wterm engine into `.tc-wterm-host`. Both have to be
-  // recognised here — a host this selector misses can never receive a wheel
-  // event, because the capture-phase handler below swallows everything it does
-  // not explicitly hand off.
-  const resolveWheelConsumerForEvent = useCallback((event: WheelEvent) => {
-    const target = event.target;
-    if (!(target instanceof Element)) {
+  // Collect combined vertical scroll room from any scrollable DOM ancestors
+  // between `start` and `boundary` (inclusive). Used for Chat-mode agent tiles
+  // (`[data-chat-body]`), job output tiles (`[data-job-output]`), and other
+  // scrollable `.nowheel` canvas tiles (tasks, file previews).
+  const collectDomScrollRoom = useCallback(
+    (start: Element, boundary: Element): TerminalScrollRoom | null => {
+      const rooms: TerminalScrollRoom[] = [];
+      let current: Element | null = start;
+      while (current) {
+        if (
+          current instanceof HTMLElement &&
+          current.scrollHeight > current.clientHeight + 1
+        ) {
+          const style = window.getComputedStyle(current);
+          if (isScrollableOverflow(style.overflowY)) {
+            const room = scrollRoomFromScrollElement(current);
+            if (room.canScrollUp || room.canScrollDown) {
+              rooms.push(room);
+            }
+          }
+        }
+        if (current === boundary) break;
+        current = current.parentElement;
+      }
+      return mergeScrollRooms(rooms);
+    },
+    [],
+  );
+
+  // Terminal renderers mount into `.tc-xterm-host` or `.tc-wterm-host`, while
+  // Chat-mode tiles render into `[data-chat-body]` and job output tiles into
+  // `[data-job-output]`. Every scrollable host on the canvas has to be
+  // recognised here — anything missed can never receive a wheel event, because
+  // the capture-phase handler below swallows everything it does not explicitly
+  // hand off.
+  const resolveWheelConsumerForEvent = useCallback(
+    (event: WheelEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        return "canvas" as const;
+      }
+
+      const host = target.closest(".tc-xterm-host, .tc-wterm-host");
+      const tile = host?.closest("[data-handoff-terminal-id]");
+      if (host && tile) {
+        const terminalId = tile.getAttribute("data-handoff-terminal-id");
+        const bufferPosition = terminalId
+          ? getTerminalScrollPosition(terminalId)
+          : null;
+
+        let room: TerminalScrollRoom | null = null;
+        if (bufferPosition) {
+          room = scrollRoomFromXtermBuffer(bufferPosition);
+        } else if (host instanceof HTMLElement) {
+          // wterm renders into a plain DOM scroll container rather than an xterm
+          // buffer, so its remaining travel comes off the element itself.
+          room = scrollRoomFromScrollElement(host);
+        }
+
+        return resolveTerminalWheelConsumer({
+          deltaX: event.deltaX,
+          deltaY: event.deltaY,
+          overTerminal: true,
+          terminalFocused: tile.getAttribute("data-focused") === "true",
+          room,
+        });
+      }
+
+      const chatOrJobHost = target.closest("[data-chat-body], [data-job-output]");
+      const chatTile = chatOrJobHost?.closest("[data-handoff-terminal-id]");
+      if (chatOrJobHost && chatTile) {
+        const room = collectDomScrollRoom(target, chatOrJobHost);
+        return resolveTerminalWheelConsumer({
+          deltaX: event.deltaX,
+          deltaY: event.deltaY,
+          overTerminal: true,
+          terminalFocused: chatTile.getAttribute("data-focused") === "true",
+          room,
+        });
+      }
+
+      const nowheelHost = target.closest(".nowheel");
+      if (nowheelHost) {
+        // Monaco manages its own virtual viewport rather than native overflow-y.
+        if (target.closest(".monaco-scrollable-element")) {
+          return resolveTerminalWheelConsumer({
+            deltaX: event.deltaX,
+            deltaY: event.deltaY,
+            overTerminal: true,
+            terminalFocused: false,
+            room: { canScrollUp: true, canScrollDown: true },
+          });
+        }
+        const room = collectDomScrollRoom(target, nowheelHost);
+        if (room) {
+          return resolveTerminalWheelConsumer({
+            deltaX: event.deltaX,
+            deltaY: event.deltaY,
+            overTerminal: true,
+            terminalFocused: false,
+            room,
+          });
+        }
+      }
+
       return "canvas" as const;
-    }
-
-    const host = target.closest(".tc-xterm-host, .tc-wterm-host");
-    const tile = host?.closest("[data-handoff-terminal-id]");
-    if (!host || !tile) {
-      return "canvas" as const;
-    }
-
-    const terminalId = tile.getAttribute("data-handoff-terminal-id");
-    const bufferPosition = terminalId
-      ? getTerminalScrollPosition(terminalId)
-      : null;
-
-    let room: TerminalScrollRoom | null = null;
-    if (bufferPosition) {
-      room = scrollRoomFromXtermBuffer(bufferPosition);
-    } else if (host instanceof HTMLElement) {
-      // wterm renders into a plain DOM scroll container rather than an xterm
-      // buffer, so its remaining travel comes off the element itself.
-      room = scrollRoomFromScrollElement(host);
-    }
-
-    return resolveTerminalWheelConsumer({
-      deltaX: event.deltaX,
-      deltaY: event.deltaY,
-      overTerminal: true,
-      terminalFocused: tile.getAttribute("data-focused") === "true",
-      room,
-    });
-  }, []);
+    },
+    [collectDomScrollRoom],
+  );
 
   const handleWheelCapture = useCallback(
     (event: WheelEvent) => {

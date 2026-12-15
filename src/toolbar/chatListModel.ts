@@ -90,6 +90,23 @@ export function orderLive<T extends { state: CanvasTerminalItem["state"] }>(item
   return [...items].sort((a, b) => rank(a.state) - rank(b.state));
 }
 
+/**
+ * Splits a folder's live chats into starred (pinned on top in their stable
+ * order — never jumping when agent state changes) and unstarred (ordered with
+ * `orderLive`, preserving today's ordering).
+ */
+export function partitionStarredLive<
+  T extends { state: CanvasTerminalItem["state"]; starred?: boolean },
+>(items: readonly T[]): { starred: T[]; rest: T[] } {
+  const starred: T[] = [];
+  const rest: T[] = [];
+  for (const item of items) {
+    if (item.starred) starred.push(item);
+    else rest.push(item);
+  }
+  return { starred, rest: orderLive(rest) };
+}
+
 /** The dot on a folder's row: amber if anything in it needs you, else green while something runs. */
 export function folderDot(live: readonly { state: CanvasTerminalItem["state"] }[]): "need" | "run" | null {
   if (live.some((i) => i.state === "attention")) return "need";

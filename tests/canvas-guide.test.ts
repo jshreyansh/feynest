@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   computeArrangedPositions,
   computeSectionBounds,
@@ -13,6 +16,8 @@ import { FEYNEST_PLACE } from "../shared/memory.ts";
 import { canvasTool } from "../src/toolbar/chat/threadMessages.ts";
 import { translateBoardElements } from "../src/board/boardModel.ts";
 import type { BoardElement } from "../src/types/board.ts";
+import { ApiServer } from "../electron/api-server.ts";
+import { listBridgeTools } from "../feynest-bridge/src/list-tools.ts";
 
 function overlaps(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -154,13 +159,19 @@ test("canvasTool maps note, focus, tour, arrange, and group MCP calls into rich 
   assert.equal(groupCard?.targetId, "s-1");
 });
 
-test("adapter allowlist and agent instructions expose canvas guidance tools", () => {
+test("adapter allowlist and agent instructions expose canvas guidance and note tools", () => {
   assert.ok(FEYNEST_CANVAS_TOOLS.includes("focus_node"));
   assert.ok(FEYNEST_CANVAS_TOOLS.includes("present_tour"));
+  assert.ok(FEYNEST_CANVAS_TOOLS.includes("arrange_nodes"));
+  assert.ok(FEYNEST_CANVAS_TOOLS.includes("group_in_section"));
+  assert.ok(FEYNEST_CANVAS_TOOLS.includes("spawn_note"));
+  assert.ok(FEYNEST_CANVAS_TOOLS.includes("update_note"));
   assert.match(FEYNEST_PLACE, /focus_node/);
   assert.match(FEYNEST_PLACE, /present_tour/);
   assert.match(FEYNEST_PLACE, /arrange_nodes/);
   assert.match(FEYNEST_PLACE, /group_in_section/);
+  assert.match(FEYNEST_PLACE, /spawn_note/);
+  assert.match(FEYNEST_PLACE, /update_note/);
 });
 
 test("acpToolName and canvasTool generalize across Antigravity, OpenCode, and generic ACP MCP formats", () => {
@@ -230,4 +241,175 @@ test("translateBoardElements moves multi-level nested frame/section descendants 
   assert.equal(arrowVia.from.x, 1140);
   assert.equal(arrowVia.to.x, 1320);
   assert.equal((byId.get("k-other") as { x: number; y: number }).x, 900);
+});
+
+test("bridge tool descriptions reflect open canvas/browser/wait/journal tools vs manager-only orchestration tools", async () => {
+  const byName = new Map((await listBridgeTools()).map((t) => [t.name, t]));
+  for (const openTool of [
+    "spawn_note",
+    "update_note",
+    "arrange_nodes",
+    "group_in_section",
+    "list_browser_profiles",
+    "wait_for_nodes",
+    "log_activity",
+    "close_node",
+  ]) {
+    const desc = `${byName.get(openTool)?.title ?? ""} ${byName.get(openTool)?.description ?? ""}`;
+    assert.doesNotMatch(desc, /manager only|Only the workdesk manager/i, `${openTool} should be open to any agent`);
+  }
+  const spawnBrowserTool = byName.get("spawn_browser");
+  assert.doesNotMatch(spawnBrowserTool?.title ?? "", /manager only/i);
+  assert.match(spawnBrowserTool?.description ?? "", /Open to any agent/i);
+  assert.match(spawnBrowserTool?.description ?? "", /connectTo \(workdesk manager only\)/i);
+
+  for (const mgrTool of ["spawn_terminal", "connect_nodes", "send_prompt_to_node"]) {
+    const desc = `${byName.get(mgrTool)?.title ?? ""} ${byName.get(mgrTool)?.description ?? ""}`;
+    assert.match(desc, /manager only|Only the workdesk manager/i, `${mgrTool} should stay manager-only`);
+  }
+});
+
+test("non-manager agents on the open workdesk can use open canvas/browser/wait/journal/self-close tools, while manager-only boundaries hold", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-canvas-open-"));
+  let here = true;
+  const calls: string[] = [];
+  const loggedEvents: unknown[] = [];
+  const recordedDecisions: unknown[] = [];
+  const appendedNodeEvents: Array<[string, string]> = [];
+  const api = new ApiServer({
+    getWindow: () => null,
+    wireStatePath: path.join(dir, "wire-state.json"),
+    workerCaps: { terminals: 8, browsers: 4 },
+    nodeEvents: {
+      cursor: () => "c-0",
+      append: (node: string, kind: string) => { appendedNodeEvents.push([node, kind]); },
+      wait: async () => ({ events: [], cursor: "c-0", timed_out: true, expired: false }),
+    },
+    telemetryService: {
+      getTerminalSnapshot: () => ({ provider: "claude", session_id: "s-1" }),
+      getSnapshot: () => null,
+    },
+    harnessOf: () => "claude",
+    runs: { current: () => null },
+    webReads: { provenance: () => ({ tainted: false }) },
+    memoryStore: {
+      write: (_scope: string, _place: unknown, entry: unknown) => {
+        loggedEvents.push(entry);
+        return { action: "add", name: "activity-test", filePath: "/tmp/activity-test.md" };
+      },
+    },
+    recordDecision: (entry: unknown) => { recordedDecisions.push(entry); },
+  } as unknown as ConstructorParameters<typeof ApiServer>[0]);
+  t.after(() => {
+    api.stop?.();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Stub execRenderer so we exercise the real ApiServer authorization gates without a live Electron window.
+  (api as unknown as { execRenderer: (script: string) => Promise<unknown> }).execRenderer = async (script: string) => {
+    calls.push(script);
+    if (script.includes("workdeskManager(")) return { here, manager: "Manager 1" };
+    if (script.includes("isWorkspaceManager(")) return false;
+    if (script.includes("getActiveCanvasId(")) return "canvas-1";
+    if (script.includes("countManagerWorkers(")) return { terminals: 0, browsers: 0 };
+    if (script.includes("listAgentBrowserProfiles(")) return { profiles: [{ id: "guest", name: "Guest" }] };
+    if (script.includes("spawnBrowser(")) return { ok: true, id: "b-new" };
+    if (script.includes("findPromptTarget(\"b-own\")")) return { kind: "browser", id: "b-own", startedBy: "terminal:worker-1" };
+    if (script.includes("findPromptTarget(\"b-mgr\")")) return { kind: "browser", id: "b-mgr", startedBy: "terminal:mgr-1" };
+    if (script.includes("findPromptTarget(\"b-user\")")) return { kind: "browser", id: "b-user", startedBy: "user" };
+    if (script.includes("closeNode(")) return { ok: true };
+    return { ok: true };
+  };
+
+  const internal = api as unknown as {
+    spawnNote: (id: string, body: unknown) => Promise<unknown>;
+    updateNote: (id: string, body: unknown) => Promise<unknown>;
+    arrangeNodes: (id: string, body: unknown) => Promise<unknown>;
+    groupInSection: (id: string, body: unknown) => Promise<unknown>;
+    listBrowserProfiles: (id: string) => Promise<unknown>;
+    waitForNodesFor: (id: string, body: unknown) => Promise<unknown>;
+    logActivity: (id: string, body: unknown) => Promise<unknown>;
+    spawnBrowser: (id: string, body: unknown) => Promise<unknown>;
+    closeNodeFor: (id: string, body: unknown) => Promise<unknown>;
+    connectNodes: (id: string, body: unknown) => Promise<unknown>;
+  };
+
+  // Non-manager on the open workdesk succeeds for canvas, notes, browser profiles, wait, activity, self-browser, and self-owned close.
+  assert.deepEqual(await internal.spawnNote("worker-1", { body: "# Plan\nHello" }), { ok: true });
+  assert.deepEqual(await internal.updateNote("worker-1", { id: "k-1", body: "Updated" }), { ok: true });
+  assert.deepEqual(await internal.arrangeNodes("worker-1", { layout: "grid" }), { ok: true });
+  assert.deepEqual(await internal.groupInSection("worker-1", { ids: ["k-1"], title: "Notes" }), { ok: true });
+  assert.deepEqual(await internal.listBrowserProfiles("worker-1"), { profiles: [{ id: "guest", name: "Guest" }] });
+  assert.deepEqual(await internal.waitForNodesFor("worker-1", { timeout_s: 0 }), {
+    events: [],
+    cursor: "c-0",
+    timed_out: true,
+    expired: false,
+  });
+  assert.deepEqual(await internal.logActivity("worker-1", { event: "checked preview", detail: "all green" }), {
+    ok: true,
+    filePath: "/tmp/activity-test.md",
+  });
+  assert.equal(loggedEvents.length, 1);
+  assert.equal((loggedEvents[0] as { author?: string }).author, "terminal:worker-1");
+  assert.equal(recordedDecisions.length, 1);
+
+  assert.deepEqual(await internal.spawnBrowser("worker-1", { url: "https://example.com" }), { ok: true, id: "b-new" });
+  assert.deepEqual(
+    await internal.spawnBrowser("worker-1", {
+      url: "https://example.com",
+      connectTo: { kind: "terminal", id: "worker-1" },
+    }),
+    { ok: true, id: "b-new" },
+  );
+  // Self-target connectTo is normalized away so spawnBrowser wires terminal -> browser via wireSpawnedBrowser.
+  const spawnCall = calls.filter((c) => c.includes("spawnBrowser(")).at(-1) ?? "";
+  assert.doesNotMatch(spawnCall, /"connectTo":/);
+
+  // Non-manager wiring a spawned browser to another node is still refused.
+  await assert.rejects(
+    () => internal.spawnBrowser("worker-1", { url: "https://example.com", connectTo: { kind: "terminal", id: "other-agent" } }),
+    (err: { status?: number; message?: string }) => err.status === 403 && /Only the workdesk manager/.test(err.message ?? ""),
+  );
+
+  // Non-manager can close its own browser, but not another agent's or the user's.
+  assert.deepEqual(await internal.closeNodeFor("worker-1", { kind: "browser", id: "b-own" }), {
+    ok: true,
+    kind: "browser",
+    id: "b-own",
+  });
+  assert.ok(appendedNodeEvents.some(([node, kind]) => node === "browser:b-own" && kind === "closed"));
+  await assert.rejects(
+    () => internal.closeNodeFor("worker-1", { kind: "browser", id: "b-mgr" }),
+    (err: { status?: number; code?: string }) => err.status === 403 && err.code === "not_owner",
+  );
+  await assert.rejects(
+    () => internal.closeNodeFor("worker-1", { kind: "browser", id: "b-user" }),
+    (err: { status?: number; code?: string }) => err.status === 403 && err.code === "user_node",
+  );
+
+  // Wiring remains manager-only even on the open workdesk.
+  await assert.rejects(
+    () => internal.connectNodes("worker-1", { source: { kind: "terminal", id: "worker-1" }, target: { kind: "browser", id: "b-1" } }),
+    (err: { status?: number; message?: string }) => err.status === 403 && /Only the workdesk manager/.test(err.message ?? ""),
+  );
+
+  // Off-workdesk agent is still refused with 403 for every open tool.
+  here = false;
+  for (const call of [
+    () => internal.spawnNote("worker-1", { body: "Hi" }),
+    () => internal.updateNote("worker-1", { id: "k-1", body: "Hi" }),
+    () => internal.arrangeNodes("worker-1", { layout: "grid" }),
+    () => internal.groupInSection("worker-1", { ids: ["k-1"], title: "Notes" }),
+    () => internal.listBrowserProfiles("worker-1"),
+    () => internal.waitForNodesFor("worker-1", { timeout_s: 0 }),
+    () => internal.logActivity("worker-1", { event: "hi" }),
+    () => internal.spawnBrowser("worker-1", { url: "https://example.com" }),
+    () => internal.closeNodeFor("worker-1", { kind: "browser", id: "b-own" }),
+  ]) {
+    await assert.rejects(
+      call,
+      (err: { status?: number; message?: string }) => err.status === 403 && /workdesk isn't open/i.test(err.message ?? ""),
+    );
+  }
 });

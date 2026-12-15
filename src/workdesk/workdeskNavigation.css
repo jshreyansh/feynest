@@ -16,6 +16,10 @@
 .tc-nav-icon { display: flex; align-items: center; justify-content: center; width: 16px; flex-shrink: 0; }
 .tc-nav-icon img { width: 14px; height: 14px; object-fit: contain; }
 .tc-nav-state { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; }
+.tc-nav-star { flex-shrink: 0; color: var(--amber); opacity: 0.9; }
+.tc-nav-star-divider { flex: 0 0 1px; background: var(--border); align-self: center; }
+.is-horizontal .tc-nav-star-divider { width: 1px; height: 18px; margin: 0 4px; }
+.is-vertical .tc-nav-star-divider { width: calc(100% - 8px); height: 1px; margin: 4px auto; }
 .tc-nav-close { position: absolute; right: 3px; top: 6px; width: 20px; height: 20px; border-radius: 4px; opacity: 0; }
 .tc-nav-tab:hover .tc-nav-close, .tc-nav-tab:focus-within .tc-nav-close, .tc-nav-tab[data-selected] .tc-nav-close { opacity: 1; }
 .is-horizontal .tc-nav-control .tc-nav-name { display: none; }
@@ -38,6 +42,7 @@
 .is-vertical:not(.is-expanded) .tc-nav-name, .is-vertical:not(.is-expanded) .tc-nav-close { display: none; }
 .is-vertical:not(.is-expanded) .tc-nav-tab-select { padding: 0; justify-content: center; }
 .is-vertical:not(.is-expanded) .tc-nav-state { position: absolute; top: 3px; right: 1px; }
+.is-vertical:not(.is-expanded) .tc-nav-star { position: absolute; top: 3px; left: 2px; width: 8px; height: 8px; }
 /* A page playing sound: on the narrow rail the speaker sits on the icon's corner, as on Chrome's pinned tabs, so the icon stays centred. */
 .is-vertical:not(.is-expanded) .tc-nav-sound { position: absolute; left: calc(50% + 2px); top: calc(50% + 1px); padding: 1px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
 .is-vertical:not(.is-expanded) .tc-nav-sound svg { width: 9px; height: 9px; }

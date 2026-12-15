@@ -1,4 +1,4 @@
-import { Search, LayoutGrid, List, FileText, X } from "lucide-react";
+import { Search, LayoutGrid, List, FileText, X, Star } from "lucide-react";
 import { WorkdeskNavigation } from "./WorkdeskNavigation";
 import { navigationWidths, overviewInventory, overviewPlainText, overviewType, overviewTypes, queryOverview, type OverviewType, type OverviewState, type OverviewSort, type OverviewCard } from "./overviewModel";
 import "./workdeskNavigation.css";
@@ -154,7 +154,7 @@ function TerminalCardView({ card, lines, now, t, onClose }: { card: TerminalCard
   const typeLabel = product === card.label ? (card.isAgent ? t.overview_kind.agents : t.overview_kind.terminals) : product;
   return <div className="tc-overview-card-wrap" data-closable="">
     <button type="button" className="tc-overview-card tc-overview-agent" data-attention={card.state === "attention" || undefined} onClick={() => openOverviewCard(card)}>
-      <span className="tc-overview-card-top"><CardIcon card={card} /><span>{typeLabel}</span>{card.isManager && <span className="tc-overview-card-role">{t.workdesk_manager_badge}</span>}</span>
+      <span className="tc-overview-card-top"><CardIcon card={card} /><span>{typeLabel}</span>{card.starred && <Star size={11} fill="currentColor" strokeWidth={1.8} className="tc-overview-star" aria-label={t.nav_starred} />}{card.isManager && <span className="tc-overview-card-role">{t.workdesk_manager_badge}</span>}</span>
       <span className="tc-overview-card-name">{card.label}</span>
       <span className="tc-overview-card-body">{activity || (card.chatMode ? t.workdesk_in_chat : card.jobSource ? t.jobBar.outputGone : t.workdesk_no_output)}</span>
       <span className="tc-overview-card-foot"><span className="truncate">{card.subtitle !== card.label ? card.subtitle : ""}</span><CardStatus card={card} now={now} t={t} /></span>
@@ -217,7 +217,7 @@ function OverviewRow({ card, lines, now, t, typeLabel, profile, onClose }: { car
   const context = card.kind === "terminal" ? card.subtitle : card.kind === "browser" ? profile : card.kind === "file" ? fileFolder(card.path) : "";
   const details = card.kind === "terminal" ? overviewPlainText(lines.join("\n")) : card.kind === "browser" ? card.url : card.kind === "task" ? [card.progress, card.note].filter(Boolean).join(" — ") : card.kind === "note" ? overviewPlainText(card.body.startsWith(card.title) ? card.body.slice(card.title.length) : card.body) : "";
   return <tr data-attention={(card.kind === "terminal" && card.state === "attention") || (card.kind === "task" && card.column === "needs") || undefined}>
-    <th scope="row"><button type="button" className="tc-overview-open" onClick={() => openOverviewCard(card)} title={name}><CardIcon card={card} /><span className="truncate">{name}</span></button></th>
+    <th scope="row"><button type="button" className="tc-overview-open" onClick={() => openOverviewCard(card)} title={name}><CardIcon card={card} /><span className="truncate">{name}</span>{card.kind === "terminal" && card.starred && <Star size={11} fill="currentColor" strokeWidth={1.8} className="tc-overview-star" aria-label={t.nav_starred} />}</button></th>
     <td className="tc-overview-table-type">{typeLabel}</td>
     <td className="tc-overview-table-context" title={context}><span>{context || "—"}</span></td>
     {card.kind === "file" ? <FileRowDetails path={card.path} t={t} />
@@ -243,6 +243,7 @@ export function WorkdeskView() {
   const resultsRegion = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [type, setType] = useState<OverviewType>("all");
+  const [starredOnly, setStarredOnly] = useState(false);
   const [state, setState] = useState<OverviewState>("all");
   const [sort, setSort] = useState<OverviewSort>("attention");
   const [list, setList] = useState(false);
@@ -280,6 +281,8 @@ export function WorkdeskView() {
   const fileTiles = useFileTiles();
   const [now, setNow] = useState(() => Date.now());
   const waiting = useWaitingAgents();
+  const failedKey = Object.entries(transcripts).filter(([, chat]) => chat.failure || chat.problem).map(([id]) => id).sort().join("\n");
+  const failed = useMemo(() => new Set(failedKey ? failedKey.split("\n") : []), [failedKey]);
   // Tasks whose agent asked to change a drawing while on them.
   const { byTask } = useCanvasRequestsByTask(tasks);
   const drawingAsks = useMemo(
@@ -303,8 +306,9 @@ export function WorkdeskView() {
       notes,
       managerTerminalId,
       waiting,
+      failed,
     });
-  }, [projects, runtimeTerminals, browserCards, identities, tasks, drawingAsks, notes, managerTerminalId, waiting]);
+  }, [projects, runtimeTerminals, browserCards, identities, tasks, drawingAsks, notes, managerTerminalId, waiting, failed]);
 
   // The cards' last lines, read from each terminal's screen while the grid shows.
   const terminalIds = useMemo(
@@ -374,7 +378,7 @@ export function WorkdeskView() {
   }, [mode, terminalIds, jobTiles, openCard]);
 
   const inventory = useMemo(() => overviewInventory(sections, fileTiles), [sections, fileTiles]);
-  const result = useMemo(() => queryOverview(inventory, query, type, state, sort), [inventory, query, type, state, sort]);
+  const result = useMemo(() => queryOverview(inventory, query, type, state, sort, starredOnly), [inventory, query, type, state, sort, starredOnly]);
   const typeLabels: Record<OverviewType, string> = { all: t.nav_all, agents: t.workdesk_section_agents, browsers: t.workdesk_section_browsers, tasks: t.tb.navTasks, notes: t.workdesk_section_notes, files: t.workdesk_section_files, terminals: t.workdesk_section_terminals };
   if (mode !== "grid") return null;
 
@@ -484,6 +488,16 @@ export function WorkdeskView() {
             <div className="tc-overview-facets" role="group" aria-label={t.nav_type_filter}>
               {overviewTypes.map(key => <button key={key} type="button" aria-pressed={type === key} onClick={() => setType(key)}>{typeLabels[key]}<span>{result.counts[key]}</span></button>)}
             </div>
+            <button
+              type="button"
+              className="tc-overview-starred-filter"
+              aria-pressed={starredOnly}
+              onClick={() => setStarredOnly(v => !v)}
+            >
+              <Star size={12} fill={starredOnly ? "currentColor" : "none"} strokeWidth={1.8} aria-hidden="true" />
+              {t.nav_starred}
+              <span>{result.starredCount}</span>
+            </button>
             <div className="tc-overview-options">
               <label><span>{t.nav_state}</span><select aria-label={t.nav_state} value={state} onChange={e => setState(e.target.value as OverviewState)}>
                 <option value="all">{t.nav_all_states}</option><option value="attention">{t.workdesk_state_needs_you}</option><option value="running">{t.nav_running}</option><option value="done">{t.workdesk_state_done}</option><option value="idle">{t.workdesk_state_idle}</option>
@@ -502,7 +516,7 @@ export function WorkdeskView() {
         {empty && projects.length > 0 && <div className="py-16 text-center text-[13px] text-[var(--text-secondary)]">{t.workdesk_empty}</div>}
         <div role="status" className="sr-only">{t.nav_results(result.visible.length)}</div>
         {!empty && result.visible.length === 0 && <div className="py-12 text-center text-[13px] text-[var(--text-secondary)]">
-          <p>{t.nav_no_results}</p><button type="button" className="tc-nav-control mx-auto mt-3" onClick={() => { setQuery(""); setType("all"); setState("all"); }}>{t.nav_clear}</button>
+          <p>{t.nav_no_results}</p><button type="button" className="tc-nav-control mx-auto mt-3" onClick={() => { setQuery(""); setType("all"); setStarredOnly(false); setState("all"); }}>{t.nav_clear}</button>
         </div>}
         <div ref={resultsRegion} className="tc-overview-results" onKeyDown={e => {
           if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;

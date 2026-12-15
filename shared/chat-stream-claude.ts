@@ -1,5 +1,6 @@
 import { claudeUsage } from "./chat-usage";
 import { advertisedCompact } from "./chat-context";
+import { failureKindOf } from "./chat-failure";
 import type { ChatAnswers, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep } from "./chat-events";
 import { elicitationOf, elicitationQuestions, type Elicitation } from "./chat-elicitation";
 import type { ChatJobKind, ChatJobPatch, ChatJobState } from "./chat-jobs";
@@ -157,7 +158,7 @@ function toolResultText(content: unknown): string {
 }
 
 /** The events for one line. Unknown or unparsable lines give none. */
-export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEvent[] {
+export function parseClaudeLine(state: ClaudeStreamState, line: string, now = Date.now()): ChatEvent[] {
   let msg: Json;
   try {
     const parsed: unknown = JSON.parse(line);
@@ -169,19 +170,46 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string): ChatEve
   const parent = typeof msg.parent_tool_use_id === "string" ? msg.parent_tool_use_id : null;
   // A reply's first line opens a turn. A background subagent's lines carry its parent and open none.
   const woke = !parent && !state.inTurn && (msg.type === "stream_event" || msg.type === "assistant") ? turnBegins(state, msg) : [];
-  const events = messageEvents(state, msg, parent);
+  const events = messageEvents(state, msg, parent, now);
   return woke.length ? [...woke, ...events] : events;
 }
 
-function messageEvents(state: ClaudeStreamState, msg: Json, parent: string | null): ChatEvent[] {
+function messageEvents(state: ClaudeStreamState, msg: Json, parent: string | null, now: number): ChatEvent[] {
   switch (msg.type) {
     case "system": {
-      if (parent && ["init", "status", "compact_boundary"].includes(String(msg.subtype))) return [];
+      if (parent && ["init", "status", "compact_boundary", "api_retry"].includes(String(msg.subtype))) return [];
       if (msg.subtype === "init" && typeof msg.session_id === "string") {
         return [{ kind: "session", sessionId: msg.session_id, ...(typeof msg.model === "string" ? { model: msg.model } : {}) }, ...(Array.isArray(msg.slash_commands) ? [{ kind: "context_controls" as const, controls: { compact: advertisedCompact(msg.slash_commands) } }] : [])];
       }
       if (msg.subtype === "status" && msg.status === "compacting") return [{ kind: "compaction", compaction: { status: "running" } }];
       if (msg.subtype === "status" && msg.compact_result === "failed") return [{ kind: "compaction", compaction: { status: "failed", error: typeof msg.compact_error === "string" ? msg.compact_error : "Claude could not compact the conversation." } }];
+      if (msg.subtype === "api_retry") {
+        const attempt = typeof msg.attempt === "number" && Number.isFinite(msg.attempt) && msg.attempt > 0 ? Math.floor(msg.attempt) : 1;
+        const max = typeof msg.max_retries === "number" && Number.isFinite(msg.max_retries) && msg.max_retries > 0 ? Math.floor(msg.max_retries) : undefined;
+        const delayMs = typeof msg.retry_delay_ms === "number" && Number.isFinite(msg.retry_delay_ms) && msg.retry_delay_ms > 0 ? msg.retry_delay_ms : undefined;
+        const dueAt = delayMs ? new Date(now + delayMs).toISOString() : undefined;
+        const statusStr = typeof msg.error_status === "number" ? `HTTP ${msg.error_status}` : "";
+        const errStr =
+          typeof msg.error === "string" && msg.error.trim()
+            ? msg.error.trim()
+            : isObject(msg.error) && typeof msg.error.message === "string" && msg.error.message.trim()
+              ? msg.error.message.trim()
+              : "";
+        const raw = [statusStr, errStr].filter(Boolean).join(": ") || undefined;
+        const failureKind = failureKindOf(raw) ?? "server_or_network";
+        return [
+          {
+            kind: "retry",
+            status: "waiting",
+            source: "agent",
+            attempt,
+            ...(max !== undefined ? { max } : {}),
+            ...(dueAt ? { dueAt } : {}),
+            ...(raw ? { error: raw } : {}),
+            failureKind,
+          },
+        ];
+      }
       if (msg.subtype === "compact_boundary") {
         const meta = isObject(msg.compact_metadata) ? msg.compact_metadata : {};
         state.lastContext = null;

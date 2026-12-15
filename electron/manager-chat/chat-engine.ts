@@ -1,11 +1,12 @@
 import { DEFAULT_CONTEXT_POLICY, contextPolicy, type ContextPolicy } from "../../shared/chat-context";
 import { EMPTY_TRANSCRIPT, reduceChat, type ChatTranscript } from "../../shared/chat-transcript";
 import { randomUUID } from "node:crypto";
-import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
+import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatModelOption, ChatSettings } from "../../shared/chat-events";
 import { JOB_ID, readableAgentLog, cutOffAll, patchJob, settleRunning, type ChatJob } from "../../shared/chat-jobs";
 import { startClaudeDriver, startCodexDriver, startGenericAcpDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
 import type { AcpMcpServer } from "./acp-driver";
 import { findViewedImage } from "../../shared/viewed-image";
+import { classifyFailure, FALLBACK_DISABLED, fallbackNotice, failureHeadline, isStaleModel, pickAutoFallbackModel, RETRY_LIMIT, retryable, retryDelay, staleModelNotice, wantsFallback, type ChatFailureKind } from "../../shared/chat-failure";
 import { startAntigravityDriver } from "./antigravity-driver";
 import type { AntigravityQuotaFetchResult } from "../../src/types";
 import { agentCapabilities, agentReplaysHistory, findAgentAdapter } from "../../shared/agent-adapters";
@@ -106,6 +107,12 @@ export interface ChatEngineDeps {
     setContext?: (terminalId: string, policy: ContextPolicy) => void;
     getChat?: (terminalId: string) => string | null;
     setChat?: (terminalId: string, mode: string | null) => void;
+    /**
+     * The model an agent's chats may switch to when theirs is unavailable or
+     * out of quota (T-107 step 3), keyed by `fallbackScope`. Opt-in: unset, never.
+     */
+    getFallback?: (scope: string) => string | null;
+    setFallback?: (scope: string, model: string | null) => void;
   };
   /**
    * The policy for a chat nobody set one for (T-16): the workdesk manager's
@@ -124,6 +131,8 @@ export interface ChatEngineDeps {
   };
   /** Optional zero-cost Antigravity quota reader (`agy usage --json`) for the composer meter. */
   fetchAntigravityQuota?: () => Promise<AntigravityQuotaFetchResult>;
+  /** The wait before retry `attempt`; tests shorten it. Defaults to shared retryDelay. */
+  retryDelay?: (attempt: number) => number;
 }
 
 /** How much of a job's output the chat shows: its latest lines. */
@@ -207,6 +216,83 @@ interface ChatSession {
   lastCompactionAt?: number;
   postCompactionContext?: number;
   awaitingPostCompactionContext?: boolean;
+  /** The turn in progress, watched for one that ends with nothing said or done (T-107). */
+  turnWatch?: TurnWatch;
+  /** The turn that ended last, as watched: whether it is safe to send again. */
+  lastTurn?: TurnWatch;
+  /**
+   * The message that began the current turn, kept to send again on a retry
+   * or a fallback (T-107 step 3). Gone when a message steers the turn: two
+   * messages in one turn can't be sent again as one.
+   */
+  lastPrompt?: { text: string; attachments: readonly ChatAttachment[] };
+  /** Feynest's own retries of the current message: how many, and the wait for the next. */
+  retry?: { attempt: number; timer: ReturnType<typeof setTimeout> | null };
+  /** It switched to the fallback model for the current message: a second failure isn't chased. */
+  fellBack?: boolean;
+}
+
+/** Where a fallback model is kept: per agent, and per custom agent or profile, whose models differ. */
+export function fallbackScope(agent: ChatAgent, profileId?: string, customAgentId?: string): string {
+  return chatLimitScope(agent, profileId, customAgentId);
+}
+
+/**
+ * What the engine knows of the turn in progress. `userTurn`: it began from
+ * the person's own message, not a slash command, a background report or a
+ * message sent mid-turn: only such a turn is expected to answer.
+ */
+interface TurnWatch {
+  userTurn: boolean;
+  acted: boolean;
+  limited: boolean;
+}
+
+/**
+ * Whether an event is the agent doing something: words, thinking, a tool, a
+ * question, a job. Bookkeeping (usage, context, settings, a block opening
+ * with nothing in it yet) is not.
+ */
+export function isTurnActivity(event: ChatEvent): boolean {
+  switch (event.kind) {
+    case "text_delta":
+    case "thinking_delta":
+      return event.text.trim().length > 0;
+    case "block_start":
+      return event.block === "tool";
+    case "block_done":
+      return !!event.text?.trim() || event.input !== undefined;
+    case "tool_input_delta":
+    case "tool_result":
+    case "subagent_activity":
+    case "approval_request":
+    case "auto_allowed":
+    case "question_request":
+    case "compacted":
+    case "compaction":
+    case "background_report":
+    case "plan":
+    case "job":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * A turn the person started that ended "successfully" with nothing said or
+ * done is not a success (T-107): agy, for one, ends a turn normally when
+ * its executor failed. Anything else, a housekeeping turn, an interrupted
+ * one, one that asked something or ran a tool, is left as it is.
+ */
+export function silentStop(watch: TurnWatch | undefined, event: Extract<ChatEvent, { kind: "turn_ended" }>, pending: { approvals: number; questions: number }): Extract<ChatEvent, { kind: "turn_ended" }> | null {
+  if (!watch?.userTurn || watch.acted) return null;
+  if (event.outcome !== "success" || event.housekeeping) return null;
+  if (pending.approvals > 0 || pending.questions > 0) return null;
+  const failure = watch.limited
+    ? classifyFailure("The agent's usage limit was reached, so it couldn't answer.", "out_of_quota")
+    : { ...classifyFailure(null, "silent_stop"), raw: "The agent ended its turn without saying or doing anything." };
+  return { ...event, outcome: "error", error: failure.raw, failure };
 }
 
 /** What a replayed history doesn't replace: the agent's own state, not the conversation. */
@@ -222,6 +308,10 @@ export function appendEvent(events: ChatEvent[], event: ChatEvent): void {
     if (at >= 0) { events[at] = event; return; }
   }
   const last = events[events.length - 1];
+  if (event.kind === "retry" && last?.kind === "retry") {
+    events[events.length - 1] = event;
+    return;
+  }
   if (last && last.kind === event.kind && "key" in last && "key" in event && last.key === event.key) {
     if (event.kind === "text_delta" && last.kind === "text_delta") {
       events[events.length - 1] = { ...last, text: last.text + event.text };
@@ -241,7 +331,10 @@ export function appendEvent(events: ChatEvent[], event: ChatEvent): void {
 }
 
 function reduceControl(view: ChatTranscript, event: ChatEvent): ChatTranscript {
-  if (!["session", "context", "context_controls", "context_policy", "compaction", "compacted", "settings", "user_message", "block_start", "turn_ended", "exited", "approval_request", "approval_settled", "question_request", "question_settled", "rate_limit"].includes(event.kind)) return view;
+  if (view.retry && (event.kind === "text_delta" || event.kind === "thinking_delta" || event.kind === "tool_result")) {
+    return { ...view, retry: null };
+  }
+  if (!["session", "context", "context_controls", "context_policy", "compaction", "compacted", "settings", "user_message", "block_start", "turn_ended", "exited", "approval_request", "approval_settled", "question_request", "question_settled", "rate_limit", "started", "retry", "fallback_model", "capabilities"].includes(event.kind)) return view;
   const next = reduceChat(view, event);
   return { ...next, messages: [], usage: {}, jobs: [] };
 }
@@ -372,6 +465,11 @@ export class ChatEngine {
     // A synchronous spawn failure may already have ended this generation.
     if (!ownsSession()) return;
     session.driver = driver;
+    // What failed before is behind it: the card goes until something fails again.
+    if (session.control.failure || session.control.problem) this.record(request.terminalId, { kind: "started", at: (this.deps.now?.() ?? new Date()).toISOString() });
+    this.cancelRetry(request.terminalId, session, "restarted");
+    const fallback = this.fallbackFor(session);
+    if (fallback !== session.control.fallbackModel) this.record(request.terminalId, { kind: "fallback_model", model: fallback });
     const remembered = keptMode(this.deps.modes?.get(request.agent));
     const caps = agentCapabilities(request.agent);
     const startMode = chatMode(this.deps.modes?.getChat?.(request.terminalId)) ??
@@ -417,6 +515,8 @@ export class ChatEngine {
     }
     if (event.kind === "session") session.sessionId = event.sessionId;
     if (event.kind === "exited") {
+      if (session.retry?.timer) clearTimeout(session.retry.timer);
+      session.retry = undefined;
       session.driver = null;
       session.requestedCompaction = false;
       session.generation = null;
@@ -427,6 +527,30 @@ export class ChatEngine {
     if (session.jobs !== previousJobs) this.deps.jobState?.set(terminalId, session.jobs.map((job) => ({ ...job })));
     if (event.kind === "rate_limit") this.deps.limits?.set(chatLimitScope(session.agent, session.profileId, session.customAgentId, session.accountId), event);
     if (event.kind === "history") {
+      // If OpenCode's ACP session/load returned an empty replay for an existing
+      // session, fall back once to loading its messages from opencode.db so the
+      // user never sees a blanked-out conversation.
+      if (
+        event.events.length === 0 &&
+        session.agent === "opencode" &&
+        session.sessionId &&
+        this.deps.loadHistory
+      ) {
+        const expectedGen = session.generation;
+        const sid = session.sessionId;
+        void this.deps
+          .loadHistory("opencode", sid, session.profileId, session.accountId)
+          .then((fallback) => {
+            if (!fallback || fallback.length === 0) return;
+            const current = this.sessions.get(terminalId);
+            if (!current || current !== session || current.generation !== expectedGen) return;
+            if (current.events.some((e) => e.kind === "user_message" || e.kind === "text_delta")) return;
+            this.record(terminalId, { kind: "history", events: fallback });
+          })
+          .catch((error) => {
+            this.deps.log?.(`[chat] opencode fallback history for ${terminalId} unreadable: ${error instanceof Error ? error.message : String(error)}`);
+          });
+      }
       // Replaces the conversation held; what the agent said about itself stays.
       const incoming = new Set(event.events.map((e) => e.kind));
       session.events = [...event.events, ...session.events.filter((e) => KEPT_ACROSS_HISTORY.has(e.kind) && !(incoming.has(e.kind) && (e.kind === "context" || e.kind === "context_controls")))];
@@ -434,9 +558,22 @@ export class ChatEngine {
       this.deps.onEvent(terminalId, event);
       return;
     }
+    event = this.watchTurn(terminalId, session, event);
     session.control = reduceControl(session.control, event);
     appendEvent(session.events, event);
     this.deps.onEvent(terminalId, event);
+    if (event.kind === "capabilities") this.dropStaleModel(terminalId, session, event.models);
+    if ((event.kind === "turn_ended" || event.kind === "exited") && event.failure?.kind === "model_unavailable" && session.chosen?.model) {
+      // Started again, it shouldn't ask for the same missing model.
+      this.deps.log?.(`[chat] ${terminalId} (${session.agent}) model ${session.chosen.model} unavailable; dropped from what the chat picked`);
+      const { model: _dropped, ...rest } = session.chosen;
+      session.chosen = rest;
+    }
+    if (event.kind === "turn_ended" && !event.housekeeping) {
+      if (event.outcome === "error") this.recover(terminalId, session, event);
+      // Through, or stopped by the person: no more tries for it.
+      else session.retry = undefined;
+    }
     this.releaseHeld(terminalId, session);
     if (event.kind === "turn_ended" && !event.housekeeping) this.deps.onTurnEnded?.(terminalId, session.sessionId);
     if (event.kind === "turn_ended" && event.outcome === "success") {
@@ -516,6 +653,9 @@ export class ChatEngine {
       (session.held ??= []).push({ text, attachments: [...attachments] });
       return true;
     }
+    // A new message calls off a retry of the last one.
+    this.cancelRetry(terminalId, session, "new message");
+    session.retry = undefined;
     this.record(terminalId, {
       kind: "user_message",
       id: randomUUID(),
@@ -571,8 +711,15 @@ export class ChatEngine {
     return this.sessions.get(terminalId)?.cwd ?? null;
   }
 
+  /** Stops the turn; a retry waiting to go is called off too (T-107 step 3). */
   interrupt(terminalId: string): void {
-    this.sessions.get(terminalId)?.driver?.interrupt();
+    const session = this.sessions.get(terminalId);
+    if (!session) return;
+    const waiting = !!session.retry?.timer;
+    this.cancelRetry(terminalId, session, "stopped");
+    session.retry = undefined;
+    // Waiting, there's no turn to stop; the agent isn't told anything.
+    if (!waiting || session.control.running) session.driver?.interrupt();
   }
 
   answer(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): void {
@@ -583,6 +730,184 @@ export class ChatEngine {
     this.sessions.get(terminalId)?.driver?.answerQuestion(requestId, answers);
   }
 
+  /** Follows the turn in progress; a turn that ends silent comes back as the failure it is. */
+  private watchTurn(terminalId: string, session: ChatSession, event: ChatEvent): ChatEvent {
+    if (event.kind === "user_message") {
+      if (session.control.running) {
+        // Sent mid-turn: it steers a turn already answering.
+        if (session.turnWatch) session.turnWatch.userTurn = false;
+        session.lastPrompt = undefined;
+      } else {
+        session.turnWatch = { userTurn: !event.text.trim().startsWith("/"), acted: false, limited: false };
+        session.lastPrompt = { text: event.text, attachments: [...(event.attachments ?? [])] };
+        session.fellBack = false;
+      }
+      return event;
+    }
+    const watch = session.turnWatch;
+    if (!watch) return event;
+    if (event.kind === "background_report") watch.userTurn = false;
+    if (event.kind === "rate_limit" && event.status === "limited") watch.limited = true;
+    if (isTurnActivity(event)) watch.acted = true;
+    if (event.kind === "exited") session.turnWatch = undefined;
+    if (event.kind !== "turn_ended") return event;
+    session.turnWatch = undefined;
+    session.lastTurn = watch;
+    const silent = silentStop(watch, event, { approvals: session.control.approvals.length, questions: session.control.questions.filter((q) => !q.afterTurn).length });
+    if (!silent) return event;
+    this.deps.log?.(`[chat] ${terminalId} (${session.agent}) turn ended with nothing said or done: ${silent.failure?.kind}`);
+    return silent;
+  }
+
+  /** A model the person picked earlier that the agent no longer offers: dropped, and said so once. */
+  private dropStaleModel(terminalId: string, session: ChatSession, models: readonly ChatModelOption[]): void {
+    const model = session.chosen?.model;
+    if (!model || !isStaleModel(model, models)) return;
+    const { model: _dropped, ...rest } = session.chosen ?? {};
+    session.chosen = rest;
+    const name = findAgentAdapter(session.agent)?.displayName ?? session.agent;
+    const fallback = this.fallbackFor(session);
+    if (fallback && fallback !== FALLBACK_DISABLED && fallback !== model && models.some((m) => m.id === fallback)) {
+      // The person pinned a specific fallback model: use it instead of the agent's default.
+      session.chosen = { ...rest, model: fallback };
+      this.deps.log?.(`[chat] ${terminalId} (${session.agent}) remembered model ${model} isn't offered; switching to fallback ${fallback}`);
+      this.record(terminalId, fallbackNotice(model, fallback, name, (this.deps.now?.() ?? new Date()).toISOString(), false));
+      session.driver?.configure({ model: fallback });
+      return;
+    }
+    this.deps.log?.(`[chat] ${terminalId} (${session.agent}) remembered model ${model} isn't offered (${models.length} offered); using the agent's default`);
+    this.record(terminalId, staleModelNotice(model, name));
+    session.driver?.configure({ model: null });
+  }
+
+  private fallbackFor(session: ChatSession): string | null {
+    return this.deps.modes?.getFallback?.(fallbackScope(session.agent, session.profileId, session.customAgentId)) ?? null;
+  }
+
+  /**
+   * Fallback preference for this agent's chats when their model fails (T-107):
+   * `null` = Auto (next available offered model), `FALLBACK_DISABLED` = never
+   * switch automatically, or a specific offered model id.
+   */
+  setFallbackModel(terminalId: string, model: string | null): { ok: boolean; reason?: string } {
+    const session = this.sessions.get(terminalId);
+    if (!session) return { ok: false, reason: "No chat is open here." };
+    if (model !== null && model !== FALLBACK_DISABLED) {
+      const models = session.control.capabilities?.models ?? [];
+      if (models.length === 0) return { ok: false, reason: "This agent hasn't said which models it offers yet." };
+      if (!models.some((m) => m.id === model)) return { ok: false, reason: "This agent doesn't offer that model." };
+    }
+    try {
+      this.deps.modes?.setFallback?.(fallbackScope(session.agent, session.profileId, session.customAgentId), model);
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+    this.deps.log?.(`[chat] ${terminalId} (${session.agent}) fallback model -> ${model === FALLBACK_DISABLED ? "disabled" : model ?? "auto"}`);
+    // Every open chat of the same agent shares it.
+    const scope = fallbackScope(session.agent, session.profileId, session.customAgentId);
+    for (const [id, other] of this.sessions) {
+      if (fallbackScope(other.agent, other.profileId, other.customAgentId) === scope && other.control.fallbackModel !== model) this.record(id, { kind: "fallback_model", model });
+    }
+    return { ok: true };
+  }
+
+  /**
+   * A turn that failed: tried again after a server or network failure, or on
+   * the person's fallback model when its own is unavailable or out of quota
+   * (T-107 step 3). Only a turn that began from a message and did nothing
+   * yet is sent again: what it did would otherwise be done twice.
+   */
+  private recover(terminalId: string, session: ChatSession, event: Extract<ChatEvent, { kind: "turn_ended" }>): void {
+    const failure = event.failure ?? classifyFailure(event.error);
+    const turn = session.lastTurn;
+    const prompt = session.lastPrompt;
+    if (!turn?.userTurn || turn.acted || !prompt || !session.driver) {
+      session.retry = undefined;
+      return;
+    }
+    if (wantsFallback(failure.kind) && this.fallBack(terminalId, session, failure.kind)) return;
+    if (!retryable(failure.kind)) {
+      session.retry = undefined;
+      return;
+    }
+    const attempt = (session.retry?.attempt ?? 0) + 1;
+    if (attempt > RETRY_LIMIT) {
+      this.deps.log?.(`[chat] ${terminalId} (${session.agent}) still failing after ${RETRY_LIMIT} retries; left to the person`);
+      session.retry = undefined;
+      return;
+    }
+    const delay = Math.max(0, this.deps.retryDelay?.(attempt) ?? retryDelay(attempt));
+    const dueAt = new Date((this.deps.now?.() ?? new Date()).getTime() + delay).toISOString();
+    const generation = session.generation;
+    const timer = setTimeout(() => {
+      if (session.retry?.timer !== timer) return;
+      session.retry.timer = null;
+      this.resend(terminalId, session, generation, attempt, RETRY_LIMIT);
+    }, delay);
+    session.retry = { attempt, timer };
+    this.deps.log?.(`[chat] ${terminalId} (${session.agent}) ${failure.kind}; retry ${attempt}/${RETRY_LIMIT} in ${delay}ms`);
+    this.record(terminalId, { kind: "retry", status: "waiting", attempt, max: RETRY_LIMIT, dueAt });
+  }
+
+  /** Switches to the fallback model (explicit or Auto) and sends the message again; false when disabled or none available. */
+  private fallBack(terminalId: string, session: ChatSession, failureKind: ChatFailureKind): boolean {
+    const pref = this.fallbackFor(session);
+    if (pref === FALLBACK_DISABLED || session.fellBack || !session.driver) return false;
+    const models = session.control.capabilities?.models ?? [];
+    const from = session.control.settings.model ?? session.chosen?.model ?? null;
+    let to: string | null = null;
+    let auto = false;
+    if (pref !== null) {
+      if (!models.some((m) => m.id === pref)) {
+        this.deps.log?.(`[chat] ${terminalId} (${session.agent}) fallback ${pref} isn't offered now; not switching`);
+        return false;
+      }
+      if (from === pref) return false;
+      to = pref;
+    } else {
+      to = pickAutoFallbackModel(models, from, failureKind);
+      if (!to) return false;
+      auto = true;
+    }
+    session.fellBack = true;
+    session.chosen = { ...session.chosen, model: to };
+    const name = findAgentAdapter(session.agent)?.displayName ?? session.agent;
+    this.deps.log?.(`[chat] ${terminalId} (${session.agent}) model ${from ?? "default"} failed (${failureKind}); switching to ${auto ? "auto " : ""}fallback ${to}`);
+    this.record(terminalId, fallbackNotice(from, to, name, (this.deps.now?.() ?? new Date()).toISOString(), auto));
+    session.driver.configure({ model: to });
+    // Next tick: the driver settles the turn that failed before it takes another.
+    const generation = session.generation;
+    const timer = setTimeout(() => {
+      if (session.retry?.timer !== timer) return;
+      session.retry = undefined;
+      this.resend(terminalId, session, generation, 1, 1);
+    }, 0);
+    session.retry = { attempt: 0, timer };
+    return true;
+  }
+
+  /** Sends the turn's message again, if this chat is still the one that failed and is idle. */
+  private resend(terminalId: string, session: ChatSession, generation: symbol | null, attempt: number, max: number): void {
+    const prompt = session.lastPrompt;
+    if (this.sessions.get(terminalId) !== session || !generation || session.generation !== generation || !session.driver || session.control.running || !prompt) {
+      session.retry = undefined;
+      return;
+    }
+    this.record(terminalId, { kind: "retry", status: "sending", attempt, max });
+    session.turnWatch = { userTurn: true, acted: false, limited: false };
+    session.driver.send(prompt.text, prompt.attachments);
+  }
+
+  /** Calls off a retry waiting to go; one already sent runs its course. */
+  private cancelRetry(terminalId: string, session: ChatSession, why: string): void {
+    const retry = session.retry;
+    if (!retry?.timer) return;
+    clearTimeout(retry.timer);
+    session.retry = undefined;
+    this.deps.log?.(`[chat] ${terminalId} (${session.agent}) retry ${retry.attempt}/${RETRY_LIMIT} called off: ${why}`);
+    this.record(terminalId, { kind: "retry", status: "cancelled", attempt: retry.attempt, max: RETRY_LIMIT });
+  }
+
   /** The model, effort or mode the person picked; kept, and set again if the agent restarts. */
   configure(terminalId: string, settings: Partial<ChatSettings>): void {
     const session = this.sessions.get(terminalId);
@@ -590,10 +915,9 @@ export class ChatEngine {
     session.chosen = { ...session.chosen, ...settings };
     const kept = keptMode(settings.mode);
     if (kept) this.deps.modes?.set(session.agent, kept);
-    if (settings.mode) {
-      this.deps.log?.(`[chat] ${terminalId} (${session.agent}) mode -> ${settings.mode}`);
-      this.deps.modes?.setChat?.(terminalId, chatMode(settings.mode));
-    }
+    const changed = (["model", "effort", "mode"] as const).filter((key) => settings[key] !== undefined).map((key) => `${key} -> ${settings[key] ?? "default"}`);
+    if (changed.length > 0) this.deps.log?.(`[chat] ${terminalId} (${session.agent}) ${changed.join(", ")}`);
+    if (settings.mode) this.deps.modes?.setChat?.(terminalId, chatMode(settings.mode));
     session.driver?.configure(settings);
   }
 
@@ -603,6 +927,7 @@ export class ChatEngine {
     if (!session) return;
     const driver = session.driver;
     const active = session.generation !== null;
+    this.cancelRetry(terminalId, session, "chat stopped");
     // Invalidate before stop(): killing may emit synchronously or much later.
     session.generation = null;
     session.driver = null;
@@ -676,6 +1001,10 @@ export class ChatEngine {
     questions: ChatTranscript["questions"];
     limit: ChatTranscript["limit"];
     failure: string | null;
+    /** The failure in its shared kind, set with `failure` (T-107). */
+    problem: ChatTranscript["problem"];
+    /** Active reconnect/retry state when retrying mid-turn or after failure. */
+    retry: ChatTranscript["retry"];
   }> {
     const out: Array<{
       terminalId: string;
@@ -690,6 +1019,8 @@ export class ChatEngine {
       questions: ChatTranscript["questions"];
       limit: ChatTranscript["limit"];
       failure: string | null;
+      problem: ChatTranscript["problem"];
+      retry: ChatTranscript["retry"];
     }> = [];
     for (const [terminalId, session] of this.sessions) {
       out.push({
@@ -704,7 +1035,10 @@ export class ChatEngine {
         approvals: session.control.approvals,
         questions: session.control.questions,
         limit: session.control.limit,
-        failure: session.control.failure,
+        // A failed turn needs the person as an ended process does (T-107).
+        failure: session.control.failure ?? (session.control.problem ? failureHeadline(session.control.problem, findAgentAdapter(session.agent)?.displayName ?? session.agent) : null),
+        problem: session.control.problem,
+        retry: session.control.retry,
       });
     }
     return out;

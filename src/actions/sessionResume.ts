@@ -26,6 +26,11 @@ export interface ResumeTarget {
   accountId?: string;
 }
 
+function normalizeDirForMatch(dir: string): string {
+  const normalized = dir.replace(/\\/g, "/");
+  return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+}
+
 /** The worktree on this canvas a session ran in, to resume it there. */
 export function resumeTargetFor(
   agent: ResumableAgent | null,
@@ -35,9 +40,10 @@ export function resumeTargetFor(
   accountId?: string,
 ): ResumeTarget | null {
   if (!agent) return null;
+  const want = normalizeDirForMatch(projectDir);
   for (const project of useProjectStore.getState().projects) {
     for (const worktree of project.worktrees) {
-      if (worktree.path === projectDir) {
+      if (worktree.path === projectDir || normalizeDirForMatch(worktree.path) === want) {
         return {
           agent,
           sessionId,
@@ -129,6 +135,7 @@ export async function forkSessionAt(
   notice: string,
   onOpened?: (terminalId: string) => void,
 ): Promise<void> {
+  if (target.agent !== "claude" && target.agent !== "codex") return;
   try {
     const { newSessionId } = await useSessionStore.getState().forkSession(filePath, promptIndex, target.agent);
     const created = newTerminal(target, newSessionId, false);

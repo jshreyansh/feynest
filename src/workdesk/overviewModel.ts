@@ -23,17 +23,22 @@ function searchable(card: OverviewCard): string {
   return `${card.title} ${overviewType(card)} ${card.kind} ${details}`.toLocaleLowerCase();
 }
 const priority: Record<string, number> = { attention: 0, running: 1, done: 2, idle: 3 };
+export function isOverviewCardStarred(card: OverviewCard): boolean {
+  return card.kind === "terminal" && card.starred === true;
+}
 /** Filters never mutate the source order used by tabs. Counts describe the query/state before the type facet. */
-export function queryOverview(cards: readonly OverviewCard[], query: string, type: OverviewType, state: OverviewState, sort: OverviewSort) {
+export function queryOverview(cards: readonly OverviewCard[], query: string, type: OverviewType, state: OverviewState, sort: OverviewSort, starredOnly = false) {
   const words = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
-  const matching = cards.filter(card => words.every(word => searchable(card).includes(word)) && (state === "all" || overviewState(card) === state));
+  const baseMatching = cards.filter(card => words.every(word => searchable(card).includes(word)) && (state === "all" || overviewState(card) === state));
+  const starredCount = baseMatching.filter(isOverviewCardStarred).length;
+  const matching = starredOnly ? baseMatching.filter(isOverviewCardStarred) : baseMatching;
   const counts = Object.fromEntries(overviewTypes.map(key => [key, key === "all" ? matching.length : matching.filter(c => overviewType(c) === key).length])) as Record<OverviewType, number>;
   const visible = matching.filter(card => type === "all" || overviewType(card) === type).sort((a, b) => {
     if (sort === "attention") return (priority[overviewState(a) ?? ""] ?? 4) - (priority[overviewState(b) ?? ""] ?? 4);
     if (sort === "type") return overviewType(a).localeCompare(overviewType(b)) || a.title.localeCompare(b.title);
     return a.title.localeCompare(b.title);
   });
-  return { visible, counts };
+  return { visible, counts, starredCount };
 }
 
 export const TAB_MIN_WIDTH = 96;

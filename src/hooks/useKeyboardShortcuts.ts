@@ -40,6 +40,10 @@ import {
   resetBrowserNodeZoom,
   stepBrowserNodeZoom,
 } from "../browser/browserNodeCommands";
+import {
+  selectTerminalCycleList,
+  stepTerminalCycleIndex,
+} from "../utils/terminalCycleOrder";
 import { useT } from "../i18n/useT";
 import { useComposerStore } from "../stores/composerStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -115,7 +119,7 @@ function getAllWorktrees() {
   return getWorktreeFocusOrder(projects);
 }
 
-function getFocusedTerminalIndex(list: ReturnType<typeof getAllTerminals>) {
+function getFocusedTerminalIndex(list: readonly { terminalId: string }[]) {
   const { projects } = useProjectStore.getState();
   for (const p of projects) {
     for (const w of p.worktrees) {
@@ -907,15 +911,28 @@ export function useKeyboardShortcuts() {
           return;
         }
 
-        const terminalList =
-          level === "starred"
-            ? getStarredTerminalsSpatial()
-            : getAllTerminalsSpatial();
+        const terminalList = selectTerminalCycleList(
+          getAllTerminalsSpatial(),
+          getStarredTerminalsSpatial(),
+        );
 
         if (terminalList.length === 0) return;
-        const currentIndex = getFocusedTerminalIndex(terminalList);
-        const nextIndex =
-          currentIndex === -1 ? 0 : (currentIndex + 1) % terminalList.length;
+        const workdesk = useWorkdeskViewStore.getState();
+        const gridActiveIndex =
+          workdesk.mode === "grid" && workdesk.openNode?.kind === "terminal"
+            ? terminalList.findIndex(
+                (item) => item.terminalId === workdesk.openNode?.id,
+              )
+            : -1;
+        const currentIndex =
+          gridActiveIndex !== -1
+            ? gridActiveIndex
+            : getFocusedTerminalIndex(terminalList);
+        const nextIndex = stepTerminalCycleIndex(
+          terminalList.length,
+          currentIndex,
+          "next",
+        );
         const next = terminalList[nextIndex];
         recordRenderDiagnostic({
           kind: "shortcut_cycle_terminal",
@@ -931,11 +948,15 @@ export function useKeyboardShortcuts() {
           },
         });
         focusTerminalInScene(next.terminalId);
-        setZoomedOutTerminalId(
-          navigateToTerminalWithViewport(next.terminalId, {
-            zoomedOutTerminalId: getZoomedOutTerminalId(),
-          }),
-        );
+        if (workdesk.mode === "grid") {
+          workdesk.setOpenNode({ kind: "terminal", id: next.terminalId });
+        } else {
+          setZoomedOutTerminalId(
+            navigateToTerminalWithViewport(next.terminalId, {
+              zoomedOutTerminalId: getZoomedOutTerminalId(),
+            }),
+          );
+        }
         return;
       }
 
@@ -955,15 +976,28 @@ export function useKeyboardShortcuts() {
           return;
         }
 
-        const terminalList =
-          level === "starred"
-            ? getStarredTerminalsSpatial()
-            : getAllTerminalsSpatial();
+        const terminalList = selectTerminalCycleList(
+          getAllTerminalsSpatial(),
+          getStarredTerminalsSpatial(),
+        );
 
         if (terminalList.length === 0) return;
-        const currentIndex = getFocusedTerminalIndex(terminalList);
-        const prevIndex =
-          currentIndex <= 0 ? terminalList.length - 1 : currentIndex - 1;
+        const workdesk = useWorkdeskViewStore.getState();
+        const gridActiveIndex =
+          workdesk.mode === "grid" && workdesk.openNode?.kind === "terminal"
+            ? terminalList.findIndex(
+                (item) => item.terminalId === workdesk.openNode?.id,
+              )
+            : -1;
+        const currentIndex =
+          gridActiveIndex !== -1
+            ? gridActiveIndex
+            : getFocusedTerminalIndex(terminalList);
+        const prevIndex = stepTerminalCycleIndex(
+          terminalList.length,
+          currentIndex,
+          "prev",
+        );
         const prev = terminalList[prevIndex];
         recordRenderDiagnostic({
           kind: "shortcut_cycle_terminal",
@@ -979,11 +1013,15 @@ export function useKeyboardShortcuts() {
           },
         });
         focusTerminalInScene(prev.terminalId);
-        setZoomedOutTerminalId(
-          navigateToTerminalWithViewport(prev.terminalId, {
-            zoomedOutTerminalId: getZoomedOutTerminalId(),
-          }),
-        );
+        if (workdesk.mode === "grid") {
+          workdesk.setOpenNode({ kind: "terminal", id: prev.terminalId });
+        } else {
+          setZoomedOutTerminalId(
+            navigateToTerminalWithViewport(prev.terminalId, {
+              zoomedOutTerminalId: getZoomedOutTerminalId(),
+            }),
+          );
+        }
         return;
       }
     };

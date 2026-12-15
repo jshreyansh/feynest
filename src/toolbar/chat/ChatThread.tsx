@@ -1,5 +1,5 @@
 import { agentNameOf } from "../../tasks/agentNames";
-import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type PropsWithChildren } from "react";
+import { Children, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type PropsWithChildren } from "react";
 import type { MemoryNote } from "../../../shared/memory";
 import {
   AssistantRuntimeProvider,
@@ -11,6 +11,8 @@ import {
 } from "@assistant-ui/react";
 import type { ChatTranscript, PendingApproval } from "../../../shared/chat-transcript";
 import type { ApprovalDecision } from "../../../shared/chat-events";
+import type { ChatFailureKind } from "../../../shared/chat-failure";
+import { failureHeadlineText } from "./FailureCard";
 import { useT } from "../../i18n/useT";
 import { markdownClassName, renderChatMarkdown } from "../../utils/markdownClass";
 import { handleChatLinkClick } from "./chatLinks";
@@ -758,10 +760,37 @@ function NoteMessage() {
         <BackgroundReportLine text={part?.data?.text} />
       ) : kind === "allowed" ? (
         <AllowedLine text={part?.data?.text} />
+      ) : kind === "notice" ? (
+        <NoticeLine data={part?.data as NoticeData | undefined} />
       ) : (
         <CompactedDivider preTokens={part?.data?.preTokens} t={t} />
       )}
     </MessageAnchor>
+  );
+}
+
+/** Which agent the thread is with, for lines that name it. */
+const ChatAgentContext = createContext<string>("");
+
+type NoticeData = { text?: string; tone?: "info" | "warn"; code?: "stale_model" | "fallback_model"; model?: string; from?: string; auto?: boolean };
+
+/** Feynest telling the person about the chat itself (T-107): a model it dropped, on one line. */
+function NoticeLine({ data }: { data?: NoticeData }) {
+  const t = useT();
+  const agent = useContext(ChatAgentContext);
+  const name = findAgentAdapter(agent)?.displayName ?? agent;
+  const line =
+    data?.code === "stale_model" && data.model
+      ? t.chat_notice_stale_model(data.model, name)
+      : data?.code === "fallback_model" && data.model
+        ? t.chat_notice_fallback_model(data.model, data.from ?? null, name, data.auto)
+        : (data?.text ?? "");
+  if (!line) return null;
+  return (
+    <div className="mb-2 flex min-w-0 items-start gap-1.5 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
+      <span className="mt-[0.5em] h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: data?.tone === "info" ? "var(--text-muted)" : "var(--amber)" }} aria-hidden="true" />
+      <span className="min-w-0">{line}</span>
+    </div>
   );
 }
 
@@ -836,13 +865,17 @@ function makeAssistantMessage(): FC {
 /** The closing line of a turn that was stopped or failed. */
 const TurnNote: FC<{ data: unknown }> = ({ data }) => {
   const t = useT();
-  const note = (data ?? {}) as { kind?: string; error?: string };
+  const agent = useContext(ChatAgentContext);
+  const note = (data ?? {}) as { kind?: string; error?: string; failure?: ChatFailureKind; exited?: boolean };
   if (note.kind === "interrupted") {
     return <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">{t.chat_interrupted}</div>;
   }
+  // Its kind in plain words first; the agent's own, under it.
+  const headline = note.failure ? failureHeadlineText(t, { kind: note.failure, actions: [], ...(note.exited ? { exited: true } : {}) }, findAgentAdapter(agent)?.displayName ?? agent) : null;
   return (
     <div className="mt-1 tc-sq-card border px-2.5 py-1.5 text-[12px]" style={{ borderColor: "color-mix(in srgb, var(--red) 45%, transparent)", color: "var(--red)" }}>
-      {note.error ?? t.chat_turn_failed}
+      {headline && <div className="font-medium">{headline}</div>}
+      {(note.error || !headline) && <div className={headline ? "mt-0.5 line-clamp-3 text-[var(--text-secondary)]" : undefined}>{note.error ?? t.chat_turn_failed}</div>}
     </div>
   );
 };
@@ -1244,6 +1277,7 @@ export function ChatThread({
   const AssistantMessage = useMemo(() => makeAssistantMessage(), []);
 
   return (
+    <ChatAgentContext.Provider value={agent}>
     <ChatIdContext.Provider value={chatId}>
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root
@@ -1252,7 +1286,7 @@ export function ChatThread({
         style={chatFontStyle(chatFontScale)}
       >
         <ChatTextSizeToast />
-        <ThreadPrimitive.Viewport ref={viewportRef} className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
+        <ThreadPrimitive.Viewport ref={viewportRef} className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3">
           {start > 0 && (
             <div className="flex justify-center pb-3">
               <button
@@ -1268,10 +1302,11 @@ export function ChatThread({
             <div className="py-8 text-center text-[length:var(--text-base)] text-[var(--text-muted)]">{emptyText ?? t.chat_empty}</div>
           </ThreadPrimitive.Empty>
           <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
-          {transcript.running && !transcript.failure && <WorkingLine agent={agent} transcript={transcript} />}
+          {transcript.running && !transcript.failure && !transcript.retry && <WorkingLine agent={agent} transcript={transcript} />}
         </ThreadPrimitive.Viewport>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
     </ChatIdContext.Provider>
+    </ChatAgentContext.Provider>
   );
 }

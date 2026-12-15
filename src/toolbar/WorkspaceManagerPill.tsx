@@ -10,6 +10,8 @@ import { SessionReader } from "./SessionReader";
 import { findTerminal } from "../actions/terminalLookup";
 import { removeManager, seatManager, startManager, useManagerSetupStore } from "../actions/managerSeat";
 import { openChatHandoff } from "../actions/chatHandoff";
+import { FailureCard } from "./chat/FailureCard";
+import { RetryLine } from "./chat/RecoveryControls";
 import { confirmAsync } from "../components/ui/confirmAsync";
 import { useProjectStore } from "../stores/projectStore";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
@@ -52,7 +54,6 @@ import {
   hasChatMode,
   canSwitchAgentMode,
   interruptManagerChat,
-  moveManagerToTerminal,
   sendToManagerChat,
   answerChatQuestion,
   configureChat,
@@ -1288,23 +1289,10 @@ export function WorkspaceManagerPill() {
         />
       )}
 
-      {view === "chat" && chatMode && managerTerminal && transcript.failure && (
-        <div className="mx-3 mb-2 rounded-xl border px-3 py-2.5" style={{ borderColor: "color-mix(in srgb, var(--red) 45%, transparent)", background: "color-mix(in srgb, var(--red) 6%, transparent)" }}>
-          <div className="text-[13px]" style={{ color: "var(--red)" }}>{t.chat_failure_title}</div>
-          <div className="mt-1 line-clamp-3 text-[12px] text-[var(--text-secondary)]">{transcript.failure}</div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            <button type="button" className="tc-rail-btn h-7 border border-[var(--border-hover)] px-2.5 text-[12px] text-[var(--text-primary)]" onClick={() => void ensureManagerChat(managerTerminal.id)}>
-              {t.chat_restart}
-            </button>
-            <button type="button" className="tc-rail-btn h-7 border border-[var(--border)] px-2.5 text-[12px] text-[var(--text-primary)]" onClick={() => openChatHandoff(managerTerminal.id, "error")}>
-              Continue in…
-            </button>
-            <button type="button" className="tc-rail-btn h-7 px-2.5 text-[12px] text-[var(--text-muted)]" onClick={() => void moveManagerToTerminal(managerTerminal.id)}>
-              {t.chat_mode_back_to_terminal}
-            </button>
-          </div>
-        </div>
+      {view === "chat" && chatMode && managerTerminal && !transcript.running && (transcript.failure || transcript.problem) && (
+        <FailureCard terminalId={managerTerminal.id} agent={managerTerminal.type} transcript={transcript} />
       )}
+      {view === "chat" && chatMode && managerTerminal && <RetryLine terminalId={managerTerminal.id} transcript={transcript} />}
 
       {view === "chat" && !viewing && managerTerminal && pendingMove && (
         <PendingSwitchLine terminalId={managerTerminal.id} className="mx-3 mt-2 shrink-0" />

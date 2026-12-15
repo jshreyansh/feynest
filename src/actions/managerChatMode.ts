@@ -15,7 +15,11 @@ import { findCustomAgent } from "../stores/customAgentsStore";
 import { resolveTerminalRuntimeState } from "../stores/terminalRuntimeStateStore";
 import { findTerminal } from "./terminalLookup";
 import { folderIsThere, isMissingFolderError, noteMissingFolder } from "./missingFolders";
-import { destroyTerminalRuntimeAndWait, markTerminalAwakeNextStart } from "../terminal/terminalRuntimeStore";
+import {
+  destroyTerminalRuntimeAndWait,
+  getTerminalLaunchTimestamp,
+  markTerminalAwakeNextStart,
+} from "../terminal/terminalRuntimeStore";
 
 /** Serializes Terminal ↔ Chat transitions per terminal so rapid toggles never interleave. */
 const inFlightMoves = new Map<string, Promise<void>>();
@@ -171,15 +175,61 @@ export function runPendingMove(terminalId: string, busy: boolean, chatMode: bool
   if (!busy) requestManagerMove(terminalId, to, false);
 }
 
+const OPENCODE_FINAL_CAPTURE_RETRY_MS = 200;
+
+/**
+ * OpenCode has no SessionStart hook; its session is discovered asynchronously
+ * by watching `opencode.db-wal`. If the user switches Terminal → Chat before
+ * the watcher fires (or right after a prompt), run a final lookup after the
+ * PTY exits and flushes SQLite so we resume the conversation instead of
+ * opening a brand-new empty session that would overwrite `terminal.sessionId`.
+ */
+export async function captureOpenCodeSessionBeforeChat(
+  terminalId: string,
+  cwd: string,
+  startedAt: string | null,
+  existingSessionId: string | null,
+  deps?: {
+    findOpenCode?: (cwd: string, startedAt?: string, terminalId?: string) => Promise<{ sessionId: string } | null>;
+    wait?: (ms: number) => Promise<void>;
+    record?: (terminalId: string, sessionId: string) => void;
+  },
+): Promise<string | null> {
+  if (existingSessionId) return existingSessionId;
+  const findOpenCode = deps?.findOpenCode ?? window.feynest?.session?.findOpenCode;
+  if (typeof findOpenCode !== "function") return null;
+  const wait = deps?.wait ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const record = deps?.record ?? recordChatSession;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) await wait(OPENCODE_FINAL_CAPTURE_RETRY_MS);
+    try {
+      const candidate = await findOpenCode(cwd, startedAt ?? undefined, terminalId);
+      if (candidate?.sessionId) {
+        record(terminalId, candidate.sessionId);
+        return candidate.sessionId;
+      }
+    } catch {
+      // Non-fatal: fall through to retry / fresh start.
+    }
+  }
+  return null;
+}
+
 /** Moves the manager out of its tile and into the chat. */
 export function moveManagerToChat(terminalId: string): Promise<void> {
   return runSerializedMove(terminalId, async () => {
     const found = findTerminal(terminalId);
     if (!found || !hasChatMode(found.terminal.type, found.terminal.customAgentId)) return;
+    const prevSessionId = currentSessionId(found.terminal);
+    const launchStartedAt = getTerminalLaunchTimestamp(terminalId);
     // Flip to chatMode first so no React effect resurrects the PTY while we tear it down,
     // then wait for the outgoing PTY process to exit so only one owner holds the session.
     useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, terminalId, true);
     await destroyTerminalRuntimeAndWait(terminalId, { caller: "moveManagerToChat", reason: "terminal_moved_to_chat" });
+    if (found.terminal.type === "opencode" && !prevSessionId) {
+      await captureOpenCodeSessionBeforeChat(terminalId, found.worktree.path, launchStartedAt, currentSessionId(found.terminal));
+    }
     const ok = await startTerminalChat(terminalId);
     if (!ok) {
       markTerminalAwakeNextStart(terminalId);
@@ -235,6 +285,16 @@ export async function ensureManagerChat(terminalId: string): Promise<void> {
   const snapshot = await window.feynest.chat.snapshot(terminalId);
   useManagerChatStore.getState().hydrate(terminalId, snapshot.events);
   if (!snapshot.running) await startTerminalChat(terminalId);
+}
+
+/**
+ * Stops a chat's agent and starts it again on the same session (T-107): the
+ * way out of a failed or stuck agent, whether or not its process is still
+ * there. What the person picked, less a model found missing, is set again.
+ */
+export async function restartChat(terminalId: string): Promise<boolean> {
+  await window.feynest.chat.stop(terminalId);
+  return startTerminalChat(terminalId);
 }
 
 /** Sends a message and its files. Rejects when an attached file is no longer available. */

@@ -168,6 +168,8 @@ export interface NotchShapeMetrics {
   earSize: number;
   /** Top offset inside the transparent canvas (0: flush top edge on notched & notchless displays). */
   topOffset: number;
+  /** Horizontal pixel shift applied in the renderer when the canvas window is edge-clamped on narrow displays. */
+  canvasOffsetX: number;
   /** Exact screen-space bounding rect of the visible island for global cursor hit-testing. */
   screenRect: NotchWindowBounds;
 }
@@ -178,38 +180,25 @@ export interface NotchShapeMetrics {
  * outer shadows never clip on any display resolution (including 16" MBP More Space),
  * while clamping safely to narrow or short screens and preserving negative coordinates.
  */
-export function computeNotchCanvasBounds(geometry: NotchDisplayGeometry): NotchWindowBounds {
-  const { displayBounds, hasNotch, notchCenterOffset } = geometry;
-  const drawer = computeNotchShapeMetrics(geometry, "drawer", true);
-  const maxTotalW = drawer.bodyWidth + drawer.earSize * 2;
-  const width = Math.min(displayBounds.width, maxTotalW + NOTCH_SHADOW_PAD_X * 2);
-  const height = Math.min(displayBounds.height, drawer.height + NOTCH_SHADOW_PAD_BOTTOM);
-  const centerX = Math.round(displayBounds.x + displayBounds.width / 2 + (hasNotch ? notchCenterOffset : 0));
-  const minX = displayBounds.x;
-  const maxX = displayBounds.x + displayBounds.width - width;
-  const x = Math.max(minX, Math.min(maxX, Math.round(centerX - width / 2)));
-  return {
-    x,
-    y: displayBounds.y,
-    width,
-    height,
-  };
-}
-
 /**
  * Computes exact liquid-black island shape dimensions and screen hit-rect for any surface state.
  * Shared by both main-process cursor hit-testing and renderer CSS spring transitions.
  */
-export function computeNotchShapeMetrics(
+function computeShapeMetricsInner(
   geometry: NotchDisplayGeometry,
   surface: NotchSurfaceState,
   hasActivity = false,
-): NotchShapeMetrics {
+): Omit<NotchShapeMetrics, "canvasOffsetX"> {
   const { displayBounds, hasNotch, notchWidth, notchHeight, notchCenterOffset } = geometry;
   const centerX = Math.round(displayBounds.x + displayBounds.width / 2 + (hasNotch ? notchCenterOffset : 0));
   const barH = Math.max(20, Math.round(geometry.barHeight || notchHeight || 24));
   const expandedBandH = Math.max(barH, 34);
   const cutoutWidth = hasNotch ? Math.max(0, Math.round(notchWidth)) + NOTCH_CAMERA_CLEARANCE : 0;
+  const clampScreenX = (totalW: number) => {
+    const minX = displayBounds.x;
+    const maxX = Math.max(minX, displayBounds.x + displayBounds.width - totalW);
+    return Math.max(minX, Math.min(maxX, Math.round(centerX - totalW / 2)));
+  };
 
   if (surface === "drawer") {
     const earSize = 16;
@@ -233,7 +222,7 @@ export function computeNotchShapeMetrics(
       earSize,
       topOffset: 0,
       screenRect: {
-        x: Math.round(centerX - totalW / 2),
+        x: clampScreenX(totalW),
         y: displayBounds.y,
         width: totalW,
         height,
@@ -261,7 +250,7 @@ export function computeNotchShapeMetrics(
       earSize,
       topOffset: 0,
       screenRect: {
-        x: Math.round(centerX - totalW / 2),
+        x: clampScreenX(totalW),
         y: displayBounds.y,
         width: totalW,
         height,
@@ -288,7 +277,7 @@ export function computeNotchShapeMetrics(
       earSize,
       topOffset: 0,
       screenRect: {
-        x: Math.round(centerX - totalW / 2),
+        x: clampScreenX(totalW),
         y: displayBounds.y,
         width: totalW,
         height: barH,
@@ -311,11 +300,45 @@ export function computeNotchShapeMetrics(
     earSize,
     topOffset: 0,
     screenRect: {
-      x: Math.round(centerX - totalW / 2),
+      x: clampScreenX(totalW),
       y: displayBounds.y,
       width: totalW,
       height: barH,
     },
+  };
+}
+
+export function computeNotchCanvasBounds(geometry: NotchDisplayGeometry): NotchWindowBounds {
+  const { displayBounds, hasNotch, notchCenterOffset } = geometry;
+  const drawer = computeShapeMetricsInner(geometry, "drawer", true);
+  const maxTotalW = drawer.bodyWidth + drawer.earSize * 2;
+  const width = Math.min(displayBounds.width, maxTotalW + NOTCH_SHADOW_PAD_X * 2);
+  const height = Math.min(displayBounds.height, drawer.height + NOTCH_SHADOW_PAD_BOTTOM);
+  const centerX = Math.round(displayBounds.x + displayBounds.width / 2 + (hasNotch ? notchCenterOffset : 0));
+  const minX = displayBounds.x;
+  const maxX = displayBounds.x + displayBounds.width - width;
+  const x = Math.max(minX, Math.min(maxX, Math.round(centerX - width / 2)));
+  return {
+    x,
+    y: displayBounds.y,
+    width,
+    height,
+  };
+}
+
+export function computeNotchShapeMetrics(
+  geometry: NotchDisplayGeometry,
+  surface: NotchSurfaceState,
+  hasActivity = false,
+): NotchShapeMetrics {
+  const inner = computeShapeMetricsInner(geometry, surface, hasActivity);
+  const canvas = computeNotchCanvasBounds(geometry);
+  const canvasCenterX = canvas.x + canvas.width / 2;
+  const shapeCenterX = inner.screenRect.x + inner.screenRect.width / 2;
+  const canvasOffsetX = Math.round(shapeCenterX - canvasCenterX);
+  return {
+    ...inner,
+    canvasOffsetX,
   };
 }
 

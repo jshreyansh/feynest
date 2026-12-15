@@ -63,7 +63,7 @@ export class NotchIslandController {
   private interactiveFocus = false;
   private pinned = false;
   private cursorEnteredOpenIsland = false;
-  private suppressingBlurCollapse = false;
+  private suppressBlurCollapseUntil = 0;
   private mousePassThrough = true;
   private activeTab: NotchDrawerTab = "manager";
   private miniChatTerminalId: string | null = null;
@@ -281,7 +281,7 @@ export class NotchIslandController {
     });
 
     win.on("blur", () => {
-      if (this.suppressingBlurCollapse) return;
+      if (Date.now() < this.suppressBlurCollapseUntil) return;
       if (this.interactiveFocus) {
         this.interactiveFocus = false;
         try {
@@ -347,15 +347,14 @@ export class NotchIslandController {
     try {
       this.win.setFocusable(focused);
       if (focused) {
+        this.suppressBlurCollapseUntil = 0;
         this.win.show();
         this.win.focus();
       } else {
-        this.suppressingBlurCollapse = true;
-        try {
-          this.win.blur();
-        } finally {
-          this.suppressingBlurCollapse = false;
-        }
+        // macOS may emit `blur` asynchronously after win.blur(); guard briefly so a programmatic
+        // unfocus never collapses a drawer reopened immediately afterward.
+        this.suppressBlurCollapseUntil = Date.now() + 180;
+        this.win.blur();
       }
     } catch {
       // Ignore macOS panel focus transition race.

@@ -7,6 +7,12 @@ import type {
   TelemetryProvider,
 } from "../shared/telemetry.ts";
 import type { ReplyExtraction } from "../shared/agent-reply.ts";
+import {
+  isFailedToolResult,
+  type ReplayTimeline,
+  type SessionInfo,
+  type TimelineEvent,
+} from "../shared/sessions.ts";
 
 export interface OpenCodeFoundSession {
   sessionId: string;
@@ -66,6 +72,79 @@ interface OpenCodePartRow {
 const require = createRequire(import.meta.url);
 const OPEN_CODE_EVENT_LIMIT = 500;
 const FIRST_PROMPT_MAX_LENGTH = 100;
+const HISTORY_PROMPT_MAX_LENGTH = 200;
+const REPLAY_TEXT_MAX_CHARS = 16_000;
+const LIVE_THRESHOLD_MS = 60_000;
+const OPENCODE_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{3,127}$/;
+
+export interface OpenCodeHistoryEntry {
+  sessionId: string;
+  projectDir: string;
+  filePath: string;
+  firstPrompt: string;
+  startedAt: string;
+  lastActivityAt: string;
+  estimatedMessageCount: number;
+  fileSize: number;
+}
+
+/**
+ * Canonical virtual locator for an OpenCode session stored inside SQLite:
+ * `<dbPath>#<sessionId>`. Keeps a real filesystem prefix (for validation and
+ * "Show session file") while uniquely addressing each session in the DB.
+ */
+export function formatOpenCodeSessionRef(dbPath: string, sessionId: string): string {
+  return `${dbPath}#${sessionId}`;
+}
+
+export function parseOpenCodeSessionRef(
+  filePath: unknown,
+): { dbPath: string; sessionId: string } | null {
+  if (typeof filePath !== "string") return null;
+  const hashIdx = filePath.lastIndexOf("#");
+  if (hashIdx <= 0) return null;
+  const dbPath = filePath.slice(0, hashIdx);
+  const sessionId = filePath.slice(hashIdx + 1);
+  if (!/opencode\.db$/i.test(dbPath.replace(/\\/g, "/"))) return null;
+  if (!OPENCODE_SESSION_ID_RE.test(sessionId)) return null;
+  return { dbPath, sessionId };
+}
+
+/**
+ * Normalizes a directory path for matching against `session_v2.directory`,
+ * resolving symlinks (e.g. macOS `/tmp` -> `/private/tmp`) even when the
+ * leaf path doesn't exist yet by resolving its nearest existing ancestor.
+ */
+export function canonicalPathKey(dir: string): string {
+  const trimmed = dir.trim();
+  if (!trimmed) return "";
+  const resolved = path.resolve(trimmed);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    // Resolve the nearest existing ancestor so symlinked prefixes like /tmp
+    // still canonicalize consistently for test or deleted worktree paths.
+    const trailing: string[] = [];
+    let cursor = resolved;
+    while (true) {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return resolved;
+      trailing.unshift(path.basename(cursor));
+      cursor = parent;
+      try {
+        return path.join(fs.realpathSync(cursor), ...trailing);
+      } catch {
+        // Keep climbing.
+      }
+    }
+  }
+}
+
+export function directoriesMatch(a: string | undefined | null, b: string): boolean {
+  if (typeof a !== "string" || !a || !b) return false;
+  if (a === b) return true;
+  return canonicalPathKey(a) === canonicalPathKey(b);
+}
 
 let cachedDatabaseSyncCtor: DatabaseSyncCtor | null | undefined;
 
@@ -559,8 +638,9 @@ export function resolveOpenCodeSessionFile(
   sessionId: string,
   cwd: string,
   homeDir = os.homedir(),
+  xdgDataHomeOverride?: string,
 ): string | null {
-  const dbPath = getOpenCodeDbPath(homeDir);
+  const dbPath = getOpenCodeDbPath(homeDir, xdgDataHomeOverride);
   return withOpenCodeDb(dbPath, (db) => {
     const row = db
       .prepare(
@@ -573,7 +653,7 @@ export function resolveOpenCodeSessionFile(
       )
       .get(sessionId) as OpenCodeSessionRow | undefined;
     if (!row?.id) return null;
-    if (typeof row.directory === "string" && row.directory !== cwd) return null;
+    if (typeof row.directory === "string" && !directoriesMatch(row.directory, cwd)) return null;
     return dbPath;
   });
 }
@@ -588,22 +668,25 @@ export function findBestOpenCodeSession(
    * terminal's session: it is the one still being written to.
    */
   exclude: ReadonlySet<string> = new Set(),
+  xdgDataHomeOverride?: string,
 ): OpenCodeFoundSession | null {
-  const dbPath = getOpenCodeDbPath(homeDir);
+  const dbPath = getOpenCodeDbPath(homeDir, xdgDataHomeOverride);
   const startedMs = startedAt ? new Date(startedAt).getTime() : NaN;
 
   return withOpenCodeDb(dbPath, (db) => {
-    const rows = db
+    // Query recent rows and match via canonicalPathKey so symlinked paths
+    // (/tmp vs /private/tmp) or trailing slashes never miss an active session.
+    const rows = (db
       .prepare(
         `
         SELECT id, directory, time_created, time_updated
         FROM ${sessionTable(db)}
-        WHERE directory = ?
         ORDER BY time_updated DESC
-        LIMIT 32
+        LIMIT 200
       `,
       )
-      .all(cwd) as OpenCodeSessionRow[];
+      .all() as OpenCodeSessionRow[])
+      .filter((row) => directoriesMatch(row.directory, cwd));
 
     const candidates = rows
       .map((row) => {
@@ -872,4 +955,509 @@ export function exportOpenCodeSession(dbPath: string, sessionId: string): string
     ].sort((a, b) => a.time_created - b.time_created || (a.type === b.type ? a.id.localeCompare(b.id) : a.type === "message" ? -1 : 1));
     return rows.map(({ data, ...row }) => JSON.stringify({ ...row, data: safeParseObject(data) ?? data }));
   });
+}
+
+// ------------------------------------------------------- history & replay
+
+function extractOpenCodeToolPreview(
+  toolName: string | undefined,
+  state: Record<string, unknown> | null,
+): { inputPreview: string; outputPreview: string; filePath?: string; isError: boolean } {
+  const input = getObject(state?.input);
+  let inputPreview = "";
+  let filePath: string | undefined;
+  if (input) {
+    if (typeof input.command === "string") {
+      inputPreview = `$ ${input.command.slice(0, 180)}`;
+    } else if (typeof input.filePath === "string") {
+      filePath = input.filePath;
+      inputPreview = input.filePath;
+    } else if (typeof input.file_path === "string") {
+      filePath = input.file_path;
+      inputPreview = input.file_path;
+    } else if (typeof input.path === "string") {
+      filePath = input.path;
+      inputPreview = input.path;
+    } else if (typeof input.pattern === "string") {
+      inputPreview = input.pattern;
+    } else {
+      try {
+        inputPreview = JSON.stringify(input).slice(0, 400);
+      } catch {
+        inputPreview = "";
+      }
+    }
+  }
+  const status = getString(state?.status);
+  const rawOutput =
+    typeof state?.output === "string"
+      ? state.output
+      : typeof state?.error === "string"
+        ? state.error
+        : "";
+  const outputPreview = rawOutput.slice(0, REPLAY_TEXT_MAX_CHARS);
+  const explicitError = status === "error";
+  const isError = explicitError || (Boolean(outputPreview) && isFailedToolResult({ explicitError, text: outputPreview }));
+  if (!filePath && toolName && input && typeof input.target === "string") {
+    filePath = input.target;
+  }
+  return { inputPreview, outputPreview, filePath, isError };
+}
+
+function isEditToolName(toolName: string | undefined): boolean {
+  if (!toolName) return false;
+  const lower = toolName.toLowerCase();
+  return lower === "edit" || lower === "write" || lower === "apply_patch" || lower === "multiedit";
+}
+
+function extractEntryTokens(entry: Record<string, unknown>): number {
+  const tokens = getObject(entry.tokens);
+  if (!tokens) return 0;
+  const cache = getObject(tokens.cache);
+  const nums = [tokens.input, tokens.output, tokens.reasoning, cache?.read, cache?.write];
+  let sum = 0;
+  for (const n of nums) {
+    if (typeof n === "number" && Number.isFinite(n) && n > 0) sum += n;
+  }
+  return Math.round(sum);
+}
+
+/**
+ * Loads a full replay timeline for one OpenCode session from `opencode.db`
+ * (supporting both 2.0 `session_v2`/`session_message` and 1.x `session`/`message`/`part`).
+ */
+export function loadOpenCodeReplay(
+  dbPath: string,
+  sessionId: string,
+): ReplayTimeline {
+  const filePath = formatOpenCodeSessionRef(dbPath, sessionId);
+  const fallback: ReplayTimeline = {
+    sessionId,
+    projectDir: "",
+    filePath,
+    events: [],
+    editIndices: [],
+    totalTokens: 0,
+    startedAt: "",
+    endedAt: "",
+  };
+
+  return (
+    withOpenCodeDb(dbPath, (db) => {
+      const table = sessionTable(db);
+      const sessionRow = db
+        .prepare(`SELECT id, directory, time_created, time_updated FROM ${table} WHERE id = ? LIMIT 1`)
+        .get(sessionId) as OpenCodeSessionRow | undefined;
+      if (!sessionRow?.id) return fallback;
+
+      const projectDir = typeof sessionRow.directory === "string" ? sessionRow.directory : "";
+      const events: TimelineEvent[] = [];
+      const editIndices: Array<{ index: number; filePath: string }> = [];
+      let totalTokens = 0;
+
+      const push = (event: Omit<TimelineEvent, "index">): number => {
+        const index = events.length;
+        events.push({ index, ...event });
+        return index;
+      };
+
+      if (isOpenCodeV2(db)) {
+        const rows = db
+          .prepare("SELECT id, type, seq, time_created, time_updated, data FROM session_message WHERE session_id = ? ORDER BY seq ASC")
+          .all(sessionId) as OpenCodeEntryRow[];
+
+        for (const row of rows) {
+          const entry = safeParseObject(row.data);
+          if (!entry) continue;
+          const timestamp = toIso(row.time_updated ?? row.time_created) ?? new Date().toISOString();
+
+          if (row.type === "user") {
+            const text = (getString(entry.text) ?? "").trim();
+            if (text) {
+              push({
+                timestamp,
+                type: "user_prompt",
+                textPreview: text.slice(0, REPLAY_TEXT_MAX_CHARS),
+              });
+            }
+            continue;
+          }
+
+          if (row.type === "idle") {
+            const outcome = getString(entry.outcome);
+            if (outcome === "succeeded") {
+              push({ timestamp, type: "turn_complete", textPreview: "" });
+            } else if (outcome && outcome !== "interrupted") {
+              push({ timestamp, type: "error", textPreview: outcome });
+            }
+            continue;
+          }
+
+          if (row.type !== "assistant") continue;
+
+          const entryTokens = extractEntryTokens(entry);
+          if (entryTokens > 0) totalTokens += entryTokens;
+
+          const content = Array.isArray(entry.content) ? entry.content : [];
+          for (const value of content) {
+            const item = getObject(value);
+            if (!item) continue;
+            const kind = getString(item.type);
+            if (kind === "reasoning") {
+              const reasoning = textFromOpenCodePart(item).trim();
+              if (reasoning) {
+                push({
+                  timestamp,
+                  type: "thinking",
+                  textPreview: reasoning.slice(0, REPLAY_TEXT_MAX_CHARS),
+                });
+              }
+            } else if (kind === "text" && item.synthetic !== true) {
+              const text = textFromOpenCodePart(item).trim();
+              if (text) {
+                push({
+                  timestamp,
+                  type: "assistant_text",
+                  textPreview: text.slice(0, REPLAY_TEXT_MAX_CHARS),
+                  ...(entryTokens > 0 ? { tokenDelta: entryTokens } : {}),
+                });
+              }
+            } else if (kind === "tool") {
+              const toolName = getString(item.name) ?? getString(item.tool) ?? "tool";
+              const state = getObject(item.state);
+              const status = getString(state?.status);
+              const { inputPreview, outputPreview, filePath: toolFilePath, isError } =
+                extractOpenCodeToolPreview(toolName, state);
+              const useIdx = push({
+                timestamp,
+                type: "tool_use",
+                toolName,
+                ...(toolFilePath ? { filePath: toolFilePath } : {}),
+                textPreview: inputPreview,
+              });
+              if (toolFilePath && isEditToolName(toolName)) {
+                editIndices.push({ index: useIdx, filePath: toolFilePath });
+              }
+              if (status === "completed" || status === "error") {
+                push({
+                  timestamp,
+                  type: "tool_result",
+                  toolName,
+                  ...(toolFilePath ? { filePath: toolFilePath } : {}),
+                  textPreview: outputPreview,
+                  ...(isError ? { isError: true as const } : {}),
+                });
+              }
+            }
+          }
+
+          const error = getObject(entry.error);
+          if (error) {
+            push({
+              timestamp,
+              type: "error",
+              textPreview: getString(error.message) ?? getString(error.name) ?? "Error",
+            });
+          }
+        }
+      } else {
+        const messages = db
+          .prepare("SELECT id, session_id, time_created, time_updated, data FROM message WHERE session_id = ? ORDER BY time_created ASC, id ASC")
+          .all(sessionId) as OpenCodeMessageRow[];
+        const allParts = db
+          .prepare("SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE session_id = ? ORDER BY time_created ASC, id ASC")
+          .all(sessionId) as OpenCodePartRow[];
+        const partsByMsg = new Map<string, OpenCodePartRow[]>();
+        for (const p of allParts) {
+          if (!p.message_id) continue;
+          const list = partsByMsg.get(p.message_id) ?? [];
+          list.push(p);
+          partsByMsg.set(p.message_id, list);
+        }
+
+        for (const msgRow of messages) {
+          if (!msgRow.id) continue;
+          const msg = safeParseObject(msgRow.data) ?? {};
+          const role = getString(msg.role);
+          const msgTimestamp = toIso(msgRow.time_updated ?? msgRow.time_created) ?? new Date().toISOString();
+          const msgTokens = role === "assistant" ? extractEntryTokens(msg) : 0;
+          if (msgTokens > 0) totalTokens += msgTokens;
+
+          const parts = partsByMsg.get(msgRow.id) ?? [];
+          for (const partRow of parts) {
+            const part = safeParseObject(partRow.data);
+            if (!part) continue;
+            const kind = getString(part.type);
+            const ts = toIso(partRow.time_updated ?? partRow.time_created) ?? msgTimestamp;
+
+            if (role === "user" && kind === "text" && part.synthetic !== true) {
+              const text = textFromOpenCodePart(part).trim();
+              if (text) {
+                push({ timestamp: ts, type: "user_prompt", textPreview: text.slice(0, REPLAY_TEXT_MAX_CHARS) });
+              }
+            } else if (role === "assistant") {
+              if (kind === "reasoning") {
+                const text = textFromOpenCodePart(part).trim();
+                if (text) push({ timestamp: ts, type: "thinking", textPreview: text.slice(0, REPLAY_TEXT_MAX_CHARS) });
+              } else if (kind === "text" && part.synthetic !== true) {
+                const text = textFromOpenCodePart(part).trim();
+                if (text) {
+                  push({
+                    timestamp: ts,
+                    type: "assistant_text",
+                    textPreview: text.slice(0, REPLAY_TEXT_MAX_CHARS),
+                    ...(msgTokens > 0 ? { tokenDelta: msgTokens } : {}),
+                  });
+                }
+              } else if (kind === "tool") {
+                const toolName = getString(part.tool) ?? getString(part.name) ?? "tool";
+                const state = getObject(part.state);
+                const status = getString(state?.status);
+                const { inputPreview, outputPreview, filePath: toolFilePath, isError } =
+                  extractOpenCodeToolPreview(toolName, state);
+                const useIdx = push({
+                  timestamp: ts,
+                  type: "tool_use",
+                  toolName,
+                  ...(toolFilePath ? { filePath: toolFilePath } : {}),
+                  textPreview: inputPreview,
+                });
+                if (toolFilePath && isEditToolName(toolName)) {
+                  editIndices.push({ index: useIdx, filePath: toolFilePath });
+                }
+                if (status === "completed" || status === "error") {
+                  push({
+                    timestamp: ts,
+                    type: "tool_result",
+                    toolName,
+                    ...(toolFilePath ? { filePath: toolFilePath } : {}),
+                    textPreview: outputPreview,
+                    ...(isError ? { isError: true as const } : {}),
+                  });
+                }
+              }
+            }
+          }
+
+          if (role === "assistant") {
+            const error = getObject(msg.error);
+            if (error) {
+              push({
+                timestamp: msgTimestamp,
+                type: "error",
+                textPreview: getString(error.message) ?? getString(error.name) ?? "Error",
+              });
+            } else if (getString(msg.finish) === "stop") {
+              push({ timestamp: msgTimestamp, type: "turn_complete", textPreview: "" });
+            }
+          }
+        }
+      }
+
+      const startedAt =
+        events[0]?.timestamp ?? toIso(sessionRow.time_created) ?? "";
+      const endedAt =
+        events[events.length - 1]?.timestamp ?? toIso(sessionRow.time_updated ?? sessionRow.time_created) ?? startedAt;
+
+      return {
+        sessionId,
+        projectDir,
+        filePath,
+        events,
+        editIndices,
+        totalTokens,
+        startedAt,
+        endedAt,
+      };
+    }) ?? fallback
+  );
+}
+
+interface OpenCodeSummaryRow {
+  id?: string;
+  directory?: string;
+  title?: string;
+  time_created?: number;
+  time_updated?: number;
+  message_count?: number;
+  first_user_data?: string | null;
+}
+
+function listOpenCodeSessionSummaries(
+  dbPath: string,
+  options: { projectDirs?: readonly string[]; sinceMs?: number; limit?: number },
+): Array<{
+  sessionId: string;
+  projectDir: string;
+  filePath: string;
+  firstPrompt: string;
+  startedAt: string;
+  lastActivityAt: string;
+  messageCount: number;
+  updatedMs: number;
+}> {
+  return (
+    withOpenCodeDb(dbPath, (db) => {
+      const v2 = isOpenCodeV2(db);
+      const limit = options.limit ?? 500;
+      const sinceMs = options.sinceMs ?? 0;
+
+      let rows: OpenCodeSummaryRow[];
+      if (v2) {
+        const hasTitle = Boolean(
+          db.prepare("SELECT 1 FROM pragma_table_info('session_v2') WHERE name = 'title'").get(),
+        );
+        const titleExpr = hasTitle ? "s.title" : "NULL AS title";
+        rows = db
+          .prepare(
+            `
+            SELECT
+              s.id,
+              s.directory,
+              ${titleExpr},
+              s.time_created,
+              s.time_updated,
+              (SELECT COUNT(*) FROM session_message sm WHERE sm.session_id = s.id AND sm.type IN ('user', 'assistant')) AS message_count,
+              (SELECT sm.data FROM session_message sm WHERE sm.session_id = s.id AND sm.type = 'user' ORDER BY sm.seq ASC LIMIT 1) AS first_user_data
+            FROM session_v2 s
+            WHERE COALESCE(s.time_updated, s.time_created, 0) >= ?
+            ORDER BY COALESCE(s.time_updated, s.time_created, 0) DESC
+            LIMIT ?
+          `,
+          )
+          .all(sinceMs, limit) as OpenCodeSummaryRow[];
+      } else {
+        const hasTitle = Boolean(
+          db.prepare("SELECT 1 FROM pragma_table_info('session') WHERE name = 'title'").get(),
+        );
+        const titleExpr = hasTitle ? "s.title" : "NULL AS title";
+        rows = db
+          .prepare(
+            `
+            SELECT
+              s.id,
+              s.directory,
+              ${titleExpr},
+              s.time_created,
+              s.time_updated,
+              (SELECT COUNT(*) FROM message m WHERE m.session_id = s.id) AS message_count,
+              (
+                SELECT p.data
+                FROM part p
+                JOIN message m ON m.id = p.message_id
+                WHERE p.session_id = s.id
+                  AND json_extract(m.data, '$.role') = 'user'
+                  AND json_extract(p.data, '$.type') = 'text'
+                ORDER BY p.time_created ASC, p.id ASC
+                LIMIT 1
+              ) AS first_user_data
+            FROM session s
+            WHERE COALESCE(s.time_updated, s.time_created, 0) >= ?
+            ORDER BY COALESCE(s.time_updated, s.time_created, 0) DESC
+            LIMIT ?
+          `,
+          )
+          .all(sinceMs, limit) as OpenCodeSummaryRow[];
+      }
+
+      const projectKeyToRequested = new Map<string, string>();
+      if (options.projectDirs) {
+        for (const dir of options.projectDirs) {
+          projectKeyToRequested.set(canonicalPathKey(dir), dir);
+        }
+      }
+
+      const results: Array<{
+        sessionId: string;
+        projectDir: string;
+        filePath: string;
+        firstPrompt: string;
+        startedAt: string;
+        lastActivityAt: string;
+        messageCount: number;
+        updatedMs: number;
+      }> = [];
+
+      for (const row of rows) {
+        if (typeof row.id !== "string" || !OPENCODE_SESSION_ID_RE.test(row.id)) continue;
+        if (typeof row.directory !== "string" || !row.directory) continue;
+        const messageCount = typeof row.message_count === "number" ? row.message_count : 0;
+        if (messageCount === 0) continue;
+
+        let matchedProjectDir = row.directory;
+        if (options.projectDirs) {
+          const canonical = canonicalPathKey(row.directory);
+          const requested = projectKeyToRequested.get(canonical);
+          if (!requested) continue;
+          // Return the caller's worktree path spelling so exact string matches
+          // in the UI (resumeTargetFor, project filters) always succeed.
+          matchedProjectDir = requested;
+        }
+
+        const parsedUser = safeParseObject(row.first_user_data);
+        const rawPrompt = parsedUser ? textFromOpenCodePart(parsedUser) : "";
+        const ownTitle = openCodeOwnTitle(row.title);
+        const firstPrompt = rawPrompt.trim()
+          ? collapseAndTruncate(rawPrompt, HISTORY_PROMPT_MAX_LENGTH)
+          : ownTitle ?? "";
+
+        const createdMs = typeof row.time_created === "number" ? row.time_created : 0;
+        const updatedMs = typeof row.time_updated === "number" ? row.time_updated : createdMs;
+        results.push({
+          sessionId: row.id,
+          projectDir: matchedProjectDir,
+          filePath: formatOpenCodeSessionRef(dbPath, row.id),
+          firstPrompt,
+          startedAt: toIso(createdMs) ?? new Date(0).toISOString(),
+          lastActivityAt: toIso(updatedMs) ?? new Date(0).toISOString(),
+          messageCount,
+          updatedMs,
+        });
+      }
+
+      return results;
+    }) ?? []
+  );
+}
+
+/** Lists non-empty OpenCode sessions belonging to any of `projectDirs`, newest first. */
+export function listOpenCodeSessionsForProjects(
+  projectDirs: readonly string[],
+  homeDir = os.homedir(),
+  xdgDataHomeOverride?: string,
+): OpenCodeHistoryEntry[] {
+  if (projectDirs.length === 0) return [];
+  const dbPath = getOpenCodeDbPath(homeDir, xdgDataHomeOverride);
+  return listOpenCodeSessionSummaries(dbPath, { projectDirs }).map((entry) => ({
+    sessionId: entry.sessionId,
+    projectDir: entry.projectDir,
+    filePath: entry.filePath,
+    firstPrompt: entry.firstPrompt,
+    startedAt: entry.startedAt,
+    lastActivityAt: entry.lastActivityAt,
+    estimatedMessageCount: entry.messageCount,
+    fileSize: entry.messageCount * 500,
+  }));
+}
+
+/** Lists recent OpenCode sessions (since `sinceMs`) as `SessionInfo` for `SessionScanner`. */
+export function listRecentOpenCodeSessions(
+  sinceMs: number,
+  homeDir = os.homedir(),
+  xdgDataHomeOverride?: string,
+): SessionInfo[] {
+  const now = Date.now();
+  const dbPath = getOpenCodeDbPath(homeDir, xdgDataHomeOverride);
+  return listOpenCodeSessionSummaries(dbPath, { sinceMs }).map((entry) => ({
+    sessionId: entry.sessionId,
+    projectDir: entry.projectDir,
+    filePath: entry.filePath,
+    isLive: now - entry.updatedMs < LIVE_THRESHOLD_MS,
+    isManaged: false,
+    status: "idle",
+    startedAt: entry.startedAt,
+    lastActivityAt: entry.lastActivityAt,
+    messageCount: entry.messageCount,
+    tokenTotal: 0,
+  }));
 }

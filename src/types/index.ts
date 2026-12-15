@@ -912,6 +912,8 @@ export interface FeynestAPI {
     answerQuestion: (terminalId: string, requestId: string, answers: Record<string, string[]> | null) => Promise<void>;
     /** Picks the model, effort or mode for the chat from its next step. */
     configure: (terminalId: string, settings: { model?: string | null; effort?: string | null; mode?: string | null }) => Promise<void>;
+    /** The model this agent's chats may switch to when theirs fails (T-107 step 3); null: never. Only a model the agent offers. */
+    setFallbackModel: (terminalId: string, model: string | null) => Promise<{ ok: boolean; reason?: string }>;
     stop: (terminalId: string) => Promise<void>;
     /** Stops one of the chat agent's background jobs (T-3); false when it can't be stopped. */
     stopJob: (terminalId: string, jobId: string) => Promise<boolean>;
@@ -1207,7 +1209,7 @@ export interface FeynestAPI {
     listSessions: (projectDirs: string[]) => Promise<
       Array<{
         sessionId: string;
-        provider: "claude" | "codex" | "kimi";
+        provider: "claude" | "codex" | "kimi" | "opencode";
         projectDir: string;
         filePath: string;
         firstPrompt: string;
@@ -1223,7 +1225,7 @@ export interface FeynestAPI {
     ) => Promise<{
       entries: Array<{
         sessionId: string;
-        provider: "claude" | "codex" | "kimi";
+        provider: "claude" | "codex" | "kimi" | "opencode";
         projectDir: string;
         filePath: string;
         firstPrompt: string;

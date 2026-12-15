@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { BarChart3, Columns2, PanelTop, Pin, PinOff, File, History, Terminal, StickyNote, ListTodo } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { BarChart3, Columns2, PanelTop, Pin, PinOff, File, History, Terminal, StickyNote, ListTodo, Star } from "lucide-react";
 import { useT } from "../i18n/useT";
 import { useWorkdeskViewStore, tabKey } from "../stores/workdeskViewStore";
 import { agentIcon } from "../toolbar/agentIcons";
@@ -22,7 +22,7 @@ function TabState({ card }: { card: TerminalCard }) {
   const state = useManagerChatStore((s) => {
     const chat = card.chatMode ? s.transcripts[card.id] : undefined;
     if (!chat) return card.state;
-    if (chat.approvals.length || chat.questions.length || chat.failure) return "attention";
+    if (chat.approvals.length || chat.questions.length || chat.failure || chat.problem) return "attention";
     return chat.running ? "active" : card.state === "attention" ? "attention" : "idle";
   });
   if (state !== "active" && state !== "attention") return null;
@@ -64,6 +64,12 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
     selected?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active?.kind, active?.id, cards.length, orientation]);
   const button = "tc-nav-control";
+  let lastStarredIndex = -1;
+  for (let i = 0; i < cards.length; i++) {
+    const c = cards[i];
+    if (c.kind === "terminal" && c.starred) lastStarredIndex = i;
+  }
+  const hasStarDivider = lastStarredIndex >= 0 && lastStarredIndex < cards.length - 1;
   return (
     <nav ref={nav} aria-label={t.nav_tabs} className={`tc-workdesk-navigation ${vertical ? "is-vertical" : "is-horizontal"} ${expanded ? "is-expanded" : ""} ${overflowing ? "is-overflowing" : ""}`}
       style={{ width: vertical ? (expanded ? width : reserved) : undefined } as CSSProperties}
@@ -100,20 +106,27 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
         }}>
         {cards.map((card, index) => {
           const selected = card === active;
+          const starred = card.kind === "terminal" && card.starred === true;
           const label = card.kind === "terminal" ? card.label : card.title;
           const description = card.kind === "terminal" ? `${label}\n${card.title} · ${card.subtitle}` : card.kind === "browser" ? `${label}\n${card.url}` : card.kind === "file" || card.kind === "session" ? `${label}\n${card.id}` : label;
           const icon = card.kind === "terminal" && card.isAgent ? agentIcon(card.type) : card.kind === "session" && card.agent ? agentIcon(card.agent) : null;
-          return <div key={tabKey(card)} className="tc-nav-tab" data-selected={selected || undefined}>
-            <button type="button" role="tab" tabIndex={selected || (!active && index === 0) ? 0 : -1} aria-selected={selected} aria-label={label} title={description} className="tc-nav-tab-select" onClick={() => select({ kind: card.kind, id: card.id })}>
-              <span className="tc-nav-icon">{icon ? <img src={icon} alt="" draggable={false} /> : card.kind === "browser" ? <BrowserTabIcon cardId={card.id} favicon={card.favicon} /> : card.kind === "note" ? <StickyNote size={14} /> : card.kind === "tasks" ? <ListTodo size={14} /> : card.kind === "usage" ? <BarChart3 size={14} /> : card.kind === "session" ? <History size={14} /> : card.kind === "file" || card.kind === "tool" ? <File size={14} /> : <Terminal size={14} />}</span>
-              <span className="tc-nav-name">{label}</span>
-              {card.kind === "browser" && <BrowserTabSound cardId={card.id} className="tc-nav-sound" />}
-              {/* A chat's own background jobs, while you're not looking at it (T-3). */}
-              {card.kind === "terminal" && card.chatMode && !selected && !(card.isManager && chatShown) && <JobCount terminalId={card.id} />}
-              {card.kind === "terminal" && <TabState card={card} />}
-            </button>
-            <button type="button" className="tc-nav-close" tabIndex={selected ? 0 : -1} aria-label={card.kind === "note" ? t.workdesk_tab_hide(label) : t.workdesk_tab_close(label)} onClick={() => close(card)}>×</button>
-          </div>;
+          return <Fragment key={tabKey(card)}>
+            <div className="tc-nav-tab" data-selected={selected || undefined} data-starred={starred || undefined}>
+              <button type="button" role="tab" tabIndex={selected || (!active && index === 0) ? 0 : -1} aria-selected={selected} aria-label={label} title={description} className="tc-nav-tab-select" onClick={() => select({ kind: card.kind, id: card.id })}>
+                <span className="tc-nav-icon">{icon ? <img src={icon} alt="" draggable={false} /> : card.kind === "browser" ? <BrowserTabIcon cardId={card.id} favicon={card.favicon} /> : card.kind === "note" ? <StickyNote size={14} /> : card.kind === "tasks" ? <ListTodo size={14} /> : card.kind === "usage" ? <BarChart3 size={14} /> : card.kind === "session" ? <History size={14} /> : card.kind === "file" || card.kind === "tool" ? <File size={14} /> : <Terminal size={14} />}</span>
+                <span className="tc-nav-name">{label}</span>
+                {starred && <Star size={10} fill="currentColor" strokeWidth={1.8} className="tc-nav-star" aria-hidden="true" />}
+                {card.kind === "browser" && <BrowserTabSound cardId={card.id} className="tc-nav-sound" />}
+                {/* A chat's own background jobs, while you're not looking at it (T-3). */}
+                {card.kind === "terminal" && card.chatMode && !selected && !(card.isManager && chatShown) && <JobCount terminalId={card.id} />}
+                {card.kind === "terminal" && <TabState card={card} />}
+              </button>
+              <button type="button" className="tc-nav-close" tabIndex={selected ? 0 : -1} aria-label={card.kind === "note" ? t.workdesk_tab_hide(label) : t.workdesk_tab_close(label)} onClick={() => close(card)}>×</button>
+            </div>
+            {hasStarDivider && index === lastStarredIndex && (
+              <div className="tc-nav-star-divider" role="separator" aria-orientation={vertical ? "horizontal" : "vertical"} />
+            )}
+          </Fragment>;
         })}
       </div>
       <div className="tc-nav-add">

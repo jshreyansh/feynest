@@ -721,15 +721,7 @@ export class ApiServer {
       return this.workspaceMemoryQuery(scope, query, worktree);
     }
     if (method === "POST" && WAIT_NODES_ROUTE.test(pathname)) {
-      const id = pathname.split("/")[2];
-      await this.requireWorkspaceManager(id);
-      return waitForNodes(
-        {
-          findNode: (nodeId) => this.findNode(nodeId),
-          log: this.deps.nodeEvents,
-        },
-        body,
-      );
+      return this.waitForNodesFor(pathname.split("/")[2], body);
     }
     if (method === "POST" && CANVAS_READ_ROUTE.test(pathname)) {
       return this.readCanvas(pathname.split("/")[2], body);
@@ -2892,9 +2884,26 @@ export class ApiServer {
     return managerEndRun(this.deps.runs, `terminal:${terminalId}`);
   }
 
-  /** Backs the close_node MCP tool. */
+  /** Backs the wait_for_nodes MCP tool: any agent on its own open workdesk. */
+  private async waitForNodesFor(terminalId: string, body: any) {
+    await this.requireOpenWorkdesk(terminalId);
+    return waitForNodes(
+      {
+        findNode: (nodeId) => this.findNode(nodeId),
+        log: this.deps.nodeEvents,
+      },
+      body,
+    );
+  }
+
+  /** Backs the close_node MCP tool: managers can close any agent-started node; non-managers can only close nodes they started themselves. */
   private async closeNodeFor(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
+    await this.requireOpenWorkdesk(terminalId);
+    const isManager = Boolean(
+      await this.execRenderer(
+        `window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`,
+      ),
+    );
     return closeNode(
       {
         findNode: (id) => this.findNode(id),
@@ -2916,6 +2925,7 @@ export class ApiServer {
       },
       terminalId,
       body,
+      { isManager },
     );
   }
 
@@ -2967,9 +2977,9 @@ export class ApiServer {
     return result;
   }
 
-  /** Backs the spawn_browser MCP tool. */
+  /** Backs the spawn_browser MCP tool: any agent on its own open workdesk (wiring to another node still requires the workdesk manager). */
   private async spawnBrowser(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
+    await this.requireOpenWorkdesk(terminalId);
     const url = body?.url;
     if (!url || typeof url !== "string") {
       throw Object.assign(new Error("url is required"), { status: 400 });
@@ -2978,13 +2988,20 @@ export class ApiServer {
     if (profile !== undefined && typeof profile !== "string") {
       throw Object.assign(new Error("profile must be a string"), { status: 400 });
     }
+    const connectTo = body?.connectTo;
+    const wiresAnotherNode =
+      connectTo !== undefined &&
+      !(connectTo?.kind === "terminal" && connectTo?.id === terminalId);
+    if (wiresAnotherNode) {
+      await this.requireWorkspaceManager(terminalId);
+    }
     return this.workerAdmission.admit("browsers", terminalId, async () => {
       const result = await this.execRenderer(
         `window.__tcApi.spawnBrowser(${JSON.stringify({
           requesterTerminalId: terminalId,
           url,
           position: body?.position,
-          connectTo: body?.connectTo,
+          connectTo: wiresAnotherNode ? connectTo : undefined,
           // A profile name or id. Resolved in the renderer, where the identity
           // registry and this canvas's default both live — never defaulted here.
           profile,
@@ -2997,19 +3014,19 @@ export class ApiServer {
     });
   }
 
-  /** Backs the list_browser_profiles MCP tool. */
+  /** Backs the list_browser_profiles MCP tool: any agent on its own open workdesk. */
   private async listBrowserProfiles(terminalId: string) {
-    await this.requireWorkspaceManager(terminalId);
+    await this.requireOpenWorkdesk(terminalId);
     return this.execRenderer(`window.__tcApi.listAgentBrowserProfiles()`);
   }
 
-  /** Backs the spawn_note MCP tool. */
+  /** Backs the spawn_note MCP tool: any agent on its own open workdesk. */
   private async spawnNote(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
     const noteBody = body?.body;
     if (typeof noteBody !== "string") {
       throw Object.assign(new Error("body is required"), { status: 400 });
     }
+    await this.requireOpenWorkdesk(terminalId);
     return this.execRenderer(
       `window.__tcApi.spawnNote(${JSON.stringify({
         requesterTerminalId: terminalId,
@@ -3022,14 +3039,14 @@ export class ApiServer {
     );
   }
 
-  /** Backs the update_note MCP tool (workdesk manager only). */
+  /** Backs the update_note MCP tool: any agent on its own open workdesk. */
   private async updateNote(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
     const id = typeof body?.id === "string" ? body.id.trim() : "";
     const noteBody = body?.body;
     if (!id || typeof noteBody !== "string") {
       throw Object.assign(new Error("id and body are required"), { status: 400 });
     }
+    await this.requireOpenWorkdesk(terminalId);
     return this.execRenderer(
       `window.__tcApi.updateNote(${JSON.stringify({
         requesterTerminalId: terminalId,
@@ -3096,9 +3113,9 @@ export class ApiServer {
     );
   }
 
-  /** Backs the arrange_nodes MCP tool (workdesk manager only). */
+  /** Backs the arrange_nodes MCP tool: any agent on its own open workdesk (1-click undoable). */
   private async arrangeNodes(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
+    await this.requireOpenWorkdesk(terminalId);
     const validLayouts = new Set(["row", "column", "grid", "cluster"]);
     const validScopes = new Set(["notes", "terminals", "browsers", "drawings", "files", "all"]);
     const ids = Array.isArray(body?.ids)
@@ -3126,9 +3143,8 @@ export class ApiServer {
     );
   }
 
-  /** Backs the group_in_section MCP tool (workdesk manager only). */
+  /** Backs the group_in_section MCP tool: any agent on its own open workdesk (1-click undoable). */
   private async groupInSection(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
     const ids = Array.isArray(body?.ids)
       ? body.ids.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 100)
       : [];
@@ -3139,6 +3155,7 @@ export class ApiServer {
     const validLayouts = new Set(["row", "column", "grid", "cluster"]);
     const arrange = typeof body?.arrange === "string" && validLayouts.has(body.arrange) ? body.arrange : undefined;
     const gap = typeof body?.gap === "number" && Number.isFinite(body.gap) ? body.gap : undefined;
+    await this.requireOpenWorkdesk(terminalId);
     return this.execRenderer(
       `window.__tcApi.groupInSection(${JSON.stringify({
         requesterTerminalId: terminalId,
@@ -3171,15 +3188,16 @@ export class ApiServer {
   }
 
   /**
-   * Backs the log_activity MCP tool — the workspace manager's continuous
-   * journal, distinct from the curated/deduped `remember` tool: one file
-   * per entry (no name/slug to dedupe against, append-only), so mtime
-   * ordering naturally gives chronological order for free — the same
-   * assumption workspaceSummary's recentJournal and workspaceMemoryQuery
-   * both already make.
+   * Backs the log_activity MCP tool — the workdesk's continuous journal,
+   * distinct from the curated/deduped `remember` tool: one file per entry
+   * (no name/slug to dedupe against, append-only), so mtime ordering
+   * naturally gives chronological order for free — the same assumption
+   * workspaceSummary's recentJournal and workspaceMemoryQuery both already
+   * make. Open to any agent on its own open workdesk; every entry records
+   * full author provenance.
    */
   private async logActivity(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
+    await this.requireOpenWorkdesk(terminalId);
     const event = body?.event;
     const detail = typeof body?.detail === "string" ? body.detail : "";
     if (typeof event !== "string" || event.length === 0) {

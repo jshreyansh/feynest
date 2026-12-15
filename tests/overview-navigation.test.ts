@@ -121,3 +121,28 @@ test("a browser laid under a grid tab takes the panel's curve in the corners it 
   // Sub-pixel layout still counts as flush; a real gap doesn't.
   assert.deepEqual(fitToPanel({ left: 0.6, top: 0.4, right: 999.5, bottom: 790 }, inner, 25).radii, [25, 25, 0, 0]);
 });
+
+test("Overview Starred filter narrows to starred tiles and updates counts without mutating source order (T-90)", () => {
+  const starredCards: OverviewCard[] = [
+    { ...cards[0], starred: true } as OverviewCard,
+    cards[1],
+    { kind: "terminal", id: "sh", title: "Shell", label: "Dev server", subtitle: "main", type: "shell", state: "idle", isAgent: false, starred: true } as OverviewCard,
+    cards[2],
+    cards[3],
+  ];
+  const allRes = queryOverview(starredCards, "", "all", "all", "attention", false);
+  assert.equal(allRes.starredCount, 2);
+  assert.equal(allRes.visible.length, 5);
+
+  const starredOnly = queryOverview(starredCards, "", "all", "all", "attention", true);
+  assert.equal(starredOnly.starredCount, 2);
+  assert.deepEqual(starredOnly.visible.map((c) => c.id), ["a", "sh"]);
+  assert.equal(starredOnly.counts.all, 2);
+  assert.equal(starredOnly.counts.agents, 1);
+  assert.equal(starredOnly.counts.terminals, 1);
+  assert.equal(starredOnly.counts.browsers, 0);
+
+  // Composing Starred + type facet ("agents") returns only starred agents.
+  const starredAgents = queryOverview(starredCards, "", "agents", "all", "attention", true);
+  assert.deepEqual(starredAgents.visible.map((c) => c.id), ["a"]);
+});

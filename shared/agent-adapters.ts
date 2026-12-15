@@ -39,7 +39,7 @@ export const FEYNEST_MCP_SERVER_NAME = "feynest";
  * Allowed per launch (--allowedTools); the person's Claude settings are
  * never written.
  */
-export const FEYNEST_MEMORY_TOOLS: readonly string[] = ["recall", "remember", "forget", "update_handover", "query_memory", "get_procedure", "report_procedure_applied", "curation_job", "submit_curation"];
+export const FEYNEST_MEMORY_TOOLS: readonly string[] = ["recall", "remember", "forget", "update_handover", "query_memory", "get_procedure", "report_procedure_applied", "curation_job", "submit_curation", "log_activity"];
 
 /**
  * The task tools it may use the same way: they only change Feynest's own board,
@@ -48,16 +48,16 @@ export const FEYNEST_MEMORY_TOOLS: readonly string[] = ["recall", "remember", "f
  */
 export const FEYNEST_TASK_TOOLS: readonly string[] = ["list_tasks", "get_task", "create_task", "take_part", "report_part", "finish_task", "ask_user", "ask_approval", "request_agent", "withdraw_question", "suggest_task_text"];
 
-/** What's on the workdesk, only read. Asking to reach another agent starts with looking. */
-export const FEYNEST_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_state", "read_canvas"];
-/** Drawing and guiding on the canvas: read-safe or 1-click undoable, touching only what belongs to the agent. */
-export const FEYNEST_CANVAS_TOOLS: readonly string[] = ["draw", "change_drawing", "delete_drawing", "focus_node", "present_tour"];
+/** What's on the workdesk, only read or passive wait. Asking to reach another agent starts with looking. */
+export const FEYNEST_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_state", "read_canvas", "wait_for_nodes"];
+/** Drawing, notes, guiding, and tidying on the canvas: read-safe or 1-click undoable on the agent's own open workdesk. */
+export const FEYNEST_CANVAS_TOOLS: readonly string[] = ["draw", "change_drawing", "delete_drawing", "focus_node", "present_tour", "arrange_nodes", "group_in_section", "spawn_note", "update_note"];
 /**
  * Using a browser the person wired to it: the wire is their yes, as it is for
  * Codex, whose tools run without asking. Running a script (browser_eval) still
  * asks, in every agent.
  */
-export const FEYNEST_BROWSER_TOOLS: readonly string[] = ["browser_list", "browser_snapshot", "browser_find", "browser_screenshot", "browser_act", "browser_wait", "browser_dialog", "browser_navigate", "browser_read", "browser_click"];
+export const FEYNEST_BROWSER_TOOLS: readonly string[] = ["list_browser_profiles", "browser_list", "browser_snapshot", "browser_find", "browser_screenshot", "browser_act", "browser_wait", "browser_dialog", "browser_navigate", "browser_read", "browser_click"];
 
 /** One MCP server as every agent format needs it: what to run, with what. */
 export interface BridgeDescriptor {

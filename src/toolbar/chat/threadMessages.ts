@@ -1,3 +1,4 @@
+import type { ChatFailureKind } from "../../../shared/chat-failure";
 import type { ChatMessage, ChatPart, ChatTranscript } from "../../../shared/chat-transcript";
 import { UNHELD_PREFIX } from "./attachmentPreview";
 
@@ -23,13 +24,14 @@ export type ThreadPart =
       readonly artifact?: { status: "running" | "done" | "error"; subagentSteps: number };
     }
   /** How a turn ended when it didn't finish: stopped, or failed and why. */
-  | { readonly type: "data-turn-note"; readonly data: { readonly kind: "interrupted" | "error"; readonly error?: string } }
+  | { readonly type: "data-turn-note"; readonly data: { readonly kind: "interrupted" | "error"; readonly error?: string; readonly failure?: ChatFailureKind; readonly exited?: boolean } }
   /** A line between messages: earlier turns summarized to make room. */
   | { readonly type: "data-compacted"; readonly data: { readonly preTokens?: number } }
   | { readonly type: "data-briefing"; readonly data: { readonly text: string } }
   /** A line before a turn the agent took on its own: a background job reported. */
   | { readonly type: "data-background"; readonly data: { readonly text?: string } }
-  | { readonly type: "data-allowed"; readonly data: { readonly text?: string } };
+  | { readonly type: "data-allowed"; readonly data: { readonly text?: string } }
+  | { readonly type: "data-notice"; readonly data: { readonly text?: string; readonly tone?: "info" | "warn"; readonly code?: "stale_model" | "fallback_model"; readonly model?: string; readonly from?: string; readonly auto?: boolean } };
 
 export interface ThreadAttachment {
   readonly id: string;
@@ -127,6 +129,8 @@ export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessag
               ? [{ type: "data-background", data: m.text ? { text: m.text } : {} }]
               : m.kind === "allowed"
                 ? [{ type: "data-allowed", data: m.text ? { text: m.text } : {} }]
+              : m.kind === "notice"
+                ? [{ type: "data-notice", data: { ...(m.text ? { text: m.text } : {}), ...(m.tone ? { tone: m.tone } : {}), ...(m.code ? { code: m.code } : {}), ...(m.model ? { model: m.model } : {}), ...(m.from ? { from: m.from } : {}), ...(m.auto ? { auto: true } : {}) } }]
               : [{ type: "data-compacted", data: m.preTokens !== undefined ? { preTokens: m.preTokens } : {} }],
         status: { type: "complete", reason: "stop" },
         metadata: { custom: { note: true } },
@@ -141,7 +145,7 @@ export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessag
           : { type: "complete", reason: "stop" };
     const content = m.parts.map(toPart).filter((p): p is ThreadPart => p !== null);
     if (m.done && (m.outcome === "interrupted" || m.outcome === "error")) {
-      content.push({ type: "data-turn-note", data: { kind: m.outcome, ...(m.error ? { error: m.error } : {}) } });
+      content.push({ type: "data-turn-note", data: { kind: m.outcome, ...(m.error ? { error: m.error } : {}), ...(m.failure ? { failure: m.failure.kind, ...(m.failure.exited ? { exited: true } : {}) } : {}) } });
     }
     return { id: m.id, role: "assistant", content, status };
   });

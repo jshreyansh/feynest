@@ -33,6 +33,7 @@ export interface TerminalCard {
   since?: string;
   isManager: boolean;
   chatMode: boolean;
+  starred?: boolean;
   jobSource?: TerminalData["jobSource"];
   projectId: string;
   worktreeId: string;
@@ -140,6 +141,8 @@ export interface WorkdeskSections {
 export interface WorkdeskInputs {
   /** Agents waiting on you to allow something. */
   waiting?: ReadonlySet<string>;
+  /** Chats whose agent failed or stopped, waiting on you to restart or switch it (T-107). */
+  failed?: ReadonlySet<string>;
   projects: readonly ProjectData[];
   telemetry: ReadonlyMap<string, TerminalTelemetrySnapshot | null | undefined>;
   browsers: ReadonlyArray<{ id: string; url: string; title: string; identityId: string; favicon?: string }>;
@@ -177,7 +180,8 @@ export function buildWorkdeskSections(input: WorkdeskInputs): WorkdeskSections {
         const telemetry = input.telemetry.get(terminal.id) ?? null;
         const derived = deriveTerminalState(terminal, telemetry, undefined);
         // It asked you to allow something, whatever its turn is doing.
-        const asked = derived.state !== "attention" && !!input.waiting?.has(terminal.id);
+        const failed = !!terminal.chatMode && !!input.failed?.has(terminal.id);
+        const asked = !failed && derived.state !== "attention" && !!input.waiting?.has(terminal.id);
         const isAgent = findAgentAdapter(terminal.type) !== null || (terminal.type === "custom" && !!terminal.customAgentId);
         const first = telemetry?.first_user_prompt;
         const prompt = first && !isTaskBrief(first) ? first : undefined;
@@ -192,11 +196,12 @@ export function buildWorkdeskSections(input: WorkdeskInputs): WorkdeskSections {
           label:
             terminal.customTitle?.trim() ||
             (isAgent ? (names.get(terminal.id) ?? terminal.title) : prompt && terminal.id !== input.managerTerminalId ? oneLine(prompt, 80) : terminal.title),
-          state: asked ? "attention" : derived.state,
-          ...(asked ? { attentionReason: "awaiting_input" as const } : derived.attentionReason ? { attentionReason: derived.attentionReason } : {}),
+          state: asked || failed ? "attention" : derived.state,
+          ...(failed ? { attentionReason: "error" as const } : asked ? { attentionReason: "awaiting_input" as const } : derived.attentionReason ? { attentionReason: derived.attentionReason } : {}),
           ...(derived.state === "active" && derived.turnStartedAt ? { since: derived.turnStartedAt } : {}),
           isManager: terminal.id === input.managerTerminalId,
           chatMode: !!terminal.chatMode,
+          ...(terminal.starred ? { starred: true } : {}),
           ...(terminal.jobSource ? { jobSource: terminal.jobSource } : {}),
           projectId: project.id,
           worktreeId: worktree.id,
@@ -259,6 +264,10 @@ export function buildWorkdeskSections(input: WorkdeskInputs): WorkdeskSections {
   });
 
   const browserCount = input.browsers.length;
+  // The tabs keep the canvas's order, with starred tiles pinned first (never following state).
+  const canvasTerminals = [...agentsAsAdded, ...terminalsAsAdded];
+  const starredTabs = canvasTerminals.filter((c) => c.starred);
+  const unstarredTabs = canvasTerminals.filter((c) => !c.starred);
   return {
     agents,
     browserGroups,
@@ -274,7 +283,7 @@ export function buildWorkdeskSections(input: WorkdeskInputs): WorkdeskSections {
       notes: notes.length,
     },
     runningAgents: agents.filter((a) => a.state === "active").length,
-    tabs: [...agentsAsAdded, ...terminalsAsAdded, ...browserGroups.flatMap((g) => g.cards)],
+    tabs: [...starredTabs, ...unstarredTabs, ...browserGroups.flatMap((g) => g.cards)],
   };
 }
 

@@ -948,7 +948,7 @@ export function groupCanvasNodes(opts: {
   return { ok: true, opId: op.id, sectionId, title, grouped: targets.length, skipped: missing };
 }
 
-/** Reverts a manager `arrange_nodes` or `group_in_section` operation cleanly. */
+/** Reverts an agent `arrange_nodes` or `group_in_section` operation cleanly. */
 export function undoCanvasOrgOp(opId: string): boolean {
   const op = useCanvasGuideStore.getState().orgOps.find((o) => o.id === opId);
   if (!op || op.undone) return false;

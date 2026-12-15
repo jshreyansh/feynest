@@ -1,3 +1,4 @@
+import { brokenProcess, classifyFailure, isStaleModel, staleModelNotice, unexpectedExit, type ChatFailure } from "../../shared/chat-failure";
 import { randomUUID } from "node:crypto";
 import type { ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
 import { acpUsage } from "../../shared/chat-usage";
@@ -89,14 +90,23 @@ export interface AcpFlavorHooks {
   onEmitEvent?: (event: ChatEvent, isReplay: boolean, state: AcpStreamState) => ChatEvent | null;
   /** Called whenever settings are announced (e.g. to refresh model-scoped quota). */
   onSettingsChanged?: (settings: ChatSettings, prevModel: string | null) => void;
-  /** Called after a `session/prompt` turn completes, before emitting `turn_ended`. */
+  /** Called as a `session/prompt` turn is sent. */
+  onTurnStart?: () => void;
+  /**
+   * Called after a `session/prompt` turn completes, before emitting
+   * `turn_ended`. Returns a failure the agent's own records show for a turn
+   * it ended as a success (T-107: agy ends a turn normally when its executor
+   * failed); the turn then ends as that failure.
+   */
   onTurnDone?: (ctx: {
     text: string;
     stop: { outcome: "success" | "error" | "interrupted"; error?: string };
     sawCompacted: boolean;
     preTokens: number | null;
     emit: (event: ChatEvent) => void;
-  }) => void;
+  }) => { error: string; failure?: ChatFailure } | void;
+  /** Lines of stderr that are noise, left out of what an unexpected exit says. */
+  stderrNoise?: RegExp;
   /** Called when the driver stops, exits, or errors so flavor resources can clean up. */
   onDispose?: (reason: "stop" | "exit" | "error") => void;
   /** Optional background job controls (e.g. OpenCode's ACP terminals). */
@@ -284,20 +294,25 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     const compacting = text === "/compact";
     const preTokens = compacting ? lastContextUsed : null;
     const planning = settings.mode === "plan" && !compacting;
+    flavor.onTurnStart?.();
     const done = await request("session/prompt", { sessionId: state.sessionId, prompt: acpPrompt(text, attachments) });
     const usage = acpUsage(`${state.sessionId}:${randomUUID()}`, asObject(done.result)?.usage);
     if (usage) options.emit({ kind: "usage", usage });
-    const stop = done.error
+    const reported = done.error
       ? { outcome: "error" as const, error: done.error.message ?? `${flavor.name} couldn't run the turn.` }
       : acpStopOutcome(asObject(done.result)?.stopReason);
-    flavor.onTurnDone?.({
+    const found = flavor.onTurnDone?.({
       text,
-      stop,
+      stop: reported,
       sawCompacted: sawCompactedInTurn,
       preTokens,
       emit: (event) => emitOne(event),
     });
-    emitAll(acpTurnEnded(state, stop.outcome, stop.error));
+    const hidden = found && reported.outcome === "success" ? found : null;
+    if (hidden) options.log?.(`${flavor.logPrefix}: turn ended as success but failed: ${hidden.error.slice(0, 300)}`);
+    const stop = hidden ? { outcome: "error" as const, error: hidden.error } : reported;
+    const failure = hidden ? (hidden.failure ?? classifyFailure(hidden.error)) : stop.outcome === "error" ? classifyFailure(stop.error) : undefined;
+    emitAll(acpTurnEnded(state, stop.outcome, stop.error).map((event) => (failure && event.kind === "turn_ended" ? { ...event, failure } : event)));
     // A turn in Plan that ends with a reply is a plan, offered to start on as the other agents' are.
     if (planning && stop.outcome === "success" && state.lastReply.trim() && queued.length === 0) {
       options.emit({
@@ -408,25 +423,26 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   child.stderr.on("data", (chunk: Buffer | string) => {
     stderr = (stderr + chunk.toString()).slice(-2000);
   });
-  const stderrText = () => stderr.trim().split("\n").slice(-3).join("\n");
+  // Its last words, without the lines the flavor knows are noise (agy's "not logged in" before its keyring answers).
+  const stderrText = () => stderr.trim().split("\n").filter((line) => !flavor.stderrNoise?.test(line)).slice(-3).join("\n");
 
   child.on("error", (error) => {
     if (exited) return;
     exited = true;
     resolveExited();
     flavor.onDispose?.("error");
-    options.emit({ kind: "exited", code: null, error: error.message });
+    options.emit(stopping ? { kind: "exited", code: null, error: error.message } : brokenProcess(error.message));
   });
-  child.on("exit", (code) => {
+  child.on("exit", (code, signal) => {
     if (exited) return;
     exited = true;
     resolveExited();
     flavor.onDispose?.("exit");
     for (const resolve of pending.values()) resolve({ error: { message: `${flavor.name} exited.` } });
     pending.clear();
-    options.log?.(`${flavor.logPrefix} chat exited code=${code} ${stderrText()}`);
+    options.log?.(`${flavor.logPrefix} chat exited code=${code} signal=${signal ?? ""} ${stopping ? "(asked)" : "(unexpected)"} ${stderrText()}`);
     if (stopping) options.emit({ kind: "exited", code: null });
-    else options.emit({ kind: "exited", code, ...(code ? { error: stderrText() || `${flavor.name} exited with code ${code}` } : {}) });
+    else options.emit(unexpectedExit(flavor.name, code, signal, stderrText()));
   });
 
   void (async () => {
@@ -475,6 +491,14 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       };
     }
     announce();
+    // A model kept from an earlier pick (or a profile) that this agent no longer offers: set, it fails every turn.
+    const offered = acpCapabilities(configOptions, knownEfforts, legacySession).models;
+    if (chosen.model && isStaleModel(chosen.model, offered)) {
+      options.log?.(`${flavor.logPrefix}: model ${chosen.model} isn't offered (${offered.length} offered); using the default`);
+      options.emit(staleModelNotice(chosen.model, flavor.name));
+      const { model: _stale, ...rest } = chosen;
+      chosen = rest;
+    }
     if (Object.keys(chosen).length > 0) await applyChosen(chosen);
     await flavor.onSessionReady?.({ initResult, sessionId: state.sessionId!, settings });
     if (exited || stopping) return;

@@ -219,3 +219,28 @@ test("withToggledTerminalStarred flips the terminal star state", () => {
   const unstarred = withToggledTerminalStarred(starred);
   assert.equal(unstarred.starred, false);
 });
+
+test("⌘]/⌘[ cycle through starred tiles whenever any exist, and through all tiles otherwise (T-90)", async () => {
+  const { selectTerminalCycleList, stepTerminalCycleIndex } = await import(
+    "../src/utils/terminalCycleOrder.ts"
+  );
+  const all = [
+    { projectId: "p1", worktreeId: "w1", terminalId: "t1" },
+    { projectId: "p1", worktreeId: "w1", terminalId: "t2" },
+    { projectId: "p1", worktreeId: "w1", terminalId: "t3" },
+  ];
+  const starred = [all[0], all[2]];
+
+  // When any tiles are starred, cycle only through starred tiles.
+  const withStarred = selectTerminalCycleList(all, starred);
+  assert.deepEqual(withStarred.map((t) => t.terminalId), ["t1", "t3"]);
+  assert.equal(stepTerminalCycleIndex(withStarred.length, -1, "next"), 0);
+  assert.equal(stepTerminalCycleIndex(withStarred.length, 0, "next"), 1);
+  assert.equal(stepTerminalCycleIndex(withStarred.length, 1, "next"), 0);
+  assert.equal(stepTerminalCycleIndex(withStarred.length, 0, "prev"), 1);
+  assert.equal(stepTerminalCycleIndex(withStarred.length, -1, "prev"), 1);
+
+  // When none are starred, fall back to all tiles.
+  const withoutStarred = selectTerminalCycleList(all, []);
+  assert.deepEqual(withoutStarred.map((t) => t.terminalId), ["t1", "t2", "t3"]);
+});

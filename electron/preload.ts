@@ -437,6 +437,8 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("chat:answer-question", terminalId, requestId, answers) as Promise<void>,
     configure: (terminalId: string, settings: { model?: string | null; effort?: string | null; mode?: string | null }) =>
       ipcRenderer.invoke("chat:configure", terminalId, settings) as Promise<void>,
+    setFallbackModel: (terminalId: string, model: string | null) =>
+      ipcRenderer.invoke("chat:fallback-model", terminalId, model) as Promise<{ ok: boolean; reason?: string }>,
     stop: (terminalId: string) => ipcRenderer.invoke("chat:stop", terminalId) as Promise<void>,
     /** Stops one of the chat agent's background jobs (T-3); false when it can't be stopped. */
     stopJob: (terminalId: string, jobId: string) => ipcRenderer.invoke("chat:stop-job", terminalId, jobId) as Promise<boolean>,
@@ -889,7 +891,7 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("search:sessions:list", projectDirs) as Promise<
         Array<{
           sessionId: string;
-          provider: "claude" | "codex";
+          provider: "claude" | "codex" | "kimi" | "opencode";
           projectDir: string;
           filePath: string;
           firstPrompt: string;
@@ -916,7 +918,7 @@ contextBridge.exposeInMainWorld("feynest", {
       ) as Promise<{
         entries: Array<{
           sessionId: string;
-          provider: "claude" | "codex";
+          provider: "claude" | "codex" | "kimi" | "opencode";
           projectDir: string;
           filePath: string;
           firstPrompt: string;

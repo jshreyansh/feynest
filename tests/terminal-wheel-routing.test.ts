@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  isScrollableOverflow,
+  mergeScrollRooms,
   resolveTerminalWheelConsumer,
   scrollRoomFromScrollElement,
   scrollRoomFromXtermBuffer,
@@ -161,14 +163,41 @@ test("scrollRoomFromScrollElement reads travel off a DOM scroll container", () =
   );
 });
 
+test("isScrollableOverflow accepts auto/scroll/overlay and rejects hidden/visible/clip", () => {
+  assert.equal(isScrollableOverflow("auto"), true);
+  assert.equal(isScrollableOverflow("scroll"), true);
+  assert.equal(isScrollableOverflow("overlay"), true);
+  assert.equal(isScrollableOverflow("visible"), false);
+  assert.equal(isScrollableOverflow("hidden"), false);
+  assert.equal(isScrollableOverflow("clip"), false);
+});
+
+test("mergeScrollRooms combines nested scrollable ancestors inside a chat tile", () => {
+  assert.equal(mergeScrollRooms([]), null);
+  assert.deepEqual(
+    mergeScrollRooms([
+      { canScrollUp: false, canScrollDown: true },
+      { canScrollUp: true, canScrollDown: false },
+    ]),
+    { canScrollUp: true, canScrollDown: true },
+  );
+  assert.deepEqual(
+    mergeScrollRooms([
+      { canScrollUp: true, canScrollDown: false },
+    ]),
+    { canScrollUp: true, canScrollDown: false },
+  );
+});
+
 // Guards the DOM-side half of the fix, which the pure router cannot see: the
 // canvas handler swallows any wheel event whose host selector it does not
-// match, so both engines' host classes have to be listed there.
-test("the canvas wheel router matches both terminal engine hosts", async () => {
+// match, so terminal engines AND chat/job-output hosts have to be listed there.
+test("the canvas wheel router matches both terminal engine hosts and chat/job hosts", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(
     new URL("../src/canvas/XyFlowCanvas.tsx", import.meta.url),
     "utf8",
   );
   assert.match(source, /\.tc-xterm-host, \.tc-wterm-host/);
+  assert.match(source, /\[data-chat-body\], \[data-job-output\]/);
 });

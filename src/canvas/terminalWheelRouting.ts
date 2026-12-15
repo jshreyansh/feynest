@@ -114,3 +114,22 @@ export function scrollRoomFromScrollElement(element: {
     canScrollDown: element.scrollTop < maxScrollTop - 1,
   };
 }
+
+/** True when a CSS `overflow-y` value creates a scrollable container. */
+export function isScrollableOverflow(overflow: string): boolean {
+  return overflow === "auto" || overflow === "scroll" || overflow === "overlay";
+}
+
+/** Combine scroll room from nested DOM scroll containers (e.g. a code block inside a chat thread). */
+export function mergeScrollRooms(
+  rooms: readonly TerminalScrollRoom[],
+): TerminalScrollRoom | null {
+  if (rooms.length === 0) return null;
+  let canScrollUp = false;
+  let canScrollDown = false;
+  for (const room of rooms) {
+    if (room.canScrollUp) canScrollUp = true;
+    if (room.canScrollDown) canScrollDown = true;
+  }
+  return { canScrollUp, canScrollDown };
+}

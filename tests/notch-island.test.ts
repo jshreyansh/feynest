@@ -287,6 +287,25 @@ describe("shared/notch-island pure helpers", () => {
     assert.equal(negCanvas.y, -420);
     assert.ok(negCanvas.x < 0);
     assert.ok(negCanvas.height <= 420);
+
+    // Narrow display with an off-center notch: canvas clamps to edge and canvasOffsetX keeps renderer aligned with screenRect.
+    const narrowOffset: NotchDisplayGeometry = {
+      displayId: 11,
+      hasNotch: true,
+      notchWidth: 160,
+      notchHeight: 28,
+      notchCenterOffset: 120,
+      menuBarHeight: 29,
+      barHeight: 28,
+      source: "native",
+      displayBounds: { x: 0, y: 0, width: 700, height: 600 },
+      scaleFactor: 2,
+    };
+    const narrowCanvas = computeNotchCanvasBounds(narrowOffset);
+    const narrowPill = computeNotchShapeMetrics(narrowOffset, "pill", true);
+    const drawnCenterX = narrowCanvas.x + narrowCanvas.width / 2 + narrowPill.canvasOffsetX;
+    const hitCenterX = narrowPill.screenRect.x + narrowPill.screenRect.width / 2;
+    assert.ok(Math.abs(drawnCenterX - hitCenterX) <= 1);
   });
 
   it("summarizes tool approvals cleanly and strips ANSI + masks secrets", () => {

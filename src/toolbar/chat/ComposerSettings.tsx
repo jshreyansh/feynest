@@ -13,6 +13,7 @@ import openaiModelIcon from "../../assets/model-icons/openai.png";
 import { useHarnessProfilesStore } from "../../stores/harnessProfilesStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { AGENT_ICON } from "../agentIcons";
+import { FallbackModelPicker } from "./RecoveryControls";
 import {
   DISCOVERY_MENU_WIDTH,
   MENU_WIDTH,
@@ -607,6 +608,7 @@ export function ComposerSettings({ terminalId, transcript, agent }: { terminalId
             onPick={(id) => void configureChat(terminalId, { model: id })}
             hideLabelClass="@max-[300px]:hidden"
             shrinkable
+            footer={<FallbackModelPicker terminalId={terminalId} transcript={transcript} />}
           />
         )
       )}

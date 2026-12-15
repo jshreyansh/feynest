@@ -29,7 +29,7 @@ import { loadHiddenSessions, persistHiddenSessions } from "../components/Session
 import { ContextMenu } from "../components/ContextMenu";
 import { confirmAsync } from "../components/ui/confirmAsync";
 import { useEditorItems } from "../editors/useEditorItems";
-import { createTerminalInScene, closeTerminalInScene } from "../actions/terminalSceneActions";
+import { createTerminalInScene, closeTerminalInScene, toggleTerminalStarredInScene } from "../actions/terminalSceneActions";
 import { useChatHandoffStore } from "../actions/chatHandoff";
 import { useComposerStore } from "../stores/composerStore";
 import {
@@ -47,7 +47,7 @@ import { chatTitle, stamp, type ChatHistoryEntry } from "./chatHistoryModel";
 import { groupContentMatches, searchFiles, type ContentFileGroup, type FileSearchFolder, type FileSearchHit } from "./fileSearchModel";
 import { useFileRevealStore } from "../stores/fileRevealStore";
 import { useWorktreeFilesStore } from "../stores/worktreeFilesStore";
-import { buildChatList, folderDot, liveDot, matchRanges, orderLive, searchChats, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
+import { buildChatList, folderDot, liveDot, matchRanges, partitionStarredLive, searchChats, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
 import { WorkdeskMenu } from "./WorkdeskMenu";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useNotificationStore } from "../stores/notificationStore";
@@ -175,7 +175,7 @@ export function ChatList() {
   // Context menus for folders and chat rows.
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; projectId: string } | null>(null);
   const [chatMenu, setChatMenu] = useState<
-    | { kind: "live"; x: number; y: number; terminalId: string; title: string; projectId: string; worktreeId: string }
+    | { kind: "live"; x: number; y: number; terminalId: string; title: string; projectId: string; worktreeId: string; starred?: boolean }
     | { kind: "past"; x: number; y: number; entry: ChatHistoryEntry }
     | null
   >(null);
@@ -560,39 +560,61 @@ export function ChatList() {
                     />
                   )}
                   {(folder.live.length > 0 || shownPast.length > 0) && <div className="tc-eyebrow px-2 pb-0.5 pt-2">{t.nav_chats}</div>}
-                  {orderLive(folder.live).map((item) => {
-                    const type = types.get(item.terminalId) ?? "";
-                    const state = liveDot(item.state);
-                    const loc = terminalLocations.get(item.terminalId);
+                  {(() => {
+                    const { starred, rest } = partitionStarredLive(folder.live);
+                    const renderLiveRow = (item: (typeof folder.live)[number]) => {
+                      const type = types.get(item.terminalId) ?? "";
+                      const state = liveDot(item.state);
+                      const loc = terminalLocations.get(item.terminalId);
+                      const starMark = item.starred ? (
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.8" className="shrink-0 text-[var(--amber)]" aria-hidden="true">
+                          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                        </svg>
+                      ) : null;
+                      const stateMark = state === "need" ? <NeedsBadge text={t.nav_needs_you_word} /> : state === "run" ? <Dot kind="run" /> : null;
+                      const trailing = starMark || stateMark ? (
+                        <span className="inline-flex shrink-0 items-center gap-1.5">{starMark}{stateMark}</span>
+                      ) : undefined;
+                      return (
+                        <NavRow
+                          key={item.terminalId}
+                          small
+                          icon={renderAgentMark(type, item.terminalId, item.title)}
+                          label={isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title}
+                          title={item.locationLabel}
+                          selected={focusedId === item.terminalId}
+                          trailing={trailing}
+                          onClick={() => openLive(item.terminalId)}
+                          onContextMenu={
+                            loc
+                              ? (e) => {
+                                  e.preventDefault();
+                                  setChatMenu({
+                                    kind: "live",
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    terminalId: item.terminalId,
+                                    title: isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title,
+                                    projectId: loc.projectId,
+                                    worktreeId: loc.worktreeId,
+                                    starred: item.starred === true,
+                                  });
+                                }
+                              : undefined
+                          }
+                        />
+                      );
+                    };
                     return (
-                      <NavRow
-                        key={item.terminalId}
-                        small
-                        icon={renderAgentMark(type, item.terminalId, item.title)}
-                        label={isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title}
-                        title={item.locationLabel}
-                        selected={focusedId === item.terminalId}
-                        trailing={state === "need" ? <NeedsBadge text={t.nav_needs_you_word} /> : state === "run" ? <Dot kind="run" /> : undefined}
-                        onClick={() => openLive(item.terminalId)}
-                        onContextMenu={
-                          loc
-                            ? (e) => {
-                                e.preventDefault();
-                                setChatMenu({
-                                  kind: "live",
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  terminalId: item.terminalId,
-                                  title: isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title,
-                                  projectId: loc.projectId,
-                                  worktreeId: loc.worktreeId,
-                                });
-                              }
-                            : undefined
-                        }
-                      />
+                      <>
+                        {starred.map(renderLiveRow)}
+                        {starred.length > 0 && (rest.length > 0 || shownPast.length > 0) && (
+                          <div role="separator" className="my-1 border-t border-[var(--border)]" />
+                        )}
+                        {rest.map(renderLiveRow)}
+                      </>
                     );
-                  })}
+                  })()}
                   {shownPast.map((entry) => (
                     <NavRow
                       key={entry.sessionId}
@@ -890,6 +912,12 @@ export function ChatList() {
             items={
               chatMenu.kind === "live"
                 ? [
+                    {
+                      label: chatMenu.starred ? t.terminal_unstar : t.terminal_star,
+                      onClick: () => {
+                        toggleTerminalStarredInScene(chatMenu.projectId, chatMenu.worktreeId, chatMenu.terminalId);
+                      },
+                    },
                     {
                       label: "Continue in…",
                       onClick: () => {

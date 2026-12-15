@@ -10,6 +10,7 @@
  * 6. Unified UsageWindow[] quotas across ChatEngine limits & quota fetchers
  */
 
+import { terminalFailureLabel } from "../../shared/terminal-failure";
 import path from "node:path";
 import type { ApprovalDecision, ChatAnswers, UsageWindow } from "../../shared/chat-events";
 import type { BrowserAnswer, BrowserAsk } from "../../shared/browser-permission";
@@ -123,6 +124,11 @@ function deriveChatStatusLine(
   if (approvalsCount > 0) return "Waiting for tool approval";
   if (questionsCount > 0) return "Waiting for your answer";
   if (failure) return cleanShort(failure, 84);
+  if (transcriptRunning && transcript?.retry) {
+    const r = transcript.retry;
+    const count = r.max !== undefined ? `${r.attempt}/${r.max}` : `#${r.attempt}`;
+    return r.error ? `Reconnecting (${count}) — ${cleanShort(r.error, 56)}` : `Reconnecting (${count})…`;
+  }
   if (transcript) {
     for (let i = transcript.messages.length - 1; i >= 0; i--) {
       const m = transcript.messages[i];
@@ -163,7 +169,7 @@ function deriveTerminalStatusLine(snapshot: TerminalTelemetrySnapshot, tailLines
   if (snapshot.turn_state === "awaiting_input") {
     return tailLines[tailLines.length - 1] ? cleanShort(tailLines[tailLines.length - 1], 88) : "Waiting for input";
   }
-  if (snapshot.derived_status === "error") return "Stopped with an error";
+  if (snapshot.derived_status === "error") return snapshot.output_failure ? `${terminalFailureLabel(snapshot.output_failure.kind)}: ${cleanShort(snapshot.output_failure.line, 60)}` : "Stopped with an error";
   if (isTerminalSnapshotRunning(snapshot)) {
     if (snapshot.active_tool_calls > 0) return `Running tool (${snapshot.active_tool_calls})…`;
     return tailLines[tailLines.length - 1] ? cleanShort(tailLines[tailLines.length - 1], 88) : "Working…";

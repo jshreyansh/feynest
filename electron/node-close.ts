@@ -1,9 +1,10 @@
 import type { PromptTargetNode } from "./node-prompt";
 
 /**
- * Backs the close_node MCP tool: the workspace manager closing a terminal or
- * browser it no longer needs, so a spawn → work → close loop doesn't only
- * grow.
+ * Backs the close_node MCP tool: closing an agent-started terminal or browser
+ * that is no longer needed, so a spawn → work → close loop doesn't only grow.
+ * The workdesk manager can close any agent-started node; any other agent can
+ * only close nodes it started itself.
  *
  * Kept out of api-server.ts, like node-prompt.ts, so the rules can be tested
  * without a window or a renderer.
@@ -50,11 +51,22 @@ function fail(status: number, code: string, message: string): never {
   throw Object.assign(new Error(message), { status, code });
 }
 
+export interface NodeCloseOptions {
+  /**
+   * Whether the caller holds the workdesk manager role (default true).
+   * Managers can close any agent-started node; non-managers can only close
+   * nodes they started themselves (`startedBy === "terminal:" + requesterId`).
+   */
+  isManager?: boolean;
+}
+
 export async function closeNode(
   deps: NodeCloseDeps,
-  managerId: string,
+  requesterId: string,
   body: unknown,
+  options: NodeCloseOptions = {},
 ): Promise<{ ok: true; kind: "terminal" | "browser"; id: string }> {
+  const isManager = options.isManager !== false;
   const input = (body ?? {}) as Record<string, unknown>;
   const { kind, id, force, reason } = input;
 
@@ -70,8 +82,8 @@ export async function closeNode(
   if (reason !== undefined && typeof reason !== "string") {
     fail(400, "invalid_reason", "reason must be text.");
   }
-  if (kind === "terminal" && id === managerId) {
-    fail(400, "self_target", "That id is you. The manager can't close its own terminal.");
+  if (kind === "terminal" && id === requesterId) {
+    fail(400, "self_target", "That id is you. You can't close your own terminal.");
   }
 
   const node = await deps.findNode(id);
@@ -82,13 +94,21 @@ export async function closeNode(
     fail(400, "wrong_kind", `"${id}" is a ${node.kind}, not a ${kind}.`);
   }
 
+  const startedBy = node.startedBy ?? "user";
   // What the person opened is theirs to close, whatever its state; force
-  // doesn't change that. A manager closes only what agents started.
-  if ((node.startedBy ?? "user") === "user") {
+  // doesn't change that. Agents close only what agents started.
+  if (startedBy === "user") {
     fail(
       403,
       "user_node",
-      `"${id}" was opened by the user, so a manager can't close it, even with force. Ask the user to close it if it should go.`,
+      `"${id}" was opened by the user, so agents can't close it, even with force. Ask the user to close it if it should go.`,
+    );
+  }
+  if (!isManager && startedBy !== `terminal:${requesterId}`) {
+    fail(
+      403,
+      "not_owner",
+      `"${id}" was started by another agent (${startedBy}), so only that agent or the workdesk manager can close it.`,
     );
   }
 

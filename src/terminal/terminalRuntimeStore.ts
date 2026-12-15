@@ -178,6 +178,8 @@ interface ManagedTerminalRuntime {
   hookFallbackTimer: ReturnType<typeof setTimeout> | null;
   lastPushAt: number;
   lastTurnCompletedAt: number;
+  /** ISO timestamp of the last PTY spawn for this runtime, used for final session capture on switch. */
+  launchedAt: string | null;
   removeHookSessionStarted: (() => void) | null;
   removeHookTurnComplete: (() => void) | null;
   removeHookStopFailure: (() => void) | null;
@@ -687,6 +689,11 @@ const pendingPtyDestroys = new Map<string, Promise<void>>();
 /** Marks a terminal to start awake (and immediately, with no stagger) on its next runtime start. */
 export function markTerminalAwakeNextStart(terminalId: string): void {
   skipNextSleepIds.add(terminalId);
+}
+
+/** ISO timestamp when this terminal's PTY was most recently launched, if known. */
+export function getTerminalLaunchTimestamp(terminalId: string): string | null {
+  return runtimeRegistry.get(terminalId)?.launchedAt ?? null;
 }
 
 /**
@@ -1922,6 +1929,7 @@ function buildTerminalRuntime(
     hookFallbackTimer: null,
     lastPushAt: 0,
     lastTurnCompletedAt: 0,
+    launchedAt: null,
     removeHookSessionStarted: null,
     removeHookTurnComplete: null,
     removeHookStopFailure: null,
@@ -2104,6 +2112,7 @@ async function spawnPty(
       ? window.feynest.session.getCodexLatest()
       : undefined;
   const launchedAt = new Date().toISOString();
+  runtime.launchedAt = launchedAt;
 
   const startSize = spawnSize(runtime);
   if (startSize) {

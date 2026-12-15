@@ -542,7 +542,8 @@ a.tc-kbd:active {
 }
 
 /* A drag crossing a browser keeps the pointer (canvas/canvasDrag.ts). */
-body.tc-canvas-dragging webview { pointer-events: none !important; }
+body.tc-canvas-dragging webview,
+body.tc-canvas-dragging iframe { pointer-events: none !important; }
 
 /* Resize zones (src/canvas/resizeZones.ts): every side along its whole
    length and a square at each corner, straddling the border, always there.

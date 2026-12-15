@@ -1,4 +1,5 @@
 import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
+import { terminalFailureLabel } from "../../shared/terminal-failure";
 
 const BADGE_LABELS: Record<NonNullable<TerminalTelemetrySnapshot["derived_status"]>, string> = {
   idle: "Idle",
@@ -31,6 +32,8 @@ export function getTelemetryBadgeLabel(
   snapshot: TerminalTelemetrySnapshot | null | undefined,
 ): string | null {
   if (!snapshot) return null;
+  // What the agent printed says more than "API error" (T-107).
+  if (snapshot.derived_status === "error" && snapshot.output_failure) return terminalFailureLabel(snapshot.output_failure.kind);
   return BADGE_LABELS[snapshot.derived_status];
 }
 

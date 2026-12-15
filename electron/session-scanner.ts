@@ -16,6 +16,11 @@ import type {
 } from "../shared/sessions.ts";
 import type { NormalizedSessionTelemetryEvent } from "../shared/telemetry.ts";
 import { findCodexJsonlFiles, findKimiSessionFiles } from "./usage-collector.ts";
+import {
+  listRecentOpenCodeSessions,
+  loadOpenCodeReplay,
+  parseOpenCodeSessionRef,
+} from "./opencode-session.ts";
 
 const SCAN_INTERVAL = 10_000;
 const LIVE_THRESHOLD_MS = 60_000;
@@ -360,6 +365,10 @@ export class SessionScanner {
       }
     }
 
+    for (const openCodeSession of listRecentOpenCodeSessions(now - HISTORY_WINDOW_MS)) {
+      results.push(openCodeSession);
+    }
+
     const retained = new Set(results.map((session) => session.filePath));
     for (const filePath of this.metadataCache.keys()) {
       if (!retained.has(filePath)) this.metadataCache.delete(filePath);
@@ -422,6 +431,10 @@ export class SessionScanner {
   }
 
   async loadReplay(filePath: string): Promise<ReplayTimeline> {
+    const openCodeRef = parseOpenCodeSessionRef(filePath);
+    if (openCodeRef) {
+      return loadOpenCodeReplay(openCodeRef.dbPath, openCodeRef.sessionId);
+    }
     const type = this.detectSessionType(filePath, this.readHeadLines(filePath, 20));
     const events: TimelineEvent[] = [];
     const editIndices: Array<{ index: number; filePath: string }> = [];

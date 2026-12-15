@@ -142,6 +142,46 @@ test("the tabs keep their order while agents change state and switch to chat; a 
   assert.ok(after.tabs.includes(after.agents[0]));
 });
 
+test("starred agents and terminals stay first in Grid tabs without following state changes (T-90)", () => {
+  const snap = (over: Partial<TerminalTelemetrySnapshot>) => over as TerminalTelemetrySnapshot;
+  const withStars = (starIds: string[], telemetry?: Map<string, TerminalTelemetrySnapshot>) =>
+    buildWorkdeskSections(
+      inputs({
+        managerTerminalId: null,
+        browsers: [{ id: "b1", url: "https://example.org", title: "Docs", identityId: "work" }],
+        projects: inputs().projects.map((p) => ({
+          ...p,
+          worktrees: p.worktrees.map((w) => ({
+            ...w,
+            terminals: w.terminals.map((t) => ({ ...t, starred: starIds.includes(t.id) })),
+          })),
+        })),
+        ...(telemetry ? { telemetry } : {}),
+      }),
+    );
+
+  // Star codex-1 and shell-1: they pin to the front in canvas order, before unstarred agents/terminals and browsers.
+  const s1 = withStars(["codex-1", "shell-1"]);
+  assert.deepEqual(s1.tabs.map((c) => c.id), ["codex-1", "shell-1", "claude-1", "mgr", "b1"]);
+  assert.equal((s1.tabs[0] as { starred?: boolean }).starred, true);
+  assert.equal((s1.tabs[1] as { starred?: boolean }).starred, true);
+  assert.equal((s1.tabs[2] as { starred?: boolean }).starred, undefined);
+
+  // State changes on unstarred mgr or starred shell-1 never reorder tabs.
+  const s2 = withStars(
+    ["codex-1", "shell-1"],
+    new Map([
+      ["mgr", snap({ derived_status: "progressing", turn_state: "awaiting_input", pty_alive: true })],
+      ["shell-1", snap({ derived_status: "progressing", turn_state: "in_turn", pty_alive: true })],
+    ]),
+  );
+  assert.deepEqual(s2.tabs.map((c) => c.id), ["codex-1", "shell-1", "claude-1", "mgr", "b1"]);
+
+  // Unstarring restores today's original order.
+  const s3 = withStars([]);
+  assert.deepEqual(s3.tabs.map((c) => c.id), ["claude-1", "codex-1", "mgr", "shell-1", "b1"]);
+});
+
 test("browsers group by the profile they're signed in as", () => {
   const s = buildWorkdeskSections(
     inputs({

@@ -25,6 +25,7 @@ export interface CanvasTerminalItem {
   title: string;
   locationLabel: string;
   focused: boolean;
+  starred?: boolean;
   state: CanvasTerminalState;
   activityAt?: string;
   turnStartedAt?: string;
@@ -484,6 +485,7 @@ export function buildProjectTree(
           title,
           locationLabel,
           focused: resolvedTerminal.focused,
+          starred: resolvedTerminal.starred === true,
           state: derived.state,
           activityAt: derived.activityAt,
           turnStartedAt: derived.turnStartedAt,
@@ -570,6 +572,7 @@ export function buildCanvasTerminalSections(
           title,
           locationLabel,
           focused: resolvedTerminal.focused,
+          starred: resolvedTerminal.starred === true,
           state: derived.state,
           activityAt: derived.activityAt,
           turnStartedAt: derived.turnStartedAt,

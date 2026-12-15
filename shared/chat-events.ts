@@ -6,6 +6,7 @@
  * is built from them alone, so the view never knows which agent it shows.
  */
 
+import type { ChatFailure, ChatFailureKind } from "./chat-failure";
 import type { ChatUsage } from "./chat-usage";
 import type { ContextControls, Compaction, ContextPolicy } from "./chat-context";
 import type { ChatJobPatch } from "./chat-jobs";
@@ -37,7 +38,15 @@ export type ChatEvent =
   | { kind: "approval_settled"; requestId: string }
   /** An ask Feynest answered itself because the person chose Full access; `what` is what it allowed. */
   | { kind: "auto_allowed"; id: string; what: string }
-  | { kind: "turn_ended"; outcome: "success" | "error" | "interrupted"; error?: string; durationMs?: number; housekeeping?: boolean }
+  | {
+      kind: "turn_ended";
+      outcome: "success" | "error" | "interrupted";
+      error?: string;
+      durationMs?: number;
+      housekeeping?: boolean;
+      /** Why it failed, in the kinds every agent shares (T-107); set with an error outcome. */
+      failure?: ChatFailure;
+    }
   /** How full the agent's context window is, in tokens; `window` when the agent says. */
   | { kind: "context"; used: number; window?: number }
   /** Earlier turns were summarized to make room; `preTokens` is how full it was before. */
@@ -99,8 +108,56 @@ export type ChatEvent =
   | { kind: "job"; job: ChatJobPatch; at?: string }
   /** Everything the agent still runs in the background, by id: any other running job has ended. */
   | { kind: "jobs_running"; ids: string[]; at?: string }
-  /** The agent process ended. A non-zero code or an error means it failed. */
-  | { kind: "exited"; code: number | null; error?: string };
+  /**
+   * Something Feynest tells the person about the chat itself, not the agent's
+   * words (T-107): a remembered model the agent no longer offers, dropped.
+   */
+  | {
+      kind: "notice";
+      id: string;
+      /** In English, for anything that can't word it itself. */
+      text: string;
+      tone?: "info" | "warn";
+      /**
+       * What it's about, for the chat to word in the person's language:
+       * `model` names the model; for a fallback, `from` the one it left.
+       */
+      code?: "stale_model" | "fallback_model";
+      model?: string;
+      from?: string;
+      /** True when Feynest picked the fallback automatically (`Auto`) rather than a model pinned by the user. */
+      auto?: boolean;
+    }
+  /**
+   * The agent process ended. A non-zero code or an error means it failed;
+   * so does `unexpected`, set when it ended without being asked to, whatever
+   * its code (agy exits 0 on a signal). A stop Feynest asked for is clean.
+   */
+  | { kind: "exited"; code: number | null; error?: string; unexpected?: boolean; failure?: ChatFailure }
+  /** The agent's process started (again): what failed before is behind it (T-107). */
+  | { kind: "started"; at?: string }
+  /**
+   * A retry in progress: either Feynest retrying a failed turn with backoff,
+   * or the agent itself reconnecting/retrying mid-turn (OpenCode `opencode/retry`,
+   * Codex `error` with `willRetry`, Claude `system:api_retry`). `max` is omitted
+   * when the agent retries without a fixed cap.
+   */
+  | {
+      kind: "retry";
+      status: "waiting" | "sending" | "cancelled";
+      attempt: number;
+      max?: number;
+      dueAt?: string;
+      source?: "feynest" | "agent";
+      error?: string;
+      failureKind?: ChatFailureKind;
+    }
+  /**
+   * Fallback preference when a model is unavailable or out of quota (T-107):
+   * `null` means Auto (next available model), `FALLBACK_DISABLED` means never
+   * switch automatically, or a specific offered model id.
+   */
+  | { kind: "fallback_model"; model: string | null };
 
 export type ApprovalDecision = "allow_once" | "allow_always" | "deny";
 

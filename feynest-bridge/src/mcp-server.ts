@@ -467,9 +467,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "wait_for_nodes",
     {
-      title: "Wait until a worker changes state (workdesk manager only)",
+      title: "Wait until a node changes state",
       description:
-        "Waits, without using any of your turns, until one of the named nodes (or any node, if you name none) changes state, then returns what happened: turn_completed (its turn ended; it may be waiting for its next instruction), waiting_for_human (blocked on a person approving something), errored, closed, or any other kinds you ask for. Returns at once if something already happened after the cursor you pass. Holds at most 30 seconds; on timed_out: true, call again with the returned cursor. Always pass back the cursor from your last call so nothing that happened in between is missed; expired: true means some events were lost. turn_completed means the agent stopped and is idle, not that every background task it started has finished. Works for Claude, Codex and OpenCode terminals; for other agents wait for closed, or ask them to report with emit_event. Only the workdesk manager can call this.",
+        "Waits, without using any of your turns, until one of the named nodes (or any node, if you name none) changes state, then returns what happened: turn_completed (its turn ended; it may be waiting for its next instruction), waiting_for_human (blocked on a person approving something), errored, closed, or any other kinds you ask for. Returns at once if something already happened after the cursor you pass. Holds at most 30 seconds; on timed_out: true, call again with the returned cursor. Always pass back the cursor from your last call so nothing that happened in between is missed; expired: true means some events were lost. turn_completed means the agent stopped and is idle, not that every background task it started has finished. Works for Claude, Codex, OpenCode and Antigravity terminals; for other agents wait for closed, or ask them to report with emit_event. Open to any agent on its own open workdesk.",
       inputSchema: {
         nodes: z
           .array(z.string())
@@ -563,9 +563,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "close_node",
     {
-      title: "Close a terminal or browser (workdesk manager only)",
+      title: "Close a terminal or browser",
       description:
-        "Closes one terminal or browser on the canvas: its process stops, its tile and its wires go, and the close is recorded as yours, with your reason. Use it to reap a worker that has finished, or a browser you no longer need. Only nodes an agent started can be closed (startedBy in list_nodes); terminals and browsers the user opened are refused, even with force. A terminal in the middle of a task, or one whose agent doesn't report its progress to Feynest, is not closed unless you pass force: true, since closing it would lose its work. You can't close yourself. Only the workdesk manager can call this.",
+        "Closes one terminal or browser on the canvas: its process stops, its tile and its wires go, and the close is recorded as yours, with your reason. Use it to reap a worker that has finished, or a browser you no longer need. Only nodes an agent started can be closed (startedBy in list_nodes); terminals and browsers the user opened are refused, even with force. The workdesk manager can close any agent-started node; any other agent can close only nodes it started itself (startedBy === \"terminal:<your id>\"). A terminal in the middle of a task, or one whose agent doesn't report its progress to Feynest, is not closed unless you pass force: true, since closing it would lose its work. You can't close yourself.",
       inputSchema: {
         kind: z.enum(["terminal", "browser"]).describe("What the id names"),
         id: z.string().describe("The node's id, from list_nodes"),
@@ -1279,9 +1279,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "spawn_browser",
     {
-      title: "Spawn a new browser tile (workdesk manager only)",
+      title: "Spawn a new browser tile",
       description:
-        "Creates a new browser tile on the canvas pointed at a URL, wired to you and ready to drive with the browser_* tools immediately — no connect_nodes call needed. Spawning another browser moves that control to the new one. Pass connectTo to give the browser to a different node instead of taking it yourself. Pass profile to choose which browser profile (signed-in identity) it opens as — call list_browser_profiles first if the task needs the user's real session, because the wrong choice means a signed-out page. The result always states which profile was used and why. There is a limit on how many browsers agents can have open at once, counting any an earlier manager or another agent left; at the limit the call is refused, and closing one with close_node frees a slot. Only the workdesk manager can call this.",
+        "Creates a new browser tile on the canvas pointed at a URL, wired to you and ready to drive with the browser_* tools immediately — no connect_nodes call needed. Spawning another browser moves that control to the new one. Pass connectTo (workdesk manager only) to give the browser to a different node instead of taking it yourself. Pass profile to choose which browser profile (signed-in identity) it opens as — call list_browser_profiles first if the task needs the user's real session, because the wrong choice means a signed-out page. The result always states which profile was used and why. There is a limit on how many browsers agents can have open at once, counting any an earlier manager or another agent left; at the limit the call is refused, and closing one with close_node frees a slot. Open to any agent on its own open workdesk.",
       inputSchema: {
         url: z.string().describe("URL to open"),
         position: positionSchema,
@@ -1326,9 +1326,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "list_browser_profiles",
     {
-      title: "List browser profiles you may use (workdesk manager only)",
+      title: "List browser profiles you may use",
       description:
-        "Lists the browser profiles (signed-in identities) you are permitted to open a browser tile as, with the id and name to pass to spawn_browser's profile parameter, which one is this canvas's default, and whether it came from the user's Chrome — a Chrome-imported profile is where their real logged-in sessions are. Profiles the user has withheld from agents are not listed and cannot be used; if a task needs one of those, ask the user. Call this before spawn_browser whenever the work depends on being signed in. Only the workdesk manager can call this.",
+        "Lists the browser profiles (signed-in identities) you are permitted to open a browser tile as, with the id and name to pass to spawn_browser's profile parameter, which one is this canvas's default, and whether it came from the user's Chrome — a Chrome-imported profile is where their real logged-in sessions are. Profiles the user has withheld from agents are not listed and cannot be used; if a task needs one of those, ask the user. Call this before spawn_browser whenever the work depends on being signed in. Open to any agent on its own open workdesk.",
       inputSchema: {},
     },
     async () => {
@@ -1347,9 +1347,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "spawn_note",
     {
-      title: "Spawn a new note (workdesk manager only)",
+      title: "Spawn a new note",
       description:
-        "Creates a new markdown note on the canvas linked back to you. Pass open: true to open it immediately as a tab (Grid mode) or Note page (Canvas mode), or focus: true to fly the user's canvas straight to it with a spotlight pointer. Returns the note id and a clickable feynest://open/<id> chat link. Only the workdesk manager can call this.",
+        "Creates a new markdown note on the canvas linked back to you. Pass open: true to open it immediately as a tab (Grid mode) or Note page (Canvas mode), or focus: true to fly the user's canvas straight to it with a spotlight pointer. Returns the note id and a clickable feynest://open/<id> chat link.",
       inputSchema: {
         body: z.string().describe("Note content (markdown); first line becomes the note's title"),
         position: positionSchema,
@@ -1375,9 +1375,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "update_note",
     {
-      title: "Update an existing note (workdesk manager only)",
+      title: "Update an existing note",
       description:
-        "Replaces or appends to an existing note on the canvas in place instead of creating a duplicate sticky. Pass open: true or focus: true to show the updated note to the user immediately. Only the workdesk manager can call this.",
+        "Replaces or appends to an existing note on the canvas in place instead of creating a duplicate sticky (respects notes locked as Only me). Pass open: true or focus: true to show the updated note to the user immediately.",
       inputSchema: {
         id: z.string().describe("Existing note id (from list_nodes, read_canvas, or spawn_note)"),
         body: z.string().describe("New markdown content (or text to append when append: true)"),
@@ -1471,9 +1471,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "arrange_nodes",
     {
-      title: "Tidy and lay out canvas nodes (workdesk manager only, undoable)",
+      title: "Tidy and lay out canvas nodes (undoable)",
       description:
-        "Arranges specified nodes (or a scope like 'notes', 'terminals', 'browsers', 'drawings', 'all') into a clean, non-overlapping row, column, grid, or grouped cluster. Always 1-click undoable by the user without altering their undo stack. Only the workdesk manager can call this.",
+        "Arranges specified nodes (or a scope like 'notes', 'terminals', 'browsers', 'drawings', 'all') into a clean, non-overlapping row, column, grid, or grouped cluster. Always 1-click undoable by the user without altering their undo stack.",
       inputSchema: {
         ids: z.array(z.string()).optional().describe("Specific node/drawing/note ids to arrange; omit to use scope"),
         scope: z.enum(["notes", "terminals", "browsers", "drawings", "files", "all"]).optional().describe("Which top-level items to arrange when ids is omitted"),
@@ -1501,9 +1501,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "group_in_section",
     {
-      title: "Group canvas items into a labeled section (workdesk manager only, undoable)",
+      title: "Group canvas items into a labeled section (undoable)",
       description:
-        "Wraps a set of canvas tiles, notes, and/or drawings inside a titled Section on the board (optionally arranging them neatly first). Always 1-click undoable by the user. Only the workdesk manager can call this.",
+        "Wraps a set of canvas tiles, notes, and/or drawings inside a titled Section on the board (optionally arranging them neatly first). Always 1-click undoable by the user.",
       inputSchema: {
         ids: z.array(z.string()).min(1).describe("Live ids of tiles, notes, or drawings to group together"),
         title: z.string().describe("Section heading (e.g. 'Step B Planning', 'OpenRouter QA')"),
@@ -1561,9 +1561,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "log_activity",
     {
-      title: "Journal an action (workdesk manager only)",
+      title: "Journal an action",
       description:
-        "Adds a line to the workdesk's recent activity (what was spawned, wired, tried), which the next manager sees. Decisions and goals belong in remember (scope workdesk) or the handover (update_handover), which every agent gets; this is only the running log. Only the workdesk manager can call this.",
+        "Adds a line to the workdesk's recent activity (what was spawned, wired, tried), tagged with your terminal identity. Decisions and goals belong in remember (scope workdesk) or the handover (update_handover), which every agent gets; this is only the running log. Open to any agent on its own open workdesk.",
       inputSchema: {
         event: z.string().describe("Short label, e.g. 'spawned browser for docs research'"),
         detail: z.string().optional().describe("Longer context, markdown"),

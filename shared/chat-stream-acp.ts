@@ -1,5 +1,6 @@
 import { advertisedCompact } from "./chat-context";
 import { attachmentKind, baseName } from "./chat-attachments";
+import { failureKindOf, type ChatFailureKind } from "./chat-failure";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep } from "./chat-events";
 import type { ChatJobPatch, ChatJobState } from "./chat-jobs";
 
@@ -51,6 +52,10 @@ export interface AcpStreamState {
   lastReply: string;
   /** Terminals Feynest runs for the agent, and the tool call each is tied to once one names it. */
   terminals: Map<string, string | null>;
+  /** Monotonic sequence for fallback user message ids when ACP replay omits messageId. */
+  userSeq: number;
+  /** Active agent-driven retry state (OpenCode `_meta["opencode/retry"]`), kept across `null` clearing to avoid flicker between attempts. */
+  retrying: { attempt: number; error?: string; failureKind?: ChatFailureKind } | null;
 }
 
 export interface AcpPermissionOption {
@@ -59,7 +64,7 @@ export interface AcpPermissionOption {
 }
 
 export function createAcpStreamState(): AcpStreamState {
-  return { sessionId: null, open: null, tools: new Map(), user: null, inTurn: false, permissions: new Map(), asyncQuestions: new Map(), lastReply: "", terminals: new Map() };
+  return { sessionId: null, open: null, tools: new Map(), user: null, inTurn: false, permissions: new Map(), asyncQuestions: new Map(), lastReply: "", terminals: new Map(), userSeq: 0, retrying: null };
 }
 
 /** Our request id for a permission ask, kept apart from Claude's and Codex's. */
@@ -277,6 +282,7 @@ export function acpTurnEnded(state: AcpStreamState, outcome: "success" | "error"
   }
   state.tools.clear();
   state.inTurn = false;
+  state.retrying = null;
   out.push({ kind: "turn_ended", outcome, ...(error ? { error } : {}) });
   return out;
 }
@@ -298,6 +304,7 @@ export function acpStopOutcome(stopReason: unknown): { outcome: "success" | "err
 }
 
 function startBlock(state: AcpStreamState, key: string, kind: "text" | "thinking"): ChatEvent[] {
+  state.retrying = null;
   if (state.open?.key === key) return [];
   const out = [...closeOpen(state), ...closeUser(state)];
   state.open = { key, kind, text: "" };
@@ -316,16 +323,71 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
     if (marker.status === "started") return [{ kind: "compaction", compaction: { status: "running" } }];
     if (marker.status === "failed") return [{ kind: "compaction", compaction: { status: "failed", error: isObject(marker.error) && typeof marker.error.message === "string" ? marker.error.message : "OpenCode could not compact the conversation." } }];
   }
+  if ("opencode/retry" in meta) {
+    const rawRetry = meta["opencode/retry"];
+    if (isObject(rawRetry)) {
+      const attempt =
+        typeof rawRetry.attempt === "number" && Number.isFinite(rawRetry.attempt) && rawRetry.attempt > 0
+          ? Math.floor(rawRetry.attempt)
+          : (state.retrying?.attempt ?? 0) + 1;
+      const dueAt =
+        typeof rawRetry.nextRetryAt === "string" && Number.isFinite(Date.parse(rawRetry.nextRetryAt))
+          ? rawRetry.nextRetryAt
+          : undefined;
+      const errObj = isObject(rawRetry.error) ? rawRetry.error : null;
+      const error =
+        typeof errObj?.message === "string" && errObj.message.trim()
+          ? errObj.message.trim()
+          : typeof rawRetry.message === "string" && rawRetry.message.trim()
+            ? rawRetry.message.trim()
+            : undefined;
+      const failureKind: ChatFailureKind = (error ? failureKindOf(error) : null) ?? "server_or_network";
+      state.retrying = { attempt, ...(error ? { error } : {}), failureKind };
+      return [
+        {
+          kind: "retry",
+          status: "waiting",
+          source: "agent",
+          attempt,
+          ...(dueAt ? { dueAt } : {}),
+          ...(error ? { error } : {}),
+          failureKind,
+        },
+      ];
+    }
+    if (rawRetry === null && state.retrying) {
+      // OpenCode sends `opencode/retry: null` right before launching the next attempt;
+      // transition to `sending` instead of dropping to normal WorkingLine to avoid flicker.
+      const prev = state.retrying;
+      return [
+        {
+          kind: "retry",
+          status: "sending",
+          source: "agent",
+          attempt: prev.attempt,
+          ...(prev.error ? { error: prev.error } : {}),
+          ...(prev.failureKind ? { failureKind: prev.failureKind } : {}),
+        },
+      ];
+    }
+    return [];
+  }
   switch (update.sessionUpdate) {
     case "user_message_chunk": {
       // Only when a loaded session replays: the live message is the engine's own.
       const content = isObject(update.content) ? update.content : {};
       const text = typeof content.text === "string" ? content.text : "";
       const file = linkedFile(content);
-      const id = typeof update.messageId === "string" ? update.messageId : `u${Date.now()}`;
       const out: ChatEvent[] = [];
-      if (state.user && state.user.id !== id) out.push(...closeUser(state));
       if (state.inTurn) out.push(...acpTurnEnded(state, "success"));
+      state.retrying = null;
+      const id =
+        typeof update.messageId === "string"
+          ? update.messageId
+          : state.user
+            ? state.user.id
+            : `u${Date.now()}-${++state.userSeq}`;
+      if (state.user && state.user.id !== id) out.push(...closeUser(state));
       state.asyncQuestions.clear();
       out.push(...closeOpen(state));
       const user = state.user ?? { id, text: "", attachments: [] };
@@ -345,6 +407,7 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
     }
     case "tool_call":
     case "tool_call_update": {
+      state.retrying = null;
       const id = typeof update.toolCallId === "string" ? update.toolCallId : null;
       if (!id) return [];
       const out: ChatEvent[] = [];

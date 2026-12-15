@@ -482,7 +482,10 @@ export const NotchApp: React.FC = () => {
           !isPill ? "notch-island-outer--lifted" : "",
           !hasNotch ? "notch-island-outer--external" : "",
         ].filter(Boolean).join(" ")}
-        style={{ marginTop: metrics.topOffset }}
+        style={{
+          marginTop: metrics.topOffset,
+          transform: metrics.canvasOffsetX ? `translateX(${metrics.canvasOffsetX}px)` : undefined,
+        }}
       >
         <NotchEar side="left" size={metrics.earSize} />
 

@@ -1,3 +1,4 @@
+import { brokenProcess, unexpectedExit } from "../../shared/chat-failure";
 import { advertisedCompact } from "../../shared/chat-context";
 import { randomUUID } from "node:crypto";
 import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from "node:child_process";
@@ -261,15 +262,15 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
     if (exited) return;
     exited = true;
     resolveExited();
-    options.emit({ kind: "exited", code: null, error: error.message });
+    options.emit(stopping ? { kind: "exited", code: null, error: error.message } : brokenProcess(error.message));
   });
-  child.on("exit", (code) => {
+  child.on("exit", (code, signal) => {
     if (exited) return;
     exited = true;
     resolveExited();
-    options.log?.(`claude chat exited code=${code} ${err.text()}`);
+    options.log?.(`claude chat exited code=${code} signal=${signal ?? ""} ${stopping ? "(asked)" : "(unexpected)"} ${err.text()}`);
     if (stopping) options.emit({ kind: "exited", code: null });
-    else options.emit({ kind: "exited", code, ...(code ? { error: err.text() || `Claude exited with code ${code}` } : {}) });
+    else options.emit(unexpectedExit("Claude", code, signal, err.text()));
   });
 
   const write = (line: string) => {
@@ -567,18 +568,18 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
     exited = true;
     resolveExited();
     stopJobsTimer();
-    options.emit({ kind: "exited", code: null, error: error.message });
+    options.emit(stopping ? { kind: "exited", code: null, error: error.message } : brokenProcess(error.message));
   });
-  child.on("exit", (code) => {
+  child.on("exit", (code, signal) => {
     if (exited) return;
     exited = true;
     resolveExited();
     stopJobsTimer();
     for (const resolve of pending.values()) resolve({ error: { message: "Codex exited." } });
     pending.clear();
-    options.log?.(`codex chat exited code=${code} ${err.text()}`);
+    options.log?.(`codex chat exited code=${code} signal=${signal ?? ""} ${stopping ? "(asked)" : "(unexpected)"} ${err.text()}`);
     if (stopping) options.emit({ kind: "exited", code: null });
-    else options.emit({ kind: "exited", code, ...(code ? { error: err.text() || `Codex exited with code ${code}` } : {}) });
+    else options.emit(unexpectedExit("Codex", code, signal, err.text()));
   });
 
   void (async () => {

@@ -37,11 +37,12 @@ import os from "node:os";
 import readline from "node:readline";
 
 import { findCodexJsonlFiles, findKimiSessionFiles } from "./usage-collector.ts";
+import { listOpenCodeSessionsForProjects } from "./opencode-session.ts";
 import { stripSyntheticUserBlocks } from "./session-scanner.ts";
 
 export interface SessionSearchEntry {
   sessionId: string;
-  provider: "claude" | "codex" | "kimi";
+  provider: "claude" | "codex" | "kimi" | "opencode";
   /**
    * Canonicalised absolute path of the project the session belongs to.
    * For Claude, reconstructed from the encoded dir name. For Codex,
@@ -396,10 +397,12 @@ async function buildEntry(
  */
 interface SessionFileCandidate {
   filePath: string;
-  provider: "claude" | "codex" | "kimi";
+  provider: "claude" | "codex" | "kimi" | "opencode";
   claudeProjectDir: string | null;
   mtimeMs: number;
   size: number;
+  /** Pre-hydrated entry for database-backed providers (OpenCode). */
+  preBuilt?: SessionSearchEntry;
 }
 
 async function listSessionFileCandidates(
@@ -480,6 +483,23 @@ async function listSessionFileCandidates(
     } catch {}
   }
 
+  // OpenCode: sessions live in SQLite (`opencode.db`), already filtered to
+  // `projectDirs` with canonical path matching.
+  for (const oc of listOpenCodeSessionsForProjects(projectDirs)) {
+    const mtimeMs = Date.parse(oc.lastActivityAt);
+    candidates.push({
+      filePath: oc.filePath,
+      provider: "opencode",
+      claudeProjectDir: oc.projectDir,
+      mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0,
+      size: oc.fileSize,
+      preBuilt: {
+        ...oc,
+        provider: "opencode",
+      },
+    });
+  }
+
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return candidates;
 }
@@ -504,6 +524,11 @@ export async function listSessionsForProjects(
 
   const results: SessionSearchEntry[] = [];
   for (const candidate of candidates) {
+    if (candidate.preBuilt) {
+      results.push(candidate.preBuilt);
+      continue;
+    }
+    if (candidate.provider === "opencode") continue;
     const built = await buildEntry(
       candidate.filePath,
       candidate.provider,
@@ -556,13 +581,22 @@ export async function listSessionsForProjectsPaged(
   const entries: SessionSearchEntry[] = [];
   let skipped = 0;
   for (const candidate of candidates) {
-    const built = await buildEntry(
-      candidate.filePath,
-      candidate.provider,
-      candidate.claudeProjectDir,
-    );
+    let built: SessionSearchEntry | null;
+    if (candidate.preBuilt) {
+      built = candidate.preBuilt;
+    } else {
+      if (candidate.provider === "opencode") continue;
+      built = await buildEntry(
+        candidate.filePath,
+        candidate.provider,
+        candidate.claudeProjectDir,
+      );
+    }
     if (!built) continue;
-    if (candidate.provider === "codex" && !projectSet.has(built.projectDir)) {
+    if (
+      (candidate.provider === "codex" || candidate.provider === "kimi") &&
+      !projectSet.has(built.projectDir)
+    ) {
       continue;
     }
     if (skipped < offset) {

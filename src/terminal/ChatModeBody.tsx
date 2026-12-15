@@ -1,3 +1,4 @@
+import { failureHeadlineText, shownFailure } from "../toolbar/chat/FailureCard";
 import { useT } from "../i18n/useT";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { ManagerMark } from "../toolbar/ManagerMark";
@@ -26,13 +27,25 @@ function ManagerChatModeBody({ terminalId, agent }: { terminalId: string; agent:
   const openChat = useChatDockStore((s) => s.setOpen);
   const transcript = useManagerTranscript(terminalId);
   const pendingMove = usePendingManagerMove(terminalId);
+  const failure = transcript.running ? null : shownFailure(transcript);
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center nopan nodrag">
       <ManagerMark agent={agent} size={34} working={transcript.running} />
       <div className="text-[13px] font-medium text-[var(--text-primary)]">{t.chat_mode_tile_title}</div>
-      <div className="max-w-[22rem] text-[12px] leading-relaxed text-[var(--text-muted)]">
-        {pendingMove === "terminal" ? t.chat_move_pending_terminal : transcript.running ? t.chat_mode_tile_working : t.chat_mode_tile_body}
-      </div>
+      {failure ? (
+        // Its failure, on the tile too: the card with the ways out is in the chat.
+        <div className="max-w-[22rem] text-[12px] font-medium leading-relaxed" style={{ color: "var(--red)" }} role="status">
+          {failureHeadlineText(t, failure, findAgentAdapter(agent)?.displayName ?? agent)}
+        </div>
+      ) : transcript.running && transcript.retry ? (
+        <div className="max-w-[22rem] text-[12px] font-medium leading-relaxed" style={{ color: "var(--amber)" }} role="status">
+          {t.chat_tile_reconnecting}
+        </div>
+      ) : (
+        <div className="max-w-[22rem] text-[12px] leading-relaxed text-[var(--text-muted)]">
+          {pendingMove === "terminal" ? t.chat_move_pending_terminal : transcript.running ? t.chat_mode_tile_working : t.chat_mode_tile_body}
+        </div>
+      )}
       <div className="flex gap-2">
         <button
           type="button"
@@ -86,6 +99,8 @@ function SessionChatModeBody({ terminalId, agent, title, place }: { terminalId: 
 
   const far = scale < FAR_SCALE;
   const needsYou = transcript.approvals.length > 0 || transcript.questions.length > 0;
+  const failed = !needsYou && !transcript.running && !!(transcript.problem || transcript.failure);
+  const reconnecting = !needsYou && !failed && transcript.running && !!transcript.retry;
   const agentName = findAgentAdapter(agent)?.displayName ?? agent;
   return (
     <div ref={rootRef} className="relative flex min-h-0 flex-1 flex-col nopan nodrag nowheel cursor-auto">
@@ -97,15 +112,17 @@ function SessionChatModeBody({ terminalId, agent, title, place }: { terminalId: 
           <span
             className="inline-flex w-fit items-center gap-[0.35em] rounded-full px-[0.55em] py-[0.15em] text-[0.7em] font-medium"
             style={
-              needsYou
+              needsYou || reconnecting
                 ? { background: "color-mix(in srgb, var(--amber) 16%, transparent)", color: "var(--amber)" }
-                : transcript.running
+                : failed
+                  ? { background: "color-mix(in srgb, var(--red) 14%, transparent)", color: "var(--red)" }
+                  : transcript.running
                   ? { background: "color-mix(in srgb, var(--green) 14%, transparent)", color: "var(--green)" }
                   : { background: "color-mix(in srgb, var(--text-primary) 7%, transparent)", color: "var(--text-muted)" }
             }
           >
             <span aria-hidden="true" className="h-[0.4em] w-[0.4em] rounded-full bg-current" />
-            {needsYou ? t.nav_needs_you_word : transcript.running ? t.chat_working : t.chat_tile_idle}
+            {needsYou ? t.nav_needs_you_word : reconnecting ? t.chat_tile_reconnecting : failed ? t.chat_tile_failed : transcript.running ? t.chat_working : t.chat_tile_idle}
           </span>
           <span className="line-clamp-3 font-semibold leading-tight text-[var(--text-primary)]">{title}</span>
           <span className="truncate text-[0.7em] text-[var(--text-muted)]">{[place, agentName].filter(Boolean).join(" · ")}</span>

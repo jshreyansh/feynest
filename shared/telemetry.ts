@@ -123,6 +123,12 @@ export interface TerminalTelemetrySnapshot {
   last_meaningful_progress_at?: string;
   last_hook_error?: string;
   last_hook_error_details?: string;
+  /**
+   * A failure the agent printed in its terminal (T-107 step 3,
+   * shared/terminal-failure.ts): for agents with no hook that reports one.
+   * Gone once the person sends something or a new turn starts.
+   */
+  output_failure?: { kind: "signed_out" | "model_unavailable" | "out_of_quota" | "server_or_network"; line: string; at: string };
   /** The start of what the agent said as its last turn ended. Gone when the next one starts. */
   last_reply?: string;
   first_user_prompt?: string;

@@ -108,8 +108,45 @@ test("a node with no startedBy is treated as the user's", async () => {
   assert.deepEqual(closed, []);
 });
 
-test("a worker another agent started can be closed", async () => {
+test("a worker another agent started can be closed by the manager", async () => {
   const { deps, closed } = setup([terminal("w", "terminal:earlier-manager")]);
-  await closeNode(deps, MANAGER, { kind: "terminal", id: "w" });
+  await closeNode(deps, MANAGER, { kind: "terminal", id: "w" }, { isManager: true });
   assert.deepEqual(closed, [{ kind: "terminal", id: "w" }]);
+});
+
+test("a non-manager agent can close terminals and browsers it started itself", async () => {
+  const WORKER = "worker-1";
+  const { deps, closed } = setup([
+    browser("b-own", `terminal:${WORKER}`),
+    terminal("t-own", `terminal:${WORKER}`),
+  ]);
+  await closeNode(deps, WORKER, { kind: "browser", id: "b-own", reason: "done checking" }, { isManager: false });
+  await closeNode(deps, WORKER, { kind: "terminal", id: "t-own" }, { isManager: false });
+  assert.deepEqual(closed, [
+    { kind: "browser", id: "b-own", reason: "done checking" },
+    { kind: "terminal", id: "t-own" },
+  ]);
+});
+
+test("a non-manager agent cannot close nodes started by another agent or the user, even with force", async () => {
+  const WORKER = "worker-1";
+  const { deps, closed } = setup([
+    browser("b-other", `terminal:${MANAGER}`),
+    terminal("t-other", "terminal:worker-2"),
+    browser("b-user", "user"),
+  ]);
+  await rejectsWith(closeNode(deps, WORKER, { kind: "browser", id: "b-other", force: true }, { isManager: false }), 403, "not_owner");
+  await rejectsWith(closeNode(deps, WORKER, { kind: "terminal", id: "t-other", force: true }, { isManager: false }), 403, "not_owner");
+  await rejectsWith(closeNode(deps, WORKER, { kind: "browser", id: "b-user", force: true }, { isManager: false }), 403, "user_node");
+  await rejectsWith(closeNode(deps, WORKER, { kind: "terminal", id: WORKER }, { isManager: false }), 400, "self_target");
+  assert.deepEqual(closed, []);
+});
+
+test("a non-manager closing its own busy terminal still requires force", async () => {
+  const WORKER = "worker-1";
+  const { deps, closed } = setup([terminal("t-own", `terminal:${WORKER}`)], "busy");
+  await rejectsWith(closeNode(deps, WORKER, { kind: "terminal", id: "t-own" }, { isManager: false }), 409, "busy");
+  assert.equal(closed.length, 0);
+  await closeNode(deps, WORKER, { kind: "terminal", id: "t-own", force: true }, { isManager: false });
+  assert.equal(closed.length, 1);
 });

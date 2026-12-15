@@ -32,6 +32,7 @@ import type {
 } from "../shared/telemetry.ts";
 import type { SessionInfo } from "../shared/sessions.ts";
 import { draftAfterInput, terminalCompactBlocker, type TerminalCompactBlocker } from "../shared/context-size.ts";
+import { TerminalFailureScanner } from "../shared/terminal-failure.ts";
 import {
   CLAUDE_PRE_TOOL_USE_FALLBACK_MS,
   CODEX_PRE_TOOL_USE_AWAITING_INPUT_MS,
@@ -102,6 +103,10 @@ interface TerminalState {
   compactRequestedAtMs: number | null;
   sessionOffset: number;
   shellPid: number | null;
+  /** Registered as an agent's terminal, not a plain shell (T-107). */
+  agentTerminal: boolean;
+  /** Reads an agent terminal's output for failures it prints; made on first output. */
+  outputScanner: TerminalFailureScanner | null;
   snapshot: TerminalTelemetrySnapshot;
 }
 
@@ -114,6 +119,8 @@ interface RegisterTerminalInput {
   repoPath?: string;
   ptyId?: number | null;
   shellPid?: number | null;
+  /** It runs an agent (any but a plain shell): its output is read for failures it prints (T-107). */
+  agentTerminal?: boolean;
 }
 
 interface UpdateTerminalInput {
@@ -286,6 +293,11 @@ export function deriveTelemetryStatus(
 
   if (!snapshot.pty_alive) {
     return "exited";
+  }
+
+  // The agent printed that its turn failed (T-107): signed out, model, quota, service.
+  if (snapshot.output_failure) {
+    return "error";
   }
 
   if (
@@ -716,6 +728,7 @@ export class TelemetryService {
     state.snapshot.assignment_id =
       input.assignmentId ?? state.snapshot.assignment_id;
     state.snapshot.repo_path = input.repoPath ?? state.snapshot.repo_path;
+    if (input.agentTerminal !== undefined) state.agentTerminal = input.agentTerminal;
     if (input.ptyId !== undefined) {
       if (state.ptyId !== null && state.ptyId !== input.ptyId) {
         this.ptyToTerminal.delete(state.ptyId);
@@ -826,6 +839,8 @@ export class TelemetryService {
     const timestamp = at ?? isoNow(this.now);
     state.snapshot.last_input_at = timestamp;
     state.draftPending = draftAfterInput(state.draftPending, data);
+    // Sent something (Enter): the failure it printed is behind it.
+    if (state.snapshot.output_failure && /[\r\n]/.test(data)) state.snapshot.output_failure = undefined;
     this.appendEvent(state, timestamp, "pty", "pty_input", {
       bytes: data.length,
     });
@@ -870,6 +885,14 @@ export class TelemetryService {
     this.appendEvent(state, timestamp, "pty", "pty_output", {
       bytes: data.length,
     });
+    // An agent's terminal (never a plain shell): what it prints may say its turn failed (T-107).
+    if (state.agentTerminal || state.snapshot.provider !== "unknown") {
+      const found = (state.outputScanner ??= new TerminalFailureScanner()).feed(data);
+      if (found && state.snapshot.output_failure?.line !== found.line) {
+        state.snapshot.output_failure = { ...found, at: timestamp };
+        this.appendEvent(state, timestamp, "pty", "output_failure", { kind: found.kind, line: found.line });
+      }
+    }
     this.updateDerivedStatus(state);
   }
 
@@ -1259,6 +1282,7 @@ export class TelemetryService {
         if (enteringTurn && wasTurnComplete) {
           state.snapshot.turn_started_at = timestamp;
           // The last turn's error belonged to that turn.
+          state.snapshot.output_failure = undefined;
           state.snapshot.last_hook_error = undefined;
           state.snapshot.last_hook_error_details = undefined;
         }
@@ -1994,6 +2018,8 @@ export class TelemetryService {
       compactRequestedAtMs: null,
       sessionOffset: 0,
       shellPid: registration?.shellPid ?? null,
+      agentTerminal: registration?.agentTerminal ?? false,
+      outputScanner: null,
       snapshot: buildBaseSnapshot(
         registration ?? {
           terminalId,

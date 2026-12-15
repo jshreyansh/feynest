@@ -96,6 +96,8 @@ import { CanvasTourBar } from "./board/CanvasTourBar";
 import { pictureOfCanvas, readCanvas } from "./board/boardForAgents";
 import { addNote, noteById, notes, setNoteText } from "./board/notes";
 import { noteTitle } from "./board/noteStore";
+import { accessSet } from "./board/boardAccess";
+import { useBoardStore } from "./stores/boardStore";
 import type { CanvasArrangeLayout, CanvasArrangeScope, CanvasFocusMode, CanvasGuideNodeKind, CanvasTourStopInput } from "../shared/canvas-guide";
 import { columnOf } from "../shared/task";
 import { visibleCanvasCenter } from "./actions/dockActions";
@@ -1448,11 +1450,17 @@ export function App() {
         if (!existing) {
           return { ok: false, error: `No note "${opts.id}" exists on this canvas.` };
         }
+        const board = useBoardStore.getState();
+        const rawSticky = board.elements.find((el) => el.id === opts.id);
+        if (rawSticky && accessSet(rawSticky, board.elements) === "mine") {
+          return { ok: false, error: `Note "${existing.title}" is set to Only me, so agents can't edit it.` };
+        }
         const nextText = opts.append
           ? existing.text.trimEnd()
             ? `${existing.text.trimEnd()}\n\n${opts.body}`
             : opts.body
           : opts.body;
+        board.checkpoint();
         setNoteText(opts.id, nextText);
         const title = noteTitle(nextText);
         if (opts.open) {

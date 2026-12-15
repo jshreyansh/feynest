@@ -1,4 +1,5 @@
 import { codexUsage } from "./chat-usage";
+import { failureKindOf } from "./chat-failure";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep } from "./chat-events";
 import type { ChatJobPatch, ChatJobState } from "./chat-jobs";
 import { withMentions } from "./chat-attachments";
@@ -574,6 +575,44 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown, at?
           ...(durationMs !== undefined ? { durationMs } : {}),
         },
         ...offer,
+      ];
+    }
+    case "error": {
+      // Codex app-server emits `{ method: "error", params: { error: { message, additionalDetails, codexErrorInfo }, willRetry: true } }`
+      // while reconnecting (e.g. "Reconnecting... 1/5"). Fatal errors arrive via `turn/completed`.
+      if (params.willRetry !== true) return [];
+      const err = isObject(params.error) ? params.error : null;
+      const msg = typeof err?.message === "string" && err.message.trim()
+        ? err.message.trim()
+        : typeof params.message === "string" && params.message.trim()
+          ? params.message.trim()
+          : "";
+      const details = typeof err?.additionalDetails === "string" && err.additionalDetails.trim() && err.additionalDetails.trim() !== msg
+        ? err.additionalDetails.trim()
+        : "";
+      const raw = [msg, details].filter(Boolean).join(" — ") || undefined;
+      const count = msg ? /\b(\d+)\s*\/\s*(\d+)\b/.exec(msg) : null;
+      const attempt = count
+        ? Math.max(1, Number(count[1]))
+        : typeof params.attempt === "number" && Number.isFinite(params.attempt) && params.attempt > 0
+          ? Math.floor(params.attempt)
+          : 1;
+      const max = count
+        ? Math.max(1, Number(count[2]))
+        : typeof params.maxAttempts === "number" && Number.isFinite(params.maxAttempts) && params.maxAttempts > 0
+          ? Math.floor(params.maxAttempts)
+          : undefined;
+      const failureKind = failureKindOf(raw) ?? "server_or_network";
+      return [
+        {
+          kind: "retry",
+          status: "waiting",
+          source: "agent",
+          attempt,
+          ...(max !== undefined ? { max } : {}),
+          ...(raw ? { error: raw } : {}),
+          failureKind,
+        },
       ];
     }
     default:

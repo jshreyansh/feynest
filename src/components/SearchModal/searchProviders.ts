@@ -115,7 +115,7 @@ export function collectSyncResults(
 
 interface SessionIndexEntry {
   sessionId: string;
-  provider: "claude" | "codex" | "kimi";
+  provider: "claude" | "codex" | "kimi" | "opencode";
   projectDir: string;
   filePath: string;
   firstPrompt: string;

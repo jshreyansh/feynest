@@ -535,3 +535,64 @@ test("Antigravity audit fixes: MCP tool unwrapping, single-underscore names, bro
 
   d.stop();
 });
+
+// T-107: agy ends a turn its executor broke as end_turn; its log says what happened.
+test("a turn agy ends as a success but its log says broke is shown as the failure the log names", async () => {
+  let log = "I1214 starting\n";
+  const readLog = { size: () => log.length, since: (_path: string, from: number) => log.slice(from) };
+  const { child, events, d } = driver(null, { readLog });
+  await settle();
+  d.send("hi");
+  await settle();
+  // Written before this turn: not this turn's failure.
+  const prompt = child.written.find((m) => m.method === "session/prompt");
+  log += "E1214 13:22:58.100000 1 errorreport.go:282] failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532\n";
+  child.print({ jsonrpc: "2.0", id: prompt?.id, result: { stopReason: "end_turn" } });
+  await settle();
+  const ended = events.find((e): e is Extract<ChatEvent, { kind: "turn_ended" }> => e.kind === "turn_ended");
+  assert.equal(ended?.outcome, "error");
+  assert.equal(ended?.failure?.kind, "model_unavailable");
+  assert.match(ended?.error ?? "", /unknown model key MODEL_PLACEHOLDER_M532/);
+  d.stop();
+});
+
+test("an earlier turn's error in agy's log isn't blamed on a turn that went through", async () => {
+  const log = "E1214 13:00:00.000000 1 errorreport.go:282] agent executor error: generating and executing: 404 NOT_FOUND\n";
+  const readLog = { size: () => log.length, since: (_path: string, from: number) => log.slice(from) };
+  const { child, events, d } = driver(null, { readLog });
+  await settle();
+  d.send("hi");
+  await settle();
+  const prompt = child.written.find((m) => m.method === "session/prompt");
+  child.print({ jsonrpc: "2.0", method: "session/update", params: { sessionId: SESSION, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hello" } } } });
+  child.print({ jsonrpc: "2.0", id: prompt?.id, result: { stopReason: "end_turn" } });
+  await settle();
+  const ended = events.find((e): e is Extract<ChatEvent, { kind: "turn_ended" }> => e.kind === "turn_ended");
+  assert.equal(ended?.outcome, "success");
+  d.stop();
+});
+
+test("agy exiting 0 on its own is a failure; its sign-in chatter isn't given as the reason", async () => {
+  const { child, events } = driver();
+  await settle();
+  child.stderr.write("Not logged into Antigravity, using API key\n");
+  await settle();
+  child.emit("exit", 0, null);
+  await settle();
+  const exited = events.find((e): e is Extract<ChatEvent, { kind: "exited" }> => e.kind === "exited");
+  assert.equal(exited?.unexpected, true);
+  assert.equal(exited?.failure?.kind, "crashed");
+  assert.doesNotMatch(exited?.error ?? "", /Not logged into/);
+});
+
+test("a remembered agy model it no longer offers is not set; a notice says so", async () => {
+  const { child, events, d } = driver();
+  // As the engine does at launch: what was picked before is handed over before the session opens.
+  d.configure({ model: "MODEL_PLACEHOLDER_M532", effort: "low" });
+  await settle();
+  assert.ok(!child.written.some((m) => m.method === "session/set_config_option" && m.params.value === "MODEL_PLACEHOLDER_M532"));
+  assert.ok(child.written.some((m) => m.method === "session/set_config_option" && m.params.configId === "thought_level" && m.params.value === "low"));
+  const notice = events.find((e): e is Extract<ChatEvent, { kind: "notice" }> => e.kind === "notice");
+  assert.equal(notice?.model, "MODEL_PLACEHOLDER_M532");
+  d.stop();
+});

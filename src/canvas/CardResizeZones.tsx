@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   CORNER_ZONE,
   EDGE_ZONE,
@@ -10,6 +10,7 @@ import {
   type SizedRect,
 } from "./resizeZones";
 import { SizeReadout } from "./SizeReadout";
+import { beginCanvasDrag } from "./canvasDrag";
 
 interface Props {
   rect: SizedRect;
@@ -31,13 +32,18 @@ export function CardResizeZones({ rect, zoom, min, onResize }: Props) {
   const edge = EDGE_ZONE * inv;
   const corner = CORNER_ZONE * inv;
   const drag = useRef<{ dir: ResizeDir; x: number; y: number; start: SizedRect } | null>(null);
+  const endCanvasDragRef = useRef<(() => void) | null>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+
+  useEffect(() => () => endCanvasDragRef.current?.(), []);
 
   const begin = (dir: ResizeDir) => (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
+    endCanvasDragRef.current?.();
+    endCanvasDragRef.current = beginCanvasDrag();
     drag.current = { dir, x: e.clientX, y: e.clientY, start: rect };
     setSize({ w: rect.w, h: rect.h });
   };
@@ -51,6 +57,8 @@ export function CardResizeZones({ rect, zoom, min, onResize }: Props) {
   const end = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
     drag.current = null;
+    endCanvasDragRef.current?.();
+    endCanvasDragRef.current = null;
     setSize(null);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
   };

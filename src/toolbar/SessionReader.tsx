@@ -32,6 +32,7 @@ import {
   READER_TWO_COLUMN_MIN,
   accountIdOfSessionFile,
   agentOfSessionFile,
+  canForkAgent,
   filterTurns,
   mayBeRunningElsewhere,
   messageCount,
@@ -39,7 +40,9 @@ import {
   readerLayout,
   readerTitle,
   resumeCommand,
+  revealPathOfSessionFile,
   turnsOf,
+  type ResumableAgent,
 } from "./sessionReaderModel";
 import {
   closeChatSession,
@@ -182,7 +185,7 @@ function CloseSessionDialog({ running, onTerminal, onEnd, onCancel, t }: { runni
   );
 }
 
-function MoreMenu({ timeline, agent, t, onHidden }: { timeline: ReplayTimeline; agent: "claude" | "codex" | null; t: Dict; onHidden: () => void }) {
+function MoreMenu({ timeline, agent, t, onHidden }: { timeline: ReplayTimeline; agent: ResumableAgent | null; t: Dict; onHidden: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -227,7 +230,7 @@ function MoreMenu({ timeline, agent, t, onHidden }: { timeline: ReplayTimeline; 
             role="menuitem"
             className={item}
             onClick={() => {
-              void window.feynest.fs.reveal(timeline.filePath);
+              void window.feynest.fs.reveal(revealPathOfSessionFile(timeline.filePath));
               setOpen(false);
             }}
           >
@@ -516,7 +519,7 @@ function PastSession({ timeline, onClose, onLive, headerExtra }: { timeline: Rep
                 {turn.briefing ? t.reader_briefing : turn.text}
               </span>
             </button>
-            {target && !turn.briefing && (
+            {target && canForkAgent(agent) && !turn.briefing && (
               <button
                 type="button"
                 className="tc-rail-btn absolute right-1 top-1 hidden h-6 w-6 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] group-hover:inline-flex"
