@@ -4,6 +4,17 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-15
+
+### Added
+- **Host-Owned Agent Activity, Non-Blocking Watches & Auto-Wake (`T-108`)**: Managers and agents can now start workers with `spawn_terminal({ watch: true })` or attach `watch_node` / `unwatch_node` so Feynest wakes them automatically once a worker truly settles — freeing the manager to keep chatting with you instead of blocking or polling.
+- **Background Job Quiescence & Declaration (`report_background`)**: Feynest now separates active turns from running background work (`finite` builds vs. long-lived `service` dev servers, with automatic listening-port detection and an explicit `report_background` tool). Active builds hold "settled" wakes and prevent idle sleep or accidental non-forced closes, while dev servers settle immediately and are reported as left running.
+- **Unified Wake Outbox & Interrupt Recovery**: Task notices, `ask` answers, and node watches now share one host-owned outbox with episode deduplication, coalescing, busy/draft holding, Stop-resilience, and restart interruption reporting. ACP chats (Antigravity, OpenCode, custom ACP) also gain a **Send now** action to cut through a stuck or waiting turn.
+
+### Fixed
+- **Chat Visibility Across Telemetry, Wires & Node Close (`T-108`)**: Chat-mode agents now report real live runtime state, turn endings, approvals, and failures to telemetry and node events instead of appearing `exited`/`idle`, fixing premature `ask` cancellations and unsafe non-forced closes, and preserving wires and mailbox messages across Terminal ↔ Chat switches.
+- **Canvas `draw` File Keys, Arrows & Unified Layout**: `draw` now registers `key` for `type: "file"` items (images, videos, audio, PDFs, code/text, or any workdesk file) so arrows, pen marks, labels, `above`/`below`/`beside` placement, and `in` sections attach directly to files and pictures in the same call alongside agents, browsers, notes, tasks, and shapes, and existing canvas file tiles are reused cleanly.
+
 ## [0.51.0] - 2026-12-15
 
 ### Added
