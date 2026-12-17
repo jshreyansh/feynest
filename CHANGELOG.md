@@ -4,6 +4,15 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-17
+
+### Added
+- **Grid Panels (`T-111`)**: Pull any open tab (agent, terminal, browser, note, file, or task) out of the main pane into a live multi-pane grid. Drag tabs to any side (left, right, top, or bottom), reorder panels by their bar, drag dividers to resize, minimise individual panels (`–`) or **Gather all** back into tabs without reloading browsers or losing PTY/chat/note state, with horizontal & vertical tab navigation, light/dark themes, reduced-motion support, and layout persistence across restarts.
+
+### Fixed
+- **Browser Page Dark & Light Mode Rendering**: Fixed embedded browser pages (such as App Store Connect and other sites without explicit `<html>`/`<body>` backgrounds) letting Feynest's dark or light surface bleed through their transparent `<webview>` backdrop, causing unreadable black-on-dark or white-on-light text. Browser `<webview>` elements now isolate host `color-scheme` inheritance and paint an opaque backdrop matching each page's resolved `Canvas` color (`#ffffff` for light/standard pages, `#121212` for dark `color-scheme` pages), matching normal browser tabs across live views, Overview thumbnails, and Grid panel transitions.
+- **Grid Panel Idle CPU & Snapshot Memory**: Eliminated an idle `requestAnimationFrame` spin loop after minimising panels, freed cached browser snapshot PNGs after panel fade-out/detach, and ensured divider resize listeners clean up on unmount.
+
 ## [0.52.0] - 2026-12-15
 
 ### Added
