@@ -4,6 +4,17 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-18
+
+### Added
+- **Unified Composer Dock & Multi-Ask Triage (`T-114`)**: Replaced the stacked overlays above every chat's message box with a single `ComposerDock` (`Needs you` showing one front ask at a time with a `‹ 1 of N ▾ ›` grouped jump list and 1-line fold bar that auto-folds while typing or scrolled up, a compact 1-line `Queued` strip, and a quiet collapsible `Activity` rail for active tasks, parts/lanes, workers, subagents, shells, and monitors). Drafts and in-flight sending locks now sync across Manager Chat, SessionChat, the floating pill, Task cards, and the Notch Island, and multi-question forms send directly from the final step.
+- **Scoped Worker Delegation Alongside the Workdesk Manager (`T-115`)**: User-started agents can now directly spawn and manage their own coding workers (`claude`, `codex`, `antigravity`, `opencode`) at depth 1 under the shared aggregate worker cap, wire/prompt/watch/close their own spawned resources, hand off parts of their own task, and open multiple parallel `request_agent` approvals per task — with strict per-terminal credential binding, recursion depth guards, live parent permission-mode attenuation (blocking spawns from `plan`, `read-only`, or restricted parents), and workdesk-global controls kept strictly manager-only.
+- **Persistent PTY Workers Across Workdesk Switches (`T-116`)**: Switching to another workdesk now detaches renderer terminal views while keeping underlying PTY worker and shell processes alive in the main process, reattaching with buffered output intact on return without interrupting active task tries or starting duplicate processes. Deleting a workdesk or closing a tile still cleanly terminates its PTYs.
+
+### Fixed
+- **Questionnaire Resurrection & Duplicate Replies (`T-114`)**: Fixed Antigravity (`agy`), Claude, Codex, OpenCode, and custom ACP chats reopening answered questionnaires or queuing duplicate replies. Antigravity `1.6.0+` now uses native mid-turn `elicitation/create` forms with persisted replay hydration, backed by a per-run `ChatEngine` ask ledger (first-answer-wins settlement), `session/load` replay guards, and host wake/nudge holding while fallback questions are open.
+- **Multi-Chat Split-Pane Tray Isolation (`T-114`)**: Tasks merely created from one chat no longer stay pinned in its tray once another agent claims or hands them out, preventing duplicate trays across side-by-side chats while keeping genuinely shared tasks synchronized.
+
 ## [0.53.0] - 2026-12-17
 
 ### Added
