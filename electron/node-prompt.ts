@@ -1,3 +1,4 @@
+import { requireOwnedNode } from "./delegation-policy";
 import { findAgentAdapter } from "../shared/agent-adapters";
 
 /**
@@ -55,8 +56,8 @@ export const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
  * mind. A shell gets the text as-is: it would run the prefix as part of the
  * command (zsh: "bad pattern: [From").
  */
-export function managerPromptText(prompt: string, terminalType: string): string {
-  return findAgentAdapter(terminalType) ? `[From the workdesk manager] ${prompt}` : prompt;
+export function managerPromptText(prompt: string, terminalType: string, sender?: string): string {
+  return findAgentAdapter(terminalType) ? `[From ${sender ?? "the workdesk manager"}] ${prompt}` : prompt;
 }
 
 function fail(status: number, code: string, message: string): never {
@@ -80,7 +81,7 @@ export class NodePromptSender {
    * `managerId` must already have passed the workspace-manager gate; this
    * checks only the request itself.
    */
-  async send(managerId: string, body: unknown): Promise<SendPromptResult> {
+  async send(managerId: string, body: unknown, options: { isManager: boolean } = { isManager: true }): Promise<SendPromptResult> {
     const input = (body ?? {}) as Record<string, unknown>;
     const id = input.id;
     const prompt = input.prompt;
@@ -99,7 +100,7 @@ export class NodePromptSender {
       fail(400, "self_target", "That id is you. send_prompt_to_node is for talking to another terminal.");
     }
 
-    if (typeof key !== "string") return this.deliver(managerId, id, prompt);
+    if (typeof key !== "string") return this.deliver(managerId, id, prompt, options.isManager);
 
     this.sweep();
     const slot = `${managerId}\0${key}`;
@@ -109,7 +110,7 @@ export class NodePromptSender {
     }
     // Stored before anything in this call awaits, so a retry that races the
     // first call joins it instead of sending a second copy.
-    const result = this.deliver(managerId, id, prompt);
+    const result = this.deliver(managerId, id, prompt, options.isManager);
     this.sent.set(slot, { at: this.now(), result });
     // A failed send must stay retryable under the same key.
     result.catch(() => this.sent.delete(slot));
@@ -120,11 +121,13 @@ export class NodePromptSender {
     managerId: string,
     id: string,
     prompt: string,
+    isManager: boolean,
   ): Promise<SendPromptResult> {
     const node = await this.deps.findNode(id);
     if (!node) {
       fail(404, "not_found", `No node with id "${id}" on this canvas. Call list_nodes for current ids.`);
     }
+    if (!isManager) requireOwnedNode(managerId, node);
     if (node.kind !== "terminal") {
       fail(
         400,
@@ -136,7 +139,7 @@ export class NodePromptSender {
       fail(409, "not_running", `Terminal "${id}" is not running, so it can't take a prompt.`);
     }
 
-    const text = managerPromptText(prompt, node.terminalType);
+    const text = managerPromptText(prompt, node.terminalType, isManager ? undefined : `agent terminal:${managerId}`);
     const delivered = await this.deps.deliver({
       terminalId: id,
       ptyId: node.ptyId,

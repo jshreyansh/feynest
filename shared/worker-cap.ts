@@ -1,5 +1,5 @@
 /**
- * How many workers a workspace manager may have open at once (T3.4).
+ * How many agent-started workers the app may retain at once (T3.4).
  *
  * Only what a manager starts counts (spawn_terminal / spawn_browser), and only
  * while it is open: terminals and browsers you open yourself are never counted
@@ -45,7 +45,7 @@ export function workerCapMessage(kind: WorkerKind, open: number, limit: number):
   // "Started by agents", not "you started": the count includes workers an
   // earlier manager or another agent left open, and a manager told "yours"
   // concluded the limit was per manager (9 Oct).
-  return `Not opened: ${open} ${noun} worker${open === 1 ? "" : "s"} started by agents ${open === 1 ? "is" : "are"} already open (yours, and any an earlier manager or another agent left), and the limit on this machine is ${limit}. list_nodes shows each node's startedBy. Close one that's finished (close_node) and try again, or carry on with the ones you have. Terminals and browsers the user opened don't count.`;
+  return `Not opened: ${open} ${noun} worker${open === 1 ? "" : "s"} started by agents ${open === 1 ? "is" : "are"} already open (yours, and any an earlier manager or another agent left), and the limit on this machine is ${limit}. list_nodes shows each node's startedBy. Close one of your own that's finished (close_node), or ask the manager to release another tree's worker, and try again, or carry on with the ones you have. Terminals and browsers the user opened don't count.`;
 }
 
 /**

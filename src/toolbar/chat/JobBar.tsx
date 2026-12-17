@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AppWindow, ArrowUpRight, Bot, Check, ChevronDown, ChevronUp, Clock, Eye, Square, SquareCheck, Terminal, X, type LucideIcon } from "lucide-react";
+import { AppWindow, ArrowUpRight, Bot, Check, Clock, Eye, Square, SquareCheck, Terminal, X, type LucideIcon } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { classOfJob } from "../../../shared/agent-activity";
@@ -7,17 +7,16 @@ import { AgentOrbit } from "../../components/AgentOrbit";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { goToTerminal, openTask } from "../../tasks/taskActions";
 import { agentIcon } from "../agentIcons";
-import { canTile, FINISHED_SHOWN, itemDuration, lastLines, type BarCounts, type BarGroup, type BarItem, type BarKind } from "./jobBarModel";
-import { useJobBar, useJobBarUi, useRunningJobCount } from "./useJobBar";
-import { COMPOSER_DOWN_EVENT } from "./Composer";
+import { canTile, FINISHED_SHOWN, itemDuration, lastLines, type BarCounts, type BarGroup, type BarItem, type BarKind, type BarView } from "./jobBarModel";
+import { useJobBarUi, useRunningJobCount } from "./useJobBar";
 import "./jobBar.css";
 
 /**
- * The bar of background jobs on a chat's message box (T-3): what the agent
- * left running (its shells, monitors and sub-agents) and what this chat
- * started through Feynest (workers, board tasks). Closed it's one line of
- * counts; open, the jobs in groups, each with its last lines, Stop and Tile.
- * It reads only jobBarModel's items, so nothing here knows which agent it is.
+ * The background jobs above a chat's message box (T-3): what the agent left
+ * running (its shells, monitors and sub-agents) and the workers this chat
+ * started through Feynest. The dock's Activity (Activity.tsx) has them, as
+ * counts in its line and in groups when it's open. It reads only
+ * jobBarModel's items, so nothing here knows which agent it is.
  */
 
 type Dict = ReturnType<typeof useT>;
@@ -44,121 +43,47 @@ function groupHeading(group: BarGroup, items: readonly BarItem[], t: Dict): stri
   return labels.length > 0 ? labels.join(" · ") : t.jobBar.groups.delegated;
 }
 
-export function JobBar({
-  terminalId,
-  agent,
-  embedded = false,
-  skipWorkers,
-}: {
-  terminalId: string;
-  agent: string;
-  /** Its last line, inside the task tray, rather than a card of its own; the tray shows the tasks. */
-  embedded?: boolean;
-  /** Workers the tray already shows on a task. */
-  skipWorkers?: ReadonlySet<string>;
-}) {
+/** The jobs in groups, each with its last lines, Stop and Tile. */
+export function JobGroups({ view, terminalId, agent, now }: { view: BarView; terminalId: string; agent: string; now: number }) {
   const t = useT();
-  const open = useJobBarUi((s) => !!s.open[terminalId]);
-  const [now, setNow] = useState(() => Date.now());
-  const view = useJobBar(terminalId, now, embedded ? { withoutTasks: true, skipWorkers } : undefined);
-  const running = view.counts.running > 0;
-  const rootRef = useRef<HTMLDivElement>(null);
   const agentName = findAgentAdapter(agent)?.displayName ?? agent;
-  const setOpen = (next: boolean) => useJobBarUi.getState().setOpen(terminalId, next);
-
-  // Durations tick while it's open; closed, only "recent" needs the time.
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), open && running ? 1000 : 30_000);
-    return () => window.clearInterval(timer);
-  }, [open, running]);
-
-  // ↓ in an empty message box opens it.
-  const hidden = view.hidden;
-  useEffect(() => {
-    const box = rootRef.current?.closest("[data-composer]");
-    if (!box) return;
-    const onDown = (e: Event) => {
-      if (hidden) return;
-      e.preventDefault();
-      useJobBarUi.getState().setOpen(terminalId, !useJobBarUi.getState().open[terminalId]);
-    };
-    box.addEventListener(COMPOSER_DOWN_EVENT, onDown);
-    return () => box.removeEventListener(COMPOSER_DOWN_EVENT, onDown);
-  }, [terminalId, hidden]);
-
-  // Nothing left to show: it opens closed next time.
-  useEffect(() => {
-    if (hidden && useJobBarUi.getState().open[terminalId]) useJobBarUi.getState().setOpen(terminalId, false);
-  }, [hidden, terminalId]);
-
-  if (hidden) return null;
-  const total = view.groups.reduce((n, g) => n + g.items.length, 0) + view.folded;
-  const backToBox = () => (rootRef.current?.closest("[data-composer]")?.querySelector("textarea") as HTMLTextAreaElement | null)?.focus();
   return (
-    <div
-      ref={rootRef}
-      className={embedded ? "tc-jobs tc-tray-jobs" : "tc-behind tc-jobs"}
-      data-open={open || undefined}
-      role="region"
-      aria-label={t.jobBar.label}
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || !open) return;
-        e.stopPropagation();
-        setOpen(false);
-        backToBox();
-      }}
-    >
-      <button
-        type="button"
-        className="tc-jobs-line"
-        aria-expanded={open}
-        title={open ? t.jobBar.hide : t.jobBar.show}
-        onClick={() => setOpen(!open)}
-      >
-        {open ? <span className="tc-jobs-title">{t.jobBar.title(total)}</span> : <Counts counts={view.counts} t={t} />}
-        <span className="tc-jobs-chev" aria-hidden="true">
-          {open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-        </span>
-      </button>
-      {open && (
-        <div className="tc-jobs-list">
-          {view.groups.map(({ group, items }) => {
-            const heading = groupHeading(group, items, t);
-            return (
-              <section key={group} className="tc-jobs-group" aria-label={heading}>
-                <div className="tc-jobs-group-head">
-                  <span>{heading}</span>
-                  <span className="tc-jobs-n">{group === "finished" ? items.length + view.folded : items.length}</span>
-                  {group === "finished" && (
-                    <button type="button" className="tc-jobs-link" title={t.jobBar.clearHint} onClick={() => useJobBarUi.getState().dismiss(terminalId, view.finishedKeys)}>
-                      {t.jobBar.clear}
-                    </button>
-                  )}
-                </div>
-                {items.map((item) => (
-                  <JobRow key={item.key} item={item} terminalId={terminalId} agentName={agentName} now={now} t={t} />
-                ))}
-                {group === "finished" && view.folded > 0 && (
-                  <button type="button" className="tc-jobs-more" onClick={() => useJobBarUi.getState().setShowAll(terminalId, true)}>
-                    {t.jobBar.more(view.folded)}
-                  </button>
-                )}
-                {group === "finished" && view.folded === 0 && items.filter((i) => !i.failed).length > FINISHED_SHOWN && (
-                  <button type="button" className="tc-jobs-more" onClick={() => useJobBarUi.getState().setShowAll(terminalId, false)}>
-                    {t.jobBar.fewer}
-                  </button>
-                )}
-              </section>
-            );
-          })}
-        </div>
-      )}
+    <div className="tc-jobs-list">
+      {view.groups.map(({ group, items }) => {
+        const heading = groupHeading(group, items, t);
+        return (
+          <section key={group} className="tc-jobs-group" aria-label={heading}>
+            <div className="tc-jobs-group-head">
+              <span>{heading}</span>
+              <span className="tc-jobs-n">{group === "finished" ? items.length + view.folded : items.length}</span>
+              {group === "finished" && (
+                <button type="button" className="tc-jobs-link" title={t.jobBar.clearHint} onClick={() => useJobBarUi.getState().dismiss(terminalId, view.finishedKeys)}>
+                  {t.jobBar.clear}
+                </button>
+              )}
+            </div>
+            {items.map((item) => (
+              <JobRow key={item.key} item={item} terminalId={terminalId} agentName={agentName} now={now} t={t} />
+            ))}
+            {group === "finished" && view.folded > 0 && (
+              <button type="button" className="tc-jobs-more" onClick={() => useJobBarUi.getState().setShowAll(terminalId, true)}>
+                {t.jobBar.more(view.folded)}
+              </button>
+            )}
+            {group === "finished" && view.folded === 0 && items.filter((i) => !i.failed).length > FINISHED_SHOWN && (
+              <button type="button" className="tc-jobs-more" onClick={() => useJobBarUi.getState().setShowAll(terminalId, false)}>
+                {t.jobBar.fewer}
+              </button>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }
 
-/** The closed line: "Waiting on 1 · 2 shells 1 monitor 1 agent ✓ 3". */
-function Counts({ counts, t }: { counts: BarCounts; t: Dict }) {
+/** In a line: "Waiting on 1 · 2 shells 1 monitor 1 agent ✓ 3". */
+export function JobCounts({ counts, t }: { counts: BarCounts; t: Dict }) {
   const seg = (key: string, Icon: LucideIcon, n: number, word: string, tone: string) =>
     n > 0 ? (
       <span key={key} className="tc-jobs-seg" data-tone={tone}>

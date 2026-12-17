@@ -2,7 +2,7 @@ import type { ChatUsage } from "./chat-usage";
 import { DEFAULT_CONTEXT_POLICY, type ContextPolicy, type ContextControls, type Compaction } from "./chat-context";
 import { cutOffAll, patchJob, settleRunning, type ChatJob } from "./chat-jobs";
 import { classifyFailure, type ChatFailure, type ChatFailureKind } from "./chat-failure";
-import type { ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep, UsageWindow } from "./chat-events";
+import type { AskStamp, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep, UsageWindow } from "./chat-events";
 
 /**
  * The conversation on screen, built from chat events alone (T6.2).
@@ -39,6 +39,8 @@ export interface ChatUserMessage {
   /** Sent while a turn ran: it steered that turn rather than starting one. */
   steered?: boolean;
   attachments?: ChatAttachment[];
+  /** Request id of the ask this message answers; thread hides the duplicate bubble. */
+  answersAsk?: string;
 }
 
 /** A line in the conversation that isn't anyone's message: earlier turns summarized. */
@@ -81,6 +83,7 @@ export interface PendingApproval {
   toolName: string;
   input: unknown;
   toolCallId?: string;
+  ask?: AskStamp;
 }
 
 export interface ChatTranscript {
@@ -147,7 +150,24 @@ export interface PendingQuestion {
   questions: ChatQuestion[];
   /** Waits past the end of its turn; the next message answers or passes it. */
   afterTurn?: boolean;
+  toolCallId?: string;
+  ask?: AskStamp;
 }
+
+/** An approval or question waiting in a chat, as the engine holds it (T-114). */
+export type OpenAsk = {
+  /** `${terminalId}:${run}:${requestId}`: opaque identity for drafts and React keys. */
+  key: string;
+  terminalId: string;
+  requestId: string;
+  /** ISO, when it was asked. */
+  at: string;
+  /** The agent is held mid-turn until it's answered. */
+  blocking: boolean;
+} & (
+  | { kind: "question"; question: PendingQuestion }
+  | { kind: "approval"; approval: PendingApproval }
+);
 
 export const EMPTY_TRANSCRIPT: ChatTranscript = {
   usage: {}, contextPolicy: DEFAULT_CONTEXT_POLICY, contextControls: null, compaction: null, contextStale: false,
@@ -253,6 +273,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
             at: event.at,
             ...(steered ? { steered: true } : {}),
             ...(event.attachments?.length ? { attachments: event.attachments } : {}),
+            ...(event.answersAsk ? { answersAsk: event.answersAsk } : {}),
           },
         ],
       };
@@ -305,16 +326,51 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
     case "plan":
       return { ...t, plan: event.steps };
 
-    case "question_request":
-      if (t.questions.some((q) => q.requestId === event.requestId)) return t;
+    case "question_request": {
+      const existingIdx = t.questions.findIndex((q) => q.requestId === event.requestId);
+      if (existingIdx >= 0) {
+        const prev = t.questions[existingIdx];
+        const next: PendingQuestion = {
+          ...prev,
+          questions: event.questions.length > 0 ? event.questions : prev.questions,
+          ...(event.afterTurn ? { afterTurn: true } : {}),
+          ...(event.toolCallId ? { toolCallId: event.toolCallId } : {}),
+          ...(event.ask ? { ask: event.ask } : {}),
+        };
+        if (
+          next.afterTurn === prev.afterTurn &&
+          next.toolCallId === prev.toolCallId &&
+          next.ask === prev.ask &&
+          next.questions === prev.questions
+        ) {
+          return t;
+        }
+        const questions = t.questions.slice();
+        questions[existingIdx] = next;
+        return { ...t, ...(t.retry ? { retry: null } : {}), questions };
+      }
       return {
         ...t,
         ...(t.retry ? { retry: null } : {}),
-        questions: [...t.questions, { requestId: event.requestId, questions: event.questions, ...(event.afterTurn ? { afterTurn: true } : {}) }],
+        questions: [
+          ...t.questions,
+          {
+            requestId: event.requestId,
+            questions: event.questions,
+            ...(event.afterTurn ? { afterTurn: true } : {}),
+            ...(event.toolCallId ? { toolCallId: event.toolCallId } : {}),
+            ...(event.ask ? { ask: event.ask } : {}),
+          },
+        ],
       };
+    }
 
     case "question_settled":
-      return { ...t, questions: t.questions.filter((q) => q.requestId !== event.requestId) };
+      return {
+        ...t,
+        questions: t.questions.filter((q) => q.requestId !== event.requestId),
+        approvals: t.approvals.filter((a) => a.requestId !== event.requestId),
+      };
 
     case "capabilities":
       return { ...t, capabilities: { models: event.models, modes: event.modes } };
@@ -371,7 +427,11 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       );
 
     case "tool_result": {
-      const updated = updateToolCall(t, event.toolCallId, (p) => ({ ...p, status: event.isError ? "error" : "done", output: event.output }));
+      const updated = updateToolCall(t, event.toolCallId, (p) => {
+        // Don't let a late empty ACP `completed` update wipe structured answers already recorded on the card.
+        const keepOutput = !event.isError && !event.output && p.status !== "running" && typeof p.output === "string" && p.output.length > 0;
+        return { ...p, status: event.isError ? "error" : "done", output: keepOutput ? p.output : event.output };
+      });
       return updated.retry ? { ...updated, retry: null } : updated;
     }
 
@@ -385,12 +445,23 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         ...(t.retry ? { retry: null } : {}),
         approvals: [
           ...t.approvals,
-          { requestId: event.requestId, toolName: event.toolName, input: event.input, ...(event.toolCallId ? { toolCallId: event.toolCallId } : {}) },
+          {
+            requestId: event.requestId,
+            toolName: event.toolName,
+            input: event.input,
+            ...(event.toolCallId ? { toolCallId: event.toolCallId } : {}),
+            ...(event.ask ? { ask: event.ask } : {}),
+          },
         ],
       };
 
     case "approval_settled":
-      return { ...t, approvals: t.approvals.filter((a) => a.requestId !== event.requestId) };
+      // Codex settles all server requests (including questions) via approval_settled.
+      return {
+        ...t,
+        approvals: t.approvals.filter((a) => a.requestId !== event.requestId),
+        questions: t.questions.filter((q) => q.requestId !== event.requestId),
+      };
 
     case "turn_ended": {
       const current = currentAssistant(t);
@@ -398,6 +469,8 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       // A failure stays until something goes through; housekeeping (a
       // compaction Feynest asked for) going through says nothing about it.
       const problem = failure ?? (event.outcome === "success" && !event.housekeeping ? null : t.problem);
+      const survivingQuestions = event.outcome === "success" ? t.questions.filter((q) => q.afterTurn) : [];
+      const waitingToolIds = new Set(survivingQuestions.map((q) => q.toolCallId).filter((id): id is string => typeof id === "string"));
       const settle = (m: ChatAssistantMessage): ChatAssistantMessage => ({
         ...m,
         done: true,
@@ -406,22 +479,28 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         ...(failure ? { failure } : {}),
         ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
         // Whatever was still streaming stops where it is; a tool call that
-        // never got its result ran out with the turn.
+        // never got its result ran out with the turn (except an open afterTurn question card).
         parts: m.parts.map((p) =>
-          p.type === "tool" ? (p.status === "running" ? { ...p, status: event.outcome === "success" ? "done" : "error" } : p) : { ...p, done: true },
+          p.type === "tool"
+            ? p.status === "running"
+              ? waitingToolIds.has(p.callId)
+                ? p
+                : { ...p, status: event.outcome === "success" ? "done" : "error" }
+              : p
+            : { ...p, done: true },
         ),
       });
       if (current) {
         const messages = t.messages.slice();
         messages[current.index] = settle(current.message);
-        return { ...t, messages, running: false, problem, retry: null, approvals: [], questions: t.questions.filter((q) => q.afterTurn) };
+        return { ...t, messages, running: false, problem, retry: null, approvals: [], questions: survivingQuestions };
       }
       // A turn that produced nothing still ends, and an error says why.
       if (event.outcome !== "success") {
         const empty: ChatAssistantMessage = settle({ role: "assistant", id: `a${++assistantSeq}`, parts: [], done: false });
-        return { ...t, messages: [...t.messages, empty], running: false, problem, retry: null, approvals: [], questions: t.questions.filter((q) => q.afterTurn) };
+        return { ...t, messages: [...t.messages, empty], running: false, problem, retry: null, approvals: [], questions: survivingQuestions };
       }
-      return { ...t, running: false, problem, retry: null, approvals: [], questions: t.questions.filter((q) => q.afterTurn) };
+      return { ...t, running: false, problem, retry: null, approvals: [], questions: survivingQuestions };
     }
 
     case "history": {

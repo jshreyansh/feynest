@@ -1,6 +1,6 @@
 import { brokenProcess, classifyFailure, isStaleModel, staleModelNotice, unexpectedExit, type ChatFailure } from "../../shared/chat-failure";
 import { randomUUID } from "node:crypto";
-import type { ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
+import type { ChatAnswers, ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
 import { acpUsage } from "../../shared/chat-usage";
 import { approvalWhat } from "../../shared/chat-stream-codex";
 import {
@@ -11,6 +11,7 @@ import {
   acpConfigChanges,
   acpPermissionOutcome,
   acpPrompt,
+  acpQuestionToolOutput,
   acpStopOutcome,
   acpTurnEnded,
   createAcpStreamState,
@@ -80,6 +81,14 @@ export interface AcpFlavorHooks {
     writeMessage: (message: Record<string, unknown>) => void,
     state: AcpStreamState,
   ) => boolean;
+  /** Optional flavor handler for native mid-turn questions (e.g. Antigravity `elicitation/create`). Return null to fall through. */
+  answerQuestion?: (requestId: string, answers: ChatAnswers | null, state: AcpStreamState) => "sent" | "gone" | null;
+  /** Cancels any flavor-owned open questions on Stop / interrupt / exit. */
+  cancelQuestions?: (state: AcpStreamState) => void;
+  /** Called after an `ask_question` call is answered so the flavor can persist structured answers for reload replay. */
+  onQuestionAnswered?: (sessionId: string | null, toolCallId: string, output: string, hasSecret: boolean) => void;
+  /** Post-processes replayed `session/load` history events (e.g. hydrating persisted `ask_question` answers). */
+  onHydrateReplay?: (history: ChatEvent[], sessionId: string) => ChatEvent[];
   /** Called after `session/new` or `session/load` succeeds, before releasing queued prompts. */
   onSessionReady?: (ctx: {
     initResult: Record<string, unknown>;
@@ -289,7 +298,15 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   const prompt = async (text: string, attachments: readonly ChatAttachment[]) => {
     running = true;
     state.lastReply = "";
-    state.asyncQuestions.clear();
+    // Any remaining fallback async questions are superseded by the new prompt (never wipe state.askedCalls!).
+    if (state.asyncQuestions.size > 0) {
+      for (const [requestId, asked] of state.asyncQuestions) {
+        const call = state.askedCalls.get(asked.toolCallId);
+        if (call) call.settled = true;
+        options.emit({ kind: "question_settled", requestId, outcome: "answered" });
+      }
+      state.asyncQuestions.clear();
+    }
     sawCompactedInTurn = false;
     const compacting = text === "/compact";
     const preTokens = compacting ? lastContextUsed : null;
@@ -430,6 +447,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     if (exited) return;
     exited = true;
     resolveExited();
+    flavor.cancelQuestions?.(state);
     flavor.onDispose?.("error");
     options.emit(stopping ? { kind: "exited", code: null, error: error.message } : brokenProcess(error.message));
   });
@@ -437,6 +455,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     if (exited) return;
     exited = true;
     resolveExited();
+    flavor.cancelQuestions?.(state);
     flavor.onDispose?.("exit");
     for (const resolve of pending.values()) resolve({ error: { message: `${flavor.name} exited.` } });
     pending.clear();
@@ -456,14 +475,20 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     let opened: AcpRpcReply;
     if (options.sessionId) {
       replay = [];
+      state.replaying = true;
       const loadExtras = flavor.sessionLoadExtras?.(initResult, options);
       opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers, ...(loadExtras ?? {}) });
       const history = replay;
       replay = null;
-      if (opened.error) return fail(`${flavor.name} couldn't open session ${options.sessionId}: ${opened.error.message ?? "unknown error"}`);
+      if (opened.error) {
+        state.replaying = false;
+        return fail(`${flavor.name} couldn't open session ${options.sessionId}: ${opened.error.message ?? "unknown error"}`);
+      }
       if (state.inTurn || state.user) history.push(...acpTurnEnded(state, "success"));
+      state.replaying = false;
       state.sessionId = options.sessionId;
-      options.emit({ kind: "history", events: history });
+      const hydrated = flavor.onHydrateReplay ? flavor.onHydrateReplay(history, options.sessionId) : history;
+      options.emit({ kind: "history", events: hydrated });
     } else {
       const extras = flavor.sessionNewExtras?.(initResult, options);
       opened = await request("session/new", { cwd: options.cwd, mcpServers, ...(extras ?? {}) });
@@ -518,10 +543,11 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   const cancelPendingPermissions = () => {
     for (const [requestId, ask] of state.permissions) {
       writeMessage({ id: ask.rpcId, result: { outcome: { outcome: "cancelled" } } });
-      options.emit({ kind: "approval_settled", requestId });
+      options.emit({ kind: "approval_settled", requestId, outcome: "cancelled" });
     }
     state.permissions.clear();
     asking.clear();
+    flavor.cancelQuestions?.(state);
   };
 
   const interrupt = () => {
@@ -556,37 +582,51 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     interrupt,
     answer: (requestId, decision, note) => {
       if (requestId.startsWith(ACP_PLAN_PREFIX)) {
-        options.emit({ kind: "approval_settled", requestId });
+        options.emit({ kind: "approval_settled", requestId, outcome: "answered" });
         if (decision !== "deny") implementTimer = setTimeout(() => void implementPlan(), 400);
         else if (note?.trim()) {
           options.emit({ kind: "user_message", id: randomUUID(), text: note.trim(), at: new Date().toISOString() });
           send(note.trim(), []);
         }
-        return;
+        return "sent";
       }
       const info = asking.get(requestId);
       asking.delete(requestId);
       const ask = state.permissions.get(requestId);
-      if (!ask) return;
+      if (!ask) return "gone";
       state.permissions.delete(requestId);
       const hasNativeAlways = ask.options.some((o) => o.kind === "allow_always");
       if (decision === "allow_always" && !hasNativeAlways && info && acpFullAccessAllows(info.toolCall, info.toolName)) {
         alwaysAllowed.add(acpAllowKey(info.toolName, info.input));
       }
       writeMessage({ id: ask.rpcId, result: acpPermissionOutcome(ask.options, decision) });
-      options.emit({ kind: "approval_settled", requestId });
+      options.emit({ kind: "approval_settled", requestId, outcome: "answered" });
+      return "sent";
     },
     answerQuestion: (requestId, answers) => {
-      if (!requestId.startsWith(ACP_QUESTION_PREFIX)) return;
+      const handled = flavor.answerQuestion?.(requestId, answers, state);
+      if (handled !== null && handled !== undefined) return handled;
+      if (!requestId.startsWith(ACP_QUESTION_PREFIX)) return "gone";
       const asked = state.asyncQuestions.get(requestId);
-      if (!asked) return;
+      if (!asked) return "gone";
+      // Never queue a fallback answer behind a running turn: it could hijack a later question.
+      if (running || !ready) return "gone";
       state.asyncQuestions.delete(requestId);
-      options.emit({ kind: "question_settled", requestId });
-      const reply = answers ? acpAsyncQuestionReply(asked.questions, answers) : null;
-      if (reply) {
-        options.emit({ kind: "user_message", id: randomUUID(), text: reply, at: new Date().toISOString() });
-        send(reply, []);
+      const output = JSON.stringify(acpQuestionToolOutput(asked.questions, answers));
+      const call = state.askedCalls.get(asked.toolCallId);
+      if (call) {
+        call.settled = true;
+        call.answeredOutput = output;
       }
+      flavor.onQuestionAnswered?.(state.sessionId, asked.toolCallId, output, asked.questions.some((q) => q.secret));
+      options.emit({ kind: "question_settled", requestId, outcome: answers === null ? "skipped" : "answered" });
+      options.emit({ kind: "tool_result", toolCallId: asked.toolCallId, isError: false, output });
+      const reply = acpAsyncQuestionReply(asked.questions, answers);
+      if (reply) {
+        options.emit({ kind: "user_message", id: randomUUID(), text: reply, at: new Date().toISOString(), answersAsk: requestId });
+        void prompt(reply, []);
+      }
+      return "sent";
     },
     configure: (change) => {
       chosen = { ...chosen, ...change };

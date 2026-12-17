@@ -629,7 +629,9 @@ test("an agent that isn't the manager asks for another; only Go ahead does it, o
   const r = x.get(task.id).requests[0];
   assert.deepEqual([columnOf(x.get(task.id)), r.kind, r.text, r.does], ["needs", "approve", "Open Codex and ask it: “hi”", { open: "codex", name: "Codex", message: "hi", answer: true }]);
   assert.equal(x.reach.length, 0, "nothing until you say so");
-  await assert.rejects(ask(), /asked for one already/);
+  const parallel = await ask({ message: "Independent review" }) as { asked: string };
+  assert.equal(x.get(task.id).requests.length, 2);
+  await x.runner.agentWithdraw("a", task.id, parallel.asked);
   // Two presses at once open one.
   let release = () => {};
   x.w.hold = new Promise<void>((go) => (release = go));
@@ -674,8 +676,8 @@ test("what can be asked for: an agent, on this workdesk, not wired yet, by one o
   const ask = (by: string, over: object) => x.runner.agentRequest(by, task.id, { message: "hi", ...over });
   await assert.rejects(ask("a", { open: "codex" }), /take_part first/);
   await x.give(task.id);
-  await assert.rejects(ask("a", { open: "shell" }), /Only an agent/);
-  await assert.rejects(ask("a", { open: "gemini" }), /Only an agent/);
+  await assert.rejects(ask("a", { open: "shell" }), /answer: false/);
+  await assert.rejects(ask("a", { open: "gemini" }), /Choose claude/);
   await assert.rejects(ask("a", {}), /one of them/);
   await assert.rejects(ask("a", { open: "codex", to: "b" }), /one of them/);
   await assert.rejects(ask("a", { open: "codex", message: " " }), /Say what/);
@@ -945,7 +947,7 @@ test("closed-window task lookup uses saved names and folders but main's live PTY
     { id: "worker", type: "claude", title: "claude", agentName: "Reviewer", customTitle: "My reviewer", ptyId: 888 },
     { id: "opened", type: "claude", title: "claude", origin: "agent", parentTerminalId: "mgr" },
   ] }] }] } }] } };
-  assert.deepEqual(taskTerminalFromSnapshot(snapshot, "worker", 7), { id: "worker", type: "claude", name: "My reviewer", workdesk: "desk", worktree: "/repo", ptyId: 7, manager: false, here: true, openedBy: null });
+  assert.deepEqual(taskTerminalFromSnapshot(snapshot, "worker", 7), { id: "worker", type: "claude", name: "My reviewer", workdesk: "desk", worktree: "/repo", ptyId: 7, manager: false, here: true, openedBy: null, origin: "user", autoApprove: false, delegationRootId: undefined, delegationDepth: undefined });
   assert.equal(taskTerminalFromSnapshot(snapshot, "opened", null)?.openedBy, "mgr", "who opened it, for who's told when its task comes back");
   const manager = taskTerminalFromSnapshot(snapshot, "mgr", null)!;
   assert.equal(manager.manager, true);
@@ -975,4 +977,41 @@ test("lessons on an intermediate task part wait for a task report", async t => {
   assert.equal(result.curation.state, "deferred");
   assert.equal(x.get(task.id).parts[0].state, "done");
   assert.equal(x.w.curated.length, 0);
+});
+
+test("a whole-task owner delegates only named unheld parts to its own workers", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make({ parts: ["API", "UI"] });
+  await x.give(task.id);
+  x.terminals.set("b", { ...x.terminals.get("b")!, openedBy: "a" });
+  await x.runner.agentHandOver("a", task.id, { terminal: "b", part: "API" });
+  const current = x.get(task.id);
+  const api = current.parts.find((p) => p.text === "API")!;
+  assert.equal(api.terminal, "b");
+  assert.ok(current.tries.some((attempt) => attempt.terminal === "a" && attempt.part === null && attempt.state !== "stopped"));
+  await assert.rejects(x.runner.agentHandOver("a", task.id, { terminal: "b" }), (e: any) => e.status === 403);
+  await assert.rejects(x.runner.agentHandOver("a", task.id, { terminal: "m", part: "UI" }), (e: any) => e.status === 403);
+  await assert.rejects(x.runner.agentHandOver("a", task.id, { terminal: "b", part: "UI", elsewhere: true }), (e: any) => e.status === 403);
+  await assert.rejects(x.runner.agentHandOver("b", task.id, { terminal: "a", part: "UI" }), (e: any) => e.status === 403);
+  x.terminals.set("c", { ...x.terminals.get("b")!, id: "c", openedBy: "a" });
+  await assert.rejects(x.runner.agentHandOver("a", task.id, { terminal: "c", part: "API" }), (e: any) => e.status === 403);
+});
+
+test("parallel worker requests settle independently out of order and permit approved shells", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make();
+  await x.give(task.id);
+  await x.turn("a", { turn_state: "in_turn" });
+  const first = await x.runner.agentRequest("a", task.id, { open: "codex", message: "Review API" }) as { asked: string };
+  const second = await x.runner.agentRequest("a", task.id, { open: "claude", message: "Review UI" }) as { asked: string };
+  const shell = await x.runner.agentRequest("a", task.id, { open: "shell", message: "Inspect build output", answer: false }) as { asked: string };
+  assert.equal(x.get(task.id).requests.length, 3);
+  await x.runner.answer("w", task.id, second.asked, "Go ahead", "user");
+  assert.equal(x.get(task.id).requests.length, 2);
+  assert.equal(x.reach.length, 1);
+  assert.deepEqual(x.reach[0].what, { open: "claude", name: "Claude Code", message: "Review UI", answer: true });
+  await x.runner.answer("w", task.id, shell.asked, "Go ahead", "user");
+  assert.equal(x.reach.length, 2);
+  await x.runner.answer("w", task.id, first.asked, "Don't", "user");
+  assert.equal(x.get(task.id).requests.length, 0);
 });

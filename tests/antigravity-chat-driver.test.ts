@@ -474,7 +474,12 @@ test("Antigravity audit fixes: MCP tool unwrapping, single-underscore names, bro
   assert.equal((evalAsk.input as Record<string, unknown>).expression, "1+1");
   assert.equal((evalAsk.input as Record<string, unknown>).id, "test");
 
-  // ask_question emits afterTurn question_request and answerQuestion sends the follow-up prompt.
+  // ask_question fallback emits afterTurn question_request when the turn ends cleanly,
+  // and answerQuestion sends the follow-up prompt without reopening on Turn 2's late updates.
+  const promptReq = () => child.written.filter((m) => m.method === "session/prompt").at(-1)!;
+  d.send("Ask me a color");
+  await settle();
+  const turn1Prompt = promptReq();
   child.print({
     jsonrpc: "2.0",
     method: "session/update",
@@ -494,17 +499,38 @@ test("Antigravity audit fixes: MCP tool unwrapping, single-underscore names, bro
     },
   });
   await settle();
+  assert.equal(events.filter((e) => e.kind === "question_request").length, 0, "tool_call alone must not open a card before end_turn or elicitation/create");
+  // End Turn 1 cleanly while ask_question is still unfinished -> fallback afterTurn card opens.
+  child.print({ jsonrpc: "2.0", id: turn1Prompt.id, result: { stopReason: "end_turn" } });
+  await settle();
   const qReq = events.find((e): e is Extract<ChatEvent, { kind: "question_request" }> => e.kind === "question_request")!;
-  assert.ok(qReq, "ask_question should emit a question_request");
+  assert.ok(qReq, "ask_question should emit a fallback question_request on end_turn");
   assert.equal(qReq.afterTurn, true);
+  assert.equal(qReq.toolCallId, "call_q1");
   assert.equal(qReq.questions[0].question, "Pick a color?");
   assert.deepEqual(qReq.questions[0].options, [{ label: "Brass", recommended: true }, { label: "Sage" }]);
 
-  d.answerQuestion(qReq.requestId, { [qReq.questions[0].id]: ["Brass"] });
+  assert.equal(d.answerQuestion(qReq.requestId, { [qReq.questions[0].id]: ["Brass"] }), "sent");
   await settle();
   assert.ok(events.some((e) => e.kind === "question_settled" && e.requestId === qReq.requestId));
-  const followUp = child.written.filter((m) => m.method === "session/prompt").at(-1)!;
+  const followUp = promptReq();
   assert.deepEqual(followUp.params.prompt, [{ type: "text", text: "Brass" }]);
+
+  // Turn 2 start: agy sends late tool_call_update (in_progress then completed) for the SAME call_q1.
+  // Must NOT reopen question_request or emit a second tool card!
+  child.print({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId: SESSION, update: { sessionUpdate: "tool_call_update", toolCallId: "call_q1", name: "ask_question", status: "in_progress" } },
+  });
+  child.print({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId: SESSION, update: { sessionUpdate: "tool_call_update", toolCallId: "call_q1", name: "ask_question", status: "completed" } },
+  });
+  await settle();
+  assert.equal(events.filter((e) => e.kind === "question_request").length, 1, "late Turn 2 update must never reopen answered ask_question");
+  assert.equal(events.filter((e) => e.kind === "block_start" && e.toolCallId === "call_q1").length, 1, "late Turn 2 update must never emit a duplicate tool card");
 
   // 4. withMemoryBrief skips MCP brief file when memoryDeliveredByProtocol is true.
   const agyAdapter = findAgentAdapter("antigravity")!;

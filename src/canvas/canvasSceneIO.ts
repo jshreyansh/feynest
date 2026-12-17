@@ -35,6 +35,7 @@ import { useStashStore } from "../stores/stashStore";
 import { useTerminalRuntimeStateStore } from "../stores/terminalRuntimeStateStore";
 import {
   destroyAllTerminalRuntimes,
+  detachAllTerminalRuntimes,
   serializeAllTerminalRuntimeBuffers,
 } from "../terminal/terminalRuntimeStore";
 import { clearTerminalGeometryRegistry } from "../terminal/terminalGeometryRegistry";
@@ -148,17 +149,25 @@ export function captureLiveCanvasScene(): SceneDocument {
 }
 
 /**
- * Apply a SceneDocument to the live stores. Mirrors restoreWorkspaceSnapshot
- * but stays in this module so the canvas-switch path can be tuned
- * independently if we later teach it to keep PTYs alive across switches.
+ * Apply a SceneDocument to the live stores. By default (workdesk switches and
+ * reloads), renderer terminal runtimes are detached while keeping main-process
+ * PTYs alive so background workers keep running and reattach on return (T-116).
+ * Pass `{ destroyExisting: true }` when deleting the active workdesk.
  */
-export function applyCanvasSceneToLive(scene: SceneDocument) {
+export function applyCanvasSceneToLive(
+  scene: SceneDocument,
+  options?: { destroyExisting?: boolean },
+) {
   const restored = sceneDocumentToLegacyState(scene);
   const restoredProjects = mergeStashedTerminalsIntoProjects(
     restored.projects,
     restored.stashedTerminals,
   );
-  destroyAllTerminalRuntimes();
+  if (options?.destroyExisting) {
+    destroyAllTerminalRuntimes();
+  } else {
+    detachAllTerminalRuntimes();
+  }
   useTerminalRuntimeStateStore.getState().reset();
   clearTerminalGeometryRegistry();
   clearSceneSelection();

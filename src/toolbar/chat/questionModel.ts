@@ -1,4 +1,4 @@
-import type { ChatAnswers, ChatQuestion } from "../../../shared/chat-events";
+import { CHAT_ANSWER_LIMITS, type ChatAnswers, type ChatQuestion } from "../../../shared/chat-events";
 
 /**
  * A question being answered in the chat: what's picked, and an answer in
@@ -47,13 +47,21 @@ export function skipStep(
   return Object.keys(answers).length > 0 ? { submit: answers } : { skipAll: true };
 }
 
-/**
- * Where the form goes after question `index`: the next question, then a
- * review of every answer when there are several, else submit.
- */
-export function stepAfter(index: number, total: number): { question: number } | "review" | "submit" {
-  if (index < total - 1) return { question: index + 1 };
-  return total > 1 ? "review" : "submit";
+/** Where the form goes after question `index`: the next one, or, from the last, straight to sending. */
+export function stepAfter(index: number, total: number): { question: number } | "submit" {
+  return index < total - 1 ? { question: index + 1 } : "submit";
+}
+
+/** What an answer can't be: more picks, or longer, than the agent's side takes. */
+export function answerProblem(questions: readonly ChatQuestion[], drafts: readonly QuestionDraft[]): { index: number; problem: "too_many" | "too_long" } | null {
+  for (const [index, question] of questions.entries()) {
+    const draft = drafts[index];
+    if (!draft) continue;
+    const answer = answerOf(question, draft);
+    if (answer.length > CHAT_ANSWER_LIMITS.maxPicks) return { index, problem: "too_many" };
+    if (answer.some((a) => a.length > CHAT_ANSWER_LIMITS.maxAnswerChars)) return { index, problem: "too_long" };
+  }
+  return null;
 }
 
 export interface Receipt {

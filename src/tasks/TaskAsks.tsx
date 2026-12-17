@@ -6,7 +6,9 @@ import { GO_AHEAD, canResume, carriesOn, isActive, tryOf, type TaskRequest } fro
 import { AskButton, AskFoot, AskHead, AskReply, AskWords } from "../components/ask/AskCard";
 import { findTerminal } from "../actions/terminalLookup";
 import { answerChatQuestion, answerManagerApproval, configureChat } from "../actions/managerChatMode";
-import { useManagerTranscript } from "../stores/managerChatStore";
+import { useManagerChatStore, useManagerTranscript } from "../stores/managerChatStore";
+import { settleChatAsk, useAskStore } from "../stores/askStore";
+import { openAsksOf } from "../toolbar/chat/dockModel";
 import { ApprovalCards } from "../toolbar/chat/ChatThread";
 import { canSwitchToAuto } from "../toolbar/chat/composerSettingsModel";
 import { QuestionForm } from "../toolbar/chat/QuestionForm";
@@ -194,26 +196,37 @@ export function AgentAsk({ terminal, byName, text, meta }: { terminal: string | 
   const chat = terminal ? !!findTerminal(terminal)?.terminal.chatMode : false;
   const agent = terminal ? (findTerminal(terminal)?.terminal.type ?? "") : "";
   const transcript = useManagerTranscript(chat ? terminal : null);
-  if (chat && terminal && transcript.approvals.length > 0)
+  const early = useManagerChatStore((s) => (chat && terminal ? s.earlyAsks[terminal] : undefined));
+  const asks = chat && terminal ? openAsksOf(terminal, transcript, early) : [];
+  const first = asks[0] ?? null;
+  const busy = useAskStore((s) => (first ? !!s.sending[first.key] : false));
+  const problem = useAskStore((s) => (first ? s.problems[first.key] ?? null : null));
+  if (first && first.kind === "approval")
     return (
       <ApprovalCards
         inline
-        approvals={transcript.approvals}
+        approvals={[first.approval]}
         agent={agent}
-        onAnswer={(id, decision, note) => void answerManagerApproval(terminal, id, decision, note)}
-        onPlanMode={(mode) => void configureChat(terminal, { mode })}
-        onSwitchToAuto={canSwitchToAuto(transcript) ? () => void configureChat(terminal, { mode: "auto" }) : undefined}
+        busy={busy}
+        problem={problem}
+        onAnswer={(id, decision, note) => settleChatAsk(first, () => answerManagerApproval(first.terminalId, id, decision, note))}
+        onPlanMode={(mode) => void configureChat(first.terminalId, { mode })}
+        onSwitchToAuto={canSwitchToAuto(transcript) ? () => void configureChat(first.terminalId, { mode: "auto" }) : undefined}
+        onFollowUp={(followUp) => useManagerChatStore.getState().enqueue(first.terminalId, followUp, [])}
       />
     );
-  if (chat && terminal && transcript.questions[0])
+  if (first && first.kind === "question")
     return (
       <QuestionForm
-        key={transcript.questions[0].requestId}
+        key={first.key}
         inline
-        pending={transcript.questions[0]}
+        draftKey={first.key}
+        pending={first.question}
         agentName={byName}
-        onSubmit={(answers) => void answerChatQuestion(terminal, transcript.questions[0].requestId, answers)}
-        onSkip={() => void answerChatQuestion(terminal, transcript.questions[0].requestId, null)}
+        busy={busy}
+        problem={problem}
+        onSubmit={(answers) => void settleChatAsk(first, () => answerChatQuestion(first.terminalId, first.requestId, answers))}
+        onSkip={() => void settleChatAsk(first, () => answerChatQuestion(first.terminalId, first.requestId, null))}
       />
     );
   return (

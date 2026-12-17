@@ -380,7 +380,9 @@ function messageEvents(state: ClaudeStreamState, msg: Json, parent: string | nul
       // Its question tool asks the person, not for permission.
       if (request?.subtype === "can_use_tool" && request.tool_name === "AskUserQuestion" && typeof msg.request_id === "string") {
         const questions = claudeQuestions(request.input);
-        if (questions.length > 0) return [{ kind: "question_request", requestId: msg.request_id, questions }];
+        if (questions.length > 0) {
+          return [{ kind: "question_request", requestId: msg.request_id, questions, ...(typeof request.tool_use_id === "string" ? { toolCallId: request.tool_use_id } : {}) }];
+        }
       }
       if (request?.subtype === "can_use_tool" && typeof msg.request_id === "string") {
         return [

@@ -34,19 +34,31 @@ function isObject(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export interface AcpAskedCall {
+  key: string;
+  toolCallId: string;
+  questions: ChatQuestion[];
+  settled: boolean;
+  answeredOutput?: string;
+}
+
 export interface AcpStreamState {
   sessionId: string | null;
   /** The reply block being written, closed when another starts or the turn ends. */
   open: { key: string; kind: "text" | "thinking"; text: string } | null;
   /** Tool calls by id: whether their card has its input yet, and the input last seen. */
   tools: Map<string, { key: string; inputDone: boolean; input: Json; resulted: boolean; name?: string }>;
+  /** All `ask_question` tool calls seen in this session, remembered across turns so late updates never reopen them. */
+  askedCalls: Map<string, AcpAskedCall>;
+  /** True while `session/load` is replaying history; prevents historical questions from opening live cards. */
+  replaying: boolean;
   /** The person's message being replayed, merged from its chunks, with the files it linked. */
   user: { id: string; text: string; attachments: ChatAttachment[] } | null;
   /** Whether the agent has said anything since the last turn ended (for replayed history). */
   inTurn: boolean;
   /** Permission asks by our request id: the JSON-RPC id to answer and the options offered. */
   permissions: Map<string, { rpcId: number | string; options: AcpPermissionOption[] }>;
-  /** Questions asked as a turn ends (Antigravity's `ask_question`): answered as the next prompt. */
+  /** Questions asked as a turn ends (Antigravity's `ask_question` fallback): answered as the next prompt. */
   asyncQuestions: Map<string, { toolCallId: string; questions: ChatQuestion[] }>;
   /** The turn's last written reply, whole: in Plan, the plan. */
   lastReply: string;
@@ -64,7 +76,21 @@ export interface AcpPermissionOption {
 }
 
 export function createAcpStreamState(): AcpStreamState {
-  return { sessionId: null, open: null, tools: new Map(), user: null, inTurn: false, permissions: new Map(), asyncQuestions: new Map(), lastReply: "", terminals: new Map(), userSeq: 0, retrying: null };
+  return {
+    sessionId: null,
+    open: null,
+    tools: new Map(),
+    askedCalls: new Map(),
+    replaying: false,
+    user: null,
+    inTurn: false,
+    permissions: new Map(),
+    asyncQuestions: new Map(),
+    lastReply: "",
+    terminals: new Map(),
+    userSeq: 0,
+    retrying: null,
+  };
 }
 
 /** Our request id for a permission ask, kept apart from Claude's and Codex's. */
@@ -219,15 +245,211 @@ export function acpQuestions(input: Json): ChatQuestion[] {
   return out;
 }
 
-/** Formats answers to an Antigravity `ask_question` card as a clean follow-up user reply. */
-export function acpAsyncQuestionReply(questions: readonly ChatQuestion[], answers: ChatAnswers): string | null {
+/** Formats answers to an Antigravity `ask_question` fallback card as a clean follow-up user reply. */
+export function acpAsyncQuestionReply(questions: readonly ChatQuestion[], answers: ChatAnswers | null): string | null {
+  if (answers === null) return "Skipped.";
   const lines: string[] = [];
   for (const q of questions) {
     const picked = (answers[q.id] ?? []).map((v) => v.trim()).filter(Boolean);
     if (picked.length === 0) continue;
     lines.push(questions.length === 1 ? picked.join(", ") : `${q.question}: ${picked.join(", ")}`);
   }
-  return lines.length > 0 ? lines.join("\n") : null;
+  return lines.length > 0 ? lines.join("\n") : "Skipped.";
+}
+
+/** Structured tool_result payload matching Codex's shape so `askedModel` renders Q&A cards uniformly. */
+export function acpQuestionToolOutput(questions: readonly ChatQuestion[], answers: ChatAnswers | null): { answers: Record<string, { answers: string[] }> } {
+  const out: Record<string, { answers: string[] }> = {};
+  if (!answers) return { answers: out };
+  for (const q of questions) {
+    const picked = (answers[q.id] ?? []).map((v) => v.trim()).filter(Boolean);
+    if (picked.length > 0) out[q.id] = { answers: picked };
+  }
+  return { answers: out };
+}
+
+export interface AcpElicitationOption {
+  label: string;
+  value: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+export interface AcpElicitationField {
+  key: string;
+  otherKey?: string;
+  kind: "choice" | "choices" | "text" | "boolean" | "number" | "integer";
+  options: AcpElicitationOption[];
+}
+
+function parseAcpElicitationOptions(schema: Json): AcpElicitationOption[] {
+  const items = isObject(schema.items) ? schema.items : null;
+  const oneOf = Array.isArray(schema.oneOf) ? schema.oneOf : Array.isArray(items?.anyOf) ? items.anyOf : Array.isArray(items?.oneOf) ? items.oneOf : null;
+  const cleanLabel = (raw: string): { label: string; recommended: boolean } => {
+    const trimmed = raw.trim();
+    const recommended = /^\(recommended\)\s*/i.test(trimmed);
+    return { label: trimmed.replace(/^\(recommended\)\s*/i, "").trim(), recommended };
+  };
+  if (oneOf) {
+    const opts: AcpElicitationOption[] = [];
+    for (const entry of oneOf) {
+      if (!isObject(entry) || typeof entry.const !== "string") continue;
+      const rawTitle = typeof entry.title === "string" && entry.title.trim() ? entry.title : entry.const;
+      const { label, recommended } = cleanLabel(rawTitle);
+      if (!label) continue;
+      opts.push({
+        label,
+        value: entry.const,
+        ...(typeof entry.description === "string" && entry.description.trim() ? { description: entry.description.trim() } : {}),
+        ...(recommended ? { recommended: true } : {}),
+      });
+    }
+    return opts;
+  }
+  const values = Array.isArray(schema.enum) ? schema.enum : Array.isArray(items?.enum) ? items.enum : [];
+  const names = Array.isArray(schema.enumNames) ? schema.enumNames : Array.isArray(items?.enumNames) ? items.enumNames : [];
+  const opts: AcpElicitationOption[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (typeof value !== "string") continue;
+    const rawName = typeof names[i] === "string" && (names[i] as string).trim() ? (names[i] as string) : value;
+    const { label, recommended } = cleanLabel(rawName);
+    if (!label) continue;
+    opts.push({ label, value, ...(recommended ? { recommended: true } : {}) });
+  }
+  return opts;
+}
+
+/**
+ * Parses Antigravity's native ACP `elicitation/create` params into Feynest
+ * `ChatQuestion[]` plus field-encoding metadata. Folds each `qN_other` field
+ * into question `qN` as `allowOther: true` and keeps option wire values (`"1"`).
+ */
+export function parseAcpElicitation(params: Json): { questions: ChatQuestion[]; fields: AcpElicitationField[] } | null {
+  const schema = isObject(params.requestedSchema) ? params.requestedSchema : isObject(params.schema) ? params.schema : null;
+  const properties = schema && isObject(schema.properties) ? schema.properties : null;
+  if (!properties) return null;
+  const propKeys = Object.keys(properties);
+  const foldedOtherKeys = new Set<string>();
+  for (const key of propKeys) {
+    if (key.endsWith("_other")) {
+      const base = key.slice(0, -"_other".length);
+      if (base && base in properties) foldedOtherKeys.add(key);
+    }
+  }
+  const questions: ChatQuestion[] = [];
+  const fields: AcpElicitationField[] = [];
+  let qIndex = 0;
+  for (const key of propKeys) {
+    if (foldedOtherKeys.has(key)) continue;
+    const prop = properties[key];
+    if (!isObject(prop)) continue;
+    const options = parseAcpElicitationOptions(prop);
+    const otherKey = `${key}_other` in properties ? `${key}_other` : undefined;
+    const kind: AcpElicitationField["kind"] =
+      prop.type === "array"
+        ? "choices"
+        : options.length > 0
+          ? "choice"
+          : prop.type === "boolean"
+            ? "boolean"
+            : prop.type === "integer"
+              ? "integer"
+              : prop.type === "number"
+                ? "number"
+                : "text";
+    qIndex += 1;
+    const title = typeof prop.title === "string" && prop.title.trim() ? prop.title.trim() : "";
+    const description = typeof prop.description === "string" && prop.description.trim() ? prop.description.trim() : "";
+    const questionText = title || description || key;
+    const why = title && description && description !== title ? description : undefined;
+    const header = `Question ${qIndex}`;
+    const chatOptions =
+      kind === "boolean"
+        ? [{ label: "Yes" }, { label: "No" }]
+        : kind === "choice" || kind === "choices"
+          ? options.map((o) => ({
+              label: o.label,
+              ...(o.description ? { description: o.description } : {}),
+              ...(o.recommended ? { recommended: true } : {}),
+            }))
+          : null;
+    questions.push({
+      id: key,
+      header,
+      question: questionText,
+      ...(why ? { why } : {}),
+      options: chatOptions && chatOptions.length > 0 ? chatOptions : null,
+      multiSelect: kind === "choices",
+      allowOther: Boolean(otherKey) || kind === "text",
+      secret: false,
+    });
+    fields.push({ key, ...(otherKey ? { otherKey } : {}), kind, options });
+  }
+  if (questions.length === 0) return null;
+  return { questions, fields };
+}
+
+/**
+ * Detects plain-text fallback question echoes agy writes into the chat stream
+ * (`- [1] Option`) when `FallbackQuestionFormToChat` triggers, matched by the
+ * first question's text plus numbered bracket options so normal prose is never dropped.
+ */
+export function isAcpFallbackQuestionText(text: string, questions: readonly ChatQuestion[]): boolean {
+  const first = questions[0]?.question?.trim();
+  if (!first) return false;
+  return text.includes(first) && /^\s*-\s*\[\d+\]\s+/m.test(text);
+}
+
+/** Encodes user answers back into an ACP `elicitation/create` JSON-RPC result. */
+export function acpElicitationResponse(
+  fields: readonly AcpElicitationField[],
+  answers: ChatAnswers | null,
+): { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> } {
+  if (answers === null) return { action: "decline" };
+  const content: Record<string, unknown> = {};
+  for (const f of fields) {
+    const rawPicked = (answers[f.key] ?? []).map((v) => v.trim()).filter(Boolean);
+    if (rawPicked.length === 0) continue;
+    if (f.kind === "choice") {
+      const first = rawPicked[0];
+      const match = f.options.find((o) => o.label === first || o.value === first);
+      if (match) {
+        content[f.key] = match.value;
+      } else if (f.otherKey) {
+        content[f.otherKey] = first;
+      } else {
+        content[f.key] = first;
+      }
+      continue;
+    }
+    if (f.kind === "choices") {
+      const matchedValues: string[] = [];
+      const customTexts: string[] = [];
+      for (const item of rawPicked) {
+        const match = f.options.find((o) => o.label === item || o.value === item);
+        if (match) matchedValues.push(match.value);
+        else customTexts.push(item);
+      }
+      if (matchedValues.length > 0) content[f.key] = matchedValues;
+      if (customTexts.length > 0) {
+        if (f.otherKey) content[f.otherKey] = customTexts.join(", ");
+        else content[f.key] = [...matchedValues, ...customTexts];
+      }
+      continue;
+    }
+    if (f.kind === "boolean") {
+      content[f.key] = rawPicked[0] === "Yes" || rawPicked[0].toLowerCase() === "true";
+      continue;
+    }
+    if (f.kind === "integer" || f.kind === "number") {
+      const n = f.kind === "integer" ? Number.parseInt(rawPicked[0], 10) : Number(rawPicked[0]);
+      if (Number.isFinite(n)) content[f.key] = n;
+      continue;
+    }
+    content[f.key] = rawPicked.join(", ");
+  }
+  return { action: "accept", content };
 }
 
 /** A tool's result as text: its content blocks' text, or a diff's path. */
@@ -278,7 +500,24 @@ export function acpTurnEnded(state: AcpStreamState, outcome: "success" | "error"
   const out = [...closeOpen(state), ...closeUser(state)];
   for (const [id, tool] of state.tools) {
     if (!tool.inputDone) out.push({ kind: "block_done", key: tool.key, input: tool.input });
-    if (!tool.resulted) out.push({ kind: "tool_result", toolCallId: id, isError: outcome !== "success", output: "" });
+    const asked = state.askedCalls.get(id);
+    if (asked && !asked.settled) {
+      const requestId = `${ACP_QUESTION_PREFIX}${id}`;
+      if (!state.replaying && outcome === "success" && asked.questions.length > 0) {
+        // Unified form/fallback lifecycle: if the ask_question call is still
+        // unfinished when the turn ends cleanly, open (or upgrade) the fallback
+        // afterTurn card right before turn_ended, and leave the thread card waiting.
+        state.asyncQuestions.set(requestId, { toolCallId: id, questions: asked.questions });
+        out.push({ kind: "question_request", requestId, questions: asked.questions, afterTurn: true, toolCallId: id });
+        continue;
+      }
+      asked.settled = true;
+      state.asyncQuestions.delete(requestId);
+      if (!state.replaying && outcome !== "success") {
+        out.push({ kind: "question_settled", requestId, outcome: "cancelled" });
+      }
+    }
+    if (!tool.resulted && !asked?.answeredOutput) out.push({ kind: "tool_result", toolCallId: id, isError: outcome !== "success", output: "" });
   }
   state.tools.clear();
   state.inTurn = false;
@@ -411,9 +650,31 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
       const id = typeof update.toolCallId === "string" ? update.toolCallId : null;
       if (!id) return [];
       const out: ChatEvent[] = [];
-      let tool = state.tools.get(id);
+      const status = update.status;
       const rawName = update.name ?? update.title;
       const input = isObject(update.rawInput) ? update.rawInput : null;
+      let tool = state.tools.get(id);
+      const rememberedAsk = state.askedCalls.get(id);
+      // Late updates for a previously seen `ask_question` call (e.g. Turn 2 start after
+      // the user answered) MUST NEVER open a second tool card or reopen the questionnaire.
+      if (!tool && rememberedAsk) {
+        if (status === "completed" || status === "failed") {
+          const requestId = `${ACP_QUESTION_PREFIX}${id}`;
+          const wasSettled = rememberedAsk.settled;
+          rememberedAsk.settled = true;
+          state.asyncQuestions.delete(requestId);
+          if (!wasSettled) {
+            if (!state.replaying) {
+              out.push({ kind: "question_settled", requestId, outcome: status === "failed" ? "cancelled" : "answered" });
+            }
+            const output = toolOutput(update);
+            out.push({ kind: "tool_result", toolCallId: id, isError: status === "failed", output: rememberedAsk.answeredOutput ?? output });
+          } else if (status === "failed" && !rememberedAsk.answeredOutput) {
+            out.push({ kind: "tool_result", toolCallId: id, isError: true, output: toolOutput(update) });
+          }
+        }
+        return out;
+      }
       if (!tool) {
         out.push(...closeOpen(state), ...closeUser(state));
         const resolvedName = acpToolName(rawName, update.kind, input ?? {});
@@ -424,7 +685,6 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
       } else if (input) {
         tool.input = input;
       }
-      const status = update.status;
       // The card gets its input once the call is under way: before that it's only where it runs.
       if (!tool.inputDone && (status === "in_progress" || status === "completed" || status === "failed")) {
         tool.inputDone = true;
@@ -434,21 +694,39 @@ export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[]
         // What the card says it's about: the tools its code calls, or OpenCode's title for it.
         const about = calls.length > 1 ? calls.join(", ") : !name.startsWith("mcp__") && typeof update.title === "string" && !cardInput.command && !cardInput.code ? update.title : null;
         out.push({ kind: "block_done", key: tool.key, input: { ...cardInput, ...(about ? { description: about } : {}) } });
-        // Antigravity's built-in `ask_question` ends the turn and expects the user's answer as the next prompt.
+        // Remember Antigravity `ask_question` calls across turns. Never emit `question_request`
+        // directly from the tool update: native `elicitation/create` opens it mid-turn, or
+        // `acpTurnEnded` opens the `afterTurn` fallback card only if still unfinished at turn end.
         if (name === "ask_question") {
           const questions = acpQuestions(cardInput);
-          const requestId = `${ACP_QUESTION_PREFIX}${id}`;
-          if (questions.length > 0 && !state.asyncQuestions.has(requestId)) {
-            state.asyncQuestions.set(requestId, { toolCallId: id, questions });
-            out.push({ kind: "question_request", requestId, questions, afterTurn: true });
-          }
+          const alreadyFinished = status === "completed" || status === "failed";
+          state.askedCalls.set(id, {
+            key: tool.key,
+            toolCallId: id,
+            questions,
+            settled: alreadyFinished || state.replaying,
+          });
         }
       }
       out.push(...terminalLinks(state, id, update));
       if (!tool.resulted && (status === "completed" || status === "failed")) {
         tool.resulted = true;
+        const asked = state.askedCalls.get(id);
         const output = toolOutput(update);
-        out.push({ kind: "tool_result", toolCallId: id, isError: status === "failed", output });
+        if (asked) {
+          const requestId = `${ACP_QUESTION_PREFIX}${id}`;
+          const wasSettled = asked.settled;
+          asked.settled = true;
+          state.asyncQuestions.delete(requestId);
+          if (!wasSettled && !state.replaying) {
+            out.push({ kind: "question_settled", requestId, outcome: status === "failed" ? "cancelled" : "answered" });
+          }
+          if (!asked.answeredOutput || status === "failed") {
+            out.push({ kind: "tool_result", toolCallId: id, isError: status === "failed", output: asked.answeredOutput ?? output });
+          }
+        } else {
+          out.push({ kind: "tool_result", toolCallId: id, isError: status === "failed", output });
+        }
         const shell = status === "completed" ? acpBackgroundShell(output) : null;
         if (shell) {
           const command = typeof tool.input.command === "string" && tool.input.command ? tool.input.command : typeof update.title === "string" ? update.title : shell.id;

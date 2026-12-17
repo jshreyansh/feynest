@@ -436,9 +436,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "send_prompt_to_node",
     {
-      title: "Send a prompt to one terminal (workdesk manager only)",
+      title: "Send a prompt to your worker",
       description:
-        "Types a prompt into one terminal on the canvas and submits it, as a new message from you. An agent terminal sees it prefixed '[From the workdesk manager]'; a shell terminal gets the text as-is and runs it as a command. Unlike emit_event, which goes to every node wired to you, this reaches only the terminal you name, and needs no wire. Use it to give a worker its next step, correct it, or pass it something it asked for (an OTP, an approval). A worker that is mid-turn receives it after its current turn. Terminals only; get ids from list_nodes or spawn_terminal. Only the workdesk manager can call this.",
+        "Types a prompt into one terminal on the canvas and submits it, as a new message from you. An agent terminal sees it prefixed with the actual sender's authority; a shell terminal gets the text as-is and runs it as a command. Unlike emit_event, which goes to every node wired to you, this reaches only the terminal you name, and needs no wire. Use it to give a worker its next step, correct it, or pass it something it asked for (an OTP, an approval). A worker that is mid-turn receives it after its current turn. Terminals only; get ids from list_nodes or spawn_terminal. The workdesk manager may address any terminal; other agents may address only their own workers (workers they started). Your messages are attributed to you, never to the user.",
       inputSchema: {
         id: z.string().describe("The terminal's id, from list_nodes or spawn_terminal"),
         prompt: z.string().describe("What to tell it"),
@@ -869,12 +869,12 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "request_agent",
     {
-      title: "Ask the user for another agent",
+      title: "Request approval for a worker",
       description:
-        "When your task needs another agent and you aren't the workdesk manager: asks the user to let you. They see exactly what you'd send; if they say Go ahead, Feynest opens the agent (or reaches the one you name), wires it to you and sends your message, and its answer comes back here. Offer this rather than telling the user what you can't do. Don't open agents another way (a command, a script) when this is refused or waiting. If you're already wired to it, use ask.",
+        "Request approval for deeper delegation, shell/lazygit, or reaching another agent. User-started roots can directly spawn coding workers with spawn_terminal; workers need approval to spawn another worker. Multiple requests can be pending independently, including manager requests for shell/lazygit or deeper launches. They see exactly what you'd send; if they say Go ahead, Feynest opens the agent (or reaches the one you name), wires it to you and sends your message, and its answer comes back here. Offer this rather than telling the user what you can't do. Don't open agents another way (a command, a script) when this is refused or waiting. If you're already wired to it, use ask.",
       inputSchema: {
         id: taskId.describe("The task you're on. None? create_task with take: true"),
-        open: z.enum(["claude", "codex", "opencode", "antigravity"]).optional().describe("The agent to open, when none here will do"),
+        open: z.enum(["claude", "codex", "opencode", "antigravity", "shell", "lazygit"]).optional().describe("Worker to open. Shell/lazygit requires answer: false; message is its purpose and is never run as a command"),
         to: z.string().optional().describe("Or the id of an agent's terminal on this workdesk (list_nodes with all: true)"),
         message: z.string().describe("Exactly what to send it, complete enough to answer without you. The user reads this. Up to 2000 characters"),
         answer: z.boolean().optional().describe("false when you need nothing back"),
@@ -922,9 +922,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "hand_over_task",
     {
-      title: "Hand a task to a worker (workdesk manager only)",
+      title: "Hand a task part to your worker",
       description:
-        "Gives a task, or one part of it, to an agent's terminal: it receives the brief, and the board shows who has it. If that agent is busy it waits its turn. Use this rather than send_prompt_to_node for work that's on the board. When the task has a folder, give it to a worker that sits in that folder (spawn_terminal with `folder` opens one there): one in another folder is refused, since its try would record the wrong folder and its report would read changes from the wrong place. Only the workdesk manager can.",
+        "Gives a task, or one part of it, to an agent's terminal: it receives the brief, and the board shows who has it. If that agent is busy it waits its turn. Use this rather than send_prompt_to_node for work that's on the board. When the task has a folder, give it to a worker that sits in that folder (spawn_terminal with `folder` opens one there): one in another folder is refused, since its try would record the wrong folder and its report would read changes from the wrong place. The manager may reassign tasks. A current whole-task owner may delegate named unheld parts to its own workers within the task folder; part-only workers cannot reassign sibling parts.",
       inputSchema: {
         id: taskId,
         terminal: z.string().describe("The terminal's id, from list_nodes or spawn_terminal"),
@@ -1324,9 +1324,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "spawn_terminal",
     {
-      title: "Spawn a new terminal (workdesk manager only)",
+      title: "Spawn a scoped worker terminal",
       description:
-        "Creates a new terminal on the canvas, running the given agent type. If a prompt is given, it's auto-submitted as the agent's first message (agent types only: a shell or lazygit takes no opening prompt; spawn it, then use send_prompt_to_node). It opens in your own folder unless you give `folder`: one of this workdesk's folders or worktrees (get_workspace_summary lists them), never just any path. For a task that has a folder, spawn its worker there, so its work and the changes its report reads are in the right place; don't tell a worker to cd elsewhere instead. Auto-placed near this terminal and linked to it in the family-tree view unless an explicit position is given. There is a limit on how many terminals agents can have open at once, counting any an earlier manager or another agent left (set by this machine's memory); at the limit the call is refused, and closing a finished worker with close_node frees a slot. Only the workdesk manager can call this; anyone else: request_agent.",
+        "Creates a new terminal on the canvas, running the given agent type. If a prompt is given, it's auto-submitted as the agent's first message (agent types only: a shell or lazygit takes no opening prompt; spawn it, then use send_prompt_to_node). It opens in your own folder unless you give `folder`: one of this workdesk's folders or worktrees (get_workspace_summary lists them), never just any path. For a task that has a folder, spawn its worker there, so its work and the changes its report reads are in the right place; don't tell a worker to cd elsewhere instead. Auto-placed near this terminal and linked to it in the family-tree view unless an explicit position is given. There is a limit on how many terminals agents can have open at once, counting any an earlier manager or another agent left (set by this machine's memory); at the limit the call is refused, and closing a finished worker with close_node frees a slot. User-started agents may spawn claude, codex, antigravity or opencode workers in their own folder scope. Deeper workers and shell/lazygit need request_agent approval. Workers inherit parent policy without saved Full Access defaults. connectTo: other remains manager-only.",
       inputSchema: {
         type: z
           .enum(SPAWNABLE_TERMINAL_TYPES)
@@ -1617,9 +1617,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   server.registerTool(
     "connect_nodes",
     {
-      title: "Wire two nodes together (workdesk manager only)",
+      title: "Wire your own nodes together",
       description:
-        "Connects two existing nodes on the canvas, from source to target. A wire grants capability, it isn't just a drawn line: wiring a terminal to a browser lets that terminal drive the page with the browser_* tools, and wiring a terminal to another terminal or a note lets the source send to it with send_to_connected. Only the workdesk manager can call this.",
+        "Connects two existing nodes on the canvas, from source to target. A wire grants capability, it isn't just a drawn line: wiring a terminal to a browser lets that terminal drive the page with the browser_* tools, and wiring a terminal to another terminal or a note lets the source send to it with send_to_connected. Managers may wire nodes on their workdesk. Other agents may connect their own terminal and nodes they started, or two nodes they started; both endpoints must be in scope.",
       inputSchema: {
         source: z.object({
           kind: z.enum(["terminal", "browser", "note"]),

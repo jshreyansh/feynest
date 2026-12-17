@@ -34,7 +34,7 @@ Working on one:
 - Need a decision only the user can make: \`feyn task ask <id> "<question>" [--option "<answer>"]...\`.
   Before anything that can't be undone or leaves this machine:
   \`feyn task approve <id> "<what you'd do>"\`. Their answer arrives here.
-- Need another agent and you aren't the manager: \`feyn task request-agent <id> --open codex --message "<what to ask>"\`
+- User-started roots may spawn coding workers with \`spawn_terminal\` and \`watch: true\`. Shell/lazygit and deeper delegation need user approval. Need an approved launch or cross-tree communication: \`feyn task request-agent <id> --open codex --message "<what to ask>"\`
   (or \`--to <terminal>\`). The user approves the words; its answer comes back.
   Don't open agents another way.
 - Parts: \`feyn task part <id> <part-id> doing|done\`.

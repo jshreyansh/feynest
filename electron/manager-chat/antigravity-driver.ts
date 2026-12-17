@@ -1,11 +1,20 @@
-import type { ChatEvent, UsageWindow } from "../../shared/chat-events";
+import type { ChatAnswers, ChatEvent, ChatQuestion, UsageWindow } from "../../shared/chat-events";
 import { FEYNEST_MCP_SERVER_NAME } from "../../shared/agent-adapters";
 import type { AntigravityQuotaFetchResult, AntigravityQuotaGroup } from "../../src/types";
 import type { ChatDriver, DriverOptions } from "./drivers";
 import { startAcpDriver } from "./acp-driver";
 import { acpAllowKey, acpFullAccessAllows, withFullAccessMode } from "./acp-policy";
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { classifyFailure } from "../../shared/chat-failure";
+import {
+  ACP_QUESTION_PREFIX,
+  acpElicitationResponse,
+  acpQuestionToolOutput,
+  parseAcpElicitation,
+  type AcpElicitationField,
+  type AcpStreamState,
+} from "../../shared/chat-stream-acp";
 
 /**
  * Antigravity (`agy acp`) chat flavor (T-91, T-95, T-97).
@@ -27,6 +36,64 @@ const QUOTA_REFRESH_MS = 5 * 60_000;
 const DEFAULT_MCP_READY_TIMEOUT_MS = 3_000;
 const QUOTA_ERROR_PATTERN = /quota|rate.?limit|usage limit|exhausted|too many requests|429/i;
 
+/** Small bounded store for settled Antigravity `ask_question` answers so `session/load` replay shows them. */
+export interface AntigravityAnswerStore {
+  get(sessionId: string, toolCallId: string): string | null;
+  set(sessionId: string, toolCallId: string, output: string): void;
+}
+
+const MAX_SAVED_ANSWERS = 500;
+
+export function antigravityAnswerStore(filePath: string): AntigravityAnswerStore {
+  let cache: Map<string, string> | null = null;
+  const load = (): Map<string, string> => {
+    if (cache) return cache;
+    cache = new Map();
+    try {
+      if (existsSync(filePath)) {
+        const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+        if (Array.isArray(raw)) {
+          for (const entry of raw) {
+            if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string") {
+              cache.set(entry[0], entry[1]);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt cache file; start fresh.
+    }
+    return cache;
+  };
+  const save = (map: Map<string, string>) => {
+    try {
+      mkdirSync(path.dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.tmp`;
+      writeFileSync(tmp, JSON.stringify([...map.entries()]), "utf8");
+      renameSync(tmp, filePath);
+    } catch {
+      // Best-effort persistence for replay polish.
+    }
+  };
+  return {
+    get(sessionId, toolCallId) {
+      return load().get(`${sessionId}:${toolCallId}`) ?? null;
+    },
+    set(sessionId, toolCallId, output) {
+      const map = load();
+      const key = `${sessionId}:${toolCallId}`;
+      map.delete(key);
+      map.set(key, output);
+      while (map.size > MAX_SAVED_ANSWERS) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        map.delete(oldest);
+      }
+      save(map);
+    },
+  };
+}
+
 /** Optional seams for tests and main-process quota polling. */
 export interface AntigravityDriverDeps {
   fetchQuota?: () => Promise<AntigravityQuotaFetchResult>;
@@ -35,6 +102,8 @@ export interface AntigravityDriverDeps {
   mcpReadyTimeoutMs?: number;
   /** Reads agy's own log from a byte offset (T-107); the default reads the file. */
   readLog?: LogReader;
+  /** Bounded store of settled `ask_question` outputs for `session/load` replay hydration. */
+  answers?: AntigravityAnswerStore;
 }
 
 /** agy's log: its size now, and what was written after a byte offset. */
@@ -274,10 +343,29 @@ export function startAntigravityDriver(options: DriverOptions, deps: Antigravity
     }
   };
 
+  const pendingElicitations = new Map<
+    string,
+    {
+      rpcId: number | string;
+      toolCallId: string | null;
+      questions: ChatQuestion[];
+      fields: AcpElicitationField[];
+      writeMessage: (message: Record<string, unknown>) => void;
+    }
+  >();
+
+  const findOpenAskedCall = (state: AcpStreamState): string | null => {
+    let found: string | null = null;
+    for (const [callId, call] of state.askedCalls) {
+      if (!call.settled) found = callId;
+    }
+    return found;
+  };
+
   return startAcpDriver(options, {
     name: "Antigravity",
     logPrefix: "antigravity",
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
     underlyingModeForFullAccess: ["auto", "default"],
     defaultExitPlanMode: "default",
     normalizePayload: withCardInput,
@@ -299,14 +387,85 @@ export function startAntigravityDriver(options: DriverOptions, deps: Antigravity
       }
       return false;
     },
-    onAgentMessage: (message) => {
+    onAgentMessage: (message, writeMessage, state) => {
       const method = typeof message.method === "string" ? message.method : undefined;
+      if (method === "elicitation/create" && (typeof message.id === "number" || typeof message.id === "string")) {
+        const params = asObject(message.params) ?? {};
+        const parsed = parseAcpElicitation(params);
+        if (!parsed) {
+          writeMessage({ id: message.id, error: { code: -32602, message: "Unsupported elicitation form schema." } });
+          return true;
+        }
+        const toolCallId = findOpenAskedCall(state);
+        const requestId = toolCallId ? `${ACP_QUESTION_PREFIX}${toolCallId}` : `${ACP_QUESTION_PREFIX}rpc-${message.id}`;
+        pendingElicitations.set(requestId, {
+          rpcId: message.id,
+          toolCallId,
+          questions: parsed.questions,
+          fields: parsed.fields,
+          writeMessage,
+        });
+        options.emit({
+          kind: "question_request",
+          requestId,
+          questions: parsed.questions,
+          ...(toolCallId ? { toolCallId } : {}),
+        });
+        return true;
+      }
       const status = parseMcpStatusEvent(message, method);
       if (status) {
         noteMcpStatus(status.server, status.status);
         return true;
       }
       return false;
+    },
+    answerQuestion: (requestId, answers: ChatAnswers | null, state: AcpStreamState) => {
+      const pending = pendingElicitations.get(requestId);
+      if (!pending) return null;
+      pendingElicitations.delete(requestId);
+      const response = acpElicitationResponse(pending.fields, answers);
+      pending.writeMessage({ id: pending.rpcId, result: response });
+      const output = JSON.stringify(acpQuestionToolOutput(pending.questions, answers));
+      if (pending.toolCallId) {
+        const call = state.askedCalls.get(pending.toolCallId);
+        if (call) {
+          call.settled = true;
+          call.answeredOutput = output;
+        }
+        if (state.sessionId && !pending.questions.some((q) => q.secret)) {
+          deps.answers?.set(state.sessionId, pending.toolCallId, output);
+        }
+      }
+      options.emit({ kind: "question_settled", requestId, outcome: answers === null ? "skipped" : "answered" });
+      if (pending.toolCallId) {
+        options.emit({ kind: "tool_result", toolCallId: pending.toolCallId, isError: false, output });
+      }
+      return "sent";
+    },
+    cancelQuestions: (state) => {
+      for (const [requestId, pending] of pendingElicitations) {
+        pending.writeMessage({ id: pending.rpcId, result: { action: "cancel" } });
+        if (pending.toolCallId) {
+          const call = state.askedCalls.get(pending.toolCallId);
+          if (call) call.settled = true;
+        }
+        options.emit({ kind: "question_settled", requestId, outcome: "cancelled" });
+      }
+      pendingElicitations.clear();
+    },
+    onQuestionAnswered: (sessionId, toolCallId, output, hasSecret) => {
+      if (sessionId && !hasSecret) deps.answers?.set(sessionId, toolCallId, output);
+    },
+    onHydrateReplay: (history, sessionId) => {
+      if (!deps.answers) return history;
+      return history.map((ev) => {
+        if (ev.kind === "tool_result" && !ev.isError && !ev.output) {
+          const saved = deps.answers!.get(sessionId, ev.toolCallId);
+          if (saved) return { ...ev, output: saved };
+        }
+        return ev;
+      });
     },
     onSessionReady: async ({ initResult, settings }) => {
       currentModel = settings.model;

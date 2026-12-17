@@ -15,6 +15,7 @@ import {
   applyCanvasSceneToLive,
   captureLiveCanvasScene,
 } from "../canvas/canvasSceneIO";
+import { forgetManagerChat } from "./managerChatStore";
 import { buildSceneDocument } from "../canvas/sceneProjection";
 import type { SceneDocument } from "../types/scene";
 import type { WorkspaceCanvas } from "../types/workspace";
@@ -36,6 +37,24 @@ function emptyScene(): SceneDocument {
     drawings: [],
     browserCards: {},
   });
+}
+
+function collectSceneTerminalIds(scene: SceneDocument | undefined): string[] {
+  if (!scene) return [];
+  const ids = new Set<string>();
+  for (const project of scene.projects ?? []) {
+    for (const worktree of project.worktrees ?? []) {
+      for (const terminal of worktree.terminals ?? []) {
+        if (terminal?.id) ids.add(terminal.id);
+      }
+    }
+  }
+  for (const stashed of scene.stashedTerminals ?? []) {
+    const id = (stashed as { id?: string; terminal?: { id?: string } })?.id ??
+      (stashed as { terminal?: { id?: string } })?.terminal?.id;
+    if (id) ids.add(id);
+  }
+  return [...ids];
 }
 
 function uniqueCanvasName(
@@ -186,15 +205,28 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
     deleteCanvas: (id) => {
       const { canvases, activeCanvasId } = get();
       if (canvases.length <= 1) return;
+      const target = canvases.find((c) => c.id === id);
       const remaining = canvases.filter((c) => c.id !== id);
+      const deletedTerminalIds = collectSceneTerminalIds(
+        id === activeCanvasId ? captureLiveCanvasScene() : target?.scene,
+      );
       if (id !== activeCanvasId) {
+        for (const terminalId of deletedTerminalIds) {
+          forgetManagerChat(terminalId);
+          if (typeof window !== "undefined") {
+            void window.feynest?.terminal?.destroyByTerminal?.(terminalId)?.catch(() => {});
+          }
+        }
         set({ canvases: remaining });
         markDirty();
         return;
       }
+      for (const terminalId of deletedTerminalIds) {
+        forgetManagerChat(terminalId);
+      }
       const fallback = remaining[0];
       set({ canvases: remaining, activeCanvasId: fallback.id });
-      applyCanvasSceneToLive(fallback.scene);
+      applyCanvasSceneToLive(fallback.scene, { destroyExisting: true });
       markDirty();
     },
 

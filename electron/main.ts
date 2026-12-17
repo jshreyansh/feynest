@@ -205,12 +205,13 @@ import { findSessionFile, isSessionFile } from "./manager-chat/session-file";
 import { downloadableFont } from "../shared/font-registry";
 import { timelineToChatEvents } from "../shared/chat-history";
 import { chatLimitStore } from "./manager-chat/chat-limits";
+import { antigravityAnswerStore } from "./manager-chat/antigravity-driver";
 import { chatModeStore } from "./manager-chat/chat-modes";
 import { ChatAttachments, type AttachmentInfo } from "./manager-chat/chat-attachments";
 import { ViewedImages } from "./manager-chat/viewed-images";
 import { FileTiles } from "./file-tiles";
 import { attachmentKind, baseName } from "../shared/chat-attachments";
-import type { ApprovalDecision } from "../shared/chat-events";
+import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type SettleAskResult } from "../shared/chat-events";
 import {
   createDefaultComposerSubmitDeps,
   submitComposerRequest,
@@ -1187,8 +1188,12 @@ const chatEngine = new ChatEngine({
     // A permission or a question in a chat holds up the task it's on, as one in a terminal does.
     if (event.kind === "approval_request") taskRunner.chatAsks(terminalId, event.requestId, `Wants to use ${event.toolName}`);
     else if (event.kind === "question_request") taskRunner.chatAsks(terminalId, event.requestId, event.questions[0]?.question ?? "Has a question");
-    else if (event.kind === "approval_settled" || event.kind === "question_settled") taskRunner.chatSettled(terminalId, event.requestId);
-    else if (event.kind === "exited" || (event.kind === "turn_ended" && !event.housekeeping)) taskRunner.chatSettled(terminalId, null);
+    else if (event.kind === "approval_settled" || event.kind === "question_settled") {
+      taskRunner.chatSettled(terminalId, event.requestId);
+      if (!chatEngine.isBusy(terminalId)) pokeWakeSubscriber?.(terminalId);
+    } else if (event.kind === "exited" || (event.kind === "turn_ended" && !event.housekeeping && !chatEngine.hasOpenAsk(terminalId))) {
+      taskRunner.chatSettled(terminalId, null);
+    }
     if (event.kind === "exited") taskRunner.chatExited(terminalId);
     const urgentChatEvent =
       event.kind === "approval_request" ||
@@ -1208,6 +1213,7 @@ const chatEngine = new ChatEngine({
   onInterrupt: (terminalId) => onChatInterrupt?.(terminalId),
   limits: chatLimitStore(path.join(FEYNEST_DIR, "chat-limits.json")),
   modes: chatModeStore(path.join(FEYNEST_DIR, "chat-modes.json")),
+  antigravityAnswers: antigravityAnswerStore(path.join(FEYNEST_DIR, "agy-answers.json")),
   fetchAntigravityQuota: () => fetchActiveAntigravityQuotaViaHub(),
   // T-16: the workdesk manager's chat compacts from 150k; other chats from 300k.
   defaultContext: (terminalId) => managerRoleLog.getCurrent()?.terminalId === terminalId ? MANAGER_CONTEXT_POLICY : DEFAULT_CONTEXT_POLICY,
@@ -1830,6 +1836,32 @@ async function memoryBriefText(terminalId: string, harness: string | undefined, 
 }
 
 const apiServer: ApiServer = new ApiServer({
+  // Check live parent chat permission mode so a plan/read-only/custom-restricted
+  // parent cannot widen its own execution scope by launching a write-capable worker.
+  // User approval for spawning (approved=true) does not widen execution policy.
+  authorizeWorkerLaunch: async (parent, type) => {
+    const mode = chatEngine.modeOf(parent);
+    if (!mode) return;
+    const normalized = mode.trim().toLowerCase();
+    const WRITE_CAPABLE_MODES = new Set([
+      "default",
+      "auto",
+      "build",
+      "acceptedits",
+      "auto-accept-edits",
+      "full-access",
+      "bypasspermissions",
+      "yolo",
+    ]);
+    if (!WRITE_CAPABLE_MODES.has(normalized)) {
+      throw Object.assign(
+        new Error(
+          `Cannot launch a ${type} worker while the parent chat is in "${mode}" mode (child safe mode would exceed parent restrictions).`,
+        ),
+        { status: 403, code: "permission_attenuation_failed" },
+      );
+    }
+  },
   // Chats have no PTY: what's sent to one over a wire goes into the chat.
   chat: {
     running: (id) => chatEngine.isRunning(id),
@@ -2860,7 +2892,13 @@ function scheduleOrphanSweep(generation: number): void {
     orphanSweepTimer = null;
     if (generation !== rendererGeneration || !mainWindow) return;
     const running = ptyManager.runningIds();
-    const orphans = ptyManager.unclaimedSince(generation);
+    const knownTerminals = statePersistence.knownTerminalIds();
+    // PTYs belonging to tiles on other (background) workdesks stay alive across
+    // workdesk switches (T-116) and reloads; only sweep terminals gone from all workdesks.
+    const orphans = ptyManager.unclaimedSince(generation).filter((id) => {
+      const owner = ptyManager.ownerOf(id);
+      return !owner || !knownTerminals.has(owner);
+    });
     if (orphans.length === 0) return;
     if (orphans.length === running.length) {
       dbg(`terminal:orphan-sweep skipped: the page reattached none of ${running.length} running terminals`);
@@ -3386,6 +3424,21 @@ function setupIpc() {
     // After the reply, so the page is listening when the program redraws.
     setTimeout(() => ptyManager.redraw(ptyId), 50);
     return { ptyId, pid, replay, size: ptyManager.getSize(ptyId) ?? null, sessionId, asleep };
+  });
+
+  // Destroys a background workdesk terminal's live PTY by terminalId (e.g., when
+  // deleting an inactive workdesk so no PTY leaks after T-116).
+  ipcMain.handle("terminal:destroy-by-terminal", async (event, terminalId: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+      throw new Error("Terminal destroy requires the app window");
+    }
+    if (typeof terminalId !== "string" || terminalId.length === 0 || terminalId.length > 200) {
+      throw new Error("Invalid terminal id");
+    }
+    const ptyId = ptyManager.findByTerminal(terminalId);
+    if (ptyId === undefined) return;
+    dbg(`terminal:destroy-by-terminal terminalId=${terminalId} => ptyId=${ptyId}`);
+    await ptyManager.destroy(ptyId);
   });
 
   // Wakes a sleeping agent before anything is typed: when its tile is
@@ -4960,26 +5013,52 @@ function setupIpc() {
     if (isMainWindowSender(event) && chatId(terminalId)) chatEngine.interrupt(terminalId);
   });
   // A deny can carry what the person said (keeping on planning: what to change).
-  ipcMain.handle("chat:answer", (event, terminalId: unknown, requestId: unknown, decision: unknown, note: unknown) => {
-    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof requestId !== "string" || requestId.length > 256) return;
-    if (!CHAT_DECISIONS.includes(decision as ApprovalDecision)) return;
-    if (note !== undefined && (typeof note !== "string" || note.length > 20_000)) return;
-    chatEngine.answer(terminalId, requestId, decision as ApprovalDecision, note);
+  ipcMain.handle("chat:answer", (event, terminalId: unknown, requestId: unknown, decision: unknown, note: unknown): SettleAskResult => {
+    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof requestId !== "string" || requestId.length > CHAT_ANSWER_LIMITS.maxRequestIdChars) {
+      return { ok: false, reason: "invalid", problem: "malformed" };
+    }
+    if (!CHAT_DECISIONS.includes(decision as ApprovalDecision)) {
+      return { ok: false, reason: "invalid", problem: "malformed" };
+    }
+    if (note !== undefined && (typeof note !== "string" || note.length > CHAT_ANSWER_LIMITS.maxNoteChars)) {
+      return { ok: false, reason: "invalid", problem: typeof note === "string" ? "too_long" : "malformed" };
+    }
+    return chatEngine.answer(terminalId, requestId, decision as ApprovalDecision, note);
   });
   // The person's answers to the agent's questions: ids and texts, bounded.
-  ipcMain.handle("chat:answer-question", (event, terminalId: unknown, requestId: unknown, answers: unknown) => {
-    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof requestId !== "string" || requestId.length > 256) return;
+  ipcMain.handle("chat:answer-question", (event, terminalId: unknown, requestId: unknown, answers: unknown): SettleAskResult => {
+    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof requestId !== "string" || requestId.length > CHAT_ANSWER_LIMITS.maxRequestIdChars) {
+      return { ok: false, reason: "invalid", problem: "malformed" };
+    }
     if (answers === null) return chatEngine.answerQuestion(terminalId, requestId, null);
-    if (typeof answers !== "object" || answers === undefined || Array.isArray(answers)) return;
+    if (typeof answers !== "object" || answers === undefined || Array.isArray(answers)) {
+      return { ok: false, reason: "invalid", problem: "malformed" };
+    }
     const entries = Object.entries(answers as Record<string, unknown>);
-    if (entries.length > 12) return;
+    if (entries.length > CHAT_ANSWER_LIMITS.maxQuestions) {
+      return { ok: false, reason: "invalid", problem: "too_many" };
+    }
     const clean: Record<string, string[]> = {};
     for (const [id, picked] of entries) {
-      if (id.length > 1000 || !Array.isArray(picked) || picked.length > 20) return;
-      if (!picked.every((a) => typeof a === "string" && a.length <= 4000)) return;
+      if (id.length > CHAT_ANSWER_LIMITS.maxIdChars || !Array.isArray(picked)) {
+        return { ok: false, reason: "invalid", problem: "malformed" };
+      }
+      if (picked.length > CHAT_ANSWER_LIMITS.maxPicks) {
+        return { ok: false, reason: "invalid", problem: "too_many" };
+      }
+      if (!picked.every((a) => typeof a === "string")) {
+        return { ok: false, reason: "invalid", problem: "malformed" };
+      }
+      if (!picked.every((a) => a.length <= CHAT_ANSWER_LIMITS.maxAnswerChars)) {
+        return { ok: false, reason: "invalid", problem: "too_long" };
+      }
       clean[id] = picked as string[];
     }
-    chatEngine.answerQuestion(terminalId, requestId, clean);
+    return chatEngine.answerQuestion(terminalId, requestId, clean);
+  });
+  ipcMain.handle("chat:open-asks", (event) => {
+    if (!isMainWindowSender(event)) return [];
+    return chatEngine.openAsks();
   });
   // The model, effort or mode picked in the chat: short names only.
   registerContextIpc(ipcMain, chatEngine, isMainWindowSender);

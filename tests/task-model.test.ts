@@ -434,3 +434,36 @@ test("what you wrote while nobody had it goes in the next brief, once", () => {
   t = give(T.stopTry(t, ctx(), last(t)), "b");
   assert.doesNotMatch(T.briefText(t, last(t)), /empty word/);
 });
+
+test("parallel approvals retain waiting state and open asks suppress idle report nudges", () => {
+  let task = working(make());
+  const id = last(task);
+  task = { ...task, tries: task.tries.map((t) => ({ ...t, asked: true, going: true })) };
+  for (const message of ["Review API", "Review UI"]) task = T.askPerson(task, agent(), { kind: "approve", try: id, byName: "A", text: message, does: { open: "codex", name: "Codex", message, answer: true } });
+  assert.equal(task.requests.length, 2);
+  const [one, two] = task.requests;
+  task = T.answer(task, ctx(), two.id, "Don't");
+  task = T.answered(task, ctx(), two.id);
+  assert.equal(T.tryOf(task, id)?.asked, true);
+  assert.equal(T.tryOf(task, id)?.going, true);
+  const before = task;
+  task = see(task, { saw: "turn-ended" });
+  assert.equal(T.wantsNudge(before, task, id), false);
+  task = see(task, { saw: "still-quiet", minutes: 20 });
+  assert.equal(task.requests.some((r) => r.kind === "stuck"), false);
+  task = T.answer(task, ctx(), one.id, "Don't");
+  task = T.answered(task, ctx(), one.id);
+  assert.equal(T.tryOf(task, id)?.asked, false);
+  assert.equal(T.tryOf(task, id)?.going, false);
+});
+
+test("a live chat permission waits for the user across turn end and quiet signals", () => {
+  let task = see(working(make()), { saw: "permission", text: "Choose an answer" });
+  const id = last(task);
+  const before = task;
+  task = see(task, { saw: "turn-ended" });
+  task = see(task, { saw: "still-quiet", minutes: 20 });
+  assert.equal(T.wantsNudge(before, task, id), false);
+  assert.equal(T.tryOf(task, id)?.state, "paused");
+  assert.deepEqual(task.requests.map((r) => r.kind), ["allow"]);
+});

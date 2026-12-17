@@ -5,7 +5,7 @@ import {
 } from "../shared/worker-cap";
 
 /**
- * The gate every manager spawn passes through (T3.4). The count and the spawn
+ * The gate every agent spawn passes through (T3.4). The count and the spawn
  * happen one at a time per kind, so two requests arriving together at 7 of 8
  * can't both get the last slot. Terminals and browsers queue separately: a
  * browser spawn can wait on the person choosing a profile, and that must not
@@ -14,7 +14,7 @@ import {
 
 export interface WorkerAdmissionDeps {
   caps: WorkerCaps;
-  /** Open workers the managers started, per kind. */
+  /** Retained workers any agent started across the app, per kind. */
   count: () => Promise<WorkerCaps>;
   recordRefusal: (input: { kind: WorkerKind; managerId: string; open: number; limit: number }) => void;
 }

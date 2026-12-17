@@ -17,6 +17,8 @@ import { useT } from "../../i18n/useT";
 import { markdownClassName, renderChatMarkdown } from "../../utils/markdownClass";
 import { handleChatLinkClick } from "./chatLinks";
 import { toolVerb } from "../../components/transcriptModel";
+import type { AskProblem } from "../../stores/askStore";
+import { AskProblemLine } from "./AskProblemLine";
 import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { showTerminalOnCanvas } from "../../utils/panToTerminal";
@@ -24,7 +26,7 @@ import { DrawCard } from "./DrawCard";
 import { canvasTool, createdTaskId, memoryTool, noteKind, spawnedTerminalId, taskTool, toolRunSummary, isAwaitingReply, toThreadMessages, workerSpawn, type MemoryToolView, type TaskToolView } from "./threadMessages";
 import { currentFolderPath, openFolderTool, workdeskMemoryTool } from "../../actions/folderTools";
 import { useCanvasRegistryStore } from "../../stores/canvasRegistryStore";
-import { askedView, isAskedTool, type AskedView } from "./askedModel";
+import { askedView, isAskedTool, withoutAnswerEchoes, type AskedView } from "./askedModel";
 import { AskHead, AskReply, AskWords, askButtonClass, askButtonStyle } from "../../components/ask/AskCard";
 import { openTask } from "../../tasks/taskActions";
 import { useTaskStore } from "../../tasks/taskStore";
@@ -928,10 +930,14 @@ function PlanCard({
   onGo,
   canAsk,
   inline,
+  busy,
+  problem,
   onKeepPlanning,
 }: {
   plan: string;
   inline?: boolean;
+  busy: boolean;
+  problem: AskProblem | null;
   floating: boolean;
   glass: string;
   onGo: (how: "go" | "ask") => void;
@@ -978,7 +984,8 @@ function PlanCard({
             style={{ boxShadow: "inset 0 0 0 1px var(--border-hover)" }}
           />
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            <button type="button" className={askButtonClass("primary")} style={askButtonStyle("primary")} onClick={send}>
+            <AskProblemLine problem={problem} />
+            <button type="button" disabled={busy} className={askButtonClass("primary")} style={askButtonStyle("primary")} onClick={send}>
               {t.chat_plan_keep}
             </button>
             <button type="button" className={askButtonClass("quiet")} onClick={() => setKeeping(false)}>
@@ -987,17 +994,18 @@ function PlanCard({
           </div>
         </div>
       ) : (
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] px-3 py-2.5">
-          <button type="button" className={askButtonClass("primary")} style={askButtonStyle("primary")} onClick={() => onGo("go")}>
+        <div className="tc-ask-actions mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] px-3 py-2.5">
+          <AskProblemLine problem={problem} />
+          <button type="button" disabled={busy} className={askButtonClass("primary")} style={askButtonStyle("primary")} onClick={() => onGo("go")}>
             {canAsk ? t.chat_plan_go_accept : t.chat_plan_go}
           </button>
           {canAsk && (
-            <button type="button" className={askButtonClass("secondary")} style={askButtonStyle("secondary")} onClick={() => onGo("ask")}>
+            <button type="button" disabled={busy} className={askButtonClass("secondary")} style={askButtonStyle("secondary")} onClick={() => onGo("ask")}>
               {t.chat_plan_go_ask}
             </button>
           )}
           <span className="flex-1" />
-          <button type="button" className={askButtonClass("quiet")} onClick={() => setKeeping(true)}>
+          <button type="button" disabled={busy} className={askButtonClass("quiet")} onClick={() => setKeeping(true)}>
             {t.chat_plan_keep}
           </button>
         </div>
@@ -1016,17 +1024,21 @@ function ApprovalCard({
   floating,
   glass,
   inline,
+  busy,
+  problem,
   onAnswer,
   onSwitchToAuto,
   onFollowUp,
 }: {
   approval: PendingApproval;
   inline?: boolean;
+  busy: boolean;
+  problem: AskProblem | null;
   /** How many more wait behind this one. */
   more: number;
   floating: boolean;
   glass: string;
-  onAnswer: (requestId: string, decision: ApprovalDecision, note?: string) => void;
+  onAnswer: OnApproval;
   onSwitchToAuto?: () => void;
   onFollowUp?: (text: string) => void;
 }) {
@@ -1043,10 +1055,8 @@ function ApprovalCard({
     return () => window.removeEventListener("mousedown", close);
   }, [alwaysOpen]);
   const input = (typeof approval.input === "object" && approval.input !== null ? approval.input : {}) as Record<string, unknown>;
-  // A command as it will run; access asked for as its summary; else the subject.
-  const what =
-    typeof input.command === "string" ? input.command : typeof input.summary === "string" ? input.summary : subjectOf(input) || JSON.stringify(approval.input).slice(0, 200);
-  const title = approval.toolName === "Permissions" ? t.chat_approval_permissions : t.chat_approval_title(toolVerb(approval.toolName));
+  const what = approvalSubject(approval.input);
+  const title = approvalTitle(t, approval.toolName);
   // Why the agent asks (Codex: network, outside its folder) and where it runs.
   const reason = typeof input.reason === "string" && input.reason.trim() && input.summary === undefined ? input.reason.trim() : "";
   const folder = typeof input.cwd === "string" && input.cwd ? input.cwd.replace(/^file:\/\//, "") : "";
@@ -1059,9 +1069,9 @@ function ApprovalCard({
       : input.alwaysScope === "session"
         ? { label: t.chat_approval_allow_session, hint: t.chat_approval_allow_session_hint }
         : { label: t.chat_approval_allow_always, hint: t.chat_approval_allow_always_hint };
-  const deny = (said: string) => {
-    onAnswer(approval.requestId, "deny", said || undefined);
-    if (said) onFollowUp?.(said);
+  const deny = async (said: string) => {
+    // What to do instead only goes once the denial has.
+    if ((await onAnswer(approval.requestId, "deny", said || undefined)) && said) onFollowUp?.(said);
   };
   return (
     <CardFrame floating={floating} glass={glass} inline={inline} label={title}>
@@ -1069,14 +1079,17 @@ function ApprovalCard({
       <AskWords>{what}</AskWords>
       {why && <p className="mx-3 mt-1 text-[length:var(--text-sm)] leading-snug text-[var(--text-secondary)] [overflow-wrap:anywhere]">{why}</p>}
       {denying ? (
-        <AskReply placeholder={t.chat_approval_deny_placeholder} action={t.chat_approval_deny} onSend={deny} onBack={() => setDenying(false)} />
+        <AskReply placeholder={t.chat_approval_deny_placeholder} action={t.chat_approval_deny} onSend={(words) => void (busy || deny(words))} onBack={() => setDenying(false)}>
+          <AskProblemLine problem={problem} />
+        </AskReply>
       ) : (
-        <div className="mt-2.5 flex items-center gap-1.5 border-t border-[var(--border)] px-3 py-2.5">
-          <button type="button" className={askButtonClass("primary")} style={askButtonStyle("primary")} onClick={() => onAnswer(approval.requestId, "allow_once")}>
+        <div className="tc-ask-actions mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] px-3 py-2.5">
+          <AskProblemLine problem={problem} />
+          <button type="button" disabled={busy} className={askButtonClass("primary")} style={askButtonStyle("primary")} onClick={() => void onAnswer(approval.requestId, "allow_once")}>
             {t.chat_approval_allow_once}
           </button>
           <span ref={menuRef} className="relative">
-            <button type="button" className={askButtonClass("secondary")} style={askButtonStyle("secondary")} aria-haspopup="menu" aria-expanded={alwaysOpen} onClick={() => setAlwaysOpen((v) => !v)}>
+            <button type="button" disabled={busy} className={askButtonClass("secondary")} style={askButtonStyle("secondary")} aria-haspopup="menu" aria-expanded={alwaysOpen} onClick={() => setAlwaysOpen((v) => !v)}>
               {t.chat_approval_always_menu}
               <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="opacity-60">
                 <path d="M4 6l4 4 4-4" />
@@ -1090,7 +1103,7 @@ function ApprovalCard({
                   className="tc-menu-option !items-start"
                   onClick={() => {
                     setAlwaysOpen(false);
-                    onAnswer(approval.requestId, "allow_always");
+                    void onAnswer(approval.requestId, "allow_always");
                   }}
                 >
                   <span className="flex min-w-0 flex-col items-start gap-0.5">
@@ -1107,7 +1120,7 @@ function ApprovalCard({
                       setAlwaysOpen(false);
                       // The mode first, so what the agent does after this is in Auto.
                       onSwitchToAuto();
-                      onAnswer(approval.requestId, "allow_once");
+                      void onAnswer(approval.requestId, "allow_once");
                     }}
                   >
                     <span className="flex min-w-0 flex-col items-start gap-0.5">
@@ -1120,13 +1133,27 @@ function ApprovalCard({
             )}
           </span>
           <span className="flex-1" />
-          <button type="button" className={askButtonClass("quiet")} onClick={() => setDenying(true)}>
+          <button type="button" disabled={busy} className={askButtonClass("quiet")} onClick={() => setDenying(true)}>
             {t.chat_approval_deny_more}
           </button>
         </div>
       )}
     </CardFrame>
   );
+}
+
+/** Sends a decision. True once it has reached the agent. */
+export type OnApproval = (requestId: string, decision: ApprovalDecision, note?: string) => Promise<boolean>;
+
+/** What an approval is for, in a line. */
+export function approvalTitle(t: ReturnType<typeof useT>, toolName: string): string {
+  return toolName === "ExitPlanMode" ? t.chat_plan_ready : toolName === "Permissions" ? t.chat_approval_permissions : t.chat_approval_title(toolVerb(toolName));
+}
+
+/** A command as it will run; access asked for as its summary; else the subject. */
+export function approvalSubject(from: unknown): string {
+  const input = (typeof from === "object" && from !== null ? from : {}) as Record<string, unknown>;
+  return typeof input.command === "string" ? input.command : typeof input.summary === "string" ? input.summary : subjectOf(input) || (JSON.stringify(from) ?? "").slice(0, 200);
 }
 
 /** Approvals the agent waits on: behind the message box, or floating over the canvas. */
@@ -1136,6 +1163,8 @@ export function ApprovalCards({
   floating = false,
   glass = "",
   inline = false,
+  busy = false,
+  problem = null,
   onPlanMode,
   onSwitchToAuto,
   onFollowUp,
@@ -1143,7 +1172,11 @@ export function ApprovalCards({
 }: {
   approvals: readonly PendingApproval[];
   /** `note`: keeping on planning, what the person would change; denying, what to do instead. */
-  onAnswer: (requestId: string, decision: ApprovalDecision, note?: string) => void;
+  onAnswer: OnApproval;
+  /** Being sent: the buttons wait until it's known whether it went. */
+  busy?: boolean;
+  /** Why it couldn't be sent. */
+  problem?: AskProblem | null;
   /** Above the pill, over the canvas: the first request only, on glass. */
   floating?: boolean;
   glass?: string;
@@ -1177,13 +1210,15 @@ export function ApprovalCards({
         floating={floating}
         glass={glass}
         inline={inline}
+        busy={busy}
+        problem={problem}
         canAsk={PLAN_GO_MODES[agent]?.ask !== undefined}
-        onGo={(how) => {
-          onAnswer(a.requestId, "allow_once");
+        onGo={async (how) => {
+          if (!(await onAnswer(a.requestId, "allow_once"))) return;
           const modes = PLAN_GO_MODES[agent];
           onPlanMode?.((how === "ask" ? modes?.ask : modes?.go) ?? (how === "go" ? "acceptEdits" : "default"));
         }}
-        onKeepPlanning={(note) => onAnswer(a.requestId, "deny", note)}
+        onKeepPlanning={(note) => void onAnswer(a.requestId, "deny", note)}
       />
     );
   }
@@ -1192,6 +1227,8 @@ export function ApprovalCards({
       key={a.requestId}
       approval={a}
       inline={inline}
+      busy={busy}
+      problem={problem}
       more={approvals.length - 1}
       floating={floating}
       glass={glass}
@@ -1213,6 +1250,7 @@ export function ChatThread({
   onCancel,
   reveal,
   emptyText,
+  onScrolledUp,
 }: {
   /** The live chat this is (its terminal's id): what pictures an agent looked at are fetched by. Null for a past session. */
   chatId?: string | null;
@@ -1224,10 +1262,13 @@ export function ChatThread({
   emptyText?: string;
   /** A message to scroll to, drawing the earlier ones down to it first; `seq` asks again for the same one. */
   reveal?: { id: string; seq: number } | null;
+  /** Reports whether the person is scrolled up reading earlier messages (used to fold incoming asks). */
+  onScrolledUp?: (scrolledUp: boolean) => void;
 }) {
   const t = useT();
   const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
-  const all = useMemo(() => toThreadMessages(transcript.messages), [transcript.messages]);
+  // An answer sent as a message is already in its question's card (T-114).
+  const all = useMemo(() => toThreadMessages(withoutAnswerEchoes(transcript.messages)), [transcript.messages]);
   // A long session runs to a thousand messages and more: drawing them all
   // at once holds the app up, so the thread starts from the latest.
   const [shown, setShown] = useState(THREAD_PAGE);
@@ -1286,7 +1327,18 @@ export function ChatThread({
         style={chatFontStyle(chatFontScale)}
       >
         <ChatTextSizeToast />
-        <ThreadPrimitive.Viewport ref={viewportRef} className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3">
+        <ThreadPrimitive.Viewport
+          ref={viewportRef}
+          className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3"
+          onScroll={
+            onScrolledUp
+              ? (e) => {
+                  const el = e.currentTarget;
+                  onScrolledUp(el.scrollHeight - el.scrollTop - el.clientHeight > 60);
+                }
+              : undefined
+          }
+        >
           {start > 0 && (
             <div className="flex justify-center pb-3">
               <button

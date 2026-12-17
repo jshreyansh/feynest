@@ -419,6 +419,10 @@ export function signal(task: Task, ctx: Ctx, tryId: string, s: Signal): Task {
   const t = tryOf(task, tryId);
   // Late news of a try that's over, or of a task that's closed, changes nothing.
   if (!t || task.closed || !currentTries(task).includes(t)) return task;
+  // An open task ask or chat permission is waiting on the person, not a missing report.
+  if ((s.saw === "turn-ended" || s.saw === "still-quiet") && task.requests.some((r) => r.try === t.id && ["decide", "approve", "allow"].includes(r.kind) && (!r.answer || r.answer.failed))) {
+    return t.state === "paused" ? task : setTry(task, t.id, { state: "quiet" });
+  }
   // Its part is done (it said so, or you did): what ends it now ends it as finished, not stuck.
   if (ENDS.has(s.saw) && (isActive(t.state) || canResume(t.state)) && t.state !== "queued" && t.state !== "sending" && t.part !== null && task.parts.find((p) => p.id === t.part)?.state === "done") {
     return say(drop(setTry(task, t.id, { state: "reported", ended: ctx.at, why: undefined }), ofTry(t.id, "stuck", "allow", "check")), ctx, `${t.name}: its part was done`, "feynest");
@@ -492,7 +496,6 @@ export function askPerson(
   const text = q.text.trim().slice(0, 500);
   if (!text) throw new TaskError("A question needs words");
   const t = q.try ? live(task, q.try) : null;
-  if (q.does && task.requests.some((r) => r.does && r.try === q.try && !r.answer)) throw new TaskError("You've asked for one already. Wait for the answer, or withdraw it.", 409);
   const options = q.kind === "approve" ? [{ label: GO_AHEAD }, { label: "Don't", recommended: false }] : (q.options ?? []).slice(0, 8).filter((o) => o.label.trim());
   return say(
     ask(task, ctx, { kind: q.kind, by: ctx.by, byName: q.byName, text, ...(t ? { try: t.id, part: t.part } : {}), ...(q.why ? { why: q.why.slice(0, 500) } : {}), ...(options.length ? { options } : {}), ...(q.multi ? { multi: true } : {}), ...(q.meanwhile ? { meanwhile: q.meanwhile.slice(0, 200) } : {}), ...(q.does ? { does: q.does } : {}) }),
@@ -531,7 +534,8 @@ export function answered(task: Task, ctx: Ctx, requestId: string, failed?: strin
   const r = task.requests.find((x) => x.id === requestId);
   if (!r?.answer) return task;
   if (failed) return { ...task, requests: task.requests.map((x) => (x === r ? { ...r, answer: { ...r.answer!, failed } } : x)), updated: ctx.at };
-  const t = r.try ? setTry(task, r.try, { asked: false, going: false }) : task;
+  const pending = task.requests.some((other) => other.id !== r.id && other.try === r.try && ["decide", "approve", "allow"].includes(other.kind) && (!other.answer || other.answer.failed));
+  const t = r.try && !pending ? setTry(task, r.try, { asked: false, going: false }) : task;
   return say(drop(t, (x) => x.id === r.id), ctx, `${r.byName} has your answer`, "feynest");
 }
 

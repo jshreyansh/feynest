@@ -363,7 +363,7 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown, at?
     return [
       { kind: "block_start", key, block: "tool", toolCallId, toolName: CODEX_ASK_TOOL },
       { kind: "block_done", key, input: { questions: params.questions } },
-      { kind: "question_request", requestId, questions },
+      { kind: "question_request", requestId, questions, toolCallId },
     ];
   }
   const rpcId = "id" in message && (typeof message.id === "string" || typeof message.id === "number") ? message.id : null;
@@ -518,7 +518,7 @@ export function parseCodexMessage(state: CodexStreamState, message: unknown, at?
           { kind: "block_done", key: item.id, text: "" },
           { kind: "block_start", key, block: "tool", toolCallId: item.id, toolName: CODEX_ASK_ASYNC_TOOL },
           { kind: "block_done", key, input: { questions: item.questions } },
-          { kind: "question_request", requestId, questions: asked, afterTurn: true },
+          { kind: "question_request", requestId, questions: asked, afterTurn: true, toolCallId: item.id },
         ];
       }
       if (item.type === "plan") {

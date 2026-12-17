@@ -2366,3 +2366,69 @@ test("destroyTerminalRuntimeAndWait awaits the outgoing PTY destroy before resol
     h.cleanup();
   }
 });
+
+test("detachAllTerminalRuntimes keeps main PTY alive across workdesk switches and reattaches without duplicating (T-116)", async () => {
+  const destroyed: number[] = [];
+  let createdCount = 0;
+  let attachCalls = 0;
+  let livePty: { ptyId: number; pid: number; replay: string } | null = null;
+
+  const h = await runtimeSpawningInto(
+    { type: "shell", focused: true },
+    async (terminalId) => {
+      attachCalls += 1;
+      if (terminalId === "terminal-1" && livePty) {
+        return { ...livePty, size: { cols: 80, rows: 24 }, sessionId: null, asleep: false };
+      }
+      return null;
+    },
+    {
+      create: async () => {
+        createdCount += 1;
+        livePty = { ptyId: 42, pid: 9042, replay: "still running\r\n" };
+        return 42;
+      },
+      destroy: async (ptyId: number) => {
+        destroyed.push(ptyId);
+        if (livePty?.ptyId === ptyId) livePty = null;
+      },
+    },
+  );
+  const {
+    detachAllTerminalRuntimes,
+    destroyAllTerminalRuntimes,
+    ensureTerminalRuntime,
+    getTerminalPtyId,
+  } = await import("../src/terminal/terminalRuntimeStore.ts");
+  try {
+    await h.spawned();
+    assert.equal(createdCount, 1);
+    assert.equal(getTerminalPtyId("terminal-1"), 42);
+
+    // Switch away to another workdesk: renderer detaches, main PTY stays alive!
+    detachAllTerminalRuntimes();
+    assert.deepEqual(destroyed, []);
+    assert.equal(getTerminalPtyId("terminal-1"), null);
+    assert.notEqual(livePty, null);
+
+    // Switch back: reattaches to live PTY 42 without creating a duplicate process!
+    const { useProjectStore } = await import("../src/stores/projectStore.ts");
+    const term = useProjectStore.getState().projects[0].worktrees[0].terminals[0];
+    ensureTerminalRuntime({
+      projectId: "project-1",
+      worktreeId: "worktree-1",
+      worktreePath: "/tmp/project-1",
+      terminal: term,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(createdCount, 1, "must not spawn a second PTY on return");
+    assert.ok(attachCalls >= 2, "must reattach on return");
+    assert.equal(getTerminalPtyId("terminal-1"), 42);
+
+    // Explicit destroy (closing terminal / deleting workdesk) DOES kill the PTY.
+    destroyAllTerminalRuntimes();
+    assert.deepEqual(destroyed, [42]);
+  } finally {
+    h.cleanup();
+  }
+});

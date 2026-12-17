@@ -684,7 +684,14 @@ test("OpenCode: a message sent mid-turn waits for the turn; Stop cancels the ses
   child.print({ jsonrpc: "2.0", id: 77, method: "session/request_permission", params: { sessionId: "ses_new1", toolCall: { toolCallId: "c9", title: "rm -rf build", kind: "execute", rawInput: { command: "rm -rf build" } }, options: [{ optionId: "once", name: "Allow", kind: "allow_once" }, { optionId: "no", name: "Reject", kind: "reject_once" }] } });
   await settle();
   const ask = events.find((e) => e.kind === "approval_request");
-  assert.deepEqual(ask, { kind: "approval_request", requestId: "acp-77", toolName: "Shell", input: { command: "rm -rf build", alwaysScope: "session" }, toolCallId: "c9" });
+  assert.deepEqual(ask, {
+    kind: "approval_request",
+    requestId: "acp-77",
+    toolName: "Shell",
+    input: { command: "rm -rf build", alwaysScope: "session" },
+    toolCallId: "c9",
+    ask: { key: "t1:1:acp-77", at: "2026-10-17T12:00:00.000Z" },
+  });
   engine.interrupt("t1");
   await settle();
   assert.ok(server.requests.some((r) => r.method === "session/cancel" && r.params!.sessionId === "ses_new1"));
@@ -783,7 +790,13 @@ test("OpenCode: a turn in Plan that ends with a reply offers the plan; Yes leave
   };
   await planTurn("plan it", "1. Add x.txt\n2. Check it");
   const offered = events.filter((e) => e.kind === "approval_request");
-  assert.deepEqual(offered.at(-1), { kind: "approval_request", requestId: "acp-plan-1", toolName: "ExitPlanMode", input: { plan: "1. Add x.txt\n2. Check it" } });
+  assert.deepEqual(offered.at(-1), {
+    kind: "approval_request",
+    requestId: "acp-plan-1",
+    toolName: "ExitPlanMode",
+    input: { plan: "1. Add x.txt\n2. Check it" },
+    ask: { key: "t1:1:acp-plan-1", at: "2026-10-17T12:00:00.000Z" },
+  });
   // It outlives the turn's end, so the card shows.
   const { replayChat } = await import("../shared/chat-transcript");
   assert.equal(replayChat(engine.snapshot("t1")).approvals.length, 1);

@@ -1,7 +1,7 @@
 import { splitMentions } from "./chat-attachments";
 import type { TimelineEvent } from "./sessions";
 import type { ChatAnswers, ChatEvent, ChatQuestion } from "./chat-events";
-import { CODEX_ASK_ASYNC_TOOL, codexAsyncQuestions, codexQuestionResult, parseCodexAsyncReply } from "./chat-stream-codex";
+import { CODEX_ASK_ASYNC_TOOL, CODEX_ASYNC_QUESTION_PREFIX, codexAsyncQuestions, codexQuestionResult, parseCodexAsyncReply } from "./chat-stream-codex";
 
 /**
  * A session's history, read from the agent's own record of it (Claude's
@@ -196,13 +196,17 @@ export function timelineToChatEvents(timeline: readonly TimelineEvent[], idPrefi
               const index = reply.index ?? questions.findIndex((q) => q.question === reply.question);
               if (questions[index]) answers[questions[index].id] = [reply.answer];
             }
+            const requestId = `${CODEX_ASYNC_QUESTION_PREFIX}${callId}`;
             out.push(
               { kind: "tool_result", toolCallId: callId, isError: false, output: JSON.stringify(codexQuestionResult(answers)) },
-              { kind: "user_message", id: `${idPrefix}u${ev.index}`, text: replies.map((r) => r.answer).join("\n"), at: ev.timestamp },
+              { kind: "user_message", id: `${idPrefix}u${ev.index}`, text: replies.map((r) => r.answer).join("\n"), at: ev.timestamp, answersAsk: requestId },
             );
+            asked = null;
             inTurn = true;
             break;
           }
+          // Any other user message after an async question also supersedes it.
+          asked = null;
           // Files sent with it are mentions on its last lines.
           const { text, attachments } = splitMentions(ev.textPreview);
           out.push({ kind: "user_message", id: `${idPrefix}u${ev.index}`, text, at: ev.timestamp, ...(attachments.length ? { attachments } : {}) });
@@ -278,6 +282,16 @@ export function timelineToChatEvents(timeline: readonly TimelineEvent[], idPrefi
       case "error":
         break;
     }
+  }
+  // Restore an unanswered Codex `request_user_input_async` across restart if no user prompt followed it.
+  if (asked && asked.questions.length > 0) {
+    out.push({
+      kind: "question_request",
+      requestId: `${CODEX_ASYNC_QUESTION_PREFIX}${asked.callId}`,
+      questions: asked.questions,
+      afterTurn: true,
+      toolCallId: asked.callId,
+    });
   }
   endTurn();
   return out;

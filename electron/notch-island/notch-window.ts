@@ -33,7 +33,7 @@ import {
   type NotchSwitchAccountResult,
 } from "../../shared/notch-island";
 import { isValidAccountId } from "../../shared/accounts";
-import type { ApprovalDecision, ChatAnswers } from "../../shared/chat-events";
+import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAnswers, type SettleAskResult } from "../../shared/chat-events";
 import { isBrowserAnswer } from "../../shared/browser-permission";
 import { NotchFocusController } from "./focus-controller";
 import { buildDisplayTopologyKey, NativeScreenProber } from "./native-screen-probe";
@@ -877,36 +877,40 @@ export class NotchIslandController {
     });
 
     // Universal Actions (Chat approvals/questions + Custom CLI prompts + BrowserAsk + TaskAsk + Quick Reply + Jump)
-    ipcMain.handle("notch:resolve-approval", (event, payload: unknown) => {
-      if (!this.isNotchSender(event) || !payload || typeof payload !== "object") return false;
+    ipcMain.handle("notch:resolve-approval", (event, payload: unknown): SettleAskResult => {
+      if (!this.isNotchSender(event) || !payload || typeof payload !== "object") return { ok: false, reason: "invalid", problem: "malformed" };
       const { terminalId, requestId, decision, note } = payload as Record<string, unknown>;
-      if (typeof terminalId !== "string" || !SAFE_ID.test(terminalId)) return false;
-      if (typeof requestId !== "string" || !SAFE_ID.test(requestId)) return false;
-      if (typeof decision !== "string" || !APPROVAL_DECISIONS.has(decision as ApprovalDecision)) return false;
-      if (note !== undefined && (typeof note !== "string" || note.length > 4000)) return false;
-      const ok = this.deps.aggregator.resolveChatApproval(terminalId, requestId, decision as ApprovalDecision, note);
+      if (typeof terminalId !== "string" || !SAFE_ID.test(terminalId)) return { ok: false, reason: "invalid", problem: "malformed" };
+      if (typeof requestId !== "string" || !SAFE_ID.test(requestId)) return { ok: false, reason: "invalid", problem: "malformed" };
+      if (typeof decision !== "string" || !APPROVAL_DECISIONS.has(decision as ApprovalDecision)) return { ok: false, reason: "invalid", problem: "malformed" };
+      if (note !== undefined && (typeof note !== "string" || note.length > CHAT_ANSWER_LIMITS.maxAnswerChars)) return { ok: false, reason: "invalid", problem: "too_long" };
+      const result = this.deps.aggregator.resolveChatApproval(terminalId, requestId, decision as ApprovalDecision, note);
       this.notifyDataChanged(true);
-      return ok;
+      return result;
     });
 
-    ipcMain.handle("notch:answer-question", (event, payload: unknown) => {
-      if (!this.isNotchSender(event) || !payload || typeof payload !== "object") return false;
+    ipcMain.handle("notch:answer-question", (event, payload: unknown): SettleAskResult => {
+      if (!this.isNotchSender(event) || !payload || typeof payload !== "object") return { ok: false, reason: "invalid", problem: "malformed" };
       const { terminalId, requestId, answers } = payload as Record<string, unknown>;
-      if (typeof terminalId !== "string" || !SAFE_ID.test(terminalId)) return false;
-      if (typeof requestId !== "string" || !SAFE_ID.test(requestId)) return false;
+      if (typeof terminalId !== "string" || !SAFE_ID.test(terminalId)) return { ok: false, reason: "invalid", problem: "malformed" };
+      if (typeof requestId !== "string" || !SAFE_ID.test(requestId)) return { ok: false, reason: "invalid", problem: "malformed" };
       let cleanAnswers: ChatAnswers | null = null;
       if (answers !== null) {
-        if (!answers || typeof answers !== "object" || Array.isArray(answers)) return false;
+        if (!answers || typeof answers !== "object" || Array.isArray(answers)) return { ok: false, reason: "invalid", problem: "malformed" };
+        const entries = Object.entries(answers as Record<string, unknown>);
+        if (entries.length > CHAT_ANSWER_LIMITS.maxQuestions) return { ok: false, reason: "invalid", problem: "too_many" };
         cleanAnswers = {};
-        for (const [k, v] of Object.entries(answers as Record<string, unknown>)) {
-          if (typeof k !== "string" || !Array.isArray(v)) return false;
-          const strs = v.filter((x): x is string => typeof x === "string").map((x) => x.slice(0, 4000));
-          cleanAnswers[k] = strs;
+        for (const [k, v] of entries) {
+          if (typeof k !== "string" || k.length > CHAT_ANSWER_LIMITS.maxIdChars || !Array.isArray(v)) return { ok: false, reason: "invalid", problem: "malformed" };
+          if (v.length > CHAT_ANSWER_LIMITS.maxPicks) return { ok: false, reason: "invalid", problem: "too_many" };
+          if (!v.every((x): x is string => typeof x === "string")) return { ok: false, reason: "invalid", problem: "malformed" };
+          if (!v.every((x) => x.length <= CHAT_ANSWER_LIMITS.maxAnswerChars)) return { ok: false, reason: "invalid", problem: "too_long" };
+          cleanAnswers[k] = v;
         }
       }
-      const ok = this.deps.aggregator.answerChatQuestion(terminalId, requestId, cleanAnswers);
+      const result = this.deps.aggregator.answerChatQuestion(terminalId, requestId, cleanAnswers);
       this.notifyDataChanged(true);
-      return ok;
+      return result;
     });
 
     ipcMain.handle("notch:answer-terminal", (event, terminalId: unknown, text: unknown) => {

@@ -285,13 +285,19 @@ type Scene = ReadonlyArray<{ worktrees: ReadonlyArray<{ terminals: readonly Scen
  * parent. A tile the person opened from a card (Tile) has the chat as parent
  * too, but it's theirs, so it isn't one.
  */
+import { chatTree } from "./dockModel";
+
 export function workersOf(projects: Scene, chatTerminalId: string, stateOf: (terminalId: string) => WorkerInput["state"]): WorkerInput[] {
   const names = agentNames(agentsIn(projects));
+  const tree = chatTree(
+    chatTerminalId,
+    projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals)),
+  );
   const out: WorkerInput[] = [];
   for (const project of projects)
     for (const worktree of project.worktrees)
       for (const terminal of worktree.terminals) {
-        if (terminal.parentTerminalId !== chatTerminalId || terminal.origin !== "agent" || terminal.stashed) continue;
+        if (!tree.has(terminal.id) || terminal.stashed) continue;
         out.push({ id: terminal.id, name: terminal.customTitle?.trim() || names.get(terminal.id) || terminal.title, type: terminal.type, state: stateOf(terminal.id) });
       }
   return out;

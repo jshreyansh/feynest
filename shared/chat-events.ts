@@ -21,7 +21,7 @@ export type ChatEvent =
   /** The agent's session id: what "Open in terminal" resumes. */
   | { kind: "session"; sessionId: string; model?: string }
   /** What the person sent, as the engine sent it. */
-  | { kind: "user_message"; id: string; text: string; at: string; attachments?: ChatAttachment[] }
+  | { kind: "user_message"; id: string; text: string; at: string; attachments?: ChatAttachment[]; answersAsk?: string }
   /** A block of the agent's reply opens. `key` is unique within the turn. */
   | { kind: "block_start"; key: string; block: ChatBlockKind; toolCallId?: string; toolName?: string }
   | { kind: "text_delta"; key: string; text: string }
@@ -34,8 +34,8 @@ export type ChatEvent =
   /** A subagent the agent started did something; counted on its tool call. */
   | { kind: "subagent_activity"; parentToolCallId: string; toolName?: string }
   /** The agent asks before using a tool; the turn waits for an answer. */
-  | { kind: "approval_request"; requestId: string; toolName: string; input: unknown; toolCallId?: string }
-  | { kind: "approval_settled"; requestId: string }
+  | { kind: "approval_request"; requestId: string; toolName: string; input: unknown; toolCallId?: string; ask?: AskStamp }
+  | { kind: "approval_settled"; requestId: string; outcome?: AskOutcome }
   /** An ask Feynest answered itself because the person chose Full access; `what` is what it allowed. */
   | { kind: "auto_allowed"; id: string; what: string }
   | {
@@ -89,8 +89,10 @@ export type ChatEvent =
       questions: ChatQuestion[];
       /** Asked as the turn ends (Codex's request_user_input_async): waits past it, and the answer is the next message. */
       afterTurn?: boolean;
+      toolCallId?: string;
+      ask?: AskStamp;
     }
-  | { kind: "question_settled"; requestId: string }
+  | { kind: "question_settled"; requestId: string; outcome?: AskOutcome }
   /** What this agent offers to choose: its models (each with its efforts) and modes. */
   | { kind: "capabilities"; models: ChatModelOption[]; modes: ChatModeOption[] }
   /** The model, effort and mode now in use (null: the agent's default). */
@@ -160,6 +162,37 @@ export type ChatEvent =
   | { kind: "fallback_model"; model: string | null };
 
 export type ApprovalDecision = "allow_once" | "allow_always" | "deny";
+
+export type AskOutcome = "answered" | "skipped" | "cancelled" | "expired";
+
+/** Added by the chat engine as it records an ask event. Drivers leave it out. */
+export interface AskStamp {
+  /** `${terminalId}:${run}:${requestId}`: opaque identity for drafts and React keys. */
+  key: string;
+  /** ISO timestamp when the ask opened. */
+  at: string;
+}
+
+/** Shared result returned by chat and notch ask-settlement IPC handlers (T-114). */
+export type SettleAskResult =
+  | { ok: true; outcome: "answered" | "skipped" }
+  | { ok: false; reason: "already_settled"; outcome: AskOutcome }
+  /** No such ask, or its agent isn't running. */
+  | { ok: false; reason: "gone" }
+  /** Refused before the agent saw it. The ask stays open. */
+  | { ok: false; reason: "invalid"; problem: "too_many" | "too_long" | "malformed" }
+  /** Couldn't be handed to the agent. The ask stays open. */
+  | { ok: false; reason: "not_sent" };
+
+/** Shared bounds enforced by both the form UI and main-process IPC validation. */
+export const CHAT_ANSWER_LIMITS = {
+  maxQuestions: 12,
+  maxPicks: 20,
+  maxAnswerChars: 4000,
+  maxIdChars: 1000,
+  maxRequestIdChars: 256,
+  maxNoteChars: 20_000,
+} as const;
 
 /** A file sent with a message; the agent reads it from its path. */
 export interface ChatAttachment {

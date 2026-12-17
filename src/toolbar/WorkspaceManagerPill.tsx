@@ -29,8 +29,10 @@ import { flyToBounds } from "../utils/panToTerminal";
 import { PILL_GLASS, useComposerBottomOffset } from "./pillChrome";
 import { useLiveTree } from "./LiveSessions";
 import { useTaskOfTerminal } from "../tasks/taskStore";
-import { LimitCard, PlanCard, QueuedMessages, UsageMeter, useQueue, useQueueSender } from "./chat/LongRunning";
-import { TaskTray } from "./chat/TaskTray";
+import { LimitCard, PlanCard, UsageMeter, useQueue, useQueueSender } from "./chat/LongRunning";
+import { ComposerDock, dockPlaceholder } from "./chat/ComposerDock";
+import { NeedsYou } from "./chat/NeedsYou";
+import { useDockAsks } from "./chat/useDockAsks";
 import { ComposerBox, useAttachments } from "./chat/Composer";
 import { useAutoGrow } from "../hooks/useAutoGrow";
 import { PaperclipIcon } from "./chat/Attachments";
@@ -40,17 +42,13 @@ import { terminalName } from "../actions/terminalLookup";
 import { withMentions } from "../../shared/chat-attachments";
 import type { ChatAttachmentInfo } from "../../shared/chat-events";
 import { useManagerChatStore } from "../stores/managerChatStore";
-import { CanvasAsks } from "../board/CanvasAskCard";
 import { useCanvasGuideStore } from "../board/canvasGuide";
-import { ApprovalCards, ChatThread } from "./chat/ChatThread";
-import { canSwitchToAuto } from "./chat/composerSettingsModel";
-import { QuestionForm } from "./chat/QuestionForm";
+import { ChatThread } from "./chat/ChatThread";
 import { ComposerSettings } from "./chat/ComposerSettings";
 import { useManagerTranscript, usePendingManagerMove, useTakeChatNote } from "../stores/managerChatStore";
 import { isWorkspaceManagerBriefing } from "../../shared/manager-role";
 import { agentSupportsMidTurnSteer } from "../../shared/agent-adapters";
 import {
-  answerManagerApproval,
   ensureManagerChat,
   hasChatMode,
   canSwitchAgentMode,
@@ -58,8 +56,6 @@ import {
   sendNowToManagerChat,
   sendToManagerChat,
   setChatDraftState,
-  answerChatQuestion,
-  configureChat,
   runPendingMove,
 } from "../actions/managerChatMode";
 import { pickAgentMode, PendingSwitchLine } from "../components/AgentModeSwitch";
@@ -787,8 +783,10 @@ export function WorkspaceManagerPill() {
   // Minimizing collapses it in-place to a whisper-quiet 30px restore chip so
   // it stays out of the way yet is always 1 click away. Urgent interactive asks
   // (questions/approvals) still surface so nothing is missed.
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const managerDock = useDockAsks(managerTerminal?.id ?? "");
   const hasUrgentAsk = Boolean(
-    managerTerminal && chatMode && (transcript.questions[0] || transcript.approvals.length > 0),
+    managerTerminal && chatMode && managerDock.asks.length > 0,
   );
   const showRestingInput = !pillHidden && !tourActive;
   const showMinimizedChip = pillHidden && !tourActive && (Boolean(managerTerminal) || showAssign);
@@ -807,7 +805,7 @@ export function WorkspaceManagerPill() {
     showRestingInput &&
     managerTerminal &&
     chatMode &&
-    transcript.approvals.length === 0 &&
+    managerDock.asks.length === 0 &&
     (running || (Boolean(lastChatReply) && lastChatReply !== dismissedReply));
 
   const restingPill = !dockOpen && !gridMode && !pageOpen && !fileOpen && (showRestingInput || showMinimizedChip || hasUrgentAsk) && (
@@ -818,30 +816,17 @@ export function WorkspaceManagerPill() {
       >
         <div className="pointer-events-auto flex flex-col items-center gap-1.5">
           {/* A request waiting on you is answered right here, chat open or not. */}
-          {managerTerminal && chatMode && transcript.questions[0] && (
-            <div className={`w-[min(34rem,calc(100vw-2rem))] rounded-[14px] py-2 ${PILL_GLASS}`}>
-              <QuestionForm
-                key={transcript.questions[0].requestId}
-                floating
-                pending={transcript.questions[0]}
-                agentName={agentName(managerTerminal.type)}
-                onSubmit={(answers) => void answerChatQuestion(managerTerminal.id, transcript.questions[0].requestId, answers)}
-                onSkip={() => void answerChatQuestion(managerTerminal.id, transcript.questions[0].requestId, null)}
-              />
-            </div>
-          )}
-          {managerTerminal && chatMode && transcript.approvals.length > 0 && (
-            <div className="w-[min(34rem,calc(100vw-2rem))]">
-              <ApprovalCards
-                floating
-                glass={PILL_GLASS}
-                approvals={transcript.approvals}
-                onAnswer={(requestId, decision, note) => void answerManagerApproval(managerTerminal.id, requestId, decision, note)}
-                onPlanMode={(mode) => void configureChat(managerTerminal.id, { mode })}
-                onSwitchToAuto={canSwitchToAuto(transcript) ? () => void configureChat(managerTerminal.id, { mode: "auto" }) : undefined}
-                agent={managerTerminal.type}
-              />
-            </div>
+          {managerTerminal && chatMode && managerDock.asks.length > 0 && (
+            <NeedsYou
+              terminalId={managerTerminal.id}
+              agent={managerTerminal.type}
+              asks={managerDock.asks}
+              front={managerDock.front}
+              names={managerDock.names}
+              types={managerDock.types}
+              floating
+              glass={PILL_GLASS}
+            />
           )}
           {showPreviewBubble && (
             <div
@@ -1330,6 +1315,7 @@ export function WorkspaceManagerPill() {
             await sendToManagerChat(managerTerminal.id, text);
           }}
           onCancel={() => interruptManagerChat(managerTerminal.id)}
+          onScrolledUp={setScrolledUp}
         />
       )}
 
@@ -1497,7 +1483,18 @@ export function WorkspaceManagerPill() {
             onChange={setDraft}
             onSubmit={() => void send()}
             disabled={sending}
-            placeholder={running || queuedCount > 0 ? (chatMode ? t.chat_placeholder_queued : t.project_chat_placeholder_running) : t.project_chat_placeholder}
+            placeholder={
+              chatMode && managerTerminal
+                ? dockPlaceholder(
+                    managerTerminal.id,
+                    managerDock.asks,
+                    running || queuedCount > 0 ? t.chat_placeholder_queued : t.project_chat_placeholder,
+                    t,
+                  )
+                : running || queuedCount > 0
+                  ? t.project_chat_placeholder_running
+                  : t.project_chat_placeholder
+            }
             attachments={attachments}
             settings={chatMode ? <ComposerSettings terminalId={managerTerminal.id} transcript={transcript} agent={managerTerminal.type} /> : undefined}
             meter={chatMode ? <UsageMeter transcript={transcript} agent={managerTerminal.type} terminalId={managerTerminal.id} /> : undefined}
@@ -1507,36 +1504,19 @@ export function WorkspaceManagerPill() {
             onSendNow={interruptsOnSendNow ? () => void sendTypedNow() : undefined}
             behind={
               chatMode ? (
-                <>
-                  <TaskTray terminalId={managerTerminal.id} agent={managerTerminal.type} holder={t.project_chat_title} />
-                  <QueuedMessages
-                    terminalId={managerTerminal.id}
-                    interruptsOnSendNow={interruptsOnSendNow}
-                    onSendNow={(text, files) =>
-                      void sendNowQueued(text, files).catch((error: unknown) =>
-                        useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)),
-                      )
-                    }
-                  />
-                  <CanvasAsks terminalId={managerTerminal.id} />
-                  <ApprovalCards
-                    approvals={transcript.approvals}
-                    onAnswer={(requestId, decision, note) => void answerManagerApproval(managerTerminal.id, requestId, decision, note)}
-                    onPlanMode={(mode) => void configureChat(managerTerminal.id, { mode })}
-                    onSwitchToAuto={canSwitchToAuto(transcript) ? () => void configureChat(managerTerminal.id, { mode: "auto" }) : undefined}
-                    onFollowUp={(text) => useManagerChatStore.getState().enqueue(managerTerminal.id, text, [])}
-                    agent={managerTerminal.type}
-                  />
-                  {transcript.questions[0] && (
-                    <QuestionForm
-                      key={transcript.questions[0].requestId}
-                      pending={transcript.questions[0]}
-                      agentName={agentName(managerTerminal.type)}
-                      onSubmit={(answers) => void answerChatQuestion(managerTerminal.id, transcript.questions[0].requestId, answers)}
-                      onSkip={() => void answerChatQuestion(managerTerminal.id, transcript.questions[0].requestId, null)}
-                    />
-                  )}
-                </>
+                <ComposerDock
+                  terminalId={managerTerminal.id}
+                  agent={managerTerminal.type}
+                  holder={t.project_chat_title}
+                  typing={draft.trim().length > 0}
+                  scrolledUp={scrolledUp}
+                  interruptsOnSendNow={interruptsOnSendNow}
+                  onSendNow={(text, files) =>
+                    void sendNowQueued(text, files).catch((error: unknown) =>
+                      useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)),
+                    )
+                  }
+                />
               ) : undefined
             }
           />

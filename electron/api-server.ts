@@ -1,3 +1,4 @@
+import { APPROVED_WORKERS, CODING_WORKERS, delegationDenied, launchPolicy, requireActor, requireOwnedNode, requireRealFolderScope } from "./delegation-policy";
 import { reportProcedureApplied } from "./procedure-feedback";
 import { getProcedure, observeProcedureEnvironment, recheckProcedureDrift } from "./procedure-serving";
 import type { BrowserActRules } from "../shared/browser-permission";
@@ -90,6 +91,8 @@ import {
 import type { WorkerCaps } from "../shared/worker-cap";
 
 interface ApiServerDeps {
+  /** Main checks live provider/chat permission modes that renderer metadata cannot prove. */
+  authorizeWorkerLaunch?: (parent: string, type: string, approved: boolean) => Promise<void>;
   getWindow: () => BrowserWindow | null;
   /**
    * Terminals running as a chat (electron/manager-chat/chat-engine.ts), which
@@ -581,6 +584,12 @@ export class ApiServer {
     /** The terminal the request proved it comes from; null when it didn't. */
     caller: string | null = null,
   ): Promise<any> {
+    // Agent mutation routes never take their actor from an unverified URL.
+    const actorRoute = /^\/terminal\/([^/]+)\/(?!custom-title$)/.exec(pathname);
+    if (method !== "GET" && actorRoute) requireActor(caller, actorRoute[1]);
+    if (caller && method !== "GET" && /^\/(?:project|worktree|board)(?:\/|$)/.test(pathname)) {
+      await this.requireWorkspaceManager(caller);
+    }
     if (method === "POST" && pathname === "/browser-connect/complete") {
       return this.browserConnectComplete(body);
     }
@@ -623,7 +632,7 @@ export class ApiServer {
     }
 
     if (method === "POST" && pathname === "/terminal/create") {
-      return this.terminalCreate(body);
+      return this.terminalCreate(body, caller);
     }
     if (method === "GET" && pathname === "/terminal/list") {
       const worktree = url.searchParams.get("worktree");
@@ -640,6 +649,7 @@ export class ApiServer {
     }
     if (method === "DELETE" && pathname.match(/^\/terminal\/[^/]+$/)) {
       const id = pathname.split("/")[2];
+      if (caller) return this.closeNodeFor(caller, { kind: "terminal", id });
       return this.terminalDestroy(id);
     }
     if (
@@ -1079,7 +1089,7 @@ export class ApiServer {
     return worktrees;
   }
 
-  private async terminalCreate(body: any) {
+  private async terminalCreate(body: any, caller: string | null = null) {
     const worktree = body?.worktree ?? body?.folder;
     const type = body?.type ?? "shell";
     const prompt = body?.prompt as string | undefined;
@@ -1092,13 +1102,14 @@ export class ApiServer {
       throw Object.assign(new Error("Say which of this workdesk's folders it opens in (--folder)"), {
         status: 400,
       });
-    // An agent running `feyn terminal create` is held to what its tools are:
-    // the manager only, and within the limit. A person's own shell isn't, and
-    // Axiom's workers are its Lead's (workflow, assignment and repo).
-    const requester = typeof body?.requester === "string" ? await this.taskTerminal(body.requester) : null;
-    const byAgent = requester !== null && findAgentAdapter(requester.type) !== null && !(workflowId && assignmentId && repoPath);
-    if (byAgent) await this.requireWorkspaceManager(requester.id);
-    const admit = <R>(open: () => Promise<R>): Promise<R> => (byAgent ? this.workerAdmission.admit("terminals", requester.id, open) : open());
+    if (body?.requester !== undefined) requireActor(caller, body.requester);
+    const requester = caller ? await this.taskTerminal(caller) : null;
+    if (caller && !requester) delegationDenied("unknown_actor", "The calling terminal is no longer on this workdesk.");
+    const byAgent = requester !== null;
+    if (byAgent && prompt && !findAgentAdapter(type)) throw Object.assign(new Error("Shell/lazygit takes no opening prompt."), { status: 400, code: "prompt_not_supported" });
+    if (byAgent && parentTerminalId && parentTerminalId !== requester.id) delegationDenied("not_owner", "A worker's parent must be its actual caller.");
+    if (byAgent && autoApprove === true && requester.autoApprove !== true) delegationDenied("policy_escalation", "A worker cannot enable Full Access when its parent does not have it.");
+    const admit = <R>(open: () => Promise<R>): Promise<R> => byAgent ? this.workerAdmission.admit("terminals", requester.id, open) : open();
 
     const projects = (await this.execRenderer(`window.__tcApi.getProjects()`)) as Array<{ id: string; worktrees: Array<{ id: string; path: string }> }>;
     // One of this workdesk's folders, or a folder inside one: never anywhere else.
@@ -1113,20 +1124,24 @@ export class ApiServer {
 
     // A Axiom worker starts in a folder its agent hasn't seen, and would sit
     // at the agent's "trust this folder?" question (electron/agent-folder-trust.ts).
-    const folderTrust =
-      workflowId && assignmentId && repoPath && (type === "claude" || type === "codex")
-        ? trustAxiomFolder({ agent: type, repo: repoPath, folder: dir })
-        : null;
-    if (folderTrust?.status === "failed") {
-      console.warn(`[folder-trust] couldn't trust ${dir} for ${type}: ${folderTrust.detail}`);
-    }
+    let folderTrust: ReturnType<typeof trustAxiomFolder> | null = null;
 
-    const parent = parentTerminalId ?? (byAgent ? requester.id : null);
-    const terminal = await admit(() =>
-      this.execRenderer(
-        `window.__tcApi.addTerminal(${JSON.stringify(projectId)}, ${JSON.stringify(worktreeId)}, ${JSON.stringify(type)}, ${JSON.stringify(prompt)}, ${JSON.stringify(!!autoApprove)}, ${JSON.stringify(parent)}, ${JSON.stringify(workflowId && assignmentId && repoPath ? { workflowId, assignmentId, repoPath } : null)})`,
-      ),
-    );
+    const parent = byAgent ? requester.id : null;
+    const terminal = await admit(async () => {
+      const live = byAgent ? await this.taskTerminal(requester.id) : null;
+      if (byAgent && !live) delegationDenied("unknown_actor", "The caller closed while this launch waited.");
+      const delegation = live ? await launchPolicy(live, type, (id) => this.taskTerminal(id), false, dir) : undefined;
+      if (live) requireRealFolderScope(live, dir);
+      if (live) await this.deps.authorizeWorkerLaunch?.(live.id, type, false);
+      if (delegation && autoApprove === false) delegation.autoApprove = false;
+      folderTrust = (!live || live.manager) && workflowId && assignmentId && repoPath && (type === "claude" || type === "codex")
+        ? trustAxiomFolder({ agent: type, repo: repoPath, folder: dir }) : null;
+      if (folderTrust?.status === "failed") console.warn(`[folder-trust] couldn't trust ${dir} for ${type}: ${folderTrust.detail}`);
+      return this.execRenderer(
+        `window.__tcApi.addTerminal(${JSON.stringify(projectId)}, ${JSON.stringify(worktreeId)}, ${JSON.stringify(type)}, ${JSON.stringify(prompt)}, ${JSON.stringify(delegation?.autoApprove ?? !!autoApprove)}, ${JSON.stringify(parent)}, ${JSON.stringify(workflowId && assignmentId && repoPath ? { workflowId, assignmentId, repoPath } : null)}, ${JSON.stringify({ ...delegation, origin: byAgent ? "agent" : "user" })})`,
+      );
+    });
+
     if (prompt) this.deps.noteLaunchPrompt(terminal.id, prompt);
     this.deps.telemetryService.registerTerminal({
       terminalId: terminal.id,
@@ -1373,6 +1388,11 @@ export class ApiServer {
     if (!wires) throw new Error("The agent that asked isn't on the open workdesk");
     if (what.open) {
       const type = what.open;
+      if (!APPROVED_WORKERS.has(type)) throw new Error("Unsupported approved worker type");
+      if (!CODING_WORKERS.has(type)) {
+        const id = await this.openWorker(requester, { type });
+        return `${what.name} is open as terminal ${id}, wired from you. Its purpose: ${what.message}. No command was run; use send_prompt_to_node for a shell command.`;
+      }
       const back = what.answer && canReadFinalReply(type);
       const prompt = back ? questionText(wires.sender, what.message) : wireMessageText(what.message, wires.sender, type);
       // Named by what it was asked, not by the wire's wrapping around it.
@@ -1399,7 +1419,7 @@ export class ApiServer {
 
   /** Opens a terminal as one agent's worker, within the limit, with the first words it's given. */
   private async openWorker(requester: string, opts: { type: string; prompt?: string; position?: unknown; connectTo?: unknown; nameFrom?: string }): Promise<string> {
-    const result = await this.spawnWorker(requester, opts);
+    const result = await this.spawnWorker(requester, { ...opts, approved: true });
     if (!result?.ok || typeof result.id !== "string") throw new Error(result?.reason ?? "It couldn't be opened");
     return result.id;
   }
@@ -2530,24 +2550,10 @@ export class ApiServer {
 
   /** Backs the send_prompt_to_node MCP tool. */
   private async sendPromptToNode(terminalId: string, body: any) {
-    try {
-      await this.requireWorkspaceManager(terminalId);
-    } catch (err) {
-      // An agent reaching for this to talk to a node it is wired to wants
-      // send_to_connected; say so rather than leave it stuck on the role.
-      const target = typeof body?.id === "string" ? body.id : null;
-      const ends = target ? (await this.wiresOf(terminalId))?.ends ?? [] : [];
-      if (target && ends.some((end) => end.id === target)) {
-        throw Object.assign(
-          new Error(
-            `${(err as Error).message} You are wired to "${target}" on the canvas, though: use send_to_connected to send it a message.`,
-          ),
-          { status: 403, code: "not_workspace_manager" },
-        );
-      }
-      throw err;
-    }
-    const result = await this.nodePrompts.send(terminalId, body);
+    await this.requireOpenWorkdesk(terminalId);
+    const manager = Boolean(await this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`));
+    if (!manager) requireOwnedNode(terminalId, await this.findNode(typeof body?.id === "string" ? body.id : ""));
+    const result = await this.nodePrompts.send(terminalId, body, { isManager: manager });
     if (result?.ok && typeof body?.id === "string") {
       this.deps.watches?.notePromptSent(body.id);
     }
@@ -3175,7 +3181,9 @@ export class ApiServer {
 
   /** Backs the spawn_terminal MCP tool. */
   private async spawnTerminal(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
+    await this.requireOpenWorkdesk(terminalId);
+    const connectTo = body?.connectTo;
+    if (connectTo !== undefined && !(connectTo?.kind === "terminal" && connectTo?.id === terminalId)) await this.requireWorkspaceManager(terminalId);
     const type = typeof body?.type === "string" ? body.type : "shell";
     const prompt = typeof body?.prompt === "string" && body.prompt.trim() ? body.prompt : undefined;
     // Only an agent is launched with its first message; a shell or lazygit
@@ -3203,7 +3211,7 @@ export class ApiServer {
       throw Object.assign(new Error("watch must be a boolean."), { status: 400, code: "invalid_watch" });
     }
     const watch = body?.watch === true;
-    const result = await this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: body?.connectTo, folder, ...(name ? { name } : {}) });
+    const result = await this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: connectTo?.kind === "terminal" && connectTo?.id === terminalId ? undefined : connectTo, folder, ...(name ? { name } : {}) });
     if (result?.ok === false && result.code === "not_a_workdesk_folder") throw Object.assign(new Error(result.reason ?? "That isn't a folder this workdesk has"), { status: 400, code: result.code });
     if (watch && result?.ok && typeof result.id === "string" && this.deps.watches) {
       const workdesk = (await this.execRenderer("window.__tcApi.getActiveCanvasId()")) as string;
@@ -3230,10 +3238,19 @@ export class ApiServer {
     return result;
   }
 
-  private async spawnWorker(terminalId: string, { type, prompt, position, connectTo, folder, name, nameFrom }: { type?: string; prompt?: string; position?: unknown; connectTo?: unknown; folder?: string; name?: string; nameFrom?: string }): Promise<{ ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string }> {
-    const result = (await this.workerAdmission.admit("terminals", terminalId, () =>
-      this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo, ...(folder ? { folder } : {}), ...(name ? { name } : {}), ...(nameFrom ? { nameFrom } : {}) })})`),
-    )) as { ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string };
+  private async spawnWorker(terminalId: string, { type, prompt, position, connectTo, folder, name, nameFrom, approved = false }: { approved?: boolean; type?: string; prompt?: string; position?: unknown; connectTo?: unknown; folder?: string; name?: string; nameFrom?: string }): Promise<{ ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string }> {
+    const initialCaller = await this.taskTerminal(terminalId);
+    if (!initialCaller) delegationDenied("unknown_actor", "The caller is no longer on this workdesk.");
+    await launchPolicy(initialCaller, type ?? "shell", (id) => this.taskTerminal(id), approved, folder);
+    const result = await this.workerAdmission.admit("terminals", terminalId, async () => {
+      const caller = await this.taskTerminal(terminalId);
+      if (!caller) delegationDenied("unknown_actor", "The caller is no longer on this workdesk.");
+      const delegation = await launchPolicy(caller, type ?? "shell", (id) => this.taskTerminal(id), approved, folder);
+      requireRealFolderScope(caller, folder);
+      await this.deps.authorizeWorkerLaunch?.(caller.id, type ?? "shell", approved);
+      if (connectTo !== undefined) await this.requireWorkspaceManager(terminalId);
+      return this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo, ...delegation, ...(folder ? { folder } : {}), ...(name ? { name } : {}), ...(nameFrom ? { nameFrom } : {}) })})`);
+    }) as { ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string };
     // The opening prompt is the manager speaking, as with send_prompt_to_node.
     // Recorded here, attributed to it; the worker's prompt hook (Claude,
     // Codex) then drops its echo instead of filing it as the user's.
@@ -3442,7 +3459,7 @@ export class ApiServer {
 
   /** Backs the connect_nodes MCP tool. */
   private async connectNodes(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
+    await this.requireOpenWorkdesk(terminalId);
     const source = body?.source;
     const target = body?.target;
     if (!source?.kind || !source?.id || !target?.kind || !target?.id) {
@@ -3450,6 +3467,14 @@ export class ApiServer {
         new Error("source and target ({kind, id}) are required"),
         { status: 400 },
       );
+    }
+    const manager = Boolean(await this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`));
+    const validKinds = new Set(["terminal", "browser", "note", "task"]);
+    for (const end of [source, target]) {
+      if (!validKinds.has(end.kind) || typeof end.id !== "string") throw Object.assign(new Error("Invalid endpoint."), { status: 400 });
+      const node = await this.findNode(end.id);
+      if (!node || node.kind !== end.kind) throw Object.assign(new Error("Endpoint is not on the open workdesk."), { status: 404 });
+      if (!manager) requireOwnedNode(terminalId, node, end.kind === "terminal");
     }
     // terminalId is forwarded so the decision record attributes the wire to
     // the agent that asked for it rather than to the user — see CaptureActor.

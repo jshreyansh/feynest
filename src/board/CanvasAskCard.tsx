@@ -13,7 +13,7 @@ import { answerCanvasRequest, beforeAndAfter, changeWords, onlyWords, openCanvas
  * An agent asking to change something of yours: what, as it is and as it would
  * be, and your answer. The chat's own anatomy, on the canvas and in its chat.
  */
-export function CanvasAskCard({ request, show = true, onClose, inTask = false }: { request: CanvasRequest; /** A way to the drawing, when it isn't beside it. */ show?: boolean; /** It can be put away, beside its drawing. */ onClose?: () => void; /** On its task's card, which needs no line naming it. */ inTask?: boolean }) {
+export function CanvasAskCard({ request, show = true, onClose, inTask = false, inline = false }: { request: CanvasRequest; /** A way to the drawing, when it isn't beside it. */ show?: boolean; /** It can be put away, beside its drawing. */ onClose?: () => void; /** On its task's card, which needs no line naming it. */ inTask?: boolean; /** Inside the composer dock, which provides its own frame. */ inline?: boolean }) {
   const t = useT();
   const now = useNow();
   const [denying, setDenying] = useState(false);
@@ -30,7 +30,7 @@ export function CanvasAskCard({ request, show = true, onClose, inTask = false }:
   const renamed = wantsTo(request) === "rename" && words.length === 1;
   const name = request.titles.length === 1 ? `"${request.titles[0]}"` : t.canvas_ask_several(request.titles.length);
   return (
-    <div className="tc-sq-card overflow-hidden border border-[var(--border)] bg-[var(--surface)]">
+    <div className={inline ? "overflow-hidden" : "tc-sq-card overflow-hidden border border-[var(--border)] bg-[var(--surface)]"}>
       <AskHead kind="approval" label={t.canvas_ask_wants[wantsTo(request)](request.name)} title={renamed ? words[0] : name} meta={<span className="inline-flex items-center gap-1.5">{ago(new Date(request.at).toISOString(), now)}{onClose && <CloseButton onClick={onClose} />}</span>} />
       <p className="px-3 pb-2 pl-[46px] text-[length:calc(12.5px*var(--chat-scale,1))] leading-snug text-[var(--text-secondary)] empty:hidden [overflow-wrap:anywhere]">
         {renamed ? null : words.join(", ")}

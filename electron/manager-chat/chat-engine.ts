@@ -1,14 +1,14 @@
 import { DEFAULT_CONTEXT_POLICY, contextPolicy, type ContextPolicy } from "../../shared/chat-context";
 import type { ChatTurn } from "../../shared/agent-activity";
-import { EMPTY_TRANSCRIPT, reduceChat, type ChatTranscript } from "../../shared/chat-transcript";
+import { EMPTY_TRANSCRIPT, reduceChat, type ChatTranscript, type OpenAsk } from "../../shared/chat-transcript";
 import { randomUUID } from "node:crypto";
-import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatModelOption, ChatSettings } from "../../shared/chat-events";
+import type { ApprovalDecision, AskOutcome, AskStamp, ChatAnswers, ChatAttachment, ChatEvent, ChatModelOption, ChatSettings, SettleAskResult } from "../../shared/chat-events";
 import { JOB_ID, readableAgentLog, cutOffAll, patchJob, settleRunning, type ChatJob } from "../../shared/chat-jobs";
 import { startClaudeDriver, startCodexDriver, startGenericAcpDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
 import type { AcpMcpServer } from "./acp-driver";
 import { findViewedImage } from "../../shared/viewed-image";
 import { classifyFailure, FALLBACK_DISABLED, fallbackNotice, failureHeadline, isStaleModel, pickAutoFallbackModel, RETRY_LIMIT, retryable, retryDelay, staleModelNotice, wantsFallback, type ChatFailureKind } from "../../shared/chat-failure";
-import { startAntigravityDriver } from "./antigravity-driver";
+import { startAntigravityDriver, type AntigravityAnswerStore } from "./antigravity-driver";
 import type { AntigravityQuotaFetchResult } from "../../src/types";
 import { agentCapabilities, agentReplaysHistory, findAgentAdapter } from "../../shared/agent-adapters";
 
@@ -143,6 +143,8 @@ export interface ChatEngineDeps {
   };
   /** Optional zero-cost Antigravity quota reader (`agy usage --json`) for the composer meter. */
   fetchAntigravityQuota?: () => Promise<AntigravityQuotaFetchResult>;
+  /** Optional bounded store for settled Antigravity `ask_question` outputs across `session/load` replay. */
+  antigravityAnswers?: AntigravityAnswerStore;
   /** The wait before retry `attempt`; tests shorten it. Defaults to shared retryDelay. */
   retryDelay?: (attempt: number) => number;
 }
@@ -204,6 +206,14 @@ export function chatLimitScope(
   return agent;
 }
 
+interface AskLedgerEntry {
+  state: "open" | "settled";
+  outcome?: AskOutcome;
+  kind: "question" | "approval";
+  stamp: AskStamp;
+  afterTurn?: boolean;
+}
+
 interface ChatSession {
   agent: ChatAgent;
   profileId?: string;
@@ -213,6 +223,10 @@ interface ChatSession {
   events: ChatEvent[];
   /** Bounded control state: never replay the full transcript on every send or turn end. */
   control: ChatTranscript;
+  /** Monotonic process run counter so per-process ids (`codex-0`, `acp-1`) never collide across restarts. */
+  run: number;
+  /** Ask ledger keyed by `${run}:${requestId}`: a settled ask never reopens within its run. */
+  askLedger: Map<string, AskLedgerEntry>;
   sessionId: string | null;
   cwd: string;
   /** What the person picked (model, effort, mode), set again when the agent restarts. */
@@ -329,8 +343,9 @@ function turnNow(session: ChatSession): ChatTurn | null {
   if (running) {
     // A compaction Feynest asked for between turns.
     if (session.requestedCompaction && !session.turnWatch) return null;
-    return { state: approvals.length > 0 || questions.some((q) => !q.afterTurn) ? "waiting_human" : "active" };
+    return { state: approvals.length > 0 || questions.length > 0 ? "waiting_human" : "active" };
   }
+  if (approvals.length > 0 || questions.length > 0) return { state: "waiting_human" };
   if (session.retry) return { state: "active" };
   return session.ended ?? null;
 }
@@ -448,7 +463,22 @@ export class ChatEngine {
 
   private async launch(request: ChatStartRequest): Promise<void> {
     const existing = this.sessions.get(request.terminalId);
-    const session: ChatSession = existing ?? { agent: request.agent, profileId: request.profileId, customAgentId: request.customAgentId, accountId: request.accountId, driver: null, events: [], control: EMPTY_TRANSCRIPT, sessionId: request.sessionId, cwd: request.cwd, jobs: this.restoredJobs(request.terminalId), generation: null };
+    const session: ChatSession = existing ?? {
+      agent: request.agent,
+      profileId: request.profileId,
+      customAgentId: request.customAgentId,
+      accountId: request.accountId,
+      driver: null,
+      events: [],
+      control: EMPTY_TRANSCRIPT,
+      run: 0,
+      askLedger: new Map(),
+      sessionId: request.sessionId,
+      cwd: request.cwd,
+      jobs: this.restoredJobs(request.terminalId),
+      generation: null,
+    };
+    session.run += 1;
     session.agent = request.agent;
     session.profileId = request.profileId;
     session.customAgentId = request.customAgentId;
@@ -464,7 +494,10 @@ export class ChatEngine {
       try {
         const history = await this.deps.loadHistory(request.agent, session.sessionId, request.profileId, session.accountId);
         if (!ownsSession()) return;
-        if (history) { session.events = [...history]; session.control = history.reduce(reduceControl, EMPTY_TRANSCRIPT); }
+        if (history) {
+          session.events = [...history];
+          session.control = history.reduce(reduceControl, EMPTY_TRANSCRIPT);
+        }
       } catch (error) {
         this.deps.log?.(`[chat] history for ${request.terminalId} unreadable: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -472,7 +505,14 @@ export class ChatEngine {
     if (!ownsSession()) return;
     this.record(request.terminalId, { kind: "context_policy", policy: this.contextPolicyFor(request.terminalId) });
     this.record(request.terminalId, { kind: "context_controls", controls: { compact: false } });
-    session.control = { ...session.control, contextStale: true, running: false, approvals: [], questions: [], compaction: null };
+    // Preserve any restored unanswered afterTurn question loaded from history.
+    const restoredAfterTurn = session.control.questions.filter((q) => q.afterTurn);
+    const stampedAfterTurn = restoredAfterTurn.map((q) => {
+      const stamp: AskStamp = q.ask ?? { key: `${request.terminalId}:${session.run}:${q.requestId}`, at: (this.deps.now?.() ?? new Date()).toISOString() };
+      session.askLedger.set(`${session.run}:${q.requestId}`, { state: "open", kind: "question", stamp, afterTurn: true });
+      return { ...q, ask: stamp };
+    });
+    session.control = { ...session.control, contextStale: true, running: false, approvals: [], questions: stampedAfterTurn, compaction: null };
     const kept = this.deps.limits?.get(chatLimitScope(request.agent, request.profileId, request.customAgentId, session.accountId));
     if (kept && limitStillHolds(kept, this.deps.now?.() ?? new Date())) this.record(request.terminalId, kept);
     let launch: ChatLaunch;
@@ -500,7 +540,7 @@ export class ChatEngine {
     const driver =
       request.agent === "codex" ? startCodexDriver(driverOptions)
       : request.agent === "opencode" ? startOpenCodeDriver(driverOptions)
-      : request.agent === "antigravity" ? startAntigravityDriver(driverOptions, { fetchQuota: this.deps.fetchAntigravityQuota })
+      : request.agent === "antigravity" ? startAntigravityDriver(driverOptions, { fetchQuota: this.deps.fetchAntigravityQuota, answers: this.deps.antigravityAnswers })
       : request.agent === "custom" ? startGenericAcpDriver(driverOptions, {
           name: launch.acpName ?? request.customAgentId ?? "Custom ACP",
           logPrefix: request.customAgentId ?? "acp",
@@ -510,6 +550,9 @@ export class ChatEngine {
     // A synchronous spawn failure may already have ended this generation.
     if (!ownsSession()) return;
     session.driver = driver;
+    for (const q of stampedAfterTurn) {
+      driver.restoreAsyncQuestion?.(q);
+    }
     session.live = true;
     session.turnTold = null;
     session.ended = undefined;
@@ -541,9 +584,72 @@ export class ChatEngine {
     this.releaseHeld(request.terminalId, session);
   }
 
+  private ledgerKey(session: ChatSession, requestId: string): string {
+    return `${session.run}:${requestId}`;
+  }
+
+  private settleOpenLedger(session: ChatSession, predicate: (entry: AskLedgerEntry) => boolean, outcome: AskOutcome): void {
+    const prefix = `${session.run}:`;
+    for (const [key, entry] of session.askLedger) {
+      if (!key.startsWith(prefix) || entry.state !== "open") continue;
+      if (!predicate(entry)) continue;
+      entry.state = "settled";
+      entry.outcome = outcome;
+    }
+  }
+
   private record(terminalId: string, event: ChatEvent, disconnectReason: "agent" | "restart" = "agent"): void {
     const session = this.sessions.get(terminalId);
     if (!session) return;
+    // Ask ledger gate: runs BEFORE reducing, recording, or broadcasting so a
+    // settled request can never reopen or leak to any surface.
+    if (event.kind === "question_request" || event.kind === "approval_request") {
+      const lkey = this.ledgerKey(session, event.requestId);
+      const existing = session.askLedger.get(lkey);
+      if (existing?.state === "settled") {
+        this.deps.log?.(`[chat] dropped reopened ${event.kind} ${event.requestId} on ${terminalId} (already ${existing.outcome ?? "settled"})`);
+        return;
+      }
+      if (existing?.state === "open") {
+        // Allow an open question to upgrade to afterTurn (e.g. agy form fallback), keeping its stamp and draft key.
+        if (event.kind === "question_request" && existing.kind === "question" && event.afterTurn && !existing.afterTurn) {
+          existing.afterTurn = true;
+          event = { ...event, ask: existing.stamp };
+        } else {
+          return;
+        }
+      } else {
+        const stamp: AskStamp = event.ask ?? {
+          key: `${terminalId}:${session.run}:${event.requestId}`,
+          at: (this.deps.now?.() ?? new Date()).toISOString(),
+        };
+        session.askLedger.set(lkey, {
+          state: "open",
+          kind: event.kind === "question_request" ? "question" : "approval",
+          stamp,
+          ...(event.kind === "question_request" && event.afterTurn ? { afterTurn: true } : {}),
+        });
+        event = { ...event, ask: stamp };
+      }
+    } else if (event.kind === "question_settled" || event.kind === "approval_settled") {
+      const lkey = this.ledgerKey(session, event.requestId);
+      const existing = session.askLedger.get(lkey);
+      const outcome: AskOutcome = event.outcome ?? "answered";
+      if (existing) {
+        if (existing.state === "settled") return;
+        existing.state = "settled";
+        existing.outcome = outcome;
+        // Codex settles all server requests (including questions) via approval_settled:
+        // normalize to question_settled when the open ask was a question.
+        if (existing.kind === "question" && event.kind === "approval_settled") {
+          event = { kind: "question_settled", requestId: event.requestId, outcome };
+        } else {
+          event = { ...event, outcome };
+        }
+      }
+    } else if (event.kind === "user_message" && !event.answersAsk) {
+      this.settleOpenLedger(session, (e) => e.kind === "question" && !!e.afterTurn, "answered");
+    }
     const previousJobs = session.jobs;
     if (event.kind === "turn_ended" && session.requestedCompaction) {
       event = { ...event, housekeeping: true };
@@ -566,6 +672,7 @@ export class ChatEngine {
     }
     if (event.kind === "session") session.sessionId = event.sessionId;
     if (event.kind === "exited") {
+      this.settleOpenLedger(session, () => true, "cancelled");
       if (session.retry?.timer) clearTimeout(session.retry.timer);
       session.retry = undefined;
       session.driver = null;
@@ -608,11 +715,31 @@ export class ChatEngine {
       // What was said before is over, however the record of it ends: the same
       // as the chat shows it (reduceChat's "history").
       session.control = { ...session.events.reduce(reduceControl, EMPTY_TRANSCRIPT), running: false, approvals: [] };
+      const nowIso = (this.deps.now?.() ?? new Date()).toISOString();
+      if (session.control.questions.length > 0) {
+        session.control = {
+          ...session.control,
+          questions: session.control.questions.map((q) => {
+            const stamp: AskStamp = q.ask ?? { key: `${terminalId}:${session.run}:${q.requestId}`, at: nowIso };
+            session.askLedger.set(this.ledgerKey(session, q.requestId), { state: "open", kind: "question", stamp, afterTurn: q.afterTurn });
+            session.driver?.restoreAsyncQuestion?.(q);
+            return { ...q, ask: stamp };
+          }),
+        };
+      }
       this.deps.onEvent(terminalId, event);
       return;
     }
     event = this.watchTurn(terminalId, session, event);
-    if (event.kind === "turn_ended" && !event.housekeeping) session.ended = endedAs(event);
+    if (event.kind === "turn_ended" && !event.housekeeping) {
+      const dropOutcome: AskOutcome = event.outcome === "success" ? "expired" : "cancelled";
+      this.settleOpenLedger(
+        session,
+        (e) => e.kind === "approval" || !e.afterTurn || event.outcome !== "success",
+        dropOutcome,
+      );
+      session.ended = endedAs(event);
+    }
     else if (event.kind === "exited" && session.turnTold && session.turnTold.state !== "ended") {
       session.ended = session.stopping ? { state: "ended", outcome: "aborted" } : { state: "ended", outcome: "error", error: event.error ?? event.failure?.raw ?? "The agent stopped unexpectedly." };
     }
@@ -733,9 +860,16 @@ export class ChatEngine {
     for (const message of held) this.send(terminalId, message.text, message.attachments, { fromHost: true });
   }
 
+  /** True when this chat currently holds an open approval or question (mid-turn or afterTurn). */
+  hasOpenAsk(terminalId: string): boolean {
+    const session = this.sessions.get(terminalId);
+    if (!session) return false;
+    return session.control.approvals.length > 0 || session.control.questions.length > 0;
+  }
+
   /**
    * True when the chat shouldn't receive a host-delivered wake right now
-   * (mid-turn, waiting for approval/question, retrying, or compacting).
+   * (mid-turn, waiting for approval/question including afterTurn, retrying, or compacting).
    */
   isBusy(terminalId: string): boolean {
     const session = this.sessions.get(terminalId);
@@ -745,7 +879,7 @@ export class ChatEngine {
       view.running ||
       view.compaction?.status === "running" ||
       view.approvals.length > 0 ||
-      view.questions.some((q) => !q.afterTurn) ||
+      view.questions.length > 0 ||
       !!session.retry?.timer
     );
   }
@@ -864,12 +998,81 @@ export class ChatEngine {
     if (!waiting || session.control.running) session.driver?.interrupt();
   }
 
-  answer(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): void {
-    this.sessions.get(terminalId)?.driver?.answer(requestId, decision, note);
+  answer(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): SettleAskResult {
+    const session = this.sessions.get(terminalId);
+    if (!session) return { ok: false, reason: "gone" };
+    const lkey = this.ledgerKey(session, requestId);
+    const entry = session.askLedger.get(lkey);
+    if (entry?.state === "settled") return { ok: false, reason: "already_settled", outcome: entry.outcome ?? "answered" };
+    if (!session.driver) return { ok: false, reason: "gone" };
+    const syntheticPlan = requestId.startsWith("codex-plan-") || requestId.startsWith("acp-plan-");
+    if (!entry && !syntheticPlan) return { ok: false, reason: "gone" };
+    const status = session.driver.answer(requestId, decision, note);
+    if (status === "gone") {
+      if (entry) this.record(terminalId, { kind: "approval_settled", requestId, outcome: "expired" });
+      return { ok: false, reason: "gone" };
+    }
+    if (!entry) {
+      session.askLedger.set(lkey, {
+        state: "settled",
+        outcome: "answered",
+        kind: "approval",
+        stamp: { key: `${terminalId}:${session.run}:${requestId}`, at: (this.deps.now?.() ?? new Date()).toISOString() },
+      });
+    } else if (entry.state === "open") {
+      this.record(terminalId, { kind: "approval_settled", requestId, outcome: "answered" });
+    }
+    return { ok: true, outcome: "answered" };
   }
 
-  answerQuestion(terminalId: string, requestId: string, answers: ChatAnswers | null): void {
-    this.sessions.get(terminalId)?.driver?.answerQuestion(requestId, answers);
+  answerQuestion(terminalId: string, requestId: string, answers: ChatAnswers | null): SettleAskResult {
+    const session = this.sessions.get(terminalId);
+    if (!session) return { ok: false, reason: "gone" };
+    const entry = session.askLedger.get(this.ledgerKey(session, requestId));
+    if (entry?.state === "settled") return { ok: false, reason: "already_settled", outcome: entry.outcome ?? "answered" };
+    if (!entry || !session.driver) return { ok: false, reason: "gone" };
+    const status = session.driver.answerQuestion(requestId, answers);
+    const outcome = answers === null ? "skipped" : "answered";
+    if (status === "gone") {
+      this.record(terminalId, { kind: "question_settled", requestId, outcome: "expired" });
+      return { ok: false, reason: "gone" };
+    }
+    if (entry.state === "open") {
+      this.record(terminalId, { kind: "question_settled", requestId, outcome });
+    }
+    return { ok: true, outcome };
+  }
+
+  /** Every chat's currently open approvals and questions, for initial dock hydration (T-114). */
+  openAsks(): OpenAsk[] {
+    const fallbackAt = (this.deps.now ?? (() => new Date()))().toISOString();
+    const list: OpenAsk[] = [];
+    for (const [terminalId, session] of this.sessions.entries()) {
+      const t = session.control;
+      for (const approval of t.approvals) {
+        list.push({
+          key: approval.ask?.key ?? `${terminalId}:0:${approval.requestId}`,
+          terminalId,
+          requestId: approval.requestId,
+          at: approval.ask?.at ?? fallbackAt,
+          blocking: true,
+          kind: "approval",
+          approval,
+        });
+      }
+      for (const question of t.questions) {
+        list.push({
+          key: question.ask?.key ?? `${terminalId}:0:${question.requestId}`,
+          terminalId,
+          requestId: question.requestId,
+          at: question.ask?.at ?? fallbackAt,
+          blocking: !question.afterTurn,
+          kind: "question",
+          question,
+        });
+      }
+    }
+    return list;
   }
 
   /** Follows the turn in progress; a turn that ends silent comes back as the failure it is. */
@@ -1128,6 +1331,13 @@ export class ChatEngine {
 
   agentOf(terminalId: string): ChatAgent | null {
     return this.sessions.get(terminalId)?.agent ?? null;
+  }
+
+  /** Live permission/collaboration mode of a chat session, if active. */
+  modeOf(terminalId: string): string | null {
+    const session = this.sessions.get(terminalId);
+    if (!session) return null;
+    return session.chosen?.mode ?? session.control.settings.mode ?? this.deps.modes?.getChat?.(terminalId) ?? null;
   }
 
   sessionIdOf(terminalId: string): string | null {

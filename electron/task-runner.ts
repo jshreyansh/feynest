@@ -1,3 +1,4 @@
+import { APPROVED_WORKERS, CODING_WORKERS } from "./delegation-policy";
 /**
  * Tasks and the agents on them (docs/architecture/task-board.md, "How it
  * moves"): hands a brief to a terminal, says what it sees the agent do, takes
@@ -33,6 +34,10 @@ export interface TaskTerminal {
   ptyId?: number | null;
   /** The agent that opened it, when one did (a manager opening a worker). */
   openedBy?: string | null;
+  origin?: "user" | "agent";
+  delegationRootId?: string;
+  delegationDepth?: number;
+  autoApprove?: boolean;
 }
 
 export interface SnapshotView {
@@ -162,6 +167,8 @@ export interface HandOver {
    */
   elsewhere?: boolean;
   by: T.Actor;
+  /** Additional current-task validation for a scoped coordinator; never supplied by tools. */
+  scopedOwner?: string;
 }
 
 /** What's said when a task with a folder goes to an agent in another one. */
@@ -303,6 +310,11 @@ export class TaskRunner {
     // Whoever had this part is stopped, so they don't go on with it.
     const had = T.currentTries(task).find((t) => t.part === part && T.isLive(t.state) && t.terminal !== to.id);
     const saved = this.change(task, req.by, (t, ctx) => {
+      if (req.scopedOwner) {
+        const owner = T.currentTries(t).find((x) => x.terminal === req.scopedOwner && x.part === null && T.isLive(x.state));
+        const held = T.currentTries(t).find((x) => x.part === part && T.isActive(x.state));
+        if (!owner || !part || to.openedBy !== req.scopedOwner || (held && held.terminal !== to.id)) throw new T.TaskError("Task ownership changed while delegation waited.", 403);
+      }
       const next = T.handOver(t, ctx, { part, terminal: to.id, name: to.name, queued, ...(to.worktree ? { worktree: to.worktree } : {}), ...(shared ? { shared } : {}), ...(req.note?.trim() ? { note: req.note.trim().slice(0, 2000) } : {}), ...(req.allowed !== undefined ? { allowed: req.allowed } : {}) });
       // Said on the task, so nobody reads the work as done in the task's folder.
       return outside ? { ...next, history: [...next.history, { at: ctx.at, by: "feynest" as const, text: `${to.name} works in ${to.worktree ?? "no folder"}, not the task's folder ${t.folder}` }] } : next;
@@ -950,7 +962,6 @@ export class TaskRunner {
     const { me, task: found } = await this.mine(terminal, ref);
     const task = this.back(found, me);
     const t = this.speaking(task, me);
-    if (me.manager) throw new T.TaskError("You're the workdesk manager: use spawn_terminal, or send_prompt_to_node.", 409);
     if (!me.here) throw new T.TaskError("Your workdesk isn't the one open in Feynest, so nothing can be opened on it now.", 409);
     const body = (raw ?? {}) as Record<string, unknown>;
     const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -958,15 +969,17 @@ export class TaskRunner {
     if (!message) throw new T.TaskError("Say what to send it, in message");
     if (message.length > 2000) throw new T.TaskError("That message is too long to check on a card (2000 characters). Put the rest in a file and send its path.");
     const open = str(body.open), to = str(body.to);
+    if (me.manager && (!open || CODING_WORKERS.has(open)) && (me.delegationDepth ?? 0) === 0 && !me.openedBy) throw new T.TaskError("You're the workdesk manager: use spawn_terminal, or send_prompt_to_node.", 409);
     if (!!open === !!to) throw new T.TaskError("Say which agent to open, or the terminal to reach: one of them");
     const answer = body.answer !== false;
     let does: T.Reach;
     if (open) {
       const adapter = findAgentAdapter(open);
-      if (!adapter || adapter.retired) throw new T.TaskError("Only an agent can be opened: claude, codex, opencode or antigravity");
-      const missing = await this.deps.cantOpen(open);
-      if (missing !== null) throw new T.TaskError(missing || `${adapter.displayName} isn't installed`, 409);
-      does = { open, name: adapter.displayName, message, answer };
+      if (!APPROVED_WORKERS.has(open) || adapter?.retired) throw new T.TaskError("Choose claude, codex, opencode, antigravity, shell or lazygit");
+      if (!CODING_WORKERS.has(open) && body.answer !== false) throw new T.TaskError("Shell/lazygit launches need answer: false; message describes their purpose, not a command to run.");
+      const missing = adapter ? await this.deps.cantOpen(open) : null;
+      if (missing !== null) throw new T.TaskError(missing || `${adapter?.displayName ?? open} isn't installed`, 409);
+      does = { open, name: adapter?.displayName ?? open, message, answer };
     } else {
       const target = await this.deps.terminal(to);
       if (!target || target.workdesk !== me.workdesk || !target.here) throw new T.TaskError("There's no such terminal on this workdesk. list_nodes with all: true shows what is.", 404);
@@ -976,13 +989,16 @@ export class TaskRunner {
       does = { to, name: target.name, message, answer };
     }
     const words = `“${one(message, 140)}${one(message, 2000).length > 140 ? "…" : ""}”`;
-    const text = `${does.open ? `Open ${does.name} and` : `Reach ${does.name} and`} ${answer ? "ask" : "tell"} it: ${words}`;
+    const text = does.open && !CODING_WORKERS.has(does.open)
+      ? `Open ${does.name} for: ${words}. No command will be run.`
+      : `${does.open ? `Open ${does.name} and` : `Reach ${does.name} and`} ${answer ? "ask" : "tell"} it: ${words}`;
     const saved = this.change(task, `terminal:${me.id}`, (x, ctx) => T.askPerson(x, ctx, { kind: "approve", try: t.id, byName: me.name, text, does, ...(str(body.why) ? { why: str(body.why) } : {}), ...(str(body.meanwhile) ? { meanwhile: str(body.meanwhile) } : {}) }));
     return { asked: saved.requests.at(-1)!.id, note: "The user decides. Their answer arrives here as a message, saying what was done; don't do it another way meanwhile." };
   }
   async agentWithdraw(terminal: string, ref: string, request: unknown): Promise<unknown> {
     const { me, task } = await this.mine(terminal, ref);
     if (typeof request !== "string") throw new T.TaskError("Which question?");
+    if (this.reaching.has(request)) throw new T.TaskError("That approved request is being executed; wait for its result.", 409);
     return { task: summary(this.change(task, `terminal:${me.id}`, (x, ctx) => T.withdraw(x, ctx, request)), me.id) };
   }
   async agentSuggest(terminal: string, ref: string, raw: unknown): Promise<unknown> {
@@ -1011,8 +1027,15 @@ export class TaskRunner {
   /** The manager giving a task, or a part of one, to a worker. */
   async agentHandOver(terminal: string, ref: string, raw: unknown): Promise<unknown> {
     const { me, task } = await this.mine(terminal, ref);
-    if (!me.manager) throw new T.TaskError("Only the workdesk manager hands tasks to others", 403);
     const body = (raw ?? {}) as Record<string, unknown>;
+    if (!me.manager) {
+      const own = T.currentTries(task).find((t) => t.terminal === me.id && t.part === null && T.isLive(t.state));
+      const recipient = typeof body.terminal === "string" ? await this.deps.terminal(body.terminal) : null;
+      const part = typeof body.part === "string" ? partOf(task, body.part) : null;
+      if (!me.here || !own || !part || !recipient?.here || recipient.openedBy !== me.id || body.elsewhere === true) throw new T.TaskError("Only the workdesk manager can reassign tasks; a task owner may hand a named part to its own worker in the task folder.", 403);
+      const held = T.currentTries(task).find((t) => t.part === part && T.isActive(t.state));
+      if (held && held.terminal !== recipient.id) throw new T.TaskError("That part is already held by another agent.", 403);
+    }
     if (typeof body.terminal !== "string") throw new T.TaskError("Which terminal?");
     if (body.terminal === me.id) throw new T.TaskError("That's you. Use take_part.");
     const done = await this.handOver({
@@ -1021,6 +1044,7 @@ export class TaskRunner {
       ...(body.elsewhere === true ? { elsewhere: true } : {}),
       // What you allowed goes on; a manager can't allow more.
       allowed: task.allowed,
+      ...(!me.manager ? { scopedOwner: me.id } : {}),
     });
     return { task: summary(done.task, me.id), queued: done.queued };
   }

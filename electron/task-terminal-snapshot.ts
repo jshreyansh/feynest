@@ -22,6 +22,10 @@ export function taskTerminalFromSnapshot(snapshot: unknown, id: string, ptyId: n
           worktree: typeof worktree.path === "string" ? worktree.path : null,
           ptyId, manager: canvas.workspaceManagerTerminalId === id,
           here: canvas.id === workspace.activeCanvasId,
+          origin: terminal.origin === "agent" ? "agent" : "user",
+          autoApprove: terminal.autoApprove === true,
+          delegationRootId: typeof terminal.delegationRootId === "string" ? terminal.delegationRootId : undefined,
+          delegationDepth: typeof terminal.delegationDepth === "number" && Number.isSafeInteger(terminal.delegationDepth) && terminal.delegationDepth >= 0 ? terminal.delegationDepth : undefined,
           openedBy: terminal.origin === "agent" && typeof terminal.parentTerminalId === "string" ? terminal.parentTerminalId : null,
         };
       }

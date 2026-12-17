@@ -87,9 +87,11 @@ export interface ChatDriver {
   interruptAndSend?(text: string, attachments?: readonly ChatAttachment[]): void;
   interrupt(): void;
   /** `note`: what the person said with a deny; for a plan, what they'd change while they keep planning. */
-  answer(requestId: string, decision: ApprovalDecision, note?: string): void;
+  answer(requestId: string, decision: ApprovalDecision, note?: string): "sent" | "gone";
   /** Answers the agent's questions; null skips them. */
-  answerQuestion(requestId: string, answers: ChatAnswers | null): void;
+  answerQuestion(requestId: string, answers: ChatAnswers | null): "sent" | "gone";
+  /** Restores an unanswered afterTurn question loaded from history after restart (Codex). */
+  restoreAsyncQuestion?(question: { requestId: string; toolCallId?: string; questions: readonly import("../../shared/chat-events").ChatQuestion[] }): void;
   /** Changes the model, effort or mode from the next thing the agent does. */
   configure(settings: Partial<ChatSettings>): void;
   stop(): void;
@@ -233,6 +235,16 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
           }
           return;
         }
+        if (raw.type === "control_cancel_request" && typeof raw.request_id === "string") {
+          const cancelled = pendingInputs.get(raw.request_id);
+          pendingInputs.delete(raw.request_id);
+          if (cancelled?.elicitation || cancelled?.toolName === "AskUserQuestion") {
+            options.emit({ kind: "question_settled", requestId: raw.request_id, outcome: "cancelled" });
+          } else {
+            options.emit({ kind: "approval_settled", requestId: raw.request_id, outcome: "cancelled" });
+          }
+          return;
+        }
         if (raw.type === "control_request" && raw.request?.subtype === "elicitation" && raw.request_id) {
           pendingInputs.set(raw.request_id, { input: null, suggestions: null, toolName: "elicitation", elicitation: claudeElicitation(raw.request as Record<string, unknown>) });
         }
@@ -297,16 +309,18 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
     },
     answerQuestion: (requestId, answers) => {
       const pending = pendingInputs.get(requestId);
+      if (!pending) return "gone";
       pendingInputs.delete(requestId);
-      if (pending?.elicitation) {
+      if (pending.elicitation) {
         // An MCP server's question: accepted with the values, or declined when skipped.
         write(claudeElicitationLine(requestId, elicitationResult(pending.elicitation, answers)));
-        options.emit({ kind: "question_settled", requestId });
-        return;
+        options.emit({ kind: "question_settled", requestId, outcome: answers === null ? "skipped" : "answered" });
+        return "sent";
       }
       // Skipped: answered with nothing, which Claude reads as skipped.
-      write(claudeApprovalLine(requestId, true, claudeAnswerInput(pending?.input, answers ?? {})));
-      options.emit({ kind: "question_settled", requestId });
+      write(claudeApprovalLine(requestId, true, claudeAnswerInput(pending.input, answers ?? {})));
+      options.emit({ kind: "question_settled", requestId, outcome: answers === null ? "skipped" : "answered" });
+      return "sent";
     },
     configure: (change) => {
       if (change.model !== undefined && change.model !== settings.model && change.model) control({ subtype: "set_model", model: change.model });
@@ -321,22 +335,24 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
     },
     answer: (requestId, decision, note) => {
       const pending = pendingInputs.get(requestId);
+      if (!pending) return "gone";
       pendingInputs.delete(requestId);
-      if (decision === "allow_always" && pending) alwaysAllowed.add(allowKey(pending.toolName, pending.input));
-      const rules = decision === "allow_always" && pending ? alwaysRules(pending.toolName, pending.suggestions) : null;
+      if (decision === "allow_always") alwaysAllowed.add(allowKey(pending.toolName, pending.input));
+      const rules = decision === "allow_always" ? alwaysRules(pending.toolName, pending.suggestions) : null;
       if (decision === "deny") {
         // Keep planning: Claude stays in plan mode and revises, rather than stopping.
-        const message = pending?.toolName === "ExitPlanMode" ? claudeKeepPlanningMessage(note) : claudeDenyMessage(note);
+        const message = pending.toolName === "ExitPlanMode" ? claudeKeepPlanningMessage(note) : claudeDenyMessage(note);
         write(claudeApprovalLine(requestId, false, undefined, message));
       } else if (rules) {
         // A rule Claude keeps in the folder's settings, so later chats don't ask either.
-        const line = JSON.parse(claudeApprovalLine(requestId, true, pending?.input));
+        const line = JSON.parse(claudeApprovalLine(requestId, true, pending.input));
         line.response.response.updatedPermissions = rules;
         write(`${JSON.stringify(line)}\n`);
       } else {
-        write(claudeApprovalLine(requestId, true, pending?.input));
+        write(claudeApprovalLine(requestId, true, pending.input));
       }
-      options.emit({ kind: "approval_settled", requestId });
+      options.emit({ kind: "approval_settled", requestId, outcome: "answered" });
+      return "sent";
     },
     // Claude's stop_task control request (seen working live on 2.1.332 for a
     // background shell, a Monitor and a background subagent): the task's
@@ -648,7 +664,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
     answer: (requestId, decision, note) => {
       // A proposed plan is ours to act on: carry it out, or keep planning.
       if (requestId.startsWith(CODEX_PLAN_PREFIX)) {
-        options.emit({ kind: "approval_settled", requestId });
+        options.emit({ kind: "approval_settled", requestId, outcome: "answered" });
         // The card picks the mode to work in right after; carried out then,
         // or after a moment in the mode from before Plan.
         if (decision !== "deny") implementTimer = setTimeout(implementPlan, 400);
@@ -657,37 +673,46 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
           options.emit({ kind: "user_message", id: randomUUID(), text: note.trim(), at: new Date().toISOString() });
           void startTurn(note.trim());
         }
-        return;
+        return "sent";
       }
       const target = state.approvals.get(requestId);
-      if (!target) return;
+      if (!target) return "gone";
       state.approvals.delete(requestId);
       writeMessage({ id: target.rpcId, result: codexApprovalResult(target.method, decision, target) });
-      options.emit({ kind: "approval_settled", requestId });
+      options.emit({ kind: "approval_settled", requestId, outcome: "answered" });
+      return "sent";
     },
     answerQuestion: (requestId, answers) => {
       // Asked as its turn ended: the answer is the next message (skipped, nothing is sent).
       if (requestId.startsWith(CODEX_ASYNC_QUESTION_PREFIX)) {
         const asked = state.asyncQuestions.get(requestId);
-        if (!asked) return;
+        if (!asked) return "gone";
         state.asyncQuestions.delete(requestId);
-        options.emit({ kind: "question_settled", requestId });
+        options.emit({ kind: "question_settled", requestId, outcome: answers === null ? "skipped" : "answered" });
         options.emit({ kind: "tool_result", toolCallId: asked.itemId, isError: false, output: JSON.stringify(codexQuestionResult(answers)) });
         const reply = answers ? codexAsyncReply(asked.itemId, asked.questions, answers) : null;
         if (reply) {
-          options.emit({ kind: "user_message", id: randomUUID(), text: reply.shown, at: new Date().toISOString() });
+          options.emit({ kind: "user_message", id: randomUUID(), text: reply.shown, at: new Date().toISOString(), answersAsk: requestId });
           void startTurn(reply.text);
         }
-        return;
+        return "sent";
       }
       const target = state.approvals.get(requestId);
-      if (!target) return;
+      if (!target) return "gone";
       state.approvals.delete(requestId);
       const result = target.elicitation ? codexElicitationResult(target.elicitation, answers) : codexQuestionResult(answers);
       writeMessage({ id: target.rpcId, result });
-      options.emit({ kind: "question_settled", requestId });
+      options.emit({ kind: "question_settled", requestId, outcome: answers === null ? "skipped" : "answered" });
       // The questions' card in the thread gets the answers.
       if (target.toolCallId) options.emit({ kind: "tool_result", toolCallId: target.toolCallId, isError: false, output: JSON.stringify(result) });
+      return "sent";
+    },
+    restoreAsyncQuestion: (q) => {
+      if (!q.requestId.startsWith(CODEX_ASYNC_QUESTION_PREFIX)) return;
+      const itemId = q.toolCallId ?? q.requestId.slice(CODEX_ASYNC_QUESTION_PREFIX.length);
+      if (!state.asyncQuestions.has(q.requestId)) {
+        state.asyncQuestions.set(q.requestId, { itemId, questions: [...q.questions] });
+      }
     },
     configure: (change) => {
       if (change.mode === "plan" && chosen.mode !== "plan") beforePlan = chosen.mode ?? settings.mode ?? null;

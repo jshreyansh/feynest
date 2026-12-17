@@ -335,6 +335,7 @@ test('contextual note evidence measures weak query terms and excludes boundary/s
 });
 
 import { ApiServer } from '../electron/api-server.ts';
+import { TERMINAL_ID_HEADER, TERMINAL_TOKEN_HEADER, terminalCredentials } from '../electron/terminal-credentials.ts';
 import { SearchService } from '../electron/memory-search/service.ts';
 import { MemoryStore } from '../electron/memory-store.ts';
 import { RecallService } from '../electron/recall-service.ts';
@@ -358,7 +359,7 @@ async function apiHarness() {
   api.execRenderer=async (code:string)=>code.includes('getActiveCanvasId')?'desk-a':{worktreePath:root};
   const port=await api.start();
   const request=async (route:string,body?:unknown)=>{
-    const r=await fetch(`http://127.0.0.1:${port}/terminal/worker/${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer memory-api-test-token','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const r=await fetch(`http://127.0.0.1:${port}/terminal/worker/${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer memory-api-test-token',[TERMINAL_ID_HEADER]:'worker',[TERMINAL_TOKEN_HEADER]:terminalCredentials.tokenFor('worker'),'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
     assert.equal(r.status,200);return await r.json() as any;
   };
   return {root,record,store,request,async close(){api.stop();engine.dispose();service.close();fs.rmSync(root,{recursive:true,force:true});}};

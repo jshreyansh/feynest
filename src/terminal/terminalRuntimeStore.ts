@@ -156,6 +156,8 @@ interface ManagedTerminalRuntime {
   detectAttempts: number;
   detectCancel: (() => void) | null;
   disposed: boolean;
+  /** Detached on workdesk switch: renderer UI torn down while main-process PTY stays alive (T-116). */
+  detached?: boolean;
   fitAddon: FitAddon | null;
   globalDisposers: Array<() => void>;
   hasRespawned: boolean;
@@ -2130,7 +2132,9 @@ async function spawnPty(
     const ptyId = typeof created === "number" ? created : created.ptyId;
     const boundAccountId = typeof created === "number" ? undefined : created.accountId;
     if (runtime.disposed) {
-      await window.feynest.terminal.destroy(ptyId);
+      if (!runtime.detached && !runtimeRegistry.has(runtime.meta.terminal.id)) {
+        await window.feynest.terminal.destroy(ptyId);
+      }
       return;
     }
 
@@ -2267,8 +2271,9 @@ async function reattachPty(runtime: ManagedTerminalRuntime): Promise<boolean> {
   if (!found) return false;
   if (runtime.disposed) {
     // A tile remounted meanwhile has its own runtime, which reattaches to
-    // the same process; only a tile that's really gone takes it with it.
-    if (!runtimeRegistry.has(terminalId)) {
+    // the same process; only a tile that's really destroyed (not detached on
+    // workdesk switch) takes its PTY with it.
+    if (!runtime.detached && !runtimeRegistry.has(terminalId)) {
       await window.feynest.terminal.destroy(found.ptyId);
     }
     return true;
@@ -2995,32 +3000,16 @@ export function serializeAllTerminalRuntimeBuffers(): Record<string, string> {
   return serialized;
 }
 
-export function destroyTerminalRuntime(
+function teardownTerminalRuntime(
   terminalId: string,
-  cause?: TerminalLifecycleCause,
+  runtime: ManagedTerminalRuntime,
+  cause: TerminalLifecycleCause | undefined,
+  destroyPty: boolean,
 ) {
-  const runtime = runtimeRegistry.get(terminalId);
-  if (!runtime) {
-    recordRenderDiagnostic({
-      kind: "terminal_runtime_destroy_skipped",
-      terminalId,
-      data: {
-        ...getLifecycleDiagnosticData(cause),
-        runtime_present: false,
-      },
-    });
-    removeRuntimeSnapshot(terminalId);
-    clearTerminalActivity(terminalId);
-    return;
-  }
-
-  recordRuntimeDiagnostic(runtime, "terminal_runtime_destroy_requested", {
-    ...getLifecycleDiagnosticData(cause),
-    pty_present: runtime.ptyId !== null,
-  });
   if (useTerminalFindStore.getState().openTerminalId === terminalId) {
     useTerminalFindStore.getState().close();
   }
+  if (!destroyPty) runtime.detached = true;
   runtime.disposed = true;
   clearRuntimeTimers(runtime);
   runtime.sessionCancel?.();
@@ -3053,22 +3042,73 @@ export function destroyTerminalRuntime(
   if (runtime.ptyId !== null) {
     const ptyId = runtime.ptyId;
     setPtyId(runtime, null);
-    const destroyPromise = window.feynest.terminal
-      .destroy(ptyId)
-      .catch((error) => {
-        console.error(`[terminalRuntime] failed to destroy PTY ${ptyId}:`, error);
-      })
-      .finally(() => {
-        if (pendingPtyDestroys.get(terminalId) === destroyPromise) {
-          pendingPtyDestroys.delete(terminalId);
-        }
-      });
-    pendingPtyDestroys.set(terminalId, destroyPromise);
+    if (destroyPty) {
+      const destroyPromise = window.feynest.terminal
+        .destroy(ptyId)
+        .catch((error) => {
+          console.error(`[terminalRuntime] failed to destroy PTY ${ptyId}:`, error);
+        })
+        .finally(() => {
+          if (pendingPtyDestroys.get(terminalId) === destroyPromise) {
+            pendingPtyDestroys.delete(terminalId);
+          }
+        });
+      pendingPtyDestroys.set(terminalId, destroyPromise);
+    }
   }
 
   runtimeRegistry.delete(terminalId);
   removeRuntimeSnapshot(terminalId);
   clearTerminalActivity(terminalId);
+}
+
+export function destroyTerminalRuntime(
+  terminalId: string,
+  cause?: TerminalLifecycleCause,
+) {
+  const runtime = runtimeRegistry.get(terminalId);
+  if (!runtime) {
+    recordRenderDiagnostic({
+      kind: "terminal_runtime_destroy_skipped",
+      terminalId,
+      data: {
+        ...getLifecycleDiagnosticData(cause),
+        runtime_present: false,
+      },
+    });
+    removeRuntimeSnapshot(terminalId);
+    clearTerminalActivity(terminalId);
+    return;
+  }
+
+  recordRuntimeDiagnostic(runtime, "terminal_runtime_destroy_requested", {
+    ...getLifecycleDiagnosticData(cause),
+    pty_present: runtime.ptyId !== null,
+  });
+  teardownTerminalRuntime(terminalId, runtime, cause, true);
+}
+
+/**
+ * Detaches the renderer xterm/listeners for a terminal while keeping its
+ * underlying main-process PTY alive (T-116). Switching back to its workdesk
+ * reattaches cleanly via `reattachPty()` without interrupting workers or
+ * starting duplicate processes.
+ */
+export function detachTerminalRuntime(
+  terminalId: string,
+  cause?: TerminalLifecycleCause,
+) {
+  const runtime = runtimeRegistry.get(terminalId);
+  if (!runtime) {
+    removeRuntimeSnapshot(terminalId);
+    clearTerminalActivity(terminalId);
+    return;
+  }
+  recordRuntimeDiagnostic(runtime, "terminal_runtime_detach_requested", {
+    ...getLifecycleDiagnosticData(cause),
+    pty_present: runtime.ptyId !== null,
+  });
+  teardownTerminalRuntime(terminalId, runtime, cause, false);
 }
 
 /**
@@ -3111,6 +3151,15 @@ export function destroyAllTerminalRuntimes() {
     destroyTerminalRuntime(terminalId, {
       caller: "destroyAllTerminalRuntimes",
       reason: "destroy_all_terminal_runtimes",
+    });
+  }
+}
+
+export function detachAllTerminalRuntimes() {
+  for (const terminalId of [...runtimeRegistry.keys()]) {
+    detachTerminalRuntime(terminalId, {
+      caller: "detachAllTerminalRuntimes",
+      reason: "workdesk_switch_detach",
     });
   }
 }

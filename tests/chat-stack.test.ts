@@ -17,10 +17,10 @@ const q = (id: string, header: string, options?: string[], extra: Partial<ChatQu
 });
 const none: QuestionDraft = { picked: [], other: "", otherOn: false };
 
-test("several questions go one to the next, then to a review; a single one submits", () => {
+test("several questions go one to the next and submit directly from the last; a single one submits", () => {
   assert.deepEqual(stepAfter(0, 3), { question: 1 });
   assert.deepEqual(stepAfter(1, 3), { question: 2 });
-  assert.equal(stepAfter(2, 3), "review");
+  assert.equal(stepAfter(2, 3), "submit");
   assert.equal(stepAfter(0, 1), "submit");
 });
 

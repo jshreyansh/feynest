@@ -4,9 +4,6 @@ import { useT } from "../../i18n/useT";
 import { agentSupportsMidTurnSteer, findAgentAdapter } from "../../../shared/agent-adapters";
 import { useManagerTranscript } from "../../stores/managerChatStore";
 import {
-  answerChatQuestion,
-  answerManagerApproval,
-  configureChat,
   ensureManagerChat,
   interruptManagerChat,
   sendNowToManagerChat,
@@ -14,14 +11,12 @@ import {
   setChatDraftState,
 } from "../../actions/managerChatMode";
 import { useNotificationStore } from "../../stores/notificationStore";
-import { CanvasAsks } from "../../board/CanvasAskCard";
-import { ApprovalCards, ChatThread } from "./ChatThread";
-import { canSwitchToAuto } from "./composerSettingsModel";
-import { QuestionForm } from "./QuestionForm";
+import { ChatThread } from "./ChatThread";
 import { ComposerSettings } from "./ComposerSettings";
-import { LimitCard, PlanCard, QueuedMessages, UsageMeter, useQueue, useQueueSender } from "./LongRunning";
+import { LimitCard, PlanCard, UsageMeter, useQueue, useQueueSender } from "./LongRunning";
 import { ComposerBox, useAttachments } from "./Composer";
-import { TaskTray } from "./TaskTray";
+import { ComposerDock, dockPlaceholder } from "./ComposerDock";
+import { useDockAsks } from "./useDockAsks";
 import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 
 const notifyFailure = (error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
@@ -51,6 +46,7 @@ export function ChatComposer({
   behind,
   place,
   agent,
+  onTypingChange,
 }: {
   terminalId: string;
   running: boolean;
@@ -69,6 +65,8 @@ export function ChatComposer({
   place?: React.ReactNode;
   /** Whose chat it is, for its / commands. */
   agent?: string;
+  /** Reports whether the person has unsent text in the box. */
+  onTypingChange?: (typing: boolean) => void;
 }) {
   const [draft, setDraft] = useState("");
   useTakeChatNote(terminalId, setDraft);
@@ -76,8 +74,9 @@ export function ChatComposer({
   const attachments = useAttachments(terminalId);
   const hasDraft = draft.trim().length > 0;
   useEffect(() => {
+    onTypingChange?.(hasDraft);
     void setChatDraftState(terminalId, hasDraft).catch(() => {});
-  }, [terminalId, hasDraft]);
+  }, [terminalId, hasDraft, onTypingChange]);
   useEffect(() => {
     return () => {
       void setChatDraftState(terminalId, false).catch(() => {});
@@ -136,6 +135,9 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
     void ensureManagerChat(terminalId);
   }, [terminalId]);
   const agentName = findAgentAdapter(agent)?.displayName ?? agent;
+  const [typing, setTyping] = useState(false);
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const { asks } = useDockAsks(terminalId);
   const queue = useQueue(terminalId);
   const sendNow = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
     const ok = await sendToManagerChat(terminalId, text, attachments);
@@ -169,6 +171,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
         emptyText={t.chat_session_empty(agentName)}
         onSend={async (text) => void (await send(text))}
         onCancel={() => interruptManagerChat(terminalId)}
+        onScrolledUp={setScrolledUp}
       />
       {!transcript.running && (transcript.failure || transcript.problem) && (
         <FailureCard terminalId={terminalId} agent={agent} transcript={transcript} compact={compact} />
@@ -179,41 +182,24 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
       <ChatComposer
         terminalId={terminalId}
         running={transcript.running}
-        placeholder={t.reader_message_session}
+        placeholder={dockPlaceholder(terminalId, asks, t.reader_message_session, t)}
         onSend={send}
         onSendNow={interruptsOnSendNow ? interruptAndSend : undefined}
         onStop={() => void interruptManagerChat(terminalId)}
         compact={compact}
         agent={agent}
+        onTypingChange={setTyping}
         settings={<ComposerSettings terminalId={terminalId} transcript={transcript} agent={agent} />}
         meter={<UsageMeter transcript={transcript} agent={agent} terminalId={terminalId} />}
         behind={
-          <>
-            <TaskTray terminalId={terminalId} agent={agent} />
-            <QueuedMessages
-              terminalId={terminalId}
-              interruptsOnSendNow={interruptsOnSendNow}
-              onSendNow={(text, attachments) => void interruptAndSend(text, attachments).catch(notifyFailure)}
-            />
-            <CanvasAsks terminalId={terminalId} />
-            <ApprovalCards
-              approvals={transcript.approvals}
-              onAnswer={(id, decision, note) => void answerManagerApproval(terminalId, id, decision, note)}
-              onPlanMode={(mode) => void configureChat(terminalId, { mode })}
-              onSwitchToAuto={canSwitchToAuto(transcript) ? () => void configureChat(terminalId, { mode: "auto" }) : undefined}
-              onFollowUp={(text) => useManagerChatStore.getState().enqueue(terminalId, text, [])}
-              agent={agent}
-            />
-            {transcript.questions[0] && (
-              <QuestionForm
-                key={transcript.questions[0].requestId}
-                pending={transcript.questions[0]}
-                agentName={agentName}
-                onSubmit={(answers) => void answerChatQuestion(terminalId, transcript.questions[0].requestId, answers)}
-                onSkip={() => void answerChatQuestion(terminalId, transcript.questions[0].requestId, null)}
-              />
-            )}
-          </>
+          <ComposerDock
+            terminalId={terminalId}
+            agent={agent}
+            typing={typing}
+            scrolledUp={scrolledUp}
+            interruptsOnSendNow={interruptsOnSendNow}
+            onSendNow={(text, attachments) => void interruptAndSend(text, attachments).catch(notifyFailure)}
+          />
         }
       />
     </div>

@@ -697,6 +697,7 @@ export function App() {
         autoApprove?: boolean,
         parentTerminalId?: string | null,
         axiom?: AxiomIdentity | null,
+        delegation?: { delegationRootId?: string; delegationDepth?: number; autoApprove?: boolean; origin?: "user" | "agent" },
       ) => {
         const terminal = createTerminalInScene({
           projectId,
@@ -707,6 +708,7 @@ export function App() {
           origin: "agent",
           parentTerminalId: parentTerminalId ?? undefined,
           ...(axiom ? { axiom } : {}),
+          ...(delegation ?? {}),
         });
         return JSON.parse(JSON.stringify(terminal));
       },
@@ -1032,18 +1034,19 @@ export function App() {
       // Backs the worker cap (shared/worker-cap.ts): open terminals and
       // browsers any agent started. What the person opened never counts.
       countManagerWorkers: () => {
-        let terminals = 0;
-        for (const project of useProjectStore.getState().projects) {
-          for (const worktree of project.worktrees) {
-            for (const terminal of worktree.terminals) {
-              if (terminalStartedBy(terminal) !== "user" && !terminal.stashed) terminals += 1;
-            }
-          }
+        // One app-wide census, including retained and orphaned workers on inactive workdesks.
+        const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
+        const projects = [useProjectStore.getState().projects, ...canvases.filter((c) => c.id !== activeCanvasId).map((c) => c.scene.projects)];
+        const terminals = new Set<string>();
+        for (const scene of projects) for (const p of scene) for (const w of p.worktrees) for (const terminal of w.terminals) {
+          if (terminalStartedBy(terminal) !== "user") terminals.add(terminal.id);
         }
-        const browsers = Object.values(useBrowserCardStore.getState().cards).filter(
-          (card) => !!card.spawnedBy,
-        ).length;
-        return { terminals, browsers };
+        const cards = [useBrowserCardStore.getState().cards, ...canvases.filter((c) => c.id !== activeCanvasId).map((c) => c.scene.browserCards ?? {})];
+        const browsers = new Set<string>();
+        for (const scene of cards) for (const [id, card] of Object.entries(scene)) {
+          if (card && typeof card === "object" && "spawnedBy" in card && card.spawnedBy) browsers.add(id);
+        }
+        return { terminals: terminals.size, browsers: browsers.size };
       },
 
       // Backs close_node. The manager is recorded as the one who closed it,
@@ -1089,7 +1092,12 @@ export function App() {
           return { kind: "browser" as const, id, startedBy: card.spawnedBy ?? "user" };
         }
         const end = noteEnd(id);
-        return end ? { kind: end.role, id } : null;
+        if (end) {
+          const note = useBoardStore.getState().elements.find((e) => e.id === id);
+          const author = note && "author" in note ? note.author : undefined;
+          return { kind: end.role, id, startedBy: author && typeof author === "object" && "terminalId" in author && typeof author.terminalId === "string" ? `terminal:${author.terminalId}` : "user" };
+        }
+        return null;
       },
 
       getWorkspaceLiveSummary: () => {
@@ -1184,6 +1192,10 @@ export function App() {
             ptyId: getLivePtyId(id),
             manager: getWorkspaceManagerTerminalId() === id,
             here: true,
+            origin: found.terminal.origin,
+            autoApprove: found.terminal.autoApprove === true,
+            delegationRootId: found.terminal.delegationRootId,
+            delegationDepth: found.terminal.delegationDepth,
             openedBy: found.terminal.origin === "agent" ? (found.terminal.parentTerminalId ?? null) : null,
           };
         }
@@ -1193,7 +1205,7 @@ export function App() {
             for (const worktree of project.worktrees) {
               const terminal = worktree.terminals.find((x) => x.id === id);
               if (!terminal) continue;
-              return { id, name: agentNames(agentsIn(canvas.scene.projects)).get(id) ?? terminal.title, type: terminal.type, workdesk: canvas.id, worktree: worktree.path, ptyId: null, manager: canvas.workspaceManagerTerminalId === id, here: false, openedBy: terminal.origin === "agent" ? (terminal.parentTerminalId ?? null) : null };
+              return { id, name: agentNames(agentsIn(canvas.scene.projects)).get(id) ?? terminal.title, type: terminal.type, workdesk: canvas.id, worktree: worktree.path, ptyId: null, manager: canvas.workspaceManagerTerminalId === id, here: false, origin: terminal.origin, autoApprove: terminal.autoApprove === true, delegationRootId: terminal.delegationRootId, delegationDepth: terminal.delegationDepth, openedBy: terminal.origin === "agent" ? (terminal.parentTerminalId ?? null) : null };
             }
           }
         }
@@ -1235,6 +1247,9 @@ export function App() {
         name?: string;
         /** Words to name it by when it has no name and its prompt isn't them (a request_agent message). */
         nameFrom?: string;
+        delegationRootId?: string;
+        delegationDepth?: number;
+        autoApprove?: boolean;
       }) => {
         const found = findTerminal(opts.requesterTerminalId);
         if (!found) return { ok: false, reason: "requester terminal not found" };
@@ -1255,6 +1270,9 @@ export function App() {
           initialPrompt: opts.prompt,
           origin: "agent",
           parentTerminalId: opts.requesterTerminalId,
+          delegationRootId: opts.delegationRootId,
+          delegationDepth: opts.delegationDepth,
+          autoApprove: opts.autoApprove === true,
           position: opts.position,
           role: cleanRoleName(opts.name) ?? undefined,
           promptName: nameFromPrompt(opts.nameFrom) ?? nameFromPrompt(opts.prompt) ?? undefined,

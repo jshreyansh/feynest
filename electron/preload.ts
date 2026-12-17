@@ -12,7 +12,8 @@ import type {
 } from "../shared/capture";
 import type { ManagerSessionRow, ManagerTenure } from "../shared/manager-role";
 import type { AgentDetection } from "../shared/agent-adapters";
-import type { ApprovalDecision, ChatAttachResult, ChatEvent } from "../shared/chat-events";
+import type { ApprovalDecision, ChatAttachResult, ChatEvent, SettleAskResult } from "../shared/chat-events";
+import type { OpenAsk } from "../shared/chat-transcript";
 import type { SessionHistoryChangedEvent } from "../shared/sessions";
 import type { TelemetryProvider } from "../shared/telemetry";
 import type { TurnChangeResult, TurnListResult, TurnPreviewResult } from "../shared/turns";
@@ -133,6 +134,8 @@ contextBridge.exposeInMainWorld("feynest", {
     },
     attach: (terminalId: string) =>
       ipcRenderer.invoke("terminal:attach", terminalId) as Promise<TerminalAttachment | null>,
+    destroyByTerminal: (terminalId: string) =>
+      ipcRenderer.invoke("terminal:destroy-by-terminal", terminalId) as Promise<void>,
     destroy: (ptyId: number) => ipcRenderer.invoke("terminal:destroy", ptyId),
     getPid: (ptyId: number) =>
       ipcRenderer.invoke("terminal:get-pid", ptyId) as Promise<number | null>,
@@ -436,9 +439,10 @@ contextBridge.exposeInMainWorld("feynest", {
     setDraftState: (terminalId: string, hasDraft: boolean) =>
       ipcRenderer.invoke("chat:set-draft", terminalId, hasDraft) as Promise<void>,
     answer: (terminalId: string, requestId: string, decision: ApprovalDecision, note?: string) =>
-      ipcRenderer.invoke("chat:answer", terminalId, requestId, decision, note) as Promise<void>,
+      ipcRenderer.invoke("chat:answer", terminalId, requestId, decision, note) as Promise<SettleAskResult>,
     answerQuestion: (terminalId: string, requestId: string, answers: Record<string, string[]> | null) =>
-      ipcRenderer.invoke("chat:answer-question", terminalId, requestId, answers) as Promise<void>,
+      ipcRenderer.invoke("chat:answer-question", terminalId, requestId, answers) as Promise<SettleAskResult>,
+    openAsks: () => ipcRenderer.invoke("chat:open-asks") as Promise<OpenAsk[]>,
     configure: (terminalId: string, settings: { model?: string | null; effort?: string | null; mode?: string | null }) =>
       ipcRenderer.invoke("chat:configure", terminalId, settings) as Promise<void>,
     setFallbackModel: (terminalId: string, model: string | null) =>
@@ -1973,9 +1977,9 @@ contextBridge.exposeInMainWorld("feynest", {
     switchAccount: (accountId: string) =>
       ipcRenderer.invoke("notch:switch-account", accountId) as Promise<NotchSwitchAccountResult>,
     resolveApproval: (payload: NotchResolveApprovalInput) =>
-      ipcRenderer.invoke("notch:resolve-approval", payload) as Promise<boolean>,
+      ipcRenderer.invoke("notch:resolve-approval", payload) as Promise<SettleAskResult>,
     answerQuestion: (payload: NotchAnswerQuestionInput) =>
-      ipcRenderer.invoke("notch:answer-question", payload) as Promise<boolean>,
+      ipcRenderer.invoke("notch:answer-question", payload) as Promise<SettleAskResult>,
     answerTerminal: (terminalId: string, text: string) =>
       ipcRenderer.invoke("notch:answer-terminal", terminalId, text) as Promise<boolean>,
     answerBrowser: (payload: NotchAnswerBrowserAskInput) =>

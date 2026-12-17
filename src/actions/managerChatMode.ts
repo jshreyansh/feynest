@@ -1,5 +1,5 @@
 import { hasRunningChatJobs, settleChatJobsBeforeLeaving } from "./chatJobLifecycle";
-import type { ApprovalDecision, ChatAttachResult, ChatAttachmentInfo } from "../../shared/chat-events";
+import type { ApprovalDecision, ChatAttachResult, ChatAttachmentInfo, SettleAskResult } from "../../shared/chat-events";
 import type { ViewedImage } from "../../shared/viewed-image";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import { useNotificationStore } from "../stores/notificationStore";
@@ -358,7 +358,7 @@ export function interruptManagerChat(terminalId: string): Promise<void> {
   return window.feynest.chat.interrupt(terminalId);
 }
 
-export function answerManagerApproval(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): Promise<void> {
+export function answerManagerApproval(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): Promise<SettleAskResult> {
   return window.feynest.chat.answer(terminalId, requestId, decision, note);
 }
 
@@ -374,7 +374,7 @@ export function installManagerChatListener(): () => void {
   });
 }
 
-export function answerChatQuestion(terminalId: string, requestId: string, answers: Record<string, string[]> | null): Promise<void> {
+export function answerChatQuestion(terminalId: string, requestId: string, answers: Record<string, string[]> | null): Promise<SettleAskResult> {
   return window.feynest.chat.answerQuestion(terminalId, requestId, answers);
 }
 

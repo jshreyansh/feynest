@@ -477,6 +477,8 @@ function migrateProjects(projects: Record<string, unknown>[]): ProjectData[] {
                       typeof terminal.parentTerminalId === "string"
                         ? terminal.parentTerminalId
                         : undefined,
+                    delegationRootId: typeof terminal.delegationRootId === "string" ? terminal.delegationRootId : undefined,
+                    delegationDepth: typeof terminal.delegationDepth === "number" && Number.isSafeInteger(terminal.delegationDepth) && terminal.delegationDepth >= 0 ? terminal.delegationDepth : undefined,
                     axiom: readAxiomIdentity(terminal.axiom),
                     ptyId: null,
                     ptySize: readPtySize(terminal.ptySize),
@@ -631,6 +633,8 @@ function normalizeStashedTerminals(raw: unknown): StashedTerminal[] {
             typeof t.parentTerminalId === "string"
               ? t.parentTerminalId
               : undefined,
+          delegationRootId: typeof t.delegationRootId === "string" ? t.delegationRootId : undefined,
+          delegationDepth: typeof t.delegationDepth === "number" && Number.isSafeInteger(t.delegationDepth) && t.delegationDepth >= 0 ? t.delegationDepth : undefined,
           axiom: readAxiomIdentity(t.axiom),
           ptyId: null,
           ptySize: readPtySize(t.ptySize),

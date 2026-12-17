@@ -265,7 +265,7 @@ test("bridge tool descriptions reflect open canvas/browser/wait/journal tools vs
 
   for (const mgrTool of ["spawn_terminal", "connect_nodes", "send_prompt_to_node"]) {
     const desc = `${byName.get(mgrTool)?.title ?? ""} ${byName.get(mgrTool)?.description ?? ""}`;
-    assert.match(desc, /manager only|Only the workdesk manager/i, `${mgrTool} should stay manager-only`);
+    assert.match(desc, /own|scoped/i, `${mgrTool} should describe scoped ownership`);
   }
 });
 
@@ -314,6 +314,8 @@ test("non-manager agents on the open workdesk can use open canvas/browser/wait/j
     if (script.includes("countManagerWorkers(")) return { terminals: 0, browsers: 0 };
     if (script.includes("listAgentBrowserProfiles(")) return { profiles: [{ id: "guest", name: "Guest" }] };
     if (script.includes("spawnBrowser(")) return { ok: true, id: "b-new" };
+    if (script.includes("findPromptTarget(\"worker-1\")")) return { kind: "terminal", id: "worker-1", startedBy: "user" };
+    if (script.includes("findPromptTarget(\"b-1\")")) return { kind: "browser", id: "b-1", startedBy: "terminal:mgr-1" };
     if (script.includes("findPromptTarget(\"b-own\")")) return { kind: "browser", id: "b-own", startedBy: "terminal:worker-1" };
     if (script.includes("findPromptTarget(\"b-mgr\")")) return { kind: "browser", id: "b-mgr", startedBy: "terminal:mgr-1" };
     if (script.includes("findPromptTarget(\"b-user\")")) return { kind: "browser", id: "b-user", startedBy: "user" };
@@ -388,10 +390,10 @@ test("non-manager agents on the open workdesk can use open canvas/browser/wait/j
     (err: { status?: number; code?: string }) => err.status === 403 && err.code === "user_node",
   );
 
-  // Wiring remains manager-only even on the open workdesk.
+  // Cross-tree wiring remains forbidden on the open workdesk.
   await assert.rejects(
     () => internal.connectNodes("worker-1", { source: { kind: "terminal", id: "worker-1" }, target: { kind: "browser", id: "b-1" } }),
-    (err: { status?: number; message?: string }) => err.status === 403 && /Only the workdesk manager/.test(err.message ?? ""),
+    (err: { status?: number; message?: string }) => err.status === 403 && /agent that started/.test(err.message ?? ""),
   );
 
   // Off-workdesk agent is still refused with 403 for every open tool.

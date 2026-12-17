@@ -426,8 +426,9 @@ describe("NotchAggregator universal bridge", () => {
       isRunning: (id: string) => id === "term-claude" || id === "term-acp",
       answer: (tid: string, reqId: string, decision: string) => {
         answeredApprovals.push({ tid, reqId, decision });
+        return { ok: true as const, outcome: "answered" as const };
       },
-      answerQuestion: () => {},
+      answerQuestion: () => ({ ok: true as const, outcome: "answered" as const }),
       send: () => true,
     };
 
@@ -559,7 +560,7 @@ describe("NotchAggregator universal bridge", () => {
     assert.equal(second.hasNewUrgent, false);
 
     // Actions route uniformly
-    assert.equal(aggregator.resolveChatApproval("term-claude", "req-1", "allow_once"), true);
+    assert.deepEqual(aggregator.resolveChatApproval("term-claude", "req-1", "allow_once"), { ok: true, outcome: "answered" });
     assert.equal(answeredApprovals.length, 1);
 
     assert.equal(aggregator.sendReply("term-aider", "y"), true);

@@ -1,0 +1,519 @@
+/* Unified ComposerDock above every chat composer (T-114).
+   Uses existing theme tokens and container queries so narrow split panes
+   (~380px) stay crisp and readable in both light and dark modes. */
+
+.tc-dock-needs,
+.tc-dock-folded,
+.tc-dock-queue,
+.tc-dock-activity {
+  container-type: inline-size;
+}
+
+/* ── Slot 1: NeedsYou ─────────────────────────────────────────────── */
+.tc-dock-needs {
+  display: flex;
+  flex-direction: column;
+}
+.tc-dock-needs--floating {
+  border: 1px solid var(--border-hover);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+
+.tc-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: calc(32px * var(--chat-scale, 1));
+  padding: 5px 10px 5px 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--amber) 7%, var(--surface));
+}
+
+.tc-dock-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  font-size: calc(12px * var(--chat-scale, 1));
+}
+
+.tc-dock-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+.tc-dock-dot[data-blocking] {
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--amber) 24%, transparent);
+}
+
+.tc-dock-source-label {
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.tc-dock-source-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  font: inherit;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.tc-dock-source-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.tc-dock-task-id {
+  flex-shrink: 0;
+  font-size: calc(11px * var(--chat-scale, 1));
+  font-variant-numeric: tabular-nums;
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.tc-dock-who-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 120px;
+  padding: 1px 6px;
+  font: inherit;
+  font-size: calc(11px * var(--chat-scale, 1));
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tc-dock-who-chip:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.tc-dock-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tc-dock-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+
+.tc-dock-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tc-dock-icon-btn:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.tc-dock-pos-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: calc(11.5px * var(--chat-scale, 1));
+  font-weight: 500;
+  color: var(--text-primary);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tc-dock-pos-btn:hover {
+  background: var(--surface-hover);
+}
+
+/* Grouped jump list */
+.tc-dock-jump {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 48%, var(--surface));
+  outline: none;
+}
+.tc-dock-jump-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.tc-dock-jump-head {
+  padding: 4px 6px 2px;
+  font-size: calc(10.5px * var(--chat-scale, 1));
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tc-dock-jump-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  font: inherit;
+  font-size: calc(12px * var(--chat-scale, 1));
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  corner-shape: squircle;
+  text-align: left;
+  cursor: pointer;
+}
+.tc-dock-jump-row:hover,
+.tc-dock-jump-row[data-active] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.tc-dock-jump-row[data-selected] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text-primary);
+}
+.tc-dock-jump-who {
+  flex-shrink: 0;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.tc-dock-jump-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tc-dock-jump-draft {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: calc(10.5px * var(--chat-scale, 1));
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.tc-dock-body {
+  display: flex;
+  flex-direction: column;
+}
+.tc-dock-task-body .tc-tk-ask {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+/* Folded 1-line NeedsYou bar */
+.tc-dock-folded {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: calc(36px * var(--chat-scale, 1));
+  padding: 4px 8px 4px 12px;
+  background: color-mix(in srgb, var(--amber) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--amber) 34%, var(--border-hover));
+}
+.tc-dock-folded-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  padding: 2px 0;
+  font: inherit;
+  font-size: calc(12.5px * var(--chat-scale, 1));
+  color: var(--text-primary);
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.tc-dock-folded-label {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--amber);
+  white-space: nowrap;
+}
+.tc-dock-sep {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+.tc-dock-folded-who {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.tc-dock-folded-text {
+  min-width: 0;
+  flex: 1;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tc-dock-answer-btn {
+  flex-shrink: 0;
+  height: calc(24px * var(--chat-scale, 1));
+  padding: 0 10px;
+  font: inherit;
+  font-size: calc(11.5px * var(--chat-scale, 1));
+  font-weight: 500;
+  color: var(--bg);
+  background: var(--text-primary);
+  border: 0;
+  border-radius: 8px;
+  corner-shape: squircle;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tc-dock-answer-btn:hover {
+  opacity: 0.88;
+}
+
+/* ── Slot 2: QueuedStrip ──────────────────────────────────────────── */
+.tc-dock-queue {
+  display: flex;
+  flex-direction: column;
+}
+.tc-dock-qhead {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.tc-dock-qhead > .tc-dock-qrow {
+  flex: 1;
+  min-width: 0;
+}
+.tc-dock-qrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px 5px 12px;
+  font-size: calc(12px * var(--chat-scale, 1));
+}
+.tc-dock-qtag {
+  flex-shrink: 0;
+  font-size: calc(11px * var(--chat-scale, 1));
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.tc-dock-qmore {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  height: 24px;
+  margin-right: 6px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: calc(11px * var(--chat-scale, 1));
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tc-dock-qmore:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+.tc-dock-qrest {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+/* ── Slot 3: Activity ─────────────────────────────────────────────── */
+.tc-dock-activity {
+  display: flex;
+  flex-direction: column;
+}
+.tc-dock-act-body {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border);
+}
+.tc-dock-act-body .tc-tray + .tc-jobs-list {
+  border-top: 1px solid var(--border);
+}
+.tc-dock-act-queue {
+  padding: 4px 6px 6px;
+  border-top: 1px solid var(--border);
+}
+.tc-dock-act-qnote {
+  margin-left: auto;
+  font-size: calc(11px * var(--chat-scale, 1));
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--amber);
+}
+
+.tc-dock-act-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: calc(32px * var(--chat-scale, 1));
+  padding: 4px 12px;
+  font: inherit;
+  font-size: calc(12px * var(--chat-scale, 1));
+  color: var(--text-secondary);
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.tc-dock-act-line:hover {
+  color: var(--text-primary);
+}
+.tc-dock-act-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tc-dock-act-task,
+.tc-dock-act-tasks {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tc-dock-act-task {
+  flex: 0 1 auto;
+  max-width: 62%;
+}
+.tc-dock-act-tasks {
+  flex-shrink: 0;
+}
+.tc-dock-act-tasks b {
+  font-weight: 500;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.tc-dock-act-tid {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.tc-dock-act-ttitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}
+.tc-dock-act-parts {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.tc-dock-act-check {
+  flex-shrink: 0;
+  color: var(--green);
+  font-weight: 500;
+}
+.tc-dock-act-qsum {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.tc-dock-act-qsum b {
+  font-weight: 500;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.tc-dock-act-qwait {
+  color: var(--amber);
+}
+
+/* TaskRow jump pill in Activity */
+.tc-tray-row-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.tc-tray-row-wrap > .tc-tray-row {
+  flex: 1;
+}
+.tc-tray-ask-pill {
+  flex-shrink: 0;
+  margin-right: 10px;
+  height: calc(22px * var(--chat-scale, 1));
+  padding: 0 8px;
+  font: inherit;
+  font-size: calc(11px * var(--chat-scale, 1));
+  font-weight: 600;
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, transparent);
+  border-radius: 99px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tc-tray-ask-pill:hover {
+  background: color-mix(in srgb, var(--amber) 22%, transparent);
+}
+
+/* Narrow split panes (~340-420px): keep controls & counts readable without crushing titles */
+@container (max-width: 400px) {
+  .tc-dock-who-chip { display: none; }
+  .tc-dock-folded-who { display: none; }
+  .tc-dock-act-qwait { display: none; }
+  .tc-dock-act-task { max-width: 56%; }
+  .tc-dock-act-word { display: none; }
+}
+@container (max-width: 320px) {
+  .tc-dock-act-ttitle { display: none; }
+  .tc-dock-folded-text { display: none; }
+}

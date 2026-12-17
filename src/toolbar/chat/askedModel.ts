@@ -1,4 +1,6 @@
 import type { ChatQuestion } from "../../../shared/chat-events";
+import type { ChatMessage } from "../../../shared/chat-transcript";
+import { acpQuestions } from "../../../shared/chat-stream-acp";
 import { claudeQuestions } from "../../../shared/chat-stream-claude";
 import { CODEX_ASK_ASYNC_TOOL, CODEX_ASK_TOOL, codexAsyncQuestions, codexQuestions } from "../../../shared/chat-stream-codex";
 import { askedAnswers } from "./threadMessages";
@@ -7,7 +9,7 @@ import { askedAnswers } from "./threadMessages";
  * Questions an agent asked, as they stay in the thread once answered:
  * each question, what it offered, and what the person said. Claude asks
  * with AskUserQuestion, Codex with request_user_input (or its async kind,
- * answered by the next message); either way the call of the tool is the
+ * answered by the next message), Antigravity with ask_question; either way the call of the tool is the
  * record, and its result the answers. Pure.
  */
 
@@ -27,14 +29,17 @@ export interface AskedView {
   settled: boolean;
 }
 
-const ASKED_TOOLS = new Set(["AskUserQuestion", CODEX_ASK_TOOL, CODEX_ASK_ASYNC_TOOL]);
+/** Antigravity's. */
+const ACP_ASK_TOOL = "ask_question";
+
+const ASKED_TOOLS = new Set(["AskUserQuestion", CODEX_ASK_TOOL, CODEX_ASK_ASYNC_TOOL, ACP_ASK_TOOL]);
 
 /** Whether a tool call is an agent asking the person questions. */
 export function isAskedTool(toolName: string): boolean {
   return ASKED_TOOLS.has(toolName);
 }
 
-/** Codex's answers, as the result of its question tool: `{ answers: { id: { answers: [...] } } }`. */
+/** Codex's and Antigravity's answers, as the result of the question tool: `{ answers: { id: { answers: [...] } } }`. */
 function codexAnswers(result: unknown): Record<string, string[]> | null {
   let parsed = result;
   if (typeof result === "string") {
@@ -70,6 +75,9 @@ export function askedView(toolName: string, args: Record<string, unknown>, resul
     questions = codexAsyncQuestions(args.questions);
     // Its own result only says the questions were posted; the answers come after.
     answers = codexAnswers(result);
+  } else if (toolName === ACP_ASK_TOOL) {
+    questions = acpQuestions(args);
+    answers = codexAnswers(result);
   } else {
     return null;
   }
@@ -82,4 +90,12 @@ export function askedView(toolName: string, args: Record<string, unknown>, resul
     answer: answers?.[q.id] ?? [],
   }));
   return { questions: asked, answered: asked.filter((q) => q.answer.length > 0).length, settled: answers !== null };
+}
+
+/**
+ * The conversation without the messages that only carry an answer to a
+ * question: the question's card has it, so the bubble would say it twice.
+ */
+export function withoutAnswerEchoes(messages: readonly ChatMessage[]): readonly ChatMessage[] {
+  return messages.some((m) => m.role === "user" && m.answersAsk) ? messages.filter((m) => !(m.role === "user" && m.answersAsk)) : messages;
 }

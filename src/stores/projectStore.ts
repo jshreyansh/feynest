@@ -260,7 +260,7 @@ export function createTerminal(
   // default from tileDimensionsStore, so a fresh install gets a sensible
   // size on first launch.
   const preferences = usePreferencesStore.getState();
-  if (autoApprove === undefined && agentSupportsStickyFullAccess(type)) {
+  if (origin !== "agent" && autoApprove === undefined && agentSupportsStickyFullAccess(type)) {
     const saved = resolveAgentFullAccess(preferences, type);
     if (saved !== null) autoApprove = saved;
   }
@@ -291,7 +291,7 @@ export function createTerminal(
     tags: [],
     origin,
     ...(initialPrompt ? { initialPrompt } : {}),
-    ...(autoApprove ? { autoApprove } : {}),
+    ...(origin === "agent" ? { autoApprove: autoApprove === true } : autoApprove ? { autoApprove } : {}),
     ...(parentTerminalId ? { parentTerminalId } : {}),
     ...(profileId ? { profileId } : {}),
     ...(customAgentId ? { customAgentId } : {}),

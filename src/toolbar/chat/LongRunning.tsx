@@ -66,6 +66,7 @@ export function useQueueSender(
     if (!terminalId || awaiting.current) return;
     const ready = shouldSendQueued({
       running: transcript.running,
+      asking: transcript.questions.length > 0 || transcript.approvals.length > 0,
       queued: queue.length,
       failure: transcript.failure !== null,
       outcome: lastOutcome(transcript),

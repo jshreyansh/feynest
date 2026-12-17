@@ -195,5 +195,5 @@ export function isWorkspaceManagerBriefing(text: string | null | undefined): boo
 export function notManagerText(here: boolean, manager: string | null): string {
   if (!here) return "Only the workdesk manager can do this, and your workdesk isn't the one open in Feynest.";
   const who = manager ? `${manager} is the manager here.` : "This workdesk has no manager.";
-  return `Only the workdesk manager can do this. ${who} To have another agent opened or reached, use request_agent on a task you're on (create_task with take: true makes one): the user approves it and Feynest does it. Otherwise ask the user, who can open and wire it, or make you the manager.`;
+  return `Only the workdesk manager can do this. ${who} User-started agents may spawn their own coding workers; workers and shell launches need approval. For an approved launch or cross-tree communication, use request_agent on a task you're on (create_task with take: true makes one): the user approves it and Feynest does it. Otherwise ask the user, who can open and wire it, or make you the manager.`;
 }

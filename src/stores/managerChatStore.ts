@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { ChatAttachmentInfo, ChatEvent } from "../../shared/chat-events";
-import { EMPTY_TRANSCRIPT, reduceChat, replayChat, type ChatTranscript } from "../../shared/chat-transcript";
+import { EMPTY_TRANSCRIPT, reduceChat, replayChat, type ChatTranscript, type OpenAsk } from "../../shared/chat-transcript";
 
 /**
  * The conversation with each manager that runs in chat mode (T6), keyed by
@@ -14,6 +14,12 @@ interface ManagerChatStore {
   apply: (terminalId: string, event: ChatEvent) => void;
   hydrate: (terminalId: string, events: ChatEvent[]) => void;
   drop: (terminalId: string) => void;
+  /**
+   * What was already waiting in chats this window has no record of, after a
+   * reload (T-114). A chat's own record replaces it.
+   */
+  earlyAsks: Record<string, EarlyAsks>;
+  hydrateAsks: (asks: readonly OpenAsk[]) => void;
   /**
    * A move between chat and terminal asked for mid-turn, waiting for the turn
    * to end: a turn lives in the process running it, so moving stops it.
@@ -35,6 +41,19 @@ interface ManagerChatStore {
   notes: Record<string, string>;
   leaveNote: (terminalId: string, text: string) => void;
   takeNote: (terminalId: string) => string | null;
+}
+
+export type EarlyAsks = Pick<ChatTranscript, "questions" | "approvals">;
+
+/** The early asks of one chat after an event, by the same rules as its transcript. */
+function earlyAfter(early: Record<string, EarlyAsks>, terminalId: string, event: ChatEvent): Record<string, EarlyAsks> {
+  const was = early[terminalId];
+  // A new ask is the transcript's; only what was open before is kept here.
+  if (!was || event.kind === "question_request" || event.kind === "approval_request") return early;
+  const { questions, approvals } = reduceChat({ ...EMPTY_TRANSCRIPT, ...was }, event);
+  if (questions === was.questions && approvals === was.approvals) return early;
+  const { [terminalId]: _was, ...rest } = early;
+  return questions.length + approvals.length > 0 ? { ...rest, [terminalId]: { questions, approvals } } : rest;
 }
 
 export interface QueuedMessage {
@@ -94,17 +113,34 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
         ...state.transcripts,
         [terminalId]: reduceChat(state.transcripts[terminalId] ?? EMPTY_TRANSCRIPT, event),
       },
+      earlyAsks: earlyAfter(state.earlyAsks, terminalId, event),
     })),
   hydrate: (terminalId, events) =>
-    set((state) => ({ transcripts: { ...state.transcripts, [terminalId]: replayChat(events) } })),
+    set((state) => {
+      const { [terminalId]: _early, ...earlyAsks } = state.earlyAsks;
+      return { transcripts: { ...state.transcripts, [terminalId]: replayChat(events) }, earlyAsks };
+    }),
+  earlyAsks: {},
+  hydrateAsks: (asks) =>
+    set(() => {
+      const earlyAsks: Record<string, EarlyAsks> = {};
+      for (const ask of asks) {
+        const of = (earlyAsks[ask.terminalId] ??= { questions: [], approvals: [] });
+        const stamp = { key: ask.key, at: ask.at };
+        if (ask.kind === "question") of.questions.push({ ...ask.question, ask: stamp });
+        else of.approvals.push({ ...ask.approval, ask: stamp });
+      }
+      return { earlyAsks };
+    }),
   drop: (terminalId) =>
     set((state) => {
-      if (!(terminalId in state.transcripts) && !(terminalId in state.pendingMoves) && !(terminalId in state.queues)) return state;
+      if (!(terminalId in state.transcripts) && !(terminalId in state.pendingMoves) && !(terminalId in state.queues) && !(terminalId in state.earlyAsks)) return state;
       const { [terminalId]: _dropped, ...rest } = state.transcripts;
       const { [terminalId]: _move, ...moves } = state.pendingMoves;
       const { [terminalId]: _queue, ...queues } = state.queues;
       const { [terminalId]: _wait, ...waitUntil } = state.waitUntil;
-      return { transcripts: rest, pendingMoves: moves, queues, waitUntil };
+      const { [terminalId]: _early, ...earlyAsks } = state.earlyAsks;
+      return { transcripts: rest, pendingMoves: moves, queues, waitUntil, earlyAsks };
     }),
 }));
 

@@ -32,6 +32,8 @@ interface CreateTerminalInSceneOptions {
   autoApprove?: boolean;
   origin?: TerminalOrigin;
   parentTerminalId?: string;
+  delegationRootId?: string;
+  delegationDepth?: number;
   /** Set when Axiom dispatched this terminal as a worker. */
   axiom?: AxiomIdentity;
   position?: { x: number; y: number };
@@ -140,6 +142,8 @@ export function createTerminalInScene({
   autoApprove,
   origin = "user",
   parentTerminalId,
+  delegationRootId,
+  delegationDepth,
   axiom,
   position,
   role,
@@ -163,7 +167,8 @@ export function createTerminalInScene({
       accountId,
     );
   const withAxiom = axiom ? { ...made, axiom } : made;
-  const baseTerminal = folderScript ? { ...withAxiom, folderScript } : withAxiom;
+  const lineage = { ...withAxiom, ...(delegationRootId ? { delegationRootId } : {}), ...(delegationDepth !== undefined ? { delegationDepth } : {}) };
+  const baseTerminal = folderScript ? { ...lineage, folderScript } : lineage;
 
   // Compute placement if the caller did not specify explicit x/y on the
   // terminal record. The default createTerminal() returns x=0, y=0, so we

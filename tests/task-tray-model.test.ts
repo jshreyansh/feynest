@@ -53,6 +53,19 @@ test("a chat's tray holds the tasks it or its workers are on, or that it made", 
   assert.ok(!belongsTo(make(4, { tries: [run("x", "mgr", null, "working")], closed: { as: "done", at: AT, how: "ok" } as Task["closed"] }), i));
 });
 
+test("a task one chat made and another took is only in the other's tray", () => {
+  const made = { kind: "manager", label: "Manager", target: "mgr" } as Task["madeFrom"];
+  const taken = make(5, { madeFrom: made, tries: [run("x", "other", null, "working", { by: "terminal:other" })] });
+  assert.ok(!belongsTo(taken, input([])), "its maker has nothing on it");
+  assert.ok(belongsTo(taken, input([], { chat: "other", workers: new Set() })));
+  const handedOut = make(6, { madeFrom: made, tries: [run("x", "their-worker", null, "working", { by: "terminal:other" })] });
+  assert.ok(!belongsTo(handedOut, input([])));
+  assert.ok(belongsTo(handedOut, input([], { chat: "other", workers: new Set() })));
+  const shared = make(7, { madeFrom: made, tries: [run("x", "other", null, "working"), run("y", "w1", null, "working")] });
+  assert.ok(belongsTo(shared, input([])), "its own worker is on it too");
+  assert.ok(belongsTo(shared, input([], { chat: "other", workers: new Set() })));
+});
+
 test("each part shows the agent on it once, and the manager's own hold isn't a worker", () => {
   const row = trayRow(t20(), input([]));
   assert.deepEqual(

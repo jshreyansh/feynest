@@ -13,6 +13,7 @@ export const FEYNEST_DIR = getFeynestDataDir(isDev ? "dev" : "prod");
 export class StatePersistence {
   private folders: string[] | null = null;
   private ids: string[] | null = null;
+  private terminals: Set<string> | null = null;
   private held = true;
   private readonly file: string;
 
@@ -66,6 +67,7 @@ export class StatePersistence {
     fs.renameSync(tmp, this.file);
     this.folders = null;
     this.ids = null;
+    this.terminals = null;
   }
 
   /** Every workdesk's folders as last saved, read again after each save. */
@@ -82,4 +84,52 @@ export class StatePersistence {
     }
     return this.ids;
   }
+
+  /** Every terminal id present on any saved workdesk (active or background). */
+  knownTerminalIds(): Set<string> {
+    if (!this.terminals) this.terminals = knownTerminalIdsInState(this.load());
+    return this.terminals;
+  }
+}
+
+/** Collects every terminal id from all canvases (active + background) and stashed lists in a saved state. */
+export function knownTerminalIdsInState(raw: unknown): Set<string> {
+  const out = new Set<string>();
+  const collectProjects = (projects: unknown) => {
+    if (!Array.isArray(projects)) return;
+    for (const p of projects) {
+      const worktrees = (p as { worktrees?: unknown } | null)?.worktrees;
+      if (!Array.isArray(worktrees)) continue;
+      for (const w of worktrees) {
+        const terms = (w as { terminals?: unknown } | null)?.terminals;
+        if (!Array.isArray(terms)) continue;
+        for (const t of terms) {
+          const id = (t as { id?: unknown } | null)?.id;
+          if (typeof id === "string" && id) out.add(id);
+        }
+      }
+    }
+  };
+  const collectScene = (scene: unknown) => {
+    if (!scene || typeof scene !== "object") return;
+    const s = scene as { projects?: unknown; stashedTerminals?: unknown };
+    collectProjects(s.projects);
+    if (Array.isArray(s.stashedTerminals)) {
+      for (const item of s.stashedTerminals) {
+        const id = (item as { id?: unknown; terminal?: { id?: unknown } } | null)?.id ??
+          (item as { terminal?: { id?: unknown } } | null)?.terminal?.id;
+        if (typeof id === "string" && id) out.add(id);
+      }
+    }
+  };
+  if (!raw || typeof raw !== "object") return out;
+  const root = raw as { projects?: unknown; workspace?: { canvases?: unknown } };
+  collectProjects(root.projects);
+  const canvases = root.workspace?.canvases;
+  if (Array.isArray(canvases)) {
+    for (const c of canvases) {
+      collectScene((c as { scene?: unknown } | null)?.scene);
+    }
+  }
+  return out;
 }

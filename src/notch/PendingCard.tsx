@@ -33,17 +33,26 @@ export const PendingCard: React.FC<PendingCardProps> = ({
   onJump,
 }) => {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (item.kind === "chat_approval") {
     const resolve = async (decision: "allow_once" | "allow_always" | "deny") => {
       if (busy) return;
       setBusy(true);
+      setError(null);
       try {
-        await window.feynest.notch?.resolveApproval({
+        const res = await window.feynest.notch?.resolveApproval({
           terminalId: item.terminalId,
           requestId: item.requestId,
           decision,
         });
+        if (res && !res.ok && res.reason === "not_sent") {
+          setError("That didn't reach the agent. Try again or open the chat.");
+        } else if (res && !res.ok && res.reason === "invalid") {
+          setError("The agent couldn't take that answer.");
+        }
+      } catch {
+        setError("That didn't reach the agent. Try again or open the chat.");
       } finally {
         setBusy(false);
       }
@@ -123,6 +132,7 @@ export const PendingCard: React.FC<PendingCardProps> = ({
             Deny <span className="notch-kbd">⌘N</span>
           </button>
         </div>
+        {error && <div className="n-ask-error">{error}</div>}
       </div>
     );
   }
@@ -245,6 +255,7 @@ const ChatQuestionCard: React.FC<{
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [customText, setCustomText] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const q = item.questions[activeIdx] ?? item.questions[0];
   if (!q) return null;
@@ -273,12 +284,26 @@ const ChatQuestionCard: React.FC<{
     }
     if (Object.keys(answers).length === 0) return;
     setBusy(true);
+    setError(null);
     try {
-      await window.feynest.notch?.answerQuestion({
+      const res = await window.feynest.notch?.answerQuestion({
         terminalId: item.terminalId,
         requestId: item.requestId,
         answers,
       });
+      if (res && !res.ok && res.reason === "not_sent") {
+        setError("That didn't reach the agent. Your answer is still here, so you can try again.");
+      } else if (res && !res.ok && res.reason === "invalid") {
+        setError(
+          res.problem === "too_long"
+            ? "That answer is too long to send. Shorten it and try again."
+            : res.problem === "too_many"
+              ? "Too many choices selected. Remove some and try again."
+              : "The agent couldn't take that answer.",
+        );
+      }
+    } catch {
+      setError("That didn't reach the agent. Your answer is still here, so you can try again.");
     } finally {
       setBusy(false);
     }
@@ -287,12 +312,18 @@ const ChatQuestionCard: React.FC<{
   const skip = async () => {
     if (busy) return;
     setBusy(true);
+    setError(null);
     try {
-      await window.feynest.notch?.answerQuestion({
+      const res = await window.feynest.notch?.answerQuestion({
         terminalId: item.terminalId,
         requestId: item.requestId,
         answers: null,
       });
+      if (res && !res.ok && res.reason === "not_sent") {
+        setError("That didn't reach the agent. Try again or open the chat.");
+      }
+    } catch {
+      setError("That didn't reach the agent. Try again or open the chat.");
     } finally {
       setBusy(false);
     }
@@ -423,6 +454,7 @@ const ChatQuestionCard: React.FC<{
           Skip
         </button>
       </div>
+      {error && <div className="n-ask-error">{error}</div>}
     </div>
   );
 };

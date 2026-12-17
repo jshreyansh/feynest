@@ -12,7 +12,7 @@
 
 import { terminalFailureLabel } from "../../shared/terminal-failure";
 import path from "node:path";
-import type { ApprovalDecision, ChatAnswers, UsageWindow } from "../../shared/chat-events";
+import type { ApprovalDecision, ChatAnswers, SettleAskResult, UsageWindow } from "../../shared/chat-events";
 import type { BrowserAnswer, BrowserAsk } from "../../shared/browser-permission";
 import type { Task } from "../../shared/task";
 import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
@@ -657,16 +657,14 @@ export class NotchAggregator {
 
   // --- Action executors ---
 
-  resolveChatApproval(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): boolean {
-    if (!this.deps.chatEngine.isRunning(terminalId)) return false;
-    this.deps.chatEngine.answer(terminalId, requestId, decision, note);
-    return true;
+  resolveChatApproval(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): SettleAskResult {
+    if (!this.deps.chatEngine.isRunning(terminalId)) return { ok: false, reason: "gone" };
+    return this.deps.chatEngine.answer(terminalId, requestId, decision, note);
   }
 
-  answerChatQuestion(terminalId: string, requestId: string, answers: ChatAnswers | null): boolean {
-    if (!this.deps.chatEngine.isRunning(terminalId)) return false;
-    this.deps.chatEngine.answerQuestion(terminalId, requestId, answers);
-    return true;
+  answerChatQuestion(terminalId: string, requestId: string, answers: ChatAnswers | null): SettleAskResult {
+    if (!this.deps.chatEngine.isRunning(terminalId)) return { ok: false, reason: "gone" };
+    return this.deps.chatEngine.answerQuestion(terminalId, requestId, answers);
   }
 
   answerTerminalPrompt(terminalId: string, text: string): boolean {

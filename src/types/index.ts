@@ -18,7 +18,8 @@ import type {
   ProjectInstructionsStatus,
   SetUpProjectInstructionsResult,
 } from "../../shared/project-instructions";
-import type { ApprovalDecision, ChatEvent } from "../../shared/chat-events";
+import type { ApprovalDecision, ChatEvent, SettleAskResult } from "../../shared/chat-events";
+import type { OpenAsk } from "../../shared/chat-transcript";
 import type {
   CaptureEntryView,
   CaptureEvent,
@@ -232,6 +233,9 @@ export interface TerminalData {
   tags: string[];
   origin?: TerminalOrigin;
   parentTerminalId?: string;
+  /** Persistent launch ancestry; closing a parent never promotes a worker to a root. */
+  delegationRootId?: string;
+  delegationDepth?: number;
   /**
    * The Axiom assignment this terminal is the worker for, when Axiom
    * dispatched it. Kept so its wire still shows its role and status after
@@ -678,6 +682,8 @@ export interface FeynestAPI {
      * closed, reloaded or crashed; null when there's none to reattach to.
      */
     attach: (terminalId: string) => Promise<TerminalAttachment | null>;
+    /** Destroys a live PTY by terminalId (used when deleting an inactive workdesk). */
+    destroyByTerminal?: (terminalId: string) => Promise<void>;
     destroy: (ptyId: number) => Promise<void>;
     getPid: (ptyId: number) => Promise<number | null>;
     input: (ptyId: number, data: string) => void;
@@ -911,9 +917,11 @@ export interface FeynestAPI {
     /** Reports whether the chat composer currently holds unsent text so host wakes wait (T-108 Phase 2). */
     setDraftState: (terminalId: string, hasDraft: boolean) => Promise<void>;
     /** `note`: what the person said with a deny; keeping on planning, what they'd change. */
-    answer: (terminalId: string, requestId: string, decision: ApprovalDecision, note?: string) => Promise<void>;
+    answer: (terminalId: string, requestId: string, decision: ApprovalDecision, note?: string) => Promise<SettleAskResult>;
     /** Answers the agent's questions, by question id; null skips them. */
-    answerQuestion: (terminalId: string, requestId: string, answers: Record<string, string[]> | null) => Promise<void>;
+    answerQuestion: (terminalId: string, requestId: string, answers: Record<string, string[]> | null) => Promise<SettleAskResult>;
+    /** Every chat's currently open asks, for initial dock hydration. `chat:event` keeps it current. */
+    openAsks: () => Promise<OpenAsk[]>;
     /** Picks the model, effort or mode for the chat from its next step. */
     configure: (terminalId: string, settings: { model?: string | null; effort?: string | null; mode?: string | null }) => Promise<void>;
     /** The model this agent's chats may switch to when theirs fails (T-107 step 3); null: never. Only a model the agent offers. */
@@ -1929,10 +1937,10 @@ export interface FeynestAPI {
     ) => Promise<import("../../shared/notch-island").NotchSwitchAccountResult>;
     resolveApproval: (
       payload: import("../../shared/notch-island").NotchResolveApprovalInput,
-    ) => Promise<boolean>;
+    ) => Promise<SettleAskResult>;
     answerQuestion: (
       payload: import("../../shared/notch-island").NotchAnswerQuestionInput,
-    ) => Promise<boolean>;
+    ) => Promise<SettleAskResult>;
     answerTerminal: (terminalId: string, text: string) => Promise<boolean>;
     answerBrowser: (
       payload: import("../../shared/notch-island").NotchAnswerBrowserAskInput,
