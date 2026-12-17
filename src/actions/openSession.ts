@@ -1,7 +1,7 @@
 import { useCanvasStore } from "../stores/canvasStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useChatDockStore } from "../stores/chatDockStore";
-import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { showsInGrid, useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { panToTerminal } from "../utils/panToTerminal";
 import { terminalHoldingSession } from "./sessionResume";
@@ -89,7 +89,7 @@ export function openAllTasks(): void {
 /** Whether Usage is currently shown (its grid tab, or its canvas pane). */
 export function isUsageOpen(): boolean {
   const view = useWorkdeskViewStore.getState();
-  if (view.mode === "grid") return view.openNode?.kind === "usage";
+  if (view.mode === "grid") return showsInGrid(view, (n) => n.kind === "usage");
   return useCanvasPageStore.getState().page === "usage";
 }
 
@@ -113,6 +113,9 @@ export function toggleUsage(): void {
   if (view.mode === "grid") {
     if (view.openNode?.kind === "usage") {
       view.setOpenNode(null);
+    } else if (isUsageOpen()) {
+      // In a panel of its own: put away, its place goes too.
+      view.closeUsage();
     } else {
       openUsage();
     }

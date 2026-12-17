@@ -3,6 +3,7 @@ import { Minimize2 } from "lucide-react";
 import { useT } from "../i18n/useT";
 import { NOTE_MAX, goToNote, setNoteText, useNote } from "../board/notes";
 import { showOpenNodeOnCanvas } from "../workdesk/workdeskModeSwitch";
+import { PanelMinimise } from "../workdesk/panels/PanelMinimise";
 import { useBoardStore } from "../stores/boardStore";
 import { useTasks } from "./taskStore";
 import { openTask } from "./taskActions";
@@ -53,6 +54,7 @@ export function NotePage({ id, onCanvas }: { id: string; onCanvas?: boolean }) {
         <button type="button" className="tc-tk-btn" data-strong="true" onClick={() => startTaskFromNote(id)}>
           {t.tb.fromNote}
         </button>
+        <PanelMinimise />
       </div>
       <label className="flex min-h-0 flex-1">
         <span className="sr-only">{t.tb.noteLabel}</span>

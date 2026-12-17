@@ -30,6 +30,9 @@
 .is-vertical.is-expanded [data-overview] { padding-right: 36px; }
 .is-vertical .tc-nav-scroll { flex-direction: column; overflow-x: hidden; overflow-y: auto; width: 100%; }
 .is-vertical .tc-nav-tabs { flex: 0 0 auto; flex-direction: column; min-width: 0; width: 100%; }
+/* While the vertical rail widens on hover, lay tabs out at the expanded width so
+   each tab's × button stays at the far right instead of crossing over the icon. */
+.is-vertical.is-expanded .tc-nav-tabs { min-width: max(0px, calc(var(--nav-expanded, 220px) - 12px)); }
 .is-vertical .tc-nav-tab { flex: 0 0 34px; max-width: none; width: 100%; }
 .is-vertical .tc-nav-add { bottom: 0; right: auto; width: 100%; justify-content: flex-start; }
 .is-vertical.is-overflowing .tc-nav-add { box-shadow: 0 -6px 8px var(--surface); }

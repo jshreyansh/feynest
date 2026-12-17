@@ -14,6 +14,7 @@ import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { PanelMinimise } from "../workdesk/panels/PanelMinimise";
 import { useNotificationStore } from "../stores/notificationStore";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import { timelineToChatEvents } from "../../shared/chat-history";
@@ -543,7 +544,7 @@ function PastSession({ timeline, onClose, onLive, headerExtra }: { timeline: Rep
 
   return (
     <div ref={rootRef} data-chat-surface="" className="flex h-full min-h-0 flex-col">
-      <div className={`flex shrink-0 items-center border-b border-[var(--border)] py-3 pr-3 ${layout.compact ? "gap-2 pl-3" : "gap-3 pl-4"}`}>
+      <div data-panel-bar="" className={`flex shrink-0 items-center border-b border-[var(--border)] py-3 pr-3 ${layout.compact ? "gap-2 pl-3" : "gap-3 pl-4"}`}>
         {agent && !layout.compact && <AgentTile agent={agent} />}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2">
@@ -577,6 +578,7 @@ function PastSession({ timeline, onClose, onLive, headerExtra }: { timeline: Rep
         )}
         <MoreMenu timeline={timeline} agent={agent} t={t} onHidden={onClose} />
         {headerExtra}
+        <PanelMinimise />
         {!onLive && <CloseButton onClose={onClose} t={t} />}
       </div>
 
@@ -771,10 +773,7 @@ export function PastSessionTab({ filePath }: { filePath: string }) {
   return (
     <PastSession
       timeline={timeline}
-      onClose={() => {
-        view.closeSession(filePath);
-        view.setOpenNode(null);
-      }}
+      onClose={() => view.closeSession(filePath)}
       onLive={(terminalId) => useWorkdeskViewStore.getState().sessionWentLive(filePath, terminalId)}
     />
   );

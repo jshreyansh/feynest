@@ -1,6 +1,6 @@
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
-import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { showsInGrid, useWorkdeskViewStore, type OpenNode } from "../stores/workdeskViewStore";
 import { useWaitingHere } from "../attention/waiting";
 import { useMemoryPendingCount } from "../components/MemoryView";
 import { openFolderTool, parseFolderToolId, workdeskMemoryTool } from "../actions/folderTools";
@@ -428,6 +428,7 @@ export function LeftRail() {
   const toolId = useCanvasPageStore(s => s.toolId);
   const mode = useWorkdeskViewStore(s => s.mode);
   const node = useWorkdeskViewStore(s => s.openNode);
+  const panels = useWorkdeskViewStore(s => s.panels);
   const tasksWaiting = useWaitingHere();
   const memoryWaiting = useMemoryPendingCount(workdeskId);
   const usageShortcut = useShortcutStore((s) => s.shortcuts.toggleUsageOverlay);
@@ -438,9 +439,15 @@ export function LeftRail() {
       ? "var(--amber)"
       : null;
   // Pages: one shows at a time; clicking the one showing puts it away.
-  const shownToolId = mode === "grid" ? (node?.kind === "tool" ? node.id : null) : (page === "tool" ? toolId : null);
-  const shownTool = shownToolId ? parseFolderToolId(shownToolId) : null;
-  const isMemory = shownTool?.kind === "memory" || shownTool?.kind === "activity";
+  // A panel of the grid shows a page as much as its open tab does (T-111).
+  const inGrid = (kind: OpenNode["kind"]) => showsInGrid({ openNode: node, panels }, (n) => n.kind === kind);
+  const isMemoryTool = (id: string) => {
+    const kind = parseFolderToolId(id)?.kind;
+    return kind === "memory" || kind === "activity";
+  };
+  const isMemory = mode === "grid"
+    ? showsInGrid({ openNode: node, panels }, (n) => n.kind === "tool" && isMemoryTool(n.id))
+    : page === "tool" && !!toolId && isMemoryTool(toolId);
   const putAway = () => {
     if (mode === "grid") useWorkdeskViewStore.getState().setOpenNode(null);
     else useCanvasPageStore.getState().close();
@@ -450,7 +457,7 @@ export function LeftRail() {
       key: "tasks",
       label: t.tb.navTasks,
       Icon: TasksIcon,
-      active: mode === "grid" ? node?.kind === "tasks" : page === "tasks",
+      active: mode === "grid" ? inGrid("tasks") : page === "tasks",
       dot: tasksWaiting > 0 ? "var(--amber)" : null,
       open: openAllTasks,
     },
@@ -468,7 +475,7 @@ export function LeftRail() {
       key: "usage",
       label: `${t.usage_title} & Accounts (${formatShortcut(usageShortcut, isMac)})`,
       Icon: UsageIcon,
-      active: mode === "grid" ? node?.kind === "usage" : page === "usage",
+      active: mode === "grid" ? inGrid("usage") : page === "usage",
       dot: usageDot,
       open: openUsage,
     },
@@ -600,7 +607,8 @@ export function LeftRail() {
               title={label}
               aria-label={label}
               aria-pressed={active}
-              onClick={active ? putAway : open}
+              // In a panel of its own, it's pointed out there rather than put away.
+              onClick={active && !(mode === "grid" && node?.kind !== (key === "memory" ? "tool" : key)) ? putAway : open}
             >
               <Icon />
               {dot && <RailDot color={dot} />}

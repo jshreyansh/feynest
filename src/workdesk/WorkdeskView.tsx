@@ -3,7 +3,7 @@ import { WorkdeskNavigation } from "./WorkdeskNavigation";
 import { navigationWidths, overviewInventory, overviewPlainText, overviewType, overviewTypes, queryOverview, type OverviewType, type OverviewState, type OverviewSort, type OverviewCard } from "./overviewModel";
 import "./workdeskNavigation.css";
 import "./overviewDesign.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/useT";
 import { folderToolTitle } from "../components/FolderToolView";
 import { parseFolderToolId } from "../actions/folderTools";
@@ -14,6 +14,8 @@ import { FolderBar } from "./FolderBar";
 import { StatusChip } from "../components/ui/parts";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
 import { useBrowserCardStore } from "../stores/browserCardStore";
+import { useBrowserTabState } from "../stores/browserTabStateStore";
+import { browserCanvasColor } from "../../shared/browser-canvas-theme";
 import { useIdentityStore } from "../stores/identityStore";
 import { useNotes } from "../board/notes";
 import { useBoardStore } from "../stores/boardStore";
@@ -40,7 +42,11 @@ import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
 import type { ChatTranscript } from "../../shared/chat-transcript";
 import { cleanTailLines } from "./terminalTail";
 import { useBrowserSnapshots } from "./browserSnapshots";
-import { WorkdeskTab } from "./WorkdeskTab";
+import { WorkdeskTab as NodeTab } from "./WorkdeskTab";
+import { TabIcon } from "./TabIcon";
+import { GridArea, OVERVIEW, useSteadyOrder, type GridBox } from "./panels/GridArea";
+import { grid, useGridMotion } from "./panels/gridMotion";
+import { keepLeaves, panelsOf } from "./panels/panelTree";
 import { FileCardView, useFileTiles } from "./FileCards";
 import { useFileInfo } from "../files/useFileInfo";
 import { formatFileSize } from "../../shared/file-tiles";
@@ -112,6 +118,17 @@ function lastReply(transcript: ChatTranscript | undefined): string[] {
   return [];
 }
 
+/** An open node's contents: only its own card changing draws it again, not the grid around it. */
+const WorkdeskTab = memo(function WorkdeskTab({ card, onClose }: { card: TabCard; onClose: (card: TabCard) => void }) {
+  const close = useCallback(() => onClose(card), [card, onClose]);
+  return <NodeTab card={card} onClose={close} />;
+});
+
+/** The key a card is pulled out by; a task opens inside the board, so it has none. */
+function dragKeyOf(card: OverviewCard): string | undefined {
+  return card.kind === "task" ? undefined : card.kind === "file" ? `file:${card.path}` : `${card.kind}:${card.id}`;
+}
+
 function TaskIcon() { return <List size={14} aria-hidden="true" />; }
 function CardIcon({ card }: { card: OverviewCard }) {
   const customAgents = useCustomAgentsStore((s) => s.agents);
@@ -152,7 +169,7 @@ function TerminalCardView({ card, lines, now, t, onClose }: { card: TerminalCard
     : t.overview_kind.terminals;
   // An agent still named after its product says what it is instead of its name twice.
   const typeLabel = product === card.label ? (card.isAgent ? t.overview_kind.agents : t.overview_kind.terminals) : product;
-  return <div className="tc-overview-card-wrap" data-closable="">
+  return <div className="tc-overview-card-wrap" data-closable="" data-drag-key={dragKeyOf(card)}>
     <button type="button" className="tc-overview-card tc-overview-agent" data-attention={card.state === "attention" || undefined} onClick={() => openOverviewCard(card)}>
       <span className="tc-overview-card-top"><CardIcon card={card} /><span>{typeLabel}</span>{card.starred && <Star size={11} fill="currentColor" strokeWidth={1.8} className="tc-overview-star" aria-label={t.nav_starred} />}{card.isManager && <span className="tc-overview-card-role">{t.workdesk_manager_badge}</span>}</span>
       <span className="tc-overview-card-name">{card.label}</span>
@@ -165,11 +182,12 @@ function TerminalCardView({ card, lines, now, t, onClose }: { card: TerminalCard
   </div>;
 }
 function BrowserCardView({ card, picture, profile, t, onClose }: { card: BrowserCard; picture: string | undefined; profile: string; t: Dict; onClose: () => void }) {
-  return <div className="tc-overview-card-wrap" data-closable="">
+  const canvasBg = browserCanvasColor(useBrowserTabState(card.id).canvasScheme);
+  return <div className="tc-overview-card-wrap" data-closable="" data-drag-key={dragKeyOf(card)}>
     <button type="button" className="tc-overview-card tc-overview-browser" onClick={() => openOverviewCard(card)}>
       <span className="tc-overview-card-top"><CardIcon card={card} /><span className="truncate">{profile}</span><BrowserTabSound cardId={card.id} /></span>
       <span className="tc-overview-card-name">{card.title}</span>
-      {picture ? <span className="tc-overview-browser-picture"><img src={picture} alt="" draggable={false} /></span>
+      {picture ? <span className="tc-overview-browser-picture" style={{ backgroundColor: canvasBg }}><img src={picture} alt="" draggable={false} style={{ backgroundColor: canvasBg }} /></span>
         : <span className="tc-overview-browser-host">{card.host || t.workdesk_section_browsers}</span>}
       <span className="tc-overview-card-foot"><span className="truncate">{card.host ? card.url.replace(/^https?:\/\//, "") : card.url}</span></span>
     </button>
@@ -189,7 +207,7 @@ function TaskCardView({ card, t }: { card: TaskCard; t: Dict }) {
 function NoteCardView({ card, t, onClose }: { card: NoteCard; t: Dict; onClose: () => void }) {
   // A note's first line is its name; the body shows what follows it.
   const rest = overviewPlainText(card.body.startsWith(card.title) ? card.body.slice(card.title.length) : card.body);
-  return <div className="tc-overview-card-wrap" data-closable="">
+  return <div className="tc-overview-card-wrap" data-closable="" data-drag-key={dragKeyOf(card)}>
     <button type="button" className="tc-overview-card tc-overview-note" onClick={() => openOverviewCard(card)}>
       <span className="tc-overview-card-top"><NoteIcon /><span>{t.overview_kind.notes}</span></span>
       <span className="tc-overview-card-name">{card.title}</span>
@@ -216,7 +234,7 @@ function OverviewRow({ card, lines, now, t, typeLabel, profile, onClose }: { car
   const name = cardName(card);
   const context = card.kind === "terminal" ? card.subtitle : card.kind === "browser" ? profile : card.kind === "file" ? fileFolder(card.path) : "";
   const details = card.kind === "terminal" ? overviewPlainText(lines.join("\n")) : card.kind === "browser" ? card.url : card.kind === "task" ? [card.progress, card.note].filter(Boolean).join(" — ") : card.kind === "note" ? overviewPlainText(card.body.startsWith(card.title) ? card.body.slice(card.title.length) : card.body) : "";
-  return <tr data-attention={(card.kind === "terminal" && card.state === "attention") || (card.kind === "task" && card.column === "needs") || undefined}>
+  return <tr data-drag-key={dragKeyOf(card)} data-attention={(card.kind === "terminal" && card.state === "attention") || (card.kind === "task" && card.column === "needs") || undefined}>
     <th scope="row"><button type="button" className="tc-overview-open" onClick={() => openOverviewCard(card)} title={name}><CardIcon card={card} /><span className="truncate">{name}</span>{card.kind === "terminal" && card.starred && <Star size={11} fill="currentColor" strokeWidth={1.8} className="tc-overview-star" aria-label={t.nav_starred} />}</button></th>
     <td className="tc-overview-table-type">{typeLabel}</td>
     <td className="tc-overview-table-context" title={context}><span>{context || "—"}</span></td>
@@ -238,7 +256,7 @@ export function WorkdeskView() {
   const orientation = useWorkdeskViewStore(s => s.tabOrientation);
   const pinned = useWorkdeskViewStore(s => s.tabsPinned);
   const [pane, setPane] = useState<HTMLElement | null>(null);
-  const [paneWidth, setPaneWidth] = useState(800);
+  const [widths, setWidths] = useState(() => navigationWidths(800, pinned));
   const searchInput = useRef<HTMLInputElement>(null);
   const resultsRegion = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
@@ -249,16 +267,25 @@ export function WorkdeskView() {
   const [list, setList] = useState(false);
   useLayoutEffect(() => {
     if (!pane) return;
-    const measure = () => setPaneWidth(pane.getBoundingClientRect().width);
+    // The pane changes size every frame while it's dragged; the rail seldom does.
+    const measure = () => setWidths((was) => {
+      const next = navigationWidths(pane.getBoundingClientRect().width || 800, pinned);
+      return next.expanded === was.expanded && next.allocated === was.allocated ? was : next;
+    });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(pane);
     return () => observer.disconnect();
-  }, [pane]);
-  const widths = navigationWidths(paneWidth, pinned);
+  }, [pane, pinned]);
   const mode = useWorkdeskViewStore((s) => s.mode);
   const openNode = useWorkdeskViewStore((s) => s.openNode);
   const setOpenNode = useWorkdeskViewStore((s) => s.setOpenNode);
+  const panels = useWorkdeskViewStore((s) => s.panels);
+  const loadPanels = useWorkdeskViewStore((s) => s.loadPanels);
+  const noteTabs = useWorkdeskViewStore((s) => s.noteTabs);
+  const phases = useGridMotion((s) => s.phases);
+  // Put back as tabs: what was typed in them is kept until they're closed (T-111).
+  const [parked, setParked] = useState<readonly string[]>([]);
   const hiddenTabs = useWorkdeskViewStore((s) => s.hiddenTabs);
   const [closing, setClosing] = useState<WorkdeskCard | null>(null);
   const sessionTabs = useWorkdeskViewStore((s) => s.sessionTabs);
@@ -330,17 +357,21 @@ export function WorkdeskView() {
     ],
     [sessionTabs, fileTabs, toolTabs, tasksTab, usageTab, t],
   );
-  const openCard: TabCard | null = openNode
-    ? ([...allCards, ...extraCards].find((c) => c.kind === openNode.kind && c.id === openNode.id) ?? null)
-    : null;
+  const cardOf = useMemo(() => new Map([...allCards, ...extraCards].map((c) => [tabKey(c), c])), [allCards, extraCards]);
+  // The layout, without panels whose node is gone or hasn't loaded yet.
+  useLayoutEffect(() => {
+    if (activeCanvasId) loadPanels(activeCanvasId);
+  }, [activeCanvasId, loadPanels]);
+  const tree = useMemo(() => keepLeaves(panels, (key) => cardOf.has(key)), [panels, cardOf]);
+  const openCard: TabCard | null = (openNode && !panelsOf(tree).includes(tabKey(openNode)) && cardOf.get(tabKey(openNode))) || null;
   // A node closed while its tab was open, or was the last one: back to the
   // overview. One just added may not be listed yet, so only a node that was
   // seen counts as closed.
   const seenOpen = useRef<string | null>(null);
   useEffect(() => {
     if (openCard) seenOpen.current = tabKey(openCard);
-    else if (openNode && seenOpen.current === tabKey(openNode)) useWorkdeskViewStore.getState().forgetTab(openNode);
-  }, [openNode, openCard]);
+    else if (openNode && seenOpen.current === tabKey(openNode) && !cardOf.has(tabKey(openNode))) useWorkdeskViewStore.getState().forgetTab(openNode);
+  }, [openNode, openCard, cardOf]);
   const browserIds = useMemo(() => sections.browserGroups.flatMap((g) => g.cards.map((c) => c.id)), [sections]);
   const snapshots = useBrowserSnapshots(browserIds, mode === "grid" && !openCard, 3000);
 
@@ -380,11 +411,15 @@ export function WorkdeskView() {
   const inventory = useMemo(() => overviewInventory(sections, fileTiles), [sections, fileTiles]);
   const result = useMemo(() => queryOverview(inventory, query, type, state, sort, starredOnly), [inventory, query, type, state, sort, starredOnly]);
   const typeLabels: Record<OverviewType, string> = { all: t.nav_all, agents: t.workdesk_section_agents, browsers: t.workdesk_section_browsers, tasks: t.tb.navTasks, notes: t.workdesk_section_notes, files: t.workdesk_section_files, terminals: t.workdesk_section_terminals };
-  if (mode !== "grid") return null;
-
-  // The strip: every terminal and browser, and a note while it's open.
-  // In the tabs' own order, which doesn't follow state: a tab stays put.
-  const tabCards: TabCard[] = [...sections.tabs.filter((c) => c === openCard || !hiddenTabs.includes(tabKey(c))), ...(openCard?.kind === "note" ? [openCard] : []), ...extraCards];
+  // The strip: every terminal and browser, and a note while it's open or was
+  // put back from a panel. In the tabs' own order, which doesn't follow
+  // state: a tab stays put. What's out in a panel has no tab (T-111).
+  const out = panelsOf(tree);
+  const tabCards: TabCard[] = [
+    ...sections.tabs.filter((c) => c === openCard || !hiddenTabs.includes(tabKey(c))),
+    ...sections.notes.filter((c) => c === openCard || noteTabs.includes(c.id)),
+    ...extraCards,
+  ].filter((c) => !out.includes(tabKey(c)) && phases[tabKey(c)] !== "carried");
   /** Closing a tab moves to the one beside it, as a browser does. */
   const nextAfter = (card: TabCard): OpenNode | null => {
     if (card !== openCard) return openNode;
@@ -405,11 +440,16 @@ export function WorkdeskView() {
       return;
     }
     if (card.kind === "note") {
-      setOpenNode(nextAfter(card));
+      const next = nextAfter(card);
+      useWorkdeskViewStore.getState().forgetTab(card);
+      setOpenNode(next);
       return;
     }
     setClosing(card);
   };
+  const closeNow = useRef(closeTab);
+  closeNow.current = closeTab;
+  const closeCard = useCallback((card: TabCard) => closeNow.current(card), []);
   const confirmClose = async () => {
     const card = closing;
     setClosing(null);
@@ -424,6 +464,7 @@ export function WorkdeskView() {
       board.checkpoint();
       board.remove([card.id]);
     }
+    useWorkdeskViewStore.getState().forgetTab(card);
     setOpenNode(next);
   };
   const closeOverviewCard = (card: OverviewCard) => {
@@ -434,46 +475,23 @@ export function WorkdeskView() {
     }
   };
 
-  // Beside whatever is open on the left (the chat, a panel, the Hub), never under it.
-  const left = leftInset;
   const linesOf = (card: TerminalCard) => (card.chatMode ? lastReply(transcripts[card.id]) : (tails[card.id] ?? []));
   const empty = sections.counts.all === 0 && fileTiles.length === 0;
-  const browserWindow = openCard?.kind === "browser";
+  const nextTab = (key: string): OpenNode | null => {
+    const card = cardOf.get(key);
+    return card ? nextAfter(card) : null;
+  };
+  // Chats, files and past sessions hold what you've typed or where you'd got to.
+  const onParked = (key: string) => {
+    const card = cardOf.get(key);
+    const keeps = card?.kind === "file" || card?.kind === "session" || (card?.kind === "terminal" && card.chatMode);
+    if (keeps) setParked((was) => (was.includes(key) ? was : [...was, key]));
+  };
+  const openKey = openCard ? tabKey(openCard) : OVERVIEW;
+  const shownKeys = useSteadyOrder(mode !== "grid" ? [] : [...new Set([openKey, ...out, ...Object.keys(phases), ...parked])].filter((key) => key === OVERVIEW || cardOf.has(key)));
+  if (mode !== "grid") return null;
 
-
-  return (
-    <section
-      ref={setPane}
-      data-workdesk-grid=""
-      className="tc-float tc-view-in fixed z-[30] flex flex-col overflow-hidden"
-      style={{
-        left,
-        right: CHROME_INSET,
-        transition: leftShift,
-        top: `calc(${TITLE_STRIP_CSS} + ${CHROME_INSET}px)`,
-        bottom: CHROME_INSET,
-        // A browser tab is a window onto the tile laid under it: the panel
-        // paints only its bars, and lets clicks through to the page.
-        ...(browserWindow ? { background: "transparent", backdropFilter: "none", WebkitBackdropFilter: "none", pointerEvents: "none" } : {}),
-      }}
-      aria-label={t.workdesk_view_grid}
-      onKeyDown={(e) => {
-        // Esc leaves a tab for the overview, unless it's meant for a terminal or the note.
-        if (e.key !== "Escape" || !openCard) return;
-        const target = e.target as HTMLElement;
-        if (target.closest(".tc-xterm-host") || target.tagName === "TEXTAREA") return;
-        setOpenNode(null);
-      }}
-    >
-      <WorkdeskNavigation cards={tabCards} active={openCard} close={closeTab} width={widths.expanded} reserved={widths.allocated} />
-      <div className="tc-workdesk-body flex min-h-0 flex-1 flex-col" style={{ marginLeft: orientation === "vertical" ? widths.allocated : 0, paddingTop: orientation === "horizontal" ? 48 : 0 }}>
-      {openCard && (
-        <div className="flex min-h-0 flex-1 flex-col" role="tabpanel">
-          <WorkdeskTab card={openCard} onClose={() => closeTab(openCard)} />
-        </div>
-      )}
-
-      {!openCard && (
+  const overview = (
       <div className="tc-overview-scroll">
         <header className="tc-overview-header">
           <div className="tc-overview-heading-row">
@@ -518,7 +536,14 @@ export function WorkdeskView() {
         {!empty && result.visible.length === 0 && <div className="py-12 text-center text-[13px] text-[var(--text-secondary)]">
           <p>{t.nav_no_results}</p><button type="button" className="tc-nav-control mx-auto mt-3" onClick={() => { setQuery(""); setType("all"); setStarredOnly(false); setState("all"); }}>{t.nav_clear}</button>
         </div>}
-        <div ref={resultsRegion} className="tc-overview-results" onKeyDown={e => {
+        <div ref={resultsRegion} className="tc-overview-results"
+          // A card dragged out becomes a panel, as a tab does (T-111).
+          onPointerDown={e => {
+            const target = e.target as Element;
+            const card = target.closest<HTMLElement>("[data-drag-key]");
+            if (card && !target.closest("[data-overview-close]")) grid()?.press(e.nativeEvent, card.dataset.dragKey!, card);
+          }}
+          onKeyDown={e => {
           if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
           const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button.tc-overview-card, button.tc-overview-open")];
           const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -542,8 +567,46 @@ export function WorkdeskView() {
 
         </div>
       </div>
-      )}
-      </div>
+  );
+  const boxes = shownKeys.map((key): GridBox => {
+    const card = cardOf.get(key);
+    if (!card) return { key, name: t.nav_overview, icon: null, content: overview };
+    return { key, name: card.kind === "terminal" ? card.label : card.title, icon: <TabIcon card={card} />, content: <WorkdeskTab card={card} onClose={closeCard} /> };
+  });
+
+  return (
+    <GridArea
+      tree={tree}
+      open={openKey}
+      boxes={boxes}
+      inset={{ left: orientation === "vertical" ? widths.allocated : 0, top: orientation === "horizontal" ? 48 : 0 }}
+      vertical={orientation === "vertical"}
+      // Beside whatever is open on the left (the chat, a panel, the Hub), never under it.
+      left={leftInset}
+      shift={leftShift}
+      nextTab={nextTab}
+      onParked={onParked}
+      onMain={setPane}
+      label={t.workdesk_view_grid}
+      nav={
+        <WorkdeskNavigation
+          cards={tabCards}
+          active={openCard}
+          close={closeTab}
+          width={widths.expanded}
+          reserved={widths.allocated}
+          panelCount={out.length}
+          onGather={() => out.forEach((key) => grid()?.minimise(key))}
+        />
+      }
+      onKeyDown={(e) => {
+        // Esc leaves a tab for the overview, unless it's meant for a terminal, the note or a panel.
+        if (e.key !== "Escape" || !openCard) return;
+        const target = e.target as HTMLElement;
+        if (target.closest(".tc-xterm-host, [data-wd-box][data-role=panel]") || target.tagName === "TEXTAREA") return;
+        setOpenNode(null);
+      }}
+    >
       <ConfirmDialog
         open={closing !== null}
         title={closing ? t.workdesk_close_title(closing.title) : ""}
@@ -561,6 +624,6 @@ export function WorkdeskView() {
         onCancel={() => setClosing(null)}
         onConfirm={confirmClose}
       />
-    </section>
+    </GridArea>
   );
 }

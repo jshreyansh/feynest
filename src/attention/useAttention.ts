@@ -11,7 +11,7 @@ import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
-import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { showsInGrid, useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { openTask } from "../tasks/taskActions";
 import { useTaskStore } from "../tasks/taskStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
@@ -43,22 +43,23 @@ function inManagerChat(terminalId: string): boolean {
 
 /** They already have this agent or task in front of them, so a toast would say nothing new. */
 function isViewing(target: AttentionTarget): boolean {
-  const { mode, openNode } = useWorkdeskViewStore.getState();
+  const view = useWorkdeskViewStore.getState();
+  const { mode } = view;
+  // A panel counts as much as the open tab: both are in front of them.
+  const tasksShow = mode === "grid" ? showsInGrid(view, (n) => n.kind === "tasks") : useCanvasPageStore.getState().page === "tasks";
   if (target.kind === "terminal") {
     if (inManagerChat(target.terminalId)) return true;
-    if (mode === "grid") return openNode?.kind === "terminal" && openNode.id === target.terminalId;
+    if (mode === "grid") return showsInGrid(view, (n) => n.kind === "terminal" && n.id === target.terminalId);
     return !!findTerminal(target.terminalId)?.terminal.focused;
   }
   if (target.kind === "canvas") {
     const request = useCanvasRequestStore.getState().requests.find((x) => x.id === target.requestId);
     if (!request || request.workdesk === null || !activeIs(request.workdesk)) return false;
-    const onBoard = mode === "grid" ? openNode?.kind === "tasks" : useCanvasPageStore.getState().page === "tasks";
     // On the board, marked on its drawing, or on its agent in front of them.
-    return onBoard || drawingInView(request.targets[0]) || isViewing({ kind: "terminal", terminalId: request.terminalId });
+    return tasksShow || drawingInView(request.targets[0]) || isViewing({ kind: "terminal", terminalId: request.terminalId });
   }
   const { openTask: open } = useTaskStore.getState();
-  const board = mode === "grid" ? openNode?.kind === "tasks" : useCanvasPageStore.getState().page === "tasks";
-  return board && (open === target.taskId || open === null) && activeIs(target.workdesk);
+  return tasksShow && (open === target.taskId || open === null) && activeIs(target.workdesk);
 }
 
 function showToast(notice: AttentionNotice, text: { title: string; body: string }, t: ReturnType<typeof useT>): void {

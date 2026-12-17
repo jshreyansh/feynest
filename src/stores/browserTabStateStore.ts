@@ -1,17 +1,20 @@
 import { create } from "zustand";
+import type { BrowserCanvasScheme } from "../../shared/browser-canvas-theme";
 
 /**
  * What a browser node is doing right now, as a browser's tab shows it:
- * loading, playing sound, muted. Runtime only; the page's icon is kept on
+ * loading, playing sound, muted, and the page's resolved canvas backdrop
+ * scheme (`light` or `dark`). Runtime only; the page's icon is kept on
  * the card itself (BrowserCardData.favicon) so it survives a restart.
  */
 export interface BrowserTabState {
   loading: boolean;
   audible: boolean;
   muted: boolean;
+  canvasScheme: BrowserCanvasScheme;
 }
 
-const IDLE: BrowserTabState = { loading: false, audible: false, muted: false };
+const IDLE: BrowserTabState = { loading: false, audible: false, muted: false, canvasScheme: "light" };
 
 interface BrowserTabStateStore {
   tabs: Record<string, BrowserTabState>;
@@ -28,7 +31,15 @@ export const useBrowserTabStateStore = create<BrowserTabStateStore>((set) => ({
     set((s) => {
       const prev = s.tabs[cardId] ?? IDLE;
       const next = { ...prev, ...patch };
-      if (next.loading === prev.loading && next.audible === prev.audible && next.muted === prev.muted && s.tabs[cardId]) return s;
+      if (
+        next.loading === prev.loading &&
+        next.audible === prev.audible &&
+        next.muted === prev.muted &&
+        next.canvasScheme === prev.canvasScheme &&
+        s.tabs[cardId]
+      ) {
+        return s;
+      }
       return { tabs: { ...s.tabs, [cardId]: next } };
     }),
   forget: (cardId) =>

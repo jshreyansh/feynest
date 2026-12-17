@@ -26,7 +26,7 @@ export function FileCardView({ tile }: { tile: FileTileData }) {
   const kind = info?.ok ? info.kind : null;
   const videoRef = useRef<HTMLVideoElement>(null);
   return (
-    <div className="tc-overview-card-wrap" data-closable="">
+    <div className="tc-overview-card-wrap" data-closable="" data-drag-key={`file:${tile.path}`}>
       <button
         type="button"
         className="tc-overview-card tc-overview-file"

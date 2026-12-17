@@ -758,7 +758,8 @@ export function WorkspaceManagerPill() {
   }, [nodeCount, cardCount, tileCount, placement, dockOpen]);
   // Full screen is the chat alone: opening anything else (a page, a file, a
   // tab in the grid) brings the docked layout back.
-  const gridOpenNode = useWorkdeskViewStore((s) => (s.mode === "grid" ? s.openNode : null));
+  // Something asked for that's in a panel already (T-111) counts: it's behind the chat too.
+  const gridOpenNode = useWorkdeskViewStore((s) => (s.mode === "grid" ? (s.focusedPanel ? s.reveal : null) ?? s.openNode : null));
   const lastGridNode = useRef(gridOpenNode);
   useEffect(() => {
     const changed = lastGridNode.current !== gridOpenNode;

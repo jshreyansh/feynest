@@ -22,6 +22,12 @@
 
 import { ipcRenderer } from "electron";
 import {
+  BROWSER_PAGE_CANVAS_CHANNEL,
+  parseColorSchemeValue,
+  resolvePageColorScheme,
+  type BrowserCanvasScheme,
+} from "../shared/browser-canvas-theme";
+import {
   BROWSER_OBSERVATION_CHANNEL,
   elementLabel,
   elementRole,
@@ -230,7 +236,92 @@ function scrollDepth(): number {
   return Math.max(0, Math.min(100, Math.round((window.scrollY / scrollable) * 100)));
 }
 
+function readMetaColorScheme(prefersDark: boolean): string | null {
+  const metas = document.querySelectorAll?.('meta[name="color-scheme" i]');
+  if (!metas) return null;
+  for (const meta of metas) {
+    const content = meta.getAttribute("content");
+    if (parseColorSchemeValue(content, prefersDark) !== null) return content;
+  }
+  return null;
+}
+
+/**
+ * Reports the page's resolved canvas color scheme (`light` or `dark`) to the
+ * host `<webview>` so its opaque backdrop matches what a normal browser tab
+ * paints behind transparent `<html>`/`<body>` elements. Strictly read-only.
+ */
+function installCanvasSchemeObserver(): void {
+  let lastReported: BrowserCanvasScheme | null = null;
+  let scheduled = false;
+
+  const reportNow = () => {
+    scheduled = false;
+    try {
+      const root = document.documentElement;
+      if (!root) return;
+      const prefersDark = Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+      const rootColorScheme = window.getComputedStyle?.(root).colorScheme ?? null;
+      const metaColorScheme = readMetaColorScheme(prefersDark);
+      const scheme = resolvePageColorScheme({ rootColorScheme, metaColorScheme, prefersDark });
+      if (scheme === lastReported) return;
+      lastReported = scheme;
+      ipcRenderer.sendToHost(BROWSER_PAGE_CANVAS_CHANNEL, scheme);
+    } catch {
+      // Never surface observer errors to the guest page.
+    }
+  };
+
+  const scheduleReport = () => {
+    if (scheduled) return;
+    scheduled = true;
+    const raf = window.requestAnimationFrame;
+    if (typeof raf === "function") raf(reportNow);
+    else queueMicrotask(reportNow);
+  };
+
+  const startObservers = () => {
+    reportNow();
+    try {
+      const root = document.documentElement;
+      if (root) {
+        const rootObserver = new MutationObserver(scheduleReport);
+        rootObserver.observe(root, {
+          attributes: true,
+          attributeFilter: ["class", "style", "data-theme", "data-color-mode", "data-bs-theme", "data-mode"],
+        });
+      }
+      const head = document.head;
+      if (head) {
+        const headObserver = new MutationObserver(scheduleReport);
+        headObserver.observe(head, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["content", "name"],
+        });
+      }
+    } catch {
+      // Fall back to load + media listeners only.
+    }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", safely(startObservers), { once: true });
+  } else {
+    startObservers();
+  }
+  window.addEventListener("load", safely(reportNow), { passive: true });
+  try {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    mq?.addEventListener?.("change", safely(reportNow));
+  } catch {
+    // matchMedia unavailable.
+  }
+}
+
 function install(): void {
+  installCanvasSchemeObserver();
   if (!isObservablePage()) return;
 
   document.addEventListener("click", safely((event: MouseEvent) => {

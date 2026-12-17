@@ -18,6 +18,10 @@ import { useCanvasStore } from "../stores/canvasStore";
 import { TileFarLabelAt, TileMoveSurface } from "../canvas/TileFarChrome";
 import { MOVE_ANYWHERE_BELOW } from "../canvas/tileMove";
 import { openNodeFullScreen, showOpenNodeOnCanvas } from "../workdesk/workdeskModeSwitch";
+import { PanelMinimise } from "../workdesk/panels/PanelMinimise";
+import { grid, isBarControl } from "../workdesk/panels/gridMotion";
+import { leavesOf } from "../workdesk/panels/panelTree";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useSelectionStore } from "../stores/selectionStore";
 import { useIdentityStore, partitionForIdentity } from "../stores/identityStore";
 import { isAgentAllowed } from "../types/workspace";
@@ -25,6 +29,11 @@ import { isGuestProfile, profileSwatch } from "../browser/profileColor";
 import { PickerHeading, PickerPopover } from "../agents/AgentPicker";
 import { addressFor, shownAddress, tabAddressFrom } from "../browser/address";
 import { managedBrowserBinding } from "../../shared/browser-controller";
+import {
+  BROWSER_PAGE_CANVAS_CHANNEL,
+  browserCanvasColor,
+  isBrowserCanvasScheme,
+} from "../../shared/browser-canvas-theme";
 import { useIdentityManagerStore } from "../stores/identityManagerStore";
 import { useT } from "../i18n/useT";
 import {
@@ -93,6 +102,11 @@ export function BrowserCard({ card, projectedLayout }: Props) {
   // One of several selected: pressing it keeps them, so they can be dragged.
   const activateUnlessGrouped = () => {
     if (!isInGroup({ type: "card", cardId })) activateCardInScene(cardId);
+  };
+  // In the grid: laid over a panel of its own, or over the open tab (T-111).
+  const inPanel = useWorkdeskViewStore((s) => !!projectedLayout && leavesOf(s.panels).includes(cardId));
+  const onThisInGrid = () => {
+    if (projectedLayout) useWorkdeskViewStore.getState().focusPanel(inPanel ? cardId : null);
   };
   const isSelected = useSelectionStore((state) =>
     state.selectedItems.some(
@@ -192,9 +206,21 @@ export function BrowserCard({ card, projectedLayout }: Props) {
     }) => {
       useBrowserFindStore.getState().reportResult(card.id, e.result);
     }) as EventListener;
+    const onFullNavigate = ((event: Event & { url: string; isMainFrame?: boolean }) => {
+      if (event.isMainFrame !== false) {
+        useBrowserTabStateStore.getState().set(card.id, { canvasScheme: "light" });
+      }
+      onNavigate(event);
+    }) as EventListener;
+    const onIpcMessage = ((event: Event & { channel?: string; args?: unknown[] }) => {
+      if (event.channel === BROWSER_PAGE_CANVAS_CHANNEL && isBrowserCanvasScheme(event.args?.[0])) {
+        useBrowserTabStateStore.getState().set(card.id, { canvasScheme: event.args[0] });
+      }
+    }) as EventListener;
     wv.addEventListener("page-title-updated", onTitle);
-    wv.addEventListener("did-navigate", onNavigate);
+    wv.addEventListener("did-navigate", onFullNavigate);
     wv.addEventListener("did-navigate-in-page", onNavigate);
+    wv.addEventListener("ipc-message", onIpcMessage);
     wv.addEventListener("did-fail-load", onFailLoad);
     wv.addEventListener("found-in-page", onFoundInPage);
     // Errors the page logs, for a rule that tells a wired agent about them
@@ -239,8 +265,9 @@ export function BrowserCard({ card, projectedLayout }: Props) {
       useBrowserTabStateStore.getState().forget(card.id);
       wv.removeEventListener("console-message", onConsole);
       wv.removeEventListener("page-title-updated", onTitle);
-      wv.removeEventListener("did-navigate", onNavigate);
+      wv.removeEventListener("did-navigate", onFullNavigate);
       wv.removeEventListener("did-navigate-in-page", onNavigate);
+      wv.removeEventListener("ipc-message", onIpcMessage);
       wv.removeEventListener("did-fail-load", onFailLoad);
       wv.removeEventListener("found-in-page", onFoundInPage);
     };
@@ -466,12 +493,14 @@ export function BrowserCard({ card, projectedLayout }: Props) {
       // data-scene-box-select-block attribute above).
       onMouseDown={(e) => {
         e.stopPropagation();
+        onThisInGrid();
         activateUnlessGrouped();
       }}
       // Typing in its address bar, or using its page, is being on this
       // browser too: the page's clicks never reach this window, but its
       // focus does. The grid opens on the browser you're on.
       onFocus={() => {
+        onThisInGrid();
         if (!isSelected) activateCardInScene(cardId);
       }}
       // Lets ConnectionLayer light this card's wires from the browser end, the
@@ -494,6 +523,8 @@ export function BrowserCard({ card, projectedLayout }: Props) {
         className="tc-br-head cursor-grab select-none active:cursor-grabbing"
         data-scene-card-handle=""
         onMouseDown={projectedLayout ? undefined : handleDragStart}
+        // In the grid its bar picks up its panel, as any panel's bar does.
+        onPointerDown={inPanel ? (e) => { if (!isBarControl(e.target)) grid()?.press(e.nativeEvent, cardId, e.currentTarget); } : undefined}
         onDoubleClick={
           projectedLayout
             ? undefined
@@ -681,6 +712,7 @@ export function BrowserCard({ card, projectedLayout }: Props) {
         )}
 
         <BrowserNodeMenu cardId={card.id} connected={!!connectedBinding} />
+        {inPanel && <PanelMinimise panel={cardId} className="tc-br-btn" size={14} />}
 
         <button
           type="button"
@@ -738,7 +770,14 @@ export function BrowserCard({ card, projectedLayout }: Props) {
           // without it Chromium blocks every popup before main's handler sees it.
           {...({ allowpopups: "true" } as Record<string, string>)}
           className="w-full h-full"
-          style={{ border: "none" }}
+          // Electron `<webview>` guests render with a transparent backdrop and
+          // inherit host `color-scheme`; isolate `colorScheme` and paint the
+          // page's resolved Canvas color behind it just like a normal browser tab.
+          style={{
+            border: "none",
+            backgroundColor: browserCanvasColor(tab.canvasScheme),
+            colorScheme: "normal",
+          }}
         />}
         {!connectedBinding && <BrowserFindBar cardId={card.id} />}
         {!connectedBinding && loadError && (

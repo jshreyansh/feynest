@@ -1,6 +1,6 @@
 import { toggleWorkdeskMode } from "../workdesk/workdeskModeSwitch";
 import { useChatDockStore } from "../stores/chatDockStore";
-import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { currentGridNode, useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { toggleUsage } from "../actions/openSession";
 import { useEffect } from "react";
@@ -521,18 +521,20 @@ export function useKeyboardShortcuts() {
             useCanvasStore.getState().sessionsOverlayOpen;
           const fullScreenChatOverlay =
             (dockState.open && dockState.placement === "full") || sessionPageOpen;
+          const gridNode = currentGridNode(workdesk);
+          // A chat put back as a tab is kept, but isn't on screen (T-111).
+          const chatShows = (within: string) =>
+            [...document.querySelectorAll(`${within} [data-chat-surface]`)].some((el) => !el.closest("[inert]"));
           const gridOpenBrowserCardId =
             workdesk.mode === "grid" &&
-            workdesk.openNode?.kind === "browser" &&
-            isManagedBrowserCardId(workdesk.openNode.id)
-              ? workdesk.openNode.id
+            gridNode?.kind === "browser" &&
+            isManagedBrowserCardId(gridNode.id)
+              ? gridNode.id
               : null;
           const gridChatTabVisible =
             workdesk.mode === "grid" &&
-            Boolean(document.querySelector("[data-workdesk-grid] [data-chat-surface]"));
-          const anyChatVisible = Boolean(
-            document.querySelector("[data-chat-surface]"),
-          );
+            chatShows("[data-workdesk-grid]");
+          const anyChatVisible = chatShows("body");
 
           const resolution = resolveZoomTarget({
             mode: workdesk.mode,
@@ -918,10 +920,11 @@ export function useKeyboardShortcuts() {
 
         if (terminalList.length === 0) return;
         const workdesk = useWorkdeskViewStore.getState();
+        const gridNode = currentGridNode(workdesk);
         const gridActiveIndex =
-          workdesk.mode === "grid" && workdesk.openNode?.kind === "terminal"
+          workdesk.mode === "grid" && gridNode?.kind === "terminal"
             ? terminalList.findIndex(
-                (item) => item.terminalId === workdesk.openNode?.id,
+                (item) => item.terminalId === gridNode.id,
               )
             : -1;
         const currentIndex =
@@ -983,10 +986,11 @@ export function useKeyboardShortcuts() {
 
         if (terminalList.length === 0) return;
         const workdesk = useWorkdeskViewStore.getState();
+        const gridNode = currentGridNode(workdesk);
         const gridActiveIndex =
-          workdesk.mode === "grid" && workdesk.openNode?.kind === "terminal"
+          workdesk.mode === "grid" && gridNode?.kind === "terminal"
             ? terminalList.findIndex(
-                (item) => item.terminalId === workdesk.openNode?.id,
+                (item) => item.terminalId === gridNode.id,
               )
             : -1;
         const currentIndex =

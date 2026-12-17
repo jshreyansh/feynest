@@ -1225,7 +1225,7 @@ function XyFlowCanvasInner() {
         rightPanelWidth={rightPanelWidth}
       />
       <ReactFlow
-        className="tc-xyflow"
+        className={gridMode ? "tc-xyflow tc-rf-in-grid" : "tc-xyflow"}
         style={{ willChange: isAnimating ? "transform" : undefined }}
         defaultViewport={toFlowViewport(viewport)}
         nodes={nodes}
@@ -1322,9 +1322,11 @@ function XyFlowCanvasInner() {
       <LayerErrorBoundary name="Browser cards">
         <CanvasCardLayer />
       </LayerErrorBoundary>
-      <LayerErrorBoundary name="Connections">
-        <ConnectionLayer />
-      </LayerErrorBoundary>
+      {!gridMode && (
+        <LayerErrorBoundary name="Connections">
+          <ConnectionLayer />
+        </LayerErrorBoundary>
+      )}
       {!gridMode && !focusMode.active && (
         <LayerErrorBoundary name="Board tools">
           <BoardDrawOverlay />
@@ -1356,9 +1358,11 @@ function XyFlowCanvasInner() {
         </LayerErrorBoundary>
       )}
 
-      <LayerErrorBoundary name="Agent tree">
-        <FamilyTreeOverlay />
-      </LayerErrorBoundary>
+      {!gridMode && (
+        <LayerErrorBoundary name="Agent tree">
+          <FamilyTreeOverlay />
+        </LayerErrorBoundary>
+      )}
 
       <CanvasDragoverCue
         active={dragOverState.isDragOver}

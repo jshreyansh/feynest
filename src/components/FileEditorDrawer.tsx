@@ -1,3 +1,4 @@
+import { PanelMinimise } from "../workdesk/panels/PanelMinimise";
 import { MonacoEditor, guessLanguage } from "../files/monacoLazy";
 import { AudioPreview, CantPreview, HoverVideo, PdfPreview } from "../files/FilePreview";
 import { showFileOnCanvasFromAnywhere } from "../files/fileTileActions";
@@ -233,7 +234,7 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
   const inner = (
     <>
       {/* Header */}
-      <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-[var(--border)] bg-[var(--surface)]">
+      <div data-panel-bar="" className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="min-w-0 flex-1 flex items-center gap-2">
           <span
             className="tc-ui tc-mono text-[var(--text-primary)] truncate"
@@ -284,6 +285,7 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
         </button>
 
         {!embedded && <PaneAsideButton />}
+        <PanelMinimise />
 
         <button
           className="flex items-center justify-center w-6 h-6 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"

@@ -70,13 +70,13 @@ test("orientation and pin preference persist without changing selected content, 
   const selected = useWorkdeskViewStore.getState().openNode;
   const files = useWorkdeskViewStore.getState().fileTabs;
   const projection = { cardId: "browser", rect: { x: 10, y: 20, w: 400, h: 600 } };
-  initial.setProjection(projection);
+  initial.setProjection(projection.cardId, projection);
   initial.setNavigation("vertical", true);
   assert.deepEqual(loadNavigation(), { tabOrientation: "vertical", tabsPinned: true });
   initial.setNavigation("horizontal");
   assert.equal(useWorkdeskViewStore.getState().openNode, selected);
   assert.equal(useWorkdeskViewStore.getState().fileTabs, files);
-  assert.equal(useWorkdeskViewStore.getState().projection, projection);
+  assert.equal(useWorkdeskViewStore.getState().projections[projection.cardId], projection);
   storage.set("feynest.workdeskView.navigation.v1", '{"tabOrientation":"bad","tabsPinned":"true"}');
   assert.deepEqual(loadNavigation(), { tabOrientation: "horizontal", tabsPinned: false });
   storage.set("feynest.workdeskView.navigation.v1", "bad json");

@@ -1,0 +1,75 @@
+/* The grid's panes and panels (T-111). Places and sizes are the engine's
+   (gridEngine.ts), written on the elements each frame; only looks are here. */
+.tc-rf-in-grid .react-flow__viewport { opacity: 0; pointer-events: none; }
+.tc-wd-area { pointer-events: none; }
+.tc-wd-area > * { position: absolute; top: 0; left: 0; }
+.tc-wd-main { z-index: 1; pointer-events: auto; }
+.tc-wd-main[data-window] { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; }
+.tc-wd-nav { z-index: 4; overflow: hidden; border: 1px solid transparent; border-radius: 26px; corner-shape: squircle; pointer-events: none; }
+
+.tc-wd-box { z-index: 2; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; contain: layout paint; }
+.tc-wd-box[data-role="main"] { border-radius: 0 0 25px 25px; corner-shape: squircle; }
+.tc-wd-area[data-tabs="vertical"] .tc-wd-box[data-role="main"] { border-radius: 0 25px 25px 0; }
+.tc-wd-inner { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+/* Being scaled as one picture: its own size, not the box's. */
+.tc-wd-box[data-phase] > .tc-wd-inner { flex: none; pointer-events: none; will-change: transform; }
+/* A browser's page is laid under its window (CanvasCardLayer): nothing in the way of it. */
+.tc-wd-box[data-browser] { pointer-events: none; }
+.tc-wd-box.tc-float[data-browser]:not([data-phase]) { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+.tc-wd-box[data-role="parked"] { content-visibility: hidden; visibility: hidden; pointer-events: none; }
+
+/* Moving */
+.tc-wd-box[data-phase] { z-index: 6; will-change: transform, width, height; }
+.tc-wd-box[data-phase="carried"] { z-index: 8; cursor: grabbing; }
+.tc-wd-box.tc-float[data-phase], .tc-wd-box[data-role="main"][data-phase] { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; border-radius: 20px; }
+.tc-wd-box.tc-float[data-phase="carried"] { border-color: color-mix(in srgb, var(--text-primary) 22%, transparent); box-shadow: 0 24px 60px rgb(0 0 0 / 0.42), 0 4px 14px rgb(0 0 0 / 0.22); }
+.tc-wd-box[data-phase="leaving"] { pointer-events: none; border-radius: 10px; }
+.tc-wd-box[data-phase="leaving"] > .tc-wd-inner { opacity: var(--wd-fade, 1); }
+
+/* What a panel is, while its contents aren't there to show it. */
+.tc-wd-ghost { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--bg); pointer-events: none; transition: opacity 160ms cubic-bezier(0.2, 0, 0, 1); }
+.tc-wd-ghost[data-gone] { opacity: 0; }
+.tc-wd-box[data-browser] > .tc-wd-ghost[data-gone] { transition-delay: 140ms; }
+.tc-wd-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+.tc-wd-ghost-name { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 0 12px; font-size: 12.5px; color: var(--text-primary); }
+.tc-wd-ghost-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-wd-ghost-name img { width: 14px; height: 14px; object-fit: contain; }
+.tc-wd-box[data-phase="leaving"] > .tc-wd-ghost { justify-content: flex-start; opacity: calc(1 - var(--wd-fade, 1)); transition: none; }
+.tc-wd-box[data-phase="leaving"][data-browser] > .tc-wd-ghost { opacity: 1; }
+.tc-wd-box[data-phase="leaving"] .tc-wd-picture { opacity: var(--wd-fade, 1); }
+.tc-wd-box[data-phase="leaving"] .tc-wd-ghost-name { padding: 0 9px; font-size: 12px; }
+
+/* The handle every panel has, in the middle of its top edge; its bar works too. */
+.tc-wd-grab { position: absolute; top: 0; left: 50%; z-index: 4; width: 72px; height: 10px; margin-left: -36px; cursor: grab; touch-action: none; pointer-events: auto; }
+.tc-wd-grab::before { content: ""; position: absolute; top: 4px; left: 50%; width: 34px; height: 3px; margin-left: -17px; border-radius: 2px; background: var(--text-muted); opacity: 0; transform: scaleX(0.6); transition: opacity 160ms, transform 200ms cubic-bezier(0.2, 0, 0, 1); }
+.tc-wd-box:hover > .tc-wd-grab::before, .tc-wd-grab:hover::before { opacity: 0.6; transform: none; }
+.tc-wd-grab:hover::before { opacity: 0.95; }
+.tc-wd-box[data-phase] > .tc-wd-grab { visibility: hidden; }
+.tc-wd-box[data-role="panel"] :is(.tc-grid-name-row, .tc-tk-head, .tc-tab-heading, [data-panel-bar]) { cursor: grab; touch-action: none; }
+
+/* Where a carried panel would land. */
+.tc-wd-slot { z-index: 1; border-radius: 26px; corner-shape: squircle; border: 1.5px dashed color-mix(in srgb, var(--accent) 80%, transparent); background: color-mix(in srgb, var(--accent) 9%, transparent); opacity: 0; transition: opacity 160ms; }
+.tc-wd-slot[data-on] { opacity: 1; }
+
+/* The gaps, to drag. */
+.tc-wd-divider { z-index: 5; pointer-events: auto; touch-action: none; outline: none; }
+.tc-wd-divider[data-dir="row"] { cursor: ew-resize; }
+.tc-wd-divider[data-dir="col"] { cursor: ns-resize; }
+.tc-wd-divider::before { content: ""; position: absolute; top: 50%; left: 50%; border-radius: 2px; background: var(--accent); opacity: 0; transform: translate(-50%, -50%) scale(0.6); transition: opacity 140ms, transform 200ms cubic-bezier(0.2, 0, 0, 1); }
+.tc-wd-divider[data-dir="row"]::before { width: 4px; height: 44px; }
+.tc-wd-divider[data-dir="col"]::before { width: 44px; height: 4px; }
+.tc-wd-divider:hover::before, .tc-wd-divider[data-on]::before, .tc-wd-divider:focus-visible::before { opacity: 0.85; transform: translate(-50%, -50%); }
+body.tc-wd-carrying .tc-wd-divider { visibility: hidden; }
+body.tc-wd-carrying, body.tc-wd-carrying * { cursor: grabbing !important; user-select: none !important; }
+body.tc-wd-resize-row, body.tc-wd-resize-row * { cursor: ew-resize !important; user-select: none !important; }
+body.tc-wd-resize-col, body.tc-wd-resize-col * { cursor: ns-resize !important; user-select: none !important; }
+
+/* A tab whose panel is on its way back into it. */
+.tc-nav-tab[data-arriving] { opacity: 0; }
+.tc-nav-tab { transition: opacity 120ms; }
+.tc-nav-tab-select, .tc-overview-card, .tc-overview-open { touch-action: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-wd-ghost, .tc-wd-slot, .tc-wd-grab::before, .tc-wd-divider::before { transition-duration: 1ms; transition-delay: 0ms; }
+}

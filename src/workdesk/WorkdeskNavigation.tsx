@@ -1,10 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { BarChart3, Columns2, PanelTop, Pin, PinOff, File, History, Terminal, StickyNote, ListTodo, Star } from "lucide-react";
+import { Columns2, PanelTop, Pin, PinOff, Shrink, Star } from "lucide-react";
 import { useT } from "../i18n/useT";
 import { useWorkdeskViewStore, tabKey } from "../stores/workdeskViewStore";
-import { agentIcon } from "../toolbar/agentIcons";
 import { AddNodeMenu } from "./AddNodeMenu";
-import { BrowserTabIcon, BrowserTabSound } from "./BrowserTabIcon";
+import { BrowserTabSound } from "./BrowserTabIcon";
 import { GridViewIcon } from "./viewIcons";
 import { TAB_GAP, TAB_MIN_WIDTH, TAB_RAIL_WIDTH, TAB_WIDTH } from "./overviewModel";
 import { useNavigationPreview } from "./useNavigationPreview";
@@ -12,6 +11,10 @@ import { JobCount } from "../toolbar/chat/JobBar";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import type { TabCard, TerminalCard } from "./workdeskModel";
+import { grid, useGridMotion } from "./panels/gridMotion";
+import { PANEL_TRANSITION_DURATION_MS, PANEL_TRANSITION_EASING_CSS } from "../utils/panelAnimation";
+import { prefersReducedMotion } from "../utils/motion";
+import { TabIcon } from "./TabIcon";
 
 /**
  * A terminal tab's dot: amber when it needs you, cyan while it works. A chat
@@ -29,8 +32,30 @@ function TabState({ card }: { card: TerminalCard }) {
   return <span className="tc-nav-state" style={{ background: state === "attention" ? "var(--amber)" : "var(--cyan)" }} />;
 }
 
-export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
+/** A tab pulled out, or put back: the others close up, or make room, rather than jump. */
+function useTabsSlide(strip: React.RefObject<HTMLDivElement | null>, order: string, orientation: string) {
+  const before = useRef<{ orientation: string; places: Map<string, { x: number; y: number }> } | null>(null);
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const tabs = [...el.querySelectorAll<HTMLElement>("[data-tab-key]")];
+    const places = new Map(tabs.map((tab) => [tab.dataset.tabKey!, { x: tab.offsetLeft, y: tab.offsetTop }]));
+    const was = before.current;
+    before.current = { orientation, places };
+    if (!was || was.orientation !== orientation || prefersReducedMotion()) return;
+    for (const tab of tabs) {
+      const from = was.places.get(tab.dataset.tabKey!);
+      const to = places.get(tab.dataset.tabKey!)!;
+      if (!from || (from.x === to.x && from.y === to.y)) continue;
+      tab.animate([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }], { duration: PANEL_TRANSITION_DURATION_MS, easing: PANEL_TRANSITION_EASING_CSS });
+    }
+  }, [strip, order, orientation]);
+}
+
+export function WorkdeskNavigation({ cards, active, close, width, reserved, panelCount = 0, onGather }: {
   cards: TabCard[]; active: TabCard | null; close: (card: TabCard) => void; width: number; reserved: number;
+  /** Panels out of the strip, and what puts them all back (T-111). */
+  panelCount?: number; onGather?: () => void;
 }) {
   const t = useT();
   const orientation = useWorkdeskViewStore(s => s.tabOrientation);
@@ -63,6 +88,8 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
     const selected = strip.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     selected?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active?.kind, active?.id, cards.length, orientation]);
+  useTabsSlide(strip, cards.map(tabKey).join("\n"), orientation);
+  const phases = useGridMotion((s) => s.phases);
   const button = "tc-nav-control";
   let lastStarredIndex = -1;
   for (let i = 0; i < cards.length; i++) {
@@ -72,7 +99,7 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
   const hasStarDivider = lastStarredIndex >= 0 && lastStarredIndex < cards.length - 1;
   return (
     <nav ref={nav} aria-label={t.nav_tabs} className={`tc-workdesk-navigation ${vertical ? "is-vertical" : "is-horizontal"} ${expanded ? "is-expanded" : ""} ${overflowing ? "is-overflowing" : ""}`}
-      style={{ width: vertical ? (expanded ? width : reserved) : undefined } as CSSProperties}
+      style={{ width: vertical ? (expanded ? width : reserved) : undefined, "--nav-expanded": `${width}px` } as CSSProperties}
       {...preview.events}
       onKeyDown={e => {
         if (e.key === "Escape" && vertical && !docked) {
@@ -88,9 +115,12 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
         <button type="button" className={`${button} tc-nav-layout`} title={vertical ? t.nav_horizontal : t.nav_vertical} aria-label={vertical ? t.nav_horizontal : t.nav_vertical} onClick={() => { setNavigation(vertical ? "horizontal" : "vertical"); preview.reset(); }}>
           {vertical ? <PanelTop size={16} /> : <Columns2 size={16} />}<span className="tc-nav-name">{vertical ? t.nav_horizontal : t.nav_vertical}</span>
         </button>
+        {panelCount > 0 && <button type="button" className={`${button} tc-nav-gather`} title={t.panel_put_all_back} aria-label={t.panel_put_all_back} onClick={onGather}>
+          <Shrink size={15} /><span className="tc-nav-name">{t.panel_put_all_back}</span>
+        </button>}
         {vertical && expanded && <button type="button" className={`${button} tc-nav-pin`} title={pinned ? t.nav_unpin : t.nav_pin} aria-label={pinned ? t.nav_unpin : t.nav_pin} aria-pressed={pinned} onClick={() => { setNavigation(orientation, !pinned); if (pinned) preview.dismiss(); }}>{pinned ? <PinOff size={14} /> : <Pin size={14} />}</button>}
       </div>
-      <div ref={scroller} className="tc-nav-scroll">
+      <div ref={scroller} className="tc-nav-scroll" data-tab-strip="">
       {/* Top tabs share one width: full size while they fit, then shrink together to the minimum, then scroll. */}
       <div ref={strip} className="tc-nav-tabs" role="tablist" aria-label={t.nav_tabs} aria-orientation={vertical ? "vertical" : "horizontal"}
         style={vertical ? undefined : { flexBasis: cards.length * (TAB_WIDTH + TAB_GAP), minWidth: cards.length * (TAB_MIN_WIDTH + TAB_GAP) }}
@@ -109,11 +139,12 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved }: {
           const starred = card.kind === "terminal" && card.starred === true;
           const label = card.kind === "terminal" ? card.label : card.title;
           const description = card.kind === "terminal" ? `${label}\n${card.title} · ${card.subtitle}` : card.kind === "browser" ? `${label}\n${card.url}` : card.kind === "file" || card.kind === "session" ? `${label}\n${card.id}` : label;
-          const icon = card.kind === "terminal" && card.isAgent ? agentIcon(card.type) : card.kind === "session" && card.agent ? agentIcon(card.agent) : null;
           return <Fragment key={tabKey(card)}>
-            <div className="tc-nav-tab" data-selected={selected || undefined} data-starred={starred || undefined}>
+            <div className="tc-nav-tab" data-selected={selected || undefined} data-starred={starred || undefined} data-tab-key={tabKey(card)} data-arriving={phases[tabKey(card)] === "leaving" || undefined}
+              // Dragged off the strip, a tab becomes a panel of its own (T-111).
+              onPointerDown={e => { if (!(e.target as Element).closest(".tc-nav-close")) grid()?.press(e.nativeEvent, tabKey(card), e.currentTarget); }}>
               <button type="button" role="tab" tabIndex={selected || (!active && index === 0) ? 0 : -1} aria-selected={selected} aria-label={label} title={description} className="tc-nav-tab-select" onClick={() => select({ kind: card.kind, id: card.id })}>
-                <span className="tc-nav-icon">{icon ? <img src={icon} alt="" draggable={false} /> : card.kind === "browser" ? <BrowserTabIcon cardId={card.id} favicon={card.favicon} /> : card.kind === "note" ? <StickyNote size={14} /> : card.kind === "tasks" ? <ListTodo size={14} /> : card.kind === "usage" ? <BarChart3 size={14} /> : card.kind === "session" ? <History size={14} /> : card.kind === "file" || card.kind === "tool" ? <File size={14} /> : <Terminal size={14} />}</span>
+                <TabIcon card={card} />
                 <span className="tc-nav-name">{label}</span>
                 {starred && <Star size={10} fill="currentColor" strokeWidth={1.8} className="tc-nav-star" aria-hidden="true" />}
                 {card.kind === "browser" && <BrowserTabSound cardId={card.id} className="tc-nav-sound" />}

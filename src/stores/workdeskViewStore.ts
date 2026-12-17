@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { leavesOf, onlyMain, panelsOf, readTree, renameLeaf, withoutLeaf, type PanelTree } from "../workdesk/panels/panelTree";
 
 /**
  * How the workdesk is shown (T7): as the canvas, or as the workdesk view's
@@ -53,6 +54,36 @@ export interface OpenNode {
   /** `session`: a past session read in a tab, by its file path; `file`: a file, by its path. */
   kind: "terminal" | "browser" | "note" | "session" | "file" | "tasks" | "usage" | "tool";
   id: string;
+}
+
+/** The node a tab's key names. */
+export function nodeOfKey(key: string): OpenNode {
+  const colon = key.indexOf(":");
+  return { kind: key.slice(0, colon) as OpenNode["kind"], id: key.slice(colon + 1) };
+}
+
+const PANELS_KEY = "feynest.workdeskView.panels.v1";
+
+function storedPanels(): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(PANELS_KEY) ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Each workdesk keeps its own layout (T-111). */
+function savePanels(workdesk: string | null, panels: PanelTree): void {
+  if (!workdesk) return;
+  try {
+    const all = storedPanels();
+    if (panelsOf(panels).length) all[workdesk] = panels;
+    else delete all[workdesk];
+    localStorage.setItem(PANELS_KEY, JSON.stringify(all));
+  } catch {
+    // Not kept for next time; the layout still holds now.
+  }
 }
 
 /** A past session open in a tab; its title once the session is read. */
@@ -126,8 +157,23 @@ interface WorkdeskViewStore {
   tabOrientation: TabOrientation;
   tabsPinned: boolean;
   setNavigation: (orientation: TabOrientation, pinned?: boolean) => void;
-  projection: BrowserProjection | null;
-  setProjection: (projection: BrowserProjection | null) => void;
+  /** Browsers laid over their tab or panel, by card: several can show at once (T-111). */
+  projections: Record<string, BrowserProjection>;
+  setProjection: (cardId: string, projection: BrowserProjection | null) => void;
+  /** The main pane and the panels pulled out of it (T-111). */
+  panels: PanelTree;
+  /** Whose layout `panels` is. */
+  panelsFor: string | null;
+  /** Brings back a workdesk's own layout, with the files, sessions and pages that were in it. */
+  loadPanels: (workdesk: string) => void;
+  setPanels: (panels: PanelTree) => void;
+  /** The panel you're on, by tab key; null while it's the main pane. */
+  focusedPanel: string | null;
+  focusPanel: (key: string | null) => void;
+  /** Something asked to be opened that already shows in a panel: that panel glows. */
+  reveal: { key: string; n: number } | null;
+  /** Notes put back from a panel: in the strip until closed, as other tabs are. */
+  noteTabs: string[];
   /** The tab showing; null for the overview, every node in its section. */
   openNode: OpenNode | null;
   setOpenNode: (node: OpenNode | null) => void;
@@ -145,6 +191,8 @@ interface WorkdeskViewStore {
    */
   hiddenTabs: string[];
   hideTab: (node: OpenNode) => void;
+  /** Its tab is back in the strip, without opening it. */
+  unhideTab: (node: OpenNode) => void;
   /** Past sessions opened from history, each in its own tab, newest last. */
   sessionTabs: SessionTab[];
   openSession: (filePath: string) => void;
@@ -178,8 +226,56 @@ export const useWorkdeskViewStore = create<WorkdeskViewStore>((set, get) => ({
     set({ tabOrientation, tabsPinned });
   },
   openNode: null,
-  projection: null,
-  setProjection: (projection) => set({ projection }),
+  projections: {},
+  setProjection: (cardId, projection) =>
+    set((s) => {
+      if (projection) return { projections: { ...s.projections, [cardId]: projection } };
+      if (!(cardId in s.projections)) return s;
+      const { [cardId]: _gone, ...projections } = s.projections;
+      return { projections };
+    }),
+  panels: onlyMain,
+  panelsFor: null,
+  loadPanels: (workdesk) => {
+    if (get().panelsFor === workdesk) return;
+    const panels = readTree(storedPanels()[workdesk]);
+    set((s) => {
+      const nodes = panelsOf(panels).map(nodeOfKey);
+      const ids = (kind: OpenNode["kind"]) => nodes.filter((n) => n.kind === kind).map((n) => n.id);
+      return {
+        panels,
+        panelsFor: workdesk,
+        focusedPanel: null,
+        reveal: null,
+        // Opened on its way in, and already in a panel there.
+        openNode: s.openNode && panelsOf(panels).includes(tabKey(s.openNode)) ? null : s.openNode,
+        fileTabs: [...new Set([...s.fileTabs, ...ids("file")])],
+        toolTabs: [...new Set([...s.toolTabs, ...ids("tool")])],
+        sessionTabs: [...s.sessionTabs, ...ids("session").filter((id) => !s.sessionTabs.some((tab) => tab.id === id)).map((id) => ({ id, title: null, agent: null }))],
+        tasksTab: s.tasksTab || ids("tasks").length > 0,
+        usageTab: s.usageTab || ids("usage").length > 0,
+      };
+    });
+  },
+  setPanels: (panels) => {
+    if (panels === get().panels) return;
+    savePanels(get().panelsFor, panels);
+    set((s) => {
+      const out = panelsOf(panels);
+      const back = panelsOf(s.panels).filter((key) => !out.includes(key) && key.startsWith("note:")).map((key) => nodeOfKey(key).id);
+      return {
+        panels,
+        focusedPanel: s.focusedPanel && out.includes(s.focusedPanel) ? s.focusedPanel : null,
+        noteTabs: [...new Set([...s.noteTabs.filter((id) => !out.includes(`note:${id}`)), ...back])],
+      };
+    });
+  },
+  focusedPanel: null,
+  focusPanel: (focusedPanel) => {
+    if (get().focusedPanel !== focusedPanel) set({ focusedPanel });
+  },
+  reveal: null,
+  noteTabs: [],
   hiddenTabs: loadHidden(),
   sessionTabs: [],
   openSession: (filePath) => {
@@ -238,6 +334,9 @@ export const useWorkdeskViewStore = create<WorkdeskViewStore>((set, get) => ({
     set((s) => ({ fileTabs: s.fileTabs.filter((p) => p !== filePath) }));
   },
   sessionWentLive: (filePath, terminalId) => {
+    // In a panel, the live agent takes the session's place there.
+    const panels = renameLeaf(get().panels, tabKey({ kind: "session", id: filePath }), tabKey({ kind: "terminal", id: terminalId }));
+    if (!leavesOf(get().panels).includes(tabKey({ kind: "terminal", id: terminalId }))) get().setPanels(panels);
     get().forgetTab({ kind: "session", id: filePath });
     set((s) => ({ sessionTabs: s.sessionTabs.filter((tab) => tab.id !== filePath) }));
     get().setOpenNode({ kind: "terminal", id: terminalId });
@@ -248,24 +347,39 @@ export const useWorkdeskViewStore = create<WorkdeskViewStore>((set, get) => ({
     saveHidden(hiddenTabs);
     set({ hiddenTabs });
   },
+  unhideTab: (node) => {
+    if (!get().hiddenTabs.includes(tabKey(node))) return;
+    const hiddenTabs = get().hiddenTabs.filter((k) => k !== tabKey(node));
+    saveHidden(hiddenTabs);
+    set({ hiddenTabs });
+  },
   // Opening a node puts its tab back in the strip.
   setOpenNode: (openNode) => {
     const hidden = get().hiddenTabs;
+    if (openNode && leavesOf(get().panels).includes(tabKey(openNode))) {
+      // Already in front of you, in its panel: that's where it stays.
+      const key = tabKey(openNode);
+      set((s) => ({ focusedPanel: key, reveal: { key, n: (s.reveal?.n ?? 0) + 1 } }));
+      return;
+    }
     if (openNode && hidden.includes(tabKey(openNode))) {
       const hiddenTabs = hidden.filter((k) => k !== tabKey(openNode));
       saveHidden(hiddenTabs);
-      set({ openNode, hiddenTabs });
+      set({ openNode, hiddenTabs, focusedPanel: null });
       return;
     }
-    set({ openNode });
+    set({ openNode, focusedPanel: null });
   },
   forgetTab: (node) => {
     const { openNode } = get();
-    if (openNode && tabKey(openNode) === tabKey(node)) set({ openNode: null });
+    const key = tabKey(node);
+    get().setPanels(withoutLeaf(get().panels, key));
+    if (openNode && tabKey(openNode) === key) set({ openNode: null });
+    if (node.kind === "note" && get().noteTabs.includes(node.id)) set((s) => ({ noteTabs: s.noteTabs.filter((id) => id !== node.id) }));
   },
   setMode: (mode) => {
     saveMode(mode);
-    set({ mode, openNode: null });
+    set({ mode, openNode: null, focusedPanel: null });
   },
   showGrid: (node) => {
     saveMode("grid");
@@ -273,3 +387,13 @@ export const useWorkdeskViewStore = create<WorkdeskViewStore>((set, get) => ({
     get().setOpenNode(node);
   },
 }));
+
+/** Whether a node is in front of you in the grid: the open tab, or a panel. */
+export function showsInGrid(state: Pick<WorkdeskViewStore, "openNode" | "panels">, test: (node: OpenNode) => boolean): boolean {
+  return (!!state.openNode && test(state.openNode)) || panelsOf(state.panels).map(nodeOfKey).some(test);
+}
+
+/** The node you're on in the grid: the panel last used, else the open tab. */
+export function currentGridNode(state: Pick<WorkdeskViewStore, "openNode" | "focusedPanel">): OpenNode | null {
+  return state.focusedPanel ? nodeOfKey(state.focusedPanel) : state.openNode;
+}

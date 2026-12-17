@@ -12,13 +12,20 @@ test("a page's icon is kept when it's https or a small data URL", () => {
   assert.equal(keepableFavicon(undefined), null);
 });
 
-test("a tab's state: loading, sound and mute, forgotten when the node goes", () => {
+test("a tab's state: loading, sound, mute and canvas scheme, forgotten when the node goes", () => {
   const store = useBrowserTabStateStore.getState();
   store.set("b1", { loading: true });
   store.set("b1", { audible: true });
-  assert.deepEqual(useBrowserTabStateStore.getState().tabs.b1, { loading: true, audible: true, muted: false });
+  assert.deepEqual(useBrowserTabStateStore.getState().tabs.b1, {
+    loading: true,
+    audible: true,
+    muted: false,
+    canvasScheme: "light",
+  });
+  store.set("b1", { canvasScheme: "dark" });
+  assert.equal(useBrowserTabStateStore.getState().tabs.b1.canvasScheme, "dark");
   const before = useBrowserTabStateStore.getState().tabs;
-  store.set("b1", { loading: true });
+  store.set("b1", { loading: true, canvasScheme: "dark" });
   assert.equal(useBrowserTabStateStore.getState().tabs, before, "an unchanged state leaves the store alone");
   store.forget("b1");
   assert.equal(useBrowserTabStateStore.getState().tabs.b1, undefined);

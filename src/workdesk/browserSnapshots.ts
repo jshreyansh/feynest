@@ -6,7 +6,7 @@ import { getBrowserWebview } from "../canvas/browserWebviewRegistry";
  * webview captured every few seconds while the view shows. The page itself
  * stays on the canvas: moving a webview reloads its page.
  */
-async function capture(id: string): Promise<string | null> {
+export async function captureBrowser(id: string): Promise<string | null> {
   const webview = getBrowserWebview(id);
   // A browser driving a Chrome tab through the extension has no webview here.
   if (!webview) return null;
@@ -27,7 +27,7 @@ export function useBrowserSnapshots(ids: readonly string[], active: boolean, eve
     if (!active || ids.length === 0) return;
     let cancelled = false;
     const run = async () => {
-      const entries = await Promise.all(ids.map(async (id) => [id, await capture(id)] as const));
+      const entries = await Promise.all(ids.map(async (id) => [id, await captureBrowser(id)] as const));
       if (cancelled) return;
       setSnapshots((prev) => {
         const next: Record<string, string> = {};

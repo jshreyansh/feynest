@@ -6,7 +6,7 @@ import { useChatDockStore } from "../stores/chatDockStore";
 import { useFileTileStore } from "../stores/fileTileStore";
 import { findTerminalById, useProjectStore } from "../stores/projectStore";
 import { useRecordPlaceStore } from "../stores/recordPlaceStore";
-import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { currentGridNode, useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useSessionStore } from "../stores/sessionStore";
@@ -141,10 +141,10 @@ export function showGridOnFocusedNode(): void {
   view.showGrid(focused);
 }
 
-/** The canvas, on the node open in the grid's tab: focused, or selected, and in view. */
+/** The canvas, on the node you're on in the grid (its open tab, or a panel): focused, or selected, and in view. */
 export async function showOpenNodeOnCanvas(): Promise<void> {
   const view = useWorkdeskViewStore.getState();
-  const node = view.openNode;
+  const node = currentGridNode(view);
   if (!node) {
     view.setMode("canvas");
     clearSceneFocusAndSelection();

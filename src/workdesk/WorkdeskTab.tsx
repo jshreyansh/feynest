@@ -26,6 +26,8 @@ import { useChatDockStore } from "../stores/chatDockStore";
 import { fitToPanel, useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { canSwitchAgentMode } from "../actions/managerChatMode";
 import type { BrowserCard, TabCard, TerminalCard } from "./workdeskModel";
+import { PanelMinimise } from "./panels/PanelMinimise";
+import { isCarrying, onGridFrame, useGridMotion } from "./panels/gridMotion";
 import { PastSessionTab } from "../toolbar/SessionReader";
 import { TerminalContextChip, useLargeContext } from "../terminal/TerminalContextChip";
 import { TasksView } from "../tasks/TasksView";
@@ -370,6 +372,7 @@ function TabNameRow({ card, pending = null, onClose, children }: { card: Termina
           <Minimize2 size={14} strokeWidth={1.7} aria-hidden="true" />
         </button>
         <TerminalTabMoreMenu card={card} t={t} />
+        <PanelMinimise />
         {onClose && (
           <button
             type="button"
@@ -431,11 +434,20 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
     const giveBack = borrowTerminalView(card.id, container, Math.min(preferred, TAB_FONT_SIZE), "tab");
     setBorrowed(giveBack !== null);
     if (!giveBack) return;
-    const fit = () => fitTerminalRuntime(card.id);
+    // Making room for a panel that's only held over it isn't a new size yet.
+    let waiting = false;
+    const fit = () => {
+      waiting = isCarrying();
+      if (!waiting) fitTerminalRuntime(card.id);
+    };
     const observer = new ResizeObserver(fit);
     observer.observe(container);
+    const stopWaiting = useGridMotion.subscribe(() => {
+      if (waiting) fit();
+    });
     return () => {
       observer.disconnect();
+      stopWaiting();
       giveBack();
     };
   }, [container, card.id, card.chatMode, card.jobSource, runtimeEpoch, reborrow]);
@@ -539,12 +551,18 @@ function BrowserTab({ card, t }: { card: BrowserCard; t: Dict }) {
   const setProjection = useWorkdeskViewStore((s) => s.setProjection);
   const orientation = useWorkdeskViewStore(s => s.tabOrientation);
   const pinned = useWorkdeskViewStore(s => s.tabsPinned);
+  // On the move it's a picture: the page can't be laid over the other panels.
+  const moving = useGridMotion((s) => !!s.phases[`browser:${card.id}`]);
   useLayoutEffect(() => {
-    if (!hole) return;
+    if (!hole || moving) return;
+    let shown = "";
     const publish = () => {
       const box = hole.getBoundingClientRect();
       // The panel's inside, and its corner less its border, for the corners the tile sits in.
-      const pane = hole.closest<HTMLElement>(".tc-float");
+      const pane = hole.closest<HTMLElement>(".tc-float") ?? document.querySelector<HTMLElement>("[data-wd-main]");
+      const place = [box.left, box.top, box.width, box.height].join();
+      if (place === shown || !box.width || !box.height) return;
+      shown = place;
       let fit;
       if (pane) {
         const p = pane.getBoundingClientRect();
@@ -553,18 +571,20 @@ function BrowserTab({ card, t }: { card: BrowserCard; t: Dict }) {
         const inner = { left: p.left + bw, top: p.top + bw, right: p.right - bw, bottom: p.bottom - bw };
         fit = fitToPanel(box, inner, (parseFloat(cs.borderTopRightRadius) || 0) - bw);
       }
-      setProjection({ cardId: card.id, rect: { x: box.left, y: box.top, w: box.width, h: box.height }, fit });
+      setProjection(card.id, { cardId: card.id, rect: { x: box.left, y: box.top, w: box.width, h: box.height }, fit });
     };
     publish();
     const observer = new ResizeObserver(publish);
     observer.observe(hole);
     window.addEventListener("resize", publish);
+    const stopFollowing = onGridFrame(publish);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", publish);
-      setProjection(null);
+      stopFollowing();
+      setProjection(card.id, null);
     };
-  }, [hole, card.id, setProjection, orientation, pinned]);
+  }, [hole, moving, card.id, setProjection, orientation, pinned]);
   return (
     <>
       <div ref={setHole} className="pointer-events-none min-h-0 flex-1" />
@@ -582,6 +602,7 @@ function TabHeading({ title, showCanvasBack = false }: { title: string; showCanv
   return (
     <header className="tc-tab-heading flex items-center justify-between gap-2">
       <h1 title={title}>{title}</h1>
+      <span className="ml-auto" />
       {showCanvasBack && (
         <button
           type="button"
@@ -595,6 +616,7 @@ function TabHeading({ title, showCanvasBack = false }: { title: string; showCanv
           <span>{t.grid_back_to_canvas}</span>
         </button>
       )}
+      <PanelMinimise />
     </header>
   );
 }
@@ -632,11 +654,8 @@ export function WorkdeskTab({ card, onClose }: { card: TabCard; onClose?: () => 
         key={card.id}
         embedded={{
           path: card.id,
-          onClose: () => {
-            const view = useWorkdeskViewStore.getState();
-            view.closeFile(card.id);
-            view.setOpenNode(null);
-          },
+          // Closing it leaves the tab it was open in, or its panel.
+          onClose: () => useWorkdeskViewStore.getState().closeFile(card.id),
         }}
       />
     );
