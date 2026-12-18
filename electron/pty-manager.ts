@@ -399,6 +399,11 @@ export class PtyManager {
     return this.replays.get(id)?.text() ?? "";
   }
 
+  /** Whether a reattached terminal needs a redraw nudge (truncated or alt-screen TUI). */
+  needsRedraw(id: number): boolean {
+    return this.replays.get(id)?.needsRedraw() ?? false;
+  }
+
   getSize(id: number): { cols: number; rows: number } | undefined {
     return this.isAlive(id) ? this.sizes.get(id) : undefined;
   }

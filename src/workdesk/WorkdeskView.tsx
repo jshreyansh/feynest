@@ -383,7 +383,24 @@ export function WorkdeskView() {
   useEffect(() => {
     if (mode !== "grid" || openCard) return;
     let live = true;
+    let inFlight = false;
+    const tailsEqual = (prev: Record<string, string[]>, next: Record<string, string[]>): boolean => {
+      const prevKeys = Object.keys(prev);
+      const nextKeys = Object.keys(next);
+      if (prevKeys.length !== nextKeys.length) return false;
+      for (const k of nextKeys) {
+        const a = prev[k];
+        const b = next[k];
+        if (!a || a.length !== b.length) return false;
+        for (let i = 0; i < b.length; i += 1) {
+          if (a[i] !== b[i]) return false;
+        }
+      }
+      return true;
+    };
     const read = () => {
+      if (inFlight || (typeof document !== "undefined" && document.hidden)) return;
+      inFlight = true;
       const next: Record<string, string[]> = {};
       for (const id of terminalIds) {
         const rows = readTerminalTail(id, TAIL_ROWS);
@@ -394,17 +411,29 @@ export function WorkdeskView() {
           const out = await window.feynest.chat.jobOutput(tile.terminalId, tile.jobId).catch(() => null);
           if (out) next[tile.id] = cleanTailLines(out.split("\n").slice(-40), TAIL_LINES);
         }),
-      ).then(() => {
-        if (!live) return;
-        setTails(next);
-        setNow(Date.now());
-      });
+      )
+        .then(() => {
+          if (!live) return;
+          setTails((prev) => (tailsEqual(prev, next) ? prev : next));
+        })
+        .finally(() => {
+          inFlight = false;
+        });
     };
+    setNow(Date.now());
     read();
     const timer = window.setInterval(read, TAIL_REFRESH_MS);
+    // Relative "Nm" durations only change by minute; refresh `now` every 30s
+    // instead of forcing a full overview re-render every 1.5s when idle.
+    const clockTimer = window.setInterval(() => {
+      if (live && !(typeof document !== "undefined" && document.hidden)) {
+        setNow(Date.now());
+      }
+    }, 30_000);
     return () => {
       live = false;
       window.clearInterval(timer);
+      window.clearInterval(clockTimer);
     };
   }, [mode, terminalIds, jobTiles, openCard]);
 

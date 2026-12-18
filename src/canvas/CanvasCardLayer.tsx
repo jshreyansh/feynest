@@ -1,14 +1,22 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { BrowserCard } from "../components/BrowserCard";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useBrowserCardStore } from "../stores/browserCardStore";
-import { usePreferencesStore } from "../stores/preferencesStore";
 import { updateBrowserCardInScene } from "../actions/sceneCardActions";
 import { CardResizeZones } from "./CardResizeZones";
+import { partitionBrowserCardsForMount, visibleWorldRect } from "./browserMountOrder";
+import { selectDiscardCandidates, useBrowserDiscardStore } from "../stores/browserDiscardStore";
+import { useBrowserTabStateStore } from "../stores/browserTabStateStore";
+import { useBrowserDrivingStore } from "../browser/browserDriving";
+import { captureBrowser } from "../workdesk/browserSnapshots";
 
 /** A browser tile's smallest size: room for its address bar and a page. */
 const BROWSER_MIN = { w: 400, h: 200 };
+/** Delay between mounting each off-screen browser card so switches avoid a guest-process storm. */
+const OFF_SCREEN_MOUNT_STAGGER_MS = 120;
+/** How often the browser memory governor checks for idle off-screen cards to discard. */
+const BROWSER_DISCARD_SWEEP_MS = 60_000;
 
 export function CanvasCardLayer() {
   const viewport = useCanvasStore((state) => state.viewport);
@@ -25,6 +33,172 @@ export function CanvasCardLayer() {
   const projecting = Object.keys(projections).length > 0;
   // Under the grid view only the ones laid over a tab or panel show.
   const gridMode = useWorkdeskViewStore((state) => state.mode === "grid");
+
+  // Stagger mounting off-screen browser cards on workdesk switch so visible
+  // tiles appear first instead of spawning N Chromium guest processes at once.
+  const forcedAwake = useBrowserDiscardStore((s) => s.forcedAwake);
+  const [admittedIds, setAdmittedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const priorityIds = useMemo(() => {
+    const ids = new Set(Object.keys(projections));
+    for (const id of Object.keys(forcedAwake)) ids.add(id);
+    return ids;
+  }, [projections, forcedAwake]);
+  const partition = useMemo(
+    () =>
+      partitionBrowserCardsForMount({
+        cards: browserCards,
+        viewport,
+        screenWidth: typeof window !== "undefined" ? window.innerWidth : 1440,
+        screenHeight: typeof window !== "undefined" ? window.innerHeight : 900,
+        projectedIds: priorityIds,
+        alreadyMountedIds: admittedIds,
+      }),
+    [browserCards, viewport, priorityIds, admittedIds],
+  );
+  const activeMountedIds = useMemo(() => {
+    const next = new Set(partition.immediate);
+    for (const id of admittedIds) {
+      if (id in browserCardMap) next.add(id);
+    }
+    return next;
+  }, [partition.immediate, admittedIds, browserCardMap]);
+  const activeMountedIdsRef = useRef(activeMountedIds);
+  activeMountedIdsRef.current = activeMountedIds;
+
+  const cardIdKey = useMemo(() => Object.keys(browserCardMap).sort().join("|"), [browserCardMap]);
+  const projectedKey = useMemo(() => Object.keys(projections).sort().join("|"), [projections]);
+  const immediateKey = useMemo(() => partition.immediate.join("|"), [partition.immediate]);
+
+  // Prune discard store when cards are added or removed.
+  useEffect(() => {
+    useBrowserDiscardStore.getState().prune(new Set(Object.keys(browserCardMap)));
+  }, [cardIdKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Wake any Grid-projected card that was discarded (without pinning forcedAwake).
+  useEffect(() => {
+    const store = useBrowserDiscardStore.getState();
+    for (const id of Object.keys(projections)) {
+      if (id in store.discarded) {
+        store.wake(id, undefined, { force: false });
+      }
+    }
+  }, [projectedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Refresh activity timestamps for currently visible / priority cards.
+  useEffect(() => {
+    if (partition.immediate.length > 0) {
+      useBrowserDiscardStore.getState().touchMany(partition.immediate);
+    }
+  }, [immediateKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Periodic LRU memory governor: discards idle off-screen `<webview>` guests
+  // when live count exceeds BROWSER_SOFT_LIVE_LIMIT, preserving a JPEG thumbnail.
+  // Keyed only on whether any browser cards exist so pan/zoom never resets the timer.
+  const hasBrowserCards = browserCards.length > 0;
+  useEffect(() => {
+    if (!hasBrowserCards) return;
+    const sweep = async () => {
+      const cards = Object.values(useBrowserCardStore.getState().cards);
+      const vp = useCanvasStore.getState().viewport;
+      const viewState = useWorkdeskViewStore.getState();
+      const projIds = new Set(Object.keys(viewState.projections));
+      const screenW = typeof window !== "undefined" ? window.innerWidth : 1440;
+      const screenH = typeof window !== "undefined" ? window.innerHeight : 900;
+      const vRect = visibleWorldRect(vp, screenW, screenH);
+      const visibleIds = new Set<string>();
+      if (viewState.mode !== "grid") {
+        for (const c of cards) {
+          if (
+            vRect.x < c.x + c.w &&
+            vRect.x + vRect.w > c.x &&
+            vRect.y < c.y + c.h &&
+            vRect.y + vRect.h > c.y
+          ) {
+            visibleIds.add(c.id);
+          }
+        }
+      }
+      if (visibleIds.size > 0) {
+        useBrowserDiscardStore.getState().touchMany(visibleIds);
+      }
+      const tabStates = useBrowserTabStateStore.getState().tabs;
+      const audibleIds = new Set(
+        Object.entries(tabStates)
+          .filter(([, st]) => st.audible)
+          .map(([id]) => id),
+      );
+      const driving = useBrowserDrivingStore.getState().byCard;
+      const drivenIds = new Set(
+        Object.entries(driving)
+          .filter(([, st]) => Boolean(st.driver || st.held || st.asks.length > 0))
+          .map(([id]) => id),
+      );
+      const discardState = useBrowserDiscardStore.getState();
+      for (const id of Object.keys(discardState.forcedAwake)) drivenIds.add(id);
+      const candidates = selectDiscardCandidates({
+        cards,
+        mountedIds: activeMountedIdsRef.current,
+        visibleIds,
+        projectedIds: projIds,
+        audibleIds,
+        drivenIds,
+        discardedIds: new Set(Object.keys(discardState.discarded)),
+        lastActiveAt: discardState.lastActiveAt,
+        now: Date.now(),
+      });
+      for (const id of candidates) {
+        const thumb = await captureBrowser(id).catch(() => null);
+        // Re-check that the card didn't become projected or forced-awake during screenshot capture.
+        const latestView = useWorkdeskViewStore.getState();
+        const latestDiscard = useBrowserDiscardStore.getState();
+        if (id in latestView.projections || id in latestDiscard.forcedAwake) continue;
+        latestDiscard.discard(id, thumb);
+      }
+    };
+    const timer = window.setInterval(() => void sweep(), BROWSER_DISCARD_SWEEP_MS);
+    return () => window.clearInterval(timer);
+  }, [hasBrowserCards]);
+
+  // Drop stale ids when switching workdesks or closing cards, and promote
+  // newly-visible/projected cards into the admitted set.
+  useEffect(() => {
+    setAdmittedIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (id in browserCardMap) next.add(id);
+        else changed = true;
+      }
+      for (const id of partition.immediate) {
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [browserCardMap, partition.immediate]);
+
+  // Admit deferred off-screen browser cards one at a time.
+  const nextDeferredId = partition.deferred[0] ?? null;
+  useEffect(() => {
+    if (!nextDeferredId) return;
+    const timer = window.setTimeout(() => {
+      setAdmittedIds((prev) => {
+        if (prev.has(nextDeferredId)) return prev;
+        const next = new Set(prev);
+        next.add(nextDeferredId);
+        return next;
+      });
+    }, OFF_SCREEN_MOUNT_STAGGER_MS);
+    return () => window.clearTimeout(timer);
+  }, [nextDeferredId]);
+
+  const mountedBrowserCards = useMemo(
+    () => browserCards.filter((card) => activeMountedIds.has(card.id)),
+    [browserCards, activeMountedIds],
+  );
+
   const layerRef = useRef<HTMLDivElement>(null);
   const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
@@ -57,7 +231,7 @@ export function CanvasCardLayer() {
     } as CSSProperties;
   };
 
-  if (browserCards.length === 0) {
+  if (mountedBrowserCards.length === 0) {
     return null;
   }
 
@@ -76,7 +250,7 @@ export function CanvasCardLayer() {
           willChange: isAnimating ? "transform" : undefined,
         }}
       >
-        {browserCards.map((card) => {
+        {mountedBrowserCards.map((card) => {
           const layout = projectedLayout(card.id);
           return (
             <div

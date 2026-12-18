@@ -1053,7 +1053,7 @@ export class BrowserService {
    * may: for a terminal, that it proved who it is and is wired to this tile.
    */
   async drive(cardId: string, action: string, params: Record<string, unknown>, actor: string): Promise<unknown> {
-    const ctx = await this.deps.context(cardId);
+    let ctx = await this.deps.context(cardId);
     if (!ctx.exists || !ctx.binding) throw new BrowserActionError(`Browser card not found: ${cardId}`, 404, "not_found");
     const node = `browser:${cardId}`;
     const url = typeof params.url === "string" ? params.url : undefined;
@@ -1062,6 +1062,20 @@ export class BrowserService {
       const message = `${ctx.permission.code}: ${ctx.permission.message}`;
       this.deps.record({ node, action, backend: ctx.binding.kind, by: actor, ok: false, error: message });
       throw new BrowserActionError(message, 403, ctx.permission.code);
+    }
+    // If the managed tile is currently discarded or waiting for staggered mount,
+    // wake it and wait briefly for its guest webContents to register before acting.
+    if (ctx.binding.kind === "managed" && ctx.webContentsId === null && this.deps.wake) {
+      await this.deps.wake(cardId).catch(() => {});
+      for (let i = 0; i < 30; i += 1) {
+        await sleep(150);
+        const refreshed = await this.deps.context(cardId);
+        if (!refreshed.exists || !refreshed.binding) {
+          throw new BrowserActionError(`Browser card not found: ${cardId}`, 404, "not_found");
+        }
+        ctx = refreshed;
+        if (ctx.webContentsId !== null && this.guest(ctx.webContentsId)) break;
+      }
     }
     const writes = changesPage(action, params);
     // The person's input on this page before any agent drove it counts too. Which tile the
@@ -1073,6 +1087,7 @@ export class BrowserService {
     }
     if (writes && actor !== "user") this.claim(cardId, actor);
     const binding = ctx.binding;
+    if (!binding) throw new BrowserActionError(`Browser card not found: ${cardId}`, 404, "not_found");
     const page = binding.kind === "managed" ? this.guest(ctx.webContentsId) : null;
     const pageId = ctx.webContentsId;
     const target: BrowserTarget = {

@@ -1,11 +1,10 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import type * as MonacoNs from "monaco-editor";
 import { formatFileSize, type FileTileInfo } from "../../shared/file-tiles";
 import { useT } from "../i18n/useT";
 import { useThemeStore } from "../stores/themeStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { markdownClassName, renderMarkdown } from "../utils/markdownClass";
-import { MonacoEditor, guessLanguage } from "./monacoLazy";
+import { CodeEditor, guessLanguage } from "./codeEditorLazy";
 import { versionedUrl } from "./useFileInfo";
 
 /**
@@ -212,7 +211,6 @@ export function TextPreview({
   dirtyRef.current = dirty;
   const contentRef = useRef(content);
   contentRef.current = content;
-  const editorRef = useRef<MonacoNs.editor.IStandaloneCodeEditor | null>(null);
   const modified = info.ok ? info.modified : 0;
 
   // Read when it opens and whenever it changes on disk, unless edits are waiting.
@@ -284,32 +282,19 @@ export function TextPreview({
   return (
     <div className="relative h-full w-full">
       <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-[var(--text-muted)]">{t.loading}</div>}>
-        <MonacoEditor
+        <CodeEditor
           path={`tile:${path}`}
           value={content}
           language={guessLanguage(path)}
-          theme={theme === "dark" ? "feynest-dark" : "feynest-light"}
-          onChange={(v) => setContent(v ?? "")}
-          onMount={(editor, monaco) => {
-            editorRef.current = editor;
-            editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());
-          }}
-          options={{
-            readOnly: !editable,
-            fontFamily: '"Geist Mono", monospace',
-            fontSize: 12,
-            lineHeight: 19,
-            minimap: { enabled: false },
-            scrollBeyondLastLine: false,
-            renderLineHighlight: "gutter",
-            automaticLayout: true,
-            tabSize: 2,
-            wordWrap: markdown ? "on" : "off",
-            lineNumbersMinChars: 3,
-            folding: false,
-            padding: { top: 8, bottom: 8 },
-            scrollbar: { alwaysConsumeMouseWheel: false },
-          }}
+          theme={theme === "dark" ? "dark" : "light"}
+          readOnly={!editable}
+          wordWrap={markdown}
+          fontSize={12}
+          lineHeight={19}
+          paddingTop={8}
+          paddingBottom={8}
+          onChange={(v) => setContent(v)}
+          onSave={() => void save()}
         />
       </Suspense>
       {markdown && (

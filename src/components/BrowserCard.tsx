@@ -1,6 +1,6 @@
 /// <reference types="electron" />
 
-import { useEffect, useRef, useCallback, useMemo, useState } from "react";
+import { memo, useEffect, useRef, useCallback, useMemo, useState } from "react";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { browserConsoleError } from "../canvas/wireRules";
 import { removeBrowserCardFromScene, updateBrowserCardInScene } from "../actions/sceneCardActions";
@@ -54,6 +54,7 @@ import { useChromeSyncStore } from "../stores/chromeSyncStore";
 import { BrowserNodeMenu, setBrowserNodeMuted } from "../browser/BrowserNodeMenu";
 import { keepableFavicon, useBrowserTabState, useBrowserTabStateStore } from "../stores/browserTabStateStore";
 import { useBrowserDrivingStore } from "../browser/browserDriving";
+import { useBrowserDiscardStore } from "../stores/browserDiscardStore";
 import { BrowserAskBar } from "../browser/BrowserAsk";
 import { BrowserRecord } from "../browser/BrowserRecord";
 import { findTerminal } from "../actions/terminalLookup";
@@ -85,7 +86,7 @@ interface Props {
   projectedLayout?: React.CSSProperties;
 }
 
-export function BrowserCard({ card, projectedLayout }: Props) {
+export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: Props) {
   const zoomedOutScale = useCanvasStore((s) => (s.viewport.scale < MOVE_ANYWHERE_BELOW ? s.viewport.scale : 1));
   const connectedBinding = card.backend?.kind === "connected-tab" ? card.backend : null;
   const { register, unregister } = useCardLayoutStore();
@@ -126,6 +127,7 @@ export function BrowserCard({ card, projectedLayout }: Props) {
   const currentIdentity = identities[card.identityId];
   const syncingFromChrome = useChromeSyncStore((s) => s.syncing);
   const tab = useBrowserTabState(card.id);
+  const discarded = useBrowserDiscardStore((s) => s.discarded[card.id] ?? null);
   const onGuestProfile = !connectedBinding && isGuestProfile(card.identityId);
   // Whether there's anywhere to go: a button that does nothing says so.
   const [history, setHistory] = useState({ back: false, forward: false });
@@ -758,6 +760,35 @@ export function BrowserCard({ card, projectedLayout }: Props) {
             </p>
             <p className="tc-meta tc-mono mt-3 max-w-full truncate text-[var(--text-secondary)]">{card.title}</p>
           </div>
+        ) : discarded ? (
+          <button
+            type="button"
+            className="group relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-[var(--bg)] text-center focus:outline-none"
+            onClick={(e) => {
+              e.stopPropagation();
+              useBrowserDiscardStore.getState().wake(card.id, undefined, { force: false });
+            }}
+          >
+            {discarded.thumbnail && (
+              <img
+                src={discarded.thumbnail}
+                alt=""
+                draggable={false}
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top opacity-45 transition-opacity group-hover:opacity-65"
+              />
+            )}
+            <div className="relative z-10 flex flex-col items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] px-4 py-2.5 shadow-sm">
+              <span className="tc-body-sm font-medium text-[var(--text-primary)]">
+                {t.browser_paused_memory}
+              </span>
+              <span className="tc-caption max-w-[280px] truncate text-[var(--text-muted)]">
+                {card.title || card.url}
+              </span>
+              <span className="tc-meta mt-0.5 text-[var(--text-secondary)]">
+                {t.browser_click_to_resume}
+              </span>
+            </div>
+          </button>
         ) : <webview
           // Electron only honors `partition` at first mount — changing it
           // on a live element does not re-partition it — so keying on the
@@ -798,7 +829,7 @@ export function BrowserCard({ card, projectedLayout }: Props) {
     {farChrome}
     </>
   );
-}
+});
 
 type Dict = ReturnType<typeof useT>;
 

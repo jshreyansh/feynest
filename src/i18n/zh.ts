@@ -2506,4 +2506,6 @@ export const zh = {
   "turnUndo.historyEmpty": "还没有改动过文件的轮次。",
   "turnUndo.historyRow": (time: string, n: number) => `${time} · ${n} 个文件`,
   "turnUndo.historyLate": "保存较晚",
+  browser_paused_memory: "已暂停以节省内存",
+  browser_click_to_resume: "点击恢复",
 } as const;

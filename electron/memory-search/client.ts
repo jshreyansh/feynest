@@ -14,11 +14,33 @@ export class BuiltinMemoryEngine implements MemoryEngine {
   readonly isDefault = false;
   readonly ranksRecord = true;
   private child: EngineProcess | null = null;
+  private idleTimer: NodeJS.Timeout | null = null;
   private seq = 0;
   private disposed = false;
   private pending = new Map<number, { resolve: (r: ServiceResult) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
-  constructor(private readonly fork: () => EngineProcess, private readonly log: (s: string) => void = () => {}, private readonly timeout = 120_000) {}
+  constructor(
+    private readonly fork: () => EngineProcess,
+    private readonly log: (s: string) => void = () => {},
+    private readonly timeout = 120_000,
+    private readonly idleTimeoutMs = 5 * 60_000,
+  ) {}
+  private clearIdleTimer() {
+    if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; }
+  }
+  private scheduleIdleShutdown() {
+    this.clearIdleTimer();
+    if (this.disposed || !this.child || this.pending.size > 0 || !(this.idleTimeoutMs > 0)) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.pending.size === 0 && this.child) {
+        this.log('stopping idle memory utility process');
+        this.stop('memory utility process idle shutdown');
+      }
+    }, this.idleTimeoutMs);
+    this.idleTimer.unref?.();
+  }
   private stop(reason: string, kill = true) {
+    this.clearIdleTimer();
     const child = this.child; this.child = null;
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error(reason)); }
     this.pending.clear();
@@ -26,6 +48,7 @@ export class BuiltinMemoryEngine implements MemoryEngine {
   }
   private process() {
     if (this.disposed) throw new Error('memory engine disposed');
+    this.clearIdleTimer();
     if (this.child) return this.child;
     const child = this.fork(); this.child = child;
     child.on('message', (msg: { id: number; result?: ServiceResult; error?: string }) => {
@@ -34,6 +57,7 @@ export class BuiltinMemoryEngine implements MemoryEngine {
       clearTimeout(p.timer); this.pending.delete(msg.id);
       if (msg.error || !msg.result || !Array.isArray(msg.result.hits)) p.reject(new Error(msg.error ?? 'invalid engine response'));
       else p.resolve(msg.result);
+      this.scheduleIdleShutdown();
     });
     child.on('exit', code => { if (this.child === child) this.stop(`memory utility process exited (${code})`, false); });
     return child;

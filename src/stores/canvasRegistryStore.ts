@@ -15,6 +15,7 @@ import {
   applyCanvasSceneToLive,
   captureLiveCanvasScene,
 } from "../canvas/canvasSceneIO";
+import { destroyTerminalRuntimesById } from "../terminal/terminalRuntimeStore";
 import { forgetManagerChat } from "./managerChatStore";
 import { buildSceneDocument } from "../canvas/sceneProjection";
 import type { SceneDocument } from "../types/scene";
@@ -153,7 +154,7 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
 
     syncActiveFromLive: () => {
       const { canvases, activeCanvasId } = get();
-      const liveScene = captureLiveCanvasScene();
+      const liveScene = captureLiveCanvasScene({ canvasId: activeCanvasId });
       const next = canvases.map((c) =>
         c.id === activeCanvasId ? { ...c, scene: liveScene } : c,
       );
@@ -163,7 +164,10 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
 
     createCanvas: (name) => {
       const { canvases, activeCanvasId } = get();
-      const liveScene = captureLiveCanvasScene();
+      const liveScene = captureLiveCanvasScene({
+        skipLiveSerialization: true,
+        canvasId: activeCanvasId,
+      });
       const updatedExisting = canvases.map((c) =>
         c.id === activeCanvasId ? { ...c, scene: liveScene } : c,
       );
@@ -182,7 +186,7 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
         canvases: [...updatedExisting, fresh],
         activeCanvasId: id,
       });
-      applyCanvasSceneToLive(fresh.scene);
+      applyCanvasSceneToLive(fresh.scene, { fromCanvasId: activeCanvasId });
       markDirty();
       return id;
     },
@@ -211,6 +215,7 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
         id === activeCanvasId ? captureLiveCanvasScene() : target?.scene,
       );
       if (id !== activeCanvasId) {
+        destroyTerminalRuntimesById(deletedTerminalIds, id);
         for (const terminalId of deletedTerminalIds) {
           forgetManagerChat(terminalId);
           if (typeof window !== "undefined") {
@@ -226,7 +231,11 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
       }
       const fallback = remaining[0];
       set({ canvases: remaining, activeCanvasId: fallback.id });
-      applyCanvasSceneToLive(fallback.scene, { destroyExisting: true });
+      applyCanvasSceneToLive(fallback.scene, {
+        destroyExisting: true,
+        destroyTerminalIds: deletedTerminalIds,
+        deletedCanvasId: id,
+      });
       markDirty();
     },
 
@@ -235,12 +244,15 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
       if (id === activeCanvasId) return;
       const target = canvases.find((c) => c.id === id);
       if (!target) return;
-      const liveScene = captureLiveCanvasScene();
+      const liveScene = captureLiveCanvasScene({
+        skipLiveSerialization: true,
+        canvasId: activeCanvasId,
+      });
       const updated = canvases.map((c) =>
         c.id === activeCanvasId ? { ...c, scene: liveScene } : c,
       );
       set({ canvases: updated, activeCanvasId: id });
-      applyCanvasSceneToLive(target.scene);
+      applyCanvasSceneToLive(target.scene, { fromCanvasId: activeCanvasId });
       markDirty();
     },
 

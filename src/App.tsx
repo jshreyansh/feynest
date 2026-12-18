@@ -1144,7 +1144,7 @@ export function App() {
       // Idle agents' sleep (electron/agent-sleep.ts): the person's setting,
       // and the launch that resumes an agent, or null when it shouldn't sleep.
       agentSleepMinutes: () => usePreferencesStore.getState().agentSleep,
-      sleepLaunchFor: (terminalId: string) => sleepLaunchFor(terminalId),
+      sleepLaunchFor: (terminalId: string, liveSessionId?: string | null) => sleepLaunchFor(terminalId, liveSessionId),
 
       // Who a task that comes back is told about, when whoever handed it out is gone
       // (electron/manager-notices.ts).

@@ -35,7 +35,9 @@ import { useStashStore } from "../stores/stashStore";
 import { useTerminalRuntimeStateStore } from "../stores/terminalRuntimeStateStore";
 import {
   destroyAllTerminalRuntimes,
+  destroyTerminalRuntimesById,
   detachAllTerminalRuntimes,
+  parkWorkdeskTerminalRuntimes,
   serializeAllTerminalRuntimeBuffers,
 } from "../terminal/terminalRuntimeStore";
 import { clearTerminalGeometryRegistry } from "../terminal/terminalGeometryRegistry";
@@ -128,8 +130,16 @@ function deriveStashItemsFromProjects(
  * SceneDocument. Includes any live PTY scrollback so when this scene is
  * later restored, terminals come back with the text they had on screen.
  */
-export function captureLiveCanvasScene(): SceneDocument {
-  const scrollbacks = serializeAllTerminalRuntimeBuffers();
+export function captureLiveCanvasScene(options?: {
+  /** Skip synchronous xterm serialization for live PTYs (workdesk switches). */
+  skipLiveSerialization?: boolean;
+  /** Restrict serialization to terminals belonging to this workdesk canvas id. */
+  canvasId?: string;
+}): SceneDocument {
+  const scrollbacks = serializeAllTerminalRuntimeBuffers({
+    skipLive: options?.skipLiveSerialization,
+    canvasId: options?.canvasId,
+  });
   const projects = useProjectStore.getState().projects.map((project) =>
     toPersistedProjectData(project, scrollbacks),
   );
@@ -156,7 +166,15 @@ export function captureLiveCanvasScene(): SceneDocument {
  */
 export function applyCanvasSceneToLive(
   scene: SceneDocument,
-  options?: { destroyExisting?: boolean },
+  options?: {
+    destroyExisting?: boolean;
+    /** Outgoing canvas id on workdesk switch: parks its runtimes warm instead of detaching. */
+    fromCanvasId?: string;
+    /** Specific terminal ids to destroy when deleting a workdesk, leaving other warm workdesks intact. */
+    destroyTerminalIds?: readonly string[];
+    /** Deleted canvas id to remove from the warm-parked LRU. */
+    deletedCanvasId?: string;
+  },
 ) {
   const restored = sceneDocumentToLegacyState(scene);
   const restoredProjects = mergeStashedTerminalsIntoProjects(
@@ -164,7 +182,13 @@ export function applyCanvasSceneToLive(
     restored.stashedTerminals,
   );
   if (options?.destroyExisting) {
-    destroyAllTerminalRuntimes();
+    if (options.destroyTerminalIds) {
+      destroyTerminalRuntimesById(options.destroyTerminalIds, options.deletedCanvasId);
+    } else {
+      destroyAllTerminalRuntimes();
+    }
+  } else if (options?.fromCanvasId) {
+    parkWorkdeskTerminalRuntimes(options.fromCanvasId);
   } else {
     detachAllTerminalRuntimes();
   }

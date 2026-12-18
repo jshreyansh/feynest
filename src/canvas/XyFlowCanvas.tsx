@@ -1,3 +1,4 @@
+import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -77,6 +78,7 @@ import {
 import { resolveTerminalMountMode } from "../terminal/terminalRuntimePolicy";
 import {
   destroyTerminalRuntime,
+  getTerminalRuntime,
   setTerminalRuntimeMode,
   updateTerminalRuntime,
 } from "../terminal/terminalRuntimeStore";
@@ -167,15 +169,11 @@ function buildLayoutKey(
 
 function TerminalRuntimeLayer({
   projects,
-  viewport,
-  rightPanelCollapsed,
-  rightPanelWidth,
 }: {
   projects: ReturnType<typeof useProjectStore.getState>["projects"];
-  viewport: ReturnType<typeof useCanvasStore.getState>["viewport"];
-  rightPanelCollapsed: boolean;
-  rightPanelWidth: number;
 }) {
+  const activeCanvasId = useCanvasRegistryStore((s) => s.activeCanvasId);
+  const prevCanvasIdRef = useRef(activeCanvasId);
   const managedTerminalIdsRef = useRef<Set<string>>(new Set());
   const publishedTerminalIdsRef = useRef<Set<string>>(new Set());
 
@@ -225,18 +223,31 @@ function TerminalRuntimeLayer({
       updateTerminalRuntime(meta);
     }
 
-    const stashedIds = getStashedTerminalIds(projects);
-    for (const terminalId of managedTerminalIdsRef.current) {
-      if (!nextTerminalIds.has(terminalId) && !stashedIds.has(terminalId)) {
-        destroyTerminalRuntime(terminalId, {
-          caller: "TerminalRuntimeLayer.runtimeMetasEffect",
-          reason: "terminal_removed_from_runtime_metas",
-        });
+    // Only destroy terminals genuinely removed within the SAME workdesk.
+    // On workdesk switches, outgoing terminals are intentionally warm-parked
+    // or detached by applyCanvasSceneToLive — never destroyed here.
+    if (prevCanvasIdRef.current === activeCanvasId) {
+      const stashedIds = getStashedTerminalIds(projects);
+      for (const terminalId of managedTerminalIdsRef.current) {
+        if (!nextTerminalIds.has(terminalId) && !stashedIds.has(terminalId)) {
+          const runtime = getTerminalRuntime(terminalId);
+          // Explicit ownership guard: never destroy a warm-parked runtime
+          // belonging to another workdesk even if store updates don't batch.
+          if (runtime && runtime.canvasId && runtime.canvasId !== activeCanvasId) {
+            continue;
+          }
+          destroyTerminalRuntime(terminalId, {
+            caller: "TerminalRuntimeLayer.runtimeMetasEffect",
+            reason: "terminal_removed_from_runtime_metas",
+          });
+        }
       }
+    } else {
+      prevCanvasIdRef.current = activeCanvasId;
     }
 
     managedTerminalIdsRef.current = nextTerminalIds;
-  }, [runtimeMetas]);
+  }, [runtimeMetas, activeCanvasId]);
 
   useEffect(() => {
     const nextTerminalIds = new Set<string>();
@@ -263,6 +274,9 @@ function TerminalRuntimeLayer({
     publishedTerminalIdsRef.current = nextTerminalIds;
   }, [terminalEntries]);
 
+  // Only stashed vs non-stashed membership changes terminal mount mode right
+  // now (resolveTerminalMountMode keeps every scene terminal "live"). Avoid
+  // re-running this O(N) loop on every viewport pan/zoom frame.
   useEffect(() => {
     const visibleEntryIds = new Set(
       terminalEntries.map((entry) => entry.terminal.id),
@@ -282,34 +296,19 @@ function TerminalRuntimeLayer({
     }
 
     for (const entry of terminalEntries) {
-      const visible = rectIntersectsCanvasViewport(
-        entry.absoluteRect,
-        viewport,
-        rightPanelCollapsed,
-        rightPanelWidth,
-      );
       setTerminalRuntimeMode(
         entry.terminal.id,
         resolveTerminalMountMode({
           focused: entry.terminal.focused,
-          visible,
+          visible: true,
         }),
         {
           caller: "TerminalRuntimeLayer.visibilityEffect",
-          detail: {
-            visible,
-          },
-          reason: "viewport_visibility_recomputed",
+          reason: "scene_terminal_entries_updated",
         },
       );
     }
-  }, [
-    projects,
-    rightPanelCollapsed,
-    rightPanelWidth,
-    terminalEntries,
-    viewport,
-  ]);
+  }, [projects, terminalEntries]);
 
   useEffect(
     () => () => {
@@ -992,8 +991,8 @@ function XyFlowCanvasInner() {
 
       const nowheelHost = target.closest(".nowheel");
       if (nowheelHost) {
-        // Monaco manages its own virtual viewport rather than native overflow-y.
-        if (target.closest(".monaco-scrollable-element")) {
+        // CodeMirror manages its own virtual viewport inside `.cm-scroller`.
+        if (target.closest(".cm-scroller")) {
           return resolveTerminalWheelConsumer({
             deltaX: event.deltaX,
             deltaY: event.deltaY,
@@ -1066,12 +1065,13 @@ function XyFlowCanvasInner() {
           return;
         }
 
+        const current = useCanvasStore.getState().viewport;
         const scaleFactor = Math.exp(-delta * WHEEL_ZOOM_SENSITIVITY);
         const nextViewport = zoomAtClientPoint({
           clientX: event.clientX,
           clientY: event.clientY,
-          nextScale: clampScale(viewport.scale * scaleFactor),
-          viewport,
+          nextScale: clampScale(current.scale * scaleFactor),
+          viewport: current,
         });
 
         useCanvasStore.getState().setViewport(nextViewport);
@@ -1107,7 +1107,6 @@ function XyFlowCanvasInner() {
       });
     },
     [
-      viewport,
       goToOffset,
       resolveWheelConsumerForEvent,
     ],
@@ -1218,12 +1217,7 @@ function XyFlowCanvasInner() {
       onDrop={handleContainerDrop}
     >
       {canvasBackgroundImage && <WallpaperLayers id="canvas-wallpaper" image={canvasBackgroundImage} look={wallpaperLook} />}
-      <TerminalRuntimeLayer
-        projects={projects}
-        viewport={viewport}
-        rightPanelCollapsed={rightPanelCollapsed}
-        rightPanelWidth={rightPanelWidth}
-      />
+      <TerminalRuntimeLayer projects={projects} />
       <ReactFlow
         className={gridMode ? "tc-xyflow tc-rf-in-grid" : "tc-xyflow"}
         style={{ willChange: isAnimating ? "transform" : undefined }}

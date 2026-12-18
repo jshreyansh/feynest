@@ -70,6 +70,23 @@ export class PtyReplay {
     this.truncated = true;
   }
 
+  /** True when the program is on an alternate screen (1049/1047/47). */
+  inAltScreen(): boolean {
+    for (const mode of SCREEN_MODES) {
+      if (this.modes.get(mode)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * True when a reattaching terminal may need a SIGWINCH redraw to restore
+   * full screen state (either output was truncated or an alternate-screen TUI
+   * is active). Plain non-truncated scrollback replays verbatim without one.
+   */
+  needsRedraw(): boolean {
+    return this.truncated || this.inAltScreen();
+  }
+
   /** The output to write into a new xterm, modes first when the switches were cut. */
   text(): string {
     const body = this.chunks.join("");

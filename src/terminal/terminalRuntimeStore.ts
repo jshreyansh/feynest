@@ -198,6 +198,10 @@ interface ManagedTerminalRuntime {
   /** Claude and Codex have no session until they're answered: each Enter restarts the capture clock, until one is found. */
   onSubmitCaptureSession: (() => void) | null;
   started: boolean;
+  /** Workdesk canvas id this runtime belongs to (for bounded warm parking across switches). */
+  canvasId: string | null;
+  /** Timestamp of the last shared-ticker telemetry refresh for this runtime. */
+  lastTelemetryPollAt: number;
   telemetryTimer: ReturnType<typeof setInterval> | null;
   usesAgentRenderer: boolean;
   waitingTimer: ReturnType<typeof setTimeout> | null;
@@ -229,6 +233,75 @@ function nextSpawnDelay(): number {
   return spawnStaggerCount * SPAWN_STAGGER_MS;
 }
 const runtimeRegistry = new Map<string, ManagedTerminalRuntime>();
+/** LRU order of warm-parked background workdesk canvas ids (newest last). */
+const warmParkedWorkdesks: string[] = [];
+/** Maximum number of recent background workdesks kept warm in the off-DOM parking root. */
+export const MAX_WARM_PARKED_WORKDESKS = 2;
+/** Default xterm.js in-RAM scrollback cap (lines). Keeps per-terminal heap bounded. */
+export const TERMINAL_SCROLLBACK_LINES = 10_000;
+/** O(1) dispatch table for the single shared `terminal:output` IPC listener. */
+const ptyOutputHandlers = new Map<number, ManagedTerminalRuntime>();
+let sharedOutputListener: {
+  subscribeFn: unknown;
+  unsubscribe: () => void;
+} | null = null;
+let sharedTelemetryTicker: ReturnType<typeof setInterval> | null = null;
+
+function ensureSharedOutputListener() {
+  const subscribeFn = window.feynest?.terminal?.onOutput;
+  if (typeof subscribeFn !== "function") return;
+  if (sharedOutputListener && sharedOutputListener.subscribeFn === subscribeFn) {
+    return;
+  }
+  sharedOutputListener?.unsubscribe();
+  const unsubscribe = subscribeFn((ptyId: number, data: string) => {
+    const runtime = ptyOutputHandlers.get(ptyId);
+    if (!runtime || runtime.disposed || runtime.ptyId !== ptyId) return;
+    handleRuntimeOutput(runtime, data);
+  });
+  sharedOutputListener = { subscribeFn, unsubscribe };
+}
+
+function maybeReleaseSharedOutputListener() {
+  if (ptyOutputHandlers.size === 0 && sharedOutputListener) {
+    sharedOutputListener.unsubscribe();
+    sharedOutputListener = null;
+  }
+}
+
+function runAlignedTelemetryPoll() {
+  if (runtimeRegistry.size === 0) {
+    if (sharedTelemetryTicker) {
+      clearInterval(sharedTelemetryTicker);
+      sharedTelemetryTicker = null;
+    }
+    return;
+  }
+  const now = Date.now();
+  for (const runtime of runtimeRegistry.values()) {
+    if (runtime.disposed || !runtime.started) continue;
+    const pushStale =
+      runtime.lastPushAt > 0 &&
+      now - runtime.lastPushAt > TELEMETRY_PUSH_STALE_MS;
+    const dueMs = pushStale ? TELEMETRY_POLL_FAST_MS : TELEMETRY_POLL_SLOW_MS;
+    if (now - runtime.lastTelemetryPollAt >= dueMs) {
+      runtime.lastTelemetryPollAt = now;
+      refreshTelemetry(runtime);
+    }
+  }
+}
+
+function ensureSharedTelemetryTicker() {
+  if (sharedTelemetryTicker) return;
+  sharedTelemetryTicker = setInterval(runAlignedTelemetryPoll, TELEMETRY_POLL_FAST_MS);
+}
+
+function maybeReleaseSharedTelemetryTicker() {
+  if (runtimeRegistry.size === 0 && sharedTelemetryTicker) {
+    clearInterval(sharedTelemetryTicker);
+    sharedTelemetryTicker = null;
+  }
+}
 let runtimeEpochCounter = 0;
 const xtermRuntimeModule = xtermModule as XtermRuntimeModule;
 const XtermTerminalConstructor = (xtermRuntimeModule.Terminal ??
@@ -648,11 +721,22 @@ function withResolvedRuntimeMeta(
 }
 
 function setPtyId(runtime: ManagedTerminalRuntime, ptyId: number | null) {
+  if (runtime.ptyId !== null && runtime.ptyId !== ptyId) {
+    if (ptyOutputHandlers.get(runtime.ptyId) === runtime) {
+      ptyOutputHandlers.delete(runtime.ptyId);
+    }
+  }
   if (ptyId === null || ptyId !== runtime.ptyId) {
     runtime.ptyResizer?.dispose();
     runtime.ptyResizer = null;
   }
   runtime.ptyId = ptyId;
+  if (ptyId !== null && !runtime.disposed) {
+    ptyOutputHandlers.set(ptyId, runtime);
+    ensureSharedOutputListener();
+  } else {
+    maybeReleaseSharedOutputListener();
+  }
   useTerminalRuntimeStateStore
     .getState()
     .setPtyId(runtime.meta.terminal.id, ptyId);
@@ -716,25 +800,67 @@ function startsAsleep(runtime: ManagedTerminalRuntime): boolean {
   return !isAnyWorkdeskManager(terminal.id);
 }
 
-/**
- * What a sleeping agent starts again with: the launch that resumes its
- * session now. Null when it can't sleep without losing anything (see
- * startsAsleep; asked by main before it puts an idle agent to sleep).
- */
-export function sleepLaunchFor(terminalId: string): Record<string, unknown> | null {
-  const runtime = runtimeRegistry.get(terminalId);
-  if (!runtime || runtime.disposed || runtime.asleep || runtime.ptyId === null) return null;
-  if (!startsAsleep(runtime)) return null;
-  const terminal = runtime.meta.terminal;
-  const launch = getTerminalLaunchOptions(terminal.type, terminal.sessionId, terminal.autoApprove, runtime.cliOverride);
+type SleepableTerminal = Pick<
+  TerminalData,
+  | "id"
+  | "type"
+  | "sessionId"
+  | "autoApprove"
+  | "origin"
+  | "axiom"
+  | "profileId"
+  | "customAgentId"
+  | "accountId"
+  | "initialPrompt"
+  | "initialPromptSent"
+> & { focused?: boolean };
+
+function findInactiveCanvasTerminal(
+  terminalId: string,
+): { terminal: SleepableTerminal; worktreePath: string } | null {
+  const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
+  for (const canvas of canvases) {
+    if (canvas.id === activeCanvasId) continue;
+    for (const project of canvas.scene?.projects ?? []) {
+      for (const worktree of project.worktrees ?? []) {
+        const hit = worktree.terminals?.find((t) => t.id === terminalId);
+        if (hit) {
+          return { terminal: hit, worktreePath: worktree.path };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function buildSleepLaunchPayload(
+  terminal: SleepableTerminal,
+  worktreePath: string,
+  cliOverride: ReturnType<typeof usePreferencesStore.getState>["cliCommands"][TerminalType],
+  options: { liveSessionId?: string | null; requireUnfocused: boolean; preferLiveSession?: boolean },
+): Record<string, unknown> | null {
+  if (skipNextSleepIds.has(terminal.id)) return null;
+  if (!SLEEPS.has(terminal.type)) return null;
+  const preferences = usePreferencesStore.getState();
+  if (preferences.agentSleep === null) return null;
+  if (typeof window.feynest?.terminal?.wake !== "function") return null;
+  const sessionId =
+    (options.preferLiveSession
+      ? options.liveSessionId || terminal.sessionId
+      : terminal.sessionId || options.liveSessionId) || undefined;
+  if (!sessionId) return null;
+  if (options.requireUnfocused && terminal.focused) return null;
+  if (terminal.initialPrompt && !terminal.initialPromptSent) return null;
+  if (isAnyWorkdeskManager(terminal.id)) return null;
+  const launch = getTerminalLaunchOptions(terminal.type, sessionId, terminal.autoApprove, cliOverride);
   if (!launch) return null;
   return {
-    cwd: runtime.meta.worktreePath,
+    cwd: worktreePath,
     terminalId: terminal.id,
     terminalType: terminal.type,
     origin: terminal.origin ?? "user",
     theme: useThemeStore.getState().theme,
-    autoCompactAt: usePreferencesStore.getState().agentAutoCompactAt,
+    autoCompactAt: preferences.agentAutoCompactAt,
     ...(terminal.axiom ?? {}),
     ...(terminal.profileId ? { profileId: terminal.profileId } : {}),
     ...(terminal.customAgentId ? { customAgentId: terminal.customAgentId } : {}),
@@ -742,6 +868,43 @@ export function sleepLaunchFor(terminalId: string): Record<string, unknown> | nu
     shell: launch.shell,
     args: launch.args,
   };
+}
+
+/**
+ * What a sleeping agent starts again with: the launch that resumes its
+ * session now. Null when it can't sleep without losing anything (see
+ * startsAsleep; asked by main before it puts an idle agent to sleep).
+ *
+ * Works for BOTH the active workdesk (via `runtimeRegistry`) and background
+ * workdesks whose renderer runtimes were detached by T-116 (via
+ * `useCanvasRegistryStore`), using main's live `session_id` as a fallback
+ * when the session started after the user switched away.
+ */
+export function sleepLaunchFor(
+  terminalId: string,
+  liveSessionId?: string | null,
+): Record<string, unknown> | null {
+  const runtime = runtimeRegistry.get(terminalId);
+  if (runtime) {
+    if (runtime.disposed || runtime.asleep || runtime.ptyId === null) return null;
+    const activeCanvasId = useCanvasRegistryStore.getState().activeCanvasId;
+    const isActiveCanvas = !runtime.canvasId || runtime.canvasId === activeCanvasId;
+    return buildSleepLaunchPayload(
+      runtime.meta.terminal,
+      runtime.meta.worktreePath,
+      runtime.cliOverride,
+      { liveSessionId, requireUnfocused: isActiveCanvas, preferLiveSession: !isActiveCanvas },
+    );
+  }
+  const background = findInactiveCanvasTerminal(terminalId);
+  if (!background) return null;
+  const cliOverride = usePreferencesStore.getState().cliCommands[background.terminal.type];
+  return buildSleepLaunchPayload(
+    background.terminal,
+    background.worktreePath,
+    cliOverride,
+    { liveSessionId, requireUnfocused: false, preferLiveSession: true },
+  );
 }
 
 function setStatus(runtime: ManagedTerminalRuntime, status: TerminalStatus) {
@@ -1238,6 +1401,7 @@ function getRuntimeMouseScale(runtime: ManagedTerminalRuntime): number {
 function detachTerminalRenderer(
   runtime: ManagedTerminalRuntime,
   cause?: TerminalLifecycleCause,
+  options?: { skipSerialize?: boolean },
 ) {
   recordRuntimeDiagnostic(runtime, "terminal_renderer_detach", {
     ...getLifecycleDiagnosticData(cause),
@@ -1248,7 +1412,9 @@ function detachTerminalRenderer(
     return;
   }
 
-  captureRuntimePreview(runtime);
+  if (!options?.skipSerialize) {
+    captureRuntimePreview(runtime);
+  }
 
   disposeRendererBindings(runtime);
   unregisterTerminal(runtime.meta.terminal.id);
@@ -1264,6 +1430,7 @@ function detachTerminalRenderer(
 function parkTerminalRenderer(
   runtime: ManagedTerminalRuntime,
   cause?: TerminalLifecycleCause,
+  options?: { skipSerialize?: boolean },
 ) {
   recordRuntimeDiagnostic(runtime, "terminal_renderer_park", {
     ...getLifecycleDiagnosticData(cause),
@@ -1275,7 +1442,9 @@ function parkTerminalRenderer(
   }
 
   runtime.xterm.blur();
-  captureRuntimePreview(runtime);
+  if (!options?.skipSerialize) {
+    captureRuntimePreview(runtime);
+  }
 
   disposeRendererBindings(runtime);
   releaseWebGL(runtime.meta.terminal.id);
@@ -1495,7 +1664,7 @@ function createTerminalRenderer(
     fontSize: preferences.terminalFontSize,
     lineHeight: 1.4,
     minimumContrastRatio: preferences.minimumContrastRatio,
-    scrollback: 50_000,
+    scrollback: TERMINAL_SCROLLBACK_LINES,
     theme: XTERM_THEMES[theme],
   });
   const fitAddon = new FitAddon();
@@ -1946,6 +2115,8 @@ function buildTerminalRuntime(
     sessionCancel: null,
     onSubmitCaptureSession: null,
     started: false,
+    canvasId: useCanvasRegistryStore.getState().activeCanvasId,
+    lastTelemetryPollAt: 0,
     telemetryTimer: null,
     usesAgentRenderer: false,
     waitingTimer: null,
@@ -2376,20 +2547,11 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
 
   runtime.started = true;
   setupRuntimeSubscriptions(runtime);
+  runtime.lastTelemetryPollAt = Date.now();
   refreshTelemetry(runtime);
-
-  const telemetryTick = () => {
-    refreshTelemetry(runtime);
-    const pushStale =
-      runtime.lastPushAt > 0 &&
-      Date.now() - runtime.lastPushAt > TELEMETRY_PUSH_STALE_MS;
-    const currentInterval = pushStale
-      ? TELEMETRY_POLL_FAST_MS
-      : TELEMETRY_POLL_SLOW_MS;
-    if (runtime.telemetryTimer) clearInterval(runtime.telemetryTimer);
-    runtime.telemetryTimer = setInterval(telemetryTick, currentInterval);
-  };
-  runtime.telemetryTimer = setInterval(telemetryTick, TELEMETRY_POLL_SLOW_MS);
+  // Align all terminals onto one shared ticker so every due terminal refreshes
+  // in the same tick and shares main's 1s `ps` snapshot instead of spawning N.
+  ensureSharedTelemetryTicker();
 
   // Push-based telemetry: immediate updates from hook events
   if (window.feynest.telemetry?.onSnapshotChanged) {
@@ -2418,15 +2580,15 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
     runtime.globalDisposers.push(removePush);
   }
 
-  runtime.outputUnsubscribe = window.feynest.terminal.onOutput(
-    (ptyId, data) => {
-      if (ptyId !== runtime.ptyId) {
-        return;
-      }
-
-      handleRuntimeOutput(runtime, data);
-    },
-  );
+  // Single centralized IPC listener dispatches by ptyId in O(1) instead of
+  // registering N separate contextBridge listeners per terminal.
+  ensureSharedOutputListener();
+  runtime.outputUnsubscribe = () => {
+    if (runtime.ptyId !== null && ptyOutputHandlers.get(runtime.ptyId) === runtime) {
+      ptyOutputHandlers.delete(runtime.ptyId);
+    }
+    maybeReleaseSharedOutputListener();
+  };
 
   // Sleep and wake happen in main (electron/pty-manager.ts); the tile follows.
   const sleepUnsubscribers = [
@@ -2681,10 +2843,19 @@ export function ensureTerminalRuntime(meta: TerminalRuntimeMeta) {
   const resolvedMeta = withResolvedRuntimeMeta(meta);
   const existing = runtimeRegistry.get(meta.terminal.id);
   if (existing) {
+    const activeCanvasId = useCanvasRegistryStore.getState().activeCanvasId;
     existing.meta = resolvedMeta;
+    existing.canvasId = activeCanvasId;
+    const warmIdx = warmParkedWorkdesks.indexOf(activeCanvasId);
+    if (warmIdx >= 0) warmParkedWorkdesks.splice(warmIdx, 1);
     existing.cliOverride =
       usePreferencesStore.getState().cliCommands[resolvedMeta.terminal.type] ??
       undefined;
+    // Re-hydrate overlay state in case a workdesk switch reset it while warm-parked.
+    const runtimeState = useTerminalRuntimeStateStore.getState();
+    if (existing.ptyId !== null) runtimeState.setPtyId(meta.terminal.id, existing.ptyId);
+    runtimeState.setStatus(meta.terminal.id, existing.currentStatus);
+    if (resolvedMeta.terminal.sessionId) runtimeState.setSessionId(meta.terminal.id, resolvedMeta.terminal.sessionId);
     if (!readPreviewAnsi(existing) && resolvedMeta.terminal.scrollback) {
       pushPreview(existing, resolvedMeta.terminal.scrollback);
     }
@@ -2982,10 +3153,26 @@ export function getTerminalRuntimePreviewAnsi(
   return runtime ? readPreviewAnsi(runtime) : null;
 }
 
-export function serializeAllTerminalRuntimeBuffers(): Record<string, string> {
+export function serializeAllTerminalRuntimeBuffers(options?: {
+  /**
+   * Skip synchronous xterm serialization for terminals whose PTY is live in
+   * main (used on workdesk switch: main's PtyReplay is authoritative and
+   * reattachPty replaces xterm content on return anyway).
+   */
+  skipLive?: boolean;
+  /** Restrict serialization to terminals belonging to this workdesk canvas id. */
+  canvasId?: string;
+}): Record<string, string> {
   const serialized: Record<string, string> = {};
 
   for (const [terminalId, runtime] of runtimeRegistry) {
+    if (options?.canvasId && runtime.canvasId && runtime.canvasId !== options.canvasId) {
+      continue;
+    }
+    if (options?.skipLive && runtime.ptyId !== null && !runtime.asleep) {
+      serialized[terminalId] = readPreviewAnsi(runtime);
+      continue;
+    }
     // Same hazard captureRuntimePreview guards against, on the save path:
     // an autosave landing while a restore replay is still draining would
     // serialize an empty buffer and persist that over the real scrollback.
@@ -2994,7 +3181,9 @@ export function serializeAllTerminalRuntimeBuffers(): Record<string, string> {
     const liveSerialized = runtime.previewReplayInFlight
       ? null
       : serializeTerminal(terminalId);
-    serialized[terminalId] = liveSerialized || readPreviewAnsi(runtime);
+    serialized[terminalId] = liveSerialized
+      ? clampPreviewAnsi(liveSerialized)
+      : readPreviewAnsi(runtime);
   }
 
   return serialized;
@@ -3016,8 +3205,19 @@ function teardownTerminalRuntime(
   runtime.sessionCancel = null;
   runtime.onSubmitCaptureSession = null;
   runtime.xterm?.blur();
-  detachTerminalRenderer(runtime, cause);
-  clearWatchedSession(runtime);
+  // On workdesk-switch detach (`destroyPty === false`), the PTY stays live in
+  // main with its own PtyReplay buffer; skip synchronous xterm serialization
+  // so switching away from a busy workdesk doesn't serialize buffers twice.
+  detachTerminalRenderer(runtime, cause, {
+    skipSerialize: !destroyPty && runtime.ptyId !== null && !runtime.asleep,
+  });
+  if (destroyPty) {
+    clearWatchedSession(runtime);
+  } else {
+    // Keep main's telemetry session watch attached while the PTY runs in the
+    // background (T-116), so background turn_state and idle sleep keep working.
+    runtime.watchedSessionId = null;
+  }
 
   runtime.outputUnsubscribe?.();
   runtime.outputUnsubscribe = null;
@@ -3058,6 +3258,8 @@ function teardownTerminalRuntime(
   }
 
   runtimeRegistry.delete(terminalId);
+  maybeReleaseSharedOutputListener();
+  maybeReleaseSharedTelemetryTicker();
   removeRuntimeSnapshot(terminalId);
   clearTerminalActivity(terminalId);
 }
@@ -3147,6 +3349,7 @@ export async function destroyTerminalRuntimeAndWait(
 }
 
 export function destroyAllTerminalRuntimes() {
+  warmParkedWorkdesks.length = 0;
   for (const terminalId of [...runtimeRegistry.keys()]) {
     destroyTerminalRuntime(terminalId, {
       caller: "destroyAllTerminalRuntimes",
@@ -3155,13 +3358,81 @@ export function destroyAllTerminalRuntimes() {
   }
 }
 
+/** Destroys only the specified terminal runtimes (e.g. a deleted workdesk) without disturbing other warm-parked workdesks. */
+export function destroyTerminalRuntimesById(
+  terminalIds: Iterable<string>,
+  canvasId?: string,
+) {
+  if (canvasId) {
+    const idx = warmParkedWorkdesks.indexOf(canvasId);
+    if (idx >= 0) warmParkedWorkdesks.splice(idx, 1);
+  }
+  for (const terminalId of terminalIds) {
+    if (runtimeRegistry.has(terminalId)) {
+      destroyTerminalRuntime(terminalId, {
+        caller: "destroyTerminalRuntimesById",
+        reason: "workdesk_deleted",
+      });
+    }
+  }
+}
+
 export function detachAllTerminalRuntimes() {
+  warmParkedWorkdesks.length = 0;
   for (const terminalId of [...runtimeRegistry.keys()]) {
     detachTerminalRuntime(terminalId, {
       caller: "detachAllTerminalRuntimes",
       reason: "workdesk_switch_detach",
     });
   }
+}
+
+/**
+ * Parks the outgoing workdesk's terminal renderers off-DOM (releasing WebGL
+ * contexts immediately while keeping xterm buffers warm for instant return).
+ * Enforces an LRU cap of `maxWarmWorkdesks` recent background workdesks;
+ * older workdesks are detached (freeing xterm heap while still keeping main
+ * PTYs alive via T-116).
+ */
+export function parkWorkdeskTerminalRuntimes(
+  fromCanvasId: string,
+  maxWarmWorkdesks = MAX_WARM_PARKED_WORKDESKS,
+) {
+  let parkedCount = 0;
+  for (const [terminalId, runtime] of runtimeRegistry) {
+    if (runtime.canvasId !== fromCanvasId) continue;
+    parkedCount += 1;
+    runtime.mode = "parked";
+    updateRuntimeSnapshot(terminalId, { mode: "parked" });
+    parkTerminalRenderer(
+      runtime,
+      { caller: "parkWorkdeskTerminalRuntimes", reason: "workdesk_switch_warm_park" },
+      { skipSerialize: runtime.ptyId !== null && !runtime.asleep },
+    );
+  }
+
+  const existingIdx = warmParkedWorkdesks.indexOf(fromCanvasId);
+  if (existingIdx >= 0) warmParkedWorkdesks.splice(existingIdx, 1);
+  if (parkedCount > 0) {
+    warmParkedWorkdesks.push(fromCanvasId);
+  }
+
+  while (warmParkedWorkdesks.length > maxWarmWorkdesks) {
+    const evictedCanvasId = warmParkedWorkdesks.shift()!;
+    for (const [terminalId, runtime] of [...runtimeRegistry.entries()]) {
+      if (runtime.canvasId === evictedCanvasId) {
+        detachTerminalRuntime(terminalId, {
+          caller: "parkWorkdeskTerminalRuntimes",
+          reason: "warm_park_lru_evicted",
+        });
+      }
+    }
+  }
+}
+
+/** Read-only view of warm-parked workdesk canvas ids (oldest to newest), for diagnostics & tests. */
+export function getWarmParkedWorkdeskIds(): readonly string[] {
+  return [...warmParkedWorkdesks];
 }
 
 /**

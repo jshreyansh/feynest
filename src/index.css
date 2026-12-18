@@ -534,10 +534,8 @@ a.tc-kbd:active {
 .tc-tile-move:active { cursor: grabbing; }
 .tc-xyflow .react-flow__node.dragging { filter: drop-shadow(0 14px 28px rgb(0 0 0 / 0.38)); }
 .tc-tile-far-label {
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  background: color-mix(in srgb, var(--surface) 96%, var(--bg));
   box-shadow: inset 0 0 0 1px var(--border), var(--shadow-elev-1);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   corner-shape: squircle;
 }
 
@@ -1770,9 +1768,7 @@ a.tc-kbd[data-dragover="true"] {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--surface) 97%, var(--bg));
 }
 .tc-nav-tree {
   border-radius: 12px;

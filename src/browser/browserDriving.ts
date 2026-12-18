@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { getBrowserWebview } from "../canvas/browserWebviewRegistry";
 import { useBrowserCardStore } from "../stores/browserCardStore";
+import { useBrowserDiscardStore } from "../stores/browserDiscardStore";
 import { wireEndsOf } from "../canvas/wireEnds";
 import type { BrowserAnswer, BrowserAsk } from "../../shared/browser-permission";
 
@@ -95,6 +96,9 @@ function cardElement(cardId: string): HTMLElement | null {
  * person sees nothing move. Its place on the canvas doesn't change.
  */
 export function wakeBrowserTile(cardId: string): boolean {
+  // Rehydrate discarded or staggered-deferred browser tiles so BrowserService
+  // can drive them seamlessly without failing on a missing webContentsId.
+  useBrowserDiscardStore.getState().wake(cardId);
   const el = cardElement(cardId);
   if (!el) return false;
   if (el.dataset.awake === "1") return true;
@@ -110,6 +114,7 @@ export function wakeBrowserTile(cardId: string): boolean {
 }
 
 export function sleepBrowserTile(cardId: string): void {
+  useBrowserDiscardStore.getState().clearForcedAwake(cardId);
   const el = cardElement(cardId);
   if (!el || el.dataset.awake !== "1") return;
   delete el.dataset.awake;

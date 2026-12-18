@@ -5,6 +5,14 @@ import { workdeskFolders } from "./file-tiles";
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 export const FEYNEST_DIR = getFeynestDataDir(isDev ? "dev" : "prod");
+
+function extractWorkdeskIds(raw: unknown): string[] {
+  const canvases = (raw as { workspace?: { canvases?: unknown } } | null)?.workspace?.canvases;
+  return Array.isArray(canvases)
+    ? canvases.flatMap((c) => (c && typeof c.id === "string" ? [c.id] : []))
+    : [];
+}
+
 /**
  * The saved workdesks. Nothing is saved until the window has opened what was
  * there: a window that couldn't (a bug, a file from a newer Feynest) shows an
@@ -16,6 +24,8 @@ export class StatePersistence {
   private terminals: Set<string> | null = null;
   private held = true;
   private readonly file: string;
+  private writeQueue: Promise<void> = Promise.resolve();
+  private pendingWrites = 0;
 
   constructor(private readonly dir: string = FEYNEST_DIR) {
     this.file = path.join(dir, "state.json");
@@ -28,7 +38,9 @@ export class StatePersistence {
   open(): unknown | null {
     this.held = true;
     if (!fs.existsSync(this.file)) return null;
-    return JSON.parse(fs.readFileSync(this.file, "utf-8"));
+    const parsed = JSON.parse(fs.readFileSync(this.file, "utf-8"));
+    this.updateIndexes(parsed);
+    return parsed;
   }
 
   /** The window has opened it. */
@@ -47,40 +59,92 @@ export class StatePersistence {
     try {
       if (!fs.existsSync(this.file)) return null;
       const data = fs.readFileSync(this.file, "utf-8");
-      return JSON.parse(data);
+      const parsed = JSON.parse(data);
+      // Do not overwrite fresher in-memory indexes with older disk contents
+      // while an async save is still flushing to disk.
+      if (this.pendingWrites === 0) {
+        this.updateIndexes(parsed);
+      }
+      return parsed;
     } catch (err) {
       console.error("[StatePersistence] failed to load state:", err);
       return null;
     }
   }
 
-  save(state: unknown) {
+  private updateIndexes(parsed: unknown): void {
+    this.folders = workdeskFolders(parsed);
+    this.ids = extractWorkdeskIds(parsed);
+    this.terminals = knownTerminalIdsInState(parsed);
+  }
+
+  private prepareSave(state: unknown): { serialized: string; parsed: unknown; backupBeforeEmpty: boolean } {
     if (this.held) throw new Error("The saved workdesks haven't been opened, so nothing is saved over them.");
-    const serialized =
-      typeof state === "string" ? state : JSON.stringify(state, null, 2);
+    const serialized = typeof state === "string" ? state : JSON.stringify(state);
+    const parsed = typeof state === "string" ? JSON.parse(serialized) : state;
+    const nextFolders = workdeskFolders(parsed);
+    const backupBeforeEmpty = this.workdeskFolders().length > 0 && nextFolders.length === 0;
+    return { serialized, parsed, backupBeforeEmpty };
+  }
+
+  save(state: unknown) {
+    const { serialized, parsed, backupBeforeEmpty } = this.prepareSave(state);
     // From folders to none at all: it may be meant, so it's saved, but what was there is kept.
-    if (this.workdeskFolders().length > 0 && workdeskFolders(JSON.parse(serialized)).length === 0) {
+    if (backupBeforeEmpty && fs.existsSync(this.file)) {
       fs.copyFileSync(this.file, path.join(this.dir, "state.before-empty.json"));
     }
     const tmp = this.file + ".tmp";
     fs.writeFileSync(tmp, serialized, "utf-8");
     fs.renameSync(tmp, this.file);
-    this.folders = null;
-    this.ids = null;
-    this.terminals = null;
+    this.updateIndexes(parsed);
   }
 
-  /** Every workdesk's folders as last saved, read again after each save. */
+  /**
+   * Serialized, non-blocking atomic write for routine autosaves so writing
+   * multi-MB workspace state doesn't stall Electron's main event loop.
+   */
+  saveAsync(state: unknown): Promise<void> {
+    const { serialized, parsed, backupBeforeEmpty } = this.prepareSave(state);
+    this.updateIndexes(parsed);
+    this.pendingWrites += 1;
+    const run = this.writeQueue.then(async () => {
+      try {
+        if (backupBeforeEmpty) {
+          try {
+            await fs.promises.copyFile(this.file, path.join(this.dir, "state.before-empty.json"));
+          } catch {
+            // Source file absent; nothing to preserve.
+          }
+        }
+        const tmp = `${this.file}.${process.pid}.tmp`;
+        await fs.promises.writeFile(tmp, serialized, "utf-8");
+        await fs.promises.rename(tmp, this.file);
+      } catch (err) {
+        if (this.pendingWrites <= 1) {
+          this.folders = null;
+          this.ids = null;
+          this.terminals = null;
+        }
+        throw err;
+      } finally {
+        this.pendingWrites = Math.max(0, this.pendingWrites - 1);
+      }
+    });
+    // Keep the chain alive even if one write fails.
+    this.writeQueue = run.catch(() => {});
+    return run;
+  }
+
+  /** Every workdesk's folders as last saved. */
   workdeskFolders(): string[] {
     if (!this.folders) this.folders = workdeskFolders(this.load());
     return this.folders;
   }
 
-  /** Every workdesk's id as last saved, read again after each save. */
+  /** Every workdesk's id as last saved. */
   workdeskIds(): string[] {
     if (!this.ids) {
-      const canvases = (this.load() as { workspace?: { canvases?: unknown } } | null)?.workspace?.canvases;
-      this.ids = Array.isArray(canvases) ? canvases.flatMap((c) => (c && typeof c.id === "string" ? [c.id] : [])) : [];
+      this.ids = extractWorkdeskIds(this.load());
     }
     return this.ids;
   }
@@ -123,13 +187,14 @@ export function knownTerminalIdsInState(raw: unknown): Set<string> {
     }
   };
   if (!raw || typeof raw !== "object") return out;
-  const root = raw as { projects?: unknown; workspace?: { canvases?: unknown } };
-  collectProjects(root.projects);
-  const canvases = root.workspace?.canvases;
+  const doc = raw as { workspace?: { canvases?: unknown }; scene?: unknown; projects?: unknown };
+  const canvases = doc.workspace?.canvases;
   if (Array.isArray(canvases)) {
     for (const c of canvases) {
       collectScene((c as { scene?: unknown } | null)?.scene);
     }
   }
+  collectScene(doc.scene);
+  collectProjects(doc.projects);
   return out;
 }

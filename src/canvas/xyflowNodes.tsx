@@ -1,7 +1,6 @@
-import { useCallback, useMemo } from "react";
+import { memo, useCallback } from "react";
 import { type NodeProps, type NodeTypes } from "@xyflow/react";
 import { useProjectStore } from "../stores/projectStore";
-import { useCanvasStore } from "../stores/canvasStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useViewportFocusStore } from "../stores/viewportFocusStore";
 import { TerminalTile } from "../terminal/TerminalTile";
@@ -18,7 +17,6 @@ import { FileTileNode } from "./FileTileNode";
 import { TileResizer } from "./TileResizer";
 import { TileFarLabel, TileMoveSurface, useZoomedOut } from "./TileFarChrome";
 import { agentIcon } from "../toolbar/agentIcons";
-import { rectIntersectsCanvasViewport } from "./viewportBounds";
 import { resolveCollisions } from "./collisionResolver";
 
 const SNAP_GRID = 10;
@@ -27,13 +25,8 @@ function snapTo(value: number, grid: number): number {
   return Math.round(value / grid) * grid;
 }
 
-function TerminalNode({ data }: NodeProps<TerminalFlowNode>) {
+const TerminalNode = memo(function TerminalNode({ data }: NodeProps<TerminalFlowNode>) {
   const far = useZoomedOut();
-  const viewport = useCanvasStore((state) => state.viewport);
-  const rightPanelCollapsed = useCanvasStore(
-    (state) => state.rightPanelCollapsed,
-  );
-  const rightPanelWidth = useCanvasStore((state) => state.rightPanelWidth);
 
   const terminal = useProjectStore(
     useCallback(
@@ -68,30 +61,15 @@ function TerminalNode({ data }: NodeProps<TerminalFlowNode>) {
     (state) => state.updateTerminalPosition,
   );
 
-  const visible = useMemo(() => {
-    if (!terminal) return false;
-    return rectIntersectsCanvasViewport(
-      { x: terminal.x, y: terminal.y, w: terminal.width, h: terminal.height },
-      viewport,
-      rightPanelCollapsed,
-      rightPanelWidth,
-    );
-  }, [
-    terminal,
-    viewport,
-    rightPanelCollapsed,
-    rightPanelWidth,
-  ]);
-
   const lodMode = useTerminalRuntimeStore(
     useCallback(
       (state) =>
         state.terminals[data.terminalId]?.mode ??
         resolveTerminalMountMode({
           focused: terminal?.focused ?? false,
-          visible,
+          visible: true,
         }),
-      [data.terminalId, terminal?.focused, visible],
+      [data.terminalId, terminal?.focused],
     ),
   );
 
@@ -259,7 +237,7 @@ function TerminalNode({ data }: NodeProps<TerminalFlowNode>) {
       )}
     </div>
   );
-}
+});
 
 export const xyflowNodeTypes = {
   terminal: TerminalNode,

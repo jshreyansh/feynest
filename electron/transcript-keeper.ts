@@ -2,6 +2,7 @@ import { HistoryPolicy } from './history-policy';
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { transcriptPath } from "../shared/capture";
 import { maskSecrets } from "../shared/secret-mask";
@@ -16,9 +17,10 @@ import { endStream, watchFailure, writeChunk } from "./stream-safety";
  * cleanup can't take it before the week's analysis (Claude deletes
  * transcripts after `cleanupPeriodDays`, 30 by default). SHR-115.
  *
- * One copy per session, not per run: transcripts only grow, so the latest
- * copy holds every earlier run's part, and a session used by many short runs
- * isn't copied many times. Secrets are masked line by line on the way.
+ * One copy per session, not per run: transcripts only grow, so an incremental
+ * byte-offset cursor appends only newly written complete lines instead of
+ * re-reading and re-masking multi-hundred-MB files on every run end. Truncation,
+ * inode rotation, or privacy-policy changes safely fall back to a full rewrite.
  * Claude's subagent transcripts (`<session>/subagents/`) come along.
  */
 
@@ -30,8 +32,58 @@ export interface TranscriptSource {
   sessionFile: string | null;
 }
 
+interface CopyCursor {
+  ino: number;
+  srcBytes: number;
+  targetSize: number;
+  workdesk: string;
+  policySig: string;
+}
+
+type CursorMap = Record<string, CopyCursor>;
+
+const CURSORS_FILE = path.join("transcripts", ".cursors.json");
+
+function policySignature(recordDir: string): string {
+  const policyPath = path.join(recordDir, "history-policy.json");
+  try {
+    const st = fs.statSync(policyPath);
+    return `${st.size}:${Math.trunc(st.mtimeMs)}`;
+  } catch {
+    return "none";
+  }
+}
+
+function readCursors(recordDir: string): CursorMap {
+  try {
+    const raw = fs.readFileSync(path.join(recordDir, CURSORS_FILE), "utf-8");
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as CursorMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCursors(recordDir: string, cursors: CursorMap): void {
+  const file = path.join(recordDir, CURSORS_FILE);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: RECORD_DIR_MODE });
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(cursors), { encoding: "utf-8", mode: RECORD_FILE_MODE });
+  fs.renameSync(temp, file);
+}
+
+/** Deduplicates identical `(provider, sessionId)` entries in a batch, keeping the latest. */
+function coalesceSources(sources: readonly TranscriptSource[]): TranscriptSource[] {
+  const byKey = new Map<string, TranscriptSource>();
+  for (const source of sources) {
+    byKey.set(`${source.provider}:${source.sessionId}`, source);
+  }
+  return [...byKey.values()];
+}
+
 export class TranscriptKeeper {
   private queue: Promise<void> = Promise.resolve();
+  private cursors: CursorMap | null = null;
 
   constructor(private readonly recordDir: string) {}
 
@@ -40,10 +92,12 @@ export class TranscriptKeeper {
 
   /** Copies each session's transcript. Copies run one at a time, in order. */
   keep(sources: TranscriptSource[]): Promise<void> {
+    const batch = coalesceSources(sources);
     const run = this.queue.then(async () => {
-      for (const source of sources) {
+      let dirty = false;
+      for (const source of batch) {
         try {
-          await this.keepOne(source);
+          if (await this.keepOne(source)) dirty = true;
         } catch (error) {
           // The record still names the session; only this copy is missing.
           console.warn(
@@ -52,55 +106,225 @@ export class TranscriptKeeper {
           );
         }
       }
+      if (dirty && this.cursors) {
+        try {
+          saveCursors(this.recordDir, this.cursors);
+        } catch {
+          // Next run will re-verify via full copy if cursor wasn't saved.
+        }
+      }
     });
     this.queue = run;
     return run;
   }
 
-  private async keepOne(source: TranscriptSource): Promise<void> {
+  private getCursors(): CursorMap {
+    if (!this.cursors) this.cursors = readCursors(this.recordDir);
+    return this.cursors;
+  }
+
+  private async keepOne(source: TranscriptSource): Promise<boolean> {
     const relative = transcriptPath(source.provider, source.sessionId);
     const policy = new HistoryPolicy(this.recordDir);
-    if (!relative || !source.sessionFile || !policy.sessionAllowed(source.provider, source.sessionId)) return;
+    if (!relative || !source.sessionFile || !policy.sessionAllowed(source.provider, source.sessionId)) return false;
     const target = path.join(this.recordDir, relative);
-    const allowed = (line: string) => policy.transcriptLineAllowed(source.workdesk,line);
+    const allowed = (line: string) => policy.transcriptLineAllowed(source.workdesk, line);
     if (source.provider === "opencode") {
       const lines = exportOpenCodeSession(source.sessionFile, source.sessionId);
       if (!lines) throw new Error("OpenCode's database couldn't be read");
-      writeMasked(target, lines.filter(allowed));
-      return;
+      await writeMasked(target, lines.filter(allowed));
+      return false;
     }
     if (source.provider === "antigravity") {
       // Its conversations are binary; agy's step log beside the database is read instead.
       const lines = exportAntigravitySession(source.sessionFile, source.sessionId);
       if (!lines) throw new Error("Antigravity kept no step log for this conversation");
-      writeMasked(target, lines.filter(allowed));
-      return;
+      await writeMasked(target, lines.filter(allowed));
+      return false;
     }
-    await copyMasked(source.sessionFile, target, allowed);
-    if (!policy.sessionAllowed(source.provider, source.sessionId)) { fs.rmSync(target, { force: true }); return; }
-    if (source.provider === "claude") await this.keepClaudeSubagents(source.sessionFile, target, allowed);
-    if (!policy.sessionAllowed(source.provider, source.sessionId)) { fs.rmSync(target, { force: true }); fs.rmSync(target.replace(/\.jsonl$/, ""), { recursive: true, force: true }); }
+    const policySig = policySignature(this.recordDir);
+    const workdesk = source.workdesk ?? "";
+    const cursors = this.getCursors();
+    let changed = await copyMaskedIncremental(source.sessionFile, target, allowed, relative, workdesk, policySig, cursors);
+    if (!policy.sessionAllowed(source.provider, source.sessionId)) {
+      fs.rmSync(target, { force: true });
+      delete cursors[relative];
+      return true;
+    }
+    if (source.provider === "claude") {
+      if (await this.keepClaudeSubagents(source.sessionFile, target, relative, workdesk, policySig, allowed, cursors)) {
+        changed = true;
+      }
+    }
+    if (!policy.sessionAllowed(source.provider, source.sessionId)) {
+      fs.rmSync(target, { force: true });
+      fs.rmSync(target.replace(/\.jsonl$/, ""), { recursive: true, force: true });
+      delete cursors[relative];
+      return true;
+    }
+    return changed;
   }
 
   /** `<session>/subagents/*` beside the session file, to `<copy>/subagents/`. */
-  private async keepClaudeSubagents(sessionFile: string, target: string, allowed: (line:string) => boolean): Promise<void> {
+  private async keepClaudeSubagents(
+    sessionFile: string,
+    target: string,
+    parentRelative: string,
+    workdesk: string,
+    policySig: string,
+    allowed: (line: string) => boolean,
+    cursors: CursorMap,
+  ): Promise<boolean> {
     const from = path.join(sessionFile.replace(/\.jsonl$/, ""), "subagents");
     let names: string[];
     try {
       names = fs.readdirSync(from);
     } catch {
-      return; // No subagents in this session.
+      return false; // No subagents in this session.
     }
     const to = path.join(target.replace(/\.jsonl$/, ""), "subagents");
+    const relDir = path.join(parentRelative.replace(/\.jsonl$/, ""), "subagents");
+    let changed = false;
     for (const name of names) {
       if (!/^[A-Za-z0-9._-]+\.(jsonl|json)$/.test(name)) continue;
-      await copyMasked(path.join(from, name), path.join(to, name), allowed);
+      if (
+        await copyMaskedIncremental(
+          path.join(from, name),
+          path.join(to, name),
+          allowed,
+          path.join(relDir, name),
+          workdesk,
+          policySig,
+          cursors,
+        )
+      ) {
+        changed = true;
+      }
     }
+    return changed;
   }
 }
 
-/** Copies a text file line by line, masked, replacing the target at the end. */
-async function copyMasked(from: string, to: string, allowed: (line:string) => boolean): Promise<void> {
+/**
+ * Copies only newly appended complete lines when the source file grew in place
+ * with the same inode and unchanged privacy policy. Falls back to full atomic
+ * copy on first copy, truncation, rotation, target tampering, or policy change.
+ */
+async function copyMaskedIncremental(
+  from: string,
+  to: string,
+  allowed: (line: string) => boolean,
+  cursorKey: string,
+  workdesk: string,
+  policySig: string,
+  cursors: CursorMap,
+): Promise<boolean> {
+  const srcStat = await fs.promises.stat(from);
+  const prev = cursors[cursorKey];
+
+  if (
+    prev &&
+    prev.srcBytes > 0 &&
+    prev.ino === srcStat.ino &&
+    prev.workdesk === workdesk &&
+    prev.policySig === policySig
+  ) {
+    let targetStat: fs.Stats | null = null;
+    try {
+      targetStat = await fs.promises.stat(to);
+    } catch {
+      targetStat = null;
+    }
+
+    if (targetStat && targetStat.size === prev.targetSize) {
+      if (srcStat.size === prev.srcBytes) {
+        return false; // Unchanged: 0 bytes read, 0 bytes written.
+      }
+      if (srcStat.size > prev.srcBytes) {
+        const consumedBytes = await appendMaskedDelta(from, to, prev.srcBytes, srcStat.size, allowed);
+        if (consumedBytes > 0) {
+          const newTargetStat = await fs.promises.stat(to);
+          cursors[cursorKey] = {
+            ino: srcStat.ino,
+            srcBytes: prev.srcBytes + consumedBytes,
+            targetSize: newTargetStat.size,
+            workdesk,
+            policySig,
+          };
+          return true;
+        }
+        return false;
+      }
+    }
+  }
+
+  const copiedSrcBytes = await copyMasked(from, to, allowed);
+  if (copiedSrcBytes > 0) {
+    const targetStat = await fs.promises.stat(to);
+    cursors[cursorKey] = {
+      ino: srcStat.ino,
+      srcBytes: copiedSrcBytes,
+      targetSize: targetStat.size,
+      workdesk,
+      policySig,
+    };
+  } else {
+    delete cursors[cursorKey];
+  }
+  return true;
+}
+
+/**
+ * Appends masked complete lines from `[startOffset .. endOffset)` of `from`
+ * onto `to`. Only advances up to the final newline byte so a partial trailing
+ * write is never split across masking boundaries; returns consumed byte count.
+ */
+async function appendMaskedDelta(
+  from: string,
+  to: string,
+  startOffset: number,
+  endOffset: number,
+  allowed: (line: string) => boolean,
+): Promise<number> {
+  const length = endOffset - startOffset;
+  if (length <= 0) return 0;
+
+  const fh = await fs.promises.open(from, "r");
+  let buf: Buffer;
+  try {
+    buf = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      const { bytesRead } = await fh.read(buf, offset, length - offset, startOffset + offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    buf = buf.subarray(0, offset);
+  } finally {
+    await fh.close();
+  }
+
+  const lastNewline = buf.lastIndexOf(0x0a);
+  if (lastNewline < 0) return 0; // Only an incomplete trailing line so far; wait for newline.
+
+  const completeSlice = buf.subarray(0, lastNewline + 1);
+  const text = completeSlice.toString("utf-8");
+  const rawLines = text.split("\n");
+  // Drop the trailing empty element produced by the terminating `\n`.
+  rawLines.pop();
+  const masked: string[] = [];
+  for (const rawLine of rawLines) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (allowed(line)) masked.push(`${maskSecrets(line)}\n`);
+  }
+  if (masked.length > 0) {
+    await fs.promises.appendFile(to, masked.join(""), { encoding: "utf-8", mode: RECORD_FILE_MODE });
+  }
+  return lastNewline + 1;
+}
+
+/** Copies a text file line by line, masked, replacing the target at the end. Returns bytes covered up to final newline (or full file when ending with newline). */
+async function copyMasked(from: string, to: string, allowed: (line: string) => boolean): Promise<number> {
   fs.mkdirSync(path.dirname(to), { recursive: true, mode: RECORD_DIR_MODE });
   const temp = `${to}.${process.pid}.tmp`;
   const out = fs.createWriteStream(temp, { encoding: "utf-8", mode: RECORD_FILE_MODE });
@@ -111,10 +335,36 @@ async function copyMasked(from: string, to: string, allowed: (line:string) => bo
   // close before removing its temporary file, or the late open recreates it.
   const closed = finished(out).catch(() => {});
   try {
-    const lines = readline.createInterface({ input: fs.createReadStream(from, { encoding: "utf-8" }), crlfDelay: Infinity });
-    for await (const line of lines) if (allowed(line)) await writeChunk(out, `${maskSecrets(line)}\n`, failure);
+    const srcStat = await fs.promises.stat(from);
+    let bytesRead = 0;
+    let lastByte = -1;
+    if (srcStat.size > 0) {
+      // Bound the read strictly to the byte range observed in `srcStat` so
+      // concurrent appends during a long copy are deferred to the next delta
+      // instead of being duplicated or truncated.
+      const bounded = fs.createReadStream(from, { start: 0, end: srcStat.size - 1 });
+      const tracked = (async function* () {
+        for await (const chunk of bounded as AsyncIterable<Buffer>) {
+          if (chunk.length > 0) {
+            bytesRead += chunk.length;
+            lastByte = chunk[chunk.length - 1];
+          }
+          yield chunk;
+        }
+      })();
+      const lines = readline.createInterface({
+        input: Readable.from(tracked),
+        crlfDelay: Infinity,
+      });
+      for await (const line of lines) {
+        if (allowed(line)) await writeChunk(out, `${maskSecrets(line)}\n`, failure);
+      }
+    }
     await endStream(out, failure);
-    fs.renameSync(temp, to);
+    await fs.promises.rename(temp, to);
+    // Only record an incremental cursor when the bounded slice ended cleanly on
+    // a newline; otherwise return 0 so a subsequent run safely re-copies whole.
+    return bytesRead > 0 && lastByte === 0x0a ? bytesRead : 0;
   } catch (error) {
     out.destroy();
     await closed;
@@ -123,9 +373,9 @@ async function copyMasked(from: string, to: string, allowed: (line:string) => bo
   }
 }
 
-function writeMasked(to: string, lines: string[]): void {
+async function writeMasked(to: string, lines: string[]): Promise<void> {
   fs.mkdirSync(path.dirname(to), { recursive: true, mode: RECORD_DIR_MODE });
   const temp = `${to}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, lines.map((line) => `${maskSecrets(line)}\n`).join(""), { encoding: "utf-8", mode: RECORD_FILE_MODE });
-  fs.renameSync(temp, to);
+  await fs.promises.writeFile(temp, lines.map((line) => `${maskSecrets(line)}\n`).join(""), { encoding: "utf-8", mode: RECORD_FILE_MODE });
+  await fs.promises.rename(temp, to);
 }

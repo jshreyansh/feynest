@@ -14,6 +14,35 @@ directories:
 files:
   - dist/**/*
   - dist-electron/**/*
+  # Explicit production node_modules allowlist: Vite bundles all renderer and
+  # most main-process libraries into dist/ and dist-electron/. Only true runtime
+  # externals (and their transitive deps) belong in app.asar. Enforced by
+  # scripts/check-package-size.cjs in afterPack.
+  - "!node_modules/**/*"
+  - node_modules/@anthropic-ai/sdk/**/*
+  - node_modules/@babel/runtime/**/*
+  - node_modules/adm-zip/**/*
+  - node_modules/argparse/**/*
+  - node_modules/builder-util-runtime/**/*
+  - node_modules/debug/**/*
+  - node_modules/electron-updater/**/*
+  - node_modules/fs-extra/**/*
+  - node_modules/graceful-fs/**/*
+  - node_modules/js-yaml/**/*
+  - node_modules/json-schema-to-ts/**/*
+  - node_modules/jsonfile/**/*
+  - node_modules/lazy-val/**/*
+  - node_modules/lodash.escaperegexp/**/*
+  - node_modules/lodash.isequal/**/*
+  - node_modules/ms/**/*
+  - node_modules/node-addon-api/**/*
+  - node_modules/node-pty/**/*
+  - node_modules/sax/**/*
+  - node_modules/semver/**/*
+  - node_modules/tiny-typed-emitter/**/*
+  - node_modules/ts-algebra/**/*
+  - node_modules/universalify/**/*
+  - node_modules/ws/**/*
 
 extraResources:
   - from: resources/memory-engine/model

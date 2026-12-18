@@ -2568,6 +2568,8 @@ export const en = {
   "turnUndo.historyEmpty": "No turns with file changes yet.",
   "turnUndo.historyRow": (time: string, n: number) => `${time} · ${n} file${n === 1 ? "" : "s"}`,
   "turnUndo.historyLate": "saved late",
+  browser_paused_memory: "Paused to save memory",
+  browser_click_to_resume: "Click to resume",
 } as const;
 
 export type TranslationKey = keyof typeof en;

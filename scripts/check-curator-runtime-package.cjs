@@ -3,8 +3,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const memoryEnginePackage = require('./check-memory-engine-package.cjs');
+const packageSize = require('./check-package-size.cjs');
 module.exports = async function afterPack(context) {
   await memoryEnginePackage(context);
+  await packageSize(context);
   if (context.electronPlatformName !== 'darwin') return;
   const arch = context.arch === 3 ? 'arm64' : context.arch === 1 ? 'x64' : null;
   if (!arch) throw new Error('curator runtime: unsupported Mac architecture');

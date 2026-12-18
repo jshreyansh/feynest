@@ -1,5 +1,5 @@
 import { PanelMinimise } from "../workdesk/panels/PanelMinimise";
-import { MonacoEditor, guessLanguage } from "../files/monacoLazy";
+import { CodeEditor, guessLanguage, type CodeEditorHandle } from "../files/codeEditorLazy";
 import { AudioPreview, CantPreview, HoverVideo, PdfPreview } from "../files/FilePreview";
 import { showFileOnCanvasFromAnywhere } from "../files/fileTileActions";
 import { fileTileKindByName, type FileTileInfo } from "../../shared/file-tiles";
@@ -17,7 +17,6 @@ import { PaneAsideButton, PaneFrame } from "./PaneFrame";
 import { useThemeStore } from "../stores/themeStore";
 import { useT } from "../i18n/useT";
 import { confirmAsync } from "./ui/confirmAsync";
-import type * as MonacoNs from "monaco-editor";
 
 /*
  * Full-canvas file editor drawer.
@@ -65,28 +64,23 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  // File type decides what we render in the body: text → Monaco
+  // File type decides what we render in the body: text → CodeMirror 6
   // (editable + savable), image → <img>, binary → placeholder.
   // The IPC returns the label alongside the content.
   const [fileKind, setFileKind] = useState<"text" | "image" | "binary">("text");
   // Video, audio and PDF stream from main, as a file tile's do; and a file
   // with no preview, inside the workdesk's folders, says what it is.
   const [media, setMedia] = useState<FileTileInfo | null>(null);
-  const editorRef = useRef<MonacoNs.editor.IStandaloneCodeEditor | null>(null);
+  const editorRef = useRef<CodeEditorHandle | null>(null);
   const [editorReady, setEditorReady] = useState(false);
   // "Search inside files" opened this file at a line: show it once the text is in.
   const revealFor = useFileRevealStore((s) => (s.pending && s.pending.path === path ? s.pending.line : null));
   useEffect(() => {
     const editor = editorRef.current;
     if (revealFor === null || !path || loading || !editorReady || !editor) return;
-    const model = editor.getModel();
-    if (!model || model.getValue() !== content) return;
     const line = useFileRevealStore.getState().take(path);
     if (line === null) return;
-    const at = Math.min(Math.max(1, line), model.getLineCount());
-    editor.revealLineInCenter(at);
-    editor.setPosition({ lineNumber: at, column: 1 });
-    editor.setSelection({ startLineNumber: at, startColumn: 1, endLineNumber: at, endColumn: model.getLineMaxColumn(at) });
+    editor.revealLine(line);
   }, [revealFor, path, loading, editorReady, content]);
 
   const dirty = content !== originalContent;
@@ -102,6 +96,8 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
       return;
     }
     let cancelled = false;
+    editorRef.current = null;
+    setEditorReady(false);
     setLoading(true);
     setLoadError(null);
     setMedia(null);
@@ -214,9 +210,9 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
         e.stopPropagation();
         void handleSave();
       } else if (e.key === "Escape" && !embedded) {
-        // Don't swallow Esc if Monaco has a dialog open (find/replace
-        // widget). Cheap heuristic: only close when the focused
-        // element is the editor itself or outside.
+        // Don't swallow Esc if CodeMirror's find/replace panel has focus.
+        const active = document.activeElement;
+        if (active instanceof Element && active.closest(".cm-panel")) return;
         e.preventDefault();
         e.stopPropagation();
         handleClose();
@@ -377,37 +373,20 @@ export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onCl
               </div>
             }
           >
-            <MonacoEditor
+            <CodeEditor
               path={path}
               value={content}
               language={guessLanguage(path)}
-              theme={theme === "dark" ? "feynest-dark" : "feynest-light"}
-              onChange={(v) => setContent(v ?? "")}
-              onMount={(editor, monaco) => {
-                editorRef.current = editor;
+              theme={theme === "dark" ? "dark" : "light"}
+              fontSize={13}
+              lineHeight={20}
+              paddingTop={12}
+              paddingBottom={12}
+              onChange={(v) => setContent(v)}
+              onSave={() => void handleSave()}
+              onReady={(handle) => {
+                editorRef.current = handle;
                 setEditorReady(true);
-                // Re-register Cmd+S inside Monaco so the editor's
-                // default "show keybindings" shortcut (Cmd+K-chain)
-                // doesn't intercept save-style chords.
-                editor.addCommand(
-                  monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
-                  () => void handleSave(),
-                );
-              }}
-              options={{
-                fontFamily: '"Geist Mono", monospace',
-                fontSize: 13,
-                lineHeight: 20,
-                minimap: { enabled: false },
-                scrollBeyondLastLine: false,
-                renderLineHighlight: "gutter",
-                automaticLayout: true,
-                tabSize: 2,
-                wordWrap: "off",
-                smoothScrolling: true,
-                cursorSmoothCaretAnimation: "on",
-                padding: { top: 12, bottom: 12 },
-                bracketPairColorization: { enabled: true },
               }}
             />
           </Suspense>

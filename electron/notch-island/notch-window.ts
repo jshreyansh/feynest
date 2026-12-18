@@ -388,38 +388,47 @@ export class NotchIslandController {
   }
 
   /**
-   * Lightweight global cursor hit-tester (45ms, active ONLY while the island is visible).
-   * Gives native Sikemux / TopDawg ergonomics:
-   * - Everywhere outside the black liquid island shape is 100% click-through.
-   * - Brushing the physical MacBook notch smoothly springs the island open.
-   * - Leaving the open island (when not typing) gently springs it back into the notch.
+   * Adaptive global cursor hit-tester (active ONLY while the island is visible):
+   * 45ms when expanded/peeking or when the cursor is near the top bar, relaxing
+   * to 200ms while resting as a collapsed pill away from the top edge.
    */
   private startCursorWatch(): void {
     if (this.cursorTimer || process.platform !== "darwin") return;
-    this.cursorTimer = setInterval(() => this.pollCursor(), 45);
+    this.scheduleNextCursorPoll(45);
+  }
+
+  private scheduleNextCursorPoll(delayMs: number): void {
+    if (this.disposed) return;
+    this.cursorTimer = setTimeout(() => {
+      this.cursorTimer = null;
+      const nextMs = this.pollCursor();
+      if (nextMs !== null && !this.disposed) {
+        this.scheduleNextCursorPoll(nextMs);
+      }
+    }, delayMs);
   }
 
   private stopCursorWatch(): void {
     if (this.cursorTimer) {
-      clearInterval(this.cursorTimer);
+      clearTimeout(this.cursorTimer);
       this.cursorTimer = null;
     }
     this.clearHoverTimers();
   }
 
-  private pollCursor(): void {
-    if (this.disposed || !this.win || this.win.isDestroyed()) return;
+  private pollCursor(): number | null {
+    if (this.disposed || !this.win || this.win.isDestroyed()) return null;
     const surface = this.focusController.getSurface();
     if (surface === "hidden") {
       this.stopCursorWatch();
-      return;
+      return null;
     }
 
     let pt: { x: number; y: number };
     try {
       pt = screen.getCursorScreenPoint();
     } catch {
-      return;
+      return 200;
     }
 
     const hasActivity = (this.lastSnapshot?.runningCount ?? 0) > 0 || (this.lastSnapshot?.urgentCount ?? 0) > 0;
@@ -442,7 +451,7 @@ export class NotchIslandController {
             this.cursorDisplayCandidateId = null;
             this.cursorDisplaySince = 0;
             this.reconcileGeometry({ cursorDisplayId: cursorDisplay.id });
-            return;
+            return 45;
           }
         } else {
           this.cursorDisplayCandidateId = null;
@@ -491,7 +500,7 @@ export class NotchIslandController {
         clearTimeout(this.hoverOpenTimer);
         this.hoverOpenTimer = null;
       }
-      return;
+      return inHoverZone || pt.y <= r.y + 140 ? 45 : 200;
     }
 
     // Expanded ("drawer") or urgent ("peek"):
@@ -533,6 +542,7 @@ export class NotchIslandController {
         }, 450);
       }
     }
+    return 45;
   }
 
   private scheduleNativeProbe(force: boolean): void {

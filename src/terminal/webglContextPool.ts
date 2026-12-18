@@ -13,7 +13,8 @@ interface PoolEntry {
   lastUsed: number;
 }
 
-const MAX_CONTEXTS = 16;
+export const MAX_WEBGL_CONTEXTS = 8;
+const MAX_CONTEXTS = MAX_WEBGL_CONTEXTS;
 const WEBGL_NOTIFICATION_THROTTLE_MS = 60_000;
 const WEBGL_UNAVAILABLE_NOTICE_KEY = "tc:webgl-unavailable-notice-at";
 const WEBGL_CONTEXT_LOST_NOTICE_KEY = "tc:webgl-context-lost-notice-at";
@@ -228,6 +229,10 @@ export function acquireWebGL(terminalId: string, xterm: Terminal): boolean {
     notifyWebGLFallbackHint("unavailable");
     return false;
   }
+}
+
+export function getWebGLPoolSize(): number {
+  return entries.size;
 }
 
 export function releaseWebGL(terminalId: string): void {

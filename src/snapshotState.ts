@@ -109,7 +109,8 @@ export function buildSnapshotState(): MultiCanvasWorkspaceSnapshot {
 
 export function snapshotState(): string {
   const startedAt = performance.now();
-  const serialized = JSON.stringify(buildSnapshotState(), null, 2);
+  // Compact JSON cuts state.json size & stringify/IPC/parse cost nearly in half.
+  const serialized = JSON.stringify(buildSnapshotState());
   logSlowRendererPath("snapshotState.serialize", startedAt, {
     thresholdMs: 20,
     details: { bytes: serialized.length },

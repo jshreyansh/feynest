@@ -442,6 +442,11 @@ if (isDev && /^\d{4,5}$/.test(process.env.FEYNEST_DEV_UI_CDP_PORT ?? "")) {
 // occlusion is verified. PTY output no longer disables background throttling,
 // so hidden/minimized windows can rest independently of running agents.
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+// Cap Chromium's disposable HTTP and media disk caches per session/partition
+// so multi-profile browser Partitions don't grow unbounded into gigabytes.
+// Cookies, localStorage, and IndexedDB are unaffected.
+app.commandLine.appendSwitch("disk-cache-size", String(128 * 1024 * 1024));
+app.commandLine.appendSwitch("media-cache-size", String(64 * 1024 * 1024));
 // Development only: also keep timers and rendering at full rate in the
 // background, so a recording or test runs as if in front.
 if (isDev && process.env.FEYNEST_DEV_RECORDING === "1") {
@@ -2961,7 +2966,10 @@ const agentSleeper = new AgentSleeper({
   launchFor: async (terminalId) => {
     const win = mainWindow;
     if (!win || win.isDestroyed()) return null;
-    return (await win.webContents.executeJavaScript(`window.__tcApi?.sleepLaunchFor?.(${JSON.stringify(terminalId)}) ?? null`)) as Record<string, unknown> | null;
+    const liveSessionId = telemetryService.getTerminalSnapshot(terminalId)?.session_id ?? null;
+    return (await win.webContents.executeJavaScript(
+      `window.__tcApi?.sleepLaunchFor?.(${JSON.stringify(terminalId)}, ${JSON.stringify(liveSessionId)}) ?? null`,
+    )) as Record<string, unknown> | null;
   },
   sleep: (ptyId, launch, quietSince) =>
     ptyManager.sleep(ptyId, () => prepareTerminalLaunch({ ...(launch as unknown as TerminalCreateRequest) }), quietSince),
@@ -3400,6 +3408,22 @@ function setupIpc() {
   );
 
 
+  // Stagger redraw nudges across concurrent terminal attaches (e.g. returning
+  // to a heavy workdesk) so multiple TUI agents don't repaint on the same frame.
+  let attachRedrawSlot = 0;
+  let attachRedrawResetTimer: ReturnType<typeof setTimeout> | null = null;
+  function nextAttachRedrawDelay(): number {
+    const delay = 50 + attachRedrawSlot * 40;
+    attachRedrawSlot += 1;
+    if (attachRedrawResetTimer) clearTimeout(attachRedrawResetTimer);
+    attachRedrawResetTimer = setTimeout(() => {
+      attachRedrawSlot = 0;
+      attachRedrawResetTimer = null;
+    }, 1000);
+    attachRedrawResetTimer.unref?.();
+    return delay;
+  }
+
   // A tile in a new page (reopened window, reload, crash) finds the process
   // it already has instead of starting another (T-22). Only by its own tile
   // id, only from the app's window; nothing is started here.
@@ -3421,8 +3445,13 @@ function setupIpc() {
     const sessionId = telemetryService.getTerminalSnapshot(terminalId)?.session_id ?? null;
     const asleep = ptyManager.isAsleep(ptyId);
     dbg(`terminal:attach terminalId=${terminalId} => ptyId=${ptyId} pid=${pid ?? "null"} replayChars=${replay.length}${asleep ? " (asleep)" : ""}`);
-    // After the reply, so the page is listening when the program redraws.
-    setTimeout(() => ptyManager.redraw(ptyId), 50);
+    // Only nudge a redraw for awake terminals whose replay was truncated or
+    // that are running an alternate-screen TUI, and stagger concurrent attaches
+    // so returning to a heavy workdesk doesn't trigger a redraw storm.
+    if (!asleep && ptyManager.needsRedraw(ptyId)) {
+      const delayMs = nextAttachRedrawDelay();
+      setTimeout(() => ptyManager.redraw(ptyId), delayMs);
+    }
     return { ptyId, pid, replay, size: ptyManager.getSize(ptyId) ?? null, sessionId, asleep };
   });
 
@@ -3436,6 +3465,7 @@ function setupIpc() {
       throw new Error("Invalid terminal id");
     }
     const ptyId = ptyManager.findByTerminal(terminalId);
+    telemetryService.detachSessionSource(terminalId);
     if (ptyId === undefined) return;
     dbg(`terminal:destroy-by-terminal terminalId=${terminalId} => ptyId=${ptyId}`);
     await ptyManager.destroy(ptyId);
@@ -5344,7 +5374,7 @@ function setupIpc() {
   });
 
   ipcMain.handle("state:save", (_event, state: unknown) => {
-    statePersistence.save(state);
+    return statePersistence.saveAsync(state);
   });
 
   ipcMain.handle("snapshots:list", () => {
@@ -5367,7 +5397,7 @@ function setupIpc() {
         body: unknown;
       },
     ) => {
-      return snapshotHistory.append(args);
+      return snapshotHistory.appendAsync(args);
     },
   );
 
