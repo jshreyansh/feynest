@@ -67,6 +67,7 @@ import { useNotes, openNote } from "../board/notes";
 import { focusCanvasNode } from "../board/canvasGuide";
 import { searchCanvasNotes, type CanvasNoteSearchHit } from "../../shared/canvas-guide";
 import { NavNotes } from "./NavNotes";
+import { foldedFolderLiveCount, partitionQuietWorktrees } from "./worktreeQuietModel";
 
 /**
  * The navigator: the manager, Tasks, then every chat on the workdesk by
@@ -518,7 +519,18 @@ export function ChatList() {
                   </span>
                 )}
                 {git && primary?.name && <span className="tc-mono max-w-[36%] shrink truncate text-[11px] text-[var(--text-muted)] transition-opacity duration-quick group-hover:opacity-0">{primary.name}</span>}
-                {dot && <Dot kind={dot} />}
+                {(() => {
+                  const liveCount = foldedFolderLiveCount(open, folder.live.length);
+                  if (liveCount !== null) {
+                    return (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-[var(--text-muted)]">
+                        {dot && <Dot kind={dot} />}
+                        <span>{liveCount}</span>
+                      </span>
+                    );
+                  }
+                  return dot ? <Dot kind={dot} /> : null;
+                })()}
               </button>
               {/* Start something in this folder: a chat, a terminal, a worktree. */}
               {project && <FolderAddMenu project={project} git={git === true} buttonClassName="right-7" />}
@@ -1625,85 +1637,148 @@ function Worktrees({
 }) {
   const t = useT();
   const folderConfig = useFolderConfigStore((s) => s.getCached(project.path));
-  const others = project.worktrees.filter((w) => !w.isPrimary);
+  const others = useMemo(() => project.worktrees.filter((w) => !w.isPrimary), [project.worktrees]);
+  const [idleOpen, setIdleOpen] = useState(false);
+  const [changedPaths, setChangedPaths] = useState<Set<string>>(() => new Set());
+  const pathKey = others.map((w) => w.path).join("\n");
+
+  useEffect(() => {
+    const diffApi = window.feynest?.project?.diff;
+    const paths = pathKey ? pathKey.split("\n") : [];
+    if (!diffApi || paths.length === 0) {
+      setChangedPaths(new Set());
+      return;
+    }
+    let live = true;
+    const readAll = () => {
+      void Promise.all(
+        paths.map(async (p) => {
+          try {
+            const r = await diffApi(p);
+            return [p, r.files.length > 0] as const;
+          } catch {
+            return [p, false] as const;
+          }
+        }),
+      ).then((pairs) => {
+        if (!live) return;
+        setChangedPaths(new Set(pairs.filter(([, changed]) => changed).map(([p]) => p)));
+      });
+    };
+    readAll();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = window.feynest?.fs?.onDirChanged?.((changed) => {
+      if (!paths.some((p) => changed.startsWith(p))) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(readAll, 800);
+    });
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+      off?.();
+    };
+  }, [pathKey]);
+
+  const { active, idle } = useMemo(
+    () => partitionQuietWorktrees(others, changedPaths),
+    [others, changedPaths],
+  );
+
   if (others.length === 0) return null;
+
+  const renderWorktreeRow = (w: WorktreeData) => {
+    const port = allocateWorktreePort(project.path, w.path, false);
+    return (
+      <div
+        key={w.id}
+        className="group relative"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onOpenMenu({ x: e.clientX, y: e.clientY }, w);
+        }}
+      >
+        <NavRow
+          small
+          icon={
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+              <circle cx="5" cy="3.5" r="1.5" />
+              <circle cx="5" cy="12.5" r="1.5" />
+              <circle cx="11" cy="5.5" r="1.5" />
+              <path d="M5 5v6M11 7c0 2.5-6 2-6 4" />
+            </svg>
+          }
+          label={w.name}
+          title={`${w.path} (FEYNEST_PORT=${port})`}
+          selected={false}
+          onClick={() => openFolderTool({ kind: "changes", path: w.path })}
+          trailing={
+            <span className="flex shrink-0 items-center gap-1 pr-0 transition-opacity duration-quick group-hover:opacity-0">
+              {w.terminals.length > 0 && (
+                <span className="text-[11px] text-[var(--text-muted)]">{w.terminals.length}</span>
+              )}
+            </span>
+          }
+        />
+        <button
+          type="button"
+          title={`Start chat in ${w.name}`}
+          aria-label={`Start chat in ${w.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            const def = resolveDefaultAgentLaunch(folderConfig?.defaultAgent ?? null);
+            const where = {
+              projectId: project.id,
+              worktreeId: w.id,
+              label: `${project.name} · ${w.name}`,
+            };
+            if (def) startWorker(def.entry, where, def.profile, def.customAgent);
+            else startWorker(dockEntry("claude"), where);
+          }}
+          className="tc-sq-sm absolute right-7 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+        >
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <path d="M8 3v10M3 8h10" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          title={`Worktree actions for ${w.name}`}
+          aria-label={`Worktree actions for ${w.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            onOpenMenu({ x: rect.left, y: rect.bottom + 4 }, w);
+          }}
+          className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <circle cx="3.5" cy="8" r="1.2" />
+            <circle cx="8" cy="8" r="1.2" />
+            <circle cx="12.5" cy="8" r="1.2" />
+          </svg>
+        </button>
+      </div>
+    );
+  };
+
   return (
     <>
       <div className="tc-eyebrow px-2 pb-0.5 pt-2">{t.nav_worktrees}</div>
-      {others.map((w) => {
-        const port = allocateWorktreePort(project.path, w.path, false);
-        return (
-          <div
-            key={w.id}
-            className="group relative"
-            onContextMenu={(e) => {
-              e.preventDefault();
-              onOpenMenu({ x: e.clientX, y: e.clientY }, w);
-            }}
+      {active.map(renderWorktreeRow)}
+      {idle.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={idleOpen}
+            onClick={() => setIdleOpen((v) => !v)}
+            className="tc-sq-ctl flex h-7 w-full items-center gap-1.5 px-2 text-left text-[12px] text-[var(--text-muted)] transition-colors duration-instant hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)] hover:text-[var(--text-secondary)]"
           >
-            <NavRow
-              small
-              icon={
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-                  <circle cx="5" cy="3.5" r="1.5" />
-                  <circle cx="5" cy="12.5" r="1.5" />
-                  <circle cx="11" cy="5.5" r="1.5" />
-                  <path d="M5 5v6M11 7c0 2.5-6 2-6 4" />
-                </svg>
-              }
-              label={w.name}
-              title={`${w.path} (FEYNEST_PORT=${port})`}
-              selected={false}
-              onClick={() => openFolderTool({ kind: "changes", path: w.path })}
-              trailing={
-                <span className="flex shrink-0 items-center gap-1 pr-0 transition-opacity duration-quick group-hover:opacity-0">
-                  {w.terminals.length > 0 && (
-                    <span className="text-[11px] text-[var(--text-muted)]">{w.terminals.length}</span>
-                  )}
-                </span>
-              }
-            />
-            <button
-              type="button"
-              title={`Start chat in ${w.name}`}
-              aria-label={`Start chat in ${w.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                const def = resolveDefaultAgentLaunch(folderConfig?.defaultAgent ?? null);
-                const where = {
-                  projectId: project.id,
-                  worktreeId: w.id,
-                  label: `${project.name} · ${w.name}`,
-                };
-                if (def) startWorker(def.entry, where, def.profile, def.customAgent);
-                else startWorker(dockEntry("claude"), where);
-              }}
-              className="tc-sq-sm absolute right-7 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
-            >
-              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                <path d="M8 3v10M3 8h10" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              title={`Worktree actions for ${w.name}`}
-              aria-label={`Worktree actions for ${w.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                const rect = e.currentTarget.getBoundingClientRect();
-                onOpenMenu({ x: rect.left, y: rect.bottom + 4 }, w);
-              }}
-              className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
-            >
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <circle cx="3.5" cy="8" r="1.2" />
-                <circle cx="8" cy="8" r="1.2" />
-                <circle cx="12.5" cy="8" r="1.2" />
-              </svg>
-            </button>
-          </div>
-        );
-      })}
+            <Chevron open={idleOpen} />
+            <span className="min-w-0 flex-1 truncate">{t.nav_idle_worktrees(idle.length)}</span>
+          </button>
+          {idleOpen && idle.map(renderWorktreeRow)}
+        </>
+      )}
     </>
   );
 }

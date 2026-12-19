@@ -2529,4 +2529,5 @@ export const zh = {
   nav_note_unsettle: "恢复",
   nav_note_settle_stack: "沉淀整组",
   nav_note_unsettle_stack: "恢复整组",
+  nav_idle_worktrees: (n: number) => `${n} 个空闲工作树`,
 } as const;

@@ -2591,6 +2591,7 @@ export const en = {
   nav_note_unsettle: "Restore",
   nav_note_settle_stack: "Settle stack",
   nav_note_unsettle_stack: "Restore stack",
+  nav_idle_worktrees: (n: number) => (n === 1 ? "1 idle worktree" : `${n} idle worktrees`),
 } as const;
 
 export type TranslationKey = keyof typeof en;
