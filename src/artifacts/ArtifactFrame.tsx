@@ -35,8 +35,6 @@ export function ArtifactFrame({ artifact, stamp, version, className }: { artifac
       ref={ref as React.Ref<HTMLElement>}
       src={src}
       partition={ARTIFACT_PARTITION}
-      // Links that open a window reach main's handler, which opens http(s) in the browser and nothing else.
-      {...({ allowpopups: "true" } as Record<string, string>)}
       className={className ?? "h-full w-full"}
       data-artifact-frame={artifact.key}
       style={{ border: "none", backgroundColor: theme === "light" ? "#ffffff" : "#1a1918", colorScheme: "normal" }}

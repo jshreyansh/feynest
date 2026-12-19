@@ -71,6 +71,11 @@ export async function agent(bridgePath, env) {
   await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "browser-e2e", version: "0" } });
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
   return {
+    async listTools() {
+      const res = await rpc("tools/list", {});
+      if (res.error) throw new Error(JSON.stringify(res.error));
+      return res.result.tools;
+    },
     async call(name, args = {}) {
       const res = await rpc("tools/call", { name, arguments: args });
       const content = res.result?.content ?? [];

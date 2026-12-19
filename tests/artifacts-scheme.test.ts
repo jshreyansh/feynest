@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { ARTIFACT_SCHEMA, artifactPageUrl } from "../shared/artifacts";
 import { artifactKey, createArtifact, setAllowInternet } from "../electron/artifact-store";
+import { guardArtifactContents } from "../electron/artifact-navigation";
 import {
   ArtifactService,
   artifactRequestAllowed,
@@ -17,6 +18,29 @@ import {
 function tmp(): string {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "artifact-scheme-")));
 }
+
+test("artifact navigation and popups never send scripts to the external browser", () => {
+  const key = "a".repeat(24);
+  const handlers = new Map<string, (e: { preventDefault(): void }, url: string) => void>();
+  let popup: ((details: { url: string }) => { action: string }) | undefined;
+  guardArtifactContents({
+    isDestroyed: () => false,
+    getURL: () => `feynest-artifact://${key}/index.html`,
+    on: (name: string, handler: any) => handlers.set(name, handler),
+    setWindowOpenHandler: (handler: any) => { popup = handler; },
+  } as any);
+  for (const name of ["will-navigate", "will-redirect"]) {
+    for (const url of ["https://example.com/leak", "http://127.0.0.1/ping", "file:///etc/hosts", `feynest-artifact://${"b".repeat(24)}/index.html`]) {
+      let blocked = false;
+      handlers.get(name)!({ preventDefault: () => { blocked = true; } }, url);
+      assert.equal(blocked, true, `${name}: ${url}`);
+      assert.deepEqual(popup!({ url }), { action: "deny" });
+    }
+    let blocked = false;
+    handlers.get(name)!({ preventDefault: () => { blocked = true; } }, `feynest-artifact://${key}/page.html`);
+    assert.equal(blocked, false);
+  }
+});
 
 const headers = (h: Record<string, string> = {}) => ({ get: (n: string) => h[n.toLowerCase()] ?? null });
 

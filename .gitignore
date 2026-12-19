@@ -38,6 +38,9 @@ docs/plans/
 # Playwright MCP artifacts
 .playwright-mcp/
 
+# Local artifact E2E screenshots and result manifests
+/test-results/artifacts-phase1/
+
 # Debug snapshots
 git-harness-snapshot.md
 

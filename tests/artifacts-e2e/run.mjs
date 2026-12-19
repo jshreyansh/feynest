@@ -6,7 +6,7 @@
 // checked; and screenshots of the tile, the full view and the page are taken
 // in dark and light.
 //
-//   node tests/artifacts-e2e/run.mjs [--keep] [--out <dir>]
+//   node tests/artifacts-e2e/run.mjs [--keep] [--skip-trash] [--out <dir>]
 //
 // It starts its own Feynest (own home, data, ports) from this checkout, so a
 // dev app or the installed one is never touched. The agent is the built tool
@@ -24,6 +24,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "../..");
 const BRIDGE = join(ROOT, "feynest-bridge/dist/feynest-bridge.js");
 const keep = process.argv.includes("--keep");
+const skipTrash = process.argv.includes("--skip-trash");
 const outArg = process.argv.indexOf("--out");
 
 const results = [];
@@ -92,6 +93,8 @@ async function main() {
     throw e;
   });
   const [apiPort, , auth] = readFileSync(portFile, "utf8").trim().split("\n");
+  await ui(`(window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), true)`);
+  await until("onboarding dismissed", () => ui(`!document.querySelector('.tc-onboarding')`), 10_000);
   const api = async (method, path, body) => {
     const res = await fetch(`http://127.0.0.1:${apiPort}${path}`, { method, headers: { "content-type": "application/json", Authorization: `Bearer ${auth}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const text = await res.text();
@@ -126,6 +129,8 @@ async function main() {
 
   // 1. The tools.
   section("The agent's tools");
+  const names = (await A.listTools()).map((t) => t.name);
+  check("all four artifact tools exist, with no publish or export tool", ["create_artifact", "update_artifact", "get_artifact", "screenshot_artifact"].every((n) => names.includes(n)) && !names.some((n) => /publish|export.*artifact|artifact.*export/i.test(n)));
   const tools = await A.call("get_artifact", {});
   check("get_artifact answers with no artifacts yet", !tools.isError, tools.text);
   let r = await A.call("create_artifact", {
@@ -172,7 +177,7 @@ async function main() {
 
   r = await A.call("get_artifact", { artifact: "Coastal survey · Q4" });
   const got = briefOf(r);
-  check("get_artifact reads it back: files, versions, offline", !r.isError && got?.files?.length >= 10 && got?.versions?.length === 1 && got?.internet === false && got?.published === false, r.text.slice(0, 300));
+  check("get_artifact reads it back: files, versions, offline", !r.isError && got?.files?.length >= 10 && got?.versions?.length === 1 && got?.internet === "blocked" && got?.published === false, r.text.slice(0, 300));
 
   // 2. Inside the sandbox.
   section("The page inside");
@@ -188,7 +193,7 @@ async function main() {
   check("it has no Node and no Feynest API", probed.nodeRequire === "absent" && probed.feynestApi === "absent", JSON.stringify(probed));
   const opened = await page(`(() => { const w = window.open("http://127.0.0.1:${hitPort}/popup"); return w === null; })()`);
   await wait(800);
-  check("it can't open a window into the app", opened === true, String(opened));
+  check("it can't open a window or send a popup to the browser", opened === true && hitLog.length === 0, JSON.stringify({ opened, hitLog }));
   await page(`(location.href = "http://127.0.0.1:${hitPort}/nav", true)`).catch(() => null);
   await wait(1200);
   const stillHere = await page("location.protocol").catch(() => null);
@@ -197,12 +202,12 @@ async function main() {
   check("its video plays and its 3D model draws", media1?.w === 1920 && media1?.tris > 1000, JSON.stringify(media1));
 
   section("Allow internet");
-  await ui(`window.feynest.artifacts.setAllowInternet(${JSON.stringify(key)}, true).then(() => ${mod("/src/stores/artifactsStore.ts")}.useArtifactsStore.getState().refresh(${JSON.stringify(key)}))`);
+  await ui(`(async () => { await window.feynest.artifacts.setAllowInternet(${JSON.stringify(key)}, true); await ${mod("/src/stores/artifactsStore.ts")}.useArtifactsStore.getState().refresh(${JSON.stringify(key)}); return true; })()`);
   await wait(1500);
   const online = await until("the page, online", async () => { const p = await page("window.__probe ?? null").catch(() => null); return p && p.internet === "reached" ? p : null; }, 30_000).catch(() => null);
   check("with it on, the page reaches the internet", !!online && hitLog.includes("/ping"), JSON.stringify({ online, hitLog }));
   check("but still not the disk", online?.disk === "blocked", JSON.stringify(online));
-  await ui(`window.feynest.artifacts.setAllowInternet(${JSON.stringify(key)}, false).then(() => ${mod("/src/stores/artifactsStore.ts")}.useArtifactsStore.getState().refresh(${JSON.stringify(key)}))`);
+  await ui(`(async () => { await window.feynest.artifacts.setAllowInternet(${JSON.stringify(key)}, false); await ${mod("/src/stores/artifactsStore.ts")}.useArtifactsStore.getState().refresh(${JSON.stringify(key)}); return true; })()`);
   const before = hitLog.length;
   await wait(1500);
   const off = await until("the page, offline again", async () => { const p = await page("window.__probe ?? null").catch(() => null); return p && p.internet === "blocked" ? p : null; }, 30_000).catch(() => null);
@@ -267,6 +272,7 @@ async function main() {
   // Screenshots: the page, the full view and the tile, dark and light.
   const shot = async (name) => {
     await wait(1800);
+    if (await ui(`!!document.querySelector('.tc-onboarding, [aria-modal="true"], [role=alertdialog]')`)) throw new Error("A modal is covering the screenshot");
     const res = await cdp(cdpPort, MAIN, "Page.captureScreenshot", { format: "png" });
     if (res?.data) writeFileSync(join(shots, `${name}.png`), Buffer.from(res.data, "base64"));
     return !!res?.data;
@@ -288,6 +294,16 @@ async function main() {
   }
   await theme("dark");
 
+  await openPage(null);
+  await ui(`(${card("Coastal survey · Q4")}.querySelector('[data-artifact-open]').click(), true)`);
+  check("the card's Open action opens the full view", !!(await until("Open from the card", () => ui(`!!document.querySelector('[data-artifact-full] webview') || null`), 10_000).catch(() => null)));
+  await closePane();
+  await openPage(null);
+  await ui(`(${card("Field notes")}.querySelector('[data-artifact-canvas]').click(), true)`);
+  check("Show on canvas places a tile for an external artifact", !!(await until("the external artifact tile", () => ui(`(async () => Object.values(${mod("/src/stores/fileTileStore.ts")}.useFileTileStore.getState().tiles).some((t) => t.path === ${JSON.stringify(join(ext, "artifact.json"))}))()`), 10_000).catch(() => null)));
+  check("Show on canvas closes the page so the tile is visible", !(await ui(`!!document.querySelector('[data-artifacts-page]')`)));
+  await closePane();
+
   // The full view's versions and switch, as the person sees them.
   await openFull();
   const versions = await until("the versions list", () => ui(`document.querySelectorAll('[data-artifact-version]').length || null`), 10_000).catch(() => 0);
@@ -305,17 +321,19 @@ async function main() {
   check("opening it on a folder picks that place", scoped === "workdesk", String(scoped));
 
   // Move to Trash, with the in-app confirm.
-  section("Move to Trash");
-  await openPage(null);
-  await until("the cards", () => ui(`document.querySelectorAll('[data-artifact-card]').length === 4 || null`), 10_000);
-  await ui(`(${card("Field notes")}.querySelector('[data-artifact-more]').click(), true)`);
-  await ui(`(document.querySelector('[data-artifact-trash]')?.click(), true)`);
-  const confirmText = await until("the confirm", () => ui(`[...document.querySelectorAll('[role=dialog], [role=alertdialog]')].map((d) => d.textContent).find((t) => t.includes("Trash")) ?? null`), 5_000).catch(() => null);
-  check("it asks first, in the app", !!confirmText, String(confirmText));
-  await ui(`([...document.querySelectorAll('[role=dialog] button, [role=alertdialog] button')].find((b) => b.textContent.trim() === "Move to Trash")?.click(), true)`);
-  const gone = await until("the card gone", () => ui(`document.querySelectorAll('[data-artifact-card]').length === 3 || null`), 10_000).catch(() => null);
-  check("after the yes, it goes to the Trash and off the page", !!gone && !existsSync(ext) && existsSync(join(trash, "field-notes")));
-  await closePane();
+  if (!skipTrash) {
+    section("Move to Trash");
+    await openPage(null);
+    await until("the cards", () => ui(`document.querySelectorAll('[data-artifact-card]').length === 4 || null`), 10_000);
+    await ui(`(${card("Field notes")}.querySelector('[data-artifact-more]').click(), true)`);
+    await ui(`(document.querySelector('[data-artifact-trash]')?.click(), true)`);
+    const confirmText = await until("the confirm", () => ui(`[...document.querySelectorAll('[role=dialog], [role=alertdialog]')].map((d) => d.textContent).find((t) => t.includes("Trash")) ?? null`), 5_000).catch(() => null);
+    check("it asks first, in the app", !!confirmText, String(confirmText));
+    await ui(`([...document.querySelectorAll('[role=dialog] button, [role=alertdialog] button')].find((b) => b.textContent.trim() === "Move to Trash")?.click(), true)`);
+    const gone = await until("the card gone", () => ui(`document.querySelectorAll('[data-artifact-card]').length === 3 || null`), 10_000).catch(() => null);
+    check("after the yes, it goes to the Trash and off the page", !!gone && !existsSync(ext) && existsSync(join(trash, "field-notes")));
+    await closePane();
+  } else console.log("  · Move to Trash skipped (awaiting approval)");
 
   check("the window never reloaded", !/renderer reloaded/.test(log));
 }
@@ -339,6 +357,8 @@ if (!keep) {
 } else console.log(`Kept: ${tmp}`);
 
 const bad = results.filter((r) => !r.ok);
+mkdirSync(shots, { recursive: true });
+writeFileSync(join(shots, "results.json"), JSON.stringify({ results, crashed: crashed ? String(crashed.stack ?? crashed) : null, profile: tmp, skippedTrash: skipTrash }, null, 2));
 if (crashed) console.log(`\nThe run stopped: ${crashed.stack ?? crashed}`);
 console.log(`\n${results.length - bad.length} of ${results.length} checks passed.`);
 process.exit(crashed || bad.length ? 1 : 0);

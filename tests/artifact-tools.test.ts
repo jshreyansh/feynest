@@ -149,6 +149,10 @@ test("get lists the workdesk's artifacts and describes one; screenshot renders i
   assert.equal(one.published, false);
   assert.equal(one.internet, "blocked");
   assert.deepEqual(one.files.map((f: { path: string }) => f.path), ["sales.vl.json"]);
+  assert.equal((await s.tools.find(s.agent, "Chart")).key, made.artifact.key);
+  await s.tools.create(s.agent, { title: "Chart", folder: s.other, files: [{ path: "index.html", text: "other" }] });
+  await assert.rejects(s.tools.find(s.agent, "Chart"), /2 artifacts are called/);
+  assert.equal((await s.tools.find(s.agent, made.artifact.key)).key, made.artifact.key);
   const shot = await s.tools.screenshot(s.agent, { artifact: made.artifact.dir, theme: "light", width: 900 });
   assert.equal(shot.png[1], 0x50);
   assert.deepEqual(s.captured, [{ key: made.artifact.key, theme: "light", width: 900 }]);

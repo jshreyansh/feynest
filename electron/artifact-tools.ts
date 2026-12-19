@@ -100,7 +100,7 @@ export class ArtifactTools {
     return { root: this.deps.service.fallbackRoot(caller.workdesk), where: "Not in a folder" };
   }
 
-  /** The caller's workdesk's artifact named by id, key, folder name or path. */
+  /** The caller's workdesk's artifact named by id, key, title, folder name or path. */
   async find(caller: ToolCaller, ref: unknown): Promise<ArtifactSummary> {
     if (typeof ref !== "string" || !ref.trim()) throw refuse("artifact is required: its id (art_…), its folder's name, or its path");
     const want = ref.trim();
@@ -108,7 +108,7 @@ export class ArtifactTools {
     const byPath = path.isAbsolute(want) ? path.resolve(want.replace(/\/artifact\.json$/, "")) : null;
     const realPath = byPath ? (() => { try { return fs.realpathSync(byPath); } catch { return byPath; } })() : null;
     const hits = all.filter(
-      (a) => a.manifest.id === want || a.key === want || (realPath && a.dir === realPath) || path.basename(a.dir) === want,
+      (a) => a.manifest.id === want || a.key === want || a.manifest.title === want || (realPath && a.dir === realPath) || path.basename(a.dir) === want,
     );
     if (!hits.length) throw refuse(`No artifact ${JSON.stringify(want)} on your workdesk. get_artifact with no artifact lists them.`, 404);
     if (hits.length > 1) throw refuse(`${hits.length} artifacts are called ${JSON.stringify(want)}; name one by its id: ${hits.map((h) => h.manifest.id).join(", ")}`);
