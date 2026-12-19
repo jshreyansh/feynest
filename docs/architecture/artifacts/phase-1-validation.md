@@ -6,16 +6,16 @@ Export, Share, Publish and cloud resources remain outside this phase.
 ## Isolated live run
 
 ```sh
-node tests/artifacts-e2e/run.mjs --keep --skip-trash --out /Users/openclaw/tacit-artifacts/test-results/artifacts-phase1/try5-clean
+node tests/artifacts-e2e/run.mjs --keep --out /Users/openclaw/tacit-artifacts/test-results/artifacts-phase1/try5-complete
 ```
 
-49 of 49 enabled checks passed. The installed Feynest app and any existing dev
+51 of 51 checks passed, with none skipped. The installed Feynest app and any existing dev
 instance were left alone. The harness starts its own app with a separate home,
 user-data directory, workdesk, terminal credential, API port and debugging port.
 Its app process group is stopped when the run ends; `--keep` preserves fixtures.
 
 Through the actual MCP bridge, an agent created a report with six generated JPEG
-images, a 1080p H.264 video, local chart data and a binary glTF model (32.3 MB of
+images, a 1080p H.264 video, local chart data and a binary glTF model (32.1 MB of
 generated source media), plus standalone Vega-Lite and 3D artifacts. The run
 checked all four artifact tools and confirmed the tool list has no publish or
 artifact export tool.
@@ -35,18 +35,18 @@ Checks included:
   Open, Show on canvas and Reveal in Finder (the latter recorded by a test stub).
 - Full-view version list and internet switch.
 
-**Pending:** the live Move to Trash confirmation and simulated Trash move.
-Skipped with `--skip-trash` while task approval `f7149c9380` is pending, as the
-task explicitly requires approval before deleting. The unskipped harness stubs
-`shell.trashItem` to rename only its generated fixture into a `trash/` directory
-inside its isolated profile; it never uses the person's Finder or system Trash.
+The user approved the fixture Trash step (approval `f7149c9380`). The live test
+verified the app asks for confirmation, then the generated Field notes fixture
+moves and disappears from the listing. The harness stubs `shell.trashItem` to
+rename only that fixture into a `trash/` directory inside its isolated profile;
+it never uses the person's Finder or system Trash.
 
 ## Screenshots
 
 All six were inspected: no onboarding/confirmation overlay, readable chrome,
 correct dark/light surfaces, rendered report, chart and 3D model.
 
-Local evidence directory: `test-results/artifacts-phase1/try5-clean/` (ignored by git).
+Local evidence directory: `test-results/artifacts-phase1/try5-complete/` (ignored by git).
 
 | View | Dark | Light |
 |---|---|---|
