@@ -77,25 +77,30 @@ test("partitionBrowserCardsForMount mounts visible, projected, connected, and al
 
 /* ---------- Bounded, downscaled browser snapshots ---------- */
 
-test("encodeBrowserThumbnail downscales wide images and prefers JPEG when available", () => {
+test("encodeBrowserThumbnail downscales wide images via toDataURL without calling Node-Buffer NativeImage methods", () => {
   let resizedTo: number | undefined;
-  const img: CapturableImage = {
+  let calledToJpeg = false;
+  const img = {
     isEmpty: () => false,
     getSize: () => ({ width: 1600, height: 1200 }),
-    resize(opts) {
+    resize(opts: { width?: number; height?: number; quality?: "good" | "better" | "best" }) {
       resizedTo = opts.width;
       return {
         isEmpty: () => false,
-        toJPEG: () => new Uint8Array([0xff, 0xd8, 0xff]),
-        toDataURL: () => "data:image/png;base64,FALLBACK",
+        toJPEG: () => {
+          calledToJpeg = true;
+          throw new Error("NativeImage.toJPEG crashes sandboxed renderers with SIGTRAP");
+        },
+        toDataURL: () => "data:image/png;base64,RESIZED",
       };
     },
     toDataURL: () => "data:image/png;base64,RAW",
-  };
+  } as CapturableImage;
 
   const url = encodeBrowserThumbnail(img, 640);
   assert.equal(resizedTo, 640);
-  assert.ok(url?.startsWith("data:image/jpeg;base64,"));
+  assert.equal(calledToJpeg, false);
+  assert.equal(url, "data:image/png;base64,RESIZED");
 
   const empty: CapturableImage = { isEmpty: () => true, toDataURL: () => "" };
   assert.equal(encodeBrowserThumbnail(empty), null);

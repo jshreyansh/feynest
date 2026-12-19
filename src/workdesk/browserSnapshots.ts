@@ -3,8 +3,6 @@ import { getBrowserWebview } from "../canvas/browserWebviewRegistry";
 
 /** Max width for overview preview thumbnails (px). */
 export const BROWSER_THUMBNAIL_MAX_WIDTH = 640;
-/** JPEG quality (0–100) for compact overview thumbnails. */
-const BROWSER_THUMBNAIL_JPEG_QUALITY = 75;
 /** Max concurrent `capturePage()` calls per round so overview doesn't spike GPU/IPC. */
 export const BROWSER_CAPTURE_CONCURRENCY = 2;
 
@@ -12,20 +10,19 @@ export interface CapturableImage {
   isEmpty(): boolean;
   getSize?(): { width: number; height: number };
   resize?(options: { width?: number; height?: number; quality?: "good" | "better" | "best" }): CapturableImage;
-  toJPEG?(quality: number): Uint8Array;
   toDataURL(): string;
 }
 
-function uint8ToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-/** Downscales a captured page image and encodes it as a compact data URL. */
+/**
+ * Downscales a captured page image and encodes it as a data URL.
+ *
+ * IMPORTANT: Never call `toJPEG()`, `toPNG()`, or `toBitmap()` on a `NativeImage`
+ * inside Electron's renderer (`contextIsolation: true, nodeIntegration: false`):
+ * those methods allocate a Node `Buffer` via `node::Buffer::Copy().ToLocalChecked()`
+ * without a Node environment and fatally crash the renderer (`SIGTRAP` /
+ * `V8 error: Empty MaybeLocal (v8::ToLocalChecked)`), which `try/catch` cannot catch.
+ * `resize()` + `toDataURL()` only allocates V8 strings and is safe in sandboxed renderers.
+ */
 export function encodeBrowserThumbnail(
   image: CapturableImage,
   maxWidth = BROWSER_THUMBNAIL_MAX_WIDTH,
@@ -36,17 +33,9 @@ export function encodeBrowserThumbnail(
     size && size.width > maxWidth && typeof image.resize === "function"
       ? image.resize({ width: maxWidth, quality: "good" })
       : image;
-  if (typeof target.toJPEG === "function" && typeof btoa === "function") {
-    try {
-      const jpeg = target.toJPEG(BROWSER_THUMBNAIL_JPEG_QUALITY);
-      if (jpeg && jpeg.length > 0) {
-        return `data:image/jpeg;base64,${uint8ToBase64(jpeg)}`;
-      }
-    } catch {
-      // Fall back to PNG data URL if JPEG encoding fails.
-    }
-  }
-  return target.toDataURL();
+  if (target.isEmpty()) return null;
+  const url = target.toDataURL();
+  return url && url.length > 0 ? url : null;
 }
 
 /**

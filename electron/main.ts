@@ -2609,6 +2609,12 @@ const TITLE_STRIP_HEIGHT = 28;
     // tile to leave, and one that never entered doesn't know the window was
     // full screen already, so it un-full-screens it (T-79).
     webPreferences.disableHtmlFullscreenWindowResize = true;
+    // Match standard Chrome autoplay behavior instead of Electron's permissive
+    // default ("no-user-gesture-required"): freshly mounted/restored browser
+    // tiles (on workdesk switch, app launch, or wake-from-discard) must not
+    // autoplay YouTube, music players, or direct video/audio media files until
+    // the user interacts with that page.
+    webPreferences.autoplayPolicy = "document-user-activation-required";
     rememberGuestPartition(webPreferences.partition);
   });
   // From the moment a tile's page exists, the person's own clicks and keys on it are
@@ -7469,7 +7475,12 @@ app.whenReady().then(async () => {
           overrideBrowserWindowOptions: {
             ...(mainWindow && !mainWindow.isDestroyed() ? { parent: mainWindow } : {}),
             autoHideMenuBar: true,
-            webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+              autoplayPolicy: "document-user-activation-required",
+            },
           },
         };
       });

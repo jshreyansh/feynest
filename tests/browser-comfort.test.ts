@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import {
   buildBrowserContextMenu,
@@ -474,5 +475,29 @@ test("a browser node holds the keyboard only when nothing else does", async () =
       isManagedCard: () => false,
     }),
     null,
+  );
+});
+
+test("managed browser webviews and child popups require user activation before autoplaying media", () => {
+  const mainSource = fs.readFileSync(
+    path.join(process.cwd(), "electron", "main.ts"),
+    "utf8",
+  );
+  const attachMatch = mainSource.match(
+    /mainWindow\.webContents\.on\("will-attach-webview"[\s\S]*?\n  \}\);/,
+  );
+  assert.ok(attachMatch, "expected will-attach-webview handler in electron/main.ts");
+  assert.match(
+    attachMatch[0],
+    /webPreferences\.autoplayPolicy\s*=\s*"document-user-activation-required"/,
+  );
+
+  const popupMatch = mainSource.match(
+    /overrideBrowserWindowOptions:\s*\{[\s\S]*?webPreferences:\s*\{[\s\S]*?\}/,
+  );
+  assert.ok(popupMatch, "expected child-window overrideBrowserWindowOptions in electron/main.ts");
+  assert.match(
+    popupMatch[0],
+    /autoplayPolicy:\s*"document-user-activation-required"/,
   );
 });
