@@ -40,6 +40,8 @@ import {
 } from "./folderPinModel";
 import { useT } from "../i18n/useT";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import { useArtifactCount } from "../stores/artifactsStore";
+import { ArtifactGlyph } from "../artifacts/ArtifactFrame";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useProjectStore } from "../stores/projectStore";
 import { agentIcon } from "./agentIcons";
@@ -1336,6 +1338,23 @@ function NeedsBadge({ text }: { text: string }) {
 }
 
 /** One row, one destination: an icon, a label and at most one value on the right. */
+/** A folder's artifacts: opens the Artifacts page on this folder, with how many it keeps. */
+function ArtifactsRow({ path, selected }: { path: string; selected: boolean }) {
+  const t = useT();
+  const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId);
+  const n = useArtifactCount(workdeskId, path);
+  return (
+    <NavRow
+      small
+      icon={<ArtifactGlyph size={14} />}
+      label={t.art.navRow}
+      selected={selected}
+      onClick={() => openFolderTool({ kind: "artifacts", path })}
+      trailing={<span className="text-[11px] text-[var(--text-muted)]" data-artifacts-count="">{n}</span>}
+    />
+  );
+}
+
 function MemoryGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1550,6 +1569,7 @@ function FolderTools({
           onClick={() => openFolderTool({ kind: "memory", path })}
         />
       )}
+      {path && <ArtifactsRow path={path} selected={isOpenTool("artifacts")} />}
       {runnableScripts.length > 0 && primary && (
         <>
           <NavRow

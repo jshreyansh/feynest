@@ -116,6 +116,16 @@ export function MemoryIcon() {
   return <Brain size={RAIL_ICON_SIZE} strokeWidth={RAIL_ICON_STROKE} aria-hidden="true" />;
 }
 
+/** An artifact: a diamond with a filled heart, the mark artifact tiles carry. */
+export function ArtifactsIcon() {
+  return (
+    <Glyph>
+      <path d="M12 2.8 21.2 12 12 21.2 2.8 12z" />
+      <path d="M12 8.2 15.8 12 12 15.8 8.2 12z" />
+    </Glyph>
+  );
+}
+
 export function ActivityIcon() {
   return <Activity size={RAIL_ICON_SIZE} strokeWidth={RAIL_ICON_STROKE} aria-hidden="true" />;
 }

@@ -6,10 +6,11 @@ import { useChatDockStore } from "../stores/chatDockStore";
 
 /**
  * A folder's own views that you read: its changes (one file's diff
- * opened first, or all of them), its git history, and its memory. On the
+ * opened first, or all of them), its git history, its memory and its
+ * artifacts (docs/architecture/artifacts.md). On the
  * canvas they open in the pane; in the grid, as a tab.
  */
-export type FolderToolKind = "changes" | "history" | "memory" | "activity";
+export type FolderToolKind = "changes" | "history" | "memory" | "activity" | "artifacts";
 
 export interface FolderTool {
   kind: FolderToolKind;
@@ -19,7 +20,7 @@ export interface FolderTool {
   focus?: string;
 }
 
-const KINDS: readonly FolderToolKind[] = ["changes", "history", "memory", "activity"];
+const KINDS: readonly FolderToolKind[] = ["changes", "history", "memory", "activity", "artifacts"];
 
 export function folderToolId(tool: FolderTool): string {
   return `${tool.kind}:${tool.path}${tool.focus ? `#${tool.focus}` : ""}`;
@@ -47,6 +48,11 @@ export function workdeskMemoryTool(workdeskId: string): FolderTool {
 /** The workdesk's Activity (what happened, by recorded task) opens as a tool on the same path. */
 export function workdeskActivityTool(workdeskId: string): FolderTool {
   return { kind: "activity", path: `${WORKDESK_MEMORY_PREFIX}${workdeskId}` };
+}
+
+/** The workdesk's artifacts, every folder's and those not in one, open as an artifacts tool on the same path. */
+export function workdeskArtifactsTool(workdeskId: string): FolderTool {
+  return { kind: "artifacts", path: `${WORKDESK_MEMORY_PREFIX}${workdeskId}` };
 }
 
 export function openFolderTool(tool: FolderTool): void {

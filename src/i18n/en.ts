@@ -1,9 +1,11 @@
 import { taskWords } from "./tasks.en";
 import { memoryWords } from "./memory.en";
+import { artifactWords } from "./artifacts.en";
 
 export const en = {
   tb: taskWords,
   mp: memoryWords,
+  art: artifactWords,
   chat_compact: "Compact",
   chat_compacting: "Compacting…",
   chat_compact_failed: "Compaction did not finish",

@@ -24,13 +24,21 @@ import {
 } from "../files/FilePreview";
 import { formatFileSize } from "../../shared/file-tiles";
 import type { FileFlowNode } from "./nodeProjection";
+import { isArtifactManifestPath } from "../../shared/artifacts";
+import { ArtifactTileNode } from "../artifacts/ArtifactTile";
 
 /**
  * A file from one of the workdesk's folders, on the canvas. Plain DOM like a
  * note, so it lives in React Flow's own node tree: the header drags, the
  * body is for looking and editing (nodrag, nowheel).
  */
-export function FileTileNode({ data }: NodeProps<FileFlowNode>) {
+export function FileTileNode(props: NodeProps<FileFlowNode>) {
+  // An artifact's artifact.json shows as the artifact, live (src/artifacts/ArtifactTile.tsx).
+  if (isArtifactManifestPath(props.data.path)) return <ArtifactTileNode tileId={props.data.tileId} path={props.data.path} />;
+  return <PlainFileTile {...props} />;
+}
+
+function PlainFileTile({ data }: NodeProps<FileFlowNode>) {
   const t = useT();
   const far = useZoomedOut();
   const tile = useFileTileStore((s) => s.tiles[data.tileId]);
