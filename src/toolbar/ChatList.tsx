@@ -1,5 +1,4 @@
-import { File, History, LayoutList, Play } from "lucide-react";
-import { useFolderToolsStore } from "./folderToolsStore";
+import { File, History, Play } from "lucide-react";
 import { isPlainTitle } from "../components/sessionPanelModel";
 import { agentNames, agentsIn } from "../tasks/agentNames";
 import { FolderAddMenu } from "./FolderAddMenu";
@@ -43,7 +42,6 @@ import {
 import { useT } from "../i18n/useT";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useArtifactCount } from "../stores/artifactsStore";
-import { ArtifactGlyph } from "../artifacts/ArtifactFrame";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useProjectStore } from "../stores/projectStore";
 import { agentIcon } from "./agentIcons";
@@ -1382,23 +1380,6 @@ function NeedsBadge({ text }: { text: string }) {
 }
 
 /** One row, one destination: an icon, a label and at most one value on the right. */
-/** A folder's artifacts: opens the Artifacts page on this folder, with how many it keeps. */
-function ArtifactsRow({ path, selected }: { path: string; selected: boolean }) {
-  const t = useT();
-  const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId);
-  const n = useArtifactCount(workdeskId, path);
-  return (
-    <NavRow
-      small
-      icon={<ArtifactGlyph size={14} />}
-      label={t.art.navRow}
-      selected={selected}
-      onClick={() => openFolderTool({ kind: "artifacts", path })}
-      trailing={<span className="text-[11px] text-[var(--text-muted)]" data-artifacts-count="">{n}</span>}
-    />
-  );
-}
-
 function MemoryGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1553,8 +1534,6 @@ function FolderTools({
   const runnableScripts: FolderScript[] = (folderConfig?.scripts ?? []).filter(
     (s) => !s.runOnWorktreeArchive,
   );
-  const layout = useFolderToolsStore((s) => s.layout);
-  const setLayout = useFolderToolsStore((s) => s.setLayout);
   const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId);
   const artifactCount = useArtifactCount(workdeskId, path);
   const filesContent = path ? (
@@ -1631,156 +1610,50 @@ function FolderTools({
     { key: "actions", label: t.nav_strip_actions, icon: <Play size={13} />, inline: true, enabled: !!primary, count: runnableScripts.length || null },
     { key: "history", label: t.nav_history, icon: <History size={13} />, inline: false, enabled: git && !!path },
     { key: "memory", label: t.nav_memory, icon: <MemoryGlyph />, inline: false, enabled: !!path },
-    { key: "artifacts", label: t.art.navRow, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 14.5 8 8 14.5 1.5 8z" /></svg>, inline: false, enabled: !!path, count: artifactCount || null },
+    { key: "artifacts", label: t.art.navRow, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 14.5 8 8 14.5 1.5 8z" /></svg>, inline: false, enabled: !!path, count: artifactCount ? <span data-artifacts-count="">{artifactCount}</span> : null },
   ] as const;
   const activeDrawer = section === "changes" && !git ? null : section;
   return (
     <>
-      {layout === "strip" ? (
-        <>
-          <div className="flex items-center gap-px overflow-x-auto py-1 pl-0.5 pr-0.5" role="group" aria-label={t.nav_strip_tools}>
-            {tools.map((tool) => {
-              const selected = tool.inline ? section === tool.key : isOpenTool(tool.key as FolderToolKind);
-              return (
-                <button
-                  key={tool.key}
-                  type="button"
-                  data-nav-pick={tool.inline ? undefined : ""}
-                  disabled={!tool.enabled}
-                  title={tool.inline ? t.nav_strip_inline(tool.label) : t.nav_strip_pane(tool.label)}
-                  aria-label={tool.label}
-                  aria-expanded={tool.inline ? section === tool.key : undefined}
-                  aria-pressed={tool.inline ? undefined : selected}
-                  onClick={() => {
-                    if (tool.inline) onSection(section === tool.key ? null : tool.key as FolderSection);
-                    else if (path) {
-                      onSection(null);
-                      openFolderTool({ kind: tool.key as FolderToolKind, path });
-                    }
-                  }}
-                  className={`tc-sq-sm flex h-[26px] min-w-0 shrink-0 items-center justify-center gap-0.5 rounded-md px-1 text-[11px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-30 ${selected ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
-                  style={tool.key === "artifacts" ? { color: "var(--amber)" } : undefined}
-                >
-                  {tool.icon}
-                  {"count" in tool && tool.count}
-                </button>
-              );
-            })}
+      <div className="flex items-center gap-px overflow-x-auto py-1 pl-0.5 pr-0.5" role="group" aria-label={t.nav_strip_tools}>
+        {tools.map((tool) => {
+          const selected = tool.inline ? section === tool.key : isOpenTool(tool.key as FolderToolKind);
+          return (
+            <button
+              key={tool.key}
+              type="button"
+              data-nav-pick={tool.inline ? undefined : ""}
+              disabled={!tool.enabled}
+              title={tool.inline ? t.nav_strip_inline(tool.label) : t.nav_strip_pane(tool.label)}
+              aria-label={tool.label}
+              aria-expanded={tool.inline ? section === tool.key : undefined}
+              aria-pressed={tool.inline ? undefined : selected}
+              onClick={() => {
+                if (tool.inline) onSection(section === tool.key ? null : tool.key as FolderSection);
+                else if (path) {
+                  onSection(null);
+                  openFolderTool({ kind: tool.key as FolderToolKind, path });
+                }
+              }}
+              className={`tc-sq-sm flex h-[26px] min-w-0 shrink-0 items-center justify-center gap-0.5 rounded-md px-1 text-[11px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-30 ${selected ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
+              style={tool.key === "artifacts" ? { color: "var(--amber)" } : undefined}
+            >
+              {tool.icon}
+              {"count" in tool && tool.count}
+            </button>
+          );
+        })}
+      </div>
+      {activeDrawer && path && (
+        <div className="my-1 ml-2 mr-1 border-l border-[var(--border)] py-1 pl-2" data-folder-tool-drawer={activeDrawer}>
+          <div className="px-1.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[.08em] text-[var(--text-muted)]">
+            {tools.find((tool) => tool.key === activeDrawer)?.label}
           </div>
-          {activeDrawer && path && (
-            <div className="my-1 ml-2 mr-1 border-l border-[var(--border)] py-1 pl-2" data-folder-tool-drawer={activeDrawer}>
-              <div className="px-1.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[.08em] text-[var(--text-muted)]">
-                {tools.find((tool) => tool.key === activeDrawer)?.label}
-              </div>
-              {activeDrawer === "files" && filesContent}
-              {activeDrawer === "changes" && <ChangedFiles path={path} openTool={activeTool} />}
-              {activeDrawer === "actions" && actionsContent}
-            </div>
-          )}
-        </>
-      ) : (
-        <>
-          <NavRow
-            small
-            pick={false}
-            expanded={section === "files"}
-            icon={
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-                <path d="M4 1.75h5l3 3v9.5H4z" />
-                <path d="M9 1.75v3h3" />
-              </svg>
-            }
-            label={t.nav_files}
-            selected={section === "files"}
-            onClick={() => onSection(section === "files" ? null : "files")}
-            trailing={<Chevron open={section === "files"} />}
-          />
-          {/* The folder's files, right here: picking one opens it in the pane (a tab in the grid). */}
-          {section === "files" && path && filesContent}
-          {git && (
-            <NavRow
-              small
-              pick={false}
-              expanded={section === "changes"}
-              icon={
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-                  <path d="M5 2.5v6M2 5.5h6M8.5 12.5h5" />
-                </svg>
-              }
-              label={t.nav_changes}
-              selected={section === "changes"}
-              onClick={() => onSection(section === "changes" ? null : "changes")}
-              trailing={
-                totals && (totals.additions > 0 || totals.deletions > 0) ? (
-                  <span className="tc-mono shrink-0 text-[11px]">
-                    <span style={{ color: "var(--green)" }}>+{totals.additions}</span> <span style={{ color: "var(--red)" }}>−{totals.deletions}</span>
-                  </span>
-                ) : (
-                  <Chevron open={section === "changes"} />
-                )
-              }
-            />
-          )}
-          {git && section === "changes" && path && <ChangedFiles path={path} openTool={activeTool} />}
-          {git && path && (
-            <NavRow
-              small
-              icon={
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-                  <circle cx="8" cy="8" r="5.5" />
-                  <path d="M8 5v3.2l2 1.3" />
-                </svg>
-              }
-              label={t.nav_history}
-              selected={isOpenTool("history")}
-              onClick={() => openFolderTool({ kind: "history", path })}
-            />
-          )}
-          {path && (
-            <NavRow
-              small
-              icon={<MemoryGlyph />}
-              label={t.nav_memory}
-              selected={isOpenTool("memory")}
-              onClick={() => openFolderTool({ kind: "memory", path })}
-            />
-          )}
-          {path && <ArtifactsRow path={path} selected={isOpenTool("artifacts")} />}
-          {runnableScripts.length > 0 && primary && (
-            <>
-              <NavRow
-                small
-                pick={false}
-                expanded={section === "actions"}
-                icon={
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M5 3.5l7 4.5-7 4.5z" />
-                  </svg>
-                }
-                label={t.nav_strip_actions}
-                selected={section === "actions"}
-                onClick={() => onSection(section === "actions" ? null : "actions")}
-                trailing={
-                  <span className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-[var(--text-muted)]">{runnableScripts.length}</span>
-                    <Chevron open={section === "actions"} />
-                  </span>
-                }
-              />
-              {section === "actions" && actionsContent}
-            </>
-          )}
-        </>
+          {activeDrawer === "files" && filesContent}
+          {activeDrawer === "changes" && <ChangedFiles path={path} openTool={activeTool} />}
+          {activeDrawer === "actions" && actionsContent}
+        </div>
       )}
-      <button
-        type="button"
-        title={t.nav_strip_layout}
-        onClick={() => setLayout(layout === "strip" ? "rows" : "strip")}
-        className="tc-sq-sm mx-2 my-0.5 flex h-5 items-center gap-1.5 px-1 text-[10px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-      >
-        <LayoutList size={11} aria-hidden="true" />
-        {layout === "strip" ? t.nav_strip_show_rows : t.nav_strip_show_strip}
-      </button>
       {shells.length > 0 && (
         <NavRow
           small
