@@ -4,6 +4,17 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-19
+
+### Changed
+- **App Bundle & Packaging Diet (~203 MB Smaller on macOS)**: Switched `electron-builder` packaging to a strict runtime dependency allowlist enforced by an `afterPack` package-size and external-import gate (`scripts/check-package-size.cjs`), cutting the packaged arm64 `.app` from ~540 MB to ~337 MB.
+- **Monaco → Lazy CodeMirror 6 Editor**: Replaced Monaco Editor in `FilePreview` and `FileEditorDrawer` with lazy-loaded CodeMirror 6 and per-language chunks (shrinking `dist/` from ~16.8 MB to ~6.1 MB), with full CRLF/LF line-ending preservation, non-undoable external disk reload sync, and editor RAM savings.
+- **Faster, Smoother Workdesk Switching & Canvas Panning**: Eliminated synchronous double-serialization of live terminals during workdesk switches, staggered redraw nudges (40 ms) and off-screen `<webview>` mounts (120 ms), throttled/downscaled visible-only single-flight browser thumbnails, removed pan-time React viewport re-renders, and added LRU=2 warm terminal workdesk parking (10,000-line scrollback cap) alongside a lower WebGL pool cap (16 → 8).
+- **Lower Idle RAM, CPU & Disk Growth**: Added an LRU browser memory governor with seamless agent wake-on-discard leases, capped Chromium HTTP/media disk caches, moved `state.json` persistence to compact async writes with indexed snapshot history, switched `TranscriptKeeper` to incremental byte-offset appends, centralized PTY IPC dispatch and shared telemetry polling, added idle shutdown for the memory-search worker, and slowed Notch Island cursor polling when idle.
+
+### Fixed
+- **Background Workdesk Agent Sleep & Telemetry Ownership**: Fixed `T-116` background workdesk terminals losing relaunch metadata and session telemetry after renderer detach so idle off-screen agents sleep reliably and keep accurate live turn state.
+
 ## [0.54.0] - 2026-12-18
 
 ### Added
