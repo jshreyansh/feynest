@@ -4,6 +4,12 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-12-19
+
+### Fixed
+- **Periodic Workdesk Reload / Renderer Crash on Browser Snapshots**: Fixed a V8 fatal crash (`Empty MaybeLocal`) in Electron 41's context-isolated renderer triggered by calling `NativeImage.toJPEG()` during Overview thumbnail captures and the 60-second browser discard governor, which forced the window to reload back to Overview/Grid mode. Browser thumbnails now downscale via `resize()` and encode via `toDataURL()` (pure V8 string, no Node `Buffer` dependency).
+- **Simultaneous Media Autoplay After Workdesk Switches**: Set `autoplayPolicy: "document-user-activation-required"` on managed browser `<webview>` guests and child popups (matching standard Chrome behavior instead of Electron's permissive default) so switching back to a workdesk, launching Feynest, or waking a discarded browser tile no longer starts YouTube, music players, web audio, or direct local video/audio files playing simultaneously until you interact with that tile.
+
 ## [0.55.0] - 2026-12-19
 
 ### Changed
