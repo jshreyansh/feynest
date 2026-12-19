@@ -2510,4 +2510,23 @@ export const zh = {
   "turnUndo.historyLate": "保存较晚",
   browser_paused_memory: "已暂停以节省内存",
   browser_click_to_resume: "点击恢复",
+
+  // index panel: notes
+  nav_notes: "便签",
+  nav_notes_pinned: "已固定",
+  nav_notes_stack_row: (title: string, n: number) => `${title} · ${n} 条便签`,
+  nav_notes_stack_count: (n: number) => `${n} 条便签`,
+  nav_notes_untitled_section: "分区",
+  nav_notes_show_all: (n: number) => `显示全部 ${n} 条`,
+  nav_notes_show_fewer: "收起",
+  nav_notes_settled: (n: number) => `已沉淀 · ${n}`,
+  nav_note_open: "打开便签",
+  nav_note_show_on_canvas: "在画布上显示",
+  nav_note_show_on_canvas_aria: (title: string) => `在画布上显示 ${title}`,
+  nav_note_pin: "固定便签",
+  nav_note_unpin: "取消固定",
+  nav_note_settle: "沉淀",
+  nav_note_unsettle: "恢复",
+  nav_note_settle_stack: "沉淀整组",
+  nav_note_unsettle_stack: "恢复整组",
 } as const;

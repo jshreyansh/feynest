@@ -2572,6 +2572,25 @@ export const en = {
   "turnUndo.historyLate": "saved late",
   browser_paused_memory: "Paused to save memory",
   browser_click_to_resume: "Click to resume",
+
+  // index panel: notes
+  nav_notes: "Notes",
+  nav_notes_pinned: "pinned",
+  nav_notes_stack_row: (title: string, n: number) => `${title} · ${n} ${n === 1 ? "note" : "notes"}`,
+  nav_notes_stack_count: (n: number) => `${n} ${n === 1 ? "note" : "notes"}`,
+  nav_notes_untitled_section: "Section",
+  nav_notes_show_all: (n: number) => `Show all ${n}`,
+  nav_notes_show_fewer: "Show fewer",
+  nav_notes_settled: (n: number) => `Settled · ${n}`,
+  nav_note_open: "Open note",
+  nav_note_show_on_canvas: "Show on canvas",
+  nav_note_show_on_canvas_aria: (title: string) => `Show ${title} on canvas`,
+  nav_note_pin: "Pin note",
+  nav_note_unpin: "Unpin note",
+  nav_note_settle: "Settle",
+  nav_note_unsettle: "Restore",
+  nav_note_settle_stack: "Settle stack",
+  nav_note_unsettle_stack: "Restore stack",
 } as const;
 
 export type TranslationKey = keyof typeof en;

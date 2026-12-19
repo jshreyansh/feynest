@@ -66,6 +66,7 @@ import { treeTerminals } from "./liveSessionsModel";
 import { useNotes, openNote } from "../board/notes";
 import { focusCanvasNode } from "../board/canvasGuide";
 import { searchCanvasNotes, type CanvasNoteSearchHit } from "../../shared/canvas-guide";
+import { NavNotes } from "./NavNotes";
 
 /**
  * The navigator: the manager, Tasks, then every chat on the workdesk by
@@ -297,8 +298,6 @@ export function ChatList() {
     ? folderConfigs[normalizeFolderKey(worktreeMenuProject.path)]
     : undefined;
   const canvasNotes = useNotes();
-  const [notesOpen, setNotesOpen] = useState(true);
-  const [noteMenu, setNoteMenu] = useState<{ x: number; y: number; id: string; title: string } | null>(null);
   // Searching swaps the folders for one flat list of matching chats.
   const q = query.trim();
   const hits = useMemo(() => searchChats(sources, live, past, { query: q, hidden, pastTitle: (e) => pastTitle(e, t) }), [sources, live, past, q, hidden, t]);
@@ -660,65 +659,7 @@ export function ChatList() {
             </section>
           );
         })}
-        {canvasNotes.length > 0 && (
-          <section aria-label="Notes" className="mt-3">
-            <button
-              type="button"
-              onClick={() => setNotesOpen((v) => !v)}
-              aria-expanded={notesOpen}
-              className="flex w-full items-center gap-1.5 pb-1 pl-2 pr-1 text-left"
-            >
-              <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 text-[var(--text-muted)] transition-transform duration-quick ${notesOpen ? "" : "-rotate-90"}`} aria-hidden="true">
-                <path d="M4 6l4 4 4-4" />
-              </svg>
-              <span className="tc-eyebrow flex-1">Notes</span>
-              <span className="pr-1 text-[11px] text-[var(--text-muted)]">{canvasNotes.length}</span>
-            </button>
-            {notesOpen && (
-              <div className="flex flex-col gap-px px-0.5">
-                {canvasNotes.map((note) => (
-                  <div
-                    key={note.id}
-                    className="group relative"
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setNoteMenu({ x: e.clientX, y: e.clientY, id: note.id, title: note.title });
-                    }}
-                  >
-                    <NavRow
-                      small
-                      icon={
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-                          <path d="M5 6h6M5 9h4" />
-                        </svg>
-                      }
-                      label={note.title}
-                      title={note.title}
-                      selected={page === "note" && useCanvasPageStore.getState().noteId === note.id}
-                      onClick={() => openNote(note.id)}
-                    />
-                    <button
-                      type="button"
-                      title="Show on canvas"
-                      aria-label={`Show ${note.title} on canvas`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        focusCanvasNode({ id: note.id, kind: "note", mode: "canvas", callout: note.title });
-                      }}
-                      className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                        <circle cx="8" cy="8" r="5" />
-                        <circle cx="8" cy="8" r="1.4" fill="currentColor" />
-                      </svg>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
+        <NavNotes />
           </>
         )}
       </div>
@@ -953,25 +894,6 @@ export function ChatList() {
                     },
                   ]
             }
-          />,
-          document.body,
-        )}
-      {noteMenu &&
-        createPortal(
-          <ContextMenu
-            x={noteMenu.x}
-            y={noteMenu.y}
-            onClose={() => setNoteMenu(null)}
-            items={[
-              {
-                label: "Open note",
-                onClick: () => openNote(noteMenu.id),
-              },
-              {
-                label: "Show on canvas",
-                onClick: () => focusCanvasNode({ id: noteMenu.id, kind: "note", mode: "canvas", callout: noteMenu.title }),
-              },
-            ]}
           />,
           document.body,
         )}
