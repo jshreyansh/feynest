@@ -1,5 +1,4 @@
 import { File, History, LayoutList, Play } from "lucide-react";
-import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useFolderToolsStore } from "./folderToolsStore";
 import { isPlainTitle } from "../components/sessionPanelModel";
 import { agentNames, agentsIn } from "../tasks/agentNames";
@@ -1621,7 +1620,7 @@ function FolderTools({
     </div>
   ) : null;
   const changeCount = totals && (totals.additions > 0 || totals.deletions > 0) ? (
-    <span className="tc-mono max-w-20 overflow-hidden whitespace-nowrap text-[10px]">
+    <span className="tc-mono max-w-16 overflow-hidden whitespace-nowrap text-[10px] leading-none">
       <span style={{ color: "var(--green)" }}>+{totals.additions}</span>{" "}
       <span style={{ color: "var(--red)" }}>−{totals.deletions}</span>
     </span>
@@ -1639,7 +1638,7 @@ function FolderTools({
     <>
       {layout === "strip" ? (
         <>
-          <div className="flex items-center gap-0.5 overflow-x-auto py-1 pl-2 pr-1" role="group" aria-label={t.nav_strip_tools}>
+          <div className="flex items-center gap-px overflow-x-auto py-1 pl-0.5 pr-0.5" role="group" aria-label={t.nav_strip_tools}>
             {tools.map((tool) => {
               const selected = tool.inline ? section === tool.key : isOpenTool(tool.key as FolderToolKind);
               return (
@@ -1659,7 +1658,7 @@ function FolderTools({
                       openFolderTool({ kind: tool.key as FolderToolKind, path });
                     }
                   }}
-                  className={`tc-sq-sm flex h-[26px] min-w-0 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-30 ${selected ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
+                  className={`tc-sq-sm flex h-[26px] min-w-0 shrink-0 items-center justify-center gap-0.5 rounded-md px-1 text-[11px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-30 ${selected ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
                   style={tool.key === "artifacts" ? { color: "var(--amber)" } : undefined}
                 >
                   {tool.icon}
