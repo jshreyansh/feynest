@@ -4,6 +4,12 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.55.2] - 2026-12-19
+
+### Fixed
+- **macOS Restart & Update Reliability**: Fixed a shutdown race where clicking **Restart & Update** while all terminal PTYs were asleep resolved `will-quit`'s async teardown in a microtask while Cocoa was still unwinding `event.preventDefault()`, causing macOS to drop `app.quit()` and leave a headless process alive in the Dock. `will-quit` now yields out of the microtask (`setImmediate`) before quitting (with a 2s `app.exit(0)` backstop), and `activate` ignores Dock clicks during teardown.
+- **Concurrent Auto-Updater Swap Protection**: Guarded `MacCustomUpdater.quitAndInstall()` against re-entrancy, disabled the **Restart & Update** buttons immediately on click, and hardened the detached macOS swap script with an atomic `mkdir` lockfile (with stale-PID recovery), staged-bundle preflight validation, and PID-unique backup paths so concurrent installer invocations can never collide or corrupt `/Applications/Feynest.app`.
+
 ## [0.55.1] - 2026-12-19
 
 ### Fixed
