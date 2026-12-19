@@ -144,3 +144,17 @@ test("starred live chats stay on top in stable order while unstarred keep state 
   // Unstarred keep today's attention -> active -> idle order.
   assert.deepEqual(rest.map((i) => i.terminalId), ["u-attn", "u-run", "u-idle"]);
 });
+
+test("row status compares activity with the last-opened stamp while attention and working win", async () => {
+  const { liveStatus } = await import("../src/toolbar/chatListModel");
+  const at = "2026-12-19T12:00:00Z";
+  const seen = Date.parse(at);
+  assert.equal(liveStatus(live({ state: "done", activityAt: at })), "unread");
+  assert.equal(liveStatus(live({ state: "done", activityAt: at }), seen - 1), "unread");
+  assert.equal(liveStatus(live({ state: "done", activityAt: at }), seen), "done");
+  assert.equal(liveStatus(live({ state: "attention", activityAt: at })), "need");
+  assert.equal(liveStatus(live({ state: "active", activityAt: at })), "run");
+  assert.equal(liveStatus(live({ state: "idle", activityAt: at }), seen), null);
+  assert.equal(liveStatus(live({ state: "done", activityAt: "bad" })), "done");
+  assert.equal(liveStatus(live({ state: "idle", activityAt: undefined })), null);
+});

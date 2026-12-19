@@ -49,7 +49,7 @@ import { chatTitle, stamp, type ChatHistoryEntry } from "./chatHistoryModel";
 import { groupContentMatches, searchFiles, type ContentFileGroup, type FileSearchFolder, type FileSearchHit } from "./fileSearchModel";
 import { useFileRevealStore } from "../stores/fileRevealStore";
 import { useWorktreeFilesStore } from "../stores/worktreeFilesStore";
-import { buildChatList, folderDot, liveDot, matchRanges, partitionStarredLive, searchChats, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
+import { buildChatList, folderDot, liveDot, liveStatus, loadChatOpened, saveChatOpened, matchRanges, partitionStarredLive, searchChats, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
 import { WorkdeskMenu } from "./WorkdeskMenu";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useNotificationStore } from "../stores/notificationStore";
@@ -66,6 +66,25 @@ import { treeTerminals } from "./liveSessionsModel";
 import { useNotes, openNote } from "../board/notes";
 import { focusCanvasNode } from "../board/canvasGuide";
 import { searchCanvasNotes, type CanvasNoteSearchHit } from "../../shared/canvas-guide";
+
+import { useManagerChatStore } from "../stores/managerChatStore";
+import { useAskStore, useOpenAsksOnStart } from "../stores/askStore";
+import { useCanvasRequestStore } from "../board/canvasRequests";
+import { useTaskStore } from "../tasks/taskStore";
+import { chatTree, dockAsks, frontAsk, openAsksOf, type DockAsk } from "./chat/dockModel";
+import { belongsTo } from "./chat/taskTrayModel";
+import { currentTries, isLive } from "../../shared/task";
+import { turnSeed, workingWord } from "./chat/workingModel";
+import { approvalTitle, approvalSubject } from "./chat/ChatThread";
+import { wantsTo } from "../board/canvasRequests";
+import { currentGridNode, useWorkdeskViewStore } from "../stores/workdeskViewStore";
+
+function rowAskText(ask: DockAsk, t: Dict): string {
+  if (ask.kind === "task") return ask.requests[0]?.text || t.nav_needs_you_word;
+  if (ask.kind === "canvas") return [t.dock.wantsChange[wantsTo(ask.request)], ask.request.titles[0]].filter(Boolean).join(" · ");
+  if (ask.ask.kind === "question") return ask.ask.question.questions[0]?.question || t.nav_needs_you_word;
+  return [approvalTitle(t, ask.ask.approval.toolName), approvalSubject(ask.ask.approval.input)].filter(Boolean).join(": ");
+}
 
 /**
  * The navigator: the manager, Tasks, then every chat on the workdesk by
@@ -139,22 +158,47 @@ function usePastSessions(dirs: string[]): ChatHistoryEntry[] {
   return useMemo(() => entries.filter((e) => !hidden.has(e.sessionId)), [entries, hidden]);
 }
 
-function Dot({ kind }: { kind: "run" | "need" | "ended" }) {
-  if (kind === "ended") {
-    return <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full border border-[var(--text-muted)] opacity-70" />;
+function Dot({ kind }: { kind: "run" | "need" | "ended" | "done" | "unread" }) {
+  if (kind === "ended") return <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full border border-[var(--text-muted)] opacity-70" />;
+  if (kind === "done") {
+    return <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="var(--green)" strokeWidth="1.6"><path d="m2 6 2.5 2.5L10 3" /></svg>;
   }
-  return (
-    <span
-      aria-hidden="true"
-      className={`h-1.5 w-1.5 shrink-0 rounded-full${kind === "run" ? " tc-live-pip" : ""}`}
-      style={{ background: kind === "run" ? "var(--green)" : "var(--amber)" }}
-    />
-  );
+  if (kind === "run") return <span aria-hidden="true" className="h-[9px] w-[9px] shrink-0 animate-spin rounded-full border-[1.5px] border-[var(--green)] border-t-transparent" />;
+  return <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: kind === "unread" ? "var(--blue, #93b4e6)" : "var(--amber)" }} />;
 }
 
 export function ChatList() {
   const t = useT();
   const projects = useProjectStore((s) => s.projects);
+  const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId ?? "");
+  const [opened, setOpened] = useState(loadChatOpened);
+  const openedKey = (id: string) => JSON.stringify([workdeskId, id]);
+  const markOpened = (id: string) => setOpened((prev) => {
+    const next = { ...prev, [openedKey(id)]: Date.now() };
+    saveChatOpened(next);
+    return next;
+  });
+  // Subscribe once for the whole navigator, using the same ask rules as the dock.
+  useOpenAsksOnStart();
+  const transcripts = useManagerChatStore((s) => s.transcripts);
+  const earlyAsks = useManagerChatStore((s) => s.earlyAsks);
+  const readingAsks = useAskStore((s) => s.reading);
+  const canvasRequests = useCanvasRequestStore((s) => s.requests);
+  const tasks = useTaskStore((s) => s.tasks);
+  const rowDetails = useMemo(() => {
+    const terminals = projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals));
+    const allTasks = Object.values(tasks);
+    return new Map(terminals.map((terminal) => {
+      const tree = chatTree(terminal.id, terminals);
+      const related = allTasks.filter((task) => belongsTo(task, { chat: terminal.id, workers: tree }));
+      const ask = frontAsk(dockAsks({ chat: terminal.id, tree, tasks: related,
+        asksOf: (id) => openAsksOf(id, transcripts[id], earlyAsks[id]), canvas: canvasRequests }), readingAsks[terminal.id]);
+      const owned = allTasks.flatMap((task) => currentTries(task).filter((attempt) => attempt.terminal === terminal.id).map((attempt) => ({ task, attempt })))
+        .sort((a, b) => Number(isLive(b.attempt.state)) - Number(isLive(a.attempt.state)) || b.attempt.at.localeCompare(a.attempt.at))[0];
+      const part = owned?.task.parts.find((part) => part.id === owned.attempt.part);
+      return [terminal.id, { ask, task: owned?.task, part }];
+    }));
+  }, [projects, tasks, transcripts, earlyAsks, readingAsks, canvasRequests]);
   const names = useMemo(() => agentNames(agentsIn(projects)), [projects]);
   const managerId = useCanvasRegistryStore(
     (s) => (s.canvases.find((c) => c.id === s.activeCanvasId) ?? s.canvases[0])?.workspaceManagerTerminalId ?? null,
@@ -325,8 +369,8 @@ export function ChatList() {
         : (findAgentAdapter(managerType ?? "")?.displayName ?? managerType ?? "");
 
   // The panel is the manager's: other chats open on the canvas or as grid tabs.
-  const openLive = (terminalId: string) => openListedLiveChat(terminalId);
-  const openPast = (entry: ChatHistoryEntry) => openListedPastSession({ filePath: entry.filePath, sessionId: entry.sessionId });
+  const openLive = (terminalId: string) => { markOpened(terminalId); openListedLiveChat(terminalId); };
+  const openPast = (entry: ChatHistoryEntry) => { markOpened(`past:${entry.sessionId}`); openListedPastSession({ filePath: entry.filePath, sessionId: entry.sessionId }); };
   const openHit = (hit: ChatSearchHit) => (hit.kind === "live" ? openLive(hit.item.terminalId) : openPast(hit.entry));
   const page = useCanvasPageStore((s) => s.page);
   const readingSession = useSessionStore((s) => (page === "session" ? (s.replayTimeline?.sessionId ?? null) : null));
@@ -334,6 +378,19 @@ export function ChatList() {
     for (const p of projects) for (const w of p.worktrees) for (const term of w.terminals) if (term.focused) return term.id;
     return null;
   }, [projects]);
+  const viewMode = useWorkdeskViewStore((s) => s.mode);
+  const gridChat = useWorkdeskViewStore((s) => {
+    const node = currentGridNode(s);
+    return node?.kind === "terminal" ? node.id : null;
+  });
+  const readingLiveId = viewMode === "grid" ? gridChat : page === null ? focusedId : null;
+  const focusedActivity = live.find((item) => item.terminalId === readingLiveId)?.activityAt;
+  useEffect(() => {
+    if (readingLiveId) markOpened(readingLiveId);
+  }, [readingLiveId, focusedActivity, workdeskId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (readingSession) markOpened(`past:${readingSession}`);
+  }, [readingSession, workdeskId]); // eslint-disable-line react-hooks/exhaustive-deps
   // The folder you're in opens by itself: the one whose chat is open, or
   // any with something live; a lone folder is always open.
   const openChatId = focusedId;
@@ -566,22 +623,32 @@ export function ChatList() {
                     const { starred, rest } = partitionStarredLive(folder.live);
                     const renderLiveRow = (item: (typeof folder.live)[number]) => {
                       const type = types.get(item.terminalId) ?? "";
-                      const state = liveDot(item.state);
+                      const state = liveStatus(item, opened[openedKey(item.terminalId)]);
+                      const detail = rowDetails.get(item.terminalId);
+                      const transcript = transcripts[item.terminalId];
+                      const word = workingWord(transcript ? turnSeed(transcript) : item.turnStartedAt ?? item.terminalId, t.chat_working_words);
+                      const taskText = detail?.task ? `T-${detail.task.n} · ${detail.part?.text ?? detail.task.title} · ${item.worktreeName}` : "";
+                      const doneText = detail?.task?.report?.summary || detail?.task?.title;
+                      const secondLine = item.state === "attention" && detail?.ask
+                        ? <span className="truncate text-[var(--amber)]">{rowAskText(detail.ask, t)}</span>
+                        : item.state === "active"
+                          ? <><span className="tc-working-shimmer shrink-0">{word}</span><span className="truncate">{[item.currentTool, taskText].filter(Boolean).join(" · ")}</span></>
+                          : item.state === "done" && doneText
+                            ? <><span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)] px-1.5 text-[10.5px] font-semibold text-[var(--green)]">{t.nav_row_done}</span><span className="truncate">{doneText}</span></>
+                            : null;
                       const loc = terminalLocations.get(item.terminalId);
                       const starMark = item.starred ? (
                         <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.8" className="shrink-0 text-[var(--amber)]" aria-hidden="true">
                           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                         </svg>
                       ) : null;
-                      const stateMark = state === "need" ? <NeedsBadge text={t.nav_needs_you_word} /> : state === "run" ? <Dot kind="run" /> : null;
-                      const trailing = starMark || stateMark ? (
-                        <span className="inline-flex shrink-0 items-center gap-1.5">{starMark}{stateMark}</span>
-                      ) : undefined;
+                      const trailing = <span className="inline-flex shrink-0 items-center gap-1.5">{starMark}<span className="text-[11px] text-[var(--text-muted)]">{item.activityAt ? stamp(item.activityAt) : ""}</span></span>;
                       return (
                         <NavRow
                           key={item.terminalId}
                           small
-                          icon={renderAgentMark(type, item.terminalId, item.title)}
+                          icon={state ? <Dot kind={state} /> : <span className="h-1.5 w-1.5 rounded-full border border-[var(--text-muted)] opacity-40" />}
+                          secondLine={secondLine ? <><span className="inline-flex h-[11px] w-[11px] shrink-0 items-center justify-center [&>*]:!h-[11px] [&>*]:!w-[11px]">{renderAgentMark(type, item.terminalId, item.title)}</span>{secondLine}</> : undefined}
                           label={isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title}
                           title={item.locationLabel}
                           selected={focusedId === item.terminalId}
@@ -622,7 +689,7 @@ export function ChatList() {
                       key={entry.sessionId}
                       small
                       dim
-                      icon={<img src={agentIcon(entry.provider)} alt="" className="h-4 w-4 object-contain opacity-60" />}
+                      icon={<Dot kind={liveStatus({ state: "done", activityAt: entry.lastActivityAt }, opened[openedKey(`past:${entry.sessionId}`)]) ?? "done"} />}
                       label={pastTitle(entry, t)}
                       trailing={<span className="shrink-0 text-[11px] text-[var(--text-muted)]">{stamp(entry.lastActivityAt)}</span>}
                       selected={readingSession === entry.sessionId}
@@ -1376,6 +1443,7 @@ function NavRow({
   onContextMenu,
   pick = true,
   expanded,
+  secondLine,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -1390,6 +1458,7 @@ function NavRow({
   pick?: boolean;
   /** For a row that unfolds: whether it is. */
   expanded?: boolean;
+  secondLine?: React.ReactNode;
 }) {
   return (
     <button
@@ -1400,13 +1469,18 @@ function NavRow({
       title={title}
       onClick={onClick}
       onContextMenu={onContextMenu}
-      className={`tc-sq-ctl flex ${small ? "h-7" : "h-8"} w-full items-center gap-2.5 px-2 text-left transition-colors duration-instant ${
+      className={`tc-sq-ctl flex ${secondLine ? "min-h-[44px] py-1.5" : small ? "h-7" : "h-8"} w-full items-center gap-2.5 px-2 text-left transition-colors duration-instant ${
         selected ? "bg-[var(--surface-hover)]" : "hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)]"
       }`}
     >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-muted)]">{icon}</span>
-      <span className={`min-w-0 flex-1 truncate ${small ? "text-[12.5px]" : "text-[13px]"} ${dim ? "text-[var(--text-muted)]" : selected || !small ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{label}</span>
-      {trailing}
+      <span className={`flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-muted)] ${secondLine ? "self-start" : ""}`}>{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className={`min-w-0 flex-1 truncate ${small ? "text-[12.5px]" : "text-[13px]"} ${dim ? "text-[var(--text-muted)]" : selected || !small || secondLine ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{label}</span>
+          {trailing}
+        </span>
+        {secondLine && <span className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11.5px] text-[var(--text-muted)]">{secondLine}</span>}
+      </span>
     </button>
   );
 }

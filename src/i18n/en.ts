@@ -6,6 +6,8 @@ export const en = {
   tb: taskWords,
   mp: memoryWords,
   art: artifactWords,
+  // index panel: rows
+  nav_row_done: "Done",
   chat_compact: "Compact",
   chat_compacting: "Compacting…",
   chat_compact_failed: "Compaction did not finish",
