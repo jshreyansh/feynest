@@ -394,13 +394,33 @@ export class ArtifactService {
   private timers = new Map<string, NodeJS.Timeout>();
   private scanning = new Map<string, Promise<ArtifactSummary[]>>();
   private again = new Set<string>();
+  /** Folders an agent works in that the saved workdesk doesn't list yet (it saves a moment later). */
+  private noted = new Map<string, FolderPlace[]>();
 
   constructor(private readonly opts: ArtifactServiceOptions) {
     this.watcher = opts.watch === false ? null : new FileTreeWatcher(new Set([".git", "node_modules"]), (dir) => this.changedUnder(dir), () => {}, 400);
   }
 
   rootsFor(workdeskId: string): ArtifactRoot[] {
-    return artifactRoots(this.opts.places(workdeskId), fallbackRootFor(this.opts.feynestDir, workdeskId));
+    const places = this.opts.places(workdeskId);
+    const known = new Set(places.map((p) => path.resolve(p.path)));
+    const noted = (this.noted.get(workdeskId) ?? []).filter((p) => !known.has(path.resolve(p.path)));
+    if (noted.length) this.noted.set(workdeskId, noted);
+    else this.noted.delete(workdeskId);
+    return artifactRoots([...places, ...noted], fallbackRootFor(this.opts.feynestDir, workdeskId));
+  }
+
+  /**
+   * A folder of this workdesk that its saved state may not list yet: a
+   * terminal's own folder, added a moment ago. It counts as a place until the
+   * saved workdesk lists it.
+   */
+  noteFolder(workdeskId: string, folder: string): void {
+    const resolved = path.resolve(folder);
+    if (this.opts.places(workdeskId).some((p) => path.resolve(p.path) === resolved)) return;
+    const list = this.noted.get(workdeskId) ?? [];
+    if (list.some((p) => path.resolve(p.path) === resolved)) return;
+    this.noted.set(workdeskId, [...list, { path: resolved, label: path.basename(resolved) }]);
   }
 
   /** The "Not in a folder" root of a workdesk. */

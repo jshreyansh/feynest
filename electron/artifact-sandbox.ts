@@ -1,7 +1,7 @@
-import { session, shell, type Session, type WebContents, type WebPreferences } from "electron";
+import { session, type Session, type WebContents, type WebPreferences } from "electron";
 import { ARTIFACT_PARTITION, ARTIFACT_SCHEME, internetAllowed } from "../shared/artifacts";
 import { artifactRequestAllowed, handleArtifactRequest, parseArtifactUrl, type ArtifactLookup } from "./artifacts";
-import { isSafeExternalUrl } from "./external-url";
+export { guardArtifactContents } from "./artifact-navigation";
 
 /**
  * The sandbox an artifact's page runs in (docs/architecture/artifacts.md,
@@ -93,32 +93,4 @@ export function prepareArtifactWebview(webPreferences: WebPreferences, params: R
   webPreferences.disableHtmlFullscreenWindowResize = true;
   webPreferences.autoplayPolicy = "document-user-activation-required";
   return true;
-}
-
-/**
- * An artifact page's webContents: it stays on its own artifact. A link to
- * the web opens in the person's browser when they click it (one at a time);
- * windows of its own, never.
- */
-export function guardArtifactContents(contents: WebContents): void {
-  let lastOpened = 0;
-  const openOutside = (url: string) => {
-    const now = Date.now();
-    if (now - lastOpened < 1000 || !isSafeExternalUrl(url)) return;
-    lastOpened = now;
-    void shell.openExternal(url);
-  };
-  const stayHome = (event: { preventDefault(): void }, url: string) => {
-    const owner = ownerKeyOf(contents);
-    const target = parseArtifactUrl(url);
-    if (target && (!owner || target.key === owner)) return;
-    event.preventDefault();
-    if (/^https?:/i.test(url)) openOutside(url);
-  };
-  contents.on("will-navigate", stayHome);
-  contents.on("will-redirect", stayHome);
-  contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) openOutside(url);
-    return { action: "deny" };
-  });
 }

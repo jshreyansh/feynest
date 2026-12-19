@@ -6,6 +6,7 @@ import { getVisibleCanvasWorldRect } from "../canvas/viewportBounds";
 import { getTranslations } from "../i18n/useT";
 import { useArtifactsStore } from "../stores/artifactsStore";
 import { useCanvasStore } from "../stores/canvasStore";
+import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useFileTileStore } from "../stores/fileTileStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
@@ -22,6 +23,7 @@ import { flyToBounds } from "../utils/panToTerminal";
 export const ARTIFACT_TILE_SIZE = { w: 640, h: 460 };
 
 export function openArtifact(a: Pick<ArtifactSummary, "manifestPath">): void {
+  if (useWorkdeskViewStore.getState().mode === "canvas") useCanvasPageStore.getState().close();
   openFileInView(a.manifestPath);
 }
 
@@ -29,6 +31,7 @@ export function openArtifact(a: Pick<ArtifactSummary, "manifestPath">): void {
 export function showArtifactOnCanvas(a: Pick<ArtifactSummary, "manifestPath">): void {
   const view = useWorkdeskViewStore.getState();
   if (view.mode !== "canvas") view.setMode("canvas");
+  useCanvasPageStore.getState().close();
   useCanvasStore.getState().closeFileEditor();
   const tiles = useFileTileStore.getState();
   const existing = Object.values(tiles.tiles).find((tile) => tile.path === a.manifestPath);

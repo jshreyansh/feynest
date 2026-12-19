@@ -62,6 +62,14 @@ function inside(child: string, parent: string): boolean {
   return child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 }
 
+function isDirectory(dir: string): boolean {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function author(caller: ToolCaller): ArtifactAuthor {
   return { agent: caller.type || "agent", ...(caller.name ? { name: caller.name } : {}), terminal: caller.id };
 }
@@ -82,12 +90,17 @@ export class ArtifactTools {
       if (!hit) throw refuse(`${folder} isn't one of this workdesk's folders. Leave folder out to use the one you work in.`);
       return { root: hit.root, where: hit.folder };
     }
-    const own = caller.worktree ? pick(caller.worktree) : undefined;
+    let own = caller.worktree ? pick(caller.worktree) : undefined;
+    // A folder added a moment ago: the saved workdesk doesn't list it yet.
+    if (!own && caller.worktree && isDirectory(caller.worktree)) {
+      this.deps.service.noteFolder(caller.workdesk, caller.worktree);
+      own = this.deps.service.rootsFor(caller.workdesk).flatMap((r) => (r.place.kind === "folder" && r.place.folder === path.resolve(caller.worktree!) ? [{ root: r.root, folder: r.place.folder }] : []))[0];
+    }
     if (own) return { root: own.root, where: own.folder };
     return { root: this.deps.service.fallbackRoot(caller.workdesk), where: "Not in a folder" };
   }
 
-  /** The caller's workdesk's artifact named by id, key, folder name or path. */
+  /** The caller's workdesk's artifact named by id, key, title, folder name or path. */
   async find(caller: ToolCaller, ref: unknown): Promise<ArtifactSummary> {
     if (typeof ref !== "string" || !ref.trim()) throw refuse("artifact is required: its id (art_…), its folder's name, or its path");
     const want = ref.trim();
@@ -95,7 +108,7 @@ export class ArtifactTools {
     const byPath = path.isAbsolute(want) ? path.resolve(want.replace(/\/artifact\.json$/, "")) : null;
     const realPath = byPath ? (() => { try { return fs.realpathSync(byPath); } catch { return byPath; } })() : null;
     const hits = all.filter(
-      (a) => a.manifest.id === want || a.key === want || (realPath && a.dir === realPath) || path.basename(a.dir) === want,
+      (a) => a.manifest.id === want || a.key === want || a.manifest.title === want || (realPath && a.dir === realPath) || path.basename(a.dir) === want,
     );
     if (!hits.length) throw refuse(`No artifact ${JSON.stringify(want)} on your workdesk. get_artifact with no artifact lists them.`, 404);
     if (hits.length > 1) throw refuse(`${hits.length} artifacts are called ${JSON.stringify(want)}; name one by its id: ${hits.map((h) => h.manifest.id).join(", ")}`);

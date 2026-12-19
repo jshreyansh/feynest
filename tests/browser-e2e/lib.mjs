@@ -71,6 +71,11 @@ export async function agent(bridgePath, env) {
   await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "browser-e2e", version: "0" } });
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
   return {
+    async listTools() {
+      const res = await rpc("tools/list", {});
+      if (res.error) throw new Error(JSON.stringify(res.error));
+      return res.result.tools;
+    },
     async call(name, args = {}) {
       const res = await rpc("tools/call", { name, arguments: args });
       const content = res.result?.content ?? [];
@@ -95,10 +100,10 @@ export const refOf = (snap, re) => {
   return m ? m[1] : null;
 };
 
-/** Evaluates in the first target on the app's debugging port whose address contains `match`. */
+/** Evaluates in the first target on the app's debugging port whose address contains `match` (or matches it, for a RegExp). */
 export async function cdp(cdpPort, match, method, params) {
   const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-  const t = list.find((x) => x.url.includes(match));
+  const t = list.find((x) => (match instanceof RegExp ? match.test(x.url) : x.url.includes(match)));
   if (!t) throw new Error(`No page at ${match}`);
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });

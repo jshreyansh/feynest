@@ -1,6 +1,7 @@
 # Artifacts
 
-Status: **design approved 19 Dec 2026** (T-117); Phase 1 being planned. Nothing here is built.
+Status: **design approved 19 Dec 2026** (T-117); Phase 1 implemented on `feat/artifacts` (T-118).
+Local verification: [`artifacts/phase-1-validation.md`](artifacts/phase-1-validation.md).
 Mockup: [`artifacts/mockup.html`](artifacts/mockup.html).
 
 ## What and why

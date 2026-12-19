@@ -1503,7 +1503,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
     )
     .optional()
     .describe("Files to write, each with exactly one of text, base64 or copy_from");
-  const artifactRef = z.string().describe("The artifact: its id (art_…), its folder's name, or its folder's path");
+  const artifactRef = z.string().describe("The artifact: its id (art_…), its unique title, its folder's name, or its folder's path");
   const artifactCall = async (what: string, input: Record<string, unknown>) => {
     const terminalId = getTerminalId();
     if (!terminalId) return null;
