@@ -263,6 +263,43 @@ function buildAgentShims(): Plugin {
   };
 }
 
+/**
+ * The artifacts' built-in viewers (docs/architecture/artifacts.md, piece 10):
+ * Markdown, slides, Vega-Lite charts, Mermaid, 3D, gallery and video, each
+ * its own browser bundle in dist-electron/artifact-viewers/, split so shared
+ * code and each library load only when an artifact's page asks for them.
+ * Served by main under feynest-artifact://<key>/__feynest/viewers/, never
+ * from a CDN, and never loaded by the app's own window.
+ */
+function buildArtifactViewers(): Plugin {
+  const dir = "src/artifact-viewers";
+  const opts = {
+    entryPoints: ["markdown", "slides", "chart", "mermaid", "model", "gallery", "video"].map((v) => `${dir}/${v}.ts`).concat(`${dir}/viewer.css`),
+    outdir: "dist-electron/artifact-viewers",
+    format: "esm" as const,
+    platform: "browser" as const,
+    target: "chrome130",
+    bundle: true,
+    splitting: true,
+    minify: true,
+    legalComments: "linked" as const,
+    chunkNames: "chunks/[name]-[hash]",
+    define: { "process.env.NODE_ENV": '"production"' },
+    logLevel: "warning" as const,
+  };
+  return {
+    name: "build-artifact-viewers",
+    async buildStart() {
+      if (this.meta.watchMode) {
+        const ctx = await esbuildCtx(opts);
+        await ctx.watch();
+      } else {
+        await esbuild(opts);
+      }
+    },
+  };
+}
+
 function cleanDistElectron(): Plugin {
   let cleaned = false;
   return {
@@ -294,6 +331,7 @@ export default defineConfig({
     buildBrowse(),
     buildFeynestBridge(),
     buildAgentShims(),
+    buildArtifactViewers(),
     electron([
       {
         entry: "electron/main.ts",

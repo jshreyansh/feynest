@@ -27,6 +27,7 @@ import {
   resolveArtifactFile,
   scanArtifacts,
   thumbnailPath,
+  walkArtifact,
   type ArtifactRoot,
   type FoundArtifact,
 } from "./artifact-store";
@@ -323,6 +324,16 @@ export async function handleArtifactRequest(
     return new Response(viewerShellHtml(manifest, { version, theme: parsed.search.get("theme") ?? undefined }), {
       status: 200,
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...headers },
+    });
+  }
+  if (parsed.rel === `${VIEWER_PREFIX}files.json`) {
+    // What's in the artifact (or a kept version), for the gallery: a page can't list a folder.
+    const v = Number(parsed.search.get("v"));
+    const base = Number.isSafeInteger(v) && v > 0 ? path.join(dir, VERSIONS_DIR, String(v)) : dir;
+    const files = fs.existsSync(base) ? await walkArtifact(base) : [];
+    return new Response(JSON.stringify(files.map((f) => ({ path: f.rel, size: f.size }))), {
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
     });
   }
   if (parsed.rel.startsWith(VIEWER_PREFIX)) {
