@@ -186,3 +186,28 @@ export function matchRanges(text: string, query: string): [number, number][] {
   }
   return merged;
 }
+
+
+/** Status stays meaningful after a completed chat has been read. */
+export function liveStatus(
+  item: Pick<CanvasTerminalItem, "state" | "activityAt">,
+  openedAt?: number,
+): "need" | "run" | "done" | "unread" | null {
+  if (item.state === "attention") return "need";
+  if (item.state === "active") return "run";
+  const activity = Date.parse(item.activityAt ?? "");
+  if (Number.isFinite(activity) && activity > (openedAt ?? 0)) return "unread";
+  return item.state === "done" ? "done" : null;
+}
+
+const OPENED_KEY = "feynest.nav.chatOpened.v1";
+export function loadChatOpened(): Record<string, number> {
+  try {
+    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(OPENED_KEY) ?? "{}");
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter(([, at]) => typeof at === "number" && Number.isFinite(at) && at >= 0));
+  } catch { return {}; }
+}
+export function saveChatOpened(value: Record<string, number>): void {
+  try { globalThis.localStorage?.setItem(OPENED_KEY, JSON.stringify(value)); } catch { /* Keep stamps for this run if storage is unavailable. */ }
+}

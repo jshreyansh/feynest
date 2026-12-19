@@ -6,6 +6,11 @@ export const zh = {
   tb: taskWords,
   mp: memoryWords,
   art: artifactWords,
+  // index panel: rows
+  nav_row_settle: "归档",
+  nav_row_settle_chat: (title: string) => `归档 ${title}`,
+  nav_row_settled: (n: number) => `已归档 · ${n}`,
+  nav_row_done: "已完成",
   chat_compact: "压缩上下文",
   chat_compacting: "正在压缩…",
   chat_compact_failed: "上下文压缩未完成",

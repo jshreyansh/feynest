@@ -6,6 +6,11 @@ export const en = {
   tb: taskWords,
   mp: memoryWords,
   art: artifactWords,
+  // index panel: rows
+  nav_row_settle: "Settle",
+  nav_row_settle_chat: (title: string) => `Settle ${title}`,
+  nav_row_settled: (n: number) => `Settled · ${n}`,
+  nav_row_done: "Done",
   chat_compact: "Compact",
   chat_compacting: "Compacting…",
   chat_compact_failed: "Compaction did not finish",
