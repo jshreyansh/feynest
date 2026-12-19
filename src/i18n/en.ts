@@ -7,6 +7,7 @@ export const en = {
   mp: memoryWords,
   art: artifactWords,
   // index panel: strip
+  nav_strip_artifacts_all: "Artifacts · all folders",
   nav_strip_tools: "Folder tools",
   nav_strip_actions: "Actions",
   nav_strip_configure_actions: "Configure actions…",

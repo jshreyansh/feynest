@@ -7,6 +7,7 @@ export const zh = {
   mp: memoryWords,
   art: artifactWords,
   // index panel: strip
+  nav_strip_artifacts_all: "作品 · 所有文件夹",
   nav_strip_tools: "文件夹工具",
   nav_strip_actions: "操作",
   nav_strip_configure_actions: "配置操作…",
