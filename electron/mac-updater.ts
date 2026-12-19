@@ -25,6 +25,7 @@ import type { UpdateCheckOutcome } from "../shared/updater-types";
 import { UpdaterLog } from "./updater-log";
 import { fetchWithRetries } from "./update-fetch";
 import { endStream, orFailure, spawnDetached, watchFailure, writeChunk } from "./stream-safety";
+import { buildMacInstallScript } from "./mac-updater-script";
 
 const GITHUB_OWNER = "jshreyansh";
 const GITHUB_REPO = "feynest"; // GitHub redirects requests for the old name, jshreyansh/feynest
@@ -683,6 +684,19 @@ export class MacCustomUpdater {
 
   quitAndInstall(): void {
     if (!this.pendingUpdate) return;
+    if (this.installing) {
+      // Never spawn a second concurrent install.sh — two scripts racing on the
+      // same .app bundle can nest and corrupt /Applications/Feynest.app. Just
+      // nudge app.quit() in case the previous quit request was still unwinding.
+      this.log.record({
+        outcome: "newer",
+        reason: "install-already-in-progress",
+        currentVersion: app.getVersion(),
+        remoteVersion: this.pendingUpdate.version,
+      });
+      app.quit();
+      return;
+    }
     this.installing = true;
     this.runInstallScript(true);
     this.log.record({
@@ -876,56 +890,15 @@ export class MacCustomUpdater {
     const stagingDir = getStagingDir();
     const pid = process.pid;
 
-    // The script outlives the app, so anything it decides is lost unless it
-    // writes it down. A silent `exit 1` here is what made a failed update
-    // indistinguishable from an update that was never attempted.
-    const scriptLog = this.log.path;
-    const say = (message: string) =>
-      `printf '%s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ) [install] ${message}" >> "${scriptLog}" 2>/dev/null`;
-
-    const lines = [
-      "#!/bin/bash",
-      "",
-      say("waiting for pid " + pid + " to exit"),
-      "# Wait for the app to exit (with timeout)",
-      `ELAPSED=0`,
-      `while kill -0 ${pid} 2>/dev/null; do`,
-      `  sleep 0.5`,
-      `  ELAPSED=$((ELAPSED + 1))`,
-      `  if [ $ELAPSED -ge ${INSTALL_WAIT_TIMEOUT_S * 2} ]; then`,
-      `    ${say("gave up: app still running after " + INSTALL_WAIT_TIMEOUT_S + "s")}`,
-      `    exit 1`,
-      `  fi`,
-      `done`,
-      "",
-      "# Backup old app so we can recover on failure",
-      `if ! mv "${currentAppPath}" "${currentAppPath}.backup"; then`,
-      `  ${say("failed: could not move the installed app aside")}`,
-      `  exit 1`,
-      `fi`,
-      "",
-      "# Install new app",
-      `if mv "${newAppPath}" "${currentAppPath}"; then`,
-      `  xattr -cr "${currentAppPath}" 2>/dev/null`,
-      `  rm -rf "${currentAppPath}.backup"`,
-      `  rm -rf "${stagingDir}"`,
-      `  ${say("installed successfully")}`,
-    ]
-
-    if (relaunch) {
-      lines.push(`  open "${currentAppPath}"`);
-    }
-
-    lines.push(
-      `else`,
-      `  # Restore backup on failure`,
-      `  mv "${currentAppPath}.backup" "${currentAppPath}" 2>/dev/null`,
-      `  ${say("failed: could not move the new app into place; restored the old one")}`,
-      `  exit 1`,
-      `fi`,
-    );
-
-    const script = lines.join("\n");
+    const script = buildMacInstallScript({
+      pid,
+      currentAppPath,
+      newAppPath,
+      stagingDir,
+      logPath: this.log.path,
+      relaunch,
+      waitTimeoutSeconds: INSTALL_WAIT_TIMEOUT_S,
+    });
     const scriptPath = join(stagingDir, "install.sh");
     writeFileSync(scriptPath, script, { mode: 0o755 });
 

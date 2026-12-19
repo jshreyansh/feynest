@@ -411,6 +411,11 @@ function UpdateStatusLine({ appVersion }: { appVersion: string | null }) {
   const t = useT();
   const { status, downloadPercent, errorMessage, checked } = useUpdaterStore();
   const upToDate = status === "idle" && checked === "up-to-date";
+  const [restarting, setRestarting] = useState(false);
+
+  useEffect(() => {
+    if (status !== "ready") setRestarting(false);
+  }, [status]);
 
   // A newer version shows as downloading, then ready; anything else as
   // "Up to date" or "Couldn't check", the same as the update dialog.
@@ -419,8 +424,10 @@ function UpdateStatusLine({ appVersion }: { appVersion: string | null }) {
   }, []);
 
   const handleInstall = useCallback(() => {
+    if (restarting) return;
+    setRestarting(true);
     window.feynest.updater.install();
-  }, []);
+  }, [restarting]);
 
   let statusEl: ReactNode = (
     <button
@@ -464,7 +471,8 @@ function UpdateStatusLine({ appVersion }: { appVersion: string | null }) {
     statusEl = (
       <button
         type="button"
-        className="rounded-md bg-[var(--accent)] px-2 py-1 text-[11px] font-medium leading-none text-[var(--accent-foreground)] transition-all duration-quick hover:brightness-110"
+        disabled={restarting}
+        className="rounded-md bg-[var(--accent)] px-2 py-1 text-[11px] font-medium leading-none text-[var(--accent-foreground)] transition-all duration-quick hover:brightness-110 disabled:opacity-50"
         onClick={handleInstall}
       >
         {t.update_restart_short}

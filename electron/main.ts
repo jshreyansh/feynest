@@ -7643,6 +7643,7 @@ app.whenReady().then(async () => {
   });
 
   app.on("activate", () => {
+    if (isQuitting) return;
     if (!mainWindow || mainWindow.isDestroyed()) createWindow();
   });
 
@@ -7741,7 +7742,20 @@ app.on("will-quit", (event) => {
     } catch (error) {
       console.error("[Feynest] teardown failed; quitting anyway:", error);
     } finally {
-      app.quit();
+      // Yield out of the current microtask drain before calling app.quit().
+      // When all PTYs are asleep and mainWindow is already closed, every await
+      // above resolves in a microtask while macOS -[NSApplication terminate:]
+      // is still unwinding NSTerminateCancel from event.preventDefault(); a
+      // re-entrant app.quit() in that same tick is silently dropped by Cocoa,
+      // leaving a headless zombie process alive in the Dock and stalling the
+      // auto-updater's detached install script.
+      setImmediate(() => {
+        app.quit();
+        const forceExitTimer = setTimeout(() => {
+          app.exit(0);
+        }, 2000);
+        forceExitTimer.unref?.();
+      });
     }
   })();
 });

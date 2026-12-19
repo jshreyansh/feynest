@@ -23,6 +23,11 @@ export function UpdateModal({ onClose }: Props) {
   const titleId = useId();
   const primaryRef = useRef<HTMLButtonElement>(null);
   const [installed, setInstalled] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState(false);
+
+  useEffect(() => {
+    if (status !== "ready") setRestarting(false);
+  }, [status]);
 
   useEffect(() => {
     let live = true;
@@ -36,8 +41,10 @@ export function UpdateModal({ onClose }: Props) {
   }, []);
 
   const handleInstall = useCallback(() => {
+    if (restarting) return;
+    setRestarting(true);
     window.feynest.updater.install();
-  }, []);
+  }, [restarting]);
 
   const handleRetry = useCallback(() => {
     void checkForUpdates();
@@ -86,7 +93,7 @@ export function UpdateModal({ onClose }: Props) {
   // from downloading → ready.
   const primary: { label: string; disabled: boolean; onClick: () => void } | null =
     status === "ready"
-      ? { label: t.update_modal_restart, disabled: false, onClick: handleInstall }
+      ? { label: t.update_modal_restart, disabled: restarting, onClick: handleInstall }
       : status === "error"
         ? { label: t.update_modal_retry, disabled: false, onClick: handleRetry }
         : status === "downloading"
