@@ -477,7 +477,7 @@ export function LeftRail() {
     },
     {
       key: "artifacts",
-      label: t.art.railLabel,
+      label: t.nav_strip_artifacts_all,
       Icon: ArtifactsIcon,
       active: isArtifacts,
       dot: null,
@@ -617,6 +617,7 @@ export function LeftRail() {
               key={key}
               type="button"
               className={`${buttonCls} tc-rail-tab text-[var(--text-muted)]`}
+              style={key === "artifacts" ? { color: "var(--amber)" } : undefined}
               data-lit={active ? "" : undefined}
               title={label}
               aria-label={label}
