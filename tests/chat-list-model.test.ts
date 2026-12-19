@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildChatList, liveDot, matchRanges, partitionStarredLive, searchChats } from "../src/toolbar/chatListModel";
+import { AUTO_SETTLE_DAYS, canSettleChat, isChatSettled, loadSettledChats, normalizeSettledChats, reconcileSettledChats, saveSettledChats, settleChat } from "../src/toolbar/chatSettleModel";
 import type { CanvasTerminalItem } from "../src/components/sessionPanelModel";
 import type { ChatHistoryEntry } from "../src/toolbar/chatHistoryModel";
 
@@ -157,4 +158,99 @@ test("row status compares activity with the last-opened stamp while attention an
   assert.equal(liveStatus(live({ state: "idle", activityAt: at }), seen), null);
   assert.equal(liveStatus(live({ state: "done", activityAt: "bad" })), "done");
   assert.equal(liveStatus(live({ state: "idle", activityAt: undefined })), null);
+});
+
+// Settled belongs to the same list; keep it in this suite so npm test's
+// explicit file list runs these model checks without changing package scripts.
+
+const settleNow = Date.parse("2026-12-19T12:00:00Z");
+const day = 86_400_000;
+
+test("manual settle records a quiet chat and does not change the input", () => {
+  const before = [{ id: "other", settledAt: 10 }];
+  const entries = settleChat(before, "t1", settleNow);
+  assert.deepEqual(before, [{ id: "other", settledAt: 10 }]);
+  assert.deepEqual(entries, [...before, { id: "t1", settledAt: settleNow }]);
+  assert.equal(isChatSettled(live({ state: "done", activityAt: new Date(settleNow).toISOString() }), entries), true);
+  assert.equal(isChatSettled(live({ state: "idle" }), entries), true);
+  assert.equal(canSettleChat(live({ state: "active" })), false);
+  assert.equal(canSettleChat(live({ state: "attention" })), false);
+  assert.equal(settleChat(entries, "t1", settleNow + 1).length, 2);
+});
+
+test("auto-settle defaults to exactly three idle days, including an open list's clock tick", () => {
+  assert.equal(AUTO_SETTLE_DAYS, 3);
+  const chat = live({ state: "done", activityAt: new Date(settleNow - 3 * day).toISOString() });
+  assert.deepEqual(reconcileSettledChats([], [chat], settleNow - 1), []);
+  const entries = reconcileSettledChats([], [chat], settleNow);
+  assert.deepEqual(entries, [{ id: "t1", settledAt: settleNow }]);
+  assert.deepEqual(reconcileSettledChats(entries, [chat], settleNow + day), entries);
+  assert.equal(isChatSettled(chat, entries), true);
+});
+
+test("idle days are configurable; missing, invalid, recent and future activity stays visible", () => {
+  const old = live({ state: "idle", activityAt: new Date(settleNow - day).toISOString() });
+  assert.equal(reconcileSettledChats([], [old], settleNow, 1).length, 1);
+  assert.equal(reconcileSettledChats([], [old], settleNow, 2).length, 0);
+  for (const activityAt of [undefined, "bad", new Date(settleNow + day).toISOString()]) {
+    assert.deepEqual(reconcileSettledChats([], [live({ state: "done", activityAt })], settleNow), []);
+  }
+});
+
+test("attention and working chats never auto-settle, however old their activity", () => {
+  const activityAt = new Date(settleNow - 10 * day).toISOString();
+  const chats = [live({ state: "attention", activityAt }), live({ terminalId: "t2", state: "active", activityAt })];
+  assert.deepEqual(reconcileSettledChats([], chats, settleNow), []);
+});
+
+test("a settled chat wakes on newer activity; equal timestamps stay settled", () => {
+  const entries = [{ id: "t1", settledAt: settleNow }];
+  const same = live({ state: "idle", activityAt: new Date(settleNow).toISOString() });
+  const newer = { ...same, activityAt: new Date(settleNow + 1).toISOString() };
+  assert.equal(isChatSettled(same, entries), true);
+  assert.equal(isChatSettled(newer, entries), false);
+  assert.deepEqual(reconcileSettledChats(entries, [newer], settleNow + 1), []);
+});
+
+test("a working or needs-you state wakes even without activity, and stays awake after returning idle", () => {
+  const entries = [{ id: "t1", settledAt: settleNow }];
+  for (const state of ["active", "attention"] as const) {
+    const chat = live({ state, activityAt: undefined });
+    assert.equal(isChatSettled(chat, entries), false);
+    const awake = reconcileSettledChats(entries, [chat], settleNow);
+    assert.deepEqual(awake, []);
+    assert.equal(isChatSettled({ ...chat, state: "idle" }, awake), false);
+  }
+});
+
+test("settled normalization ignores corrupt entries and keeps the latest duplicate", () => {
+  assert.deepEqual(normalizeSettledChats({ t1: 1 }), []);
+  assert.deepEqual(normalizeSettledChats([null, "t1", {}, { id: " ", settledAt: 1 }, { id: "bad", settledAt: -1 }, { id: "bad", settledAt: Infinity }, { id: "bad", settledAt: "1" },
+    { id: "t1", settledAt: 20 }, { id: "t1", settledAt: 10 }]), [{ id: "t1", settledAt: 20 }]);
+  const unknown = [{ id: "not-hydrated-yet", settledAt: settleNow }];
+  assert.deepEqual(reconcileSettledChats(unknown, [], settleNow), unknown);
+});
+
+test("settled persistence is isolated by workdesk and tolerates malformed or blocked storage", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  try {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+    } });
+    saveSettledChats("desk/a", [{ id: "same", settledAt: 12 }]);
+    saveSettledChats("desk/b", [{ id: "same", settledAt: 34 }]);
+    assert.deepEqual(loadSettledChats("desk/a"), [{ id: "same", settledAt: 12 }]);
+    assert.deepEqual(loadSettledChats("desk/b"), [{ id: "same", settledAt: 34 }]);
+    assert.deepEqual(loadSettledChats("empty"), []);
+    values.set([...values.keys()][0], "not json");
+    assert.deepEqual(loadSettledChats("desk/a"), []);
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, get: () => { throw Error("blocked"); } });
+    assert.deepEqual(loadSettledChats("desk/a"), []);
+    assert.doesNotThrow(() => saveSettledChats("desk/a", []));
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });

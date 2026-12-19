@@ -78,6 +78,8 @@ import { turnSeed, workingWord } from "./chat/workingModel";
 import { approvalTitle, approvalSubject } from "./chat/ChatThread";
 import { wantsTo } from "../board/canvasRequests";
 import { currentGridNode, useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { canSettleChat, isChatSettled, loadSettledChats, reconcileSettledChats, saveSettledChats, settleChat } from "./chatSettleModel";
+import { useNow } from "../tasks/useNow";
 
 function rowAskText(ask: DockAsk, t: Dict): string {
   if (ask.kind === "task") return ask.requests[0]?.text || t.nav_needs_you_word;
@@ -93,8 +95,6 @@ function rowAskText(ask: DockAsk, t: Dict): string {
  */
 
 const PAGE_SIZE = 100;
-/** Finished sessions shown per folder before "Show earlier". */
-const PAST_LIMIT = 3;
 
 type Dict = ReturnType<typeof useT>;
 
@@ -170,8 +170,11 @@ function Dot({ kind }: { kind: "run" | "need" | "ended" | "done" | "unread" }) {
 export function ChatList() {
   const t = useT();
   const projects = useProjectStore((s) => s.projects);
-  const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId ?? "");
+  const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId ?? s.canvases[0]?.id ?? "");
   const [opened, setOpened] = useState(loadChatOpened);
+  const now = useNow();
+  const [settledState, setSettledState] = useState(() => ({ workdesk: workdeskId, entries: loadSettledChats(workdeskId) }));
+  const settled = useMemo(() => settledState.workdesk === workdeskId ? settledState.entries : loadSettledChats(workdeskId), [settledState, workdeskId]);
   const openedKey = (id: string) => JSON.stringify([workdeskId, id]);
   const markOpened = (id: string) => setOpened((prev) => {
     const next = { ...prev, [openedKey(id)]: Date.now() };
@@ -275,6 +278,25 @@ export function ChatList() {
     );
   };
   const live = useMemo(() => treeTerminals(tree), [tree]);
+  useEffect(() => {
+    setSettledState((prev) => {
+      const before = prev.workdesk === workdeskId ? prev.entries : loadSettledChats(workdeskId);
+      const next = reconcileSettledChats(before, live, now);
+      if (prev.workdesk === workdeskId && JSON.stringify(before) === JSON.stringify(next)) return prev;
+      saveSettledChats(workdeskId, next);
+      return { workdesk: workdeskId, entries: next };
+    });
+  }, [live, now, workdeskId]);
+  const settleLive = (id: string) => {
+    const chat = live.find((item) => item.terminalId === id);
+    if (!chat || !canSettleChat(chat)) return;
+    setSettledState((prev) => {
+      const before = prev.workdesk === workdeskId ? prev.entries : loadSettledChats(workdeskId);
+      const next = settleChat(before, id, Date.now());
+      saveSettledChats(workdeskId, next);
+      return { workdesk: workdeskId, entries: next };
+    });
+  };
   const folders = useMemo(
     () => orderFoldersByPin(buildChatList(sources, live, past, { hidden, keepEmpty: true }), pinnedFolders),
     [sources, live, past, hidden, pinnedFolders],
@@ -531,9 +553,11 @@ export function ChatList() {
         {folders.map((folder) => {
           const project = projects.find((p) => p.id === folder.key) ?? null;
           const open = isOpen(folder);
-          const limit = expanded.has(folder.key) ? folder.past.length : PAST_LIMIT;
-          const shownPast = folder.past.slice(0, limit);
-          const more = folder.past.length - shownPast.length;
+          const settledLive = folder.live.filter((item) => isChatSettled(item, settled));
+          const visibleLive = folder.live.filter((item) => !isChatSettled(item, settled));
+          const settledCount = settledLive.length + folder.past.length;
+          const settledOpen = expanded.has(`${workdeskId}:${folder.key}`);
+          const shownPast = settledOpen ? folder.past : [];
           const git = project ? gitFolders[project.path] : undefined;
           const primary = project?.worktrees.find((w) => w.isPrimary) ?? project?.worktrees[0];
           const dot = folderDot(folder.live);
@@ -618,10 +642,10 @@ export function ChatList() {
                       }}
                     />
                   )}
-                  {(folder.live.length > 0 || shownPast.length > 0) && <div className="tc-eyebrow px-2 pb-0.5 pt-2">{t.nav_chats}</div>}
+                  {(visibleLive.length > 0 || settledCount > 0) && <div className="tc-eyebrow px-2 pb-0.5 pt-2">{t.nav_chats}</div>}
                   {(() => {
-                    const { starred, rest } = partitionStarredLive(folder.live);
-                    const renderLiveRow = (item: (typeof folder.live)[number]) => {
+                    const { starred, rest } = partitionStarredLive(visibleLive);
+                    const renderLiveRow = (item: (typeof folder.live)[number], compact = false) => {
                       const type = types.get(item.terminalId) ?? "";
                       const state = liveStatus(item, opened[openedKey(item.terminalId)]);
                       const detail = rowDetails.get(item.terminalId);
@@ -642,45 +666,67 @@ export function ChatList() {
                           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                         </svg>
                       ) : null;
-                      const trailing = <span className="inline-flex shrink-0 items-center gap-1.5">{starMark}<span className="text-[11px] text-[var(--text-muted)]">{item.activityAt ? stamp(item.activityAt) : ""}</span></span>;
+                      const trailing = <span className={`inline-flex shrink-0 items-center gap-1.5 ${!compact && canSettleChat(item) ? "group-hover:invisible group-focus-within:invisible" : ""}`}>{starMark}<span className="text-[11px] text-[var(--text-muted)]">{item.activityAt ? stamp(item.activityAt) : ""}</span></span>;
                       return (
-                        <NavRow
-                          key={item.terminalId}
-                          small
-                          icon={state ? <Dot kind={state} /> : <span className="h-1.5 w-1.5 rounded-full border border-[var(--text-muted)] opacity-40" />}
-                          secondLine={secondLine ? <><span className="inline-flex h-[11px] w-[11px] shrink-0 items-center justify-center [&>*]:!h-[11px] [&>*]:!w-[11px]">{renderAgentMark(type, item.terminalId, item.title)}</span>{secondLine}</> : undefined}
-                          label={isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title}
-                          title={item.locationLabel}
-                          selected={focusedId === item.terminalId}
-                          trailing={trailing}
-                          onClick={() => openLive(item.terminalId)}
-                          onContextMenu={
-                            loc
-                              ? (e) => {
-                                  e.preventDefault();
-                                  setChatMenu({
-                                    kind: "live",
-                                    x: e.clientX,
-                                    y: e.clientY,
-                                    terminalId: item.terminalId,
-                                    title: isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title,
-                                    projectId: loc.projectId,
-                                    worktreeId: loc.worktreeId,
-                                    starred: item.starred === true,
-                                  });
-                                }
-                              : undefined
-                          }
-                        />
+                        <div key={item.terminalId} className="group relative">
+                          <NavRow
+                            small
+                            dim={compact}
+                            icon={compact ? renderAgentMark(type, item.terminalId, item.title) : state ? <Dot kind={state} /> : <span className="h-1.5 w-1.5 rounded-full border border-[var(--text-muted)] opacity-40" />}
+                            secondLine={!compact && secondLine ? <><span className="inline-flex h-[11px] w-[11px] shrink-0 items-center justify-center [&>*]:!h-[11px] [&>*]:!w-[11px]">{renderAgentMark(type, item.terminalId, item.title)}</span>{secondLine}</> : undefined}
+                            label={isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title}
+                            title={item.locationLabel}
+                            selected={focusedId === item.terminalId}
+                            trailing={trailing}
+                            onClick={() => openLive(item.terminalId)}
+                            onContextMenu={
+                              loc
+                                ? (e) => {
+                                    e.preventDefault();
+                                    setChatMenu({
+                                      kind: "live",
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      terminalId: item.terminalId,
+                                      title: isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title,
+                                      projectId: loc.projectId,
+                                      worktreeId: loc.worktreeId,
+                                      starred: item.starred === true,
+                                    });
+                                  }
+                                : undefined
+                            }
+                          />
+                        {!compact && canSettleChat(item) && (
+                          <button type="button" title={t.nav_row_settle} aria-label={t.nav_row_settle_chat(item.title)}
+                            onClick={() => settleLive(item.terminalId)}
+                            className="tc-sq-sm absolute right-1 top-1 inline-flex h-5 items-center bg-[var(--surface)] px-1.5 text-[11px] text-[var(--text-muted)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100">
+                            {t.nav_row_settle}
+                          </button>
+                        )}
+                        </div>
                       );
                     };
                     return (
                       <>
-                        {starred.map(renderLiveRow)}
-                        {starred.length > 0 && (rest.length > 0 || shownPast.length > 0) && (
+                        {starred.map((item) => renderLiveRow(item))}
+                        {starred.length > 0 && (rest.length > 0 || settledCount > 0) && (
                           <div role="separator" className="my-1 border-t border-[var(--border)]" />
                         )}
-                        {rest.map(renderLiveRow)}
+                        {rest.map((item) => renderLiveRow(item))}
+                        {settledCount > 0 && (
+                          <button type="button" aria-expanded={settledOpen}
+                            className="tc-sq-ctl flex h-7 w-full items-center gap-1.5 px-2 text-left text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-secondary)]"
+                            onClick={() => setExpanded((prev) => {
+                              const next = new Set(prev);
+                              const key = `${workdeskId}:${folder.key}`;
+                              if (next.has(key)) next.delete(key); else next.add(key);
+                              return next;
+                            })}>
+                            <Chevron open={settledOpen} />{t.nav_row_settled(settledCount)}
+                          </button>
+                        )}
+                        {settledOpen && settledLive.map((item) => renderLiveRow(item, true))}
                       </>
                     );
                   })()}
@@ -700,15 +746,6 @@ export function ChatList() {
                       }}
                     />
                   ))}
-                  {more > 0 && (
-                    <button
-                      type="button"
-                      className="tc-sq-ctl flex h-7 w-full items-center px-2 pl-8 text-left text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                      onClick={() => setExpanded((s) => new Set(s).add(folder.key))}
-                    >
-                      {t.chat_list_earlier(more)}
-                    </button>
-                  )}
                   {project && git && (
                     <Worktrees
                       project={project}
@@ -981,6 +1018,10 @@ export function ChatList() {
             items={
               chatMenu.kind === "live"
                 ? [
+                    ...(live.some((item) => item.terminalId === chatMenu.terminalId && canSettleChat(item) && !isChatSettled(item, settled)) ? [{
+                      label: t.nav_row_settle,
+                      onClick: () => settleLive(chatMenu.terminalId),
+                    }] : []),
                     {
                       label: chatMenu.starred ? t.terminal_unstar : t.terminal_star,
                       onClick: () => {
