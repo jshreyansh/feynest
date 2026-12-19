@@ -62,6 +62,14 @@ function inside(child: string, parent: string): boolean {
   return child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 }
 
+function isDirectory(dir: string): boolean {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function author(caller: ToolCaller): ArtifactAuthor {
   return { agent: caller.type || "agent", ...(caller.name ? { name: caller.name } : {}), terminal: caller.id };
 }
@@ -82,7 +90,12 @@ export class ArtifactTools {
       if (!hit) throw refuse(`${folder} isn't one of this workdesk's folders. Leave folder out to use the one you work in.`);
       return { root: hit.root, where: hit.folder };
     }
-    const own = caller.worktree ? pick(caller.worktree) : undefined;
+    let own = caller.worktree ? pick(caller.worktree) : undefined;
+    // A folder added a moment ago: the saved workdesk doesn't list it yet.
+    if (!own && caller.worktree && isDirectory(caller.worktree)) {
+      this.deps.service.noteFolder(caller.workdesk, caller.worktree);
+      own = this.deps.service.rootsFor(caller.workdesk).flatMap((r) => (r.place.kind === "folder" && r.place.folder === path.resolve(caller.worktree!) ? [{ root: r.root, folder: r.place.folder }] : []))[0];
+    }
     if (own) return { root: own.root, where: own.folder };
     return { root: this.deps.service.fallbackRoot(caller.workdesk), where: "Not in a folder" };
   }

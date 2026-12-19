@@ -95,10 +95,10 @@ export const refOf = (snap, re) => {
   return m ? m[1] : null;
 };
 
-/** Evaluates in the first target on the app's debugging port whose address contains `match`. */
+/** Evaluates in the first target on the app's debugging port whose address contains `match` (or matches it, for a RegExp). */
 export async function cdp(cdpPort, match, method, params) {
   const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-  const t = list.find((x) => x.url.includes(match));
+  const t = list.find((x) => (match instanceof RegExp ? match.test(x.url) : x.url.includes(match)));
   if (!t) throw new Error(`No page at ${match}`);
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
