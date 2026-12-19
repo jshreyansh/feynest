@@ -6,6 +6,16 @@ export const zh = {
   tb: taskWords,
   mp: memoryWords,
   art: artifactWords,
+  // index panel: strip
+  nav_strip_tools: "文件夹工具",
+  nav_strip_actions: "操作",
+  nav_strip_configure_actions: "配置操作…",
+  nav_strip_layout: "文件夹工具布局",
+  nav_strip_show_rows: "显示工具列表",
+  nav_strip_show_strip: "显示工具栏",
+  nav_strip_inline: (tool: string) => `${tool} · 在下方展开`,
+  nav_strip_pane: (tool: string) => `${tool} · 在面板中打开`,
+
   chat_compact: "压缩上下文",
   chat_compacting: "正在压缩…",
   chat_compact_failed: "上下文压缩未完成",

@@ -6,6 +6,16 @@ export const en = {
   tb: taskWords,
   mp: memoryWords,
   art: artifactWords,
+  // index panel: strip
+  nav_strip_tools: "Folder tools",
+  nav_strip_actions: "Actions",
+  nav_strip_configure_actions: "Configure actions…",
+  nav_strip_layout: "Folder tools layout",
+  nav_strip_show_rows: "Show tool rows",
+  nav_strip_show_strip: "Show tool strip",
+  nav_strip_inline: (tool: string) => `${tool} · opens below`,
+  nav_strip_pane: (tool: string) => `${tool} · opens in pane`,
+
   chat_compact: "Compact",
   chat_compacting: "Compacting…",
   chat_compact_failed: "Compaction did not finish",
