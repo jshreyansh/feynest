@@ -412,6 +412,18 @@ import { detectInstalledEditors, openInEditor, runDetached } from "./editor-laun
 import type { EditorInfo, EditorOpenResult } from "../shared/editors";
 import type { RenderDiagnosticEventInput } from "../shared/render-diagnostics";
 import { migrateFromTacit } from "./rename-migration";
+import { ArtifactService } from "./artifacts";
+import {
+  ARTIFACT_SCHEME_PRIVILEGES,
+  guardArtifactContents,
+  installArtifactSandbox,
+  installArtifactThumbnails,
+  isArtifactSession,
+  prepareArtifactWebview,
+} from "./artifact-sandbox";
+import { captureThumbnail } from "./artifact-capture";
+import { registerArtifactsIpc } from "./artifacts-ipc";
+import { ARTIFACT_PARTITION } from "../shared/artifacts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -485,6 +497,9 @@ protocol.registerSchemesAsPrivileged([
       bypassCSP: true,
     },
   },
+  // Artifacts' pages, each its own origin, in a sandbox of their own
+  // (electron/artifact-sandbox.ts). No bypassCSP: their CSP holds.
+  ARTIFACT_SCHEME_PRIVILEGES,
 ]);
 const skipLock = isDev || !!process.env.FEYNEST_SKIP_LOCK;
 const gotLock = skipLock || app.requestSingleInstanceLock();
@@ -558,6 +573,24 @@ const projectScanner = new ProjectScanner();
 const statePersistence = new StatePersistence();
 /** Files shown as tiles: only inside a workdesk's folders, as last saved. */
 const fileTiles = new FileTiles(() => statePersistence.workdeskFolders());
+// Artifacts (docs/architecture/artifacts.md): which each workdesk has, kept
+// current by watching their folders; the sandbox serves them after ready.
+const artifactService = new ArtifactService({
+  feynestDir: FEYNEST_DIR,
+  workdeskIds: () => statePersistence.workdeskIds(),
+  places: (workdeskId) => statePersistence.workdeskPlaces(workdeskId),
+  onChanged: (change) => sendToWindow(mainWindow, "artifacts:changed", change),
+});
+statePersistence.onPlacesChanged = () => artifactService.syncWatches();
+const artifactViewersDir = path.join(__dirname, "artifact-viewers");
+let artifactSandboxSession: Electron.Session | null = null;
+const artifactThumbnail = async (key: string): Promise<boolean> => {
+  const found = artifactService.lookup(key);
+  if (!found || !artifactSandboxSession) return false;
+  const ok = await captureThumbnail(artifactSandboxSession, key, found.dir, found.manifest);
+  if (ok) await artifactService.touched(key);
+  return ok;
+};
 const snapshotHistory = new SnapshotHistory();
 const gitWatcher = new GitFileWatcher();
 const fileTreeWatcher = new FileTreeWatcher(
@@ -2594,7 +2627,13 @@ const TITLE_STRIP_HEIGHT = 28;
     if (isSafeExternalUrl(url)) void shell.openExternal(url);
   });
 
-  mainWindow.webContents.on("will-attach-webview", (_event, webPreferences) => {
+  mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    // An artifact's page: its own sandbox, no preload, none of a browser
+    // tile's handling (electron/artifact-sandbox.ts).
+    if (webPreferences.partition === ARTIFACT_PARTITION) {
+      if (!prepareArtifactWebview(webPreferences, params)) event.preventDefault();
+      return;
+    }
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
     // The guest preload is chosen here, in main, and never taken from the
@@ -2620,6 +2659,7 @@ const TITLE_STRIP_HEIGHT = 28;
   // From the moment a tile's page exists, the person's own clicks and keys on it are
   // seen, so an agent arriving later waits for them too (electron/browser-service.ts).
   mainWindow.webContents.on("did-attach-webview", (_event, guest) => {
+    if (isArtifactSession(guest.session)) return;
     apiServer.browser.watch(guest as unknown as GuestPage, guest.id);
   });
 
@@ -5410,6 +5450,15 @@ function setupIpc() {
   registerHistoryIpc({ ipcMain, service: historyService, isAppSender: isMainWindowSender,
     notifyChanged: () => { sendToWindow(mainWindow, "history:changed", null); sendToWindow(mainWindow, "curator:changed", null); } });
 
+  registerArtifactsIpc({
+    ipcMain,
+    service: artifactService,
+    isAppSender: isMainWindowSender,
+    reveal: (dir) => shell.showItemInFolder(dir),
+    trash: (dir) => shell.trashItem(dir),
+    captureThumbnail: artifactThumbnail,
+  });
+
   registerMemoryIpc({
     ipcMain,
     store: memoryStore,
@@ -7346,6 +7395,14 @@ app.whenReady().then(async () => {
   // roots. Renderer constructs URLs as tc-attachment://local/<abs-path>;
   // handler decodes pathname back to a real path and streams the file via
   // Electron's net.fetch.
+  artifactSandboxSession = installArtifactSandbox({ lookup: (key) => artifactService.lookup(key), viewersDir: artifactViewersDir });
+  installArtifactThumbnails(session.defaultSession, { lookup: (key) => artifactService.lookup(key), viewersDir: artifactViewersDir });
+  // Every workdesk's artifacts, read once, so their folders are watched from the start.
+  void (async () => {
+    for (const id of statePersistence.workdeskIds()) {
+      await artifactService.list(id).catch((err) => console.warn("[artifacts] first read failed:", err));
+    }
+  })();
   const ATTACHMENT_ROOTS = [path.join(FEYNEST_DIR, "tasks")];
   const CANVAS_BACKGROUNDS_ROOT = path.join(FEYNEST_DIR, "canvas-backgrounds");
   const LOCAL_MEDIA_ROOTS = [...ATTACHMENT_ROOTS, CANVAS_BACKGROUNDS_ROOT];
@@ -7396,6 +7453,12 @@ app.whenReady().then(async () => {
   });
 
   app.on("web-contents-created", (_event, contents) => {
+    // An artifact's page (a tile, the full view, a capture): it stays on its
+    // own artifact, and gets none of a browser page's handling below.
+    if (isArtifactSession(contents.session)) {
+      guardArtifactContents(contents);
+      return;
+    }
     // A browser node's page, or a popup window one of them opened (a sign-in
     // popup runs in its opener's profile, so its session is a guest's).
     const isGuestPage =

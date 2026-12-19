@@ -207,10 +207,18 @@ export function newArtifactId(random: () => number = Math.random): string {
   return `art_${s}`;
 }
 
-/** Whether a path is an artifact's manifest: `…/artifacts/<slug>/artifact.json`. */
+/**
+ * Whether a path is an artifact's manifest: `…/artifacts/<slug>/artifact.json`
+ * in a folder, or `~/.feynest…/artifacts/<workdesk>/<slug>/artifact.json` for
+ * one in no folder. Only the spelling: main decides whether it is one of a
+ * workdesk's.
+ */
 export function isArtifactManifestPath(p: string): boolean {
   const parts = p.split(/[\\/]/);
-  return parts.length >= 3 && parts[parts.length - 1] === ARTIFACT_MANIFEST && parts[parts.length - 3] === ARTIFACTS_DIR;
+  const n = parts.length;
+  if (n < 3 || parts[n - 1] !== ARTIFACT_MANIFEST) return false;
+  if (parts[n - 3] === ARTIFACTS_DIR) return true;
+  return n >= 5 && parts[n - 4] === ARTIFACTS_DIR && /^\.feynest/.test(parts[n - 5]);
 }
 
 // ── What main hands the renderer ──────────────────────────────────────────
@@ -262,4 +270,39 @@ export function ago(ms: number, now = Date.now()): string {
   if (h < 24) return `${h} h ago`;
   if (h < 48) return "yesterday";
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+// ── URLs ──────────────────────────────────────────────────────────────────
+
+/** The one session every artifact page runs in: no preload, no Node, its own storage per artifact origin. */
+export const ARTIFACT_PARTITION = "persist:feynest-artifacts";
+
+/** The shell page main writes for an entry a built-in viewer shows. */
+export const VIEWER_SHELL = `${VIEWER_PREFIX}view.html`;
+
+export interface ArtifactUrlOptions {
+  /** A kept version to show instead of the live folder. */
+  version?: number;
+  /** The app's theme, for the built-in viewers (a page of its own picks its own). */
+  theme?: "dark" | "light";
+}
+
+/** The address a tile or the full view loads for an artifact. */
+export function artifactPageUrl(key: string, manifest: Pick<ArtifactManifest, "entry">, opts: ArtifactUrlOptions = {}): string {
+  const base = `${ARTIFACT_SCHEME}://${key}/`;
+  const query = new URLSearchParams();
+  if (opts.theme) query.set("theme", opts.theme);
+  const root = opts.version ? `${VERSIONS_DIR}/${opts.version}/` : "";
+  if (viewerFor(manifest.entry) === "html") {
+    const q = query.toString();
+    return `${base}${root}${manifest.entry.split("/").map(encodeURIComponent).join("/")}${q ? `?${q}` : ""}`;
+  }
+  if (opts.version) query.set("v", String(opts.version));
+  const q = query.toString();
+  return `${base}${VIEWER_SHELL}${q ? `?${q}` : ""}`;
+}
+
+/** The thumbnail's address, for the app's own window (main serves only this there). */
+export function artifactThumbUrl(key: string, stamp: number): string {
+  return `${ARTIFACT_SCHEME}://${key}/${VERSIONS_DIR}/thumb.png?t=${Math.round(stamp)}`;
 }

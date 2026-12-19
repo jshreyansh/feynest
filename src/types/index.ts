@@ -1435,6 +1435,25 @@ export interface FeynestAPI {
       canvasId?: string | null;
     }) => Promise<CaptureEntryView[]>;
   };
+  artifacts: {
+    /** A workdesk's artifacts, by folder and worktree (docs/architecture/artifacts.md). */
+    list: (workdeskId: string) => Promise<import("../../shared/artifacts").ArtifactSummary[]>;
+    /** The artifact a tile's manifest path names, when it is one of a workdesk's; null otherwise. */
+    inspect: (manifestPath: string, workdeskId?: string) => Promise<import("../../shared/artifacts").ArtifactSummary | null>;
+    get: (key: string) => Promise<import("../../shared/artifacts").ArtifactSummary | null>;
+    versions: (key: string) => Promise<import("../../shared/artifacts").ArtifactVersion[]>;
+    /** The person's "Save version": snapshots the live folder. */
+    saveVersion: (key: string, note?: string) => Promise<import("../../shared/artifacts").ArtifactVersion>;
+    /** Puts a version back as the live folder, as a new version. */
+    restore: (key: string, n: number) => Promise<import("../../shared/artifacts").ArtifactVersion>;
+    setAllowInternet: (key: string, on: boolean) => Promise<import("../../shared/artifacts").ArtifactSummary | null>;
+    reveal: (key: string) => Promise<void>;
+    /** Moves the artifact's folder to the Trash. */
+    trash: (key: string) => Promise<boolean>;
+    /** Draws its thumbnail now; its address, or null. */
+    thumbnail: (key: string) => Promise<string | null>;
+    onChanged: (callback: (change: import("../../shared/artifacts").ArtifactsChanged) => void) => () => void;
+  };
   memory: {
     /** Feynest's memory for a workdesk or a folder (shared/memory.ts). */
     view: (request: import("../../shared/memory").MemoryViewRequest) => Promise<import("../../shared/memory").MemoryViewData | null>;

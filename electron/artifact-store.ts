@@ -431,14 +431,35 @@ export async function saveVersion(dir: string, opts: { by?: ArtifactAuthor; note
 
 /** The live folder differs from the newest version: something wrote to it since. */
 export async function hasUnsavedChanges(dir: string): Promise<boolean> {
+  return (await artifactLiveState(dir)).unsaved;
+}
+
+/**
+ * One walk of the live folder: whether it differs from the newest version,
+ * a stamp that changes whenever any of its files does (what a tile reloads
+ * on), its size, and its newest file's time.
+ */
+export async function artifactLiveState(dir: string): Promise<{ unsaved: boolean; stamp: string; size: number; newest: number }> {
   const index = await readIndex(dir);
-  if (!index) return true;
   const live = await walkArtifact(dir);
-  if (live.length !== Object.keys(index.files).length) return true;
-  return live.some((f) => {
-    const was = index.files[f.rel];
-    return !was || was.size !== f.size || was.mtimeMs !== f.mtimeMs;
-  });
+  const hash = createHash("sha1");
+  let size = 0;
+  let newest = 0;
+  let unsaved = !index || live.length !== Object.keys(index.files).length;
+  for (const f of live) {
+    hash.update(`${f.rel}\0${f.size}\0${f.mtimeMs}\n`);
+    size += f.size;
+    newest = Math.max(newest, f.mtimeMs);
+    const was = index?.files[f.rel];
+    if (!was || was.size !== f.size || was.mtimeMs !== f.mtimeMs) unsaved = true;
+  }
+  try {
+    const st = fs.statSync(path.join(dir, ARTIFACT_MANIFEST));
+    hash.update(`manifest\0${st.mtimeMs}`);
+  } catch {
+    // Gone.
+  }
+  return { unsaved, stamp: hash.digest("hex").slice(0, 16), size, newest };
 }
 
 /**
