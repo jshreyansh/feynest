@@ -421,7 +421,8 @@ import {
   isArtifactSession,
   prepareArtifactWebview,
 } from "./artifact-sandbox";
-import { captureThumbnail } from "./artifact-capture";
+import { captureArtifact, captureThumbnail } from "./artifact-capture";
+import { ArtifactTools } from "./artifact-tools";
 import { registerArtifactsIpc } from "./artifacts-ipc";
 import { ARTIFACT_PARTITION } from "../shared/artifacts";
 
@@ -591,6 +592,26 @@ const artifactThumbnail = async (key: string): Promise<boolean> => {
   if (ok) await artifactService.touched(key);
   return ok;
 };
+// Thumbnails come one at a time, and a burst of saves to one artifact makes one.
+const thumbnailsDue = new Map<string, ReturnType<typeof setTimeout>>();
+const artifactThumbnailSoon = (key: string): Promise<boolean> => {
+  clearTimeout(thumbnailsDue.get(key));
+  thumbnailsDue.set(key, setTimeout(() => {
+    thumbnailsDue.delete(key);
+    void artifactThumbnail(key).catch((err) => console.warn("[artifacts] thumbnail failed:", err));
+  }, 800));
+  return Promise.resolve(true);
+};
+const artifactTools = new ArtifactTools({
+  service: artifactService,
+  workdeskFolders: () => statePersistence.workdeskFolders(),
+  capture: async (key, opts) => {
+    const found = artifactService.lookup(key);
+    if (!found || !artifactSandboxSession) throw Object.assign(new Error("Artifacts aren't ready yet"), { status: 503 });
+    return captureArtifact(artifactSandboxSession, key, found.manifest, opts);
+  },
+  thumbnail: artifactThumbnailSoon,
+});
 const snapshotHistory = new SnapshotHistory();
 const gitWatcher = new GitFileWatcher();
 const fileTreeWatcher = new FileTreeWatcher(
@@ -1913,6 +1934,7 @@ const apiServer: ApiServer = new ApiServer({
   wakeOutbox,
   curatorAgent: (): AgentCuratorRunner | null => curatorSetup.agent(),
   memoryStore,
+  artifactTools,
   memoryEngine,
   wireStatePath: path.join(FEYNEST_DIR, "wire-state.json"),
   getWindow: () => mainWindow,

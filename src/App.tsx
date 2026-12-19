@@ -101,6 +101,8 @@ import { useBoardStore } from "./stores/boardStore";
 import type { CanvasArrangeLayout, CanvasArrangeScope, CanvasFocusMode, CanvasGuideNodeKind, CanvasTourStopInput } from "../shared/canvas-guide";
 import { columnOf } from "../shared/task";
 import { visibleCanvasCenter } from "./actions/dockActions";
+import { clearSpot } from "./board/agentDraw";
+import { tileRects } from "./board/boardTargets";
 import {
   useCanvasRegistryStore,
   getActiveCanvas,
@@ -1453,6 +1455,35 @@ export function App() {
           });
         }
         return { ok: true, id, title, link: `feynest://open/${id}` };
+      },
+
+      /**
+       * An agent's new artifact (electron/api-server.ts artifactTool): its
+       * tile, a file tile for its artifact.json, beside the agent's terminal.
+       */
+      placeArtifactTile: async (opts: { requesterTerminalId: string; path: string; title: string; focus?: boolean }) => {
+        const found = findTerminal(opts.requesterTerminalId);
+        if (!found) return { placed: false, why: "requester terminal not found" };
+        const size = { w: 640, h: 460 };
+        const rects = tileRects();
+        const center = visibleCanvasCenter();
+        const home = rects.find((t) => t.id === opts.requesterTerminalId) ?? { x: center.x - size.w / 2, y: center.y - size.h / 2, w: 0, h: 0 };
+        const spot = clearSpot(size, home, [...rects, ...Object.values(useFileTileStore.getState().tiles)], 80, true);
+        const id = useFileTileStore.getState().add(opts.path, { x: Math.round(spot.x), y: Math.round(spot.y), ...size });
+        recordDecision({ kind: "spawn", node: `file:${id}`, by: `terminal:${opts.requesterTerminalId}`, parent: `terminal:${opts.requesterTerminalId}` });
+        const name = found.terminal.customTitle?.trim() || found.terminal.title;
+        if (opts.focus) {
+          focusCanvasNode({ id, kind: "file", mode: "canvas", callout: opts.title, requesterTerminalId: opts.requesterTerminalId });
+        } else {
+          const { notify, dismiss } = useNotificationStore.getState();
+          const toastId = notify("info", `${name} made an artifact: ${opts.title}`, undefined, "Artifact", {
+            actions: [
+              { label: "Open", run: () => { focusCanvasNode({ id, kind: "file", mode: "open", requesterTerminalId: opts.requesterTerminalId }); dismiss(toastId); } },
+              { label: "Show on canvas", run: () => { focusCanvasNode({ id, kind: "file", mode: "canvas", callout: opts.title, requesterTerminalId: opts.requesterTerminalId }); dismiss(toastId); } },
+            ],
+          });
+        }
+        return { placed: true, id, link: `feynest://focus/${id}` };
       },
 
       updateNote: async (opts: {
