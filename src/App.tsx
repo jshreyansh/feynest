@@ -1152,6 +1152,32 @@ export function App() {
       // (electron/manager-notices.ts).
       workdeskManagerOf: (canvasId: string) => getWorkspaceManagerTerminalId(canvasId),
 
+      // Feynest on the phone (electron/mobile-bridge): every workdesk's
+      // manager, open or not, by the name it has on its workdesk.
+      mobileManagers: () => {
+        const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
+        return canvases.flatMap((canvas) => {
+          const id = canvas.workspaceManagerTerminalId;
+          if (!id) return [];
+          const projects = canvas.id === activeCanvasId ? useProjectStore.getState().projects : (canvas.scene?.projects ?? []);
+          for (const project of projects) {
+            for (const worktree of project.worktrees) {
+              const terminal = worktree.terminals.find((x) => x.id === id);
+              if (!terminal) continue;
+              return [{
+                terminalId: id,
+                workdeskId: canvas.id,
+                workdeskName: canvas.name,
+                name: terminal.customTitle?.trim() || agentNames(agentsIn(projects)).get(id) || terminal.title,
+                type: terminal.type,
+                chat: terminal.chatMode === true,
+              }];
+            }
+          }
+          return [];
+        });
+      },
+
       // Why a manager's tool was refused (notManagerText in shared/manager-role.ts).
       workdeskManager: (terminalId: string) => {
         const id = getWorkspaceManagerTerminalId();

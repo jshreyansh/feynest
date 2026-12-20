@@ -1,10 +1,12 @@
 import { taskWords } from "./tasks.en";
 import { memoryWords } from "./memory.en";
+import { phoneWords } from "./phone.en";
 import { artifactWords } from "./artifacts.en";
 
 export const en = {
   tb: taskWords,
   mp: memoryWords,
+  ph: phoneWords,
   art: artifactWords,
   // index panel: rows
   nav_row_settle: "Settle",
