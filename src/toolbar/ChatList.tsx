@@ -2,7 +2,6 @@ import { File, History, Play } from "lucide-react";
 import { isPlainTitle } from "../components/sessionPanelModel";
 import { agentNames, agentsIn } from "../tasks/agentNames";
 import { FolderAddMenu } from "./FolderAddMenu";
-import { FilesContent } from "../components/RightPanel/FilesContent";
 import { openFileInView } from "../actions/openSession";
 import { useWorktreeDiff } from "../hooks/useWorktreeDiff";
 import { openFolderTool, folderToolId, parseFolderToolId, type FolderToolKind } from "../actions/folderTools";
@@ -1521,8 +1520,6 @@ function FolderTools({
   const totals = useFolderChanges(git && open ? path : null);
   const shells = project.worktrees.flatMap((w) => w.terminals).filter((term) => !term.stashed && !isAgentTerminalType(types.get(term.id) ?? term.type));
   const [settingUp, setSettingUp] = useState(false);
-  // As tall as its files, up to what the list has room for.
-  const [filesHeight, setFilesHeight] = useState(132);
   const toolOpen = useCanvasPageStore((s) => (s.page === "tool" ? s.toolId : null));
   const mode = useWorkdeskViewStore((s) => s.mode);
   const gridNode = useWorkdeskViewStore((s) => s.openNode);
@@ -1536,11 +1533,6 @@ function FolderTools({
   );
   const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId);
   const artifactCount = useArtifactCount(workdeskId, path);
-  const filesContent = path ? (
-    <div className="tc-nav-tree my-0.5 flex min-h-0 flex-col overflow-hidden" style={{ height: `min(${filesHeight}px, 420px, 52vh)` }}>
-      <FilesContent worktreePath={path} onFileClick={openFileInView} active onContentHeight={setFilesHeight} />
-    </div>
-  ) : null;
   const actionsContent = primary ? (
     <div className="flex flex-col gap-px pl-3">
       {runnableScripts.map((script) => (
@@ -1605,14 +1597,14 @@ function FolderTools({
     </span>
   ) : null;
   const tools = [
-    { key: "files", label: t.nav_files, icon: <File size={13} />, inline: true, enabled: !!path },
+    { key: "files", label: t.nav_files, icon: <File size={13} />, inline: false, enabled: !!path },
     { key: "changes", label: t.nav_changes, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M5 2.5v6M2 5.5h6M8.5 12.5h5" /></svg>, inline: true, enabled: git && !!path, count: changeCount },
     { key: "actions", label: t.nav_strip_actions, icon: <Play size={13} />, inline: true, enabled: !!primary, count: runnableScripts.length || null },
     { key: "history", label: t.nav_history, icon: <History size={13} />, inline: false, enabled: git && !!path },
     { key: "memory", label: t.nav_memory, icon: <MemoryGlyph />, inline: false, enabled: !!path },
     { key: "artifacts", label: t.art.navRow, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 14.5 8 8 14.5 1.5 8z" /></svg>, inline: false, enabled: !!path, count: artifactCount ? <span data-artifacts-count="">{artifactCount}</span> : null },
   ] as const;
-  const activeDrawer = section === "changes" && !git ? null : section;
+  const activeDrawer = section === "files" || (section === "changes" && !git) ? null : section;
   return (
     <>
       <div className="flex items-center gap-px overflow-x-auto py-1 pl-0.5 pr-0.5" role="group" aria-label={t.nav_strip_tools}>
@@ -1649,7 +1641,6 @@ function FolderTools({
           <div className="px-1.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[.08em] text-[var(--text-muted)]">
             {tools.find((tool) => tool.key === activeDrawer)?.label}
           </div>
-          {activeDrawer === "files" && filesContent}
           {activeDrawer === "changes" && <ChangedFiles path={path} openTool={activeTool} />}
           {activeDrawer === "actions" && actionsContent}
         </div>

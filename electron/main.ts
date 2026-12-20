@@ -1,3 +1,4 @@
+import { FsThumbnails, registerThumbnailIpc } from "./fs-thumbnail";
 import { HistoryPolicy } from './history-policy';
 import { HistoryService } from './history-service';
 import { registerHistoryIpc } from './history-ipc';
@@ -573,6 +574,7 @@ const outputBatcher = new OutputBatcher((ptyId, data) => {
 const projectScanner = new ProjectScanner();
 const statePersistence = new StatePersistence();
 /** Files shown as tiles: only inside a workdesk's folders, as last saved. */
+const fsThumbnails = new FsThumbnails(() => statePersistence.workdeskFolders(), nativeImage);
 const fileTiles = new FileTiles(() => statePersistence.workdeskFolders());
 // Artifacts (docs/architecture/artifacts.md): which each workdesk has, kept
 // current by watching their folders; the sandbox serves them after ready.
@@ -5910,9 +5912,12 @@ function setupIpc() {
   const MAX_FILE_SIZE = 512 * 1024;
   const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 
-  // One folder of a project the Files panel loads a folder at a time. A
-  // folder it can't read (macOS privacy protection, permissions) comes back
-  // as the reason, so the panel can say so instead of showing it empty.
+  // Thumbnail paths are restricted to saved workdesk roots; guest frames cannot call this.
+  registerThumbnailIpc<Electron.IpcMainInvokeEvent>(ipcMain,
+    event => isMainWindowSender(event) && event.senderFrame === mainWindow?.webContents.mainFrame,
+    fsThumbnails);
+
+  // One level only; unreadable folders report their reason instead of appearing empty.
   ipcMain.handle("fs:list-dir", async (event, dirPath: unknown) => {
     if (!isMainWindowSender(event)) throw new Error("fs:list-dir: not the app window");
     if (typeof dirPath !== "string" || !path.isAbsolute(dirPath)) {
@@ -5989,6 +5994,13 @@ function setupIpc() {
     const basename = path.basename(newName);
     if (basename !== newName || !newName) throw new Error("Invalid name");
     const newPath = path.join(path.dirname(oldPath), newName);
+    // rename(2) replaces an existing file silently; only a case-only rename
+    // of the same file (case-insensitive volumes) may land on an existing name.
+    const existing = fs.lstatSync(newPath, { throwIfNoEntry: false });
+    if (existing) {
+      const source = fs.lstatSync(oldPath);
+      if (existing.ino !== source.ino || existing.dev !== source.dev) throw new Error(`${newName} already exists`);
+    }
     fs.renameSync(oldPath, newPath);
   });
 
@@ -6112,7 +6124,9 @@ function setupIpc() {
     return await listWorktreeFiles(dirPath);
   });
 
-  ipcMain.handle("fs:list-ignored-files", async (_event, dirPath: string) => {
+  ipcMain.handle("fs:list-ignored-files", async (event, dirPath: unknown, collapsed: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("fs:list-ignored-files: not the app window");
+    if (typeof dirPath !== "string" || !path.isAbsolute(dirPath)) throw new Error("fs:list-ignored-files: expected an absolute folder path");
     const { execFile } = await import("child_process");
     const runGit = (args: string[]) =>
       new Promise<string>((resolve, reject) => {
@@ -6125,7 +6139,7 @@ function setupIpc() {
       });
     try {
       const [filesOutput, dirsOutput] = await Promise.all([
-        runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]),
+        collapsed === true ? Promise.resolve("") : runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]),
         runGit([
           "ls-files",
           "-z",

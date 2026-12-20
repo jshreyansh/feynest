@@ -53,7 +53,14 @@ test("a folder lists one level, folders first, without .git, following links to 
   fs.writeFileSync(path.join(dir, "a.txt"), "x");
   fs.symlinkSync(path.join(dir, "zeta"), path.join(dir, "link-to-folder"));
   fs.symlinkSync(path.join(dir, "missing"), path.join(dir, "broken-link"));
-  assert.deepEqual(await listDirectory(dir), [
+  const entries = await listDirectory(dir);
+  for (const entry of entries) {
+    const stat = fs.lstatSync(path.join(dir, entry.name));
+    assert.equal(entry.size, stat.size);
+    assert.equal(entry.mtimeMs, stat.mtimeMs);
+    assert.equal(entry.isSymlink, stat.isSymbolicLink());
+  }
+  assert.deepEqual(entries.map(({name, isDirectory}) => ({name, isDirectory})), [
     { name: "alpha", isDirectory: true },
     { name: "link-to-folder", isDirectory: true },
     { name: "zeta", isDirectory: true },

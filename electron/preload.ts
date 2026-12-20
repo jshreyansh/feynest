@@ -1038,15 +1038,16 @@ contextBridge.exposeInMainWorld("feynest", {
   fs: {
     listDir: (dirPath: string) =>
       ipcRenderer.invoke("fs:list-dir", dirPath) as Promise<
-        { entries: { name: string; isDirectory: boolean }[] } | { error: string }
+        { entries: { name: string; isDirectory: boolean; size: number; mtimeMs: number; isSymlink: boolean }[] } | { error: string }
       >,
+    thumbnail: (filePath: string, maxSize?: number) => ipcRenderer.invoke("fs:thumbnail", filePath, maxSize) as Promise<import("../shared/fs-thumbnail").ThumbnailResult>,
     listAllFiles: (dirPath: string) =>
       ipcRenderer.invoke("fs:list-all-files", dirPath) as Promise<
         | { type: "git"; paths: string[] }
         | { type: "lazy"; reason: "not-git" | "large" }
       >,
-    listIgnoredFiles: (dirPath: string) =>
-      ipcRenderer.invoke("fs:list-ignored-files", dirPath) as Promise<
+    listIgnoredFiles: (dirPath: string, options?: { collapsed?: boolean }) =>
+      ipcRenderer.invoke("fs:list-ignored-files", dirPath, options?.collapsed === true) as Promise<
         string[]
       >,
     readFile: (filePath: string) =>

@@ -1366,18 +1366,20 @@ export interface FeynestAPI {
     /** One folder's entries, folders first, or why it can't be read. */
     listDir: (
       dirPath: string,
-    ) => Promise<{ entries: { name: string; isDirectory: boolean }[] } | { error: string }>;
+    ) => Promise<{ entries: { name: string; isDirectory: boolean; size: number; mtimeMs: number; isSymlink: boolean }[] } | { error: string }>;
     /**
      * A git project's whole tree, or word to load it a folder at a time:
      * a folder that isn't a git repository, or a project too large for one tree.
      */
+    thumbnail: (filePath: string, maxSize?: number) => Promise<import("../../shared/fs-thumbnail").ThumbnailResult>;
     listAllFiles: (
       dirPath: string,
     ) => Promise<
       | { type: "git"; paths: string[] }
       | { type: "lazy"; reason: "not-git" | "large" }
     >;
-    listIgnoredFiles: (dirPath: string) => Promise<string[]>;
+    /** Ignored paths; `collapsed` gives a wholly ignored folder by its name only, not every file inside it. */
+    listIgnoredFiles: (dirPath: string, options?: { collapsed?: boolean }) => Promise<string[]>;
     readFile: (
       filePath: string,
     ) => Promise<
