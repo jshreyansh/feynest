@@ -19,15 +19,16 @@ The phone only asks; the Mac decides.
 - Deletes, pushes to main, deploys, payments, messages and secrets need Face ID: a Secure Enclave key signs that one request, and the Mac checks the signature.
 - Secret questions are answered on the Mac.
 - There is no command for permission modes or settings.
-- Everything after pairing is sealed end to end (P-256 + HKDF + AES-GCM). The Supabase relay only passes sealed boxes and stores nothing.
+- Everything after pairing is sealed end to end (P-256 + HKDF + AES-GCM). The relay only passes sealed boxes and stores nothing.
 
-## Build it
+## Install it
 
-You need a Mac with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+The app ships to TestFlight from GitHub Actions (`.github/workflows/ios-testflight.yml`), so nobody needs Xcode to use it. Once it's on TestFlight, install it and pair.
+
+To build it yourself instead, you need a Mac with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```sh
 cd mobile/ios
-cp Config/Secrets.example.xcconfig Config/Secrets.xcconfig   # fill in the Supabase URL and anon key
 brew install xcodegen
 xcodegen generate
 open FeynestMobile.xcodeproj
@@ -35,14 +36,12 @@ open FeynestMobile.xcodeproj
 
 Pick your team under Signing & Capabilities and run it on your iPhone (Face ID and the Secure Enclave need a real device; the simulator uses keychain keys instead).
 
-## Set up once on the Supabase project
-
-1. Apply `supabase/migrations/20261220090000_mobile_relay.sql`. Its policies are what let only your account join your Mac's private channel.
-2. Add `feynest://auth/callback` to Auth > URL Configuration > Redirect URLs.
-
 ## Pair
 
-1. On the Mac: Feynest Settings > Phone, turn it on, then Pair a phone. It shows a code like `ABCD-2345`, good once for five minutes.
-2. On the phone: sign in with the same GitHub account, pick the Mac, type the code.
+No account. On the Mac: Feynest Settings > Phone, turn on Phone access, then Pair a phone. It shows a QR code and a code like `ABCD-2345`, good once for five minutes. Scan the QR code with the iPhone camera (it opens Feynest) or with Scan in the app, check the code matches, and tap Pair.
 
-The code proves both sides: the phone sends an HMAC of its keys with the code, and the Mac answers with an HMAC of its own key.
+The QR code is a `feynest://pair` link with the Mac's id, the pairing code, the relay's address and public key, and the Mac's relay secret, which names its channel. The code then proves both sides: the phone sends an HMAC of its keys with the code, and the Mac answers with an HMAC of its own key.
+
+## The relay
+
+A Supabase project used only for Realtime broadcast: no tables, no accounts. The Mac's channel is named by its random relay secret, and everything after pairing is sealed, so the relay only ever carries locked boxes. The Mac's built-in relay is in `electron/mobile-bridge/relay-config.ts`; `FEYNEST_RELAY_URL` and `FEYNEST_RELAY_KEY` point it elsewhere. The phone learns the relay from the QR code.

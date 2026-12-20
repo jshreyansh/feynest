@@ -29,20 +29,15 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
         Group {
-            if !model.isConfigured {
-                NotSetUpView()
-            } else {
-                switch model.account {
-                case .unknown: ProgressView()
-                case .signedOut: SignInView()
-                case .signedIn:
-                    if model.link.paired == nil { PairView() } else { ManagersView() }
-                }
-            }
+            if model.link.paired == nil { PairView() } else { ManagersView() }
+        }
+        // Scanning a Mac's code while already paired asks before switching.
+        .sheet(item: model.link.paired == nil ? .constant(nil) : $model.invite) { invite in
+            PairConfirmSheet(invite: invite)
         }
         .overlay(alignment: .top) { NoticeBanner() }
-        .animation(.smooth, value: model.account)
         .animation(.smooth, value: model.link.paired)
     }
 }

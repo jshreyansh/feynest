@@ -46,13 +46,6 @@ struct SettingsView: View {
                     Label("Chats are sealed end to end between this phone and your Mac.", systemImage: "lock.shield")
                 }
                 .font(.subheadline)
-
-                Section("Account") {
-                    Button("Sign out", role: .destructive) {
-                        dismiss()
-                        Task { await model.signOut() }
-                    }
-                }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -67,7 +60,7 @@ struct SettingsView: View {
                     Task { await model.link.unpair() }
                 }
             } message: {
-                Text("You'll need a new code from your Mac to pair again. To stop your Mac trusting this phone too, remove it in Feynest's Settings > Phone.")
+                Text("To pair again, scan a new code from your Mac. To stop your Mac trusting this phone too, remove it in Feynest's Settings > Phone.")
             }
         }
         .presentationDetents([.large])
