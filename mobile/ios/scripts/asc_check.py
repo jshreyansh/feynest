@@ -86,7 +86,10 @@ def ensure_testers(app_id: str) -> None:
         )["data"]
         print("Made the internal TestFlight group Feynest team.")
     in_group = {t["attributes"].get("email", "").lower() for t in call("GET", f"/betaGroups/{group['id']}/betaTesters?limit=200")["data"]}
+    print(f"Internal TestFlight group {group['attributes'].get('name')!r}: {len(in_group)} tester(s), every build: {group['attributes'].get('hasAccessToAllBuilds')}.")
     users = call("GET", "/users?limit=200")["data"]
+    holders = [u for u in users if "ACCOUNT_HOLDER" in (u["attributes"].get("roles") or [])]
+    print(f"Account holder already in the group: {any((u['attributes'].get('username') or '').lower() in in_group for u in holders)}.")
     for user in users:
         a = user["attributes"]
         if "ACCOUNT_HOLDER" not in (a.get("roles") or []):
