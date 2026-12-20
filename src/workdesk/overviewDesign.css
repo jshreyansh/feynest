@@ -82,4 +82,5 @@
 
 /* A grid tab's page name (Tasks, Memory, Activity), set like the Overview's. */
 .tc-tab-heading { flex: none; padding: 16px 18px 6px; min-width: 0; }
+.tc-tab-heading .tc-tab-heading-icon { flex: none; display: inline-flex; margin-right: 2px; cursor: default; }
 .tc-tab-heading h1 { font-size: 17px; font-weight: 550; color: var(--text-primary); letter-spacing: -.35px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

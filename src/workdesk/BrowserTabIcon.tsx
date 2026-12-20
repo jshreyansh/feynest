@@ -3,6 +3,7 @@ import { useBrowserTabState } from "../stores/browserTabStateStore";
 import { setBrowserNodeMuted } from "../browser/BrowserNodeMenu";
 import { SpeakerIcon } from "../components/BrowserCard";
 import { useT } from "../i18n/useT";
+import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
 
 /**
  * A browser's mark in a tab or on its card, as in Chrome: its page's icon,
@@ -33,12 +34,7 @@ export function BrowserTabIcon({ cardId, favicon, size = 14 }: { cardId: string;
       />
     );
   }
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className="shrink-0">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18" />
-    </svg>
-  );
+  return <PebbleIcon name="browser" size={size + 1} />;
 }
 
 /** A speaker on a tab that plays sound; clicking it mutes the page, or unmutes it. */

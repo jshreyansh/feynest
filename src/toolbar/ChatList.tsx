@@ -1,4 +1,4 @@
-import { File, History, Play } from "lucide-react";
+import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
 import { isPlainTitle } from "../components/sessionPanelModel";
 import { agentNames, agentsIn } from "../tasks/agentNames";
 import { FolderAddMenu } from "./FolderAddMenu";
@@ -1432,15 +1432,6 @@ function NeedsBadge({ text }: { text: string }) {
 }
 
 /** One row, one destination: an icon, a label and at most one value on the right. */
-function MemoryGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M8 2.5c-2 0-3 1.2-3 2.5-1.3.3-2 1.3-2 2.5 0 1.3.8 2.2 2 2.5 0 1.5 1.2 3 3 3s3-1.5 3-3c1.2-.3 2-1.2 2-2.5 0-1.2-.7-2.2-2-2.5 0-1.3-1-2.5-3-2.5z" />
-      <path d="M8 2.5v11" />
-    </svg>
-  );
-}
-
 function NavRow({
   icon,
   label,
@@ -1505,6 +1496,9 @@ function Chevron({ open }: { open: boolean }) {
     </svg>
   );
 }
+
+/** The folder strip's icons: big enough to read at a glance, no labels (names on hover). */
+const STRIP_ICON = 20;
 
 /** A folder's own places: Files, Changes, Actions, History, Memory, Artifacts; or a way to start git. */
 function FolderTools({
@@ -1606,17 +1600,17 @@ function FolderTools({
     </span>
   ) : null;
   const tools = [
-    { key: "files", label: t.nav_files, icon: <File size={13} />, inline: false, enabled: !!path },
-    { key: "changes", label: t.nav_changes, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M5 2.5v6M2 5.5h6M8.5 12.5h5" /></svg>, inline: false, enabled: git && !!path, count: changeCount },
-    { key: "actions", label: t.nav_strip_actions, icon: <Play size={13} />, inline: true, enabled: !!primary, count: runnableScripts.length || null },
-    { key: "history", label: t.nav_history, icon: <History size={13} />, inline: false, enabled: git && !!path },
-    { key: "memory", label: t.nav_memory, icon: <MemoryGlyph />, inline: false, enabled: !!path },
-    { key: "artifacts", label: t.art.navRow, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 14.5 8 8 14.5 1.5 8z" /></svg>, inline: false, enabled: !!path, count: artifactCount ? <span data-artifacts-count="">{artifactCount}</span> : null },
+    { key: "files", label: t.nav_files, icon: <PebbleIcon name="files" size={STRIP_ICON} />, inline: false, enabled: !!path },
+    { key: "changes", label: t.nav_changes, icon: <PebbleIcon name="changes" size={STRIP_ICON} notify={totals?.additions ?? 0} />, inline: false, enabled: git && !!path, count: changeCount },
+    { key: "actions", label: t.nav_strip_actions, icon: <PebbleIcon name="actions" size={STRIP_ICON} />, inline: true, enabled: !!primary, count: runnableScripts.length || null },
+    { key: "history", label: t.nav_history, icon: <PebbleIcon name="history" size={STRIP_ICON} />, inline: false, enabled: git && !!path },
+    { key: "memory", label: t.nav_memory, icon: <PebbleIcon name="memory" size={STRIP_ICON} />, inline: false, enabled: !!path },
+    { key: "artifacts", label: t.art.navRow, icon: <PebbleIcon name="artifacts" size={STRIP_ICON} notify={artifactCount} />, inline: false, enabled: !!path, count: artifactCount ? <span data-artifacts-count="">{artifactCount}</span> : null },
   ] as const;
   const activeDrawer = section === "actions" ? section : null;
   return (
     <>
-      <div className="flex items-center gap-px overflow-x-auto py-1 pl-0.5 pr-0.5" role="group" aria-label={t.nav_strip_tools}>
+      <div className="flex items-center gap-px overflow-x-auto py-1 pl-0.5 pr-0.5" role="group" data-pb-tips="bottom" aria-label={t.nav_strip_tools}>
         {tools.map((tool) => {
           const selected = tool.inline ? section === tool.key : isOpenTool(tool.key as FolderToolKind);
           return (
@@ -1636,8 +1630,7 @@ function FolderTools({
                   openFolderTool({ kind: tool.key as FolderToolKind, path });
                 }
               }}
-              className={`tc-sq-sm flex h-[26px] min-w-0 shrink-0 items-center justify-center gap-0.5 rounded-md px-1 text-[11px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-30 ${selected ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
-              style={tool.key === "artifacts" ? { color: "var(--amber)" } : undefined}
+              className={`tc-sq-sm flex h-[32px] min-w-[32px] shrink-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-35 ${selected ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
             >
               {tool.icon}
               {"count" in tool && tool.count}

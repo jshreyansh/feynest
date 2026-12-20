@@ -1,0 +1,35 @@
+/* Names on hover for the rail and the folder strip (see hoverLabel.ts). */
+#pb-tip {
+  position: fixed;
+  z-index: 10000;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--text-primary, #e4e2df);
+  color: var(--bg, #1a1918);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateY(-50%) scale(0.85);
+  transform-origin: left center;
+  transition: opacity 0.12s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+#pb-tip[data-side="bottom"] {
+  transform: translateX(-50%) scale(0.85);
+  transform-origin: center top;
+}
+#pb-tip.pb-tip-show {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
+}
+#pb-tip.pb-tip-show[data-side="bottom"] {
+  transform: translateX(-50%) scale(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  #pb-tip { transition: opacity 0.12s ease; }
+}

@@ -12,6 +12,7 @@ import { AccessRow, AccessSettings } from "./AccessControls";
 import type { BoardElement, BoardTextSize } from "../types/board";
 import { BOARD_COLORS, BOARD_COLOR_NAMES, SIZE_STEPS, cssColor } from "./boardModel";
 import { BoardIcon, type BoardIconName } from "./BoardIcons";
+import { PebbleIcon, type PebbleName } from "../icons/pebbles/PebbleIcon";
 import { duplicate, pickTool, setStyleProp } from "./boardActions";
 import { openNote } from "./notes";
 import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
@@ -377,7 +378,8 @@ export const BoardChrome = memo(function BoardChrome() {
   }, [optionsOpen]);
 
   const name = (id: RailTool) => (id === "shape" ? `${t.board_tool_shape} · ${t[`board_shape_${shape}`]}` : t[`board_tool_${id}`]);
-  const iconFor = (id: RailTool): BoardIconName => (id === "shape" ? shape : id);
+  // The rail's tools are Pebbles held still: you switch tools dozens of times a minute.
+  const iconFor = (id: RailTool): PebbleName => (id === "shape" ? `tl_${shape}` : `tl_${id}`);
 
   return (
     <>
@@ -417,7 +419,7 @@ export const BoardChrome = memo(function BoardChrome() {
                 if (tipQuiet.current === tool.id) tipQuiet.current = null;
               }}
             >
-              <BoardIcon name={iconFor(tool.id)} />
+              <PebbleIcon name={iconFor(tool.id)} size={20} still />
               {tool.id === "shape" && <span className="tc-bd-more" />}
               {/* Q keeps a tool after drawing; it shows on the tool, not as a button. */}
               {locked && active === tool.id && boardTool && <span className="tc-bd-kept" title={t.board_keep_tool} />}

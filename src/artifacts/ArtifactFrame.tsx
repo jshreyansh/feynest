@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ARTIFACT_PARTITION, artifactPageUrl, type ArtifactSummary } from "../../shared/artifacts";
 import { useT } from "../i18n/useT";
+import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
 import { useThemeStore } from "../stores/themeStore";
 
 type WebviewElement = HTMLElement & { reload: () => void };
@@ -83,12 +84,7 @@ export function editorName(a: ArtifactSummary, you: string): string | undefined 
   return by.name || by.agent;
 }
 
-/** The ◆ mark artifacts carry. */
+/** The mark artifacts carry: two made pages, a picture on top (Pebbles). */
 export function ArtifactGlyph({ size = 13 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className="shrink-0">
-      <path d="M8 1.8 14.2 8 8 14.2 1.8 8z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-      <path d="M8 5.2 10.8 8 8 10.8 5.2 8z" fill="currentColor" />
-    </svg>
-  );
+  return <PebbleIcon name="artifacts" size={Math.round(size * 1.25)} />;
 }
