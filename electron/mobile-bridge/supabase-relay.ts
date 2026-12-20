@@ -1,25 +1,26 @@
 /**
- * The relay between the Mac and its phones: one private Supabase Realtime
- * broadcast channel per Mac. Only the account that registered the Mac can
- * join it (supabase/migrations/*_mobile_relay.sql), nothing on it is stored,
- * and everything after pairing is sealed end to end anyway.
+ * The relay between the Mac and its phones: one Supabase Realtime broadcast
+ * channel per Mac, named by the Mac's relay secret (shared only through the
+ * pairing QR code). No sign-in: the client uses the relay project's public
+ * key. Nothing on the channel is stored, and everything after pairing is
+ * sealed end to end, so the relay only ever carries locked boxes.
  */
 
-import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
-import { macTopic, type MobileWire, type RelayState } from "../../shared/mobile-protocol";
+import { createClient, type RealtimeChannel, type SupabaseClient } from "@supabase/supabase-js";
+import { macTopic, type MobileWire, type RelayConfig, type RelayState } from "../../shared/mobile-protocol";
 
 export type { RelayState };
 
 export interface RelayDeps {
-  client: () => SupabaseClient | null;
-  macId: string;
-  macName: () => string;
+  config: () => RelayConfig | null;
+  relaySecret: string;
   onWire: (wire: unknown) => void;
   onState?: (state: RelayState) => void;
   log?: (line: string) => void;
 }
 
 export class SupabaseRelay {
+  private client: SupabaseClient | null = null;
   private channel: RealtimeChannel | null = null;
   private state: RelayState = "off";
 
@@ -37,19 +38,13 @@ export class SupabaseRelay {
 
   async start(): Promise<void> {
     await this.stop();
-    const client = this.deps.client();
-    if (!client) return this.set("signed_out");
-    const { data } = await client.auth.getSession();
-    if (!data.session) return this.set("signed_out");
+    const config = this.deps.config();
+    if (!config) return this.set("not_configured");
     this.set("connecting");
-    // The Mac's row is what lets this account, and only it, join the channel.
-    const { error } = await client.from("mobile_macs").upsert({ mac_id: this.deps.macId, name: this.deps.macName(), updated_at: new Date().toISOString() });
-    if (error) {
-      this.deps.log?.(`[mobile] couldn't register this Mac: ${error.message}`);
-      return this.set("error");
-    }
-    await client.realtime.setAuth(data.session.access_token);
-    const channel = client.channel(macTopic(this.deps.macId), { config: { private: true, broadcast: { self: false } } });
+    this.client ??= createClient(config.url, config.key, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const channel = this.client.channel(macTopic(this.deps.relaySecret), { config: { broadcast: { self: false } } });
     channel.on("broadcast", { event: "to_mac" }, (message) => this.deps.onWire(message.payload));
     channel.subscribe((status, err) => {
       if (status === "SUBSCRIBED") this.set("live");
@@ -72,7 +67,7 @@ export class SupabaseRelay {
   async stop(): Promise<void> {
     const channel = this.channel;
     this.channel = null;
-    if (channel) await this.deps.client()?.removeChannel(channel);
+    if (channel) await this.client?.removeChannel(channel);
     this.set("off");
   }
 }

@@ -8,12 +8,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ChatEvent } from "../../shared/chat-events";
-import type { MobileAgent, MobileStatus } from "../../shared/mobile-protocol";
+import { pairInviteLink, type MobileAgent, type MobileStatus, type RelayConfig } from "../../shared/mobile-protocol";
 import { MobileBridge, type BridgeChat, type ManagerRef } from "./bridge";
 import { newMacKeyPair, type MacKeyPair } from "./device-crypto";
-import { DeviceStore, type MobileState, type MobileStatePersistence } from "./device-store";
+import { DeviceStore, newRelaySecret, type MobileState, type MobileStatePersistence } from "./device-store";
+import { relayConfig } from "./relay-config";
 import { SupabaseRelay } from "./supabase-relay";
 
 export type { MobileStatus };
@@ -30,6 +30,8 @@ interface OnDisk {
   /** base64 of the Mac's key, sealed by the OS keychain when it can be. */
   macKey: string;
   macKeySealed: boolean;
+  /** The relay topic's secret. Not a key: it only names the channel. */
+  relaySecret?: string;
   devices: MobileState["devices"];
 }
 
@@ -58,7 +60,7 @@ export function filePersistence(dir: string, secrets: SecretBox | null): MobileS
       try {
         const json = disk.macKeySealed ? secrets?.decrypt(Buffer.from(disk.macKey, "base64")) : Buffer.from(disk.macKey, "base64").toString("utf8");
         if (!json) return null;
-        return { macId: disk.macId, macKey: JSON.parse(json) as MacKeyPair, devices: disk.devices ?? [] };
+        return { macId: disk.macId, macKey: JSON.parse(json) as MacKeyPair, relaySecret: disk.relaySecret ?? "", devices: disk.devices ?? [] };
       } catch {
         return null;
       }
@@ -71,6 +73,7 @@ export function filePersistence(dir: string, secrets: SecretBox | null): MobileS
         enabled,
         macKey: sealed ? secrets!.encrypt(json).toString("base64") : Buffer.from(json, "utf8").toString("base64"),
         macKeySealed: sealed,
+        relaySecret: state.relaySecret,
         devices: state.devices,
       });
     },
@@ -113,7 +116,8 @@ export function managersFrom(raw: unknown): ManagerRef[] {
 export interface MobileServiceDeps {
   dir: string;
   secrets: SecretBox | null;
-  supabase: () => SupabaseClient | null;
+  /** Defaults to relayConfig(): the built-in relay, or FEYNEST_RELAY_URL/KEY. */
+  relay?: () => RelayConfig | null;
   managers: () => Promise<unknown>;
   chat: BridgeChat;
   changed: (status: MobileStatus) => void;
@@ -125,16 +129,15 @@ export class MobileService {
   private readonly devices: DeviceStore;
   private readonly bridge: MobileBridge;
   private readonly relay: SupabaseRelay;
-  private pairing: { code: string; expiresAt: string } | null = null;
+  private pairing: { code: string; expiresAt: string; link: string } | null = null;
   private refresh: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly deps: MobileServiceDeps) {
     this.persistence = filePersistence(deps.dir, deps.secrets);
-    this.devices = new DeviceStore(this.persistence, () => ({ macId: crypto.randomUUID(), macKey: newMacKeyPair(), devices: [] }));
+    this.devices = new DeviceStore(this.persistence, () => ({ macId: crypto.randomUUID(), macKey: newMacKeyPair(), relaySecret: newRelaySecret(), devices: [] }));
     this.relay = new SupabaseRelay({
-      client: deps.supabase,
-      macId: this.devices.macId,
-      macName,
+      config: deps.relay ?? (() => relayConfig()),
+      relaySecret: this.devices.relaySecret,
       onWire: (wire) => void this.bridge.handleWire(wire),
       onState: () => this.emit(),
       log: deps.log,
@@ -168,7 +171,7 @@ export class MobileService {
     this.deps.changed(this.status());
   }
 
-  /** On launch, and when the person signs in or out. */
+  /** On launch, and when the person turns the phone link on. */
   async resume(): Promise<void> {
     if (!this.persistence.enabled()) return;
     await this.relay.start();
@@ -185,8 +188,11 @@ export class MobileService {
   }
 
   startPairing(): MobileStatus {
+    const config = (this.deps.relay ?? (() => relayConfig()))();
+    if (!config) return this.status();
     const { code, expiresAt } = this.bridge.startPairing();
-    this.pairing = { code, expiresAt };
+    const link = pairInviteLink({ macId: this.devices.macId, macName: macName(), code, relaySecret: this.devices.relaySecret, relay: config });
+    this.pairing = { code, expiresAt, link };
     this.emit();
     return this.status();
   }

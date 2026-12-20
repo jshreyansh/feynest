@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import type { MobileStatus } from "../../shared/mobile-protocol";
 import { useT } from "../i18n/useT";
 import { StatusChip, Switch } from "./ui/parts";
@@ -6,7 +7,7 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 
 const MONO_STYLE = { fontFamily: '"Geist Mono", monospace' } as const;
 
-/** Feynest on the phone: turn it on, pair a phone with a code, remove one. */
+/** Feynest on the phone: turn it on, pair a phone by scanning a QR code, remove one. */
 export function PhoneSettings() {
   const t = useT();
   const words = t.ph;
@@ -14,6 +15,7 @@ export function PhoneSettings() {
   const [status, setStatus] = useState<MobileStatus | null>(null);
   const [removing, setRemoving] = useState<{ deviceId: string; name: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [qr, setQr] = useState<string | null>(null);
 
   useEffect(() => {
     if (!api) return;
@@ -28,11 +30,23 @@ export function PhoneSettings() {
     return () => clearInterval(timer);
   }, [status?.pairing]);
 
+  // The pairing link as a QR code the iPhone camera opens.
+  const link = status?.pairing?.link ?? null;
+  useEffect(() => {
+    setQr(null);
+    if (!link) return;
+    let live = true;
+    void QRCode.toDataURL(link, { errorCorrectionLevel: "M", margin: 1, width: 360 }).then((url) => live && setQr(url)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [link]);
+
   if (!api || !status) return null;
 
   const minutesLeft = status.pairing ? Math.max(0, Math.ceil((Date.parse(status.pairing.expiresAt) - now) / 60_000)) : 0;
   const pairing = status.pairing && minutesLeft > 0 ? status.pairing : null;
-  const tone = status.relay === "live" ? "live" : status.relay === "error" ? "error" : status.relay === "signed_out" ? "ask" : "neutral";
+  const tone = status.relay === "live" ? "live" : status.relay === "error" ? "error" : status.relay === "not_configured" ? "ask" : "neutral";
   const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
   return (
@@ -59,7 +73,9 @@ export function PhoneSettings() {
           {pairing ? (
             <div className="flex flex-col gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
               <span className="tc-meta">{words.pairDesc}</span>
-              <span className="text-[28px] tracking-[0.18em] text-[var(--text-primary)]" style={MONO_STYLE} aria-live="polite">
+              {qr && <img src={qr} alt={words.qrAlt} width={180} height={180} className="self-start rounded-md bg-white p-2" />}
+              <span className="tc-meta">{words.codeLabel}</span>
+              <span className="text-[20px] tracking-[0.18em] text-[var(--text-primary)]" style={MONO_STYLE} aria-live="polite">
                 {pairing.code}
               </span>
               <div className="flex items-center justify-between gap-4">
