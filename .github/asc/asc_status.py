@@ -1,5 +1,6 @@
-"""Read-only: where the latest TestFlight builds stand (processing, export
-compliance, internal testing) and who is in the internal group."""
+"""Where the latest TestFlight builds stand (processing, export compliance,
+internal testing) and who is in the internal group. Sends the TestFlight
+invite to internal testers who never got one."""
 
 import os
 import urllib.parse
@@ -24,6 +25,24 @@ for g in call("GET", f"/apps/{app['id']}/betaGroups?limit=20")["data"]:
     ga = g["attributes"]
     testers = call("GET", f"/betaGroups/{g['id']}/betaTesters?limit=50")["data"]
     states = [t["attributes"].get("state") for t in testers]
+    if ga.get("isInternalGroup"):
+        for t in testers:
+            if t["attributes"].get("state") == "NOT_INVITED":
+                call(
+                    "POST",
+                    "/betaTesterInvitations",
+                    {
+                        "data": {
+                            "type": "betaTesterInvitations",
+                            "relationships": {
+                                "app": {"data": {"type": "apps", "id": app["id"]}},
+                                "betaTester": {"data": {"type": "betaTesters", "id": t["id"]}},
+                            },
+                        }
+                    },
+                    ok=(409,),
+                )
+                print("Sent the TestFlight invite to an internal tester.")
     gb = call("GET", f"/betaGroups/{g['id']}/builds?limit=10")["data"]
     print(
         f"Group {ga.get('name')!r}: internal={ga.get('isInternalGroup')} allBuilds={ga.get('hasAccessToAllBuilds')} "

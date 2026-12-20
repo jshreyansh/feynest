@@ -1,7 +1,8 @@
 name: TestFlight status
 
-# Read-only: prints where the latest TestFlight builds stand (processing,
-# export compliance, internal testing) and the internal tester group.
+# Prints where the latest TestFlight builds stand (processing,
+# export compliance, internal testing) and the internal tester group, and
+# sends the TestFlight invite to internal testers who never got one.
 on:
   workflow_dispatch:
   push:
