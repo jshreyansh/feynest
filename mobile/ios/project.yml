@@ -1,0 +1,66 @@
+name: FeynestMobile
+options:
+  bundleIdPrefix: com.feynest
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/App.xcconfig
+  Release: Config/App.xcconfig
+packages:
+  Supabase:
+    url: https://github.com/supabase/supabase-swift
+    from: 2.50.0
+targets:
+  FeynestMobile:
+    type: application
+    platform: iOS
+    sources:
+      - FeynestMobile
+    dependencies:
+      - package: Supabase
+        product: Supabase
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.feynest.mobile
+        PRODUCT_NAME: Feynest
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        PRODUCT_MODULE_NAME: FeynestMobile
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Feynest
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Feynest listens when you talk to your managers."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Feynest turns what you say into messages for your managers, and checks the word you say to allow a permission."
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Feynest asks for Face ID before it allows a risky permission, like a deploy or a push to main."
+    info:
+      path: FeynestMobile/Resources/Info.plist
+      properties:
+        FeynestSupabaseURL: $(FEYNEST_SUPABASE_URL)
+        FeynestSupabaseAnonKey: $(FEYNEST_SUPABASE_ANON_KEY)
+        CFBundleURLTypes:
+          - CFBundleURLName: com.feynest.mobile.auth
+            CFBundleURLSchemes: [feynest]
+        UIBackgroundModes: [audio]
+  FeynestMobileTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - FeynestMobileTests
+    dependencies:
+      - target: FeynestMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  FeynestMobile:
+    build:
+      targets:
+        FeynestMobile: all
+        FeynestMobileTests: [test]
+    test:
+      targets:
+        - FeynestMobileTests

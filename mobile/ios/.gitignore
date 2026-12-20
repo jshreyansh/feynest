@@ -1,0 +1,6 @@
+Config/Secrets.xcconfig
+*.xcodeproj/
+DerivedData/
+build/
+.swiftpm/
+FeynestMobile/Resources/Info.plist
