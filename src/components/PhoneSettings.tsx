@@ -8,7 +8,7 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 const MONO_STYLE = { fontFamily: '"Geist Mono", monospace' } as const;
 
 /** Feynest on the phone: turn it on, pair a phone by scanning a QR code, remove one. */
-export function PhoneSettings() {
+export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } = {}) {
   const t = useT();
   const words = t.ph;
   const api = window.feynest?.mobile;
@@ -51,10 +51,12 @@ export function PhoneSettings() {
 
   return (
     <div className="flex flex-col gap-5" data-settings-section="phone">
-      <div className="flex flex-col gap-1">
-        <span className="tc-body-sm text-[var(--text-primary)]">{words.title}</span>
-        <span className="tc-meta">{words.subtitle}</span>
-      </div>
+      {!hideHeader && (
+        <div className="flex flex-col gap-1">
+          <span className="tc-body-sm text-[var(--text-primary)]">{words.title}</span>
+          <span className="tc-meta">{words.subtitle}</span>
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-6">
         <div className="flex min-w-0 flex-col gap-1">

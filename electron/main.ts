@@ -7712,33 +7712,38 @@ app.whenReady().then(async () => {
   setupIpc();
   await initAuth();
   createWindow();
-  mobileService = new MobileService({
-    dir: FEYNEST_DIR,
-    secrets: {
-      available: () => safeStorage.isEncryptionAvailable(),
-      encrypt: (text) => safeStorage.encryptString(text),
-      decrypt: (data) => safeStorage.decryptString(data),
-    },
-    managers: async () => {
-      const win = mainWindow;
-      if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
-      return win.webContents.executeJavaScript("window.__tcApi?.mobileManagers?.() ?? []");
-    },
-    chat: {
-      running: (id) => chatEngine.isRunning(id),
-      busy: (id) => chatEngine.isBusy(id),
-      transcript: (id) => chatEngine.transcriptOf(id),
-      send: (id, text) => chatEngine.send(id, text),
-      interrupt: (id) => chatEngine.interrupt(id),
-      answer: (id, requestId, decision, note) => chatEngine.answer(id, requestId, decision, note),
-      answerQuestion: (id, requestId, answers) => chatEngine.answerQuestion(id, requestId, answers),
-      openAsks: () => chatEngine.openAsks(),
-      lastReply: (id) => chatEngine.lastAssistantReply(id)?.text ?? null,
-    },
-    changed: (status: MobileStatus) => sendToWindow(mainWindow, "mobile:changed", status),
-    log: (line) => console.log(line),
-  });
-  void mobileService.resume().catch((err) => console.error("[mobile] couldn't start:", err));
+  try {
+    mobileService = new MobileService({
+      dir: FEYNEST_DIR,
+      secrets: {
+        available: () => safeStorage.isEncryptionAvailable(),
+        encrypt: (text) => safeStorage.encryptString(text),
+        decrypt: (data) => safeStorage.decryptString(data),
+      },
+      managers: async () => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
+        return win.webContents.executeJavaScript("window.__tcApi?.mobileManagers?.() ?? []");
+      },
+      chat: {
+        running: (id) => chatEngine.isRunning(id),
+        busy: (id) => chatEngine.isBusy(id),
+        transcript: (id) => chatEngine.transcriptOf(id),
+        send: (id, text) => chatEngine.send(id, text),
+        interrupt: (id) => chatEngine.interrupt(id),
+        answer: (id, requestId, decision, note) => chatEngine.answer(id, requestId, decision, note),
+        answerQuestion: (id, requestId, answers) => chatEngine.answerQuestion(id, requestId, answers),
+        openAsks: () => chatEngine.openAsks(),
+        lastReply: (id) => chatEngine.lastAssistantReply(id)?.text ?? null,
+      },
+      changed: (status: MobileStatus) => sendToWindow(mainWindow, "mobile:changed", status),
+      log: (line) => console.log(line),
+    });
+    void mobileService.resume().catch((err) => console.error("[mobile] couldn't start:", err));
+  } catch (err) {
+    console.error("[mobile] couldn't initialize:", err);
+    mobileService = null;
+  }
   notchIsland.start();
   if (mainWindow) setupAutoUpdater(mainWindow);
 

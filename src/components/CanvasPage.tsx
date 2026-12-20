@@ -35,10 +35,14 @@ export function CanvasPage() {
   }, [page, note, close]);
 
   // A file opened: it takes the pane (preserving any returnToolId already set by openFileInView).
+  // When the file editor closes through any other path, clear any leftover returnToolId so
+  // a later unrelated file open doesn't show a stale "‹ Files" back button.
   useEffect(() => {
+    const state = useCanvasPageStore.getState();
     if (filePath) {
-      const state = useCanvasPageStore.getState();
       if (state.page) state.yieldToFile(state.returnToolId);
+    } else if (state.returnToolId) {
+      state.clearReturnTool();
     }
   }, [filePath]);
 

@@ -1324,6 +1324,7 @@ export const zh = {
   settings_theme_dark: "深色",
   settings_appearance: "外观",
   settings_features: "功能",
+  settings_phone: "手机",
   settings_agent: "Agent",
   settings_shortcuts: "快捷键",
   settings_features_group_canvas: "画布功能",

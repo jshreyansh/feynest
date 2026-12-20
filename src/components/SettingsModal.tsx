@@ -709,6 +709,7 @@ const TAB_LABEL_KEYS: Record<Tab, string> = {
   general: "settings_general",
   appearance: "settings_appearance",
   features: "settings_features",
+  phone: "settings_phone",
   browser: "settings_browser",
   agent: "settings_agent",
   shortcuts: "settings_shortcuts",
@@ -898,6 +899,7 @@ export function SettingsModal({ onClose }: Props) {
       "general",
       "appearance",
       "features",
+      "phone",
       "browser",
       "agent",
       "shortcuts",
@@ -1707,8 +1709,17 @@ export function SettingsModal({ onClose }: Props) {
                       </SettingsRow>
                     </div>
                   )}
-                  <PhoneSettings />
                 </div>
+              </section>
+            )}
+
+            {tab === "phone" && (
+              <section>
+                <SectionHeader
+                  title={t.ph.title}
+                  subtitle={t.ph.subtitle}
+                />
+                <PhoneSettings hideHeader />
               </section>
             )}
 

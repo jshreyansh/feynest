@@ -1333,6 +1333,7 @@ export const en = {
   settings_theme_dark: "Dark",
   settings_appearance: "Appearance",
   settings_features: "Features",
+  settings_phone: "Phone",
   settings_agent: "Agent",
   settings_shortcuts: "Shortcuts",
   settings_features_group_canvas: "Canvas surfaces",
