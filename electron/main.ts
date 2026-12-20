@@ -7862,6 +7862,7 @@ app.on("will-quit", (event) => {
   agentActivity.dispose();
   nodeWatches.dispose();
   wakeOutbox.stop();
+  void mobileService?.shutdown().catch(() => {});
   // Chat-mode managers are child processes; they end with the app.
   chatEngine.stopAll("restart");
   renderDiagnostics.recordMainEvent("app_will_quit", {

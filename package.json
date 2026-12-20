@@ -65,7 +65,6 @@
     "adm-zip": "^0.5.16",
     "electron-updater": "^6.8.3",
     "node-pty": "^1.1.0",
-    "qrcode": "^1.5.4",
     "ws": "^8.20.0"
   },
   "devDependencies": {
@@ -133,6 +132,7 @@
     "mermaid": "^11.17.2",
     "perfect-freehand": "^1.2.3",
     "playwright": "^1.52.0",
+    "qrcode": "^1.5.4",
     "radix-ui": "^1.4.3",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
