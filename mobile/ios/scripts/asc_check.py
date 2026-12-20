@@ -48,7 +48,7 @@ def call(method: str, path: str, body: dict | None = None, ok: tuple[int, ...] =
 
 def ensure_push(bundle_id: str) -> None:
     """Push Notifications, and Time Sensitive so approvals get through Focus."""
-    caps = call("GET", f"/bundleIds/{bundle_id}/bundleIdCapabilities?limit=50")["data"]
+    caps = call("GET", f"/bundleIds/{bundle_id}/bundleIdCapabilities")["data"]
     have = {c["attributes"].get("capabilityType") for c in caps}
     for cap in ("PUSH_NOTIFICATIONS", "USERNOTIFICATIONS_TIMESENSITIVE"):
         if cap in have:
