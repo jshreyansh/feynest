@@ -2,7 +2,7 @@ name: Relay
 
 # Checks the Feynest relay (relay/) on every change, and deploys it to
 # Cloudflare with the repo's CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
-# secrets. Apple push turns on once APNS_KEY_P8, APNS_KEY_ID and APNS_TEAM_ID
+# secrets. Apple push turns on once APNS_KEY_P8 and APNS_KEY_ID
 # secrets exist too.
 
 on:
@@ -62,7 +62,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
       APNS_KEY_ID: ${{ secrets.APNS_KEY_ID }}
-      APNS_TEAM_ID: ${{ secrets.APNS_TEAM_ID }}
+      # The team ID isn't secret (every signed app carries it); the secret wins if set.
+      APNS_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || 'D8AXZ593ZM' }}
     steps:
       - uses: actions/checkout@v4
       - name: Cloudflare secrets present?

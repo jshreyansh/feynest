@@ -54,7 +54,13 @@ export function apnsSender(env: ApnsEnv, fetcher: typeof fetch = fetch): PushSen
             "content-type": "application/json",
           },
           body: JSON.stringify({
-            aps: { alert: { title: "Feynest", body: PUSH_TEXT[alert] }, sound: "default", "thread-id": roomId.slice(0, 16) },
+            aps: {
+              alert: { title: "Feynest", body: PUSH_TEXT[alert] },
+              sound: "default",
+              "thread-id": roomId.slice(0, 16),
+              // A manager waiting on your yes or answer gets through Focus; a finished reply doesn't.
+              "interruption-level": alert === "reply" ? "active" : "time-sensitive",
+            },
             feynest: { kind: alert },
           }),
         });
