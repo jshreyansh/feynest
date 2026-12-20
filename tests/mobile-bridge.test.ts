@@ -1,0 +1,310 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { MobileBridge, type BridgeChat, type ManagerRef } from "../electron/mobile-bridge/bridge.ts";
+import { judgeApproval, riskOf, transcriptConfirms } from "../electron/mobile-bridge/approval-policy.ts";
+import { hmac, keyFromX963, newMacKeyPair, open, seal, x963FromKey } from "../electron/mobile-bridge/device-crypto.ts";
+import { DeviceStore, memoryPersistence } from "../electron/mobile-bridge/device-store.ts";
+import {
+  approvalChallenge,
+  pairingReplyTranscript,
+  pairingTranscript,
+  type MobileCommand,
+  type MobileEvent,
+  type MobileWire,
+} from "../shared/mobile-protocol.ts";
+import type { ApprovalDecision, ChatAnswers, ChatQuestion, SettleAskResult } from "../shared/chat-events.ts";
+import type { OpenAsk } from "../shared/chat-transcript.ts";
+
+// ── The rules ─────────────────────────────────────────────────────
+
+test("risky permissions are the ones the plan names", () => {
+  assert.equal(riskOf("Bash", { command: "rm -rf build" }), "delete");
+  assert.equal(riskOf("Bash", { command: "git reset --hard HEAD~3" }), "delete");
+  assert.equal(riskOf("Bash", { command: "git push origin main" }), "push_main");
+  assert.equal(riskOf("Bash", { command: "git push --force origin feat/x" }), "push_main");
+  assert.equal(riskOf("Bash", { command: "gh pr merge 12 --squash" }), "push_main");
+  assert.equal(riskOf("Bash", { command: "vercel deploy --prod" }), "deploy");
+  assert.equal(riskOf("Bash", { command: "pnpm publish" }), "deploy");
+  assert.equal(riskOf("Bash", { command: "curl https://api.stripe.com/v1/charges -d amount=100" }), "payment");
+  assert.equal(riskOf("Bash", { command: "gh pr comment 3 --body hi" }), "message");
+  assert.equal(riskOf("Read", { file_path: "/repo/.env" }), "secret");
+  assert.equal(riskOf("Bash", { command: "cat .env" }), "secret");
+  assert.equal(riskOf("mcp__slack__send_message", { channel: "x" }), "message");
+  assert.equal(riskOf("mcp__stripe__create_refund", {}), "payment");
+  assert.equal(riskOf("mcp__linear__delete_issue", {}), "delete");
+  // Ordinary work is not risky.
+  assert.equal(riskOf("Bash", { command: "pnpm test" }), null);
+  assert.equal(riskOf("Bash", { command: "git push -u origin feat/mobile" }), null);
+  assert.equal(riskOf("Edit", { file_path: "/repo/src/app.ts" }), null);
+  assert.equal(riskOf("mcp__linear__list_issues", {}), null);
+});
+
+test("a spoken allow needs the confirm word and nothing that takes it back", () => {
+  assert.equal(transcriptConfirms("Confirm."), true);
+  assert.equal(transcriptConfirms("yes, confirm"), true);
+  assert.equal(transcriptConfirms("don't confirm"), false);
+  assert.equal(transcriptConfirms("do not confirm that"), false);
+  assert.equal(transcriptConfirms("no wait confirm"), false);
+  assert.equal(transcriptConfirms("yes"), false);
+  assert.equal(transcriptConfirms("confirmed"), false);
+  assert.equal(transcriptConfirms(`confirm ${"x".repeat(500)}`), false);
+});
+
+test("the phone never allows always, and a risky allow needs Face ID", () => {
+  assert.deepEqual(judgeApproval({ risk: null }, { decision: "allow_always", via: "tap" }), { ok: false, refusal: "always_allow_not_from_phone" });
+  assert.deepEqual(judgeApproval({ risk: "delete" }, { decision: "deny", via: "voice" }), { ok: true, decision: "deny" });
+  assert.deepEqual(judgeApproval({ risk: "delete" }, { decision: "allow_once", via: "voice", voiceToken: "t", transcript: "confirm" }), { ok: false, refusal: "risky_needs_face_id" });
+  assert.deepEqual(judgeApproval({ risk: "delete" }, { decision: "allow_once", via: "tap" }), { ok: false, refusal: "risky_needs_face_id" });
+  assert.deepEqual(judgeApproval({ risk: null }, { decision: "allow_once", via: "voice", transcript: "confirm" }), { ok: false, refusal: "voice_token_missing" });
+  assert.deepEqual(judgeApproval({ risk: null }, { decision: "allow_once", via: "voice", voiceToken: "t", transcript: "sure" }), { ok: false, refusal: "voice_confirm_word_missing" });
+  assert.deepEqual(judgeApproval({ risk: null }, { decision: "allow_once", via: "tap" }), { ok: true, decision: "allow_once" });
+});
+
+// ── A phone, as the Swift app will be ─────────────────────────────
+
+class Phone {
+  readonly deviceId = crypto.randomUUID();
+  readonly agree = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  readonly faceId = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  key: Buffer | null = null;
+  seq = 0;
+
+  pairRequest(macId: string, code: string): MobileWire {
+    const agreeKey = x963FromKey(this.agree.publicKey);
+    const faceIdKey = x963FromKey(this.faceId.publicKey);
+    return {
+      kind: "pair_request",
+      deviceId: this.deviceId,
+      deviceName: "Shreyansh's iPhone",
+      agreeKey,
+      faceIdKey,
+      proof: hmac(code, pairingTranscript({ macId, deviceId: this.deviceId, agreeKey, faceIdKey })),
+    };
+  }
+
+  /** CryptoKit: sharedSecretFromKeyAgreement + hkdfDerivedSymmetricKey(SHA256, salt, info, 32). */
+  derive(macId: string, macAgreeKey: string): void {
+    const secret = crypto.diffieHellman({ privateKey: this.agree.privateKey, publicKey: keyFromX963(macAgreeKey) });
+    this.key = Buffer.from(crypto.hkdfSync("sha256", secret, Buffer.from(`${macId}\n${this.deviceId}`), Buffer.from("feynest-mobile-v1"), 32));
+  }
+
+  command(cmd: MobileCommand, at = new Date().toISOString()): MobileWire {
+    this.seq += 1;
+    return { kind: "cmd", from: this.deviceId, box: seal(this.key!, JSON.stringify({ v: 1, seq: this.seq, at, cmd })) };
+  }
+
+  read(wire: MobileWire): MobileEvent | null {
+    if (wire.kind !== "evt" || wire.to !== this.deviceId) return null;
+    const plain = open(this.key!, wire.box);
+    return plain ? (JSON.parse(plain) as MobileEvent) : null;
+  }
+
+  signFaceId(message: string): string {
+    return crypto.sign("sha256", Buffer.from(message), this.faceId.privateKey).toString("base64");
+  }
+}
+
+function world() {
+  const out: MobileWire[] = [];
+  const sent: Array<{ id: string; text: string }> = [];
+  const answered: Array<{ requestId: string; decision: ApprovalDecision }> = [];
+  const questionsAnswered: Array<{ requestId: string; answers: ChatAnswers | null }> = [];
+  const asks: OpenAsk[] = [];
+  const managers: ManagerRef[] = [
+    { terminalId: "m1", workdeskId: "w1", workdeskName: "App Factory", name: "App Factory manager", agent: "claude", chat: true },
+    { terminalId: "m2", workdeskId: "w2", workdeskName: "Feynest", name: "Feynest manager", agent: "codex", chat: false },
+  ];
+  const settle = (requestId: string): SettleAskResult => {
+    const i = asks.findIndex((a) => a.requestId === requestId);
+    if (i < 0) return { ok: false, reason: "gone" };
+    asks.splice(i, 1);
+    return { ok: true, outcome: "answered" };
+  };
+  const chat: BridgeChat = {
+    running: (id) => id === "m1",
+    busy: () => false,
+    transcript: () => null,
+    send: (id, text) => (sent.push({ id, text }), true),
+    interrupt: () => {},
+    answer: (_id, requestId, decision) => (answered.push({ requestId, decision }), settle(requestId)),
+    answerQuestion: (_id, requestId, answers) => (questionsAnswered.push({ requestId, answers }), settle(requestId)),
+    openAsks: () => asks,
+    lastReply: () => "Done, the build is green.",
+  };
+  const devices = new DeviceStore(memoryPersistence(), () => ({ macId: "mac-0000-test", macKey: newMacKeyPair(), devices: [] }));
+  const bridge = new MobileBridge({ devices, macName: () => "Studio Mac", managers: async () => managers, chat, send: (w) => out.push(w) });
+  return { bridge, devices, out, sent, answered, questionsAnswered, asks };
+}
+
+async function paired() {
+  const w = world();
+  const phone = new Phone();
+  const { macId, code } = w.bridge.startPairing();
+  await w.bridge.handleWire(phone.pairRequest(macId, code));
+  const reply = w.out.pop() as Extract<MobileWire, { kind: "pair_result" }>;
+  assert.equal(reply.ok, true);
+  if (!reply.ok) throw new Error("not paired");
+  assert.equal(reply.proof, hmac(code, pairingReplyTranscript({ macId, deviceId: phone.deviceId, macAgreeKey: reply.macAgreeKey })));
+  phone.derive(macId, reply.macAgreeKey);
+  return { ...w, phone, macId };
+}
+
+function events(phone: Phone, out: MobileWire[]): MobileEvent[] {
+  const list = out.map((w) => phone.read(w)).filter((e): e is MobileEvent => !!e);
+  out.length = 0;
+  return list;
+}
+
+function approval(requestId: string, toolName: string, input: unknown): OpenAsk {
+  return { key: requestId, terminalId: "m1", requestId, at: new Date().toISOString(), blocking: true, kind: "approval", approval: { requestId, toolName, input } };
+}
+
+// ── Pairing ───────────────────────────────────────────────────────
+
+test("pairing takes the code once, and gives up after five wrong ones", async () => {
+  const w = world();
+  const phone = new Phone();
+  const { macId, code } = w.bridge.startPairing();
+  for (let i = 0; i < 4; i++) {
+    await w.bridge.handleWire(phone.pairRequest(macId, "WRONG-CODE"));
+    assert.deepEqual(w.out.pop(), { kind: "pair_result", deviceId: phone.deviceId, ok: false, reason: "bad_code" });
+  }
+  await w.bridge.handleWire(phone.pairRequest(macId, "WRONG-CODE"));
+  assert.deepEqual(w.out.pop(), { kind: "pair_result", deviceId: phone.deviceId, ok: false, reason: "too_many_tries" });
+  await w.bridge.handleWire(phone.pairRequest(macId, code));
+  assert.deepEqual(w.out.pop(), { kind: "pair_result", deviceId: phone.deviceId, ok: false, reason: "expired" });
+  assert.equal(w.devices.list().length, 0);
+});
+
+test("a paired phone's commands are read; anyone else's, and replays, are dropped", async () => {
+  const { bridge, phone, out, sent, macId } = await paired();
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "Ship the paywall", via: "voice" }));
+  assert.deepEqual(sent, [{ id: "m1", text: "Ship the paywall" }]);
+  assert.deepEqual(events(phone, out), [{ type: "result", seq: 1, ok: true }]);
+
+  // The same box again is a replay.
+  const again = phone.command({ type: "send", terminalId: "m1", text: "twice", via: "typed" });
+  await bridge.handleWire(again);
+  await bridge.handleWire(again);
+  assert.equal(sent.length, 2);
+
+  // A stranger with its own key, claiming the phone's id, opens nothing.
+  const stranger = new Phone();
+  stranger.derive(macId, newMacKeyPair().publicKey);
+  await bridge.handleWire({ ...stranger.command({ type: "send", terminalId: "m1", text: "rm -rf", via: "typed" }), from: phone.deviceId });
+  assert.equal(sent.length, 2);
+
+  // An old command is dropped.
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "late", via: "typed" }, new Date(Date.now() - 10 * 60_000).toISOString()));
+  assert.equal(sent.length, 2);
+});
+
+test("the phone lists every workdesk's manager and drives only chat ones", async () => {
+  const { bridge, phone, out, sent } = await paired();
+  await bridge.handleWire(phone.command({ type: "list_managers" }));
+  const [list] = events(phone, out);
+  assert.equal(list.type, "managers");
+  if (list.type !== "managers") return;
+  assert.deepEqual(list.managers.map((m) => [m.name, m.chat, m.running]), [["App Factory manager", true, true], ["Feynest manager", false, false]]);
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m2", text: "hi", via: "typed" }));
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 2, ok: false, refusal: "not_a_chat" });
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "nope", text: "hi", via: "typed" }));
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 3, ok: false, refusal: "unknown_manager" });
+  assert.equal(sent.length, 0);
+});
+
+// ── Answering by voice and by Face ID ─────────────────────────────
+
+test("a spoken allow counts with the Mac's token and the confirm word, once", async () => {
+  const { bridge, phone, out, asks, answered } = await paired();
+  asks.push(approval("r1", "Bash", { command: "pnpm test" }));
+  await bridge.handleWire(phone.command({ type: "prepare_voice_approval", terminalId: "m1", requestId: "r1" }));
+  const [voice] = events(phone, out);
+  assert.equal(voice.type, "voice_approval");
+  if (voice.type !== "voice_approval") return;
+  assert.equal(voice.readBack, "Run the command: pnpm test");
+
+  await bridge.handleWire(phone.command({ type: "answer_approval", terminalId: "m1", requestId: "r1", decision: "allow_once", via: "voice", voiceToken: voice.voiceToken, transcript: "hmm, maybe" }));
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 2, ok: false, refusal: "voice_confirm_word_missing" });
+
+  // The words were refused before the token was spent; ask for a fresh one anyway, as the app does.
+  await bridge.handleWire(phone.command({ type: "prepare_voice_approval", terminalId: "m1", requestId: "r1" }));
+  const [voice2] = events(phone, out);
+  if (voice2.type !== "voice_approval") return assert.fail("no token");
+  await bridge.handleWire(phone.command({ type: "answer_approval", terminalId: "m1", requestId: "r1", decision: "allow_once", via: "voice", voiceToken: voice2.voiceToken, transcript: "Confirm" }));
+  assert.deepEqual(answered, [{ requestId: "r1", decision: "allow_once" }]);
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 4, ok: true });
+});
+
+test("an always-allow from the phone is refused", async () => {
+  const { bridge, phone, out, asks, answered } = await paired();
+  asks.push(approval("r1", "Bash", { command: "pnpm test" }));
+  await bridge.handleWire(phone.command({ type: "answer_approval", terminalId: "m1", requestId: "r1", decision: "allow_always" as "allow_once", via: "tap" }));
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 1, ok: false, refusal: "always_allow_not_from_phone" });
+  assert.equal(answered.length, 0);
+});
+
+test("a risky allow needs this phone's Face ID signature over this ask", async () => {
+  const { bridge, phone, out, asks, answered, macId } = await paired();
+  asks.push(approval("r9", "Bash", { command: "git push origin main" }));
+
+  await bridge.handleWire(phone.command({ type: "prepare_voice_approval", terminalId: "m1", requestId: "r9" }));
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 1, ok: false, refusal: "risky_needs_face_id", detail: "push_main" });
+
+  // A signature for another ask doesn't carry over.
+  const wrong = phone.signFaceId(approvalChallenge({ macId, deviceId: phone.deviceId, terminalId: "m1", requestId: "other", seq: 2 }));
+  await bridge.handleWire(phone.command({ type: "answer_approval", terminalId: "m1", requestId: "r9", decision: "allow_once", via: "tap", faceIdSignature: wrong }));
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 2, ok: false, refusal: "face_id_signature_bad" });
+
+  const right = phone.signFaceId(approvalChallenge({ macId, deviceId: phone.deviceId, terminalId: "m1", requestId: "r9", seq: 3 }));
+  await bridge.handleWire(phone.command({ type: "answer_approval", terminalId: "m1", requestId: "r9", decision: "allow_once", via: "tap", faceIdSignature: right }));
+  assert.deepEqual(answered, [{ requestId: "r9", decision: "allow_once" }]);
+});
+
+test("a deny goes through any way, even for a risky ask", async () => {
+  const { bridge, phone, out, asks, answered } = await paired();
+  asks.push(approval("r2", "Bash", { command: "rm -rf /tmp/x" }));
+  await bridge.handleWire(phone.command({ type: "answer_approval", terminalId: "m1", requestId: "r2", decision: "deny", via: "voice" }));
+  assert.deepEqual(answered, [{ requestId: "r2", decision: "deny" }]);
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 1, ok: true });
+});
+
+test("a secret question is answered on the Mac only", async () => {
+  const { bridge, phone, out, asks, questionsAnswered } = await paired();
+  const q = (secret: boolean): ChatQuestion => ({ id: "q", header: "Key", question: "Which?", options: null, multiSelect: false, allowOther: true, secret });
+  asks.push({ key: "s", terminalId: "m1", requestId: "s", at: "", blocking: true, kind: "question", question: { requestId: "s", questions: [q(true)] } });
+  asks.push({ key: "p", terminalId: "m1", requestId: "p", at: "", blocking: true, kind: "question", question: { requestId: "p", questions: [q(false)] } });
+  await bridge.handleWire(phone.command({ type: "answer_question", terminalId: "m1", requestId: "s", answers: { q: ["sk-123"] }, via: "voice" }));
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 1, ok: false, refusal: "secret_answer_on_mac" });
+  await bridge.handleWire(phone.command({ type: "answer_question", terminalId: "m1", requestId: "p", answers: { q: ["Option B"] }, via: "voice" }));
+  assert.deepEqual(questionsAnswered, [{ requestId: "p", answers: { q: ["Option B"] } }]);
+});
+
+// ── Events ────────────────────────────────────────────────────────
+
+test("managers' replies stream in batches, asks arrive with their rules, others stay on the Mac", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, phone, out } = await paired();
+  await bridge.refreshManagers();
+  bridge.onChatEvent("m1", { kind: "text_delta", key: "b", text: "Build " });
+  bridge.onChatEvent("m1", { kind: "text_delta", key: "b", text: "is green" });
+  bridge.onChatEvent("worker", { kind: "text_delta", key: "x", text: "not a manager" });
+  assert.equal(out.length, 0);
+  t.mock.timers.tick(300);
+  assert.deepEqual(events(phone, out), [{ type: "delta", terminalId: "m1", text: "Build is green" }]);
+
+  bridge.onChatEvent("m1", { kind: "approval_request", requestId: "r", toolName: "Bash", input: { command: "vercel --prod" } });
+  const [ask] = events(phone, out);
+  assert.equal(ask.type, "ask");
+  if (ask.type === "ask" && ask.ask.kind === "approval") {
+    assert.equal(ask.ask.risk, "deploy");
+    assert.deepEqual(ask.ask.allowVia, ["face_id"]);
+  }
+
+  bridge.onChatEvent("m1", { kind: "turn_ended", outcome: "success" });
+  assert.deepEqual(events(phone, out), [
+    { type: "reply_done", terminalId: "m1", text: "Done, the build is green." },
+    { type: "turn_ended", terminalId: "m1", outcome: "success" },
+  ]);
+});

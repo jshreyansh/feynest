@@ -1,4 +1,5 @@
 import type { SceneDocument } from "./scene";
+import type { MobileStatus } from "../../shared/mobile-protocol";
 import type {
   TelemetryEventPage,
   TelemetryProvider,
@@ -1933,6 +1934,15 @@ export interface FeynestAPI {
       | { ok: false; requiresTrust?: boolean; error: string }
     >;
     cancelSetup?: (runId: string) => Promise<boolean>;
+  };
+  /** Feynest on the phone (electron/mobile-bridge). */
+  mobile?: {
+    status: () => Promise<MobileStatus | null>;
+    setEnabled: (on: boolean) => Promise<MobileStatus | null>;
+    startPairing: () => Promise<MobileStatus | null>;
+    cancelPairing: () => Promise<MobileStatus | null>;
+    removeDevice: (deviceId: string) => Promise<MobileStatus | null>;
+    onChange: (callback: (status: MobileStatus) => void) => () => void;
   };
   notch?: {
     configure: (

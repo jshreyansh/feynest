@@ -14,6 +14,7 @@ import type { ManagerSessionRow, ManagerTenure } from "../shared/manager-role";
 import type { AgentDetection } from "../shared/agent-adapters";
 import type { ApprovalDecision, ChatAttachResult, ChatEvent, SettleAskResult } from "../shared/chat-events";
 import type { OpenAsk } from "../shared/chat-transcript";
+import type { MobileStatus } from "../shared/mobile-protocol";
 import type { SessionHistoryChangedEvent } from "../shared/sessions";
 import type { TelemetryProvider } from "../shared/telemetry";
 import type { TurnChangeResult, TurnListResult, TurnPreviewResult } from "../shared/turns";
@@ -1349,6 +1350,19 @@ contextBridge.exposeInMainWorld("feynest", {
       ) => callback(user);
       ipcRenderer.on("auth:state-changed", listener);
       return () => ipcRenderer.removeListener("auth:state-changed", listener);
+    },
+  },
+  // Feynest on the phone (electron/mobile-bridge).
+  mobile: {
+    status: () => ipcRenderer.invoke("mobile:status") as Promise<MobileStatus | null>,
+    setEnabled: (on: boolean) => ipcRenderer.invoke("mobile:set-enabled", on) as Promise<MobileStatus | null>,
+    startPairing: () => ipcRenderer.invoke("mobile:start-pairing") as Promise<MobileStatus | null>,
+    cancelPairing: () => ipcRenderer.invoke("mobile:cancel-pairing") as Promise<MobileStatus | null>,
+    removeDevice: (deviceId: string) => ipcRenderer.invoke("mobile:remove-device", deviceId) as Promise<MobileStatus | null>,
+    onChange: (callback: (status: MobileStatus) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, status: MobileStatus) => callback(status);
+      ipcRenderer.on("mobile:changed", listener);
+      return () => ipcRenderer.removeListener("mobile:changed", listener);
     },
   },
   secure: {
