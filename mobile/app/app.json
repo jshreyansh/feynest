@@ -1,0 +1,105 @@
+{
+  "expo": {
+    "name": "Feynest",
+    "slug": "feynest",
+    "scheme": "feynest",
+    "version": "0.2.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "platforms": [
+      "ios"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.feynest.mobile",
+      "appleTeamId": "D8AXZ593ZM",
+      "buildNumber": "10",
+      "supportsTablet": false,
+      "infoPlist": {
+        "CFBundleDisplayName": "Feynest",
+        "NSFaceIDUsageDescription": "Feynest asks for Face ID before it allows a risky permission, like a deploy or a push to main.",
+        "NSMicrophoneUsageDescription": "Feynest listens when you talk to your managers.",
+        "NSSpeechRecognitionUsageDescription": "Feynest turns what you say into messages for your managers, and checks the word you say to allow a permission.",
+        "UIBackgroundModes": [
+          "audio",
+          "remote-notification",
+          "audio",
+          "remote-notification",
+          "audio",
+          "remote-notification",
+          "audio",
+          "remote-notification"
+        ],
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#eae8e4",
+      "dark": {
+        "backgroundColor": "#1a1918"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/a7e17963-1255-4ef8-ab64-edb13db03408"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Feynest uses the camera to scan the pairing code on your Mac, and to take photos you send to a manager.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Feynest lets you pick photos to send to a manager.",
+          "cameraPermission": "Feynest uses the camera to take photos you send to a manager."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Feynest listens when you talk to your managers.",
+          "speechRecognitionPermission": "Feynest turns what you say into messages for your managers, and checks the word you say to allow a permission."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "mode": "production"
+        }
+      ],
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "a7e17963-1255-4ef8-ab64-edb13db03408"
+      }
+    },
+    "owner": "jshreyansh34",
+    "android": {
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
+    }
+  }
+}

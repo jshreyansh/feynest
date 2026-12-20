@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { MobileBridge, type BridgeChat, type ManagerRef } from "../electron/mobile-bridge/bridge.ts";
+import { MobileBridge, type BridgeChat, type ManagerRef, type MobileBridgeDeps } from "../electron/mobile-bridge/bridge.ts";
 import { judgeApproval, riskOf, transcriptConfirms } from "../electron/mobile-bridge/approval-policy.ts";
 import { hmac, keyFromX963, newMacKeyPair, open, seal, x963FromKey } from "../electron/mobile-bridge/device-crypto.ts";
 import { DeviceStore, memoryPersistence, type MobileState } from "../electron/mobile-bridge/device-store.ts";
@@ -17,8 +17,8 @@ import {
   type MobileEvent,
   type MobileWire,
 } from "../shared/mobile-protocol.ts";
-import type { ApprovalDecision, ChatAnswers, ChatQuestion, SettleAskResult } from "../shared/chat-events.ts";
-import type { OpenAsk } from "../shared/chat-transcript.ts";
+import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatQuestion, SettleAskResult } from "../shared/chat-events.ts";
+import type { ChatTranscript, OpenAsk } from "../shared/chat-transcript.ts";
 
 // ── The rules ─────────────────────────────────────────────────────
 
@@ -109,9 +109,9 @@ class Phone {
   }
 }
 
-function world() {
+function world(extra: Partial<MobileBridgeDeps> & { transcript?: ChatTranscript | null } = {}) {
   const out: MobileWire[] = [];
-  const sent: Array<{ id: string; text: string }> = [];
+  const sent: Array<{ id: string; text: string; attachments?: readonly ChatAttachment[] }> = [];
   const answered: Array<{ requestId: string; decision: ApprovalDecision }> = [];
   const questionsAnswered: Array<{ requestId: string; answers: ChatAnswers | null }> = [];
   const asks: OpenAsk[] = [];
@@ -128,8 +128,8 @@ function world() {
   const chat: BridgeChat = {
     running: (id) => id === "m1",
     busy: () => false,
-    transcript: () => null,
-    send: (id, text) => (sent.push({ id, text }), true),
+    transcript: () => extra.transcript ?? null,
+    send: (id, text, attachments) => (sent.push({ id, text, ...(attachments?.length ? { attachments } : {}) }), true),
     interrupt: () => {},
     answer: (_id, requestId, decision) => (answered.push({ requestId, decision }), settle(requestId)),
     answerQuestion: (_id, requestId, answers) => (questionsAnswered.push({ requestId, answers }), settle(requestId)),
@@ -148,12 +148,13 @@ function world() {
     send: (w, opts) => (opts?.live ? live : out).push(w),
     push: (_to, alert) => pushes.push(alert),
     forget: (id) => forgotten.push(id),
+    ...extra,
   });
   return { bridge, devices, out, live, pushes, forgotten, sent, answered, questionsAnswered, asks };
 }
 
-async function paired() {
-  const w = world();
+async function paired(extra: Parameters<typeof world>[0] = {}) {
+  const w = world(extra);
   const phone = new Phone();
   const { macId, code } = w.bridge.startPairing();
   await w.bridge.handleWire(phone.pairRequest(macId, code));
@@ -349,6 +350,87 @@ test("managers' replies stream in batches, asks arrive with their rules, others 
   assert.deepEqual(pushes, ["approval", "reply"]);
 });
 
+test("the phone gets the whole thread with tool steps, then live updates while a turn runs", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const transcript = {
+    messages: [
+      { role: "user", id: "u1", text: "fix the build", at: "2026-12-20T00:00:00Z" },
+      {
+        role: "assistant",
+        id: "a1",
+        done: false,
+        parts: [{ type: "tool", key: "k1", callId: "c1", name: "Bash", inputJson: "", input: { command: "pnpm test" }, status: "running", subagentSteps: 0 }],
+      },
+    ],
+    plan: [{ text: "Run the tests", status: "active" }],
+    jobs: [{ id: "j1", kind: "shell", name: "pnpm dev", state: "running" }],
+  } as unknown as ChatTranscript;
+  const { bridge, phone, out, live } = await paired({ transcript, tasks: () => [{ id: "t1", n: 7, title: "Fix CI", column: "working", partsDone: 1, partsTotal: 3 }] });
+  await bridge.refreshManagers();
+  await bridge.handleWire(phone.command({ type: "open_chat", terminalId: "m1" }));
+  const thread = [...events(phone, out), ...events(phone, live)].find((e) => e.type === "thread");
+  assert.ok(thread && thread.type === "thread");
+  if (thread?.type !== "thread") return;
+  assert.deepEqual(thread.messages.map((m) => m.role), ["user", "assistant"]);
+  const tool = thread.messages[1].role === "assistant" ? thread.messages[1].parts[0] : null;
+  assert.equal(tool?.type, "tool");
+  assert.deepEqual(thread.activity.plan, [{ text: "Run the tests", status: "active" }]);
+  assert.equal(thread.activity.jobs[0].name, "pnpm dev");
+  assert.equal(thread.activity.tasks[0].n, 7);
+
+  bridge.onChatEvent("m1", { kind: "tool_result", toolCallId: "c1", output: "ok", isError: false });
+  t.mock.timers.tick(300);
+  // This chat isn't busy, so the update is kept for a phone that's away rather than sent live only.
+  const update = events(phone, out).find((e) => e.type === "thread_live");
+  assert.ok(update && update.type === "thread_live" && update.message.id === "a1");
+});
+
+test("a photo from the phone is checked, saved and sent with the message", async () => {
+  const saved: string[] = [];
+  const { bridge, phone, out, sent } = await paired({
+    saveAttachment: async (name) => (saved.push(name), { id: "h1", name, path: `/feynest/chat-attachments/${name}`, kind: "image" }),
+  });
+  await bridge.refreshManagers();
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]).toString("base64");
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "what's this?", via: "typed", attachments: [{ name: "IMG_1", mime: "image/jpeg", data: jpeg }] }));
+  assert.equal(events(phone, out).at(-1)?.type, "result");
+  assert.deepEqual(saved, ["IMG_1.jpg"]);
+  assert.equal(sent.at(-1)?.attachments?.[0].path, "/feynest/chat-attachments/IMG_1.jpg");
+  // A "JPEG" that isn't one goes nowhere.
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "x", via: "typed", attachments: [{ name: "x", mime: "image/jpeg", data: "AAAA" }] }));
+  const refused = events(phone, out).at(-1);
+  assert.ok(refused?.type === "result" && refused.ok === false);
+  assert.equal(sent.length, 1);
+  // A photo can go with no words; empty words with no photo can't.
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "", via: "typed", attachments: [{ name: "IMG_2", mime: "image/jpeg", data: jpeg }] }));
+  assert.equal(sent.length, 2);
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "  ", via: "typed" }));
+  const empty = events(phone, out).at(-1);
+  assert.ok(empty?.type === "result" && empty.ok === false);
+  assert.equal(sent.length, 2);
+});
+
+test("the phone gets a picture by ref, and never by a path it names", async () => {
+  const transcript = {
+    messages: [{ role: "user", id: "u1", text: "", at: "", attachments: [{ name: "a.png", path: "/pics/a.png", kind: "image" }] }],
+    plan: null,
+    jobs: [],
+  } as unknown as ChatTranscript;
+  const read: string[] = [];
+  const { bridge, phone, out, live } = await paired({
+    transcript,
+    readImage: async (p) => (read.push(p), { mime: "image/jpeg", data: Buffer.from("jpeg"), width: 10, height: 10 }),
+  });
+  await bridge.refreshManagers();
+  await bridge.handleWire(phone.command({ type: "get_image", terminalId: "m1", ref: "att:u1:0" }));
+  const got = events(phone, live).find((e) => e.type === "image");
+  assert.ok(got?.type === "image" && got.ref === "att:u1:0" && got.data === Buffer.from("jpeg").toString("base64"));
+  await bridge.handleWire(phone.command({ type: "get_image", terminalId: "m1", ref: "/etc/passwd" }));
+  const missing = [...events(phone, live), ...events(phone, out)].find((e) => e.type === "image_missing");
+  assert.ok(missing);
+  assert.deepEqual(read, ["/pics/a.png"]);
+});
+
 test("the pairing QR link carries what the phone needs, and nothing that doesn't fit is accepted", () => {
   const invite = { macId: "mac-1", macName: "Studio Mac", code: "ABCD-2345", roomId: "r".repeat(43), invite: "t".repeat(32), relayUrl: "https://feynest-relay.example.workers.dev" };
   const link = pairInviteLink(invite);
@@ -375,4 +457,204 @@ test("a Mac from before relay keys gets one, keeps it, and its room is the key's
   assert.equal(again.relayKey.publicKey, first.relayKey.publicKey);
   assert.equal(again.roomId, relayIdFor(first.relayKey.publicKey));
   assert.match(again.roomId, /^[A-Za-z0-9_-]{43}$/);
+});
+
+test("workdesks, scoped agent spawning, tasks, artifacts and notes travel sealed over the bridge", async () => {
+  const spawned: Array<{ workdeskId: string; folderId: string; agent: string; name?: string; prompt?: string }> = [];
+  const { bridge, phone, out, live } = await paired({
+    workdesks: async () => [
+      {
+        workdeskId: "w1",
+        name: "Tacit dev",
+        active: true,
+        managerId: "m1",
+        folders: [{ folderId: "p1:wt1", projectName: "tacit", isPrimary: true }],
+        threads: [
+          { terminalId: "m1", workdeskId: "w1", workdeskName: "Tacit dev", name: "Manager", agent: "claude", chat: true, isManager: true, folderId: "p1:wt1", folderName: "tacit" },
+          { terminalId: "w1-worker", workdeskId: "w1", workdeskName: "Tacit dev", name: "QA Worker", agent: "codex", chat: true, isManager: false, folderId: "p1:wt1", folderName: "tacit" },
+        ],
+        noteCount: 1,
+      },
+    ],
+    spawnAgent: async (req) => {
+      spawned.push(req);
+      return {
+        ok: true,
+        thread: {
+          terminalId: "spawned-1",
+          workdeskId: req.workdeskId,
+          workdeskName: "Tacit dev",
+          name: req.name ?? "Codex",
+          agent: req.agent,
+          chat: true,
+          isManager: false,
+          folderId: req.folderId,
+          folderName: "tacit",
+        },
+      };
+    },
+    workdeskTasks: (wd) =>
+      wd === "w1"
+        ? [{ id: "t1", n: 125, workdeskId: "w1", title: "Ship mobile v2", column: "working", priority: "high", kind: "build", partsDone: 2, partsTotal: 4, doneWhenTotal: 2, doneWhenChecked: 1, openRequests: 0, activeAgents: ["QA Worker"], updatedAt: "2026-12-20T12:00:00Z" }]
+        : [],
+    taskDetail: (wd, id) =>
+      wd === "w1" && id === "t1"
+        ? { id: "t1", n: 125, workdeskId: "w1", title: "Ship mobile v2", column: "working", priority: "high", kind: "build", partsDone: 2, partsTotal: 4, doneWhenTotal: 2, doneWhenChecked: 1, openRequests: 0, activeAgents: ["QA Worker"], updatedAt: "2026-12-20T12:00:00Z", body: "Full brief", leaveAlone: "", doneWhen: [], parts: [], requests: [], decisions: [], report: null, messages: [] }
+        : null,
+    workdeskArtifacts: async () => [
+      { key: "artkey1", id: "art_mobilev2", workdeskId: "w1", title: "Mobile v2 Spec", kind: "html", version: 2, placeLabel: "tacit", hasThumbnail: true },
+    ],
+    artifactPreview: async (_wd, key) =>
+      key === "artkey1" ? { image: { mime: "image/jpeg", data: Buffer.from("preview"), width: 460, height: 820 }, markdown: "# Spec" } : null,
+    workdeskNotes: async () => [{ id: "n1", workdeskId: "w1", title: "Release", preview: "Ship soon", body: "# Release\nShip soon" }],
+  });
+
+  // list_workdesks returns folders, threads, and counts
+  await bridge.handleWire(phone.command({ type: "list_workdesks" }));
+  const wdEvt = events(phone, out).find((e) => e.type === "workdesks");
+  assert.ok(wdEvt?.type === "workdesks" && wdEvt.workdesks.length === 1);
+  assert.equal(wdEvt.workdesks[0].threads.length, 2);
+  assert.equal(wdEvt.workdesks[0].taskCounts.working, 1);
+  assert.equal(wdEvt.workdesks[0].artifactCount, 1);
+
+  // spawn_agent rejects unregistered folder or unsupported agent
+  await bridge.handleWire(phone.command({ type: "spawn_agent", workdeskId: "w1", folderId: "/etc", agent: "codex" }));
+  const badFolder = events(phone, out).at(-1);
+  assert.ok(badFolder?.type === "result" && badFolder.ok === false && badFolder.refusal === "unknown_folder");
+  assert.equal(spawned.length, 0);
+
+  // spawn_agent succeeds on registered folderId
+  await bridge.handleWire(phone.command({ type: "spawn_agent", workdeskId: "w1", folderId: "p1:wt1", agent: "codex", name: "Reviewer", prompt: "Audit PR" }));
+  const spawnedEvt = events(phone, out).find((e) => e.type === "agent_spawned");
+  assert.ok(spawnedEvt?.type === "agent_spawned" && spawnedEvt.thread.terminalId === "spawned-1");
+  assert.equal(spawned.length, 1);
+
+  // tasks, task detail, artifacts, preview, notes all travel sealed
+  await bridge.handleWire(phone.command({ type: "list_tasks", workdeskId: "w1" }));
+  assert.ok(events(phone, out).some((e) => e.type === "tasks" && e.tasks.length === 1));
+  await bridge.handleWire(phone.command({ type: "get_task", workdeskId: "w1", taskId: "t1" }));
+  assert.ok(events(phone, out).some((e) => e.type === "task" && e.task.body === "Full brief"));
+  await bridge.handleWire(phone.command({ type: "list_artifacts", workdeskId: "w1" }));
+  assert.ok(events(phone, out).some((e) => e.type === "artifacts" && e.artifacts[0].id === "art_mobilev2"));
+  await bridge.handleWire(phone.command({ type: "get_artifact_preview", workdeskId: "w1", key: "artkey1", theme: "dark" }));
+  assert.ok(events(phone, live).some((e) => e.type === "artifact_preview" && e.markdown === "# Spec" && !!e.data));
+  await bridge.handleWire(phone.command({ type: "list_notes", workdeskId: "w1" }));
+  assert.ok(events(phone, out).some((e) => e.type === "notes" && e.notes[0].title === "Release"));
+});
+
+test("task ask_user requests surface as interactive multi-step chat asks and settle via answer_question or answer_task_request", async () => {
+  const { taskAsksForTerminal } = await import("../electron/mobile-bridge/workdesk-data");
+  const openRequests = [
+    {
+      id: "r1",
+      kind: "decide" as const,
+      by: "terminal:m1",
+      byName: "OpenCode 2",
+      at: "2026-12-20T18:00:00Z",
+      text: "Favourite colour?",
+      options: [{ label: "Blue", recommended: true }, { label: "Black" }],
+    },
+    {
+      id: "r2",
+      kind: "decide" as const,
+      by: "terminal:m1",
+      byName: "OpenCode 2",
+      at: "2026-12-20T18:00:01Z",
+      text: "Favourite sport?",
+      options: [{ label: "Football" }, { label: "Tennis" }],
+    },
+  ];
+  const tasks = [
+    {
+      id: "t-fav",
+      n: 1,
+      workdesk: "w1",
+      title: "Collect basic favourites",
+      body: "",
+      kind: "other",
+      priority: "none",
+      folder: null,
+      doneWhen: [],
+      leaveAlone: "",
+      startFrom: [],
+      allowed: "",
+      check: "reason",
+      parts: [],
+      tries: [{ id: "try1", n: 1, part: null, terminal: "m1", name: "OpenCode 2", state: "working", at: "2026-12-20T18:00:00Z" }],
+      requests: openRequests,
+      decisions: [],
+      report: null,
+      messages: [],
+      files: [],
+      created: "2026-12-20T18:00:00Z",
+      updated: "2026-12-20T18:00:01Z",
+    },
+  ] as unknown as import("../shared/task").Task[];
+
+  const answered: Array<{ workdeskId: string; taskId: string; requestId: string; text: string }> = [];
+  const { bridge, phone, out, pushes } = await paired({
+    taskAsks: (tid) => taskAsksForTerminal(tasks, tid),
+    answerTaskRequest: async (req) => {
+      answered.push(req);
+      const found = tasks[0].requests.find((r) => r.id === req.requestId);
+      if (found) found.answer = { text: req.text, at: "2026-12-20T18:01:00Z" };
+      return { ok: true };
+    },
+  });
+  await bridge.refreshManagers();
+  await bridge.handleWire(phone.command({ type: "open_chat", terminalId: "m1" }));
+  const threadEvt = events(phone, out).find((e) => e.type === "thread");
+  assert.ok(threadEvt?.type === "thread");
+  assert.equal(threadEvt.asks.length, 1);
+  assert.equal(threadEvt.asks[0].kind, "question");
+  if (threadEvt.asks[0].kind === "question") {
+    assert.equal(threadEvt.asks[0].questions.length, 2);
+    assert.equal(threadEvt.asks[0].questions[0].header, "T-1 · 1/2");
+    assert.equal(threadEvt.asks[0].questions[1].question, "Favourite sport?");
+
+    // Answering the grouped tray ask answers both task requests and broadcasts updated asks.
+    await bridge.handleWire(
+      phone.command({
+        type: "answer_question",
+        terminalId: "m1",
+        requestId: threadEvt.asks[0].requestId,
+        answers: { r1: ["Black"], r2: ["Football"] },
+        via: "tap",
+      }),
+    );
+  }
+  assert.deepEqual(
+    answered.map((a) => [a.requestId, a.text]),
+    [
+      ["r1", "Black"],
+      ["r2", "Football"],
+    ],
+  );
+  const asksAfter = [...events(phone, out)].reverse().find((e) => e.type === "asks");
+  assert.ok(asksAfter?.type === "asks" && asksAfter.asks.length === 0);
+
+  // Direct answer_task_request works for TaskDetailView and onTaskChanged pushes question notification.
+  tasks[0].requests.push({
+    id: "r3",
+    kind: "decide",
+    by: "terminal:m1",
+    byName: "OpenCode 2",
+    at: "2026-12-20T18:02:00Z",
+    text: "Favourite country?",
+    options: [{ label: "India" }, { label: "Japan" }],
+  });
+  bridge.onTaskChanged("w1", "t-fav", { notifyNewAsk: true });
+  assert.ok(pushes.includes("question"));
+  await bridge.handleWire(
+    phone.command({
+      type: "answer_task_request",
+      workdeskId: "w1",
+      taskId: "t-fav",
+      requestId: "r3",
+      text: "Japan",
+      via: "tap",
+    }),
+  );
+  assert.equal(answered.at(-1)?.requestId, "r3");
+  assert.equal(answered.at(-1)?.text, "Japan");
 });

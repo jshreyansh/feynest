@@ -15,6 +15,8 @@ test("a view tool counts whatever the path; a Read only for a picture", () => {
   assert.equal(viewedImagePath("ViewImage", { path: "/tmp/frame" }), "/tmp/frame");
   assert.equal(viewedImagePath("Read", { file_path: "/Users/a/shot.PNG" }), "/Users/a/shot.PNG");
   assert.equal(viewedImagePath("Read", { filePath: "/Users/a/render.webp" }), "/Users/a/render.webp");
+  assert.equal(viewedImagePath("read_file", { Path: "/Users/a/shot.png" }), "/Users/a/shot.png");
+  assert.equal(viewedImagePath("read_file", { Path: "/Users/a/notes.md" }), null);
   assert.equal(viewedImagePath("Read", { file_path: "/Users/a/notes.md" }), null);
   assert.equal(viewedImagePath("Edit", { file_path: "/Users/a/shot.png" }), null);
   assert.equal(viewedImagePath("Shell", { command: "open /tmp/a.png" }), null);

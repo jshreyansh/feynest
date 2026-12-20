@@ -261,6 +261,10 @@ import {
   isLoggedIn,
 } from "./auth";
 import { MobileService, type MobileStatus } from "./mobile-bridge/service";
+import { chatTasks } from "./mobile-bridge/thread";
+import { sortMobileTasks, taskAsksForTerminal, toMobileArtifactSummary, toMobileTaskDetail, toMobileTaskSummary } from "./mobile-bridge/workdesk-data";
+import { resolveArtifactFile, thumbnailPath } from "./artifact-store";
+import { MOBILE_LIMITS } from "../shared/mobile-protocol";
 import { toFileUrl } from "./file-url";
 import {
   queryCloudUsage,
@@ -1349,6 +1353,26 @@ const chatAttachments = new ChatAttachments({
 /** Pictures agents looked at, shown in their chats by id (T-80). */
 const viewedImages = new ViewedImages();
 
+/**
+ * A picture as the paired phone gets it: at most MOBILE_LIMITS.imageMaxPx on
+ * its long side, as a JPEG small enough for one relay frame. Null when it
+ * can't be read or made small enough.
+ */
+function phoneImage(image: Electron.NativeImage): { mime: string; data: Buffer; width: number; height: number } | null {
+  if (image.isEmpty()) return null;
+  const { width, height } = image.getSize();
+  const scale = Math.min(1, MOBILE_LIMITS.imageMaxPx / Math.max(width, height));
+  const small = scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: "good" }) : image;
+  const size = small.getSize();
+  // Base64 grows a third, so the bytes must stay under three quarters of the frame's budget.
+  const budget = Math.floor((MOBILE_LIMITS.imageChars * 3) / 4);
+  for (const quality of [80, 65, 50, 35]) {
+    const data = small.toJPEG(quality);
+    if (data.byteLength <= budget) return { mime: "image/jpeg", data, width: size.width, height: size.height };
+  }
+  return null;
+}
+
 const runTracker = new RunTracker({
   statePath: path.join(FEYNEST_DIR, "current-run.json"),
   write: (event, now) => {
@@ -1648,6 +1672,9 @@ taskStore.on("changed", ({ task, before }) => {
   sendToWindow(mainWindow, "tasks:event", { type: "changed", task });
   attention.observeTask(task, before);
   pokeNotch?.(true);
+  const beforeOpen = before ? before.requests.filter((r) => !r.answer).length : 0;
+  const nowOpen = task.requests.filter((r) => !r.answer).length;
+  mobileService?.onTaskChanged(task.workdesk, task.id, { notifyNewAsk: nowOpen > beforeOpen });
 });
 taskStore.on("removed", (gone) => {
   sendToWindow(mainWindow, "tasks:event", { type: "removed", ...gone });
@@ -1954,6 +1981,7 @@ const apiServer: ApiServer = new ApiServer({
   // window isn't in front, and its webContents' focus says "yes" whenever it is.
   // A tile's screenshot comes at the screen's density, and see-through where the page has
   // no background: agents get it on white, as the person sees it, at the page's own size.
+  onBrowserScreenshot: (terminalId, shot) => mobileService?.onScreenshot(terminalId, shot),
   jpegOf: (pngBase64, width, quality) => {
     let image = nativeImage.createFromBuffer(Buffer.from(pngBase64, "base64"));
     if (image.isEmpty()) throw new Error("The page's picture couldn't be read.");
@@ -7725,17 +7753,99 @@ app.whenReady().then(async () => {
         if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
         return win.webContents.executeJavaScript("window.__tcApi?.mobileManagers?.() ?? []");
       },
+      workdesks: async () => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
+        return win.webContents.executeJavaScript("window.__tcApi?.mobileWorkdesks?.() ?? []");
+      },
+      spawnAgent: async (req) => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
+        const res = await win.webContents.executeJavaScript(
+          `window.__tcApi?.mobileSpawnAgent?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
+        );
+        return res ?? { ok: false, refusal: "failed" };
+      },
+      workdeskTasks: (workdeskId) => sortMobileTasks(taskStore.list(workdeskId).map(toMobileTaskSummary)),
+      taskDetail: (workdeskId, taskId) => {
+        const found = taskStore.find(workdeskId, taskId);
+        return found ? toMobileTaskDetail(found) : null;
+      },
+      workdeskArtifacts: async (workdeskId) => {
+        const items = await artifactService.list(workdeskId);
+        return items.map((item) => toMobileArtifactSummary(workdeskId, item));
+      },
+      artifactPreview: async (workdeskId, key, theme) => {
+        await artifactService.list(workdeskId);
+        const found = artifactService.lookup(key);
+        if (!found) return null;
+        let markdown: string | undefined;
+        const entryFile = resolveArtifactFile(found.dir, found.manifest.entry);
+        if (entryFile && /\.(md|markdown|txt)$/i.test(found.manifest.entry)) {
+          try {
+            const raw = fs.readFileSync(entryFile, "utf8");
+            if (raw.trim()) markdown = raw.slice(0, 120_000);
+          } catch {
+            // Fall through to rendered image.
+          }
+        }
+        let image: { mime: string; data: Buffer; width?: number; height?: number } | null = null;
+        // Prefer a fresh mobile-aspect capture when sandbox is ready; fall back to cached thumb.png.
+        if (artifactSandboxSession && !markdown) {
+          try {
+            const png = await captureArtifact(artifactSandboxSession, key, found.manifest, { width: 460, height: 820, theme, settleMs: 900 });
+            image = phoneImage(nativeImage.createFromBuffer(png));
+          } catch {
+            // Fall back to cached thumbnail below.
+          }
+        }
+        if (!image) {
+          const thumb = thumbnailPath(found.dir);
+          if (fs.existsSync(thumb)) {
+            image = phoneImage(nativeImage.createFromPath(thumb));
+          }
+        }
+        if (!image && !markdown) return null;
+        return { ...(image ? { image } : {}), ...(markdown ? { markdown } : {}) };
+      },
+      workdeskNotes: async (workdeskId) => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
+        return win.webContents.executeJavaScript(`window.__tcApi?.mobileNotes?.(${JSON.stringify(workdeskId)}) ?? []`);
+      },
+      taskAsks: (id) => taskAsksForTerminal(taskStore.all(), id),
+      answerTaskRequest: async ({ workdeskId, taskId, requestId, text }) => {
+        try {
+          const saved = await taskRunner.answer(workdeskId, taskId, requestId, text, "user");
+          return { ok: true, task: toMobileTaskDetail(saved) };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't submit answer.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
       chat: {
         running: (id) => chatEngine.isRunning(id),
         busy: (id) => chatEngine.isBusy(id),
         transcript: (id) => chatEngine.transcriptOf(id),
-        send: (id, text) => chatEngine.send(id, text),
+        send: (id, text, attachments) => chatEngine.send(id, text, attachments ?? []),
+        viewedImage: (id, toolCallId) => chatEngine.viewedImage(id, toolCallId),
         interrupt: (id) => chatEngine.interrupt(id),
         answer: (id, requestId, decision, note) => chatEngine.answer(id, requestId, decision, note),
         answerQuestion: (id, requestId, answers) => chatEngine.answerQuestion(id, requestId, answers),
         openAsks: () => chatEngine.openAsks(),
         lastReply: (id) => chatEngine.lastAssistantReply(id)?.text ?? null,
       },
+      // A photo from the phone is kept like one pasted on the Mac, so the agent reads it by path and the desktop chat shows it.
+      saveAttachment: async (name, _mime, data) => {
+        const held = await chatAttachments.addImage(name, new Uint8Array(data));
+        return chatAttachments.resolve([held.id])[0] ?? null;
+      },
+      readImage: async (filePath) => {
+        if ((fs.statSync(filePath, { throwIfNoEntry: false })?.size ?? Infinity) > 50 * 1024 * 1024) return null;
+        return phoneImage(nativeImage.createFromPath(filePath));
+      },
+      shrinkImage: async (data) => phoneImage(nativeImage.createFromBuffer(data)),
+      tasks: (id) => chatTasks(taskStore.all(), id),
       changed: (status: MobileStatus) => sendToWindow(mainWindow, "mobile:changed", status),
       log: (line) => console.log(line),
     });

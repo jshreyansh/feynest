@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ChatEvent } from "../../shared/chat-events";
 import { pairInviteLink, type MobileAgent, type MobileStatus, type RelayConfig } from "../../shared/mobile-protocol";
-import { MobileBridge, type BridgeChat, type ManagerRef } from "./bridge";
+import { MobileBridge, type BridgeChat, type MobileBridgeDeps, type ManagerRef, type WorkdeskRef } from "./bridge";
 import { newMacKeyPair, type MacKeyPair } from "./device-crypto";
 import { DeviceStore, type MobileState, type MobileStatePersistence } from "./device-store";
 import { RelayClient, type SocketLike } from "./relay-client";
@@ -119,6 +119,63 @@ export function managersFrom(raw: unknown): ManagerRef[] {
   return out;
 }
 
+/** The renderer's answer (window.__tcApi.mobileWorkdesks), checked. */
+export function workdesksFrom(raw: unknown): WorkdeskRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WorkdeskRef[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const w = item as Record<string, unknown>;
+    if (typeof w.workdeskId !== "string" || !w.workdeskId) continue;
+    const name = typeof w.name === "string" && w.name ? w.name : "Workdesk";
+    const managerId = typeof w.managerId === "string" && w.managerId ? w.managerId : null;
+    const folders: WorkdeskRef["folders"] = [];
+    if (Array.isArray(w.folders)) {
+      for (const f of w.folders) {
+        if (!f || typeof f !== "object") continue;
+        const fr = f as Record<string, unknown>;
+        if (typeof fr.folderId !== "string" || !fr.folderId) continue;
+        folders.push({
+          folderId: fr.folderId,
+          projectName: typeof fr.projectName === "string" && fr.projectName ? fr.projectName : "Folder",
+          ...(typeof fr.worktreeName === "string" && fr.worktreeName ? { worktreeName: fr.worktreeName } : {}),
+          isPrimary: fr.isPrimary === true,
+        });
+      }
+    }
+    const threads: ManagerRef[] = [];
+    if (Array.isArray(w.threads)) {
+      for (const t of w.threads) {
+        if (!t || typeof t !== "object") continue;
+        const tr = t as Record<string, unknown>;
+        if (typeof tr.terminalId !== "string" || !tr.terminalId) continue;
+        const type = typeof tr.type === "string" ? tr.type : "shell";
+        threads.push({
+          terminalId: tr.terminalId,
+          workdeskId: w.workdeskId,
+          workdeskName: name,
+          name: typeof tr.name === "string" && tr.name ? tr.name : "Agent",
+          agent: (AGENTS as readonly string[]).includes(type) ? (type as MobileAgent) : "terminal",
+          chat: tr.chat === true,
+          isManager: tr.isManager === true || tr.terminalId === managerId,
+          ...(typeof tr.folderId === "string" && tr.folderId ? { folderId: tr.folderId } : {}),
+          ...(typeof tr.folderName === "string" && tr.folderName ? { folderName: tr.folderName } : {}),
+        });
+      }
+    }
+    out.push({
+      workdeskId: w.workdeskId,
+      name,
+      active: w.active === true,
+      managerId,
+      folders,
+      threads,
+      noteCount: typeof w.noteCount === "number" && Number.isFinite(w.noteCount) ? Math.max(0, w.noteCount) : 0,
+    });
+  }
+  return out;
+}
+
 export interface MobileServiceDeps {
   dir: string;
   secrets: SecretBox | null;
@@ -127,7 +184,24 @@ export interface MobileServiceDeps {
   /** For tests: how to open the relay WebSocket. */
   connect?: (url: string) => SocketLike;
   managers: () => Promise<unknown>;
+  workdesks?: () => Promise<unknown>;
+  spawnAgent?: MobileBridgeDeps["spawnAgent"];
+  workdeskTasks?: MobileBridgeDeps["workdeskTasks"];
+  taskDetail?: MobileBridgeDeps["taskDetail"];
+  workdeskArtifacts?: MobileBridgeDeps["workdeskArtifacts"];
+  artifactPreview?: MobileBridgeDeps["artifactPreview"];
+  workdeskNotes?: MobileBridgeDeps["workdeskNotes"];
+  taskAsks?: MobileBridgeDeps["taskAsks"];
+  answerTaskRequest?: MobileBridgeDeps["answerTaskRequest"];
   chat: BridgeChat;
+  /** A photo from the phone, saved where the chat's agent can read it. */
+  saveAttachment?: MobileBridgeDeps["saveAttachment"];
+  /** A picture file, as the phone gets it (small JPEG). */
+  readImage?: MobileBridgeDeps["readImage"];
+  /** A picture in memory, made small for the phone. */
+  shrinkImage?: MobileBridgeDeps["shrinkImage"];
+  /** The board tasks a chat is working on. */
+  tasks?: MobileBridgeDeps["tasks"];
   changed: (status: MobileStatus) => void;
   log?: (line: string) => void;
 }
@@ -156,7 +230,20 @@ export class MobileService {
       devices: this.devices,
       macName,
       managers: async () => managersFrom(await deps.managers()),
+      ...(deps.workdesks ? { workdesks: async () => workdesksFrom(await deps.workdesks!()) } : {}),
+      ...(deps.spawnAgent ? { spawnAgent: deps.spawnAgent } : {}),
+      ...(deps.workdeskTasks ? { workdeskTasks: deps.workdeskTasks } : {}),
+      ...(deps.taskDetail ? { taskDetail: deps.taskDetail } : {}),
+      ...(deps.workdeskArtifacts ? { workdeskArtifacts: deps.workdeskArtifacts } : {}),
+      ...(deps.artifactPreview ? { artifactPreview: deps.artifactPreview } : {}),
+      ...(deps.workdeskNotes ? { workdeskNotes: deps.workdeskNotes } : {}),
+      ...(deps.taskAsks ? { taskAsks: deps.taskAsks } : {}),
+      ...(deps.answerTaskRequest ? { answerTaskRequest: deps.answerTaskRequest } : {}),
       chat: deps.chat,
+      ...(deps.saveAttachment ? { saveAttachment: deps.saveAttachment } : {}),
+      ...(deps.readImage ? { readImage: deps.readImage } : {}),
+      ...(deps.shrinkImage ? { shrinkImage: deps.shrinkImage } : {}),
+      ...(deps.tasks ? { tasks: deps.tasks } : {}),
       send: (wire, opts) => this.relay.send(wire, opts),
       push: (to, alert) => this.relay.push(to, alert),
       forget: (deviceId) => this.relay.removeDevice(deviceId),
@@ -231,6 +318,16 @@ export class MobileService {
 
   onChatEvent(terminalId: string, event: ChatEvent): void {
     if (this.persistence.enabled()) this.bridge.onChatEvent(terminalId, event);
+  }
+
+  /** A browser screenshot an agent took, for its chat on the phone. */
+  onScreenshot(terminalId: string, shot: { data: string; mime?: string; width?: number; height?: number }): void {
+    if (this.persistence.enabled()) this.bridge.onScreenshot(terminalId, shot);
+  }
+
+  /** A board task changed on the Mac (new ask_user/ask_approval, answer, progress). */
+  onTaskChanged(workdeskId: string, taskId: string, opts?: { notifyNewAsk?: boolean }): void {
+    if (this.persistence.enabled()) this.bridge.onTaskChanged(workdeskId, taskId, opts);
   }
 
   async shutdown(): Promise<void> {

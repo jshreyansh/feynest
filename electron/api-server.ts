@@ -138,6 +138,8 @@ interface ApiServerDeps {
   pageHasKeyboard?: (pageId: number) => Promise<boolean>;
   /** A screenshot's PNG (base64) on white, as a JPEG at most this wide (Electron's nativeImage). */
   jpegOf?: (pngBase64: string, width: number, quality: number) => { data: string; width: number; height: number };
+  /** An agent took a browser screenshot (a JPEG, base64): its chat can show it on the paired phone. */
+  onBrowserScreenshot?: (terminalId: string, shot: { data: string; mime: string; width?: number; height?: number }) => void;
   ptyManager: PtyManager;
   projectScanner: ProjectScanner;
   telemetryService: TelemetryService;
@@ -1594,6 +1596,7 @@ export class ApiServer {
 
     try {
       const result = await this.browser.drive(id, action, params, actor);
+      if (action === "screenshot") this.shareScreenshot(actor, result);
       sendToWindow(win, "browser-bridge:call", {
         phase: "end",
         requestId,
@@ -1612,6 +1615,23 @@ export class ApiServer {
         error: err instanceof Error ? err.message : String(err),
       });
       throw err;
+    }
+  }
+
+  /** Passes an agent's browser screenshot on (to the paired phone); never fails the call. */
+  private shareScreenshot(actor: string, result: unknown): void {
+    if (!this.deps.onBrowserScreenshot || !actor.startsWith("terminal:")) return;
+    const shot = result as { data?: unknown; width?: unknown; height?: unknown } | null;
+    if (!shot || typeof shot.data !== "string" || !shot.data) return;
+    try {
+      this.deps.onBrowserScreenshot(actor.slice("terminal:".length), {
+        data: shot.data,
+        mime: "image/jpeg",
+        ...(typeof shot.width === "number" ? { width: shot.width } : {}),
+        ...(typeof shot.height === "number" ? { height: shot.height } : {}),
+      });
+    } catch {
+      // The phone's copy is a nicety; the agent's call already worked.
     }
   }
 

@@ -7,7 +7,7 @@
  * the relay (relay-client.ts) can change and the tests need no network.
  */
 
-import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
+import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAttachment, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
 import type { ChatTranscript, OpenAsk } from "../../shared/chat-transcript";
 import {
   MOBILE_LIMITS,
@@ -15,21 +15,32 @@ import {
   approvalChallenge,
   pairingReplyTranscript,
   pairingTranscript,
+  type MobileActivity,
   type MobileAgent,
+  type MobileArtifactSummary,
   type MobileAsk,
   type MobileChatMessage,
   type MobileCommand,
   type MobileCommandEnvelope,
   type MobileEvent,
+  type MobileFolder,
   type MobileManager,
+  type MobileNoteSummary,
   type MobileQuestionAsk,
   type MobileRefusal,
+  type MobileSpawnableAgent,
+  type MobileTaskDetail,
+  type MobileTaskSummary,
+  type MobileThread,
   type MobileWire,
+  type MobileWorkdesk,
 } from "../../shared/mobile-protocol";
 import type { PushAlert } from "../../shared/relay-protocol";
 import { approvalAsk, judgeApproval } from "./approval-policy";
 import { hmac, keyFromX963, newPairingCode, newToken, normalisePairingCode, open as openBox, sameMac, seal, sharedKey, verifyFaceId } from "./device-crypto";
 import type { DeviceStore, PairedDevice } from "./device-store";
+import { activityOf, cleanAttachments, fitSingleMessage, imageSource, threadMessages, trimMessage, type Shot } from "./thread";
+import { parseTaskAskId } from "./workdesk-data";
 
 export interface ManagerRef {
   terminalId: string;
@@ -39,24 +50,80 @@ export interface ManagerRef {
   agent: MobileAgent;
   /** In chat mode, so the phone can drive it. */
   chat: boolean;
+  isManager?: boolean;
+  folderId?: string;
+  folderName?: string;
+}
+
+export interface WorkdeskRef {
+  workdeskId: string;
+  name: string;
+  active: boolean;
+  managerId: string | null;
+  folders: MobileFolder[];
+  threads: ManagerRef[];
+  noteCount: number;
+}
+
+export type SpawnAgentResult =
+  | { ok: true; thread: ManagerRef }
+  | { ok: false; refusal: MobileRefusal; detail?: string };
+
+export interface ArtifactPreviewOut {
+  image?: ImageOut;
+  markdown?: string;
 }
 
 export interface BridgeChat {
   running(terminalId: string): boolean;
   busy(terminalId: string): boolean;
   transcript(terminalId: string): ChatTranscript | null;
-  send(terminalId: string, text: string): boolean;
+  send(terminalId: string, text: string, attachments?: ChatAttachment[]): boolean;
   interrupt(terminalId: string): void;
   answer(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): SettleAskResult;
   answerQuestion(terminalId: string, requestId: string, answers: ChatAnswers | null): SettleAskResult;
   openAsks(): OpenAsk[];
   lastReply(terminalId: string): string | null;
+  /** The picture a tool call in this chat looked at (T-80), by the call's id. */
+  viewedImage?(terminalId: string, toolCallId: string): string | null;
 }
+
+/** A picture, ready for the phone: a JPEG no larger than MOBILE_LIMITS allows, or null when it can't be read. */
+export type ImageOut = { mime: string; data: Buffer; width?: number; height?: number } | null;
 
 export interface MobileBridgeDeps {
   devices: DeviceStore;
   macName: () => string;
   managers: () => Promise<ManagerRef[]>;
+  /** Full workdesk inventory (folders, manager, all chat threads). Falls back to synthesizing from managers(). */
+  workdesks?: () => Promise<WorkdeskRef[]>;
+  /** Scoped spawn of a new chat agent on a registered workdesk folder. Never accepts raw paths. */
+  spawnAgent?: (req: {
+    workdeskId: string;
+    folderId: string;
+    agent: MobileSpawnableAgent;
+    name?: string;
+    prompt?: string;
+  }) => Promise<SpawnAgentResult>;
+  /** Tasks belonging to a workdesk. */
+  workdeskTasks?: (workdeskId: string) => MobileTaskSummary[];
+  /** Full task detail for one task on a workdesk. */
+  taskDetail?: (workdeskId: string, taskId: string) => MobileTaskDetail | null;
+  /** Artifacts registered on a workdesk. */
+  workdeskArtifacts?: (workdeskId: string) => Promise<MobileArtifactSummary[]>;
+  /** Preview image (thumb or mobile capture) and/or markdown text for one artifact. */
+  artifactPreview?: (workdeskId: string, key: string, theme: "dark" | "light") => Promise<ArtifactPreviewOut | null>;
+  /** Notes on a workdesk canvas. */
+  workdeskNotes?: (workdeskId: string) => Promise<MobileNoteSummary[]>;
+  /** Open task board requests (ask_user / ask_approval) belonging to a chat's active tasks. */
+  taskAsks?: (terminalId: string) => MobileQuestionAsk[];
+  /** Answers one task request on the Mac (via taskRunner.answer) and returns updated task detail. */
+  answerTaskRequest?: (req: {
+    workdeskId: string;
+    taskId: string;
+    requestId: string;
+    text: string;
+  }) => Promise<{ ok: true; task?: MobileTaskDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
   chat: BridgeChat;
   /** live: live text that isn't worth keeping for a phone that's away. */
   send: (wire: MobileWire, opts?: { live?: boolean }) => void;
@@ -65,6 +132,14 @@ export interface MobileBridgeDeps {
   /** Tell the relay to drop a device: removed here, or one that failed to pair. */
   forget?: (deviceId: string) => void;
   now?: () => number;
+  /** Keep a picture the phone sent as a file the agent can read. */
+  saveAttachment?: (name: string, mime: string, data: Buffer) => Promise<ChatAttachment | null>;
+  /** Read a picture the chat names, made small for the phone. */
+  readImage?: (path: string) => Promise<ImageOut>;
+  /** Shrink a picture the agent took (base64) for the phone. */
+  shrinkImage?: (data: Buffer, mime: string) => Promise<ImageOut>;
+  /** The board tasks a chat is on. */
+  tasks?: (terminalId: string) => MobileActivity["tasks"];
   /** A phone paired, or was removed: for the settings screen. */
   changed?: () => void;
   log?: (line: string) => void;
@@ -84,13 +159,21 @@ interface Pairing {
 }
 
 const CHAT_HISTORY_MESSAGES = 40;
+const SPAWNABLE_AGENTS: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "antigravity"]);
 
 export class MobileBridge {
   private keys = new Map<string, Buffer>();
   private managerCache = new Map<string, ManagerRef>();
+  private workdeskCache = new Map<string, WorkdeskRef>();
   private voiceTokens = new Map<string, VoiceToken>();
   private pairing: Pairing | null = null;
   private deltas = new Map<string, string>();
+  /** Chats whose last message changed since the last flush. */
+  private liveDirty = new Set<string>();
+  private activityDirty = new Set<string>();
+  /** Pictures agents took that aren't files (browser screenshots), newest last, per chat. */
+  private shots = new Map<string, Shot[]>();
+  private shotSeq = 0;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: MobileBridgeDeps) {}
@@ -240,9 +323,19 @@ export class MobileBridge {
   // ── Commands ────────────────────────────────────────────────────
 
   async refreshManagers(): Promise<ManagerRef[]> {
-    const list = await this.deps.managers();
-    this.managerCache = new Map(list.map((m) => [m.terminalId, m]));
-    return list;
+    const [managers, workdesks] = await Promise.all([
+      this.deps.managers(),
+      this.deps.workdesks ? this.deps.workdesks().catch(() => [] as WorkdeskRef[]) : Promise.resolve([] as WorkdeskRef[]),
+    ]);
+    const next = new Map<string, ManagerRef>();
+    for (const m of managers) next.set(m.terminalId, { ...m, isManager: m.isManager ?? true });
+    this.workdeskCache.clear();
+    for (const wd of workdesks) {
+      this.workdeskCache.set(wd.workdeskId, wd);
+      for (const t of wd.threads) next.set(t.terminalId, t);
+    }
+    this.managerCache = next;
+    return managers;
   }
 
   private async manager(terminalId: unknown): Promise<ManagerRef | null> {
@@ -251,26 +344,86 @@ export class MobileBridge {
     return this.managerCache.get(terminalId) ?? null;
   }
 
+  private toMobileThread(m: ManagerRef, asks: readonly OpenAsk[]): MobileThread {
+    const running = m.chat && this.deps.chat.running(m.terminalId);
+    const transcript = m.chat ? this.deps.chat.transcript(m.terminalId) : null;
+    const last = transcript ? lastAssistantText(transcript) : null;
+    const lastAt = transcript ? lastTranscriptAt(transcript) : null;
+    const chatAskCount = asks.filter((a) => a.terminalId === m.terminalId).length;
+    const taskAskCount = this.deps.taskAsks?.(m.terminalId).length ?? 0;
+    return {
+      terminalId: m.terminalId,
+      workdeskId: m.workdeskId,
+      workdeskName: m.workdeskName,
+      ...(m.folderId ? { folderId: m.folderId } : {}),
+      ...(m.folderName ? { folderName: m.folderName } : {}),
+      name: m.name,
+      agent: m.agent,
+      isManager: m.isManager === true,
+      chat: m.chat,
+      running,
+      busy: running && this.deps.chat.busy(m.terminalId),
+      openAsks: chatAskCount + taskAskCount,
+      ...(last ? { lastReply: clip(last, 160) } : {}),
+      ...(lastAt ? { lastAt } : {}),
+    };
+  }
+
   async managerList(): Promise<MobileManager[]> {
     const list = await this.refreshManagers();
     const asks = this.deps.chat.openAsks();
     return list.map((m) => {
-      const running = m.chat && this.deps.chat.running(m.terminalId);
-      const transcript = m.chat ? this.deps.chat.transcript(m.terminalId) : null;
-      const last = transcript ? lastAssistantText(transcript) : null;
+      const t = this.toMobileThread({ ...m, isManager: true }, asks);
       return {
-        terminalId: m.terminalId,
-        workdeskId: m.workdeskId,
-        workdeskName: m.workdeskName,
-        name: m.name,
-        agent: m.agent,
-        chat: m.chat,
-        running,
-        busy: running && this.deps.chat.busy(m.terminalId),
-        openAsks: asks.filter((a) => a.terminalId === m.terminalId).length,
-        ...(last ? { lastReply: clip(last, 160) } : {}),
+        terminalId: t.terminalId,
+        workdeskId: t.workdeskId,
+        workdeskName: t.workdeskName,
+        name: t.name,
+        agent: t.agent,
+        chat: t.chat,
+        running: t.running,
+        busy: t.busy,
+        openAsks: t.openAsks,
+        ...(t.lastReply ? { lastReply: t.lastReply } : {}),
+        ...(t.lastAt ? { lastAt: t.lastAt } : {}),
       };
     });
+  }
+
+  async workdeskList(): Promise<MobileWorkdesk[]> {
+    const managers = await this.refreshManagers();
+    const asks = this.deps.chat.openAsks();
+    const refs: WorkdeskRef[] = this.workdeskCache.size > 0
+      ? [...this.workdeskCache.values()]
+      : synthesizeWorkdesks(managers);
+
+    return Promise.all(
+      refs.map(async (wd) => {
+        const threads = wd.threads.map((t) => this.toMobileThread(t, asks));
+        const tasks = this.deps.workdeskTasks?.(wd.workdeskId) ?? [];
+        const taskCounts = { needs: 0, working: 0, next: 0, done: 0, total: tasks.length };
+        for (const t of tasks) {
+          if (t.column === "needs") taskCounts.needs += 1;
+          else if (t.column === "working") taskCounts.working += 1;
+          else if (t.column === "next" || t.column === "later") taskCounts.next += 1;
+          else if (t.column === "done") taskCounts.done += 1;
+        }
+        const artifacts = this.deps.workdeskArtifacts ? await this.deps.workdeskArtifacts(wd.workdeskId).catch(() => []) : [];
+        const openAsks = threads.reduce((sum, t) => sum + t.openAsks, 0);
+        return {
+          workdeskId: wd.workdeskId,
+          name: wd.name,
+          active: wd.active,
+          managerId: wd.managerId,
+          folders: wd.folders,
+          threads,
+          taskCounts,
+          artifactCount: artifacts.length,
+          noteCount: wd.noteCount,
+          openAsks,
+        };
+      }),
+    );
   }
 
   private asksFor(terminalIds: Set<string>): MobileAsk[] {
@@ -280,6 +433,11 @@ export class MobileBridge {
       out.push(ask.kind === "approval"
         ? approvalAsk(ask.terminalId, ask.requestId, ask.approval.toolName, ask.approval.input, ask.at)
         : questionAsk(ask.terminalId, ask.requestId, ask.question.questions, ask.at));
+    }
+    if (this.deps.taskAsks) {
+      for (const tid of terminalIds) {
+        for (const ask of this.deps.taskAsks(tid)) out.push(ask);
+      }
     }
     return out;
   }
@@ -294,15 +452,102 @@ export class MobileBridge {
       case "hello": {
         this.tell(device, { type: "hello", macName: this.deps.macName(), version: MOBILE_PROTOCOL_VERSION });
         this.tell(device, { type: "managers", managers: await this.managerList() });
+        if (this.deps.workdesks) {
+          this.tell(device, { type: "workdesks", workdesks: await this.workdeskList() });
+        }
         return this.ok(device, seq);
       }
       case "list_managers": {
         this.tell(device, { type: "managers", managers: await this.managerList() });
         return this.ok(device, seq);
       }
+      case "list_workdesks": {
+        this.tell(device, { type: "workdesks", workdesks: await this.workdeskList() });
+        return this.ok(device, seq);
+      }
+      case "spawn_agent": {
+        if (!this.deps.spawnAgent) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.folderId !== "string" || cmd.folderId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.agent !== "string" || !SPAWNABLE_AGENTS.has(cmd.agent)) return this.refuse(device, seq, "malformed");
+        if (cmd.prompt !== undefined && (typeof cmd.prompt !== "string" || cmd.prompt.length > MOBILE_LIMITS.maxTextChars)) {
+          return this.refuse(device, seq, cmd.prompt && typeof cmd.prompt === "string" ? "too_long" : "malformed");
+        }
+        if (cmd.name !== undefined && (typeof cmd.name !== "string" || cmd.name.length > 80)) return this.refuse(device, seq, "malformed");
+        await this.refreshManagers();
+        const wd = this.workdeskCache.get(cmd.workdeskId);
+        if (!wd) return this.refuse(device, seq, "unknown_workdesk");
+        if (!wd.folders.some((f) => f.folderId === cmd.folderId)) return this.refuse(device, seq, "unknown_folder");
+        const created = await this.deps.spawnAgent({
+          workdeskId: cmd.workdeskId,
+          folderId: cmd.folderId,
+          agent: cmd.agent as MobileSpawnableAgent,
+          ...(cmd.name?.trim() ? { name: cmd.name.trim().slice(0, 60) } : {}),
+          ...(cmd.prompt?.trim() ? { prompt: cmd.prompt } : {}),
+        });
+        if (!created.ok) return this.refuse(device, seq, created.refusal, created.detail);
+        this.managerCache.set(created.thread.terminalId, created.thread);
+        const thread = this.toMobileThread(created.thread, this.deps.chat.openAsks());
+        this.tellAll({ type: "agent_spawned", workdeskId: cmd.workdeskId, thread });
+        this.tellAll({ type: "workdesks", workdesks: await this.workdeskList() });
+        return this.ok(device, seq);
+      }
+      case "list_tasks": {
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const tasks = this.deps.workdeskTasks?.(cmd.workdeskId) ?? [];
+        this.tell(device, { type: "tasks", workdeskId: cmd.workdeskId, tasks: tasks.slice(0, 120) });
+        return this.ok(device, seq);
+      }
+      case "get_task": {
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.taskId !== "string" || cmd.taskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const task = this.deps.taskDetail?.(cmd.workdeskId, cmd.taskId) ?? null;
+        if (!task) return this.refuse(device, seq, "unknown_task");
+        this.tell(device, { type: "task", workdeskId: cmd.workdeskId, task });
+        return this.ok(device, seq);
+      }
+      case "list_artifacts": {
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const artifacts = this.deps.workdeskArtifacts ? await this.deps.workdeskArtifacts(cmd.workdeskId) : [];
+        this.tell(device, { type: "artifacts", workdeskId: cmd.workdeskId, artifacts: artifacts.slice(0, 80) });
+        return this.ok(device, seq);
+      }
+      case "get_artifact_preview": {
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.key !== "string" || cmd.key.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const theme = cmd.theme === "light" ? "light" : "dark";
+        const preview = this.deps.artifactPreview ? await this.deps.artifactPreview(cmd.workdeskId, cmd.key, theme) : null;
+        if (!preview) {
+          this.tell(device, { type: "artifact_preview", workdeskId: cmd.workdeskId, key: cmd.key, missing: true }, true);
+          return this.ok(device, seq);
+        }
+        const img = preview.image;
+        const data = img?.data.toString("base64");
+        const hasImg = !!img && !!data && data.length <= MOBILE_LIMITS.imageChars;
+        const markdown = typeof preview.markdown === "string" ? preview.markdown.slice(0, 120_000) : undefined;
+        this.tell(
+          device,
+          {
+            type: "artifact_preview",
+            workdeskId: cmd.workdeskId,
+            key: cmd.key,
+            ...(hasImg ? { mime: img!.mime, data, ...(img!.width ? { width: img!.width } : {}), ...(img!.height ? { height: img!.height } : {}) } : {}),
+            ...(markdown ? { markdown } : {}),
+            ...(!hasImg && !markdown ? { missing: true } : {}),
+          },
+          true,
+        );
+        return this.ok(device, seq);
+      }
+      case "list_notes": {
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const notes = this.deps.workdeskNotes ? await this.deps.workdeskNotes(cmd.workdeskId) : [];
+        this.tell(device, { type: "notes", workdeskId: cmd.workdeskId, notes: notes.slice(0, 60) });
+        return this.ok(device, seq);
+      }
       case "list_asks": {
-        const list = await this.refreshManagers();
-        this.tell(device, { type: "asks", asks: this.asksFor(new Set(list.map((m) => m.terminalId))) });
+        await this.refreshManagers();
+        this.tell(device, { type: "asks", asks: this.asksFor(new Set(this.managerCache.keys())) });
         return this.ok(device, seq);
       }
       case "open_chat": {
@@ -310,12 +555,23 @@ export class MobileBridge {
         if (!m) return this.refuse(device, seq, "unknown_manager");
         if (!m.chat) return this.refuse(device, seq, "not_a_chat");
         const transcript = this.deps.chat.transcript(m.terminalId);
+        const running = this.deps.chat.running(m.terminalId) && this.deps.chat.busy(m.terminalId);
+        const asks = this.asksFor(new Set([m.terminalId]));
+        // Send `thread` first so Expo phones mark the chat threaded and skip the legacy `chat` duplicate.
+        this.tell(device, {
+          type: "thread",
+          terminalId: m.terminalId,
+          messages: transcript ? threadMessages(transcript, this.shots.get(m.terminalId)) : [],
+          running,
+          asks,
+          activity: this.activity(m.terminalId),
+        });
         this.tell(device, {
           type: "chat",
           terminalId: m.terminalId,
-          messages: transcript ? chatMessages(transcript).slice(-CHAT_HISTORY_MESSAGES) : [],
-          running: this.deps.chat.running(m.terminalId) && this.deps.chat.busy(m.terminalId),
-          asks: this.asksFor(new Set([m.terminalId])),
+          messages: transcript ? fitLegacyMessages(chatMessages(transcript).slice(-CHAT_HISTORY_MESSAGES)) : [],
+          running,
+          asks,
         });
         return this.ok(device, seq);
       }
@@ -323,10 +579,45 @@ export class MobileBridge {
         const m = await this.manager(cmd.terminalId);
         if (!m) return this.refuse(device, seq, "unknown_manager");
         if (!m.chat) return this.refuse(device, seq, "not_a_chat");
-        if (typeof cmd.text !== "string" || !cmd.text.trim()) return this.refuse(device, seq, "malformed");
+        const pictures = cleanAttachments(cmd.attachments);
+        if (pictures === undefined) return this.refuse(device, seq, "malformed");
+        // A photo can go on its own; otherwise there must be words.
+        if (typeof cmd.text !== "string" || (!cmd.text.trim() && !pictures?.length)) return this.refuse(device, seq, "malformed");
         if (cmd.text.length > MOBILE_LIMITS.maxTextChars) return this.refuse(device, seq, "too_long");
         if (!this.deps.chat.running(m.terminalId)) return this.refuse(device, seq, "not_running");
-        return this.deps.chat.send(m.terminalId, cmd.text) ? this.ok(device, seq) : this.refuse(device, seq, "failed");
+        const attachments: ChatAttachment[] = [];
+        if (pictures?.length) {
+          if (!this.deps.saveAttachment) return this.refuse(device, seq, "failed");
+          for (const p of pictures) {
+            const saved = await this.deps.saveAttachment(p.name, p.mime, p.data);
+            if (!saved) return this.refuse(device, seq, "failed");
+            attachments.push(saved);
+          }
+        }
+        const sent = attachments.length ? this.deps.chat.send(m.terminalId, cmd.text, attachments) : this.deps.chat.send(m.terminalId, cmd.text);
+        return sent ? this.ok(device, seq) : this.refuse(device, seq, "failed");
+      }
+      case "get_image": {
+        const m = await this.manager(cmd.terminalId);
+        if (!m) return this.refuse(device, seq, "unknown_manager");
+        if (!m.chat) return this.refuse(device, seq, "not_a_chat");
+        const source = imageSource(cmd.ref, this.deps.chat.transcript(m.terminalId), this.shots.get(m.terminalId) ?? [], (id) => this.deps.chat.viewedImage?.(m.terminalId, id) ?? null);
+        const ref = String(cmd.ref);
+        let out: ImageOut = null;
+        if (source?.kind === "file") out = (await this.deps.readImage?.(source.path)) ?? null;
+        else if (source?.kind === "shot") {
+          const s = source.shot;
+          out = s.data.length <= MOBILE_LIMITS.imageChars
+            ? { mime: s.mime, data: Buffer.from(s.data, "base64"), ...(s.width ? { width: s.width } : {}), ...(s.height ? { height: s.height } : {}) }
+            : ((await this.deps.shrinkImage?.(Buffer.from(s.data, "base64"), s.mime)) ?? null);
+        }
+        const data = out?.data.toString("base64");
+        if (!out || !data || data.length > MOBILE_LIMITS.imageChars) {
+          this.tell(device, { type: "image_missing", terminalId: m.terminalId, ref });
+          return this.ok(device, seq);
+        }
+        this.tell(device, { type: "image", terminalId: m.terminalId, ref, mime: out.mime, data, ...(out.width ? { width: out.width } : {}), ...(out.height ? { height: out.height } : {}) }, true);
+        return this.ok(device, seq);
       }
       case "interrupt": {
         const m = await this.manager(cmd.terminalId);
@@ -375,12 +666,62 @@ export class MobileBridge {
       case "answer_question": {
         const m = await this.manager(cmd.terminalId);
         if (!m) return this.refuse(device, seq, "unknown_manager");
+        const taskAsk = typeof cmd.requestId === "string" ? parseTaskAskId(cmd.requestId) : null;
+        if (taskAsk) {
+          if (!this.deps.answerTaskRequest) return this.refuse(device, seq, "unsupported");
+          const answers = cleanAnswers(cmd.answers);
+          if (answers === undefined) return this.refuse(device, seq, "malformed");
+          if (answers === null) {
+            // Skipping a task question just dismisses the tray locally without answering the task.
+            return this.ok(device, seq);
+          }
+          const entries = Object.entries(answers).filter(([, picks]) => picks.some((p) => p.trim()));
+          if (entries.length === 0) return this.refuse(device, seq, "malformed");
+          let lastTask: MobileTaskDetail | undefined;
+          let answeredAny = false;
+          for (const [reqId, picks] of entries) {
+            const text = picks.map((p) => p.trim()).filter(Boolean).join(", ").slice(0, 1000);
+            if (!text) continue;
+            const res = await this.deps.answerTaskRequest({
+              workdeskId: taskAsk.workdeskId,
+              taskId: taskAsk.taskId,
+              requestId: reqId,
+              text,
+            });
+            if (!res.ok) {
+              if (!answeredAny) return this.refuse(device, seq, res.refusal, res.detail);
+              break;
+            }
+            answeredAny = true;
+            if (res.task) lastTask = res.task;
+          }
+          if (!answeredAny) return this.refuse(device, seq, "ask_gone");
+          this.broadcastTaskUpdate(taskAsk.workdeskId, taskAsk.taskId, lastTask);
+          return this.ok(device, seq);
+        }
         const open = this.findAsk(m.terminalId, cmd.requestId);
         if (!open || open.kind !== "question") return this.refuse(device, seq, "ask_gone");
         if (open.question.questions.some((q) => q.secret)) return this.refuse(device, seq, "secret_answer_on_mac");
         const answers = cleanAnswers(cmd.answers);
         if (answers === undefined) return this.refuse(device, seq, "malformed");
         return this.settled(device, seq, this.deps.chat.answerQuestion(m.terminalId, open.requestId, answers));
+      }
+      case "answer_task_request": {
+        if (!this.deps.answerTaskRequest) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.taskId !== "string" || cmd.taskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.requestId !== "string" || cmd.requestId.length > MOBILE_LIMITS.maxRequestIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.text !== "string" || !cmd.text.trim()) return this.refuse(device, seq, "malformed");
+        if (cmd.text.trim().length > 1000) return this.refuse(device, seq, "too_long");
+        const res = await this.deps.answerTaskRequest({
+          workdeskId: cmd.workdeskId,
+          taskId: cmd.taskId,
+          requestId: cmd.requestId,
+          text: cmd.text.trim(),
+        });
+        if (!res.ok) return this.refuse(device, seq, res.refusal, res.detail);
+        this.broadcastTaskUpdate(cmd.workdeskId, cmd.taskId, res.task);
+        return this.ok(device, seq);
       }
       default:
         return this.refuse(device, seq, "malformed");
@@ -407,6 +748,33 @@ export class MobileBridge {
     switch (event.kind) {
       case "text_delta":
         this.deltas.set(terminalId, (this.deltas.get(terminalId) ?? "") + event.text);
+        this.markLive(terminalId);
+        return;
+      case "user_message": {
+        // Send user_message immediately so a fast block_start doesn't overwrite transcript.messages.at(-1) before flush.
+        const transcript = this.deps.chat.transcript(terminalId);
+        const last = transcript?.messages.at(-1);
+        if (last?.role === "user") {
+          const running = this.deps.chat.running(terminalId) && this.deps.chat.busy(terminalId);
+          this.tellAll({ type: "thread_live", terminalId, message: fitSingleMessage(trimMessage(last, this.shots.get(terminalId))), running }, false);
+        } else {
+          this.markLive(terminalId);
+        }
+        return;
+      }
+      case "block_start":
+      case "thinking_delta":
+      case "tool_input_delta":
+      case "block_done":
+      case "tool_result":
+      case "subagent_activity":
+      case "started":
+        this.markLive(terminalId);
+        return;
+      case "job":
+      case "jobs_running":
+      case "plan":
+        this.activityDirty.add(terminalId);
         this.flushTimer ??= setTimeout(() => this.flush(), MOBILE_LIMITS.deltaFlushMs);
         return;
       case "approval_request":
@@ -426,6 +794,8 @@ export class MobileBridge {
         return;
       case "turn_ended": {
         if (event.housekeeping) return;
+        this.liveDirty.add(terminalId);
+        this.activityDirty.add(terminalId);
         this.flush();
         const reply = this.deps.chat.lastReply(terminalId);
         if (reply && event.outcome === "success") {
@@ -440,18 +810,96 @@ export class MobileBridge {
     }
   }
 
+  private markLive(terminalId: string): void {
+    this.liveDirty.add(terminalId);
+    this.flushTimer ??= setTimeout(() => this.flush(), MOBILE_LIMITS.deltaFlushMs);
+  }
+
+  private activity(terminalId: string): MobileActivity {
+    return activityOf(this.deps.chat.transcript(terminalId), this.deps.tasks?.(terminalId) ?? []);
+  }
+
+  /**
+   * A picture an agent took that isn't a file (a browser screenshot, by the
+   * terminal that asked for it). Kept for the phone to ask for, and shown in
+   * the reply after the tool call that took it.
+   */
+  onScreenshot(terminalId: string, shot: { data: string; mime?: string; width?: number; height?: number }): void {
+    if (!this.managerCache.has(terminalId) || this.deps.devices.list().length === 0) return;
+    if (typeof shot.data !== "string" || !shot.data) return;
+    const transcript = this.deps.chat.transcript(terminalId);
+    const last = transcript?.messages.at(-1);
+    if (!last || last.role !== "assistant") return;
+    const running = [...last.parts].reverse().find((p) => p.type === "tool");
+    const list = this.shots.get(terminalId) ?? [];
+    list.push({
+      ref: `shot:${++this.shotSeq}`,
+      messageId: last.id,
+      afterKey: running?.key ?? null,
+      mime: shot.mime ?? "image/jpeg",
+      data: shot.data,
+      ...(shot.width ? { width: shot.width } : {}),
+      ...(shot.height ? { height: shot.height } : {}),
+    });
+    // The newest few, so a long browsing session doesn't grow without end.
+    this.shots.set(terminalId, list.slice(-12));
+    this.markLive(terminalId);
+  }
+
+  /** Push updated tasks, task detail, activity, and task-sourced asks whenever a Mac task changes. */
+  onTaskChanged(workdeskId: string, taskId: string, opts?: { notifyNewAsk?: boolean }): void {
+    if (this.deps.devices.list().length === 0) return;
+    const detail = this.deps.taskDetail?.(workdeskId, taskId) ?? undefined;
+    this.broadcastTaskUpdate(workdeskId, taskId, detail);
+    if (opts?.notifyNewAsk) this.deps.push?.("*", "question");
+  }
+
+  private broadcastTaskUpdate(workdeskId: string, taskId: string, detail?: MobileTaskDetail): void {
+    if (this.deps.devices.list().length === 0) return;
+    const tasks = this.deps.workdeskTasks?.(workdeskId);
+    if (tasks) this.tellAll({ type: "tasks", workdeskId, tasks: tasks.slice(0, 120) }, true);
+    const resolved = detail ?? this.deps.taskDetail?.(workdeskId, taskId);
+    if (resolved) this.tellAll({ type: "task", workdeskId, task: resolved }, true);
+    const knownTerminals = new Set(this.managerCache.keys());
+    if (knownTerminals.size > 0) {
+      this.tellAll({ type: "asks", asks: this.asksFor(knownTerminals) });
+      for (const tid of knownTerminals) {
+        const ref = this.managerCache.get(tid);
+        if (ref?.workdeskId === workdeskId) {
+          this.tellAll({ type: "activity", terminalId: tid, activity: this.activity(tid) }, true);
+        }
+      }
+    }
+  }
+
   flush(): void {
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     const pending = [...this.deltas];
     this.deltas.clear();
     for (const [terminalId, text] of pending) if (text) this.tellAll({ type: "delta", terminalId, text }, true);
+    const live = [...this.liveDirty];
+    this.liveDirty.clear();
+    for (const terminalId of live) {
+      const transcript = this.deps.chat.transcript(terminalId);
+      const last = transcript?.messages.at(-1);
+      if (!transcript || !last) continue;
+      const running = this.deps.chat.running(terminalId) && this.deps.chat.busy(terminalId);
+      // While a turn runs it's only worth something live; its end is kept for a phone that's away.
+      this.tellAll({ type: "thread_live", terminalId, message: fitSingleMessage(trimMessage(last, this.shots.get(terminalId))), running }, running);
+    }
+    const acts = [...this.activityDirty];
+    this.activityDirty.clear();
+    for (const terminalId of acts) this.tellAll({ type: "activity", terminalId, activity: this.activity(terminalId) }, true);
   }
 
   stop(): void {
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     this.deltas.clear();
+    this.liveDirty.clear();
+    this.activityDirty.clear();
+    this.shots.clear();
     this.voiceTokens.clear();
     this.keys.clear();
     this.pairing = null;
@@ -495,10 +943,40 @@ export function chatMessages(transcript: ChatTranscript): MobileChatMessage[] {
   return out;
 }
 
+function fitLegacyMessages(messages: MobileChatMessage[], maxBytes: number = MOBILE_LIMITS.threadMaxBytes): MobileChatMessage[] {
+  const out = [...messages];
+  while (out.length > 1 && Buffer.byteLength(JSON.stringify(out), "utf8") > maxBytes) out.shift();
+  if (out.length === 1 && Buffer.byteLength(JSON.stringify(out), "utf8") > maxBytes) {
+    out[0] = { ...out[0], text: clip(out[0].text, Math.floor(maxBytes * 0.75)) };
+  }
+  return out;
+}
+
 function lastAssistantText(transcript: ChatTranscript): string | null {
   const messages = chatMessages(transcript);
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === "assistant") return messages[i].text;
   return null;
+}
+
+function lastTranscriptAt(transcript: ChatTranscript): string | null {
+  for (let i = transcript.messages.length - 1; i >= 0; i--) {
+    const m = transcript.messages[i] as { at?: unknown };
+    if (typeof m.at === "string" && m.at) return m.at;
+  }
+  return null;
+}
+
+function synthesizeWorkdesks(managers: ManagerRef[]): WorkdeskRef[] {
+  const map = new Map<string, WorkdeskRef>();
+  for (const m of managers) {
+    let wd = map.get(m.workdeskId);
+    if (!wd) {
+      wd = { workdeskId: m.workdeskId, name: m.workdeskName, active: false, managerId: m.terminalId, folders: [], threads: [], noteCount: 0 };
+      map.set(m.workdeskId, wd);
+    }
+    wd.threads.push({ ...m, isManager: true });
+  }
+  return [...map.values()];
 }
 
 /** The answers, bounded as the Mac's own screen bounds them; undefined when malformed. */

@@ -1,0 +1,1309 @@
+import * as Haptics from "expo-haptics";
+import * as Speech from "expo-speech";
+import {
+  ArrowUp,
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  CircleDot,
+  ListChecks,
+  Mic,
+  ScanFace,
+  Square,
+  SquareCheck,
+  Terminal,
+  Waves,
+  X,
+} from "lucide-react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  Easing,
+  Extrapolation,
+  FadeIn,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import type { MobileActivity, MobileApprovalAsk, MobileAsk, MobileQuestionAsk } from "../../../../../shared/mobile-protocol";
+import { macLink } from "../../link/app";
+import { RISK_LABEL } from "../../link/words";
+import { GlassSurface, squircle } from "../Glass";
+import { type, useTheme } from "../theme";
+import { useDictation } from "../useDictation";
+
+export type TrayMode = "closed" | "activity" | "ask";
+
+const SNAP_SPRING = { damping: 26, stiffness: 340, mass: 0.85 };
+const TRAY_OPEN_EASE = { duration: 220, easing: Easing.out(Easing.cubic) };
+const TRAY_CLOSE_EASE = { duration: 185, easing: Easing.out(Easing.cubic) };
+
+/**
+ * Unified composer tray (Feynest Mobile v2):
+ * - ZERO Reanimated `layout={LinearTransition}` on outer containers so the tray
+ *   NEVER detaches or lags behind `KeyboardAvoidingView` during keyboard open/close.
+ * - Activity lip and expanded drawer share ONE mounted container whose inner height,
+ *   corner radius, horizontal inset, grabber, and chevron animate smoothly on the UI thread.
+ * - Question/Approval cards attach flush above the composer at rest, float cleanly
+ *   above the keyboard when typing in "Other", and fold down to the 1-line lip on
+ *   swipe-down, collapse tap, outside chat tap, or main composer focus.
+ */
+export function Dock({
+  asks,
+  activity,
+  attached = false,
+  trayMode,
+  onTrayModeChange,
+  onAskInputFocusChange,
+  onOpenTask,
+  maxTrayHeight = 320,
+  keyboardOpen = false,
+}: {
+  asks: readonly MobileAsk[];
+  activity: MobileActivity | null;
+  /** When true, the collapsed lip and expanded trays attach flush onto the top edge of the composer pill. */
+  attached?: boolean;
+  trayMode: TrayMode;
+  onTrayModeChange: (next: TrayMode) => void;
+  onAskInputFocusChange?: (focused: boolean) => void;
+  /** Opens a task row directly in the Workdesk Task Detail sheet. */
+  onOpenTask?: (taskId: string) => void;
+  /** Dynamic height budget computed from windowHeight - keyboardHeight - headerClearance. */
+  maxTrayHeight?: number;
+  keyboardOpen?: boolean;
+}) {
+  const [index, setIndex] = useState(0);
+  const i = Math.min(index, Math.max(0, asks.length - 1));
+  const ask = asks[i];
+  const hasActivity = !!activity && (activity.jobs.length > 0 || (activity.plan?.length ?? 0) > 0 || activity.tasks.length > 0);
+
+  if (!ask && !hasActivity) return null;
+
+  const showExpandedAsk = trayMode === "ask" && !!ask;
+  const collapse = () => {
+    Keyboard.dismiss();
+    onAskInputFocusChange?.(false);
+    onTrayModeChange("closed");
+  };
+
+  // Expanded Question or Approval card (attached flush to composer at rest; floating card above keyboard when typing in "Other").
+  if (showExpandedAsk && ask) {
+    const askAttached = attached && !keyboardOpen;
+    return (
+      <View
+        style={[
+          styles.dock,
+          askAttached ? styles.dockAttached : keyboardOpen ? styles.dockCompactBottom : undefined,
+        ]}
+      >
+        <SwipeToCollapse onCollapse={collapse}>
+          <Animated.View
+            key={`${ask.terminalId}:${ask.requestId}`}
+            entering={FadeIn.duration(140)}
+          >
+            {ask.kind === "approval" ? (
+              <ApprovalCard
+                ask={ask}
+                asksCount={asks.length}
+                askIndex={i}
+                onPrev={i > 0 ? () => setIndex(i - 1) : undefined}
+                onNext={i < asks.length - 1 ? () => setIndex(i + 1) : undefined}
+                onCollapse={collapse}
+                attached={askAttached}
+              />
+            ) : (
+              <QuestionCard
+                ask={ask}
+                asksCount={asks.length}
+                askIndex={i}
+                onPrev={i > 0 ? () => setIndex(i - 1) : undefined}
+                onNext={i < asks.length - 1 ? () => setIndex(i + 1) : undefined}
+                onCollapse={collapse}
+                onInputFocusChange={onAskInputFocusChange}
+                maxBodyHeight={Math.max(120, maxTrayHeight - 104)}
+                keyboardOpen={keyboardOpen}
+                attached={askAttached}
+              />
+            )}
+          </Animated.View>
+        </SwipeToCollapse>
+      </View>
+    );
+  }
+
+  // Unified lip + expandable Activity tray (one mounted surface — rigidly locked to Composer during keyboard motion).
+  return (
+    <View style={[styles.dock, attached && styles.dockAttached]}>
+      <UnifiedLipAndActivity
+        ask={ask ?? null}
+        asksCount={asks.length}
+        activity={hasActivity ? activity : null}
+        attached={attached}
+        expanded={trayMode === "activity" && hasActivity}
+        maxListHeight={Math.max(116, Math.min(268, maxTrayHeight - 52))}
+        onOpenAsk={() => {
+          void Haptics.selectionAsync();
+          Keyboard.dismiss();
+          onTrayModeChange("ask");
+        }}
+        onToggleActivity={() => {
+          void Haptics.selectionAsync();
+          if (trayMode === "activity") {
+            onTrayModeChange("closed");
+          } else {
+            Keyboard.dismiss();
+            onTrayModeChange("activity");
+          }
+        }}
+        onOpenTask={onOpenTask}
+        onCollapse={collapse}
+      />
+    </View>
+  );
+}
+
+// ── Swipe-to-collapse wrapper for expanded trays ───────────────
+
+function SwipeToCollapse({
+  onCollapse,
+  enabled = true,
+  children,
+}: {
+  onCollapse: () => void;
+  enabled?: boolean;
+  children: React.ReactNode;
+}) {
+  const translateY = useSharedValue(0);
+
+  const triggerCollapse = () => {
+    void Haptics.selectionAsync();
+    onCollapse();
+  };
+
+  // Vertical downward drag collapses the tray without conflicting with the horizontal sidebar drawer.
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(enabled)
+        .activeOffsetY(12)
+        .failOffsetX([-20, 20])
+        .onUpdate((e) => {
+          translateY.value = e.translationY < 0 ? e.translationY * 0.16 : e.translationY;
+        })
+        .onEnd((e) => {
+          if (e.translationY > 38 || e.velocityY > 360) {
+            translateY.value = withSpring(0, SNAP_SPRING);
+            runOnJS(triggerCollapse)();
+          } else {
+            translateY.value = withSpring(0, SNAP_SPRING);
+          }
+        }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [enabled, onCollapse],
+  );
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.value }],
+  }));
+
+  return (
+    <GestureDetector gesture={pan}>
+      <Animated.View style={animStyle}>{children}</Animated.View>
+    </GestureDetector>
+  );
+}
+
+function Grabber({ color }: { color: string }) {
+  return (
+    <View style={styles.grabberWrap} pointerEvents="none">
+      <View style={[styles.grabber, { backgroundColor: color }]} />
+    </View>
+  );
+}
+
+// ── Unified Tucked Lip + Smoothly Expanding Activity Drawer ───
+
+function UnifiedLipAndActivity({
+  ask,
+  asksCount,
+  activity,
+  attached,
+  expanded,
+  maxListHeight,
+  onOpenAsk,
+  onToggleActivity,
+  onOpenTask,
+  onCollapse,
+}: {
+  ask: MobileAsk | null;
+  asksCount: number;
+  activity: MobileActivity | null;
+  attached: boolean;
+  expanded: boolean;
+  maxListHeight: number;
+  onOpenAsk: () => void;
+  onToggleActivity: () => void;
+  onOpenTask?: (taskId: string) => void;
+  onCollapse: () => void;
+}) {
+  const { c, dark } = useTheme();
+  const openProgress = useSharedValue(expanded ? 1 : 0);
+  const measuredContentHeight = useSharedValue(0);
+  const [bodyMounted, setBodyMounted] = useState(expanded);
+
+  useEffect(() => {
+    if (expanded) {
+      setBodyMounted(true);
+      openProgress.value = withTiming(1, TRAY_OPEN_EASE);
+    } else {
+      openProgress.value = withTiming(0, TRAY_CLOSE_EASE, (finished) => {
+        if (finished) runOnJS(setBodyMounted)(false);
+      });
+    }
+  }, [expanded, openProgress]);
+
+  const running = activity ? activity.jobs.filter((j) => j.state === "running") : [];
+  const plan = activity?.plan ?? [];
+  const done = plan.filter((s) => s.status === "done").length;
+
+  const activityBits = [
+    plan.length ? `Plan ${done} of ${plan.length}` : null,
+    running.length ? `${running.length} running` : activity && activity.jobs.length ? `${activity.jobs.length} finished` : null,
+    activity && activity.tasks.length ? `${activity.tasks.length} ${activity.tasks.length === 1 ? "task" : "tasks"}` : null,
+  ].filter(Boolean);
+
+  const showingAskHeader = !!ask && !expanded;
+  const askLabel = ask
+    ? ask.kind === "approval"
+      ? asksCount > 1
+        ? `${asksCount} approvals waiting · Tap to review`
+        : "Approval needed · Tap to review"
+      : asksCount > 1
+        ? `${asksCount} questions waiting · Tap to answer`
+        : "Question waiting · Tap to answer"
+    : "";
+
+  const attachedBoxStyle = useAnimatedStyle(() => {
+    const p = openProgress.value;
+    const radius = interpolate(p, [0, 1], [14, 20], Extrapolation.CLAMP);
+    return {
+      marginHorizontal: interpolate(p, [0, 1], [20, 14], Extrapolation.CLAMP),
+      borderTopLeftRadius: radius,
+      borderTopRightRadius: radius,
+      paddingTop: interpolate(p, [0, 1], [7.5, 6], Extrapolation.CLAMP),
+      paddingBottom: interpolate(p, [0, 1], [7.5, 10], Extrapolation.CLAMP),
+    };
+  });
+
+  const grabberAnimStyle = useAnimatedStyle(() => {
+    const p = openProgress.value;
+    return {
+      height: interpolate(p, [0, 1], [0, 10], Extrapolation.CLAMP),
+      opacity: interpolate(p, [0.15, 1], [0, 1], Extrapolation.CLAMP),
+    };
+  });
+
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${interpolate(openProgress.value, [0, 1], [0, 180], Extrapolation.CLAMP)}deg` }],
+  }));
+
+  const bodyStyle = useAnimatedStyle(() => {
+    const p = openProgress.value;
+    const cap = measuredContentHeight.value > 0 ? Math.min(measuredContentHeight.value, maxListHeight) : maxListHeight;
+    return {
+      maxHeight: p * cap,
+      opacity: interpolate(p, [0, 0.25, 1], [0, 0.4, 1], Extrapolation.CLAMP),
+    };
+  });
+
+  const inner = (
+    <>
+      <Animated.View style={[styles.animatedGrabberWrap, grabberAnimStyle]} pointerEvents="none">
+        <View style={[styles.grabber, { backgroundColor: dark ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.18)" }]} />
+      </Animated.View>
+
+      <Pressable
+        onPress={showingAskHeader ? onOpenAsk : onToggleActivity}
+        style={({ pressed }) => [styles.activityHead, { opacity: pressed ? 0.72 : 1 }]}
+        accessibilityRole="button"
+        accessibilityLabel={
+          showingAskHeader
+            ? askLabel
+            : `${activityBits.join(", ")}. ${expanded ? "Hide" : "Show"} details.`
+        }
+      >
+        {showingAskHeader ? (
+          <View style={[styles.askDot, { backgroundColor: c.amber }]} />
+        ) : running.length ? (
+          <Waves size={13.5} color={c.green} />
+        ) : (
+          <ListChecks size={13.5} color={c.textSecondary} />
+        )}
+        <Text
+          style={[
+            styles.activityText,
+            { color: showingAskHeader ? c.text : c.textSecondary, fontWeight: showingAskHeader ? "600" : "500" },
+          ]}
+          numberOfLines={1}
+        >
+          {showingAskHeader ? askLabel : activityBits.join(" · ")}
+        </Text>
+
+        {showingAskHeader && activityBits.length > 0 && (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              onToggleActivity();
+            }}
+            hitSlop={8}
+            style={[
+              styles.lipChip,
+              { backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)" },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Open activity details"
+          >
+            <Text style={[styles.lipChipText, { color: c.textMuted }]} numberOfLines={1}>
+              {plan.length ? `${done}/${plan.length}` : `${running.length || activity?.jobs.length || activity?.tasks.length}`}
+            </Text>
+          </Pressable>
+        )}
+
+        {expanded && ask && (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              onOpenAsk();
+            }}
+            hitSlop={8}
+            style={[styles.lipChip, { backgroundColor: dark ? "rgba(255,255,255,0.09)" : "rgba(0,0,0,0.07)" }]}
+          >
+            <View style={[styles.miniDot, { backgroundColor: c.amber }]} />
+            <Text style={[styles.lipChipText, { color: c.text }]}>Answer</Text>
+          </Pressable>
+        )}
+
+        <Animated.View style={chevronStyle}>
+          <ChevronUp size={14} color={c.textMuted} />
+        </Animated.View>
+      </Pressable>
+
+      {activity && bodyMounted && (
+        <Animated.View style={[{ overflow: "hidden" }, bodyStyle]}>
+          <ScrollView
+            style={{ maxHeight: maxListHeight }}
+            contentContainerStyle={{ gap: 10, paddingTop: 10, paddingBottom: 10 }}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={(_w, h) => {
+              if (h > 0) measuredContentHeight.value = h + 4;
+            }}
+          >
+            {plan.length > 0 && (
+              <View style={{ gap: 4 }}>
+                {plan.map((s, n) => (
+                  <Text
+                    key={n}
+                    style={[
+                      styles.planStep,
+                      {
+                        color: s.status === "done" ? c.textMuted : c.text,
+                        textDecorationLine: s.status === "done" ? "line-through" : "none",
+                        fontWeight: s.status === "active" ? "600" : "400",
+                      },
+                    ]}
+                  >
+                    {s.status === "done" ? "✓" : s.status === "active" ? "●" : "○"}  {s.text}
+                  </Text>
+                ))}
+              </View>
+            )}
+            {activity.jobs.map((j) => {
+              const Icon = j.kind === "agent" || j.kind === "workflow" ? Bot : Terminal;
+              return (
+                <View key={j.id} style={styles.job}>
+                  <Icon
+                    size={14}
+                    color={j.state === "failed" ? c.red : j.state === "running" ? c.green : c.textMuted}
+                    style={{ marginTop: 2 }}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.jobName, { color: c.text }]} numberOfLines={1}>
+                      {j.name}
+                    </Text>
+                    <Text style={[styles.caption, { color: c.textMuted }]} numberOfLines={2}>
+                      {[jobState(j.state), j.summary ?? j.detail].filter(Boolean).join(" · ")}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+            {activity.tasks.map((t) => (
+              <Pressable
+                key={t.id}
+                onPress={() => {
+                  if (!onOpenTask) return;
+                  void Haptics.selectionAsync();
+                  onCollapse();
+                  onOpenTask(t.id);
+                }}
+                disabled={!onOpenTask}
+                style={({ pressed }) => [styles.job, { opacity: pressed ? 0.68 : 1, alignItems: "center" }]}
+              >
+                <ListChecks size={14} color={t.column === "needs" ? c.amber : c.textMuted} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.jobName, { color: c.text }]} numberOfLines={1}>
+                    #{t.n} {t.title}
+                  </Text>
+                  <Text style={[styles.caption, { color: t.column === "needs" ? c.amber : c.textMuted }]}>
+                    {t.column === "needs" ? "Needs you" : t.column}
+                    {t.partsTotal ? ` · ${t.partsDone} of ${t.partsTotal} parts` : ""}
+                  </Text>
+                </View>
+                {onOpenTask && <ChevronRight size={14} color={c.textMuted} />}
+              </Pressable>
+            ))}
+          </ScrollView>
+        </Animated.View>
+      )}
+    </>
+  );
+
+  if (attached) {
+    return (
+      <SwipeToCollapse enabled={expanded} onCollapse={onCollapse}>
+        <Animated.View
+          style={[
+            styles.activityAttachedBase,
+            {
+              backgroundColor: dark ? "#141417" : "#ebebf0",
+              borderColor: dark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.09)",
+            },
+            attachedBoxStyle,
+          ]}
+        >
+          {inner}
+        </Animated.View>
+      </SwipeToCollapse>
+    );
+  }
+
+  return (
+    <SwipeToCollapse enabled={expanded} onCollapse={onCollapse}>
+      <GlassSurface radius={16} style={styles.activity}>
+        {inner}
+      </GlassSurface>
+    </SwipeToCollapse>
+  );
+}
+
+// ── Shared card primitives ─────────────────────────────────────
+
+function Pager({ label, onPrev, onNext }: { label: string; onPrev?: () => void; onNext?: () => void }) {
+  const { c } = useTheme();
+  return (
+    <View style={styles.pagerRow}>
+      <Pressable onPress={onPrev} disabled={!onPrev} hitSlop={8} accessibilityLabel="Previous question">
+        <Text style={[styles.pagerArrow, { color: onPrev ? c.textSecondary : c.textFaint }]}>‹</Text>
+      </Pressable>
+      <Text style={[styles.caption, { color: c.textMuted }]}>{label}</Text>
+      <Pressable onPress={onNext} disabled={!onNext} hitSlop={8} accessibilityLabel="Next question">
+        <Text style={[styles.pagerArrow, { color: onNext ? c.textSecondary : c.textFaint }]}>›</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function Card({
+  children,
+  tone,
+  attached = false,
+}: {
+  children: React.ReactNode;
+  tone?: "risk";
+  attached?: boolean;
+}) {
+  const { dark } = useTheme();
+  const bg =
+    tone === "risk"
+      ? dark
+        ? "#191713"
+        : "#f7f4ec"
+      : dark
+        ? "#141417"
+        : "#f1f1f5";
+  const borderColor =
+    tone === "risk"
+      ? dark
+        ? "rgba(255, 214, 10, 0.24)"
+        : "rgba(217, 119, 6, 0.26)"
+      : dark
+        ? "rgba(255, 255, 255, 0.11)"
+        : "rgba(0, 0, 0, 0.09)";
+
+  if (attached) {
+    return (
+      <View
+        style={[
+          styles.cardAttached,
+          {
+            backgroundColor: bg,
+            borderColor,
+          },
+        ]}
+      >
+        {children}
+      </View>
+    );
+  }
+
+  return (
+    <View
+      style={[
+        styles.cardFloating,
+        squircle(22),
+        {
+          backgroundColor: bg,
+          borderColor,
+        },
+        !dark && { shadowColor: "#000", shadowOpacity: 0.08, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
+      ]}
+    >
+      {children}
+    </View>
+  );
+}
+
+function CardHeader({
+  kicker,
+  kickerColor,
+  asksCount,
+  askIndex,
+  onPrev,
+  onNext,
+  onCollapse,
+}: {
+  kicker: string;
+  kickerColor: string;
+  asksCount: number;
+  askIndex: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onCollapse: () => void;
+}) {
+  const { c, dark } = useTheme();
+  return (
+    <View style={styles.cardHeadWrap}>
+      <Grabber color={dark ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.18)"} />
+      <View style={styles.cardHeadRow}>
+        <Text style={[styles.kicker, { color: kickerColor, flex: 1 }]} numberOfLines={1}>
+          {kicker}
+        </Text>
+        {asksCount > 1 && <Pager label={`${askIndex + 1} of ${asksCount}`} onPrev={onPrev} onNext={onNext} />}
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            onCollapse();
+          }}
+          hitSlop={10}
+          style={({ pressed }) => [
+            styles.collapseBtn,
+            { backgroundColor: pressed ? c.surfaceHover : dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.05)" },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Minimize tray"
+        >
+          <ChevronDown size={15} color={c.textSecondary} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function Button({
+  label,
+  onPress,
+  primary,
+  icon,
+  disabled,
+}: {
+  label: string;
+  onPress: () => void;
+  primary?: boolean;
+  icon?: React.ReactNode;
+  disabled?: boolean;
+}) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => [
+        styles.button,
+        { backgroundColor: primary ? c.accent : c.surfaceHover, opacity: disabled ? 0.45 : pressed ? 0.8 : 1 },
+      ]}
+      accessibilityRole="button"
+    >
+      {icon}
+      {!!label && <Text style={[styles.buttonText, { color: primary ? c.accentForeground : c.text }]}>{label}</Text>}
+    </Pressable>
+  );
+}
+
+// ── Permissions ────────────────────────────────────────────────
+
+function ApprovalCard({
+  ask,
+  asksCount,
+  askIndex,
+  onPrev,
+  onNext,
+  onCollapse,
+  attached = false,
+}: {
+  ask: MobileApprovalAsk;
+  asksCount: number;
+  askIndex: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onCollapse: () => void;
+  attached?: boolean;
+}) {
+  const { c } = useTheme();
+  const link = macLink();
+  const [showDetail, setShowDetail] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const needsFaceId = ask.risk !== null || !ask.allowVia.includes("tap");
+  const canVoice = ask.allowVia.includes("voice");
+  const voice = useVoiceAllow(ask);
+  const allow = async () => {
+    setBusy(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await link.allowByTap(ask);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card tone={ask.risk ? "risk" : undefined} attached={attached}>
+      <CardHeader
+        kicker={ask.risk ? RISK_LABEL[ask.risk] : `Wants to use ${ask.toolName}`}
+        kickerColor={ask.risk ? c.amber : c.textMuted}
+        asksCount={asksCount}
+        askIndex={askIndex}
+        onPrev={onPrev}
+        onNext={onNext}
+        onCollapse={onCollapse}
+      />
+      <Text style={[styles.title, { color: c.text }]}>{ask.readBack}</Text>
+      {!!ask.detail && (
+        <Pressable onPress={() => setShowDetail(!showDetail)} hitSlop={4}>
+          <Text style={[styles.detail, { backgroundColor: c.code, color: c.textSecondary }]} numberOfLines={showDetail ? 12 : 2}>
+            {ask.detail}
+          </Text>
+        </Pressable>
+      )}
+      {voice.state !== "idle" && <Text style={[styles.caption, { color: voice.state === "failed" ? c.red : c.textSecondary }]}>{voice.words}</Text>}
+      <View style={styles.actions}>
+        <Button label="Deny" onPress={() => link.deny(ask, "tap")} disabled={busy} />
+        {canVoice &&
+          (voice.state === "listening" || voice.state === "reading" ? (
+            <Button label="Stop voice" icon={<X size={15} color={c.red} />} onPress={voice.cancel} disabled={busy} />
+          ) : (
+            <Button label="" icon={<Mic size={16} color={c.text} />} onPress={voice.run} disabled={busy} />
+          ))}
+        <Button
+          label="Allow once"
+          primary
+          onPress={allow}
+          disabled={busy}
+          icon={needsFaceId ? <ScanFace size={16} color={c.accentForeground} /> : undefined}
+        />
+      </View>
+      <Text style={[styles.foot, { color: c.textMuted }]}>Always-allow is set on your Mac only.</Text>
+    </Card>
+  );
+}
+
+/**
+ * Allow by voice: the Mac hands back the exact words, the phone reads them
+ * out, and the person says "confirm". The Mac checks the word itself.
+ */
+function useVoiceAllow(ask: MobileApprovalAsk): {
+  state: "idle" | "reading" | "listening" | "sent" | "failed";
+  words: string;
+  run: () => void;
+  cancel: () => void;
+} {
+  const [state, setState] = useState<"idle" | "reading" | "listening" | "sent" | "failed">("idle");
+  const [words, setWords] = useState("");
+  const token = useRef<string | null>(null);
+  const heard = useRef("");
+  const cancelled = useRef(false);
+  const dictation = useDictation((text, final) => {
+    heard.current = text;
+    setWords(`Heard: ${text}`);
+    if (final && token.current) {
+      macLink().allowByVoice(ask, token.current, text);
+      token.current = null;
+      setState("sent");
+    }
+  });
+  useEffect(() => {
+    if (state === "listening" && !dictation.listening && token.current) {
+      if (heard.current) {
+        macLink().allowByVoice(ask, token.current, heard.current);
+        setState("sent");
+      } else {
+        setState("failed");
+        setWords("I didn't hear anything, so nothing was allowed.");
+      }
+      token.current = null;
+    }
+  }, [dictation.listening, state, ask]);
+  useEffect(() => () => void Speech.stop(), []);
+  const cancel = () => {
+    cancelled.current = true;
+    token.current = null;
+    heard.current = "";
+    void Speech.stop();
+    dictation.cancel();
+    setState("idle");
+    setWords("");
+  };
+  const run = () => {
+    cancelled.current = false;
+    setState("reading");
+    setWords("Asking your Mac");
+    macLink()
+      .prepareVoiceAllow(ask)
+      .then(({ readBack, token: t }) => {
+        if (cancelled.current) return;
+        token.current = t;
+        heard.current = "";
+        setWords(`${readBack}. Say "confirm" to allow.`);
+        Speech.speak(`${readBack}. Say confirm to allow.`, {
+          onDone: () => {
+            if (cancelled.current) return;
+            setState("listening");
+            void dictation.start().then((ok) => {
+              if (!ok && !cancelled.current) {
+                setState("failed");
+                setWords(dictation.error ?? "The microphone isn't available.");
+              }
+            });
+          },
+        });
+      })
+      .catch((e: Error) => {
+        if (cancelled.current) return;
+        setState("failed");
+        setWords(e.message);
+      });
+  };
+  return { state, words, run, cancel };
+}
+
+// ── Questions ──────────────────────────────────────────────────
+
+function QuestionCard({
+  ask,
+  asksCount,
+  askIndex,
+  onPrev,
+  onNext,
+  onCollapse,
+  onInputFocusChange,
+  maxBodyHeight,
+  keyboardOpen,
+  attached = false,
+}: {
+  ask: MobileQuestionAsk;
+  asksCount: number;
+  askIndex: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onCollapse: () => void;
+  onInputFocusChange?: (focused: boolean) => void;
+  maxBodyHeight: number;
+  keyboardOpen: boolean;
+  attached?: boolean;
+}) {
+  const { c, dark } = useTheme();
+  const link = macLink();
+  const [step, setStep] = useState(0);
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [other, setOther] = useState<Record<string, string>>({});
+  const [otherFocused, setOtherFocused] = useState(false);
+
+  useEffect(() => {
+    setStep(0);
+    setPicked({});
+    setOther({});
+    setOtherFocused(false);
+    onInputFocusChange?.(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask.terminalId, ask.requestId]);
+
+  useEffect(() => () => onInputFocusChange?.(false), [onInputFocusChange]);
+
+  if (ask.secret) {
+    return (
+      <Card attached={attached}>
+        <CardHeader
+          kicker="Question"
+          kickerColor={c.textMuted}
+          asksCount={asksCount}
+          askIndex={askIndex}
+          onPrev={onPrev}
+          onNext={onNext}
+          onCollapse={onCollapse}
+        />
+        <Text style={[styles.title, { color: c.text }]}>{ask.questions[0]?.question ?? "Your manager has a private question."}</Text>
+        <Text style={[styles.caption, { color: c.textSecondary }]}>This one asks for a secret, so it's answered on your Mac.</Text>
+      </Card>
+    );
+  }
+
+  const total = ask.questions.length;
+  const safeStep = Math.min(step, Math.max(0, total - 1));
+  const q = ask.questions[safeStep];
+  if (!q) return null;
+
+  const isSingle = total === 1;
+  const tapSends = isSingle && !!q.options?.length && !q.multiSelect && !q.allowOther;
+  const hasOtherInput = q.allowOther || !q.options?.length;
+  const curOther = other[q.id] ?? "";
+  const curPicked = picked[q.id] ?? [];
+
+  const isAnswered = (item: MobileQuestionAsk["questions"][number]) =>
+    (picked[item.id]?.length ?? 0) > 0 || !!other[item.id]?.trim();
+
+  const allReady = ask.questions.every(isAnswered);
+  const stepReady = isAnswered(q);
+
+  const answers = (): Record<string, string[]> => {
+    const out: Record<string, string[]> = {};
+    for (const item of ask.questions) {
+      const list = [...(picked[item.id] ?? [])];
+      const typed = other[item.id]?.trim();
+      if (typed) list.push(typed);
+      if (list.length) out[item.id] = list;
+    }
+    return out;
+  };
+
+  const submit = () => {
+    if (!allReady) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Keyboard.dismiss();
+    onInputFocusChange?.(false);
+    link.answer(ask, answers(), "tap");
+  };
+
+  const skip = () => {
+    void Haptics.selectionAsync();
+    Keyboard.dismiss();
+    onInputFocusChange?.(false);
+    link.answer(ask, null, "tap");
+  };
+
+  const toggleOption = (label: string) => {
+    void Haptics.selectionAsync();
+    if (tapSends) {
+      Keyboard.dismiss();
+      onInputFocusChange?.(false);
+      link.answer(ask, { [q.id]: [label] }, "tap");
+      return;
+    }
+    if (!q.multiSelect) {
+      if (otherFocused) Keyboard.dismiss();
+      setOther((prev) => (prev[q.id] ? { ...prev, [q.id]: "" } : prev));
+      setPicked((p) => ({ ...p, [q.id]: [label] }));
+      if (!isSingle && safeStep < total - 1) {
+        setTimeout(() => setStep((s) => Math.min(total - 1, s + 1)), 140);
+      }
+      return;
+    }
+    setPicked((p) => {
+      const cur = p[q.id] ?? [];
+      const next = cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label];
+      return { ...p, [q.id]: next };
+    });
+  };
+
+  const onChangeOther = (text: string) => {
+    setOther((prev) => ({ ...prev, [q.id]: text }));
+    if (!q.multiSelect && text.trim().length > 0 && curPicked.length > 0) {
+      setPicked((prev) => ({ ...prev, [q.id]: [] }));
+    }
+  };
+
+  const canSendInline = isSingle && stepReady;
+
+  return (
+    <Card attached={attached}>
+      <CardHeader
+        kicker={total > 1 ? `Question ${safeStep + 1} of ${total}` : q.header || "Question"}
+        kickerColor={c.textMuted}
+        asksCount={asksCount}
+        askIndex={askIndex}
+        onPrev={onPrev}
+        onNext={onNext}
+        onCollapse={onCollapse}
+      />
+
+      {total > 1 && (
+        <View style={styles.stepRow}>
+          {ask.questions.map((item, idx) => {
+            const active = idx === safeStep;
+            const done = isAnswered(item);
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  Keyboard.dismiss();
+                  setStep(idx);
+                }}
+                style={[
+                  styles.stepPill,
+                  squircle(10),
+                  {
+                    backgroundColor: active
+                      ? c.accent
+                      : dark
+                        ? "rgba(255,255,255,0.08)"
+                        : "rgba(0,0,0,0.06)",
+                  },
+                ]}
+              >
+                {done && !active && <Check size={11} color={c.green} strokeWidth={2.6} />}
+                <Text
+                  style={[
+                    styles.stepPillText,
+                    { color: active ? c.accentForeground : c.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {item.header ? `${idx + 1} · ${item.header}` : `Q${idx + 1}`}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+
+      <Text style={[styles.title, { color: c.text }]} numberOfLines={keyboardOpen ? 3 : 6}>
+        {q.question}
+      </Text>
+
+      {!!q.options?.length && (
+        <ScrollView
+          style={{ maxHeight: Math.max(96, maxBodyHeight - (hasOtherInput ? 54 : 0)) }}
+          contentContainerStyle={styles.optionsList}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+        >
+          {q.options.map((o) => {
+            const on = curPicked.includes(o.label);
+            const Icon = q.multiSelect ? (on ? SquareCheck : Square) : on ? Check : CircleDot;
+            return (
+              <Pressable
+                key={o.label}
+                onPress={() => toggleOption(o.label)}
+                style={({ pressed }) => [
+                  styles.option,
+                  {
+                    borderColor: on ? c.accent : c.borderSubtle,
+                    backgroundColor: on
+                      ? dark
+                        ? "rgba(255,255,255,0.12)"
+                        : "rgba(0,0,0,0.07)"
+                      : dark
+                        ? "rgba(255,255,255,0.045)"
+                        : "#ffffff",
+                    opacity: pressed ? 0.78 : 1,
+                  },
+                ]}
+                accessibilityRole="button"
+              >
+                {!tapSends && <Icon size={16} color={on ? c.text : c.textMuted} style={{ marginTop: 1.5 }} />}
+                <View style={{ flex: 1, gap: 1 }}>
+                  <Text style={[styles.optionLabel, { color: c.text }]} numberOfLines={keyboardOpen ? 2 : 3}>
+                    {o.label}
+                    {o.recommended ? <Text style={{ color: c.textMuted, fontWeight: "400" }}>  Suggested</Text> : null}
+                  </Text>
+                  {!!o.description && !keyboardOpen && (
+                    <Text style={[styles.caption, { color: c.textSecondary }]} numberOfLines={2}>
+                      {o.description}
+                    </Text>
+                  )}
+                </View>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      )}
+
+      {hasOtherInput && (
+        <View
+          style={[
+            styles.otherBar,
+            squircle(15),
+            {
+              backgroundColor: dark ? "#1c1c20" : "#ffffff",
+              borderColor: otherFocused || curOther.trim().length > 0 ? c.accent : c.borderSubtle,
+            },
+          ]}
+        >
+          <TextInput
+            value={curOther}
+            onChangeText={onChangeOther}
+            onFocus={() => {
+              setOtherFocused(true);
+              onInputFocusChange?.(true);
+            }}
+            onBlur={() => {
+              setOtherFocused(false);
+              onInputFocusChange?.(false);
+            }}
+            placeholder={q.options?.length ? "Or type your own answer…" : "Type your answer…"}
+            placeholderTextColor={c.textMuted}
+            multiline
+            returnKeyType={isSingle ? "default" : "next"}
+            style={[styles.otherInput, { color: c.text }]}
+            accessibilityLabel="Custom answer"
+          />
+
+          {otherFocused && (
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                Keyboard.dismiss();
+              }}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.otherIconBtn,
+                { backgroundColor: pressed ? c.surfaceHover : dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)" },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss keyboard"
+            >
+              <ChevronDown size={16} color={c.textSecondary} />
+            </Pressable>
+          )}
+
+          {otherFocused && canSendInline && (
+            <Pressable
+              onPress={submit}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.otherSendOrb,
+                { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Send answer"
+            >
+              <ArrowUp size={16} color={c.accentForeground} strokeWidth={2.5} />
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {!tapSends && !(otherFocused && isSingle) && (
+        <View style={styles.actions}>
+          <Button label="Skip" onPress={skip} />
+          <View style={{ flex: 1 }} />
+          {!isSingle && safeStep > 0 && (
+            <Button
+              label="Back"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                Keyboard.dismiss();
+                setStep((s) => Math.max(0, s - 1));
+              }}
+            />
+          )}
+          {!isSingle && safeStep < total - 1 ? (
+            <Button
+              label="Next"
+              primary={stepReady}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                Keyboard.dismiss();
+                setStep((s) => Math.min(total - 1, s + 1));
+              }}
+            />
+          ) : (
+            <Button label="Send" primary disabled={!allReady} onPress={submit} />
+          )}
+        </View>
+      )}
+    </Card>
+  );
+}
+
+function jobState(s: MobileActivity["jobs"][number]["state"]): string {
+  return s === "running" ? "Running" : s === "done" ? "Done" : s === "failed" ? "Failed" : "Stopped";
+}
+
+const styles = StyleSheet.create({
+  dock: { gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
+  dockAttached: { paddingBottom: 0 },
+  dockCompactBottom: { paddingBottom: 8 },
+  grabberWrap: { alignItems: "center", paddingTop: 1, paddingBottom: 5 },
+  animatedGrabberWrap: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  grabber: { width: 34, height: 4, borderRadius: 2 },
+  cardAttached: {
+    marginHorizontal: 14,
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 13,
+    gap: 9,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+    borderCurve: "continuous",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 0,
+    marginBottom: -StyleSheet.hairlineWidth,
+  },
+  cardFloating: {
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 13,
+    gap: 9,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  cardHeadWrap: { gap: 2 },
+  cardHeadRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  collapseBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  kicker: { fontSize: type.micro, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.6 },
+  title: { fontSize: 15, lineHeight: 21, fontWeight: "600" },
+  detail: {
+    fontFamily: type.mono,
+    fontSize: 12,
+    lineHeight: 17,
+    padding: 10,
+    borderRadius: 11,
+    borderCurve: "continuous",
+    overflow: "hidden",
+  },
+  caption: { fontSize: type.caption, lineHeight: 16 },
+  foot: { fontSize: 11, textAlign: "center" },
+  actions: { flexDirection: "row", gap: 8, justifyContent: "flex-end", alignItems: "center", marginTop: 2 },
+  button: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 15,
+    paddingVertical: 9,
+    borderRadius: 13,
+    borderCurve: "continuous",
+    minHeight: 40,
+  },
+  buttonText: { fontSize: type.small, fontWeight: "600" },
+  stepRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  stepPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    maxWidth: 150,
+  },
+  stepPillText: { fontSize: 11.5, fontWeight: "600" },
+  optionsList: { gap: 7 },
+  option: {
+    flexDirection: "row",
+    gap: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 9.5,
+    borderRadius: 13,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  optionLabel: { fontSize: type.small, fontWeight: "500", lineHeight: 19 },
+  otherBar: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 6,
+    paddingLeft: 11,
+    paddingRight: 6,
+    paddingVertical: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  otherInput: {
+    flex: 1,
+    fontSize: type.small,
+    lineHeight: 19,
+    minHeight: 28,
+    maxHeight: 88,
+    paddingTop: 4,
+    paddingBottom: 4,
+    textAlignVertical: "center",
+  },
+  otherIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  otherSendOrb: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pagerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  pagerArrow: { fontSize: 20, lineHeight: 20 },
+  activity: { paddingHorizontal: 12, paddingVertical: 9 },
+  activityAttachedBase: {
+    paddingHorizontal: 13,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+    borderCurve: "continuous",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 0,
+    marginBottom: -StyleSheet.hairlineWidth,
+  },
+  activityHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  activityText: { flex: 1, fontSize: type.caption, fontWeight: "500" },
+  askDot: { width: 7.5, height: 7.5, borderRadius: 4 },
+  miniDot: { width: 6, height: 6, borderRadius: 3 },
+  lipChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 7.5,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+  },
+  lipChipText: { fontSize: 11, fontWeight: "600" },
+  planStep: { fontSize: type.small, lineHeight: 20 },
+  job: { flexDirection: "row", gap: 8 },
+  jobName: { fontSize: type.small, fontWeight: "500" },
+});
