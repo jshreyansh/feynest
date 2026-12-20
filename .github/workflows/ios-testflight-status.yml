@@ -1,0 +1,34 @@
+name: TestFlight status
+
+# Read-only: prints where the latest TestFlight builds stand (processing,
+# export compliance, internal testing) and the internal tester group.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/mobile-ios-app]
+    paths: [".github/asc/**", ".github/workflows/ios-testflight-status.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BUNDLE_ID: com.feynest.mobile
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read TestFlight state
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          PYTHONPATH: mobile/ios/scripts
+        run: |
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          export ASC_KEY_PATH="$key"
+          python3 -m pip install --quiet "pyjwt[crypto]==2.10.1"
+          python3 .github/asc/asc_status.py | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$key"
