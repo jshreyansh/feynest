@@ -362,6 +362,7 @@ test("the pairing QR link carries what the phone needs, and nothing that doesn't
 
 test("the relay is off until a URL is set, and the env can point at one", () => {
   assert.equal(relayConfig({ FEYNEST_RELAY_URL: "" }), null);
+  assert.deepEqual(relayConfig({}), { url: "https://feynest-relay.jshreyansh34.workers.dev" });
   assert.equal(relayConfig({ FEYNEST_RELAY_URL: "http://insecure.example" }), null);
   assert.deepEqual(relayConfig({ FEYNEST_RELAY_URL: " https://relay.example/ " }), { url: "https://relay.example" });
 });
