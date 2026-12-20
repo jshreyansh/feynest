@@ -4,6 +4,16 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-20
+
+### Added
+- **Feynest on Your Phone (Local-First, End-to-End Encrypted)**: Pair the Feynest iPhone app directly with your Mac from **Settings → Phone** by scanning a QR code — no account or sign-in required, and off until you turn Phone access on. Messages, questions, and approvals travel end-to-end encrypted (P-256 ECDH + HKDF-SHA256 + AES-256-GCM) through the stateless Cloudflare relay, with one-time permission approvals, Face ID gating for risky actions, and optional APNs push notifications. Includes the Mac mobile bridge, dedicated **Settings → Phone** pairing & device management panel, Cloudflare relay package, and the native SwiftUI iPhone app.
+- **Richer 2-Line Thread Tiles & Direct Full-Width Changes Pane**: Live, Settled, and past chat rows in the Index Panel now show a clean two-line layout with status dot, title, compact relative timestamp (`now` / `2m` / `3h` / `Fri`), agent icon, short model label, and active status/snippet (or message count and duration for past sessions). Clicking a folder's `±` Changes icon now opens `Changes · <folder>` directly as a full-width pane/tab in both Canvas and Grid modes.
+
+### Fixed
+- **Grid Tool Tab Width, Persistent Files Navigation & Browser Card Stacking**: Memory, Artifacts, Files, and Changes tabs now fill the full available width in Grid mode (matching Canvas mode). The Files panel remembers your current folder, selection, view mode, and expanded folders per root when opening files, adds a `‹ Files` return button in Canvas mode (clearing stale return state on unrelated closes), and isolates `BrowserCard` stacking contexts so paused-tab overlays no longer bleed across overlapping cards.
+- **Mobile Service Startup Guard**: Isolated `MobileService` initialization at app launch so storage or keychain errors never interrupt the notch island or auto-updater.
+
 ## [0.56.0] - 2026-12-20
 
 ### Added
