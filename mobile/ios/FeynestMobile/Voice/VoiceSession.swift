@@ -196,8 +196,11 @@ final class VoiceSession {
     /// Matches "the second one", "two" or the option's own words.
     nonisolated static func pick(_ said: String, from labels: [String]) -> String? {
         let words = Self.words(said)
-        let ordinals = [["one", "first", "1"], ["two", "second", "2"], ["three", "third", "3"], ["four", "fourth", "4"], ["five", "fifth", "5"]]
-        for (i, names) in ordinals.enumerated() where i < labels.count && words.contains(where: { names.contains($0) }) { return labels[i] }
+        // "second" before "one", so "the second one" means the second option.
+        let ordinals = ["first", "second", "third", "fourth", "fifth"]
+        let numbers = [["one", "1"], ["two", "2"], ["three", "3"], ["four", "4"], ["five", "5"]]
+        for (i, name) in ordinals.enumerated() where i < labels.count && words.contains(name) { return labels[i] }
+        for (i, names) in numbers.enumerated() where i < labels.count && words.contains(where: { names.contains($0) }) { return labels[i] }
         let heard = said.lowercased()
         return labels.first { heard.contains($0.lowercased()) }
     }
