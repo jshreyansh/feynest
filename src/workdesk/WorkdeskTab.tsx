@@ -19,6 +19,7 @@ import { showOpenNodeOnCanvas } from "./workdeskModeSwitch";
 import { ChatTextSizeControl } from "../toolbar/chat/ChatTextSize";
 import { useT } from "../i18n/useT";
 import { FolderToolView } from "../components/FolderToolView";
+import { parseFolderToolId } from "../actions/folderTools";
 import { borrowTerminalView, fitTerminalRuntime, useTerminalRuntimeStore, useTerminalViewHolder, wakeTerminalRuntime } from "../terminal/terminalRuntimeStore";
 import { AgentModeSwitch, PendingSwitchLine, usePendingSwitch } from "../components/AgentModeSwitch";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -641,8 +642,10 @@ export function WorkdeskTab({ card, onClose }: { card: TabCard; onClose?: () => 
     );
   }
   if (card.kind === "tool") {
+    const kind = parseFolderToolId(card.id)?.kind;
+    const wide = kind === "files" || kind === "memory" || kind === "artifacts" || kind === "activity";
     return (
-      <div className="mx-auto flex min-h-0 w-full max-w-[1100px] flex-1 flex-col">
+      <div className={wide ? "flex min-h-0 w-full flex-1 flex-col" : "mx-auto flex min-h-0 w-full max-w-[1100px] flex-1 flex-col"}>
         <TabHeading title={card.title} />
         <FolderToolView key={card.id} toolId={card.id} />
       </div>

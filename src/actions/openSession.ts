@@ -32,6 +32,12 @@ export function openFileInView(filePath: string): void {
     view.openFile(filePath);
     return;
   }
+  const canvasPage = useCanvasPageStore.getState();
+  const returnToolId =
+    canvasPage.page === "tool" && canvasPage.toolId?.startsWith("files:")
+      ? canvasPage.toolId
+      : null;
+  canvasPage.yieldToFile(returnToolId);
   useCanvasStore.getState().openFileEditor(filePath);
 }
 

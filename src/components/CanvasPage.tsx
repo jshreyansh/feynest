@@ -34,9 +34,12 @@ export function CanvasPage() {
     if (page === "note" && !note) close();
   }, [page, note, close]);
 
-  // A file opened: it takes the pane.
+  // A file opened: it takes the pane (preserving any returnToolId already set by openFileInView).
   useEffect(() => {
-    if (filePath) useCanvasPageStore.getState().close();
+    if (filePath) {
+      const state = useCanvasPageStore.getState();
+      if (state.page) state.yieldToFile(state.returnToolId);
+    }
   }, [filePath]);
 
   useEffect(() => {

@@ -474,7 +474,7 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
       data-connect-kind="browser"
       data-connect-id={card.id}
       data-browser-card={card.id}
-      className="absolute rounded-lg border border-[var(--border)] bg-[var(--surface)] flex flex-col overflow-hidden"
+      className="absolute isolate rounded-lg border border-[var(--border)] bg-[var(--surface)] flex flex-col overflow-hidden"
       style={
         projectedLayout ?? {
           left: card.x,

@@ -66,7 +66,13 @@ function ArtifactPane({ path, embedded }: { path: string; embedded?: { path: str
   useEffect(() => {
     if (page && !embedded) closeDrawer();
   }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <ArtifactFullView path={path} embedded={!!embedded} onClose={embedded ? embedded.onClose : closeDrawer} />;
+  const handleClose = () => {
+    const backTo = !embedded ? useCanvasPageStore.getState().returnToolId : null;
+    if (embedded) embedded.onClose();
+    else closeDrawer();
+    if (backTo) useCanvasPageStore.getState().openTool(backTo);
+  };
+  return <ArtifactFullView path={path} embedded={!!embedded} onClose={handleClose} />;
 }
 
 function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () => void } }) {
@@ -77,6 +83,7 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
   const close = embedded ? embedded.onClose : closeDrawer;
   // The pane holds one thing: All tasks or a finished chat opening replaces the file.
   const page = useCanvasPageStore((s) => s.page);
+  const returnToolId = useCanvasPageStore((s) => (!embedded ? s.returnToolId : null));
   const theme = useThemeStore((s) => s.theme);
 
   const [content, setContent] = useState("");
@@ -210,8 +217,10 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
       });
       if (!ok) return;
     }
+    const backTo = !embedded ? useCanvasPageStore.getState().returnToolId : null;
     close();
-  }, [dirty, close, t]);
+    if (backTo) useCanvasPageStore.getState().openTool(backTo);
+  }, [dirty, close, embedded, t]);
 
   // All tasks or a finished chat opened in the pane: the file gives way
   // (asking first if it has unsaved changes).
@@ -251,6 +260,19 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
     <>
       {/* Header */}
       <div data-panel-bar="" className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-[var(--border)] bg-[var(--surface)]">
+        {returnToolId && (
+          <button
+            type="button"
+            className="tc-meta flex shrink-0 items-center gap-1 rounded-md px-2 h-6 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+            onClick={() => void handleClose()}
+            title={`${t.nav_files} (Esc)`}
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M10.5 3.5L6 8l4.5 4.5" />
+            </svg>
+            {t.nav_files}
+          </button>
+        )}
         <div className="min-w-0 flex-1 flex items-center gap-2">
           <span
             className="tc-ui tc-mono text-[var(--text-primary)] truncate"
@@ -290,7 +312,10 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
         <button
           className="tc-meta flex items-center gap-1 px-2 h-6 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
           data-grid-back-canvas={embedded ? "" : undefined}
-          onClick={() => showFileOnCanvasFromAnywhere(path)}
+          onClick={() => {
+            useCanvasPageStore.getState().clearReturnTool();
+            showFileOnCanvasFromAnywhere(path);
+          }}
           title={t.file_tile_show_on_canvas_hint}
         >
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">

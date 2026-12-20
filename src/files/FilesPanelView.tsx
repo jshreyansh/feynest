@@ -11,6 +11,7 @@ import { AudioPreview, CantPreview, HoverVideo, ImagePreview, MissingFile, PdfPr
 import { useFileInfo } from "./useFileInfo";
 import { fileTileKindByName, formatFileSize } from "../../shared/file-tiles";
 import { childPath, columnPaths, FILES_PREFERENCES_KEY, kindLabel, navigateHistory, openFolders, parseFilesPreferences, withoutDropNoOps, validEntryName, visibleEntries, type FileEntry, type SortField } from "./filesPanelModel";
+import { normalizeFilesRoot, sanitizeFilesPanelState, useFilesPanelStore, type FilesPanelSessionState } from "./filesPanelStore";
 import "./filesPanel.css";
 
 const itemCount = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
@@ -18,13 +19,59 @@ const itemCount = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
 function readPreferences() { try { return parseFilesPreferences(localStorage.getItem(FILES_PREFERENCES_KEY)); } catch { return parseFilesPreferences(null); } }
 
 export function FilesPanelView({ root }: { root: string }) {
+  const rootKey = normalizeFilesRoot(root);
   const [prefs, setPrefs] = useState(readPreferences);
-  const [navigation, setNavigation] = useState({ history: [root], index: 0 });
+  const storedSession = useFilesPanelStore((s) => s.byRoot[rootKey]);
+  const session = useMemo(() => sanitizeFilesPanelState(rootKey, storedSession), [rootKey, storedSession]);
+  const { navigation, selected, query, changedOnly } = session;
   const current = navigation.history[navigation.index];
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [selected, setSelected] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [changedOnly, setChangedOnly] = useState(false);
+  const expanded = useMemo(() => new Set(session.expanded), [session.expanded]);
+  const updateSession = useCallback(
+    (updater: (prev: FilesPanelSessionState) => FilesPanelSessionState) => {
+      useFilesPanelStore.getState().updateRoot(rootKey, updater);
+    },
+    [rootKey],
+  );
+  const setNavigation = useCallback(
+    (next: FilesPanelSessionState["navigation"] | ((prev: FilesPanelSessionState["navigation"]) => FilesPanelSessionState["navigation"])) =>
+      updateSession((prev) => ({
+        ...prev,
+        navigation: typeof next === "function" ? next(prev.navigation) : next,
+      })),
+    [updateSession],
+  );
+  const setExpanded = useCallback(
+    (next: Set<string> | ((prev: Set<string>) => Set<string>)) =>
+      updateSession((prev) => ({
+        ...prev,
+        expanded: [...(typeof next === "function" ? next(new Set(prev.expanded)) : next)],
+      })),
+    [updateSession],
+  );
+  const setSelected = useCallback(
+    (next: string | null | ((prev: string | null) => string | null)) =>
+      updateSession((prev) => ({
+        ...prev,
+        selected: typeof next === "function" ? next(prev.selected) : next,
+      })),
+    [updateSession],
+  );
+  const setQuery = useCallback(
+    (next: string | ((prev: string) => string)) =>
+      updateSession((prev) => ({
+        ...prev,
+        query: typeof next === "function" ? next(prev.query) : next,
+      })),
+    [updateSession],
+  );
+  const setChangedOnly = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) =>
+      updateSession((prev) => ({
+        ...prev,
+        changedOnly: typeof next === "function" ? next(prev.changedOnly) : next,
+      })),
+    [updateSession],
+  );
   const [revision, setRevision] = useState(0);
   const [directories, setDirectories] = useState<Record<string, FileEntry[]>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -64,7 +111,13 @@ export function FilesPanelView({ root }: { root: string }) {
     // Scroll only this panel: scrollIntoView would also move the pane's ancestors.
     if (prefs.view === "columns" && el) el.scrollLeft = el.scrollWidth;
   }, [current, prefs.view]);
-  const navigate = (path: string) => { setNavigation(n => navigateHistory(n.history, n.index, path)); setSelected(null); setExpanded(new Set()); };
+  const navigate = (path: string) =>
+    updateSession((prev) => ({
+      ...prev,
+      navigation: navigateHistory(prev.navigation.history, prev.navigation.index, path),
+      selected: null,
+      expanded: [],
+    }));
   const refresh = useCallback(() => setRevision(n => n + 1), []);
   useEffect(() => { try { localStorage.setItem(FILES_PREFERENCES_KEY, JSON.stringify(prefs)); } catch { /* Private/blocked storage. */ } }, [prefs]);
   // One folder's listing; a later load of the same folder always wins.

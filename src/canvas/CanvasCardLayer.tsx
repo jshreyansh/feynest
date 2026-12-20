@@ -3,6 +3,7 @@ import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { BrowserCard } from "../components/BrowserCard";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useBrowserCardStore } from "../stores/browserCardStore";
+import { useSelectionStore } from "../stores/selectionStore";
 import { updateBrowserCardInScene } from "../actions/sceneCardActions";
 import { CardResizeZones } from "./CardResizeZones";
 import { partitionBrowserCardsForMount, visibleWorldRect } from "./browserMountOrder";
@@ -199,6 +200,25 @@ export function CanvasCardLayer() {
     [browserCards, activeMountedIds],
   );
 
+  // Keep DOM order stable (reordering would reload Electron <webview> guests)
+  // while elevating the most recently selected browser card via z-index.
+  const selectedBrowserId = useSelectionStore((s) =>
+    s.selectedItems.length === 1 &&
+    s.selectedItems[0].type === "card" &&
+    s.selectedItems[0].cardId.startsWith("browser:")
+      ? s.selectedItems[0].cardId.slice("browser:".length)
+      : null,
+  );
+  const [stackOrder, setStackOrder] = useState<string[]>([]);
+  useEffect(() => {
+    if (!selectedBrowserId || !(selectedBrowserId in browserCardMap)) return;
+    setStackOrder((prev) =>
+      prev[prev.length - 1] === selectedBrowserId
+        ? prev
+        : [...prev.filter((id) => id !== selectedBrowserId && id in browserCardMap), selectedBrowserId],
+    );
+  }, [selectedBrowserId, browserCardMap]);
+
   const layerRef = useRef<HTMLDivElement>(null);
   const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
@@ -240,8 +260,9 @@ export function CanvasCardLayer() {
       ref={layerRef}
       id="canvas-card-layer"
       className="absolute inset-0"
-      // Above the wires and drawings while a tile is laid over the grid.
-      style={{ pointerEvents: "none", ...(projecting ? { zIndex: 5 } : {}) }}
+      // Above the wires and drawings while a tile is laid over the grid;
+      // isolate so per-card z-indices never bleed into sibling canvas layers.
+      style={{ pointerEvents: "none", isolation: "isolate", ...(projecting ? { zIndex: 5 } : {}) }}
     >
       <div
         style={{
@@ -252,14 +273,20 @@ export function CanvasCardLayer() {
       >
         {mountedBrowserCards.map((card) => {
           const layout = projectedLayout(card.id);
+          const orderIdx = stackOrder.indexOf(card.id);
+          const zIndex = layout ? 1 : gridMode ? 0 : orderIdx >= 0 ? orderIdx + 1 : 0;
           return (
             <div
               key={card.id}
               // Hovering the tile shows its resize corners (index.css).
+              // Each browser tile owns an isolated stacking context so internal
+              // overlays (like "Paused to save memory") never bleed over other cards.
               className="tc-resize-host"
               style={{
                 pointerEvents: "auto",
-                ...(layout ? { position: "relative", zIndex: 1 } : {}),
+                position: "relative",
+                zIndex,
+                isolation: "isolate",
                 ...(gridMode && !layout ? { visibility: "hidden" } : {}),
               }}
               data-record-node={`browser:${card.id}`}
