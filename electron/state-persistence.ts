@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { getFeynestDataDir } from "../shared/feynest-instance";
 import { workdeskFolders } from "./file-tiles";
+import { workdeskPlaces, type FolderPlace } from "./artifacts";
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 export const FEYNEST_DIR = getFeynestDataDir(isDev ? "dev" : "prod");
@@ -22,6 +23,10 @@ export class StatePersistence {
   private folders: string[] | null = null;
   private ids: string[] | null = null;
   private terminals: Set<string> | null = null;
+  private places: Map<string, FolderPlace[]> | null = null;
+  private placesSignature = "";
+  /** Called when a save changes any workdesk's folders or worktrees (artifacts rewatch on it). */
+  onPlacesChanged: (() => void) | null = null;
   private held = true;
   private readonly file: string;
   private writeQueue: Promise<void> = Promise.resolve();
@@ -76,6 +81,12 @@ export class StatePersistence {
     this.folders = workdeskFolders(parsed);
     this.ids = extractWorkdeskIds(parsed);
     this.terminals = knownTerminalIdsInState(parsed);
+    this.places = workdeskPlaces(parsed);
+    const signature = JSON.stringify([...this.places]);
+    if (signature !== this.placesSignature) {
+      this.placesSignature = signature;
+      this.onPlacesChanged?.();
+    }
   }
 
   private prepareSave(state: unknown): { serialized: string; parsed: unknown; backupBeforeEmpty: boolean } {
@@ -124,6 +135,7 @@ export class StatePersistence {
           this.folders = null;
           this.ids = null;
           this.terminals = null;
+          this.places = null;
         }
         throw err;
       } finally {
@@ -139,6 +151,12 @@ export class StatePersistence {
   workdeskFolders(): string[] {
     if (!this.folders) this.folders = workdeskFolders(this.load());
     return this.folders;
+  }
+
+  /** A workdesk's folders and worktrees as last saved, with their names: where its artifacts are. */
+  workdeskPlaces(workdeskId: string): FolderPlace[] {
+    if (!this.places) this.places = workdeskPlaces(this.load());
+    return this.places.get(workdeskId) ?? [];
   }
 
   /** Every workdesk's id as last saved. */

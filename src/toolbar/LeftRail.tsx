@@ -3,9 +3,9 @@ import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { showsInGrid, useWorkdeskViewStore, type OpenNode } from "../stores/workdeskViewStore";
 import { useWaitingHere } from "../attention/waiting";
 import { useMemoryPendingCount } from "../components/MemoryView";
-import { openFolderTool, parseFolderToolId, workdeskMemoryTool } from "../actions/folderTools";
+import { openFolderTool, parseFolderToolId, workdeskArtifactsTool, workdeskMemoryTool } from "../actions/folderTools";
 import { openAllTasks, openUsage } from "../actions/openSession";
-import { ManagerChatIcon, MemoryIcon, NavigatorIcon, TasksIcon, UsageIcon } from "./railIcons";
+import { ArtifactsIcon, ManagerChatIcon, MemoryIcon, NavigatorIcon, TasksIcon, UsageIcon } from "./railIcons";
 import { CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
 import { useAccountsStore } from "../stores/accountsStore";
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
@@ -448,11 +448,15 @@ export function LeftRail() {
   const isMemory = mode === "grid"
     ? showsInGrid({ openNode: node, panels }, (n) => n.kind === "tool" && isMemoryTool(n.id))
     : page === "tool" && !!toolId && isMemoryTool(toolId);
+  const isArtifactsTool = (id: string) => parseFolderToolId(id)?.kind === "artifacts";
+  const isArtifacts = mode === "grid"
+    ? showsInGrid({ openNode: node, panels }, (n) => n.kind === "tool" && isArtifactsTool(n.id))
+    : page === "tool" && !!toolId && isArtifactsTool(toolId);
   const putAway = () => {
     if (mode === "grid") useWorkdeskViewStore.getState().setOpenNode(null);
     else useCanvasPageStore.getState().close();
   };
-  const destinations: Array<{ key: "tasks" | "memory" | "usage"; label: string; Icon: () => React.ReactElement; active: boolean; dot: string | null; open: () => void }> = [
+  const destinations: Array<{ key: "tasks" | "memory" | "artifacts" | "usage"; label: string; Icon: () => React.ReactElement; active: boolean; dot: string | null; open: () => void }> = [
     {
       key: "tasks",
       label: t.tb.navTasks,
@@ -469,6 +473,16 @@ export function LeftRail() {
       dot: memoryWaiting > 0 ? "var(--amber)" : null,
       open: () => {
         if (workdeskId) openFolderTool(workdeskMemoryTool(workdeskId));
+      },
+    },
+    {
+      key: "artifacts",
+      label: t.nav_strip_artifacts_all,
+      Icon: ArtifactsIcon,
+      active: isArtifacts,
+      dot: null,
+      open: () => {
+        if (workdeskId) openFolderTool(workdeskArtifactsTool(workdeskId));
       },
     },
     {
@@ -603,12 +617,13 @@ export function LeftRail() {
               key={key}
               type="button"
               className={`${buttonCls} tc-rail-tab text-[var(--text-muted)]`}
+              style={key === "artifacts" ? { color: "var(--amber)" } : undefined}
               data-lit={active ? "" : undefined}
               title={label}
               aria-label={label}
               aria-pressed={active}
               // In a panel of its own, it's pointed out there rather than put away.
-              onClick={active && !(mode === "grid" && node?.kind !== (key === "memory" ? "tool" : key)) ? putAway : open}
+              onClick={active && !(mode === "grid" && node?.kind !== (key === "memory" || key === "artifacts" ? "tool" : key)) ? putAway : open}
             >
               <Icon />
               {dot && <RailDot color={dot} />}

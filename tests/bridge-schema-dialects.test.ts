@@ -206,7 +206,7 @@ test.before(async () => {
 });
 
 test("the bridge lists its tools in-process, as an agent receives them", () => {
-  assert.equal(bridgeTools.length, 63);
+  assert.equal(bridgeTools.length, 67);
   assert.ok(bridgeTools.some((tool) => tool.name === "get_procedure"));
   assert.ok(bridgeTools.some((tool) => tool.name === "focus_node"));
   assert.ok(bridgeTools.some((tool) => tool.name === "present_tour"));
@@ -216,6 +216,15 @@ test("the bridge lists its tools in-process, as an agent receives them", () => {
   for (const tool of bridgeTools) {
     assert.ok(tool.inputSchema && typeof tool.inputSchema === "object", tool.name);
   }
+});
+
+test("agents make and check artifacts, but nothing an agent can call publishes one", () => {
+  for (const name of ["create_artifact", "update_artifact", "get_artifact", "screenshot_artifact"]) {
+    assert.ok(bridgeTools.some((tool) => tool.name === name), name);
+  }
+  // Sending an artifact off the Mac is only ever the person's click (docs/architecture/artifacts.md).
+  const offTheMac = bridgeTools.filter((tool) => /publish|unpublish|share|export|upload/i.test(tool.name));
+  assert.deepEqual(offTheMac.map((tool) => tool.name), []);
 });
 
 test("every bridge tool passes every rule for the agents Feynest ships", () => {

@@ -17,6 +17,8 @@ import { PaneAsideButton, PaneFrame } from "./PaneFrame";
 import { useThemeStore } from "../stores/themeStore";
 import { useT } from "../i18n/useT";
 import { confirmAsync } from "./ui/confirmAsync";
+import { isArtifactManifestPath } from "../../shared/artifacts";
+import { ArtifactFullView } from "../artifacts/ArtifactFullView";
 
 /*
  * Full-canvas file editor drawer.
@@ -50,6 +52,24 @@ function isReadSuccess(r: FileReadResult): r is FileReadSuccess {
  * through the tab.
  */
 export function FileEditorDrawer({ embedded }: { embedded?: { path: string; onClose: () => void } } = {}) {
+  const drawerPath = useCanvasStore((s) => s.fileEditorPath);
+  const path = embedded ? embedded.path : drawerPath;
+  // An artifact's artifact.json opens as the artifact (src/artifacts/ArtifactFullView.tsx).
+  if (path && isArtifactManifestPath(path)) return <ArtifactPane path={path} embedded={embedded} />;
+  return <PlainFileEditor embedded={embedded} />;
+}
+
+function ArtifactPane({ path, embedded }: { path: string; embedded?: { path: string; onClose: () => void } }) {
+  const closeDrawer = useCanvasStore((s) => s.closeFileEditor);
+  const page = useCanvasPageStore((s) => s.page);
+  // The pane holds one thing: another page opening replaces the artifact.
+  useEffect(() => {
+    if (page && !embedded) closeDrawer();
+  }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <ArtifactFullView path={path} embedded={!!embedded} onClose={embedded ? embedded.onClose : closeDrawer} />;
+}
+
+function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () => void } }) {
   const t = useT();
   const drawerPath = useCanvasStore((s) => s.fileEditorPath);
   const path = embedded ? embedded.path : drawerPath;

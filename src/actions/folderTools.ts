@@ -2,14 +2,14 @@ import { useMemoryFocus } from "../components/memory/memoryFocus";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useProjectStore } from "../stores/projectStore";
-import { useChatDockStore } from "../stores/chatDockStore";
 
 /**
  * A folder's own views that you read: its changes (one file's diff
- * opened first, or all of them), its git history, and its memory. On the
+ * opened first, or all of them), its git history, its memory and its
+ * artifacts (docs/architecture/artifacts.md). On the
  * canvas they open in the pane; in the grid, as a tab.
  */
-export type FolderToolKind = "changes" | "history" | "memory" | "activity";
+export type FolderToolKind = "files" | "changes" | "history" | "memory" | "activity" | "artifacts";
 
 export interface FolderTool {
   kind: FolderToolKind;
@@ -19,7 +19,7 @@ export interface FolderTool {
   focus?: string;
 }
 
-const KINDS: readonly FolderToolKind[] = ["changes", "history", "memory", "activity"];
+const KINDS: readonly FolderToolKind[] = ["files", "changes", "history", "memory", "activity", "artifacts"];
 
 export function folderToolId(tool: FolderTool): string {
   return `${tool.kind}:${tool.path}${tool.focus ? `#${tool.focus}` : ""}`;
@@ -31,7 +31,7 @@ export function parseFolderToolId(id: string): FolderTool | null {
   const kind = id.slice(0, colon) as FolderToolKind;
   if (!KINDS.includes(kind)) return null;
   const rest = id.slice(colon + 1);
-  const hash = rest.indexOf("#");
+  const hash = kind === "changes" ? rest.indexOf("#") : -1;
   const path = hash < 0 ? rest : rest.slice(0, hash);
   if (!path) return null;
   return hash < 0 ? { kind, path } : { kind, path, focus: rest.slice(hash + 1) };
@@ -47,6 +47,11 @@ export function workdeskMemoryTool(workdeskId: string): FolderTool {
 /** The workdesk's Activity (what happened, by recorded task) opens as a tool on the same path. */
 export function workdeskActivityTool(workdeskId: string): FolderTool {
   return { kind: "activity", path: `${WORKDESK_MEMORY_PREFIX}${workdeskId}` };
+}
+
+/** The workdesk's artifacts, every folder's and those not in one, open as an artifacts tool on the same path. */
+export function workdeskArtifactsTool(workdeskId: string): FolderTool {
+  return { kind: "artifacts", path: `${WORKDESK_MEMORY_PREFIX}${workdeskId}` };
 }
 
 export function openFolderTool(tool: FolderTool): void {
@@ -72,19 +77,15 @@ export function currentFolderPath(): string | null {
   return (first?.worktrees.find((w) => w.isPrimary) ?? first?.worktrees[0])?.path ?? first?.path ?? null;
 }
 
-/** A folder's files, unfolded in the navigator (shown, or opened over the rest). */
+/** A folder's Files pane (or tab in Grid). */
 export function revealFolderFiles(path: string | null = currentFolderPath()): void {
   if (!path) return;
-  const dock = useChatDockStore.getState();
-  dock.showList();
-  dock.requestNavSection({ path, kind: "files" });
+  openFolderTool({ kind: "files", path });
 }
 
 /**
  * Where the old Files / Diff / Git / Memory panel's entry points (the command
- * palette, search, a tile's folder label) go now: files unfold in the
- * navigator; the folder's changes, history and memory open in the pane (a
- * tab in the grid).
+ * palette, search, a tile's folder label) open in the pane (a tab in Grid).
  */
 export function openFolderPlace(place: "files" | "diff" | "git" | "memory", path: string | null = currentFolderPath()): void {
   if (!path) return;

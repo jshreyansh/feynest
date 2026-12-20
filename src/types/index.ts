@@ -1367,18 +1367,20 @@ export interface FeynestAPI {
     /** One folder's entries, folders first, or why it can't be read. */
     listDir: (
       dirPath: string,
-    ) => Promise<{ entries: { name: string; isDirectory: boolean }[] } | { error: string }>;
+    ) => Promise<{ entries: { name: string; isDirectory: boolean; size: number; mtimeMs: number; isSymlink: boolean }[] } | { error: string }>;
     /**
      * A git project's whole tree, or word to load it a folder at a time:
      * a folder that isn't a git repository, or a project too large for one tree.
      */
+    thumbnail: (filePath: string, maxSize?: number) => Promise<import("../../shared/fs-thumbnail").ThumbnailResult>;
     listAllFiles: (
       dirPath: string,
     ) => Promise<
       | { type: "git"; paths: string[] }
       | { type: "lazy"; reason: "not-git" | "large" }
     >;
-    listIgnoredFiles: (dirPath: string) => Promise<string[]>;
+    /** Ignored paths; `collapsed` gives a wholly ignored folder by its name only, not every file inside it. */
+    listIgnoredFiles: (dirPath: string, options?: { collapsed?: boolean }) => Promise<string[]>;
     readFile: (
       filePath: string,
     ) => Promise<
@@ -1435,6 +1437,25 @@ export interface FeynestAPI {
       limit?: number;
       canvasId?: string | null;
     }) => Promise<CaptureEntryView[]>;
+  };
+  artifacts: {
+    /** A workdesk's artifacts, by folder and worktree (docs/architecture/artifacts.md). */
+    list: (workdeskId: string) => Promise<import("../../shared/artifacts").ArtifactSummary[]>;
+    /** The artifact a tile's manifest path names, when it is one of a workdesk's; null otherwise. */
+    inspect: (manifestPath: string, workdeskId?: string) => Promise<import("../../shared/artifacts").ArtifactSummary | null>;
+    get: (key: string) => Promise<import("../../shared/artifacts").ArtifactSummary | null>;
+    versions: (key: string) => Promise<import("../../shared/artifacts").ArtifactVersion[]>;
+    /** The person's "Save version": snapshots the live folder. */
+    saveVersion: (key: string, note?: string) => Promise<import("../../shared/artifacts").ArtifactVersion>;
+    /** Puts a version back as the live folder, as a new version. */
+    restore: (key: string, n: number) => Promise<import("../../shared/artifacts").ArtifactVersion>;
+    setAllowInternet: (key: string, on: boolean) => Promise<import("../../shared/artifacts").ArtifactSummary | null>;
+    reveal: (key: string) => Promise<void>;
+    /** Moves the artifact's folder to the Trash. */
+    trash: (key: string) => Promise<boolean>;
+    /** Draws its thumbnail now; its address, or null. */
+    thumbnail: (key: string) => Promise<string | null>;
+    onChanged: (callback: (change: import("../../shared/artifacts").ArtifactsChanged) => void) => () => void;
   };
   memory: {
     /** Feynest's memory for a workdesk or a folder (shared/memory.ts). */

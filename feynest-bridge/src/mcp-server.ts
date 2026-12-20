@@ -4,6 +4,7 @@ import { contextFromEnv, type BridgeContext } from "./client.ts";
 import { listAgentAdapters } from "../../shared/agent-adapters.ts";
 import { CANVAS_COLORS, CANVAS_SIZES, ITEM_TYPES } from "../../shared/canvas-ops.ts";
 import { MEMORY_HOW_TO, FEYNEST_PLACE } from "../../shared/memory.ts";
+import { ARTIFACT_KINDS } from "../../shared/artifacts.ts";
 
 /**
  * What the server tells the agent as it connects. For a CLI that took no
@@ -1485,6 +1486,115 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
         { id, body, append, open, focus, callout },
       );
       return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  // Artifacts (docs/architecture/artifacts.md): folders of pages, decks,
+  // charts and media that show as live tiles. There is no publish tool, and
+  // there never will be: sending one off the Mac is only ever the person's.
+  const artifactFiles = z
+    .array(
+      z.object({
+        path: z.string().describe("Where it goes inside the artifact, e.g. index.html, media/hero.jpg, data/sales.csv"),
+        text: z.string().optional().describe("The file's text (HTML, Markdown, JSON, CSV, SVG…)"),
+        base64: z.string().optional().describe("The file's bytes as base64, for small binaries"),
+        copy_from: z.string().optional().describe("A file on disk to copy in (photos, video, models): in one of your workdesk's folders or the temp folder. Best for anything big"),
+      }),
+    )
+    .optional()
+    .describe("Files to write, each with exactly one of text, base64 or copy_from");
+  const artifactRef = z.string().describe("The artifact: its id (art_…), its unique title, its folder's name, or its folder's path");
+  const artifactCall = async (what: string, input: Record<string, unknown>) => {
+    const terminalId = getTerminalId();
+    if (!terminalId) return null;
+    return apiRequest<any>("POST", `/terminal/${encodeURIComponent(terminalId)}/artifact/${what}`, input);
+  };
+
+  server.registerTool(
+    "create_artifact",
+    {
+      title: "Create an artifact",
+      description:
+        "Makes an artifact: a folder (<your folder>/artifacts/<slug>/) holding a page, deck, chart, diagram, document, gallery, video or 3D model plus its media, shown as a live, sandboxed tile next to you on the canvas. The entry decides the viewer: .html runs as a page (no internet, no disk: put everything it needs inside the folder), .slides.md is a deck (slides split by ---), .vl.json a Vega-Lite chart, .mmd Mermaid, .md a document, .glb/.gltf a 3D model, a video file plays, and a folder of images is a gallery. Saves version 1. Later changes: update_artifact, or edit the files in its folder yourself. Check your work with screenshot_artifact.",
+      inputSchema: {
+        title: z.string().describe("What people see on the tile"),
+        kind: z.enum(ARTIFACT_KINDS).optional().describe("Leave out to have it worked out from the entry"),
+        entry: z.string().optional().describe("The file the tile shows, relative to the artifact; default index.html"),
+        files: artifactFiles,
+        folder: z.string().optional().describe("Another of your workdesk's folders to keep it in; default the folder you work in"),
+        note: z.string().optional().describe("A few words for version 1's history"),
+        place_tile: z.boolean().optional().describe("Put its tile on the canvas next to you; default true"),
+        focus: z.boolean().optional().describe("Also fly the user's canvas to the tile"),
+      },
+    },
+    async (input) => {
+      const result = await artifactCall("create", input);
+      return result ? textResult(JSON.stringify(result, null, 2)) : textResult("Not running inside a Feynest terminal.");
+    },
+  );
+
+  server.registerTool(
+    "update_artifact",
+    {
+      title: "Update an artifact",
+      description:
+        "Writes or removes files in one of your workdesk's artifacts and saves a new version (unchanged media is kept by hard link, so versions cost little). Its tile reloads. Can also change its title, kind or entry. You may instead edit its folder with your own file tools and call this with no files to save a version.",
+      inputSchema: {
+        artifact: artifactRef,
+        files: artifactFiles,
+        remove: z.array(z.string()).optional().describe("Paths inside the artifact to delete"),
+        title: z.string().optional(),
+        kind: z.enum(ARTIFACT_KINDS).optional(),
+        entry: z.string().optional(),
+        note: z.string().optional().describe("A few words for this version's history"),
+        save_version: z.boolean().optional().describe("Save a version now; default true"),
+      },
+    },
+    async (input) => {
+      const result = await artifactCall("update", input);
+      return result ? textResult(JSON.stringify(result, null, 2)) : textResult("Not running inside a Feynest terminal.");
+    },
+  );
+
+  server.registerTool(
+    "get_artifact",
+    {
+      title: "Get an artifact",
+      description:
+        "One artifact's manifest, files, size, versions, internet setting and published state; with no artifact, every artifact on your workdesk.",
+      inputSchema: {
+        artifact: artifactRef.optional(),
+      },
+    },
+    async (input) => {
+      const result = await artifactCall("get", input);
+      return result ? textResult(JSON.stringify(result, null, 2)) : textResult("Not running inside a Feynest terminal.");
+    },
+  );
+
+  server.registerTool(
+    "screenshot_artifact",
+    {
+      title: "Screenshot an artifact",
+      description:
+        "A PNG of the artifact as its tile shows it, rendered in the same sandbox, so you can check your own work.",
+      inputSchema: {
+        artifact: artifactRef,
+        width: z.number().int().min(320).max(2560).optional().describe("Default 1280"),
+        height: z.number().int().min(240).max(2560).optional().describe("Default 800"),
+        theme: z.enum(["dark", "light"]).optional().describe("Default dark"),
+        version: z.number().int().min(1).optional().describe("A saved version instead of the live files"),
+      },
+    },
+    async (input) => {
+      const result = await artifactCall("screenshot", input);
+      if (!result) return textResult("Not running inside a Feynest terminal.");
+      return {
+        content: [
+          { type: "image" as const, data: result.png as string, mimeType: "image/png" },
+          { type: "text" as const, text: `${result.artifact.title} (v${result.artifact.version}), ${result.width}×${result.height}.` },
+        ],
+      };
     },
   );
 
