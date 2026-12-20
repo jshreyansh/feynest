@@ -14,7 +14,10 @@ final class AppModel {
     let voice = VoiceSession()
 
     func start() async {
+        AppDelegate.onPushToken = { [weak self] token in self?.link.setPushToken(token) }
+        if let token = AppDelegate.lastToken { link.setPushToken(token) }
         await link.connect()
+        if link.paired != nil { await AppDelegate.askForPush() }
     }
 
     /// feynest://pair links: the iPhone camera opens them, and so does the in-app scanner.
@@ -30,5 +33,7 @@ final class AppModel {
         voice.end()
         try await link.pair(with: invite)
         self.invite = nil
+        // Ask once paired, when it's clear what the alerts are for.
+        await AppDelegate.askForPush()
     }
 }

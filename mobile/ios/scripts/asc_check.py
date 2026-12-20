@@ -1,6 +1,7 @@
-"""Before a TestFlight build: make sure the bundle ID is registered and the
-app exists in App Store Connect, so a missing app fails in seconds with a
-clear message instead of after a ten-minute build.
+"""Before a TestFlight build: make sure the bundle ID is registered with
+Push Notifications on, the app exists in App Store Connect, and there is an
+internal tester group with the account holder in it. A missing app fails in
+seconds with a clear message instead of after a ten-minute build.
 
 Reads ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH and BUNDLE_ID from the env.
 """
@@ -29,7 +30,7 @@ def token() -> str:
     )
 
 
-def call(method: str, path: str, body: dict | None = None) -> dict:
+def call(method: str, path: str, body: dict | None = None, ok: tuple[int, ...] = ()) -> dict:
     req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode() if body else None)
     req.add_header("Authorization", f"Bearer {token()}")
     req.add_header("Content-Type", "application/json")
@@ -38,17 +39,86 @@ def call(method: str, path: str, body: dict | None = None) -> dict:
             return json.load(res)
     except urllib.error.HTTPError as err:
         detail = err.read().decode(errors="replace")[:500]
+        if err.code in ok:
+            print(f"App Store Connect said {err.code} for {method} {path}, which is fine here.")
+            return {"data": []}
         print(f"::error::App Store Connect said {err.code} for {method} {path}: {detail}")
         sys.exit(1)
+
+
+def ensure_push(bundle_id: str) -> None:
+    caps = call("GET", f"/bundleIds/{bundle_id}/bundleIdCapabilities?limit=50")["data"]
+    if any(c["attributes"].get("capabilityType") == "PUSH_NOTIFICATIONS" for c in caps):
+        return
+    call(
+        "POST",
+        "/bundleIdCapabilities",
+        {
+            "data": {
+                "type": "bundleIdCapabilities",
+                "attributes": {"capabilityType": "PUSH_NOTIFICATIONS"},
+                "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_id}}},
+            }
+        },
+        ok=(409,),
+    )
+    print("Turned on Push Notifications for the bundle ID.")
+
+
+def ensure_testers(app_id: str) -> None:
+    """An internal group that gets every build, with the account holder in it."""
+    groups = call("GET", f"/apps/{app_id}/betaGroups?limit=50")["data"]
+    group = next((g for g in groups if g["attributes"].get("isInternalGroup")), None)
+    if group is None:
+        group = call(
+            "POST",
+            "/betaGroups",
+            {
+                "data": {
+                    "type": "betaGroups",
+                    "attributes": {"name": "Feynest team", "isInternalGroup": True, "hasAccessToAllBuilds": True},
+                    "relationships": {"app": {"data": {"type": "apps", "id": app_id}}},
+                }
+            },
+        )["data"]
+        print("Made the internal TestFlight group Feynest team.")
+    in_group = {t["attributes"].get("email", "").lower() for t in call("GET", f"/betaGroups/{group['id']}/betaTesters?limit=200")["data"]}
+    users = call("GET", "/users?limit=200")["data"]
+    for user in users:
+        a = user["attributes"]
+        if "ACCOUNT_HOLDER" not in (a.get("roles") or []):
+            continue
+        email = (a.get("username") or "").lower()
+        if not email or email in in_group:
+            continue
+        call(
+            "POST",
+            "/betaTesters",
+            {
+                "data": {
+                    "type": "betaTesters",
+                    "attributes": {"email": email, "firstName": a.get("firstName") or "", "lastName": a.get("lastName") or ""},
+                    "relationships": {"betaGroups": {"data": [{"type": "betaGroups", "id": group["id"]}]}},
+                }
+            },
+            ok=(409,),
+        )
+        print("Added the account holder to the internal TestFlight group.")
 
 
 def main() -> None:
     bundle = os.environ["BUNDLE_ID"]
     q = urllib.parse.quote(bundle)
-    ids = call("GET", f"/bundleIds?filter[identifier]={q}&limit=5")["data"]
-    if not any(i["attributes"]["identifier"] == bundle for i in ids):
-        call("POST", "/bundleIds", {"data": {"type": "bundleIds", "attributes": {"identifier": bundle, "name": "Feynest", "platform": "IOS"}}})
+    ids = [i for i in call("GET", f"/bundleIds?filter[identifier]={q}&limit=5")["data"] if i["attributes"]["identifier"] == bundle]
+    if ids:
+        bundle_id = ids[0]["id"]
+    else:
+        bundle_id = call("POST", "/bundleIds", {"data": {"type": "bundleIds", "attributes": {"identifier": bundle, "name": "Feynest", "platform": "IOS"}}})["data"]["id"]
         print(f"Registered the bundle ID {bundle}.")
+    try:
+        ensure_push(bundle_id)
+    except SystemExit:
+        print("::warning::Couldn't turn on Push Notifications for the bundle ID; Xcode will try while signing.")
     apps = call("GET", f"/apps?filter[bundleId]={q}&limit=5")["data"]
     if not apps:
         print(
@@ -57,6 +127,10 @@ def main() -> None:
         )
         sys.exit(1)
     print(f"App Store Connect app found: {apps[0]['attributes'].get('name')} ({apps[0]['id']}).")
+    try:
+        ensure_testers(apps[0]["id"])
+    except SystemExit:
+        print("::warning::Couldn't set up the internal TestFlight group; add yourself in App Store Connect > TestFlight.")
 
 
 if __name__ == "__main__":

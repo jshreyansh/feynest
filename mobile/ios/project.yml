@@ -4,19 +4,17 @@ options:
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
-packages:
-  Supabase:
-    url: https://github.com/supabase/supabase-swift
-    from: 2.50.0
 targets:
   FeynestMobile:
     type: application
     platform: iOS
     sources:
       - FeynestMobile
-    dependencies:
-      - package: Supabase
-        product: Supabase
+    entitlements:
+      path: FeynestMobile/Resources/FeynestMobile.entitlements
+      properties:
+        # Xcode switches this to production when it signs for TestFlight.
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.feynest.mobile

@@ -3,22 +3,34 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// This phone's two keys, made once and kept in the Secure Enclave:
+/// This phone's keys. Two are made once and kept in the Secure Enclave:
 /// one to agree a key with the Mac, and one that can only sign after Face ID,
 /// which the Mac asks for before a risky allow. On the simulator, which has no
-/// Secure Enclave, they are ordinary keys in the keychain.
+/// Secure Enclave, they are ordinary keys in the keychain. A third, plain
+/// key signs the phone in to the relay.
 final class PhoneKeys {
     static let shared = PhoneKeys()
 
     private let agreeTag = "com.feynest.mobile.agree"
     private let faceIdTag = "com.feynest.mobile.faceid"
 
-    lazy var deviceId: String = {
-        if let id = Keychain.string("deviceId") { return id }
-        let id = UUID().uuidString.lowercased()
-        Keychain.set(id, for: "deviceId")
-        return id
+    private let relayTag = "com.feynest.mobile.relay"
+
+    /// The key this phone signs in to the Feynest relay with. Its id is the
+    /// SHA-256 of the public key, so the relay and the Mac can both check it.
+    lazy var relayKey: P256.Signing.PrivateKey = {
+        if let data = Keychain.data(self.relayTag), let key = try? P256.Signing.PrivateKey(rawRepresentation: data) { return key }
+        let key = P256.Signing.PrivateKey()
+        Keychain.set(key.rawRepresentation, for: self.relayTag)
+        return key
     }()
+
+    /// This phone's id, to the relay and to the Mac alike.
+    lazy var deviceId: String = Self.relayId(relayKey.publicKey)
+
+    static func relayId(_ key: P256.Signing.PublicKey) -> String {
+        Data(SHA256.hash(data: key.derRepresentation)).base64URL
+    }
 
     // MARK: Key agreement
 

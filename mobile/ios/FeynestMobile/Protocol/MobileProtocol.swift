@@ -6,9 +6,6 @@ import Foundation
 enum MobileProtocol {
     static let version = 1
     static let confirmWord = "confirm"
-    /// The Mac's channel, named by its relay secret from the pairing QR code.
-    static func macTopic(_ relaySecret: String) -> String { "feynest:r:\(relaySecret)" }
-
     static func pairingTranscript(macId: String, deviceId: String, agreeKey: String, faceIdKey: String) -> String {
         ["feynest-pair-v1", macId, deviceId, agreeKey, faceIdKey].joined(separator: "\n")
     }
@@ -249,27 +246,25 @@ enum Refusal {
     }
 }
 
-/// Where a Mac's relay lives: a Supabase project's URL and its public key.
-struct RelayConfig: Codable, Hashable {
-    var url: String
-    var key: String
-}
-
-/// What the pairing QR code on the Mac holds: a feynest://pair link.
+/// What the pairing QR code on the Mac holds: a feynest://pair link with the
+/// Mac's id and name, the pairing code, the Mac's room on the relay, a
+/// one-time invite into that room, and the relay's address.
 struct PairInvite: Hashable, Identifiable {
     var macId: String
     var macName: String
     var code: String
-    var relaySecret: String
-    var relay: RelayConfig
+    var roomId: String
+    var invite: String
+    var relayUrl: String
     var id: String { macId + code }
 
-    init(macId: String, macName: String, code: String, relaySecret: String, relay: RelayConfig) {
+    init(macId: String, macName: String, code: String, roomId: String, invite: String, relayUrl: String) {
         self.macId = macId
         self.macName = macName
         self.code = code
-        self.relaySecret = relaySecret
-        self.relay = relay
+        self.roomId = roomId
+        self.invite = invite
+        self.relayUrl = relayUrl
     }
 
     init?(url: URL) {
@@ -279,9 +274,13 @@ struct PairInvite: Hashable, Identifiable {
         func get(_ name: String) -> String { items.first { $0.name == name }?.value ?? "" }
         // The Mac writes the query the web way, where "+" is a space.
         let name = get("n").replacingOccurrences(of: "+", with: " ")
-        let invite = PairInvite(macId: get("m"), macName: name.isEmpty ? "Mac" : name, code: get("c"), relaySecret: get("t"), relay: RelayConfig(url: get("u"), key: get("k")))
-        guard !invite.macId.isEmpty, !invite.code.isEmpty, invite.relaySecret.count >= 32,
-              invite.relay.url.hasPrefix("https://"), URL(string: invite.relay.url)?.host != nil, !invite.relay.key.isEmpty else { return nil }
+        let invite = PairInvite(macId: get("m"), macName: name.isEmpty ? "Mac" : name, code: get("c"),
+                                roomId: get("r"), invite: get("t"), relayUrl: get("u"))
+        let urlSafe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        guard !invite.macId.isEmpty, !invite.code.isEmpty,
+              invite.roomId.count == 43, invite.roomId.unicodeScalars.allSatisfy(urlSafe.contains),
+              (16...128).contains(invite.invite.count),
+              invite.relayUrl.hasPrefix("https://"), URL(string: invite.relayUrl)?.host != nil else { return nil }
         self = invite
     }
 

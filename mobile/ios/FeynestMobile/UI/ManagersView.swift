@@ -56,7 +56,7 @@ struct ManagersView: View {
             .searchable(text: $query, prompt: "Search managers")
             .refreshable { await link.refresh() }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { ConnectionDot(connection: link.connection, macName: link.paired?.macName) }
+                ToolbarItem(placement: .topBarLeading) { ConnectionDot(connection: link.connection, macName: link.paired?.macName, macOnline: link.macOnline) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { showSettings = true }
                 }
@@ -111,6 +111,9 @@ struct ManagersView: View {
     private var emptyState: some View {
         if link.managers.isEmpty {
             switch link.connection {
+            case .live where !link.macOnline:
+                ContentUnavailableView("\(link.paired?.macName ?? "Your Mac") is away", systemImage: "laptopcomputer.slash",
+                                       description: Text("Open Feynest on your Mac. Anything you send now waits until it's back."))
             case .live:
                 ContentUnavailableView("No managers yet", systemImage: "person.2", description: Text("Managers you open on your Mac show up here."))
             case .connecting:
@@ -119,7 +122,7 @@ struct ManagersView: View {
                 ContentUnavailableView {
                     Label("Can't reach your Mac", systemImage: "wifi.exclamationmark")
                 } description: {
-                    Text("\(why) Check that Feynest is open on it.")
+                    Text(why)
                 } actions: {
                     Button("Try again") { Task { await link.refresh() } }.prominentButton()
                 }
@@ -203,6 +206,7 @@ private struct ManagerPreview: View {
 struct ConnectionDot: View {
     let connection: MacLink.Connection
     let macName: String?
+    var macOnline = true
 
     var body: some View {
         HStack(spacing: 6) {
@@ -214,7 +218,7 @@ struct ConnectionDot: View {
 
     private var color: Color {
         switch connection {
-        case .live: .green
+        case .live: macOnline ? .green : .orange
         case .connecting: .yellow
         case .failed: .red
         case .idle: .gray
@@ -223,7 +227,7 @@ struct ConnectionDot: View {
 
     private var label: String {
         switch connection {
-        case .live: "Connected to \(macName ?? "your Mac")"
+        case .live: macOnline ? "Connected to \(macName ?? "your Mac")" : "\(macName ?? "Your Mac") is away"
         case .connecting: "Connecting"
         case .failed: "Not connected"
         case .idle: "Not connected"

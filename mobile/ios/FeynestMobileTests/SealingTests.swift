@@ -70,14 +70,54 @@ final class SealingTests: XCTestCase {
 
     func testReadsTheMacsPairingLink() throws {
         // Made by pairInviteLink on the Mac.
-        let link = "feynest://pair?v=1&m=mac-1&n=Studio+Mac&c=ABCD-2345&t=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&u=https%3A%2F%2Fabc.supabase.co&k=sb_publishable_test"
+        let room = String(repeating: "R", count: 43)
+        let link = "feynest://pair?v=1&m=mac-1&n=Studio+Mac&c=ABCD-2345&r=\(room)&t=invite-token-from-the-mac-12345&u=https%3A%2F%2Ffeynest-relay.example.workers.dev"
         let invite = try XCTUnwrap(PairInvite(text: link))
         XCTAssertEqual(invite.macId, "mac-1")
         XCTAssertEqual(invite.macName, "Studio Mac")
         XCTAssertEqual(invite.code, "ABCD-2345")
-        XCTAssertEqual(invite.relay, RelayConfig(url: "https://abc.supabase.co", key: "sb_publishable_test"))
-        XCTAssertEqual(MobileProtocol.macTopic(invite.relaySecret), "feynest:r:" + String(repeating: "x", count: 43))
+        XCTAssertEqual(invite.roomId, room)
+        XCTAssertEqual(invite.invite, "invite-token-from-the-mac-12345")
+        XCTAssertEqual(invite.relayUrl, "https://feynest-relay.example.workers.dev")
         XCTAssertNil(PairInvite(text: link.replacingOccurrences(of: "https%3A", with: "http%3A")))
+        XCTAssertNil(PairInvite(text: link.replacingOccurrences(of: "r=\(room)", with: "r=short")))
         XCTAssertNil(PairInvite(text: "https://example.com/pair?m=mac-1"))
+    }
+
+    func testRelayAddressesAndHello() throws {
+        XCTAssertEqual(RelayProtocol.connectURL(relayUrl: "https://relay.example/", roomId: "abc")?.absoluteString, "wss://relay.example/v1/rooms/abc/connect")
+        XCTAssertNil(RelayProtocol.connectURL(relayUrl: "http://relay.example", roomId: "abc"))
+        XCTAssertEqual(RelayProtocol.helloSigningString(roomId: "room", role: "device", ts: 42), "feynest-relay-hello-v1\nroom\ndevice\n42")
+        // The relay checks raw r||s signatures over the hello with the SPKI key.
+        let key = P256.Signing.PrivateKey()
+        let message = Data(RelayProtocol.helloSigningString(roomId: "room", role: "device", ts: 42).utf8)
+        let raw = try key.signature(for: message).rawRepresentation
+        XCTAssertEqual(raw.count, 64)
+        XCTAssertTrue(key.publicKey.isValidSignature(try P256.Signing.ECDSASignature(rawRepresentation: raw), for: message))
+        // An id is SHA-256 of the SPKI key, base64url with no padding: 43 characters.
+        let id = PhoneKeys.relayId(key.publicKey)
+        XCTAssertEqual(id.count, 43)
+        XCTAssertFalse(id.contains("=") || id.contains("+") || id.contains("/"))
+    }
+
+    func testRelayIdMatchesTheMac() throws {
+        // Made with relayIdFor on the Mac (electron/mobile-bridge/relay-identity.ts) for this key.
+        let scalar = Data(hex: "dcb9f25dd11977a85711c0021b51a6202b0d0f65e575948f968a43f5c4c497f8")
+        let key = try P256.Signing.PrivateKey(rawRepresentation: scalar)
+        XCTAssertEqual(key.publicKey.derRepresentation.base64URL, "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVGDqlTmsx9UV-SOu6PlfrEgtA4NtKW1zy05vBEqu7EWYLc44jxBPHxjtLVsrX6wmciXR287WQpW4GNdy1PA8Gg")
+        XCTAssertEqual(PhoneKeys.relayId(key.publicKey), "xs0bq3yBwUArs8Jh233KcJ2y4fJuolev9UDs3FCUVVA")
+    }
+}
+
+private extension Data {
+    init(hex: String) {
+        var bytes = [UInt8]()
+        var i = hex.startIndex
+        while i < hex.endIndex {
+            let j = hex.index(i, offsetBy: 2)
+            bytes.append(UInt8(hex[i..<j], radix: 16)!)
+            i = j
+        }
+        self.init(bytes)
     }
 }

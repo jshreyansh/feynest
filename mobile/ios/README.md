@@ -19,7 +19,7 @@ The phone only asks; the Mac decides.
 - Deletes, pushes to main, deploys, payments, messages and secrets need Face ID: a Secure Enclave key signs that one request, and the Mac checks the signature.
 - Secret questions are answered on the Mac.
 - There is no command for permission modes or settings.
-- Everything after pairing is sealed end to end (P-256 + HKDF + AES-GCM). The relay only passes sealed boxes and stores nothing.
+- Everything after pairing is sealed end to end (P-256 + HKDF + AES-GCM). The relay only passes sealed boxes, and keeps them for a week at most while a side is away.
 
 ## Install it
 
@@ -40,8 +40,8 @@ Pick your team under Signing & Capabilities and run it on your iPhone (Face ID a
 
 No account. On the Mac: Feynest Settings > Phone, turn on Phone access, then Pair a phone. It shows a QR code and a code like `ABCD-2345`, good once for five minutes. Scan the QR code with the iPhone camera (it opens Feynest) or with Scan in the app, check the code matches, and tap Pair.
 
-The QR code is a `feynest://pair` link with the Mac's id, the pairing code, the relay's address and public key, and the Mac's relay secret, which names its channel. The code then proves both sides: the phone sends an HMAC of its keys with the code, and the Mac answers with an HMAC of its own key.
+The QR code is a `feynest://pair` link with the Mac's id, the pairing code, the Mac's room on the relay, a one-time invite into that room (10 minutes), and the relay's address. The code then proves both sides: the phone sends an HMAC of its keys with the code, and the Mac answers with an HMAC of its own key.
 
 ## The relay
 
-A Supabase project used only for Realtime broadcast: no tables, no accounts. The Mac's channel is named by its random relay secret, and everything after pairing is sealed, so the relay only ever carries locked boxes. The Mac's built-in relay is in `electron/mobile-bridge/relay-config.ts`; `FEYNEST_RELAY_URL` and `FEYNEST_RELAY_KEY` point it elsewhere. The phone learns the relay from the QR code.
+The Feynest relay (`relay/`, on Cloudflare Workers and Durable Objects). Each Mac has a room, named by the hash of its relay key; the phone joins with the invite from the QR code and signs in with its own key after that. The relay keeps a short queue for whoever is away and wakes the phone with an Apple push whose words are fixed ("A manager needs your yes"), so no message text reaches Apple. The Mac's relay is in `electron/mobile-bridge/relay-config.ts`; `FEYNEST_RELAY_URL` points it elsewhere. The phone learns the relay from the QR code.

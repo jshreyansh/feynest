@@ -10,7 +10,7 @@ struct SettingsView: View {
             Form {
                 Section("Mac") {
                     LabeledContent("Paired with", value: model.link.paired?.macName ?? "None")
-                    LabeledContent("Status") { ConnectionDot(connection: model.link.connection, macName: statusWord) }
+                    LabeledContent("Status") { ConnectionDot(connection: model.link.connection, macName: statusWord, macOnline: model.link.macOnline) }
                     Button("Unpair this phone", role: .destructive) { confirmUnpair = true }
                 }
 

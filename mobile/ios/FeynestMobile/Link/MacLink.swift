@@ -3,13 +3,13 @@ import Foundation
 import Observation
 import UIKit
 
-/// The Mac this phone is paired with: its id, its public key, and where its relay is.
+/// The Mac this phone is paired with: its id, its public key, and its room on the relay.
 struct PairedMac: Codable, Hashable {
     var macId: String
     var macName: String
     var macAgreeKey: String
-    var relaySecret: String
-    var relay: RelayConfig
+    var roomId: String
+    var relayUrl: String
 }
 
 /// One manager's chat as the phone holds it.
@@ -32,12 +32,16 @@ final class MacLink {
     private(set) var managers: [MobileManager] = []
     private(set) var chats: [String: ChatState] = [:]
     private(set) var asks: [MobileAsk] = []
+    /// Whether the Mac is connected to the relay right now. Messages sent while
+    /// it's away wait on the relay until it's back.
+    private(set) var macOnline = false
     /// A short line for the person when the Mac said no, cleared once seen.
     var notice: String?
 
     @ObservationIgnored private var relay: Relay?
     @ObservationIgnored private var key: SymmetricKey?
     @ObservationIgnored private var pairingWaiter: CheckedContinuation<MobileWire, Error>?
+    @ObservationIgnored private var pushToken: String?
     @ObservationIgnored private var voiceWaiters: [String: CheckedContinuation<(readBack: String, token: String), Error>] = [:]
     private let keys = PhoneKeys.shared
 
@@ -47,21 +51,57 @@ final class MacLink {
         }
     }
 
+    /// Opens this Mac's room on the relay. With an invite, the room adds this phone.
+    private func openRelay(relayUrl: String, roomId: String, invite: String?) throws -> Relay {
+        let relay = try Relay(
+            relayUrl: relayUrl, roomId: roomId, invite: invite, key: keys.relayKey,
+            onWire: { [weak self] wire in self?.receive(wire) },
+            onState: { [weak self] state in self?.relayChanged(state) },
+            onMacOnline: { [weak self] online in self?.macOnline = online }
+        )
+        if let pushToken { relay.setPushToken(pushToken, sandbox: Self.pushSandbox) }
+        relay.start()
+        return relay
+    }
+
+    private func relayChanged(_ state: Relay.State) {
+        switch state {
+        case .connecting: if paired != nil, connection != .live { connection = .connecting }
+        case .live: if paired != nil { connection = .live }
+        case .stopped: if paired != nil { connection = .idle }
+        case .refused(let why):
+            if pairingWaiter != nil { failPairing(LinkError.pairing(why)) } else { connection = .failed(why) }
+        }
+    }
+
+    // MARK: Apple push
+
+    /// Debug builds from Xcode get Apple's test push service; TestFlight and the App Store get the real one.
+    #if DEBUG
+    static let pushSandbox = true
+    #else
+    static let pushSandbox = false
+    #endif
+
+    /// Apple gave this phone a push address. The relay keeps it so the Mac can wake the phone.
+    func setPushToken(_ token: String) {
+        pushToken = token
+        relay?.setPushToken(token, sandbox: Self.pushSandbox)
+    }
+
     // MARK: Pairing
 
     /// Pairs with the Mac whose QR code the person scanned in Feynest's Settings > Phone.
     func pair(with mac: PairInvite) async throws {
         let code = Sealing.normaliseCode(mac.code)
         guard code.count == 9 else { throw LinkError.pairing("That QR code isn't a Feynest pairing code. Make a new one on your Mac.") }
-        let client = try RelayClients.client(for: mac.relay)
         // A new pairing replaces the old one.
-        await self.relay?.stop()
+        self.relay?.stop()
         self.relay = nil
         self.key = nil
         if paired != nil { connection = .idle }
 
-        let relay = Relay(client: client, relaySecret: mac.relaySecret)
-        try await relay.start { [weak self] wire in Task { @MainActor in self?.receive(wire) } }
+        let relay = try openRelay(relayUrl: mac.relayUrl, roomId: mac.roomId, invite: mac.invite)
         self.relay = relay
 
         let deviceId = keys.deviceId
@@ -74,28 +114,30 @@ final class MacLink {
         do {
             reply = try await withCheckedThrowingContinuation { cont in
                 pairingWaiter = cont
-                Task { do { try await relay.send(request) } catch { self.failPairing(error) } }
+                do { try relay.send(request) } catch { self.failPairing(error) }
                 Task {
                     try? await Task.sleep(for: .seconds(20))
                     self.failPairing(LinkError.pairing("Your Mac didn't answer. Check that Feynest is open, Phone access is on, and the code is still showing."))
                 }
             }
         } catch {
-            await relay.stop()
+            relay.stop()
             self.relay = nil
             throw error
         }
 
         guard reply.ok == true, let macAgreeKey = reply.macAgreeKey, let macProof = reply.proof else {
-            await relay.stop()
+            relay.stop()
+            self.relay = nil
             throw LinkError.pairing(Self.pairingWords(reply.reason))
         }
         let expected = Sealing.hmac(code: code, message: MobileProtocol.pairingReplyTranscript(macId: mac.macId, deviceId: deviceId, macAgreeKey: macAgreeKey))
         guard expected == macProof else {
-            await relay.stop()
+            relay.stop()
+            self.relay = nil
             throw LinkError.pairing("That reply didn't come from the Mac showing this code, so I didn't pair.")
         }
-        let paired = PairedMac(macId: mac.macId, macName: mac.macName, macAgreeKey: macAgreeKey, relaySecret: mac.relaySecret, relay: mac.relay)
+        let paired = PairedMac(macId: mac.macId, macName: mac.macName, macAgreeKey: macAgreeKey, roomId: mac.roomId, relayUrl: mac.relayUrl)
         if let data = try? JSONEncoder().encode(paired) { Keychain.set(data, for: "pairedMac") }
         UserDefaults.standard.set(0, forKey: "seq.\(mac.macId)")
         self.paired = paired
@@ -119,7 +161,7 @@ final class MacLink {
     }
 
     func unpair() async {
-        await relay?.stop()
+        relay?.stop()
         relay = nil
         key = nil
         Keychain.remove("pairedMac")
@@ -138,11 +180,9 @@ final class MacLink {
         connection = .connecting
         do {
             try deriveKey()
-            let client = try RelayClients.client(for: paired.relay)
-            let relay = Relay(client: client, relaySecret: paired.relaySecret)
-            try await relay.start { [weak self] wire in Task { @MainActor in self?.receive(wire) } }
-            self.relay = relay
-            connection = .live
+            relay?.stop()
+            relay = try openRelay(relayUrl: paired.relayUrl, roomId: paired.roomId, invite: nil)
+            // Held until the room lets the phone in, then sent.
             greet()
         } catch {
             connection = .failed("Can't reach your Mac right now.")
@@ -150,7 +190,7 @@ final class MacLink {
     }
 
     func disconnect() async {
-        await relay?.stop()
+        relay?.stop()
         relay = nil
         if paired != nil { connection = .idle }
     }
@@ -246,7 +286,7 @@ final class MacLink {
         do {
             let box = try Sealing.seal(try JSONEncoder().encode(envelope), key: key)
             let wire = MobileWire.command(from: keys.deviceId, box: box)
-            Task { do { try await relay.send(wire) } catch { await MainActor.run { self.connection = .failed("Can't reach your Mac right now.") } } }
+            try relay.send(wire)
         } catch {
             notice = "Something went wrong sending that."
         }

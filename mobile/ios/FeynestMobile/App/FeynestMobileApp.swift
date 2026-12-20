@@ -1,7 +1,43 @@
 import SwiftUI
+import UserNotifications
+
+/// Apple push: the relay wakes the phone with a short, fixed line ("A manager
+/// needs your yes") when the Mac has something for it. The words of a message
+/// never go through Apple.
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// Set by the app model; gets the push address as hex.
+    @MainActor static var onPushToken: ((String) -> Void)?
+    @MainActor static var lastToken: String?
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        Task { @MainActor in
+            AppDelegate.lastToken = hex
+            AppDelegate.onPushToken?(hex)
+        }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+
+    /// While the app is open it's already connected, so a push would only repeat what's on screen.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        []
+    }
+
+    @MainActor static func askForPush() async {
+        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        if granted { UIApplication.shared.registerForRemoteNotifications() }
+    }
+}
 
 @main
 struct FeynestMobileApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
