@@ -1,6 +1,8 @@
+import type { ChatTranscript } from "../../shared/chat-transcript";
 import type { CanvasTerminalItem } from "../components/sessionPanelModel";
 import { filterChatHistory, typedText, type ChatHistoryEntry } from "./chatHistoryModel";
 import { filterLiveTerminals } from "./liveSessionsModel";
+import { settingsView } from "./chat/composerSettingsModel";
 
 /**
  * The list beside the open chat: every chat on the workdesk, grouped by
@@ -210,4 +212,106 @@ export function loadChatOpened(): Record<string, number> {
 }
 export function saveChatOpened(value: Record<string, number>): void {
   try { globalThis.localStorage?.setItem(OPENED_KEY, JSON.stringify(value)); } catch { /* Keep stamps for this run if storage is unavailable. */ }
+}
+
+/** Compact relative time for thread tiles: "now", "2m", "3h", "Fri", or "Dec 12". */
+export function threadAge(iso: string | undefined, nowMs = Date.now()): string {
+  if (!iso) return "";
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return "";
+  const diffMs = Math.max(0, nowMs - at);
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return "now";
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  const d = new Date(at);
+  if (diffMs < 7 * 86_400_000) return d.toLocaleDateString([], { weekday: "short" });
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+/** Formats a raw model id into a concise display label for a thread tile. */
+export function formatShortModel(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let s = raw.trim();
+  if (!s) return null;
+  // Strip provider prefixes like "anthropic/", "openai/", "google/"
+  const slash = s.lastIndexOf("/");
+  if (slash >= 0 && slash < s.length - 1) s = s.slice(slash + 1);
+  // Strip trailing date stamps like -20250929 or @20250929
+  s = s.replace(/[-@]\d{8}$/, "");
+  const claude = s.match(/^claude-(opus|sonnet|haiku)-(\d+)(?:[-.](\d+))?/i);
+  if (claude) {
+    const family = claude[1][0].toUpperCase() + claude[1].slice(1).toLowerCase();
+    const ver = claude[3] ? `${claude[2]}.${claude[3]}` : claude[2];
+    return `${family} ${ver}`;
+  }
+  const gpt = s.match(/^gpt-([\d.]+)(?:-(.+))?$/i);
+  if (gpt) {
+    const tail = gpt[2]
+      ? ` ${gpt[2].split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ")}`
+      : "";
+    return `GPT-${gpt[1]}${tail}`;
+  }
+  const gemini = s.match(/^gemini-([\d.]+)-([a-z]+)(?:-([a-z]+))?/i);
+  if (gemini) {
+    const tier = gemini[2][0].toUpperCase() + gemini[2].slice(1).toLowerCase();
+    const extra = gemini[3] && gemini[3].toLowerCase() !== "preview" ? ` ${gemini[3][0].toUpperCase() + gemini[3].slice(1).toLowerCase()}` : "";
+    return `Gemini ${gemini[1]} ${tier}${extra}`;
+  }
+  return s;
+}
+
+/** Resolves the concise model (or fallback agent) label shown on a thread tile's second line. */
+export function threadModelLabel(input: {
+  transcript?: Pick<ChatTranscript, "capabilities" | "settings" | "model"> | null;
+  fallbackAgent?: string | null;
+}): string {
+  const { transcript, fallbackAgent } = input;
+  if (transcript) {
+    const view = settingsView(transcript);
+    const activeId = transcript.model ?? transcript.settings.model ?? null;
+    if (activeId) {
+      const matched = view?.models.find((m) => m.id === activeId);
+      if (matched) return matched.short || matched.label;
+      const formatted = formatShortModel(activeId);
+      if (formatted) return formatted;
+    }
+    if (view?.model) return view.model.short || view.model.label;
+  }
+  return fallbackAgent?.trim() || "";
+}
+
+/** Last meaningful assistant (or user) text line from a live transcript, for thread tile previews. */
+export function threadLastSnippet(transcript?: Pick<ChatTranscript, "messages"> | null, max = 96): string | null {
+  if (!transcript?.messages?.length) return null;
+  for (let i = transcript.messages.length - 1; i >= 0; i--) {
+    const m = transcript.messages[i];
+    let raw = "";
+    if (m.role === "assistant") {
+      raw = m.parts
+        .filter((p): p is Extract<(typeof m.parts)[number], { type: "text" }> => p.type === "text" && typeof p.text === "string")
+        .map((p) => p.text)
+        .join(" ");
+    } else if (m.role === "user") {
+      raw = m.text;
+    }
+    const clean = raw.replace(/\s+/g, " ").trim();
+    if (clean) return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
+  }
+  return null;
+}
+
+/** Resolves the best last-activity ISO timestamp for a live thread. */
+export function threadLastActivityAt(
+  activityAt: string | undefined,
+  transcript?: Pick<ChatTranscript, "messages"> | null,
+): string | undefined {
+  if (activityAt) return activityAt;
+  if (!transcript?.messages?.length) return undefined;
+  for (let i = transcript.messages.length - 1; i >= 0; i--) {
+    const m = transcript.messages[i];
+    if ("at" in m && typeof m.at === "string" && m.at) return m.at;
+  }
+  return undefined;
 }

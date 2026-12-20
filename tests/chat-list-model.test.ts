@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildChatList, liveDot, matchRanges, partitionStarredLive, searchChats } from "../src/toolbar/chatListModel";
+import { buildChatList, formatShortModel, liveDot, matchRanges, partitionStarredLive, searchChats, threadAge, threadLastActivityAt, threadLastSnippet, threadModelLabel } from "../src/toolbar/chatListModel";
 import { AUTO_SETTLE_DAYS, canSettleChat, isChatSettled, loadSettledChats, normalizeSettledChats, reconcileSettledChats, saveSettledChats, settleChat } from "../src/toolbar/chatSettleModel";
 import type { CanvasTerminalItem } from "../src/components/sessionPanelModel";
 import type { ChatHistoryEntry } from "../src/toolbar/chatHistoryModel";
@@ -253,4 +253,51 @@ test("settled persistence is isolated by workdesk and tolerates malformed or blo
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
+});
+
+test("threadAge formats recent times as now/minutes/hours and older times cleanly", () => {
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  assert.equal(threadAge(undefined, now), "");
+  assert.equal(threadAge("not-a-date", now), "");
+  assert.equal(threadAge("2026-12-20T11:59:40Z", now), "now");
+  assert.equal(threadAge("2026-12-20T11:48:00Z", now), "12m");
+  assert.equal(threadAge("2026-12-20T09:00:00Z", now), "3h");
+  assert.ok(threadAge("2026-12-18T12:00:00Z", now).length > 0);
+  assert.ok(threadAge("2026-11-01T12:00:00Z", now).length > 0);
+});
+
+test("formatShortModel and threadModelLabel resolve concise model names and fallback cleanly", () => {
+  assert.equal(formatShortModel("claude-opus-5-5-20261101"), "Opus 5.5");
+  assert.equal(formatShortModel("anthropic/claude-sonnet-4-6"), "Sonnet 4.6");
+  assert.equal(formatShortModel("gpt-5.4"), "GPT-5.4");
+  assert.equal(formatShortModel("openai/gpt-5.3-codex"), "GPT-5.3 Codex");
+  assert.equal(formatShortModel("gemini-3.1-pro-preview"), "Gemini 3.1 Pro");
+  assert.equal(formatShortModel("o4-mini"), "o4-mini");
+  assert.equal(
+    threadModelLabel({
+      transcript: {
+        model: "claude-opus-5-5",
+        settings: { model: null, effort: null, mode: null },
+        capabilities: {
+          models: [{ id: "claude-opus-5-5", label: "Claude Opus 5.5", short: "Opus 5.5", efforts: [] }],
+          modes: [],
+        },
+      },
+      fallbackAgent: "Claude Code",
+    }),
+    "Opus 5.5",
+  );
+  assert.equal(threadModelLabel({ transcript: null, fallbackAgent: "Codex" }), "Codex");
+});
+
+test("threadLastSnippet and threadLastActivityAt pull the latest reply text and timestamp", () => {
+  const transcript = {
+    messages: [
+      { id: "m1", role: "user" as const, text: "Check mobile PRs", at: "2026-12-20T10:00:00Z" },
+      { id: "m2", role: "assistant" as const, parts: [{ type: "text" as const, key: "p1", done: true, text: "All three PRs merged cleanly.\nReady for review." }] },
+    ],
+  };
+  assert.equal(threadLastSnippet(transcript), "All three PRs merged cleanly. Ready for review.");
+  assert.equal(threadLastActivityAt(undefined, transcript), "2026-12-20T10:00:00Z");
+  assert.equal(threadLastActivityAt("2026-12-20T11:00:00Z", transcript), "2026-12-20T11:00:00Z");
 });

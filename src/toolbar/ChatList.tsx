@@ -3,8 +3,7 @@ import { isPlainTitle } from "../components/sessionPanelModel";
 import { agentNames, agentsIn } from "../tasks/agentNames";
 import { FolderAddMenu } from "./FolderAddMenu";
 import { openFileInView } from "../actions/openSession";
-import { useWorktreeDiff } from "../hooks/useWorktreeDiff";
-import { openFolderTool, folderToolId, parseFolderToolId, type FolderToolKind } from "../actions/folderTools";
+import { openFolderTool, parseFolderToolId, type FolderToolKind } from "../actions/folderTools";
 import {
   allocateWorktreePort,
   normalizeFolderKey,
@@ -44,11 +43,11 @@ import { useArtifactCount } from "../stores/artifactsStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useProjectStore } from "../stores/projectStore";
 import { agentIcon } from "./agentIcons";
-import { chatTitle, stamp, type ChatHistoryEntry } from "./chatHistoryModel";
+import { chatTitle, duration, stamp, type ChatHistoryEntry } from "./chatHistoryModel";
 import { groupContentMatches, searchFiles, type ContentFileGroup, type FileSearchFolder, type FileSearchHit } from "./fileSearchModel";
 import { useFileRevealStore } from "../stores/fileRevealStore";
 import { useWorktreeFilesStore } from "../stores/worktreeFilesStore";
-import { buildChatList, folderDot, liveDot, liveStatus, loadChatOpened, saveChatOpened, matchRanges, partitionStarredLive, searchChats, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
+import { buildChatList, folderDot, liveDot, liveStatus, loadChatOpened, saveChatOpened, matchRanges, partitionStarredLive, searchChats, threadAge, threadLastActivityAt, threadLastSnippet, threadModelLabel, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
 import { WorkdeskMenu } from "./WorkdeskMenu";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useNotificationStore } from "../stores/notificationStore";
@@ -422,8 +421,9 @@ export function ChatList() {
     const project = projects.find((p) => p.path === navRequest.path || p.worktrees.some((w) => w.path === navRequest.path));
     useChatDockStore.getState().requestNavSection(null);
     if (!project) return;
-    setSection({ key: project.id, kind: navRequest.kind });
+    setSection(null);
     setOpenState(Object.fromEntries(projects.map((p) => [p.id, p.id === project.id])));
+    openFolderTool({ kind: navRequest.kind, path: navRequest.path });
   }, [navRequest, projects]);
   const isOpen = (folder: ChatListFolder) => openState[folder.key] ?? defaultOpen(folder);
 
@@ -652,7 +652,7 @@ export function ChatList() {
                       }}
                     />
                   )}
-                  {(visibleLive.length > 0 || settledCount > 0) && <div className="tc-eyebrow px-2 pb-0.5 pt-2">{t.nav_chats}</div>}
+                  {(visibleLive.length > 0 || settledCount > 0) && <div className="tc-eyebrow px-2 pb-1 pt-2">{t.nav_chats}</div>}
                   {(() => {
                     const { starred, rest } = partitionStarredLive(visibleLive);
                     const renderLiveRow = (item: (typeof folder.live)[number], compact = false) => {
@@ -663,29 +663,54 @@ export function ChatList() {
                       const word = workingWord(transcript ? turnSeed(transcript) : item.turnStartedAt ?? item.terminalId, t.chat_working_words);
                       const taskText = detail?.task ? `T-${detail.task.n} · ${detail.part?.text ?? detail.task.title} · ${item.worktreeName}` : "";
                       const doneText = detail?.task?.report?.summary || detail?.task?.title;
-                      const secondLine = item.state === "attention" && detail?.ask
+                      const customId = customAgentIds.get(item.terminalId);
+                      const customAgent = customId ? customAgents.find((a) => a.id === customId) : undefined;
+                      const fallbackAgent = customAgent?.name ?? findAgentAdapter(type)?.displayName ?? type;
+                      const modelLabel = threadModelLabel({ transcript, fallbackAgent });
+                      const snippet = doneText || threadLastSnippet(transcript);
+                      const activityAt = threadLastActivityAt(item.activityAt, transcript);
+                      const ageText = threadAge(activityAt, now);
+                      const statusContent = item.state === "attention" && detail?.ask
                         ? <span className="truncate text-[var(--amber)]">{rowAskText(detail.ask, t)}</span>
                         : item.state === "active"
-                          ? <><span className="tc-working-shimmer shrink-0">{word}</span><span className="truncate">{[item.currentTool, taskText].filter(Boolean).join(" · ")}</span></>
-                          : item.state === "done" && doneText
-                            ? <><span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)] px-1.5 text-[10.5px] font-semibold text-[var(--green)]">{t.nav_row_done}</span><span className="truncate">{doneText}</span></>
-                            : null;
+                          ? <><span className="tc-working-shimmer shrink-0">{word}</span>{([item.currentTool, taskText].filter(Boolean).length > 0) && <span className="truncate">{[item.currentTool, taskText].filter(Boolean).join(" · ")}</span>}</>
+                          : !compact && item.state === "done"
+                            ? <><span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)] px-1.5 text-[10px] font-semibold text-[var(--green)]">{t.nav_row_done}</span>{snippet && <span className="truncate">{snippet}</span>}</>
+                            : snippet
+                              ? <span className="truncate">{snippet}</span>
+                              : item.worktreeName && item.worktreeName !== folder.name && item.worktreeName !== "main"
+                                ? <span className="truncate">{item.worktreeName}</span>
+                                : null;
+                      const secondLine = (
+                        <>
+                          <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center [&>*]:!h-3 [&>*]:!w-3">
+                            {renderAgentMark(type, item.terminalId, item.title)}
+                          </span>
+                          {modelLabel && (
+                            <span className={`shrink-0 truncate max-w-[120px] ${compact ? "text-[var(--text-muted)]" : "font-medium text-[var(--text-secondary)]"}`}>
+                              {modelLabel}
+                            </span>
+                          )}
+                          {modelLabel && statusContent && <span aria-hidden="true" className="shrink-0 opacity-50">·</span>}
+                          {statusContent}
+                        </>
+                      );
                       const loc = terminalLocations.get(item.terminalId);
                       const starMark = item.starred ? (
                         <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.8" className="shrink-0 text-[var(--amber)]" aria-hidden="true">
                           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                         </svg>
                       ) : null;
-                      const trailing = <span className={`inline-flex shrink-0 items-center gap-1.5 ${!compact && canSettleChat(item) ? "group-hover:invisible group-focus-within:invisible" : ""}`}>{starMark}<span className="text-[11px] text-[var(--text-muted)]">{item.activityAt ? stamp(item.activityAt) : ""}</span></span>;
+                      const trailing = <span className={`inline-flex shrink-0 items-center gap-1.5 ${!compact && canSettleChat(item) ? "group-hover:invisible group-focus-within:invisible" : ""}`}>{starMark}<span className="tabular-nums text-[11px] text-[var(--text-muted)]">{ageText}</span></span>;
                       return (
                         <div key={item.terminalId} className="group relative">
                           <NavRow
                             small
                             dim={compact}
-                            icon={compact ? renderAgentMark(type, item.terminalId, item.title) : state ? <Dot kind={state} /> : <span className="h-1.5 w-1.5 rounded-full border border-[var(--text-muted)] opacity-40" />}
-                            secondLine={!compact && secondLine ? <><span className="inline-flex h-[11px] w-[11px] shrink-0 items-center justify-center [&>*]:!h-[11px] [&>*]:!w-[11px]">{renderAgentMark(type, item.terminalId, item.title)}</span>{secondLine}</> : undefined}
+                            icon={state ? <Dot kind={state} /> : <span className="h-1.5 w-1.5 rounded-full border border-[var(--text-muted)] opacity-45" />}
+                            secondLine={secondLine}
                             label={isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title}
-                            title={item.locationLabel}
+                            title={[item.locationLabel, modelLabel, activityAt ? new Date(activityAt).toLocaleString() : ""].filter(Boolean).join(" · ")}
                             selected={focusedId === item.terminalId}
                             trailing={trailing}
                             onClick={() => openLive(item.terminalId)}
@@ -710,7 +735,7 @@ export function ChatList() {
                         {!compact && canSettleChat(item) && (
                           <button type="button" title={t.nav_row_settle} aria-label={t.nav_row_settle_chat(item.title)}
                             onClick={() => settleLive(item.terminalId)}
-                            className="tc-sq-sm absolute right-1 top-1 inline-flex h-5 items-center bg-[var(--surface)] px-1.5 text-[11px] text-[var(--text-muted)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100">
+                            className="tc-sq-sm absolute right-1.5 top-1.5 inline-flex h-5 items-center bg-[var(--surface)] px-1.5 text-[11px] text-[var(--text-muted)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100">
                             {t.nav_row_settle}
                           </button>
                         )}
@@ -718,7 +743,7 @@ export function ChatList() {
                       );
                     };
                     return (
-                      <>
+                      <div className="flex flex-col gap-0.5">
                         {starred.map((item) => renderLiveRow(item))}
                         {starred.length > 0 && (rest.length > 0 || settledCount > 0) && (
                           <div role="separator" className="my-1 border-t border-[var(--border)]" />
@@ -737,25 +762,53 @@ export function ChatList() {
                           </button>
                         )}
                         {settledOpen && settledLive.map((item) => renderLiveRow(item, true))}
-                      </>
+                      </div>
                     );
                   })()}
-                  {shownPast.map((entry) => (
-                    <NavRow
-                      key={entry.sessionId}
-                      small
-                      dim
-                      icon={<Dot kind={liveStatus({ state: "done", activityAt: entry.lastActivityAt }, opened[openedKey(`past:${entry.sessionId}`)]) ?? "done"} />}
-                      label={pastTitle(entry, t)}
-                      trailing={<span className="shrink-0 text-[11px] text-[var(--text-muted)]">{stamp(entry.lastActivityAt)}</span>}
-                      selected={readingSession === entry.sessionId}
-                      onClick={() => openPast(entry)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setChatMenu({ kind: "past", x: e.clientX, y: e.clientY, entry });
-                      }}
-                    />
-                  ))}
+                  {shownPast.length > 0 && (
+                    <div className="mt-0.5 flex flex-col gap-0.5">
+                      {shownPast.map((entry) => {
+                        const providerName = findAgentAdapter(entry.provider)?.displayName ?? entry.provider;
+                        const dur = duration(entry.startedAt, entry.lastActivityAt);
+                        const metaParts = [
+                          entry.estimatedMessageCount > 0 ? `${entry.estimatedMessageCount} msgs` : null,
+                          dur,
+                        ].filter(Boolean);
+                        const pastSecondLine = (
+                          <>
+                            <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center [&>*]:!h-3 [&>*]:!w-3">
+                              {renderAgentMark(entry.provider)}
+                            </span>
+                            <span className="shrink-0 truncate max-w-[120px]">{providerName}</span>
+                            {metaParts.length > 0 && (
+                              <>
+                                <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
+                                <span className="truncate">{metaParts.join(" · ")}</span>
+                              </>
+                            )}
+                          </>
+                        );
+                        return (
+                          <NavRow
+                            key={entry.sessionId}
+                            small
+                            dim
+                            icon={<Dot kind={liveStatus({ state: "done", activityAt: entry.lastActivityAt }, opened[openedKey(`past:${entry.sessionId}`)]) ?? "done"} />}
+                            secondLine={pastSecondLine}
+                            label={pastTitle(entry, t)}
+                            title={[providerName, entry.lastActivityAt ? new Date(entry.lastActivityAt).toLocaleString() : ""].filter(Boolean).join(" · ")}
+                            trailing={<span className="shrink-0 tabular-nums text-[11px] text-[var(--text-muted)]">{threadAge(entry.lastActivityAt, now)}</span>}
+                            selected={readingSession === entry.sessionId}
+                            onClick={() => openPast(entry)}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              setChatMenu({ kind: "past", x: e.clientX, y: e.clientY, entry });
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
                   {project && git && (
                     <Worktrees
                       project={project}
@@ -1426,24 +1479,24 @@ function NavRow({
       title={title}
       onClick={onClick}
       onContextMenu={onContextMenu}
-      className={`tc-sq-ctl flex ${secondLine ? "min-h-[44px] py-1.5" : small ? "h-7" : "h-8"} w-full items-center gap-2.5 px-2 text-left transition-colors duration-instant ${
+      className={`tc-sq-ctl flex ${secondLine ? "min-h-[48px] py-1.5" : small ? "h-7" : "h-8"} w-full items-center gap-2.5 px-2 text-left transition-colors duration-instant ${
         selected ? "bg-[var(--surface-hover)]" : "hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)]"
       }`}
     >
-      <span className={`flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-muted)] ${secondLine ? "self-start" : ""}`}>{icon}</span>
+      <span className={`flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-muted)] ${secondLine ? "mt-[2px] self-start" : ""}`}>{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
-          <span className={`min-w-0 flex-1 truncate ${small ? "text-[12.5px]" : "text-[13px]"} ${dim ? "text-[var(--text-muted)]" : selected || !small || secondLine ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{label}</span>
+          <span className={`min-w-0 flex-1 truncate ${small ? "text-[12.5px]" : "text-[13px]"} ${secondLine && !dim ? "font-medium" : ""} ${dim ? "text-[var(--text-muted)]" : selected || !small || secondLine ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{label}</span>
           {trailing}
         </span>
-        {secondLine && <span className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11.5px] text-[var(--text-muted)]">{secondLine}</span>}
+        {secondLine && <span className="mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] leading-[15px] text-[var(--text-muted)]">{secondLine}</span>}
       </span>
     </button>
   );
 }
 
 /** Which of a folder's own lists is unfolded in the navigator. */
-type FolderSection = "files" | "changes" | "actions";
+type FolderSection = "actions";
 
 function Chevron({ open }: { open: boolean }) {
   return (
@@ -1453,51 +1506,7 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-/** A folder's changed files, under its Changes: one opens its diff in the pane (a tab in the grid). */
-function ChangedFiles({ path, openTool }: { path: string; openTool: string | null }) {
-  const t = useT();
-  const { fileDiffs, loading } = useWorktreeDiff(path);
-  const note = (text: string) => <div className="py-1 pl-9 pr-2 text-[12px] text-[var(--text-muted)]">{text}</div>;
-  if (fileDiffs.length === 0) return note(loading ? t.loading : t.nav_no_changes);
-  return (
-    <div className="flex flex-col gap-px pl-3">
-      {fileDiffs.map((fd) => {
-        const name = fd.file.name;
-        const tool = { kind: "changes" as const, path, focus: name };
-        return (
-          <NavRow
-            key={name}
-            small
-            icon={
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-                <path d="M4 1.75h5l3 3v9.5H4z" />
-              </svg>
-            }
-            label={name.split("/").pop() ?? name}
-            title={name}
-            selected={openTool === folderToolId(tool)}
-            onClick={() => openFolderTool(tool)}
-            trailing={
-              <span className="tc-mono shrink-0 text-[11px]">
-                <span style={{ color: "var(--green)" }}>+{fd.file.additions}</span> <span style={{ color: "var(--red)" }}>−{fd.file.deletions}</span>
-              </span>
-            }
-          />
-        );
-      })}
-      <NavRow
-        small
-        dim
-        icon={<span aria-hidden="true" className="h-1 w-1 rounded-full bg-current" />}
-        label={t.nav_all_changes}
-        selected={openTool === folderToolId({ kind: "changes", path })}
-        onClick={() => openFolderTool({ kind: "changes", path })}
-      />
-    </div>
-  );
-}
-
-/** A folder's own places: Files and Changes (unfolding here), History, Tasks, Memory, Terminal; or a way to start git. */
+/** A folder's own places: Files, Changes, Actions, History, Memory, Artifacts; or a way to start git. */
 function FolderTools({
   project,
   git,
@@ -1598,13 +1607,13 @@ function FolderTools({
   ) : null;
   const tools = [
     { key: "files", label: t.nav_files, icon: <File size={13} />, inline: false, enabled: !!path },
-    { key: "changes", label: t.nav_changes, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M5 2.5v6M2 5.5h6M8.5 12.5h5" /></svg>, inline: true, enabled: git && !!path, count: changeCount },
+    { key: "changes", label: t.nav_changes, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M5 2.5v6M2 5.5h6M8.5 12.5h5" /></svg>, inline: false, enabled: git && !!path, count: changeCount },
     { key: "actions", label: t.nav_strip_actions, icon: <Play size={13} />, inline: true, enabled: !!primary, count: runnableScripts.length || null },
     { key: "history", label: t.nav_history, icon: <History size={13} />, inline: false, enabled: git && !!path },
     { key: "memory", label: t.nav_memory, icon: <MemoryGlyph />, inline: false, enabled: !!path },
     { key: "artifacts", label: t.art.navRow, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 14.5 8 8 14.5 1.5 8z" /></svg>, inline: false, enabled: !!path, count: artifactCount ? <span data-artifacts-count="">{artifactCount}</span> : null },
   ] as const;
-  const activeDrawer = section === "files" || (section === "changes" && !git) ? null : section;
+  const activeDrawer = section === "actions" ? section : null;
   return (
     <>
       <div className="flex items-center gap-px overflow-x-auto py-1 pl-0.5 pr-0.5" role="group" aria-label={t.nav_strip_tools}>
@@ -1641,7 +1650,6 @@ function FolderTools({
           <div className="px-1.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[.08em] text-[var(--text-muted)]">
             {tools.find((tool) => tool.key === activeDrawer)?.label}
           </div>
-          {activeDrawer === "changes" && <ChangedFiles path={path} openTool={activeTool} />}
           {activeDrawer === "actions" && actionsContent}
         </div>
       )}
