@@ -149,6 +149,21 @@ function extractExternalPackages(jsSource) {
   return [...pkgs].sort();
 }
 
+/** Scans built dist-electron/*.{js,cjs,mjs} for Vite's top-level optional-peer-dep throws (which crash Electron on load). */
+function findViteOptionalPeerDepThrows(distElectronDir) {
+  const hits = [];
+  if (!fs.existsSync(distElectronDir)) return hits;
+  const re = /throw new Error\(`Could not resolve "([^"]+)" imported by "([^"]+)"/g;
+  for (const entry of fs.readdirSync(distElectronDir)) {
+    if (!/\.(js|cjs|mjs)$/.test(entry)) continue;
+    const src = fs.readFileSync(path.join(distElectronDir, entry), "utf8");
+    for (const m of src.matchAll(re)) {
+      hits.push(`${entry}: unresolved optional peer dep "${m[1]}" imported by "${m[2]}"`);
+    }
+  }
+  return hits;
+}
+
 /** Reads every built dist-electron/*.{js,cjs,mjs} from a directory and returns required runtime packages. */
 function collectDistElectronExternals(distElectronDir) {
   const required = new Set();
@@ -241,13 +256,18 @@ function auditMacApp(appPath, options = {}) {
 
   const header = readAsarHeader(asarPath);
   const summary = summarizeAsarHeader(header);
-  const requiredExternals = collectDistElectronExternals(path.join(projectDir, "dist-electron"));
+  const distElectronDir = path.join(projectDir, "dist-electron");
+  const requiredExternals = collectDistElectronExternals(distElectronDir);
+  const optionalPeerDepThrows = findViteOptionalPeerDepThrows(distElectronDir);
 
   const errors = validateAsarPackages({
     summary,
     requiredExternals,
     maxNodeModulesBytes: limits.maxAsarNodeModulesBytes,
   });
+  for (const hit of optionalPeerDepThrows) {
+    errors.push(`dist-electron contains a top-level Vite optional-peer-dep throw (would crash on startup; mark the parent package external in vite.config.ts): ${hit}`);
+  }
 
   const appBytes = dirBytes(appPath);
   const frameworksBytes = dirBytes(frameworksDir);
@@ -331,5 +351,6 @@ module.exports.readAsarHeader = readAsarHeader;
 module.exports.summarizeAsarHeader = summarizeAsarHeader;
 module.exports.extractExternalPackages = extractExternalPackages;
 module.exports.collectDistElectronExternals = collectDistElectronExternals;
+module.exports.findViteOptionalPeerDepThrows = findViteOptionalPeerDepThrows;
 module.exports.validateAsarPackages = validateAsarPackages;
 module.exports.auditMacApp = auditMacApp;

@@ -347,7 +347,7 @@ export default defineConfig({
           build: {
             outDir: "dist-electron",
             rollupOptions: {
-              external: ["node-pty", "adm-zip", "@anthropic-ai/sdk"],
+              external: ["node-pty", "adm-zip", "@anthropic-ai/sdk", "ws"],
             },
           },
         },

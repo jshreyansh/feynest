@@ -78,3 +78,18 @@ test("extractExternalPackages parses ESM and CJS imports while ignoring Node bui
     "ws",
   ]);
 });
+
+test("findViteOptionalPeerDepThrows catches Vite top-level optional-peer-dep throws (e.g. bundled ws)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(ROOT, ".tmp-pkg-check-"));
+  try {
+    fs.writeFileSync(
+      path.join(tmpDir, "main.js"),
+      'const x = {};\nthrow new Error(`Could not resolve "bufferutil" imported by "ws". Is it installed?`);\n',
+    );
+    const hits = pkgSize.findViteOptionalPeerDepThrows(tmpDir);
+    assert.equal(hits.length, 1);
+    assert.match(hits[0], /bufferutil.*ws/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
