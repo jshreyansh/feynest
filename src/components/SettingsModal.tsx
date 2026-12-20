@@ -40,6 +40,7 @@ import { useChatInputOverrideStore } from "../stores/chatInputOverrideStore";
 import { useEditorStore, watchEditors } from "../stores/editorStore";
 import { orderEditors } from "../../shared/editors";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
+import { PhoneSettings } from "./PhoneSettings";
 import type { BrowserObservationSummary } from "../../shared/browser-observation";
 
 const platform = window.feynest?.app.platform ?? "darwin";
@@ -1706,6 +1707,7 @@ export function SettingsModal({ onClose }: Props) {
                       </SettingsRow>
                     </div>
                   )}
+                  <PhoneSettings />
                 </div>
               </section>
             )}

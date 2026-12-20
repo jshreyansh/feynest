@@ -258,7 +258,9 @@ import {
   handleAuthCallback,
   onAuthStateChange,
   isLoggedIn,
+  getSupabase,
 } from "./auth";
+import { MobileService, type MobileStatus } from "./mobile-bridge/service";
 import { toFileUrl } from "./file-url";
 import {
   queryCloudUsage,
@@ -974,6 +976,9 @@ const agentActivity = new AgentActivityTracker({
   log: (line) => dbg(line),
 });
 
+/** Feynest on the phone (electron/mobile-bridge): made once the app is ready, off until turned on in Settings. */
+let mobileService: MobileService | null = null;
+
 /**
  * Managers in chat mode (T6.2): the agent runs in its structured protocol
  * under the manager terminal's id, with the same tools, hooks and
@@ -1188,6 +1193,7 @@ const chatEngine = new ChatEngine({
       }
     }
     sendToWindow(mainWindow, "chat:event", { terminalId, event });
+    mobileService?.onChatEvent(terminalId, event);
     // A chat has no screen output: what comes through its stream is how a task sees it working (T-81).
     taskRunner.chatActivity(terminalId, event);
     // A permission or a question in a chat holds up the task it's on, as one in a terminal does.
@@ -4802,6 +4808,19 @@ function setupIpc() {
   const isMainWindowSender = (event: Electron.IpcMainInvokeEvent) =>
     !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
 
+  // Feynest on the phone: only the app's own window turns it on, pairs or removes a phone.
+  ipcMain.handle("mobile:status", (event) => (isMainWindowSender(event) ? mobileService?.status() ?? null : null));
+  ipcMain.handle("mobile:set-enabled", async (event, on: unknown) => {
+    if (!isMainWindowSender(event) || typeof on !== "boolean") return null;
+    return (await mobileService?.setEnabled(on)) ?? null;
+  });
+  ipcMain.handle("mobile:start-pairing", (event) => (isMainWindowSender(event) ? mobileService?.startPairing() ?? null : null));
+  ipcMain.handle("mobile:cancel-pairing", (event) => (isMainWindowSender(event) ? mobileService?.cancelPairing() ?? null : null));
+  ipcMain.handle("mobile:remove-device", (event, deviceId: unknown) => {
+    if (!isMainWindowSender(event) || typeof deviceId !== "string") return null;
+    return mobileService?.removeDevice(deviceId) ?? null;
+  });
+
   // A picture, video, sound or PDF pasted or dropped from outside: saved in
   // one of this workdesk's folders (workdesk-media.ts), then shown as a file tile.
   ipcMain.handle("file-tile:save-media", (event, folder: unknown, bytes: unknown, name: unknown) => {
@@ -7595,6 +7614,34 @@ app.whenReady().then(async () => {
   setupIpc();
   await initAuth();
   createWindow();
+  mobileService = new MobileService({
+    dir: FEYNEST_DIR,
+    secrets: {
+      available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (data) => safeStorage.decryptString(data),
+    },
+    supabase: getSupabase,
+    managers: async () => {
+      const win = mainWindow;
+      if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
+      return win.webContents.executeJavaScript("window.__tcApi?.mobileManagers?.() ?? []");
+    },
+    chat: {
+      running: (id) => chatEngine.isRunning(id),
+      busy: (id) => chatEngine.isBusy(id),
+      transcript: (id) => chatEngine.transcriptOf(id),
+      send: (id, text) => chatEngine.send(id, text),
+      interrupt: (id) => chatEngine.interrupt(id),
+      answer: (id, requestId, decision, note) => chatEngine.answer(id, requestId, decision, note),
+      answerQuestion: (id, requestId, answers) => chatEngine.answerQuestion(id, requestId, answers),
+      openAsks: () => chatEngine.openAsks(),
+      lastReply: (id) => chatEngine.lastAssistantReply(id)?.text ?? null,
+    },
+    changed: (status: MobileStatus) => sendToWindow(mainWindow, "mobile:changed", status),
+    log: (line) => console.log(line),
+  });
+  void mobileService.resume().catch((err) => console.error("[mobile] couldn't start:", err));
   notchIsland.start();
   if (mainWindow) setupAutoUpdater(mainWindow);
 
@@ -7602,6 +7649,7 @@ app.whenReady().then(async () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("auth:state-changed", user);
     }
+    void mobileService?.resume().catch((err) => console.error("[mobile] couldn't restart:", err));
     if (user) {
       backfillHistory().catch((err) =>
         console.error("[Auth] Backfill error:", err),
