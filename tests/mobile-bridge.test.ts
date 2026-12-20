@@ -4,8 +4,12 @@ import crypto from "node:crypto";
 import { MobileBridge, type BridgeChat, type ManagerRef } from "../electron/mobile-bridge/bridge.ts";
 import { judgeApproval, riskOf, transcriptConfirms } from "../electron/mobile-bridge/approval-policy.ts";
 import { hmac, keyFromX963, newMacKeyPair, open, seal, x963FromKey } from "../electron/mobile-bridge/device-crypto.ts";
-import { DeviceStore, memoryPersistence } from "../electron/mobile-bridge/device-store.ts";
+import { DeviceStore, memoryPersistence, type MobileState } from "../electron/mobile-bridge/device-store.ts";
+import { relayConfig } from "../electron/mobile-bridge/relay-config.ts";
 import {
+  macTopic,
+  pairInviteLink,
+  parsePairInvite,
   approvalChallenge,
   pairingReplyTranscript,
   pairingTranscript,
@@ -132,7 +136,7 @@ function world() {
     openAsks: () => asks,
     lastReply: () => "Done, the build is green.",
   };
-  const devices = new DeviceStore(memoryPersistence(), () => ({ macId: "mac-0000-test", macKey: newMacKeyPair(), devices: [] }));
+  const devices = new DeviceStore(memoryPersistence(), () => ({ macId: "mac-0000-test", macKey: newMacKeyPair(), relaySecret: "s".repeat(43), devices: [] }));
   const bridge = new MobileBridge({ devices, macName: () => "Studio Mac", managers: async () => managers, chat, send: (w) => out.push(w) });
   return { bridge, devices, out, sent, answered, questionsAnswered, asks };
 }
@@ -307,4 +311,28 @@ test("managers' replies stream in batches, asks arrive with their rules, others 
     { type: "reply_done", terminalId: "m1", text: "Done, the build is green." },
     { type: "turn_ended", terminalId: "m1", outcome: "success" },
   ]);
+});
+
+test("the pairing QR link carries what the phone needs, and nothing that doesn't fit is accepted", () => {
+  const invite = { macId: "mac-1", macName: "Studio Mac", code: "ABCD-2345", relaySecret: "x".repeat(43), relay: { url: "https://abc.supabase.co", key: "sb_publishable_test" } };
+  const link = pairInviteLink(invite);
+  assert.ok(link.startsWith("feynest://pair?"));
+  assert.deepEqual(parsePairInvite(link), invite);
+  assert.equal(parsePairInvite("https://example.com/pair?m=x"), null);
+  assert.equal(parsePairInvite(link.replace("https%3A%2F%2F", "http%3A%2F%2F")), null);
+  assert.equal(parsePairInvite(link.replace(/t=x+/, "t=short")), null);
+  assert.equal(macTopic("abc"), "feynest:r:abc");
+});
+
+test("the relay is off until a project is set, and the env can point at one", () => {
+  assert.equal(relayConfig({ FEYNEST_RELAY_URL: "", FEYNEST_RELAY_KEY: "" }), null);
+  assert.equal(relayConfig({ FEYNEST_RELAY_URL: "http://insecure.example", FEYNEST_RELAY_KEY: "k" }), null);
+  assert.deepEqual(relayConfig({ FEYNEST_RELAY_URL: "https://abc.supabase.co/", FEYNEST_RELAY_KEY: " k " }), { url: "https://abc.supabase.co", key: "k" });
+});
+
+test("a Mac from before the relay secret gets one, and keeps it", () => {
+  const store = memoryPersistence({ macId: "mac-old", macKey: newMacKeyPair(), devices: [] } as unknown as MobileState);
+  const first = new DeviceStore(store, () => { throw new Error("unused"); });
+  assert.ok(first.relaySecret.length >= 43);
+  assert.equal(new DeviceStore(store, () => { throw new Error("unused"); }).relaySecret, first.relaySecret);
 });
