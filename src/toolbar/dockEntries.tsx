@@ -9,9 +9,7 @@ import type { TerminalType } from "../types";
 import type { HarnessProfile } from "../../shared/harness-profiles";
 import type { CustomAgentRecord } from "../../shared/custom-agents";
 import { AGENT_ICON } from "./agentIcons";
-import browserIcon from "../assets/dock-icons/browser.png";
-import noteIcon from "../assets/dock-icons/note.png";
-import taskIcon from "../assets/dock-icons/task.svg";
+import { PebbleIcon, type PebbleName } from "../icons/pebbles/PebbleIcon";
 import type { useT } from "../i18n/useT";
 
 type Dict = ReturnType<typeof useT>;
@@ -37,7 +35,10 @@ type Dict = ReturnType<typeof useT>;
  * one box size renders them at visibly different weights.
  */
 export interface DockArt {
-  icon: string;
+  /** A vendor's own logo (agents); the built-in nodes draw a Pebble instead. */
+  icon?: string;
+  /** Feynest's own mark for a built-in node (icons/pebbles). */
+  pebble?: PebbleName;
   /** Artwork already carries its own tile; render it without a shell. */
   tiled?: boolean;
   /** Size of the mark inside the shell (or the footprint, when tiled), at rail size. */
@@ -79,7 +80,7 @@ export const DOCK_ENTRIES: readonly DockEntry[] = [
   {
     id: "shell",
     group: "tools",
-    art: { icon: AGENT_ICON.shell, tiled: true },
+    art: { pebble: "terminal" },
     label: (t) => t.dock_terminal,
     terminalType: "shell",
     create: () => terminalNode(addTerminal("shell")),
@@ -87,12 +88,12 @@ export const DOCK_ENTRIES: readonly DockEntry[] = [
   {
     id: "browser",
     group: "tools",
-    art: { icon: browserIcon, inner: 23 },
+    art: { pebble: "browser" },
     label: (t) => t.dock_browser,
     create: () => ({ kind: "browser", id: addBrowser() }),
   },
-  { id: "task", group: "tools", art: { icon: taskIcon, tiled: true }, label: (t) => t.dock_task, create: () => addTask() },
-  { id: "note", group: "tools", art: { icon: noteIcon, tiled: true }, label: (t) => t.dock_note, create: () => ({ kind: "note", id: addNote() }) },
+  { id: "task", group: "tools", art: { pebble: "task" }, label: (t) => t.dock_task, create: () => addTask() },
+  { id: "note", group: "tools", art: { pebble: "note" }, label: (t) => t.dock_note, create: () => ({ kind: "note", id: addNote() }) },
 ];
 
 /**
@@ -122,6 +123,7 @@ export function filterDockEntries(entries: readonly DockEntry[], query: string, 
 
 /** The icon, at rail size (scale 1) or larger in the tray. */
 export function DockIcon({ art, scale = 1 }: { art: DockArt; scale?: number }) {
+  if (art.pebble) return <PebbleIcon name={art.pebble} size={Math.round(28 * scale)} />;
   if (art.tiled) {
     const size = (art.inner ?? 33) * scale;
     return <img src={art.icon} alt="" style={{ width: size, height: size }} className="object-contain" draggable={false} />;

@@ -12,6 +12,8 @@ import { SessionReader } from "../toolbar/SessionReader";
 import { PaneAsideButton, PaneFrame } from "./PaneFrame";
 import { FolderToolView, folderToolTitle } from "./FolderToolView";
 import { parseFolderToolId } from "../actions/folderTools";
+import { PebbleIcon, type PebbleName } from "../icons/pebbles/PebbleIcon";
+import { TOOL_ICON } from "../workdesk/TabIcon";
 
 /**
  * The tasks, a note, a finished session, or a folder's changes, history or memory, in the pane: beside the panels on the
@@ -60,12 +62,17 @@ export function CanvasPage() {
   }, [page, close]);
   if (!page) return null;
   const title = page === "tasks" ? t.tb.navTasks : page === "usage" ? t.usage_title : page === "note" ? (note?.title ?? t.tb.noteLabel) : page === "tool" ? folderToolTitle(toolId ? parseFolderToolId(toolId) : null, t) : t.nav_page_session;
+  const pebble: PebbleName = page === "tasks" ? "tasks" : page === "usage" ? "usage" : page === "note" ? "note" : TOOL_ICON[(toolId ? parseFolderToolId(toolId)?.kind : null) ?? "files"];
   const glowKey = page === "tasks" ? "tasks" : page === "usage" ? "usage" : page === "note" ? `note:${noteId ?? ""}` : page === "tool" ? `tool:${toolId ?? ""}` : `session:${sessionId ?? ""}`;
   return (
     <PaneFrame label={title} title={title} glowKey={glowKey} wide={page === "tasks" || page === "usage" || (page === "tool" && !!toolId && ["files", "memory", "artifacts"].includes(parseFolderToolId(toolId)?.kind ?? ""))}>
       {page !== "session" ? (
         <>
           <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[var(--border)] pl-4 pr-2">
+            {/* The page's own icon, as in the rail and the grid's heading. */}
+            <span data-pb-host="" className="inline-flex shrink-0 cursor-default">
+              <PebbleIcon name={pebble} size={20} />
+            </span>
             <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--text-primary)]">{title}</span>
             <PaneAsideButton />
             <button

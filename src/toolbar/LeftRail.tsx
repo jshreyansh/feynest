@@ -5,7 +5,7 @@ import { useWaitingHere } from "../attention/waiting";
 import { useMemoryPendingCount } from "../components/MemoryView";
 import { openFolderTool, parseFolderToolId, workdeskArtifactsTool, workdeskMemoryTool } from "../actions/folderTools";
 import { openAllTasks, openUsage } from "../actions/openSession";
-import { ArtifactsIcon, ManagerChatIcon, MemoryIcon, NavigatorIcon, TasksIcon, UsageIcon } from "./railIcons";
+import { ArtifactsIcon, HubIcon, ManagerChatIcon, MemoryIcon, NavigatorIcon, SettingsIcon, TasksIcon, UsageIcon } from "./railIcons";
 import { CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
 import { useAccountsStore } from "../stores/accountsStore";
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
@@ -17,7 +17,6 @@ import { useWaitingElsewhere } from "../attention/waiting";
 import { ViewControls } from "./ViewControls";
 import { formatShortcut, useShortcutStore } from "../stores/shortcutStore";
 import { useT } from "../i18n/useT";
-import feynestMark from "../assets/feynest-mark.png";
 import { useEffect, useRef, useState } from "react";
 import { parseDockPinId, useDockStore, type DockId } from "../stores/dockStore";
 import { useProjectStore } from "../stores/projectStore";
@@ -54,40 +53,6 @@ const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform)
 
 const buttonCls =
   "tc-rail-btn relative inline-flex h-10 w-10 shrink-0 items-center justify-center transition-[background-color,transform] duration-quick active:scale-[0.94] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] motion-reduce:transition-none";
-
-/**
- * The app's own mark, for the one button that opens the whole app.
- *
- * It used to be three stacked bars — a generic "activity feed" glyph that sat
- * one slot above Sessions, whose mark is also a bordered rectangle with lines
- * in it. At 17px the two were very hard to tell apart.
- *
- * Drawn as a mask filled with `currentColor` rather than as an <img>, so it
- * behaves like the stroke glyphs beneath it: muted at rest, lifting on hover
- * and again when the Hub is open, all from `.tc-rail-btn`'s colour rules. The
- * full app icon — the mark on its own white tile — was the obvious thing to
- * use and the wrong one: a filled tile outweighed every line glyph in the
- * column and lit up like a button that was always on.
- */
-function HubIcon() {
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-block h-[18px] w-[18px]"
-      style={{
-        backgroundColor: "currentColor",
-        maskImage: `url(${feynestMark})`,
-        WebkitMaskImage: `url(${feynestMark})`,
-        maskSize: "contain",
-        WebkitMaskSize: "contain",
-        maskRepeat: "no-repeat",
-        WebkitMaskRepeat: "no-repeat",
-        maskPosition: "center",
-        WebkitMaskPosition: "center",
-      }}
-    />
-  );
-}
 
 function RailLaunchPopover({
   anchor,
@@ -456,11 +421,12 @@ export function LeftRail() {
     if (mode === "grid") useWorkdeskViewStore.getState().setOpenNode(null);
     else useCanvasPageStore.getState().close();
   };
-  const destinations: Array<{ key: "tasks" | "memory" | "artifacts" | "usage"; label: string; Icon: () => React.ReactElement; active: boolean; dot: string | null; open: () => void }> = [
+  const destinations: Array<{ key: "tasks" | "memory" | "artifacts" | "usage"; label: string; Icon: (props: { notify?: number }) => React.ReactElement; notify: number; active: boolean; dot: string | null; open: () => void }> = [
     {
       key: "tasks",
       label: t.tb.navTasks,
       Icon: TasksIcon,
+      notify: tasksWaiting,
       active: mode === "grid" ? inGrid("tasks") : page === "tasks",
       dot: tasksWaiting > 0 ? "var(--amber)" : null,
       open: openAllTasks,
@@ -469,6 +435,7 @@ export function LeftRail() {
       key: "memory",
       label: t.mem_title,
       Icon: MemoryIcon,
+      notify: memoryWaiting,
       active: isMemory,
       dot: memoryWaiting > 0 ? "var(--amber)" : null,
       open: () => {
@@ -479,6 +446,7 @@ export function LeftRail() {
       key: "artifacts",
       label: t.nav_strip_artifacts_all,
       Icon: ArtifactsIcon,
+      notify: 0,
       active: isArtifacts,
       dot: null,
       open: () => {
@@ -489,6 +457,7 @@ export function LeftRail() {
       key: "usage",
       label: `${t.usage_title} & Accounts (${formatShortcut(usageShortcut, isMac)})`,
       Icon: UsageIcon,
+      notify: usageDot ? 1 : 0,
       active: mode === "grid" ? inGrid("usage") : page === "usage",
       dot: usageDot,
       open: openUsage,
@@ -533,6 +502,8 @@ export function LeftRail() {
       // A welded rail cannot start below the title strip without leaving a
       // corner nothing paints — which on a transparent window is the desktop.
       className="tc-float fixed z-50 flex flex-col items-center py-2"
+      // Icon-only buttons: their names show on hover (hoverLabel.ts).
+      data-pb-tips="right"
       // Full screen is the manager's chat alone: the rail steps aside (a short
       // fade and a few pixels left) and comes back when the chat docks.
       aria-hidden={fullScreen || undefined}
@@ -567,7 +538,7 @@ export function LeftRail() {
             aria-pressed={navShown}
             onClick={() => useChatDockStore.getState().toggleList()}
           >
-            <NavigatorIcon open={navShown} />
+            <NavigatorIcon />
           </button>
           {/* The workdesk manager's chat. Right-click toggles the floating canvas bar. */}
           <button
@@ -591,7 +562,7 @@ export function LeftRail() {
               setChatCtxMenu({ x: e.clientX, y: e.clientY });
             }}
           >
-            <ManagerChatIcon open={conversationOpen} />
+            <ManagerChatIcon notify={needsYou} />
             {needsYou > 0 && !conversationOpen && <RailDot color="var(--amber)" />}
           </button>
           {chatCtxMenu && (
@@ -611,13 +582,12 @@ export function LeftRail() {
         {/* Switches above, tabs below: a gap says they're two kinds. */}
         <div className="relative mt-2.5 flex flex-col items-center gap-0.5">
           <RailTabHighlight index={tabShowing < 0 ? null : tabShowing} />
-          {destinations.map(({ key, label, Icon, active, dot, open }) => (
+          {destinations.map(({ key, label, Icon, notify, active, dot, open }) => (
             // Muted at rest like everything on the rail; lit while showing.
             <button
               key={key}
               type="button"
               className={`${buttonCls} tc-rail-tab text-[var(--text-muted)]`}
-              style={key === "artifacts" ? { color: "var(--amber)" } : undefined}
               data-lit={active ? "" : undefined}
               title={label}
               aria-label={label}
@@ -625,7 +595,7 @@ export function LeftRail() {
               // In a panel of its own, it's pointed out there rather than put away.
               onClick={active && !(mode === "grid" && node?.kind !== (key === "memory" || key === "artifacts" ? "tool" : key)) ? putAway : open}
             >
-              <Icon />
+              <Icon notify={notify} />
               {dot && <RailDot color={dot} />}
             </button>
           ))}
@@ -678,7 +648,7 @@ export function LeftRail() {
           aria-label={waitingElsewhere > 0 ? `${hubLabel} · ${t["hub.needsYouElsewhere"](waitingElsewhere)}` : hubLabel}
           aria-pressed={hubOpen}
         >
-          <HubIcon />
+          <HubIcon notify={waitingElsewhere} />
           {/* Another workdesk has a task waiting on you; the Hub says which. */}
           {waitingElsewhere > 0 && !hubOpen && <RailDot color="var(--amber)" />}
         </button>
@@ -693,19 +663,7 @@ export function LeftRail() {
           title={t.rail_settings}
           aria-label={t.rail_settings}
         >
-          <svg
-            width="19"
-            height="19"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="12" cy="12" r="3.1" />
-            <path d="M19.4 15a1.6 1.6 0 0 0 .32 1.77l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.77-.32 1.6 1.6 0 0 0-1 1.47V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 9.1 19.4a1.6 1.6 0 0 0-1.77.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.6 1.6 0 0 0 4.8 15a1.6 1.6 0 0 0-1.47-1H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 8.9a1.6 1.6 0 0 0-.32-1.77l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.6 1.6 0 0 0 9 4.6a1.6 1.6 0 0 0 1-1.47V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.47 1.6 1.6 0 0 0 1.77-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.6 1.6 0 0 0 19.4 9v.1a1.6 1.6 0 0 0 1.47 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z" />
-          </svg>
+          <SettingsIcon />
         </button>
       </div>
     </div>

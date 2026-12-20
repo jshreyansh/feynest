@@ -1,6 +1,7 @@
 import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, ChevronRight, Columns3, File, Folder, Grid2X2, List, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronRight, Columns3, Grid2X2, List, Search, X } from "lucide-react";
+import { PebbleIcon, finderIconName } from "../icons/pebbles/PebbleIcon";
 import { openFileInView } from "../actions/openSession";
 import { useGitStatus } from "../hooks/useGitStatus";
 import { ContextMenu, type MenuItem } from "../components/ContextMenu";
@@ -213,7 +214,7 @@ export function FilesPanelView({ root }: { root: string }) {
     return <div key={path}>
       <button type="button" className={`fp-entry fp-${prefs.view}-entry ${selected === path || current === path || (prefs.view === "columns" && current.startsWith(path + "/")) ? "is-selected" : ""}`} title={path} onClick={() => activate(entry, path)} onDoubleClick={() => entry.isDirectory ? navigate(path) : openFileInView(path)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (entry.isDirectory) navigate(path); else openFileInView(path); } }} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, path, directory: entry.isDirectory }); }} onDragOver={e => { if (entry.isDirectory) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }} onDrop={e => dropFiles(e, entry.isDirectory ? path : parent)} draggable onDragStart={e => { e.dataTransfer.setData("text/plain", path); e.dataTransfer.setData("application/x-feynest-file", path); }}>
         <span className="fp-name" style={{ paddingLeft: depth * 18 }}>
-          {prefs.view === "grid" ? <Thumbnail path={path} entry={entry} /> : entry.isDirectory ? <>{prefs.view === "list" && <ChevronRight size={11} className={expanded.has(path) ? "fp-expanded" : ""} />}<Folder size={16} className="fp-folder" /></> : <File size={15} />}
+          {prefs.view === "grid" ? <Thumbnail path={path} entry={entry} /> : <>{entry.isDirectory && prefs.view === "list" && <ChevronRight size={11} className={expanded.has(path) ? "fp-expanded" : ""} />}<PebbleIcon still size={16} name={finderIconName(entry.name, entry.isDirectory, prefs.view === "list" ? expanded.has(path) : current === path || current.startsWith(path + "/"))} /></>}
           <span className="fp-filename">{entry.name}{entry.isSymlink && <span title="Symbolic link"> ↗</span>}</span>
           {isIgnored && !status && <span className="fp-ignored" title="Ignored by git">ignored</span>}
           {status && <span className="fp-status" title={`Git: ${status}`}>{status}</span>}
@@ -298,7 +299,7 @@ function Thumbnail({ path, entry }: { path: string; entry: FileEntry }) {
     if (ref.current) observer.observe(ref.current);
     return () => { cancelled = true; observer.disconnect(); };
   }, [path, entry.mtimeMs, entry.isDirectory, kind]);
-  return <span className="fp-thumbnail" ref={ref}>{url ? <img src={url} alt="" /> : entry.isDirectory ? <Folder size={48} className="fp-folder" /> : <File size={40} />}{!entry.isDirectory && kind === "video" && <span className="fp-play-badge" aria-label="Video">▶</span>}</span>;
+  return <span className="fp-thumbnail" ref={ref}>{url ? <img src={url} alt="" /> : <PebbleIcon still size={48} name={finderIconName(entry.name, entry.isDirectory)} />}{!entry.isDirectory && kind === "video" && <span className="fp-play-badge" aria-label="Video">▶</span>}</span>;
 }
 
 function LivePreview({ path, dismiss }: { path: string; dismiss?: () => void }) {

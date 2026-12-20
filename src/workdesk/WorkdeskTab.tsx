@@ -20,6 +20,8 @@ import { ChatTextSizeControl } from "../toolbar/chat/ChatTextSize";
 import { useT } from "../i18n/useT";
 import { FolderToolView } from "../components/FolderToolView";
 import { parseFolderToolId } from "../actions/folderTools";
+import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
+import { tabPebble } from "./TabIcon";
 import { borrowTerminalView, fitTerminalRuntime, useTerminalRuntimeStore, useTerminalViewHolder, wakeTerminalRuntime } from "../terminal/terminalRuntimeStore";
 import { AgentModeSwitch, PendingSwitchLine, usePendingSwitch } from "../components/AgentModeSwitch";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -598,10 +600,16 @@ function BrowserTab({ card, t }: { card: BrowserCard; t: Dict }) {
  * memory. On the canvas the pane's bar says it; in the grid nothing did once
  * these moved from the navigator (where the lit row named them) to the rail.
  */
-function TabHeading({ title, showCanvasBack = false }: { title: string; showCanvasBack?: boolean }) {
+function TabHeading({ card, showCanvasBack = false }: { card: TabCard; showCanvasBack?: boolean }) {
   const t = useT();
+  const title = card.title;
   return (
     <header className="tc-tab-heading flex items-center justify-between gap-2">
+      {/* The page's own icon, as in the rail and the folder strip, a size up. */}
+      {/* Its own hover/click host, so it moves like the rail's icons. */}
+      <span data-pb-host="" className="tc-tab-heading-icon">
+        <PebbleIcon name={tabPebble(card)} size={24} />
+      </span>
       <h1 title={title}>{title}</h1>
       <span className="ml-auto" />
       {showCanvasBack && (
@@ -628,7 +636,7 @@ export function WorkdeskTab({ card, onClose }: { card: TabCard; onClose?: () => 
   if (card.kind === "tasks") {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <TabHeading title={card.title} showCanvasBack />
+        <TabHeading card={card} showCanvasBack />
         <TasksView />
       </div>
     );
@@ -636,7 +644,7 @@ export function WorkdeskTab({ card, onClose }: { card: TabCard; onClose?: () => 
   if (card.kind === "usage") {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <TabHeading title={card.title} showCanvasBack />
+        <TabHeading card={card} showCanvasBack />
         <UsageView />
       </div>
     );
@@ -646,7 +654,7 @@ export function WorkdeskTab({ card, onClose }: { card: TabCard; onClose?: () => 
     const wide = kind === "files" || kind === "changes" || kind === "memory" || kind === "artifacts" || kind === "activity";
     return (
       <div className={wide ? "flex min-h-0 w-full flex-1 flex-col" : "mx-auto flex min-h-0 w-full max-w-[1100px] flex-1 flex-col"}>
-        <TabHeading title={card.title} />
+        <TabHeading card={card} />
         <FolderToolView key={card.id} toolId={card.id} />
       </div>
     );

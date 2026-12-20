@@ -1,0 +1,144 @@
+/*
+ * Pebbles motion (approved 20 Dec 2026). Only transform and opacity animate.
+ * Hover previews what a tool does (180–260ms), a click answers (300–350ms),
+ * news nods once (pb-notify) and never loops. The host is the nearest
+ * button, link or [data-pb-host]; PebbleIcon adds pb-fire on click.
+ * Drawing tools and Finder icons are .pb-still: no motion of their own.
+ */
+.pb { --pb-spring: cubic-bezier(.34,1.56,.64,1); --pb-soft: cubic-bezier(.22,1,.36,1); display: inline-block; flex: none; line-height: 0; transition: transform .26s var(--pb-spring), filter .2s ease; }
+.pb > svg { width: 100%; height: 100%; overflow: visible; display: block; }
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb:not(.pb-still) { transform: translateY(-1px) scale(1.07); }
+:disabled .pb, [aria-disabled="true"] .pb { filter: saturate(.35); }
+.pb.pb-still, .pb.pb-still * { animation: none !important; transition: none !important; }
+.pb.pb-still .pb-sh { display: none; }
+.pb svg .pb-p{transform-box:fill-box;transform-origin:center;transition:transform .3s var(--pb-spring),opacity .2s}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-sh{transform:scale(.84);opacity:.7}
+:is(button,a,[role="button"],[data-pb-host]):active .pb .pb-sh{transform:scale(1.06);opacity:1;transition-duration:.08s}
+.pb-f-front,.pb-f-paper,.pb-f-paper2{transform-origin:center bottom!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-f-paper{transform:translateY(-4.4px)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-f-paper2{transform:translate(-1px,-2.4px) rotate(-8deg)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-f-front{transform:scaleY(.86)}
+.pb.pb-fire .pb-f-paper{animation:pb-fPop .4s var(--pb-spring)}
+@keyframes pb-fPop{40%{transform:translateY(-6px) rotate(-3deg)}}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-c-plus{transform:translateY(-1.2px) scale(1.12)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-c-minus{transform:translateY(.6px) scale(.92)}
+.pb.pb-fire .pb-c-plus,.pb.pb-notify .pb-c-plus{animation:pb-pop .32s var(--pb-spring)}
+.pb.pb-fire .pb-c-minus{animation:pb-pop .32s var(--pb-spring) .07s}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .c-n2{transform:scale(1.18)}
+.pb.pb-fire .c-n2,.pb.pb-notify .c-n2{animation:pb-pop .32s var(--pb-spring)}
+.pb-a-ripple{opacity:0}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-a-play{transform:scale(1.1)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-a-btn{transform:scale(1.03)}
+.pb.pb-fire .pb-a-ripple{animation:pb-aRip .45s ease-out}
+.pb.pb-fire .pb-a-play{animation:pb-aPlay .3s var(--pb-spring)}
+@keyframes pb-aRip{0%{opacity:.85;transform:scale(1)}100%{opacity:0;transform:scale(1.6)}}
+@keyframes pb-aPlay{35%{transform:scale(.65)}}
+.pb-h-hands{transform-box:view-box!important;transform-origin:10px 9.8px!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-h-hands{animation:pb-hRew .5s var(--pb-soft)}
+.pb.pb-fire .pb-h-hands{animation:pb-hRew2 .45s var(--pb-soft)}
+@keyframes pb-hRew{to{transform:rotate(-360deg)}}
+@keyframes pb-hRew2{to{transform:rotate(-720deg)}}
+.pb-m-spark{opacity:0;transform:scale(.3)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-m-spark{opacity:1;transform:scale(1) rotate(45deg)}
+.pb.pb-fire .pb-m-spark,.pb.pb-notify .pb-m-spark{animation:pb-sparkIn .5s ease both}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-m-brain{animation:pb-breathe .5s var(--pb-soft)}
+.pb.pb-fire .pb-m-brain,.pb.pb-notify .pb-m-brain,.pb.pb-fire .m-book,.pb.pb-notify .m-book{animation:pb-pop .32s var(--pb-spring)}
+.m-ribbon{transform-origin:center top!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .m-ribbon{animation:pb-wobble .45s ease}
+@keyframes pb-breathe{50%{transform:scale(1.06)}}
+@keyframes pb-sparkIn{0%{opacity:0;transform:scale(.3)}50%{opacity:1;transform:scale(1.5) rotate(45deg)}100%{opacity:0;transform:scale(1) rotate(90deg)}}
+.pb-ar-back{transform-origin:30% 95%!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-ar-back{transform:rotate(-9deg) translateX(-.6px)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-ar-front{transform:translateY(-1px) rotate(3deg)}
+.pb.pb-fire .pb-ar-front,.pb.pb-notify .pb-ar-front{animation:pb-pop .32s var(--pb-spring)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .as-tr{animation:pb-hop .4s var(--pb-soft)}:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .as-ci{animation:pb-hop .4s var(--pb-soft) .06s}:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .as-sq{animation:pb-hop .4s var(--pb-soft) .12s}
+.pb.pb-fire .as-tr,.pb.pb-notify .as-tr{animation:pb-pop .32s var(--pb-spring)}.pb.pb-fire .as-ci,.pb.pb-notify .as-ci{animation:pb-pop .32s var(--pb-spring) .05s}.pb.pb-fire .as-sq,.pb.pb-notify .as-sq{animation:pb-pop .32s var(--pb-spring) .1s}
+.pb-tk-check{stroke-dasharray:1;stroke-dashoffset:0}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-tk-check{animation:pb-draw .32s var(--pb-soft)}
+.pb.pb-fire .pb-tk-card{animation:pb-hop .4s var(--pb-soft)}
+@keyframes pb-wobble{25%{transform:rotate(-8deg)}55%{transform:rotate(6deg)}80%{transform:rotate(-2deg)}}
+@keyframes pb-hop{40%{transform:translateY(-3.6px) scaleY(1.06)}70%{transform:scaleY(.93)}}
+@keyframes pb-squash{50%{transform:scaleY(.86) scaleX(1.05)}}
+.pb-ar-b{opacity:0}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .ar-gem{animation:pb-turn .45s var(--pb-soft)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-ar-spark{animation:pb-twinkle .45s ease}
+.pb.pb-fire .ar-gem,.pb.pb-notify .ar-gem{animation:pb-pop .32s var(--pb-spring)}
+.pb.pb-fire .pb-ar-b1,.pb.pb-notify .pb-ar-b1{animation:pb-b1 .45s var(--pb-soft)}.pb.pb-fire .pb-ar-b2,.pb.pb-notify .pb-ar-b2{animation:pb-b2 .45s var(--pb-soft) .03s}.pb.pb-fire .pb-ar-b3,.pb.pb-notify .pb-ar-b3{animation:pb-b3 .45s var(--pb-soft) .06s}
+@keyframes pb-turn{45%{transform:scaleX(.15)}}
+@keyframes pb-twinkle{40%{transform:scale(1.6) rotate(45deg)}100%{transform:rotate(90deg)}}
+@keyframes pb-pop{35%{transform:scale(1.16)}}
+@keyframes pb-b1{0%{opacity:1;transform:scale(.4)}100%{opacity:0;transform:translate(-7px,-7px) scale(1.2)}}
+@keyframes pb-b2{0%{opacity:1;transform:scale(.4)}100%{opacity:0;transform:translate(7px,-8px)}}
+@keyframes pb-b3{0%{opacity:1;transform:scale(.4)}100%{opacity:0;transform:translate(8px,3px) scale(.9)}}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-n-panel{transform:translateX(1px)}
+.pb-n-side{transform-origin:left center!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-n-side{transform:scaleX(1.18)}
+.pb.pb-fire .pb-n-panel{animation:pb-nTog .34s var(--pb-spring)}
+@keyframes pb-nTog{40%{transform:translateX(-2.6px)}}
+.pb-mg-crown{transform-origin:center bottom!important}
+.pb-mg-cushion{transform-origin:center bottom!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-mg-crown{transform:translateY(-1.4px) rotate(-5deg)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-mg-j{animation:pb-jewel .42s ease both}:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-mg-j2{animation-delay:.07s}:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-mg-j3{animation-delay:.14s}
+.pb.pb-fire .pb-mg-crown{animation:pb-crown .42s var(--pb-spring)}
+.pb.pb-fire .pb-mg-cushion{animation:pb-squash .42s var(--pb-soft)}
+.pb.pb-fire .pb-mg-shine,.pb.pb-notify .pb-mg-shine{animation:pb-shine .5s ease-out .05s}
+.pb.pb-notify .pb-mg-j2{animation:pb-glint .6s ease}
+@keyframes pb-crown{35%{transform:translateY(-3.4px) rotate(6deg)}65%{transform:rotate(-3deg)}}
+@keyframes pb-jewel{45%{transform:scale(1.55)}}
+@keyframes pb-glint{30%{transform:scale(1.9)}60%{transform:scale(1.2)}}
+@keyframes pb-shine{0%{transform:translateX(0)}100%{transform:translateX(24px)}}
+.pb-t-check{stroke-dasharray:1;stroke-dashoffset:0}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-t-check,.pb.pb-fire .pb-t-check{animation:pb-draw .3s var(--pb-soft)}
+.pb.pb-fire .pb-t-board{animation:pb-jump .3s var(--pb-spring)}
+.pb.pb-notify .pb-t-board{animation:pb-nod .4s ease}
+@keyframes pb-draw{0%{stroke-dashoffset:1}100%{stroke-dashoffset:0}}
+@keyframes pb-jump{35%{transform:translateY(-2.4px)}}
+@keyframes pb-nod{25%{transform:rotate(-8deg)}55%{transform:rotate(6deg)}80%{transform:rotate(-2deg)}}
+.pb-u-needle{transform-box:view-box!important;transform-origin:10px 14px!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-u-needle{animation:pb-sweep .42s var(--pb-spring)}
+.pb.pb-fire .pb-u-needle{animation:pb-tick .4s var(--pb-spring)}
+.pb.pb-notify .pb-u-needle{animation:pb-redline .7s var(--pb-spring)}
+@keyframes pb-sweep{0%{transform:rotate(-40deg)}}
+@keyframes pb-tick{35%{transform:rotate(30deg)}70%{transform:rotate(-8deg)}}
+@keyframes pb-redline{35%{transform:rotate(98deg)}70%{transform:rotate(84deg)}100%{transform:rotate(0)}}
+.pb-br-mer{transform-origin:center!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-br-mer{animation:pb-turn .5s var(--pb-soft)}
+.pb.pb-fire .pb-br-mer{animation:pb-turn .35s var(--pb-soft) 2}
+.pb-pn-line{stroke-dasharray:1;stroke-dashoffset:0}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-pn-line,.pb.pb-fire .pb-pn-line{animation:pb-draw .4s var(--pb-soft)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-pn-body{transform:translate(-.6px,.6px)}
+.pb.pb-fire .pb-pn-body{animation:pb-scribble .4s ease}
+@keyframes pb-scribble{25%{transform:translate(-1px,.6px)}50%{transform:translate(.6px,-.4px)}75%{transform:translate(-.6px,.6px)}}
+.pb-an{transform-box:view-box!important;transform-origin:10px 10px!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-an-1{transform:translate(-.9px,-.9px)}:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-an-2{transform:translate(.9px,-.9px)}:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-an-3{transform:translate(-.9px,.9px)}:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-an-4{transform:translate(.9px,.9px)}
+.pb.pb-fire .pb-an{animation:pb-spin90 .35s var(--pb-spring)}
+@keyframes pb-spin90{to{transform:rotate(90deg)}}
+.pb-no-fold{transform-origin:right bottom!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-no-fold{transform:scale(1.35)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-no-body{transform:rotate(-3deg)}
+.pb.pb-fire .pb-no-body{animation:pb-flutter .4s ease}
+@keyframes pb-flutter{20%{transform:rotate(-6deg)}50%{transform:rotate(5deg)}80%{transform:rotate(-2deg)}}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-te-cursor{animation:pb-blink 1s steps(1) infinite}
+.pb.pb-fire .pb-te-cursor{animation:pb-typeOut .3s var(--pb-soft)}
+@keyframes pb-blink{50%{opacity:0}}
+@keyframes pb-typeOut{0%{transform:translateX(-4px) scaleX(.3)}}
+.pb-hb-pulse{opacity:0}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-hb-pulse{animation:pb-travel .75s var(--pb-soft)}
+.pb.pb-fire .pb-hb-n1{animation:pb-inA .35s var(--pb-spring)}.pb.pb-fire .pb-hb-n2{animation:pb-inB .35s var(--pb-spring)}.pb.pb-fire .pb-hb-n3{animation:pb-inC .35s var(--pb-spring)}
+@keyframes pb-travel{0%{opacity:1;transform:none}33%{transform:translate(8px,0)}66%{transform:translate(4px,7.8px)}95%{opacity:1;transform:none}100%{opacity:0}}
+@keyframes pb-inA{40%{transform:translate(1.6px,2.4px)}}@keyframes pb-inB{40%{transform:translate(-1.6px,2.4px)}}@keyframes pb-inC{40%{transform:translate(0,-2.6px)}}
+.pb-cv-wire{stroke-dasharray:1;stroke-dashoffset:0}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-cv-t1{transform:translate(-.7px,-.5px)}:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-cv-t2{transform:translate(.7px,.4px)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-cv-wire,.pb.pb-fire .pb-cv-wire{animation:pb-draw .35s var(--pb-soft)}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-gd-active{transform:translate(6.6px,0)}
+.pb.pb-fire .pb-gd-active{animation:pb-cycle .5s var(--pb-soft)}
+@keyframes pb-cycle{25%{transform:translate(6.6px,0)}50%{transform:translate(6.6px,5.4px)}75%{transform:translate(0,5.4px)}}
+.pb-st-gear{transform-box:view-box!important;transform-origin:10px 9.8px!important}
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-st-gear{transform:rotate(45deg)}
+.pb.pb-fire .pb-st-gear{animation:pb-gearClick .35s var(--pb-spring)}
+@keyframes pb-gearClick{0%{transform:rotate(45deg)}100%{transform:rotate(135deg)}}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb, .pb * { animation: none !important; transition: none !important; }
+  :is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb:not(.pb-still) { transform: none; }
+}

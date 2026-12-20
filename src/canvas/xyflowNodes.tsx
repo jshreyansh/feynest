@@ -17,6 +17,7 @@ import { FileTileNode } from "./FileTileNode";
 import { TileResizer } from "./TileResizer";
 import { TileFarLabel, TileMoveSurface, useZoomedOut } from "./TileFarChrome";
 import { agentIcon } from "../toolbar/agentIcons";
+import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
 import { resolveCollisions } from "./collisionResolver";
 
 const SNAP_GRID = 10;
@@ -227,7 +228,7 @@ const TerminalNode = memo(function TerminalNode({ data }: NodeProps<TerminalFlow
         <>
           <TileFarLabel
             width={terminal.width}
-            icon={agentIcon(terminal.type) ? <img src={agentIcon(terminal.type)} alt="" className="h-4 w-4 shrink-0 object-contain" draggable={false} /> : undefined}
+            icon={terminal.type === "shell" ? <PebbleIcon name="terminal" size={16} /> : agentIcon(terminal.type) ? <img src={agentIcon(terminal.type)} alt="" className="h-4 w-4 shrink-0 object-contain" draggable={false} /> : undefined}
             title={terminal.customTitle || terminal.title || terminal.type}
             onOpen={() => openNodeFullScreen({ kind: "terminal", id: data.terminalId, projectId: data.projectId, worktreeId: data.worktreeId })}
             onFullScreen={() => openNodeFullScreen({ kind: "terminal", id: data.terminalId, projectId: data.projectId, worktreeId: data.worktreeId })}

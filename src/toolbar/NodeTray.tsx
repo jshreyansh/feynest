@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
 import { customAgentDockId, profileDockId, useDockStore, type DockId } from "../stores/dockStore";
 import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
@@ -53,16 +54,7 @@ import {
  * grid) is someone else's icon.
  */
 export function AllNodesIcon({ size = 30 }: { size?: number }) {
-  const tiles = ["#d98b6f", "#d4a24e", "#6cc4b0", "#7b7ce8", "#c4c0b8", "#e87272", "#6ea6f5", "#4ade80", "#b48ead"];
-  return (
-    <span className="tc-icon-shell" style={{ width: size, height: size }}>
-      <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 18 18" aria-hidden="true">
-        {tiles.map((fill, i) => (
-          <rect key={fill} x={(i % 3) * 6.2} y={Math.floor(i / 3) * 6.2} width="5" height="5" rx="1.5" fill={fill} />
-        ))}
-      </svg>
-    </span>
-  );
+  return <PebbleIcon name="allnodes" size={Math.round(size * 0.8)} />;
 }
 
 function PinIcon() {
