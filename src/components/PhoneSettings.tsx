@@ -115,7 +115,7 @@ export function PhoneSettings() {
                     <span className="tc-body-sm truncate text-[var(--text-primary)]">{d.name}</span>
                     <span className="tc-meta">
                       {words.pairedOn(date(d.pairedAt))}
-                      {d.lastSeenAt ? `, ${words.lastSeen(date(d.lastSeenAt))}` : ""}
+                      {d.online ? `, ${words.onlineNow}` : d.lastSeenAt ? `, ${words.lastSeen(date(d.lastSeenAt))}` : ""}
                     </span>
                   </div>
                   <button

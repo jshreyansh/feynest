@@ -6,12 +6,8 @@
  * a risky allow only with that phone's Face ID key from this list.
  */
 
-import crypto from "node:crypto";
 import type { MacKeyPair } from "./device-crypto";
-
-export function newRelaySecret(): string {
-  return crypto.randomBytes(32).toString("base64url");
-}
+import { newRelayKey, relayIdFor, type RelayKeyPair } from "./relay-identity";
 
 export interface PairedDevice {
   deviceId: string;
@@ -29,8 +25,8 @@ export interface PairedDevice {
 export interface MobileState {
   macId: string;
   macKey: MacKeyPair;
-  /** The relay topic's secret, base64url of 32 random bytes; phones learn it from the QR code. */
-  relaySecret: string;
+  /** The Mac's key on the relay; its hash is the Mac's room id. */
+  relayKey: RelayKeyPair;
   devices: PairedDevice[];
 }
 
@@ -48,14 +44,19 @@ export class DeviceStore {
   ) {
     const loaded = persistence.load();
     this.state = loaded ?? fresh();
-    // Macs set up before the relay secret existed get one now.
-    const missingSecret = !this.state.relaySecret;
-    if (missingSecret) this.state.relaySecret = newRelaySecret();
-    if (!loaded || missingSecret) persistence.save(this.state);
+    // Macs set up before the relay had keys get one now.
+    const missingKey = !this.state.relayKey?.privateKey || !this.state.relayKey.publicKey;
+    if (missingKey) this.state.relayKey = newRelayKey();
+    if (!loaded || missingKey) persistence.save(this.state);
   }
 
-  get relaySecret(): string {
-    return this.state.relaySecret;
+  get relayKey(): RelayKeyPair {
+    return this.state.relayKey;
+  }
+
+  /** The Mac's room on the relay. */
+  get roomId(): string {
+    return relayIdFor(this.state.relayKey.publicKey);
   }
 
   get macId(): string {

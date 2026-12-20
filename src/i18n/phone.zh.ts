@@ -22,6 +22,7 @@ export const phoneWords: PhoneWords = {
   devices: "已配对的手机",
   noDevices: "还没有配对的手机。",
   pairedOn: (date) => `${date} 配对`,
+  onlineNow: "当前在线",
   lastSeen: (date) => `最近在线 ${date}`,
   remove: "移除",
   removeConfirm: (name) => `移除 ${name}？再次配对之前它连不上这台 Mac。`,

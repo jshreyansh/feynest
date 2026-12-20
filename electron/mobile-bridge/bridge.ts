@@ -4,7 +4,7 @@
  * answer, under the rules in approval-policy.ts.
  *
  * Transport-free: it takes wire messages in and hands wire messages out, so
- * the relay (supabase-relay.ts) can change and the tests need no network.
+ * the relay (relay-client.ts) can change and the tests need no network.
  */
 
 import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
@@ -26,6 +26,7 @@ import {
   type MobileRefusal,
   type MobileWire,
 } from "../../shared/mobile-protocol";
+import type { PushAlert } from "../../shared/relay-protocol";
 import { approvalAsk, judgeApproval } from "./approval-policy";
 import { hmac, keyFromX963, newPairingCode, newToken, normalisePairingCode, open as openBox, sameMac, seal, sharedKey, verifyFaceId } from "./device-crypto";
 import type { DeviceStore, PairedDevice } from "./device-store";
@@ -57,7 +58,12 @@ export interface MobileBridgeDeps {
   macName: () => string;
   managers: () => Promise<ManagerRef[]>;
   chat: BridgeChat;
-  send: (wire: MobileWire) => void;
+  /** live: live text that isn't worth keeping for a phone that's away. */
+  send: (wire: MobileWire, opts?: { live?: boolean }) => void;
+  /** Wake the phones with a push that says only what kind of thing is waiting. */
+  push?: (to: string, alert: PushAlert) => void;
+  /** Tell the relay to drop a device: removed here, or one that failed to pair. */
+  forget?: (deviceId: string) => void;
   now?: () => number;
   /** A phone paired, or was removed: for the settings screen. */
   changed?: () => void;
@@ -113,14 +119,20 @@ export class MobileBridge {
     this.keys.delete(deviceId);
     for (const [token, v] of this.voiceTokens) if (v.deviceId === deviceId) this.voiceTokens.delete(token);
     const removed = this.deps.devices.remove(deviceId);
+    this.deps.forget?.(deviceId);
     if (removed) this.deps.changed?.();
     return removed;
   }
 
   private handlePair(req: Extract<MobileWire, { kind: "pair_request" }>): void {
-    const reply = (wire: MobileWire) => this.deps.send(wire);
     const deviceId = typeof req.deviceId === "string" ? req.deviceId : "";
     if (!deviceId || deviceId.length > MOBILE_LIMITS.maxIdChars) return;
+    // A refusal also takes a device the relay let in with the QR token back
+    // out of the room, unless it was already paired here.
+    const reply = (wire: MobileWire) => {
+      this.deps.send(wire);
+      if (wire.kind === "pair_result" && !wire.ok && !this.deps.devices.get(deviceId)) this.deps.forget?.(deviceId);
+    };
     const pending = this.pairing;
     if (!pending || pending.expiresAt <= this.now()) {
       this.pairing = null;
@@ -164,11 +176,19 @@ export class MobileBridge {
 
   // ── Wire in ─────────────────────────────────────────────────────
 
-  async handleWire(raw: unknown): Promise<void> {
+  /**
+   * from: the device id the relay vouches for (its key's hash). A message
+   * that claims to be from another device is dropped.
+   */
+  async handleWire(raw: unknown, from?: string): Promise<void> {
     if (!raw || typeof raw !== "object") return;
     const wire = raw as MobileWire;
-    if (wire.kind === "pair_request") return this.handlePair(wire);
+    if (wire.kind === "pair_request") {
+      if (from !== undefined && wire.deviceId !== from) return;
+      return this.handlePair(wire);
+    }
     if (wire.kind !== "cmd" || typeof wire.from !== "string" || !wire.box) return;
+    if (from !== undefined && wire.from !== from) return;
     const device = this.deps.devices.get(wire.from);
     if (!device) return;
     const key = this.keyFor(device);
@@ -201,12 +221,12 @@ export class MobileBridge {
     return key;
   }
 
-  private tell(device: PairedDevice, event: MobileEvent): void {
-    this.deps.send({ kind: "evt", to: device.deviceId, box: seal(this.keyFor(device), JSON.stringify(event)) });
+  private tell(device: PairedDevice, event: MobileEvent, live = false): void {
+    this.deps.send({ kind: "evt", to: device.deviceId, box: seal(this.keyFor(device), JSON.stringify(event)) }, live ? { live: true } : undefined);
   }
 
-  private tellAll(event: MobileEvent): void {
-    for (const device of this.deps.devices.list()) this.tell(device, event);
+  private tellAll(event: MobileEvent, live = false): void {
+    for (const device of this.deps.devices.list()) this.tell(device, event, live);
   }
 
   private ok(device: PairedDevice, seq: number): void {
@@ -392,10 +412,12 @@ export class MobileBridge {
       case "approval_request":
         this.flush();
         this.tellAll({ type: "ask", ask: approvalAsk(terminalId, event.requestId, event.toolName, event.input, event.ask?.at ?? new Date(this.now()).toISOString()) });
+        this.deps.push?.("*", "approval");
         return;
       case "question_request":
         this.flush();
         this.tellAll({ type: "ask", ask: questionAsk(terminalId, event.requestId, event.questions, event.ask?.at ?? new Date(this.now()).toISOString()) });
+        this.deps.push?.("*", "question");
         return;
       case "approval_settled":
       case "question_settled":
@@ -406,7 +428,10 @@ export class MobileBridge {
         if (event.housekeeping) return;
         this.flush();
         const reply = this.deps.chat.lastReply(terminalId);
-        if (reply && event.outcome === "success") this.tellAll({ type: "reply_done", terminalId, text: reply });
+        if (reply && event.outcome === "success") {
+          this.tellAll({ type: "reply_done", terminalId, text: reply });
+          this.deps.push?.("*", "reply");
+        }
         this.tellAll({ type: "turn_ended", terminalId, outcome: event.outcome, ...(event.error ? { error: clip(event.error, 300) } : {}) });
         return;
       }
@@ -420,7 +445,7 @@ export class MobileBridge {
     this.flushTimer = null;
     const pending = [...this.deltas];
     this.deltas.clear();
-    for (const [terminalId, text] of pending) if (text) this.tellAll({ type: "delta", terminalId, text });
+    for (const [terminalId, text] of pending) if (text) this.tellAll({ type: "delta", terminalId, text }, true);
   }
 
   stop(): void {

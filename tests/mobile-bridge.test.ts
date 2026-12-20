@@ -6,8 +6,8 @@ import { judgeApproval, riskOf, transcriptConfirms } from "../electron/mobile-br
 import { hmac, keyFromX963, newMacKeyPair, open, seal, x963FromKey } from "../electron/mobile-bridge/device-crypto.ts";
 import { DeviceStore, memoryPersistence, type MobileState } from "../electron/mobile-bridge/device-store.ts";
 import { relayConfig } from "../electron/mobile-bridge/relay-config.ts";
+import { newRelayKey, relayIdFor } from "../electron/mobile-bridge/relay-identity.ts";
 import {
-  macTopic,
   pairInviteLink,
   parsePairInvite,
   approvalChallenge,
@@ -136,9 +136,20 @@ function world() {
     openAsks: () => asks,
     lastReply: () => "Done, the build is green.",
   };
-  const devices = new DeviceStore(memoryPersistence(), () => ({ macId: "mac-0000-test", macKey: newMacKeyPair(), relaySecret: "s".repeat(43), devices: [] }));
-  const bridge = new MobileBridge({ devices, macName: () => "Studio Mac", managers: async () => managers, chat, send: (w) => out.push(w) });
-  return { bridge, devices, out, sent, answered, questionsAnswered, asks };
+  const devices = new DeviceStore(memoryPersistence(), () => ({ macId: "mac-0000-test", macKey: newMacKeyPair(), relayKey: newRelayKey(), devices: [] }));
+  const live: MobileWire[] = [];
+  const pushes: string[] = [];
+  const forgotten: string[] = [];
+  const bridge = new MobileBridge({
+    devices,
+    macName: () => "Studio Mac",
+    managers: async () => managers,
+    chat,
+    send: (w, opts) => (opts?.live ? live : out).push(w),
+    push: (_to, alert) => pushes.push(alert),
+    forget: (id) => forgotten.push(id),
+  });
+  return { bridge, devices, out, live, pushes, forgotten, sent, answered, questionsAnswered, asks };
 }
 
 async function paired() {
@@ -179,6 +190,27 @@ test("pairing takes the code once, and gives up after five wrong ones", async ()
   await w.bridge.handleWire(phone.pairRequest(macId, code));
   assert.deepEqual(w.out.pop(), { kind: "pair_result", deviceId: phone.deviceId, ok: false, reason: "expired" });
   assert.equal(w.devices.list().length, 0);
+  // Each refusal tells the relay to drop the phone it let in.
+  assert.equal(w.forgotten.length, 6);
+  assert.ok(w.forgotten.every((id) => id === phone.deviceId));
+});
+
+test("a message is dropped when it claims another device than the relay says sent it", async () => {
+  const { bridge, phone, sent } = await paired();
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "from someone else", via: "typed" }), "another-device");
+  assert.equal(sent.length, 0);
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "really me", via: "typed" }), phone.deviceId);
+  assert.deepEqual(sent, [{ id: "m1", text: "really me" }]);
+  const w = world();
+  const { macId, code } = w.bridge.startPairing();
+  await w.bridge.handleWire(new Phone().pairRequest(macId, code), "not-this-phone");
+  assert.equal(w.out.length, 0);
+});
+
+test("removing a phone tells the relay to drop it", async () => {
+  const { bridge, phone, forgotten } = await paired();
+  assert.equal(bridge.removeDevice(phone.deviceId), true);
+  assert.deepEqual(forgotten, [phone.deviceId]);
 });
 
 test("a paired phone's commands are read; anyone else's, and replays, are dropped", async () => {
@@ -289,14 +321,16 @@ test("a secret question is answered on the Mac only", async () => {
 
 test("managers' replies stream in batches, asks arrive with their rules, others stay on the Mac", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { bridge, phone, out } = await paired();
+  const { bridge, phone, out, live, pushes } = await paired();
   await bridge.refreshManagers();
   bridge.onChatEvent("m1", { kind: "text_delta", key: "b", text: "Build " });
   bridge.onChatEvent("m1", { kind: "text_delta", key: "b", text: "is green" });
   bridge.onChatEvent("worker", { kind: "text_delta", key: "x", text: "not a manager" });
   assert.equal(out.length, 0);
   t.mock.timers.tick(300);
-  assert.deepEqual(events(phone, out), [{ type: "delta", terminalId: "m1", text: "Build is green" }]);
+  // Live text goes out as live, so the relay won't keep it for a phone that's away.
+  assert.equal(out.length, 0);
+  assert.deepEqual(events(phone, live), [{ type: "delta", terminalId: "m1", text: "Build is green" }]);
 
   bridge.onChatEvent("m1", { kind: "approval_request", requestId: "r", toolName: "Bash", input: { command: "vercel --prod" } });
   const [ask] = events(phone, out);
@@ -311,28 +345,33 @@ test("managers' replies stream in batches, asks arrive with their rules, others 
     { type: "reply_done", terminalId: "m1", text: "Done, the build is green." },
     { type: "turn_ended", terminalId: "m1", outcome: "success" },
   ]);
+  // The ask and the finished reply each wake the phone.
+  assert.deepEqual(pushes, ["approval", "reply"]);
 });
 
 test("the pairing QR link carries what the phone needs, and nothing that doesn't fit is accepted", () => {
-  const invite = { macId: "mac-1", macName: "Studio Mac", code: "ABCD-2345", relaySecret: "x".repeat(43), relay: { url: "https://abc.supabase.co", key: "sb_publishable_test" } };
+  const invite = { macId: "mac-1", macName: "Studio Mac", code: "ABCD-2345", roomId: "r".repeat(43), invite: "t".repeat(32), relayUrl: "https://feynest-relay.example.workers.dev" };
   const link = pairInviteLink(invite);
   assert.ok(link.startsWith("feynest://pair?"));
   assert.deepEqual(parsePairInvite(link), invite);
   assert.equal(parsePairInvite("https://example.com/pair?m=x"), null);
   assert.equal(parsePairInvite(link.replace("https%3A%2F%2F", "http%3A%2F%2F")), null);
-  assert.equal(parsePairInvite(link.replace(/t=x+/, "t=short")), null);
-  assert.equal(macTopic("abc"), "feynest:r:abc");
+  assert.equal(parsePairInvite(link.replace(/t=t+/, "t=short")), null);
+  assert.equal(parsePairInvite(link.replace(/r=r+/, "r=not-a-room")), null);
 });
 
-test("the relay is off until a project is set, and the env can point at one", () => {
-  assert.equal(relayConfig({ FEYNEST_RELAY_URL: "", FEYNEST_RELAY_KEY: "" }), null);
-  assert.equal(relayConfig({ FEYNEST_RELAY_URL: "http://insecure.example", FEYNEST_RELAY_KEY: "k" }), null);
-  assert.deepEqual(relayConfig({ FEYNEST_RELAY_URL: "https://abc.supabase.co/", FEYNEST_RELAY_KEY: " k " }), { url: "https://abc.supabase.co", key: "k" });
+test("the relay is off until a URL is set, and the env can point at one", () => {
+  assert.equal(relayConfig({ FEYNEST_RELAY_URL: "" }), null);
+  assert.equal(relayConfig({ FEYNEST_RELAY_URL: "http://insecure.example" }), null);
+  assert.deepEqual(relayConfig({ FEYNEST_RELAY_URL: " https://relay.example/ " }), { url: "https://relay.example" });
 });
 
-test("a Mac from before the relay secret gets one, and keeps it", () => {
-  const store = memoryPersistence({ macId: "mac-old", macKey: newMacKeyPair(), devices: [] } as unknown as MobileState);
+test("a Mac from before relay keys gets one, keeps it, and its room is the key's hash", () => {
+  const store = memoryPersistence({ macId: "mac-old", macKey: newMacKeyPair(), relaySecret: "old", devices: [] } as unknown as MobileState);
   const first = new DeviceStore(store, () => { throw new Error("unused"); });
-  assert.ok(first.relaySecret.length >= 43);
-  assert.equal(new DeviceStore(store, () => { throw new Error("unused"); }).relaySecret, first.relaySecret);
+  assert.ok(first.relayKey.publicKey.length > 80);
+  const again = new DeviceStore(store, () => { throw new Error("unused"); });
+  assert.equal(again.relayKey.publicKey, first.relayKey.publicKey);
+  assert.equal(again.roomId, relayIdFor(first.relayKey.publicKey));
+  assert.match(again.roomId, /^[A-Za-z0-9_-]{43}$/);
 });

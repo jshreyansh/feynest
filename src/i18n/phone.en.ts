@@ -20,6 +20,7 @@ export const phoneWords = {
   devices: "Paired phones",
   noDevices: "No phones paired yet.",
   pairedOn: (date: string) => `Paired ${date}`,
+  onlineNow: "connected now",
   lastSeen: (date: string) => `last seen ${date}`,
   remove: "Remove",
   removeConfirm: (name: string) => `Remove ${name}? It won't reach this Mac until you pair it again.`,
