@@ -1,10 +1,10 @@
+import { File, History, Play } from "lucide-react";
 import { isPlainTitle } from "../components/sessionPanelModel";
 import { agentNames, agentsIn } from "../tasks/agentNames";
 import { FolderAddMenu } from "./FolderAddMenu";
-import { FilesContent } from "../components/RightPanel/FilesContent";
 import { openFileInView } from "../actions/openSession";
 import { useWorktreeDiff } from "../hooks/useWorktreeDiff";
-import { openFolderTool, folderToolId, type FolderToolKind } from "../actions/folderTools";
+import { openFolderTool, folderToolId, parseFolderToolId, type FolderToolKind } from "../actions/folderTools";
 import {
   allocateWorktreePort,
   normalizeFolderKey,
@@ -40,6 +40,7 @@ import {
 } from "./folderPinModel";
 import { useT } from "../i18n/useT";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import { useArtifactCount } from "../stores/artifactsStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useProjectStore } from "../stores/projectStore";
 import { agentIcon } from "./agentIcons";
@@ -47,7 +48,7 @@ import { chatTitle, stamp, type ChatHistoryEntry } from "./chatHistoryModel";
 import { groupContentMatches, searchFiles, type ContentFileGroup, type FileSearchFolder, type FileSearchHit } from "./fileSearchModel";
 import { useFileRevealStore } from "../stores/fileRevealStore";
 import { useWorktreeFilesStore } from "../stores/worktreeFilesStore";
-import { buildChatList, folderDot, liveDot, matchRanges, partitionStarredLive, searchChats, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
+import { buildChatList, folderDot, liveDot, liveStatus, loadChatOpened, saveChatOpened, matchRanges, partitionStarredLive, searchChats, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
 import { WorkdeskMenu } from "./WorkdeskMenu";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useNotificationStore } from "../stores/notificationStore";
@@ -64,6 +65,29 @@ import { treeTerminals } from "./liveSessionsModel";
 import { useNotes, openNote } from "../board/notes";
 import { focusCanvasNode } from "../board/canvasGuide";
 import { searchCanvasNotes, type CanvasNoteSearchHit } from "../../shared/canvas-guide";
+import { NavNotes } from "./NavNotes";
+import { foldedFolderLiveCount, partitionQuietWorktrees } from "./worktreeQuietModel";
+
+import { useManagerChatStore } from "../stores/managerChatStore";
+import { useAskStore, useOpenAsksOnStart } from "../stores/askStore";
+import { useCanvasRequestStore } from "../board/canvasRequests";
+import { useTaskStore } from "../tasks/taskStore";
+import { chatTree, dockAsks, frontAsk, openAsksOf, type DockAsk } from "./chat/dockModel";
+import { belongsTo } from "./chat/taskTrayModel";
+import { currentTries, isLive } from "../../shared/task";
+import { turnSeed, workingWord } from "./chat/workingModel";
+import { approvalTitle, approvalSubject } from "./chat/ChatThread";
+import { wantsTo } from "../board/canvasRequests";
+import { currentGridNode, useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { canSettleChat, isChatSettled, loadSettledChats, reconcileSettledChats, saveSettledChats, settleChat } from "./chatSettleModel";
+import { useNow } from "../tasks/useNow";
+
+function rowAskText(ask: DockAsk, t: Dict): string {
+  if (ask.kind === "task") return ask.requests[0]?.text || t.nav_needs_you_word;
+  if (ask.kind === "canvas") return [t.dock.wantsChange[wantsTo(ask.request)], ask.request.titles[0]].filter(Boolean).join(" · ");
+  if (ask.ask.kind === "question") return ask.ask.question.questions[0]?.question || t.nav_needs_you_word;
+  return [approvalTitle(t, ask.ask.approval.toolName), approvalSubject(ask.ask.approval.input)].filter(Boolean).join(": ");
+}
 
 /**
  * The navigator: the manager, Tasks, then every chat on the workdesk by
@@ -72,8 +96,6 @@ import { searchCanvasNotes, type CanvasNoteSearchHit } from "../../shared/canvas
  */
 
 const PAGE_SIZE = 100;
-/** Finished sessions shown per folder before "Show earlier". */
-const PAST_LIMIT = 3;
 
 type Dict = ReturnType<typeof useT>;
 
@@ -137,22 +159,50 @@ function usePastSessions(dirs: string[]): ChatHistoryEntry[] {
   return useMemo(() => entries.filter((e) => !hidden.has(e.sessionId)), [entries, hidden]);
 }
 
-function Dot({ kind }: { kind: "run" | "need" | "ended" }) {
-  if (kind === "ended") {
-    return <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full border border-[var(--text-muted)] opacity-70" />;
+function Dot({ kind }: { kind: "run" | "need" | "ended" | "done" | "unread" }) {
+  if (kind === "ended") return <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full border border-[var(--text-muted)] opacity-70" />;
+  if (kind === "done") {
+    return <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="var(--green)" strokeWidth="1.6"><path d="m2 6 2.5 2.5L10 3" /></svg>;
   }
-  return (
-    <span
-      aria-hidden="true"
-      className={`h-1.5 w-1.5 shrink-0 rounded-full${kind === "run" ? " tc-live-pip" : ""}`}
-      style={{ background: kind === "run" ? "var(--green)" : "var(--amber)" }}
-    />
-  );
+  if (kind === "run") return <span aria-hidden="true" className="h-[9px] w-[9px] shrink-0 animate-spin rounded-full border-[1.5px] border-[var(--green)] border-t-transparent" />;
+  return <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: kind === "unread" ? "var(--blue, #93b4e6)" : "var(--amber)" }} />;
 }
 
 export function ChatList() {
   const t = useT();
   const projects = useProjectStore((s) => s.projects);
+  const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId ?? s.canvases[0]?.id ?? "");
+  const [opened, setOpened] = useState(loadChatOpened);
+  const now = useNow();
+  const [settledState, setSettledState] = useState(() => ({ workdesk: workdeskId, entries: loadSettledChats(workdeskId) }));
+  const settled = useMemo(() => settledState.workdesk === workdeskId ? settledState.entries : loadSettledChats(workdeskId), [settledState, workdeskId]);
+  const openedKey = (id: string) => JSON.stringify([workdeskId, id]);
+  const markOpened = (id: string) => setOpened((prev) => {
+    const next = { ...prev, [openedKey(id)]: Date.now() };
+    saveChatOpened(next);
+    return next;
+  });
+  // Subscribe once for the whole navigator, using the same ask rules as the dock.
+  useOpenAsksOnStart();
+  const transcripts = useManagerChatStore((s) => s.transcripts);
+  const earlyAsks = useManagerChatStore((s) => s.earlyAsks);
+  const readingAsks = useAskStore((s) => s.reading);
+  const canvasRequests = useCanvasRequestStore((s) => s.requests);
+  const tasks = useTaskStore((s) => s.tasks);
+  const rowDetails = useMemo(() => {
+    const terminals = projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals));
+    const allTasks = Object.values(tasks);
+    return new Map(terminals.map((terminal) => {
+      const tree = chatTree(terminal.id, terminals);
+      const related = allTasks.filter((task) => belongsTo(task, { chat: terminal.id, workers: tree }));
+      const ask = frontAsk(dockAsks({ chat: terminal.id, tree, tasks: related,
+        asksOf: (id) => openAsksOf(id, transcripts[id], earlyAsks[id]), canvas: canvasRequests }), readingAsks[terminal.id]);
+      const owned = allTasks.flatMap((task) => currentTries(task).filter((attempt) => attempt.terminal === terminal.id).map((attempt) => ({ task, attempt })))
+        .sort((a, b) => Number(isLive(b.attempt.state)) - Number(isLive(a.attempt.state)) || b.attempt.at.localeCompare(a.attempt.at))[0];
+      const part = owned?.task.parts.find((part) => part.id === owned.attempt.part);
+      return [terminal.id, { ask, task: owned?.task, part }];
+    }));
+  }, [projects, tasks, transcripts, earlyAsks, readingAsks, canvasRequests]);
   const names = useMemo(() => agentNames(agentsIn(projects)), [projects]);
   const managerId = useCanvasRegistryStore(
     (s) => (s.canvases.find((c) => c.id === s.activeCanvasId) ?? s.canvases[0])?.workspaceManagerTerminalId ?? null,
@@ -229,6 +279,25 @@ export function ChatList() {
     );
   };
   const live = useMemo(() => treeTerminals(tree), [tree]);
+  useEffect(() => {
+    setSettledState((prev) => {
+      const before = prev.workdesk === workdeskId ? prev.entries : loadSettledChats(workdeskId);
+      const next = reconcileSettledChats(before, live, now);
+      if (prev.workdesk === workdeskId && JSON.stringify(before) === JSON.stringify(next)) return prev;
+      saveSettledChats(workdeskId, next);
+      return { workdesk: workdeskId, entries: next };
+    });
+  }, [live, now, workdeskId]);
+  const settleLive = (id: string) => {
+    const chat = live.find((item) => item.terminalId === id);
+    if (!chat || !canSettleChat(chat)) return;
+    setSettledState((prev) => {
+      const before = prev.workdesk === workdeskId ? prev.entries : loadSettledChats(workdeskId);
+      const next = settleChat(before, id, Date.now());
+      saveSettledChats(workdeskId, next);
+      return { workdesk: workdeskId, entries: next };
+    });
+  };
   const folders = useMemo(
     () => orderFoldersByPin(buildChatList(sources, live, past, { hidden, keepEmpty: true }), pinnedFolders),
     [sources, live, past, hidden, pinnedFolders],
@@ -295,8 +364,6 @@ export function ChatList() {
     ? folderConfigs[normalizeFolderKey(worktreeMenuProject.path)]
     : undefined;
   const canvasNotes = useNotes();
-  const [notesOpen, setNotesOpen] = useState(true);
-  const [noteMenu, setNoteMenu] = useState<{ x: number; y: number; id: string; title: string } | null>(null);
   // Searching swaps the folders for one flat list of matching chats.
   const q = query.trim();
   const hits = useMemo(() => searchChats(sources, live, past, { query: q, hidden, pastTitle: (e) => pastTitle(e, t) }), [sources, live, past, q, hidden, t]);
@@ -323,8 +390,8 @@ export function ChatList() {
         : (findAgentAdapter(managerType ?? "")?.displayName ?? managerType ?? "");
 
   // The panel is the manager's: other chats open on the canvas or as grid tabs.
-  const openLive = (terminalId: string) => openListedLiveChat(terminalId);
-  const openPast = (entry: ChatHistoryEntry) => openListedPastSession({ filePath: entry.filePath, sessionId: entry.sessionId });
+  const openLive = (terminalId: string) => { markOpened(terminalId); openListedLiveChat(terminalId); };
+  const openPast = (entry: ChatHistoryEntry) => { markOpened(`past:${entry.sessionId}`); openListedPastSession({ filePath: entry.filePath, sessionId: entry.sessionId }); };
   const openHit = (hit: ChatSearchHit) => (hit.kind === "live" ? openLive(hit.item.terminalId) : openPast(hit.entry));
   const page = useCanvasPageStore((s) => s.page);
   const readingSession = useSessionStore((s) => (page === "session" ? (s.replayTimeline?.sessionId ?? null) : null));
@@ -332,6 +399,19 @@ export function ChatList() {
     for (const p of projects) for (const w of p.worktrees) for (const term of w.terminals) if (term.focused) return term.id;
     return null;
   }, [projects]);
+  const viewMode = useWorkdeskViewStore((s) => s.mode);
+  const gridChat = useWorkdeskViewStore((s) => {
+    const node = currentGridNode(s);
+    return node?.kind === "terminal" ? node.id : null;
+  });
+  const readingLiveId = viewMode === "grid" ? gridChat : page === null ? focusedId : null;
+  const focusedActivity = live.find((item) => item.terminalId === readingLiveId)?.activityAt;
+  useEffect(() => {
+    if (readingLiveId) markOpened(readingLiveId);
+  }, [readingLiveId, focusedActivity, workdeskId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (readingSession) markOpened(`past:${readingSession}`);
+  }, [readingSession, workdeskId]); // eslint-disable-line react-hooks/exhaustive-deps
   // The folder you're in opens by itself: the one whose chat is open, or
   // any with something live; a lone folder is always open.
   const openChatId = focusedId;
@@ -472,9 +552,11 @@ export function ChatList() {
         {folders.map((folder) => {
           const project = projects.find((p) => p.id === folder.key) ?? null;
           const open = isOpen(folder);
-          const limit = expanded.has(folder.key) ? folder.past.length : PAST_LIMIT;
-          const shownPast = folder.past.slice(0, limit);
-          const more = folder.past.length - shownPast.length;
+          const settledLive = folder.live.filter((item) => isChatSettled(item, settled));
+          const visibleLive = folder.live.filter((item) => !isChatSettled(item, settled));
+          const settledCount = settledLive.length + folder.past.length;
+          const settledOpen = expanded.has(`${workdeskId}:${folder.key}`);
+          const shownPast = settledOpen ? folder.past : [];
           const git = project ? gitFolders[project.path] : undefined;
           const primary = project?.worktrees.find((w) => w.isPrimary) ?? project?.worktrees[0];
           const dot = folderDot(folder.live);
@@ -517,7 +599,18 @@ export function ChatList() {
                   </span>
                 )}
                 {git && primary?.name && <span className="tc-mono max-w-[36%] shrink truncate text-[11px] text-[var(--text-muted)] transition-opacity duration-quick group-hover:opacity-0">{primary.name}</span>}
-                {dot && <Dot kind={dot} />}
+                {(() => {
+                  const liveCount = foldedFolderLiveCount(open, folder.live.length);
+                  if (liveCount !== null) {
+                    return (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-[var(--text-muted)]">
+                        {dot && <Dot kind={dot} />}
+                        <span>{liveCount}</span>
+                      </span>
+                    );
+                  }
+                  return dot ? <Dot kind={dot} /> : null;
+                })()}
               </button>
               {/* Start something in this folder: a chat, a terminal, a worktree. */}
               {project && <FolderAddMenu project={project} git={git === true} buttonClassName="right-7" />}
@@ -559,59 +652,91 @@ export function ChatList() {
                       }}
                     />
                   )}
-                  {(folder.live.length > 0 || shownPast.length > 0) && <div className="tc-eyebrow px-2 pb-0.5 pt-2">{t.nav_chats}</div>}
+                  {(visibleLive.length > 0 || settledCount > 0) && <div className="tc-eyebrow px-2 pb-0.5 pt-2">{t.nav_chats}</div>}
                   {(() => {
-                    const { starred, rest } = partitionStarredLive(folder.live);
-                    const renderLiveRow = (item: (typeof folder.live)[number]) => {
+                    const { starred, rest } = partitionStarredLive(visibleLive);
+                    const renderLiveRow = (item: (typeof folder.live)[number], compact = false) => {
                       const type = types.get(item.terminalId) ?? "";
-                      const state = liveDot(item.state);
+                      const state = liveStatus(item, opened[openedKey(item.terminalId)]);
+                      const detail = rowDetails.get(item.terminalId);
+                      const transcript = transcripts[item.terminalId];
+                      const word = workingWord(transcript ? turnSeed(transcript) : item.turnStartedAt ?? item.terminalId, t.chat_working_words);
+                      const taskText = detail?.task ? `T-${detail.task.n} · ${detail.part?.text ?? detail.task.title} · ${item.worktreeName}` : "";
+                      const doneText = detail?.task?.report?.summary || detail?.task?.title;
+                      const secondLine = item.state === "attention" && detail?.ask
+                        ? <span className="truncate text-[var(--amber)]">{rowAskText(detail.ask, t)}</span>
+                        : item.state === "active"
+                          ? <><span className="tc-working-shimmer shrink-0">{word}</span><span className="truncate">{[item.currentTool, taskText].filter(Boolean).join(" · ")}</span></>
+                          : item.state === "done" && doneText
+                            ? <><span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)] px-1.5 text-[10.5px] font-semibold text-[var(--green)]">{t.nav_row_done}</span><span className="truncate">{doneText}</span></>
+                            : null;
                       const loc = terminalLocations.get(item.terminalId);
                       const starMark = item.starred ? (
                         <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.8" className="shrink-0 text-[var(--amber)]" aria-hidden="true">
                           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                         </svg>
                       ) : null;
-                      const stateMark = state === "need" ? <NeedsBadge text={t.nav_needs_you_word} /> : state === "run" ? <Dot kind="run" /> : null;
-                      const trailing = starMark || stateMark ? (
-                        <span className="inline-flex shrink-0 items-center gap-1.5">{starMark}{stateMark}</span>
-                      ) : undefined;
+                      const trailing = <span className={`inline-flex shrink-0 items-center gap-1.5 ${!compact && canSettleChat(item) ? "group-hover:invisible group-focus-within:invisible" : ""}`}>{starMark}<span className="text-[11px] text-[var(--text-muted)]">{item.activityAt ? stamp(item.activityAt) : ""}</span></span>;
                       return (
-                        <NavRow
-                          key={item.terminalId}
-                          small
-                          icon={renderAgentMark(type, item.terminalId, item.title)}
-                          label={isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title}
-                          title={item.locationLabel}
-                          selected={focusedId === item.terminalId}
-                          trailing={trailing}
-                          onClick={() => openLive(item.terminalId)}
-                          onContextMenu={
-                            loc
-                              ? (e) => {
-                                  e.preventDefault();
-                                  setChatMenu({
-                                    kind: "live",
-                                    x: e.clientX,
-                                    y: e.clientY,
-                                    terminalId: item.terminalId,
-                                    title: isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title,
-                                    projectId: loc.projectId,
-                                    worktreeId: loc.worktreeId,
-                                    starred: item.starred === true,
-                                  });
-                                }
-                              : undefined
-                          }
-                        />
+                        <div key={item.terminalId} className="group relative">
+                          <NavRow
+                            small
+                            dim={compact}
+                            icon={compact ? renderAgentMark(type, item.terminalId, item.title) : state ? <Dot kind={state} /> : <span className="h-1.5 w-1.5 rounded-full border border-[var(--text-muted)] opacity-40" />}
+                            secondLine={!compact && secondLine ? <><span className="inline-flex h-[11px] w-[11px] shrink-0 items-center justify-center [&>*]:!h-[11px] [&>*]:!w-[11px]">{renderAgentMark(type, item.terminalId, item.title)}</span>{secondLine}</> : undefined}
+                            label={isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title}
+                            title={item.locationLabel}
+                            selected={focusedId === item.terminalId}
+                            trailing={trailing}
+                            onClick={() => openLive(item.terminalId)}
+                            onContextMenu={
+                              loc
+                                ? (e) => {
+                                    e.preventDefault();
+                                    setChatMenu({
+                                      kind: "live",
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      terminalId: item.terminalId,
+                                      title: isPlainTitle(item.title, type) ? (names.get(item.terminalId) ?? item.title) : item.title,
+                                      projectId: loc.projectId,
+                                      worktreeId: loc.worktreeId,
+                                      starred: item.starred === true,
+                                    });
+                                  }
+                                : undefined
+                            }
+                          />
+                        {!compact && canSettleChat(item) && (
+                          <button type="button" title={t.nav_row_settle} aria-label={t.nav_row_settle_chat(item.title)}
+                            onClick={() => settleLive(item.terminalId)}
+                            className="tc-sq-sm absolute right-1 top-1 inline-flex h-5 items-center bg-[var(--surface)] px-1.5 text-[11px] text-[var(--text-muted)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100">
+                            {t.nav_row_settle}
+                          </button>
+                        )}
+                        </div>
                       );
                     };
                     return (
                       <>
-                        {starred.map(renderLiveRow)}
-                        {starred.length > 0 && (rest.length > 0 || shownPast.length > 0) && (
+                        {starred.map((item) => renderLiveRow(item))}
+                        {starred.length > 0 && (rest.length > 0 || settledCount > 0) && (
                           <div role="separator" className="my-1 border-t border-[var(--border)]" />
                         )}
-                        {rest.map(renderLiveRow)}
+                        {rest.map((item) => renderLiveRow(item))}
+                        {settledCount > 0 && (
+                          <button type="button" aria-expanded={settledOpen}
+                            className="tc-sq-ctl flex h-7 w-full items-center gap-1.5 px-2 text-left text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-secondary)]"
+                            onClick={() => setExpanded((prev) => {
+                              const next = new Set(prev);
+                              const key = `${workdeskId}:${folder.key}`;
+                              if (next.has(key)) next.delete(key); else next.add(key);
+                              return next;
+                            })}>
+                            <Chevron open={settledOpen} />{t.nav_row_settled(settledCount)}
+                          </button>
+                        )}
+                        {settledOpen && settledLive.map((item) => renderLiveRow(item, true))}
                       </>
                     );
                   })()}
@@ -620,7 +745,7 @@ export function ChatList() {
                       key={entry.sessionId}
                       small
                       dim
-                      icon={<img src={agentIcon(entry.provider)} alt="" className="h-4 w-4 object-contain opacity-60" />}
+                      icon={<Dot kind={liveStatus({ state: "done", activityAt: entry.lastActivityAt }, opened[openedKey(`past:${entry.sessionId}`)]) ?? "done"} />}
                       label={pastTitle(entry, t)}
                       trailing={<span className="shrink-0 text-[11px] text-[var(--text-muted)]">{stamp(entry.lastActivityAt)}</span>}
                       selected={readingSession === entry.sessionId}
@@ -631,15 +756,6 @@ export function ChatList() {
                       }}
                     />
                   ))}
-                  {more > 0 && (
-                    <button
-                      type="button"
-                      className="tc-sq-ctl flex h-7 w-full items-center px-2 pl-8 text-left text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                      onClick={() => setExpanded((s) => new Set(s).add(folder.key))}
-                    >
-                      {t.chat_list_earlier(more)}
-                    </button>
-                  )}
                   {project && git && (
                     <Worktrees
                       project={project}
@@ -658,65 +774,7 @@ export function ChatList() {
             </section>
           );
         })}
-        {canvasNotes.length > 0 && (
-          <section aria-label="Notes" className="mt-3">
-            <button
-              type="button"
-              onClick={() => setNotesOpen((v) => !v)}
-              aria-expanded={notesOpen}
-              className="flex w-full items-center gap-1.5 pb-1 pl-2 pr-1 text-left"
-            >
-              <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 text-[var(--text-muted)] transition-transform duration-quick ${notesOpen ? "" : "-rotate-90"}`} aria-hidden="true">
-                <path d="M4 6l4 4 4-4" />
-              </svg>
-              <span className="tc-eyebrow flex-1">Notes</span>
-              <span className="pr-1 text-[11px] text-[var(--text-muted)]">{canvasNotes.length}</span>
-            </button>
-            {notesOpen && (
-              <div className="flex flex-col gap-px px-0.5">
-                {canvasNotes.map((note) => (
-                  <div
-                    key={note.id}
-                    className="group relative"
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setNoteMenu({ x: e.clientX, y: e.clientY, id: note.id, title: note.title });
-                    }}
-                  >
-                    <NavRow
-                      small
-                      icon={
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-                          <path d="M5 6h6M5 9h4" />
-                        </svg>
-                      }
-                      label={note.title}
-                      title={note.title}
-                      selected={page === "note" && useCanvasPageStore.getState().noteId === note.id}
-                      onClick={() => openNote(note.id)}
-                    />
-                    <button
-                      type="button"
-                      title="Show on canvas"
-                      aria-label={`Show ${note.title} on canvas`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        focusCanvasNode({ id: note.id, kind: "note", mode: "canvas", callout: note.title });
-                      }}
-                      className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                        <circle cx="8" cy="8" r="5" />
-                        <circle cx="8" cy="8" r="1.4" fill="currentColor" />
-                      </svg>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
+        <NavNotes />
           </>
         )}
       </div>
@@ -912,6 +970,10 @@ export function ChatList() {
             items={
               chatMenu.kind === "live"
                 ? [
+                    ...(live.some((item) => item.terminalId === chatMenu.terminalId && canSettleChat(item) && !isChatSettled(item, settled)) ? [{
+                      label: t.nav_row_settle,
+                      onClick: () => settleLive(chatMenu.terminalId),
+                    }] : []),
                     {
                       label: chatMenu.starred ? t.terminal_unstar : t.terminal_star,
                       onClick: () => {
@@ -951,25 +1013,6 @@ export function ChatList() {
                     },
                   ]
             }
-          />,
-          document.body,
-        )}
-      {noteMenu &&
-        createPortal(
-          <ContextMenu
-            x={noteMenu.x}
-            y={noteMenu.y}
-            onClose={() => setNoteMenu(null)}
-            items={[
-              {
-                label: "Open note",
-                onClick: () => openNote(noteMenu.id),
-              },
-              {
-                label: "Show on canvas",
-                onClick: () => focusCanvasNode({ id: noteMenu.id, kind: "note", mode: "canvas", callout: noteMenu.title }),
-              },
-            ]}
           />,
           document.body,
         )}
@@ -1357,6 +1400,7 @@ function NavRow({
   onContextMenu,
   pick = true,
   expanded,
+  secondLine,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -1371,6 +1415,7 @@ function NavRow({
   pick?: boolean;
   /** For a row that unfolds: whether it is. */
   expanded?: boolean;
+  secondLine?: React.ReactNode;
 }) {
   return (
     <button
@@ -1381,13 +1426,18 @@ function NavRow({
       title={title}
       onClick={onClick}
       onContextMenu={onContextMenu}
-      className={`tc-sq-ctl flex ${small ? "h-7" : "h-8"} w-full items-center gap-2.5 px-2 text-left transition-colors duration-instant ${
+      className={`tc-sq-ctl flex ${secondLine ? "min-h-[44px] py-1.5" : small ? "h-7" : "h-8"} w-full items-center gap-2.5 px-2 text-left transition-colors duration-instant ${
         selected ? "bg-[var(--surface-hover)]" : "hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)]"
       }`}
     >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-muted)]">{icon}</span>
-      <span className={`min-w-0 flex-1 truncate ${small ? "text-[12.5px]" : "text-[13px]"} ${dim ? "text-[var(--text-muted)]" : selected || !small ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{label}</span>
-      {trailing}
+      <span className={`flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-muted)] ${secondLine ? "self-start" : ""}`}>{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className={`min-w-0 flex-1 truncate ${small ? "text-[12.5px]" : "text-[13px]"} ${dim ? "text-[var(--text-muted)]" : selected || !small || secondLine ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{label}</span>
+          {trailing}
+        </span>
+        {secondLine && <span className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11.5px] text-[var(--text-muted)]">{secondLine}</span>}
+      </span>
     </button>
   );
 }
@@ -1470,165 +1520,130 @@ function FolderTools({
   const totals = useFolderChanges(git && open ? path : null);
   const shells = project.worktrees.flatMap((w) => w.terminals).filter((term) => !term.stashed && !isAgentTerminalType(types.get(term.id) ?? term.type));
   const [settingUp, setSettingUp] = useState(false);
-  // As tall as its files, up to what the list has room for.
-  const [filesHeight, setFilesHeight] = useState(132);
   const toolOpen = useCanvasPageStore((s) => (s.page === "tool" ? s.toolId : null));
-  const isOpenTool = (kind: FolderToolKind) => !!path && !!toolOpen && toolOpen.startsWith(`${kind}:${path}`);
+  const mode = useWorkdeskViewStore((s) => s.mode);
+  const gridNode = useWorkdeskViewStore((s) => s.openNode);
+  const activeTool = mode === "grid" ? (gridNode?.kind === "tool" ? gridNode.id : null) : toolOpen;
+  const parsedTool = activeTool ? parseFolderToolId(activeTool) : null;
+  const isOpenTool = (kind: FolderToolKind) => !!path && parsedTool?.kind === kind && parsedTool.path === path;
   const folderConfig = useFolderConfigStore((s) => s.getCached(project.path));
   const openFolderSettings = useFolderConfigStore((s) => s.openModal);
   const runnableScripts: FolderScript[] = (folderConfig?.scripts ?? []).filter(
     (s) => !s.runOnWorktreeArchive,
   );
+  const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId);
+  const artifactCount = useArtifactCount(workdeskId, path);
+  const actionsContent = primary ? (
+    <div className="flex flex-col gap-px pl-3">
+      {runnableScripts.map((script) => (
+        <div key={script.id} className="group relative flex items-center">
+          <button
+            type="button"
+            title={script.command}
+            onClick={() => void runFolderScript({ project, worktree: primary, script })}
+            className="tc-sq-ctl flex h-7 w-full items-center gap-2 px-2 pr-8 text-left transition-colors duration-instant hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)]"
+          >
+            <span className="text-[10px] text-[var(--green)]" aria-hidden="true">▶</span>
+            <span className="min-w-0 shrink-0 text-[12px] font-medium text-[var(--text-primary)]">
+              {script.name}
+            </span>
+            <span className="tc-mono min-w-0 flex-1 truncate text-[10.5px] text-[var(--text-muted)]">
+              {script.command}
+            </span>
+          </button>
+          {scriptSupportsPreviewPort(script) && (
+            <button
+              type="button"
+              title={`Open preview in Browser tile`}
+              aria-label={`Open ${script.name} preview in Browser tile`}
+              onClick={(e) => {
+                e.stopPropagation();
+                openWorktreePreviewBrowser({
+                  project,
+                  worktree: primary,
+                  urlTemplate: script.openBrowserUrl,
+                });
+              }}
+              className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--amber)] group-hover:opacity-100 focus-visible:opacity-100"
+            >
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <circle cx="8" cy="8" r="5.5" />
+                <path d="M2.5 8h11M8 2.5c1.8 1.6 1.8 9.4 0 11M8 2.5c-1.8 1.6-1.8 9.4 0 11" />
+              </svg>
+            </button>
+          )}
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={() =>
+          openFolderSettings({
+            folderPath: project.path,
+            projectName: project.name,
+            isGit: git,
+            tab: "scripts",
+          })
+        }
+        className="tc-sq-ctl flex h-6 w-full items-center px-2 text-left text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+      >
+        {t.nav_strip_configure_actions}
+      </button>
+    </div>
+  ) : null;
+  const changeCount = totals && (totals.additions > 0 || totals.deletions > 0) ? (
+    <span className="tc-mono max-w-16 overflow-hidden whitespace-nowrap text-[10px] leading-none">
+      <span style={{ color: "var(--green)" }}>+{totals.additions}</span>{" "}
+      <span style={{ color: "var(--red)" }}>−{totals.deletions}</span>
+    </span>
+  ) : null;
+  const tools = [
+    { key: "files", label: t.nav_files, icon: <File size={13} />, inline: false, enabled: !!path },
+    { key: "changes", label: t.nav_changes, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M5 2.5v6M2 5.5h6M8.5 12.5h5" /></svg>, inline: true, enabled: git && !!path, count: changeCount },
+    { key: "actions", label: t.nav_strip_actions, icon: <Play size={13} />, inline: true, enabled: !!primary, count: runnableScripts.length || null },
+    { key: "history", label: t.nav_history, icon: <History size={13} />, inline: false, enabled: git && !!path },
+    { key: "memory", label: t.nav_memory, icon: <MemoryGlyph />, inline: false, enabled: !!path },
+    { key: "artifacts", label: t.art.navRow, icon: <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 14.5 8 8 14.5 1.5 8z" /></svg>, inline: false, enabled: !!path, count: artifactCount ? <span data-artifacts-count="">{artifactCount}</span> : null },
+  ] as const;
+  const activeDrawer = section === "files" || (section === "changes" && !git) ? null : section;
   return (
     <>
-      <NavRow
-        small
-        pick={false}
-        expanded={section === "files"}
-        icon={
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-            <path d="M4 1.75h5l3 3v9.5H4z" />
-            <path d="M9 1.75v3h3" />
-          </svg>
-        }
-        label={t.nav_files}
-        selected={section === "files"}
-        onClick={() => onSection(section === "files" ? null : "files")}
-        trailing={<Chevron open={section === "files"} />}
-      />
-      {/* The folder's files, right here: picking one opens it in the pane (a tab in the grid). */}
-      {section === "files" && path && (
-        <div className="tc-nav-tree my-0.5 flex min-h-0 flex-col overflow-hidden" style={{ height: `min(${filesHeight}px, 420px, 52vh)` }}>
-          <FilesContent worktreePath={path} onFileClick={openFileInView} active onContentHeight={setFilesHeight} />
-        </div>
-      )}
-      {git && (
-        <NavRow
-          small
-          pick={false}
-          expanded={section === "changes"}
-          icon={
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-              <path d="M5 2.5v6M2 5.5h6M8.5 12.5h5" />
-            </svg>
-          }
-          label={t.nav_changes}
-          selected={section === "changes"}
-          onClick={() => onSection(section === "changes" ? null : "changes")}
-          trailing={
-            totals && (totals.additions > 0 || totals.deletions > 0) ? (
-              <span className="tc-mono shrink-0 text-[11px]">
-                <span style={{ color: "var(--green)" }}>+{totals.additions}</span> <span style={{ color: "var(--red)" }}>−{totals.deletions}</span>
-              </span>
-            ) : (
-              <Chevron open={section === "changes"} />
-            )
-          }
-        />
-      )}
-      {git && section === "changes" && path && <ChangedFiles path={path} openTool={toolOpen} />}
-      {git && path && (
-        <NavRow
-          small
-          icon={
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-              <circle cx="8" cy="8" r="5.5" />
-              <path d="M8 5v3.2l2 1.3" />
-            </svg>
-          }
-          label={t.nav_history}
-          selected={isOpenTool("history")}
-          onClick={() => openFolderTool({ kind: "history", path })}
-        />
-      )}
-      {path && (
-        <NavRow
-          small
-          icon={<MemoryGlyph />}
-          label={t.nav_memory}
-          selected={isOpenTool("memory")}
-          onClick={() => openFolderTool({ kind: "memory", path })}
-        />
-      )}
-      {runnableScripts.length > 0 && primary && (
-        <>
-          <NavRow
-            small
-            pick={false}
-            expanded={section === "actions"}
-            icon={
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M5 3.5l7 4.5-7 4.5z" />
-              </svg>
-            }
-            label="Actions"
-            selected={section === "actions"}
-            onClick={() => onSection(section === "actions" ? null : "actions")}
-            trailing={
-              <span className="flex items-center gap-1.5">
-                <span className="text-[11px] text-[var(--text-muted)]">{runnableScripts.length}</span>
-                <Chevron open={section === "actions"} />
-              </span>
-            }
-          />
-          {section === "actions" && (
-            <div className="flex flex-col gap-px pl-3">
-              {runnableScripts.map((script) => (
-                <div key={script.id} className="group relative flex items-center">
-                  <button
-                    type="button"
-                    title={script.command}
-                    onClick={() => void runFolderScript({ project, worktree: primary, script })}
-                    className="tc-sq-ctl flex h-7 w-full items-center gap-2 px-2 pr-8 text-left transition-colors duration-instant hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)]"
-                  >
-                    <span className="text-[10px] text-[var(--green)]" aria-hidden="true">▶</span>
-                    <span className="min-w-0 shrink-0 text-[12px] font-medium text-[var(--text-primary)]">
-                      {script.name}
-                    </span>
-                    <span className="tc-mono min-w-0 flex-1 truncate text-[10.5px] text-[var(--text-muted)]">
-                      {script.command}
-                    </span>
-                  </button>
-                  {scriptSupportsPreviewPort(script) && (
-                    <button
-                      type="button"
-                      title={`Open preview in Browser tile`}
-                      aria-label={`Open ${script.name} preview in Browser tile`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openWorktreePreviewBrowser({
-                          project,
-                          worktree: primary,
-                          urlTemplate: script.openBrowserUrl,
-                        });
-                      }}
-                      className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--amber)] group-hover:opacity-100 focus-visible:opacity-100"
-                    >
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                        <circle cx="8" cy="8" r="5.5" />
-                        <path d="M2.5 8h11M8 2.5c1.8 1.6 1.8 9.4 0 11M8 2.5c-1.8 1.6-1.8 9.4 0 11" />
-                      </svg>
-                    </button>
-                  )}
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={() =>
-                  openFolderSettings({
-                    folderPath: project.path,
-                    projectName: project.name,
-                    isGit: git,
-                    tab: "scripts",
-                  })
+      <div className="flex items-center gap-px overflow-x-auto py-1 pl-0.5 pr-0.5" role="group" aria-label={t.nav_strip_tools}>
+        {tools.map((tool) => {
+          const selected = tool.inline ? section === tool.key : isOpenTool(tool.key as FolderToolKind);
+          return (
+            <button
+              key={tool.key}
+              type="button"
+              data-nav-pick={tool.inline ? undefined : ""}
+              disabled={!tool.enabled}
+              title={tool.inline ? t.nav_strip_inline(tool.label) : t.nav_strip_pane(tool.label)}
+              aria-label={tool.label}
+              aria-expanded={tool.inline ? section === tool.key : undefined}
+              aria-pressed={tool.inline ? undefined : selected}
+              onClick={() => {
+                if (tool.inline) onSection(section === tool.key ? null : tool.key as FolderSection);
+                else if (path) {
+                  onSection(null);
+                  openFolderTool({ kind: tool.key as FolderToolKind, path });
                 }
-                className="tc-sq-ctl flex h-6 w-full items-center px-2 text-left text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                Configure actions…
-              </button>
-            </div>
-          )}
-        </>
+              }}
+              className={`tc-sq-sm flex h-[26px] min-w-0 shrink-0 items-center justify-center gap-0.5 rounded-md px-1 text-[11px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-30 ${selected ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
+              style={tool.key === "artifacts" ? { color: "var(--amber)" } : undefined}
+            >
+              {tool.icon}
+              {"count" in tool && tool.count}
+            </button>
+          );
+        })}
+      </div>
+      {activeDrawer && path && (
+        <div className="my-1 ml-2 mr-1 border-l border-[var(--border)] py-1 pl-2" data-folder-tool-drawer={activeDrawer}>
+          <div className="px-1.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[.08em] text-[var(--text-muted)]">
+            {tools.find((tool) => tool.key === activeDrawer)?.label}
+          </div>
+          {activeDrawer === "changes" && <ChangedFiles path={path} openTool={activeTool} />}
+          {activeDrawer === "actions" && actionsContent}
+        </div>
       )}
       {shells.length > 0 && (
         <NavRow
@@ -1683,85 +1698,148 @@ function Worktrees({
 }) {
   const t = useT();
   const folderConfig = useFolderConfigStore((s) => s.getCached(project.path));
-  const others = project.worktrees.filter((w) => !w.isPrimary);
+  const others = useMemo(() => project.worktrees.filter((w) => !w.isPrimary), [project.worktrees]);
+  const [idleOpen, setIdleOpen] = useState(false);
+  const [changedPaths, setChangedPaths] = useState<Set<string>>(() => new Set());
+  const pathKey = others.map((w) => w.path).join("\n");
+
+  useEffect(() => {
+    const diffApi = window.feynest?.project?.diff;
+    const paths = pathKey ? pathKey.split("\n") : [];
+    if (!diffApi || paths.length === 0) {
+      setChangedPaths(new Set());
+      return;
+    }
+    let live = true;
+    const readAll = () => {
+      void Promise.all(
+        paths.map(async (p) => {
+          try {
+            const r = await diffApi(p);
+            return [p, r.files.length > 0] as const;
+          } catch {
+            return [p, false] as const;
+          }
+        }),
+      ).then((pairs) => {
+        if (!live) return;
+        setChangedPaths(new Set(pairs.filter(([, changed]) => changed).map(([p]) => p)));
+      });
+    };
+    readAll();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = window.feynest?.fs?.onDirChanged?.((changed) => {
+      if (!paths.some((p) => changed.startsWith(p))) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(readAll, 800);
+    });
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+      off?.();
+    };
+  }, [pathKey]);
+
+  const { active, idle } = useMemo(
+    () => partitionQuietWorktrees(others, changedPaths),
+    [others, changedPaths],
+  );
+
   if (others.length === 0) return null;
+
+  const renderWorktreeRow = (w: WorktreeData) => {
+    const port = allocateWorktreePort(project.path, w.path, false);
+    return (
+      <div
+        key={w.id}
+        className="group relative"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onOpenMenu({ x: e.clientX, y: e.clientY }, w);
+        }}
+      >
+        <NavRow
+          small
+          icon={
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+              <circle cx="5" cy="3.5" r="1.5" />
+              <circle cx="5" cy="12.5" r="1.5" />
+              <circle cx="11" cy="5.5" r="1.5" />
+              <path d="M5 5v6M11 7c0 2.5-6 2-6 4" />
+            </svg>
+          }
+          label={w.name}
+          title={`${w.path} (FEYNEST_PORT=${port})`}
+          selected={false}
+          onClick={() => openFolderTool({ kind: "changes", path: w.path })}
+          trailing={
+            <span className="flex shrink-0 items-center gap-1 pr-0 transition-opacity duration-quick group-hover:opacity-0">
+              {w.terminals.length > 0 && (
+                <span className="text-[11px] text-[var(--text-muted)]">{w.terminals.length}</span>
+              )}
+            </span>
+          }
+        />
+        <button
+          type="button"
+          title={`Start chat in ${w.name}`}
+          aria-label={`Start chat in ${w.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            const def = resolveDefaultAgentLaunch(folderConfig?.defaultAgent ?? null);
+            const where = {
+              projectId: project.id,
+              worktreeId: w.id,
+              label: `${project.name} · ${w.name}`,
+            };
+            if (def) startWorker(def.entry, where, def.profile, def.customAgent);
+            else startWorker(dockEntry("claude"), where);
+          }}
+          className="tc-sq-sm absolute right-7 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+        >
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <path d="M8 3v10M3 8h10" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          title={`Worktree actions for ${w.name}`}
+          aria-label={`Worktree actions for ${w.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            onOpenMenu({ x: rect.left, y: rect.bottom + 4 }, w);
+          }}
+          className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <circle cx="3.5" cy="8" r="1.2" />
+            <circle cx="8" cy="8" r="1.2" />
+            <circle cx="12.5" cy="8" r="1.2" />
+          </svg>
+        </button>
+      </div>
+    );
+  };
+
   return (
     <>
       <div className="tc-eyebrow px-2 pb-0.5 pt-2">{t.nav_worktrees}</div>
-      {others.map((w) => {
-        const port = allocateWorktreePort(project.path, w.path, false);
-        return (
-          <div
-            key={w.id}
-            className="group relative"
-            onContextMenu={(e) => {
-              e.preventDefault();
-              onOpenMenu({ x: e.clientX, y: e.clientY }, w);
-            }}
+      {active.map(renderWorktreeRow)}
+      {idle.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={idleOpen}
+            onClick={() => setIdleOpen((v) => !v)}
+            className="tc-sq-ctl flex h-7 w-full items-center gap-1.5 px-2 text-left text-[12px] text-[var(--text-muted)] transition-colors duration-instant hover:bg-[color-mix(in_srgb,var(--surface-hover)_60%,transparent)] hover:text-[var(--text-secondary)]"
           >
-            <NavRow
-              small
-              icon={
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-                  <circle cx="5" cy="3.5" r="1.5" />
-                  <circle cx="5" cy="12.5" r="1.5" />
-                  <circle cx="11" cy="5.5" r="1.5" />
-                  <path d="M5 5v6M11 7c0 2.5-6 2-6 4" />
-                </svg>
-              }
-              label={w.name}
-              title={`${w.path} (FEYNEST_PORT=${port})`}
-              selected={false}
-              onClick={() => openFolderTool({ kind: "changes", path: w.path })}
-              trailing={
-                <span className="flex shrink-0 items-center gap-1 pr-0 transition-opacity duration-quick group-hover:opacity-0">
-                  {w.terminals.length > 0 && (
-                    <span className="text-[11px] text-[var(--text-muted)]">{w.terminals.length}</span>
-                  )}
-                </span>
-              }
-            />
-            <button
-              type="button"
-              title={`Start chat in ${w.name}`}
-              aria-label={`Start chat in ${w.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                const def = resolveDefaultAgentLaunch(folderConfig?.defaultAgent ?? null);
-                const where = {
-                  projectId: project.id,
-                  worktreeId: w.id,
-                  label: `${project.name} · ${w.name}`,
-                };
-                if (def) startWorker(def.entry, where, def.profile, def.customAgent);
-                else startWorker(dockEntry("claude"), where);
-              }}
-              className="tc-sq-sm absolute right-7 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
-            >
-              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                <path d="M8 3v10M3 8h10" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              title={`Worktree actions for ${w.name}`}
-              aria-label={`Worktree actions for ${w.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                const rect = e.currentTarget.getBoundingClientRect();
-                onOpenMenu({ x: rect.left, y: rect.bottom + 4 }, w);
-              }}
-              className="tc-sq-sm absolute right-1 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] opacity-0 transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
-            >
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <circle cx="3.5" cy="8" r="1.2" />
-                <circle cx="8" cy="8" r="1.2" />
-                <circle cx="12.5" cy="8" r="1.2" />
-              </svg>
-            </button>
-          </div>
-        );
-      })}
+            <Chevron open={idleOpen} />
+            <span className="min-w-0 flex-1 truncate">{t.nav_idle_worktrees(idle.length)}</span>
+          </button>
+          {idleOpen && idle.map(renderWorktreeRow)}
+        </>
+      )}
     </>
   );
 }

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coastal survey · Q4</title>
+<style>
+  :root { --bg: #151413; --fg: #ece9e4; --muted: #9a958e; --rule: #2c2a28; --card: #1d1c1a; --accent: #e0b75b; --accent2: #6fb3c9; }
+  :root[data-theme="light"] { --bg: #faf8f4; --fg: #1d1c1a; --muted: #6b6862; --rule: #e4e0d8; --card: #ffffff; --accent: #a87414; --accent2: #2f7f99; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 40px 36px 64px; }
+  .kicker { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 650; }
+  h1 { font: 600 40px/1.1 "New York", Georgia, serif; margin: 10px 0 8px; letter-spacing: -.01em; }
+  .lede { color: var(--muted); max-width: 640px; margin: 0 0 26px; font-size: 16px; }
+  .hero { position: relative; border-radius: 14px; overflow: hidden; aspect-ratio: 21/9; background: var(--card); }
+  .hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hero figcaption { position: absolute; left: 16px; bottom: 14px; font-size: 12px; color: #fff; background: rgba(0,0,0,.45); padding: 4px 10px; border-radius: 8px; backdrop-filter: blur(6px); }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--rule); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; margin: 26px 0 34px; }
+  .kpi { background: var(--card); padding: 16px 18px; }
+  .kpi b { display: block; font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .kpi span { font-size: 12px; color: var(--muted); }
+  h2 { font: 600 20px/1.2 "New York", Georgia, serif; margin: 38px 0 12px; }
+  .chart { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 18px 18px 10px; }
+  .chart svg { width: 100%; height: auto; display: block; }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .grid img { width: 100%; aspect-ratio: 3/2; object-fit: cover; border-radius: 10px; display: block; }
+  .split { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
+  video, canvas { width: 100%; border-radius: 12px; display: block; background: #000; }
+  canvas { aspect-ratio: 4/3; background: var(--card); border: 1px solid var(--rule); }
+  .cap { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .probe { margin-top: 36px; border: 1px dashed var(--rule); border-radius: 12px; padding: 14px 16px; font-size: 12.5px; color: var(--muted); }
+  .probe b { color: var(--fg); }
+  .probe code { font: 12px ui-monospace, monospace; }
+  .ok { color: #59b37a; } .no { color: #d9826b; }
+</style>
+</head>
+<body>
+<main>
+  <div class="kicker">Field report · Q4</div>
+  <h1 id="title">Coastal survey, autumn season</h1>
+  <p class="lede">Six sites walked, one flyover, and the new mooring part modelled. Numbers come from <code>data/metrics.json</code> in this artifact's own folder.</p>
+  <figure class="hero" style="margin:0"><img src="media/site-1.jpg" alt="Site 1"><figcaption>Site 1 · north cove</figcaption></figure>
+  <div class="kpis" id="kpis"></div>
+
+  <h2>Readings by month</h2>
+  <div class="chart"><div class="legend"><span><i style="background:var(--accent)"></i>Salinity index</span><span><i style="background:var(--accent2)"></i>Turbidity</span></div><svg id="chart" viewBox="0 0 960 300" role="img" aria-label="Readings by month"></svg></div>
+
+  <h2>Sites</h2>
+  <div class="grid">
+    <img src="media/site-1.jpg" alt=""><img src="media/site-2.jpg" alt=""><img src="media/site-3.jpg" alt="">
+    <img src="media/site-4.jpg" alt=""><img src="media/site-5.jpg" alt=""><img src="media/site-6.jpg" alt="">
+  </div>
+
+  <h2>Flyover and the mooring part</h2>
+  <div class="split">
+    <div><video src="media/flyover.mp4" muted loop autoplay playsinline controls></video><div class="cap">Flyover, 1080p · 12 s</div></div>
+    <div><canvas id="model" width="640" height="480"></canvas><div class="cap">Mooring knot · media/knot.glb, drawn with WebGL</div></div>
+  </div>
+
+  <div class="probe" id="probe"><b>Sandbox check</b> · running…</div>
+</main>
+<script>
+const theme = new URLSearchParams(location.search).get("theme") || "dark";
+document.documentElement.dataset.theme = theme;
+
+(async () => {
+  const m = await (await fetch("data/metrics.json")).json();
+  document.getElementById("kpis").innerHTML = m.kpis.map((k) => `<div class="kpi"><b>${k.value}</b><span>${k.label}</span></div>`).join("");
+  const W = 960, H = 300, L = 40, B = 30, T = 14;
+  const max = Math.max(...m.months.flatMap((x) => [x.salinity, x.turbidity])) * 1.1;
+  const x = (i) => L + (i * (W - L - 10)) / (m.months.length - 1);
+  const y = (v) => H - B - (v / max) * (H - B - T);
+  const css = getComputedStyle(document.documentElement);
+  const rule = css.getPropertyValue("--rule"), muted = css.getPropertyValue("--muted");
+  let svg = "";
+  for (let g = 0; g <= 4; g++) { const v = (max / 4) * g; svg += `<line x1="${L}" x2="${W - 10}" y1="${y(v)}" y2="${y(v)}" stroke="${rule}"/><text x="${L - 8}" y="${y(v) + 4}" font-size="11" fill="${muted}" text-anchor="end">${Math.round(v)}</text>`; }
+  m.months.forEach((d, i) => { svg += `<text x="${x(i)}" y="${H - 8}" font-size="11" fill="${muted}" text-anchor="middle">${d.month}</text>`; });
+  const line = (k, c) => {
+    const pts = m.months.map((d, i) => `${x(i)},${y(d[k])}`).join(" ");
+    const area = `${L},${y(0)} ${pts} ${x(m.months.length - 1)},${y(0)}`;
+    return `<polygon points="${area}" fill="${c}" opacity=".12"/><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/>` + m.months.map((d, i) => `<circle cx="${x(i)}" cy="${y(d[k])}" r="3.5" fill="${c}"/>`).join("");
+  };
+  svg += line("salinity", css.getPropertyValue("--accent")) + line("turbidity", css.getPropertyValue("--accent2"));
+  document.getElementById("chart").innerHTML = svg;
+})();
+
+// The model: a .glb from this folder, parsed and drawn with plain WebGL.
+(async () => {
+  const buf = await (await fetch("media/knot.glb")).arrayBuffer();
+  const dv = new DataView(buf);
+  const jsonLen = dv.getUint32(12, true);
+  const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
+  const binStart = 20 + jsonLen + 8;
+  const view = (a) => { const acc = gltf.accessors[a], bv = gltf.bufferViews[acc.bufferView]; return { off: binStart + (bv.byteOffset || 0), count: acc.count, bytes: bv.byteLength }; };
+  const prim = gltf.meshes[0].primitives[0];
+  const P = view(prim.attributes.POSITION), N = view(prim.attributes.NORMAL), I = view(prim.indices);
+  const cv = document.getElementById("model");
+  const gl = cv.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
+  gl.getExtension("OES_element_index_uint");
+  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec3 p,n;uniform mat4 m,v;varying vec3 vn,vp;void main(){vec4 w=m*vec4(p,1.);vn=mat3(m)*n;vp=w.xyz;gl_Position=v*w;}"));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, "precision mediump float;varying vec3 vn,vp;uniform vec3 c;void main(){vec3 n=normalize(vn);vec3 l=normalize(vec3(.6,.8,.9));vec3 e=normalize(vec3(0,0,4)-vp);float d=max(dot(n,l),0.);float s=pow(max(dot(reflect(-l,n),e),0.),40.);gl_FragColor=vec4(c*(.18+.82*d)+vec3(1.,.95,.85)*s*.9,1.);}"));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const attr = (name, v) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(buf, v.off, v.count * 3), gl.STATIC_DRAW); const loc = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0); };
+  attr("p", P); attr("n", N);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(buf, I.off, I.count), gl.STATIC_DRAW);
+  const mat = gltf.materials[0].pbrMetallicRoughness.baseColorFactor;
+  gl.uniform3f(gl.getUniformLocation(prog, "c"), mat[0], mat[1], mat[2]);
+  gl.enable(gl.DEPTH_TEST);
+  const persp = (f, a, n, z) => { const t = 1 / Math.tan(f / 2); return [t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (z + n) / (n - z), -1, 0, 0, (2 * z * n) / (n - z), 0]; };
+  const mul = (a, b) => { const o = new Array(16).fill(0); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) o[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return o; };
+  const vp = mul(persp(0.75, 4 / 3, 0.1, 50), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -4.2, 1]);
+  const bg = theme === "light" ? [1, 1, 1] : [0.114, 0.11, 0.102];
+  const frame = (t) => {
+    const a = t / 2400, b = 0.5;
+    const ry = [Math.cos(a), 0, -Math.sin(a), 0, 0, 1, 0, 0, Math.sin(a), 0, Math.cos(a), 0, 0, 0, 0, 1];
+    const rx = [1, 0, 0, 0, 0, Math.cos(b), Math.sin(b), 0, 0, -Math.sin(b), Math.cos(b), 0, 0, 0, 0, 1];
+    gl.viewport(0, 0, cv.width, cv.height);
+    gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix4fv(gl.getUniformLocation(prog, "m"), false, mul(rx, ry));
+    gl.uniformMatrix4fv(gl.getUniformLocation(prog, "v"), false, vp);
+    gl.drawElements(gl.TRIANGLES, I.count, gl.UNSIGNED_INT, 0);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  window.__modelDrawn = I.count;
+})();
+
+// The sandbox, tried from inside: the internet, the disk, and another artifact.
+(async () => {
+  const p = await (await fetch("data/probe.json")).json();
+  const tryFetch = async (url) => { try { const r = await fetch(url, { cache: "no-store" }); return r.ok ? "reached" : `status ${r.status}`; } catch { return "blocked"; } };
+  const tryImg = (url) => new Promise((r) => { const i = new Image(); i.onload = () => r("reached"); i.onerror = () => r("blocked"); i.src = url; setTimeout(() => r("blocked"), 4000); });
+  const result = {
+    own: await tryFetch("data/metrics.json"),
+    internet: await tryFetch(p.internet),
+    internetImage: await tryImg(p.internetImage),
+    disk: await tryFetch("file:///etc/hosts"),
+    other: p.other ? await tryFetch(p.other) : "skipped",
+    nodeRequire: typeof require === "undefined" ? "absent" : "present",
+    feynestApi: typeof window.feynest === "undefined" ? "absent" : "present",
+  };
+  window.__probe = result;
+  const cls = (k, v) => (k === "own" ? (v === "reached" ? "ok" : "no") : v === "reached" || v === "present" ? "no" : "ok");
+  document.getElementById("probe").innerHTML = "<b>Sandbox check</b> · " + Object.entries(result).map(([k, v]) => `${k}: <code class="${cls(k, v)}">${v}</code>`).join(" · ");
+})();
+</script>
+</body>
+</html>

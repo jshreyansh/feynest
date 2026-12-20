@@ -1039,15 +1039,16 @@ contextBridge.exposeInMainWorld("feynest", {
   fs: {
     listDir: (dirPath: string) =>
       ipcRenderer.invoke("fs:list-dir", dirPath) as Promise<
-        { entries: { name: string; isDirectory: boolean }[] } | { error: string }
+        { entries: { name: string; isDirectory: boolean; size: number; mtimeMs: number; isSymlink: boolean }[] } | { error: string }
       >,
+    thumbnail: (filePath: string, maxSize?: number) => ipcRenderer.invoke("fs:thumbnail", filePath, maxSize) as Promise<import("../shared/fs-thumbnail").ThumbnailResult>,
     listAllFiles: (dirPath: string) =>
       ipcRenderer.invoke("fs:list-all-files", dirPath) as Promise<
         | { type: "git"; paths: string[] }
         | { type: "lazy"; reason: "not-git" | "large" }
       >,
-    listIgnoredFiles: (dirPath: string) =>
-      ipcRenderer.invoke("fs:list-ignored-files", dirPath) as Promise<
+    listIgnoredFiles: (dirPath: string, options?: { collapsed?: boolean }) =>
+      ipcRenderer.invoke("fs:list-ignored-files", dirPath, options?.collapsed === true) as Promise<
         string[]
       >,
     readFile: (filePath: string) =>
@@ -1134,6 +1135,30 @@ contextBridge.exposeInMainWorld("feynest", {
       const listener = () => callback();
       ipcRenderer.on("memory:store-changed", listener);
       return () => ipcRenderer.removeListener("memory:store-changed", listener);
+    },
+  },
+  artifacts: {
+    /** A workdesk's artifacts, by folder and worktree (docs/architecture/artifacts.md). */
+    list: (workdeskId: string) =>
+      ipcRenderer.invoke("artifacts:list", workdeskId) as Promise<import("../shared/artifacts").ArtifactSummary[]>,
+    /** The artifact a tile's manifest path names, when it is one of a workdesk's. */
+    inspect: (manifestPath: string, workdeskId?: string) =>
+      ipcRenderer.invoke("artifacts:inspect", manifestPath, workdeskId) as Promise<import("../shared/artifacts").ArtifactSummary | null>,
+    get: (key: string) => ipcRenderer.invoke("artifacts:get", key) as Promise<import("../shared/artifacts").ArtifactSummary | null>,
+    versions: (key: string) => ipcRenderer.invoke("artifacts:versions", key) as Promise<import("../shared/artifacts").ArtifactVersion[]>,
+    saveVersion: (key: string, note?: string) =>
+      ipcRenderer.invoke("artifacts:save-version", key, note) as Promise<import("../shared/artifacts").ArtifactVersion>,
+    restore: (key: string, n: number) =>
+      ipcRenderer.invoke("artifacts:restore", key, n) as Promise<import("../shared/artifacts").ArtifactVersion>,
+    setAllowInternet: (key: string, on: boolean) =>
+      ipcRenderer.invoke("artifacts:set-allow-internet", key, on) as Promise<import("../shared/artifacts").ArtifactSummary | null>,
+    reveal: (key: string) => ipcRenderer.invoke("artifacts:reveal", key) as Promise<void>,
+    trash: (key: string) => ipcRenderer.invoke("artifacts:trash", key) as Promise<boolean>,
+    thumbnail: (key: string) => ipcRenderer.invoke("artifacts:thumbnail", key) as Promise<string | null>,
+    onChanged: (callback: (change: import("../shared/artifacts").ArtifactsChanged) => void) => {
+      const listener = (_event: unknown, change: import("../shared/artifacts").ArtifactsChanged) => callback(change);
+      ipcRenderer.on("artifacts:changed", listener);
+      return () => ipcRenderer.removeListener("artifacts:changed", listener);
     },
   },
   history: {

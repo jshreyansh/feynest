@@ -2171,7 +2171,7 @@ test("a terminal never measured and never sized starts at main's default", async
   }
 });
 
-test("dragging a tile refits it every frame but tells the process twice: as the drag starts and when it settles (SHR-96)", async () => {
+test("dragging a tile refits it every frame but tells the process twice: as the drag starts and when it settles (SHR-96)", async (context) => {
   const t = await runtimeSpawningInto({ ptySize: { cols: 120, rows: 40 } });
   try {
     await t.spawned();
@@ -2181,14 +2181,17 @@ test("dragging a tile refits it every frame but tells the process twice: as the 
     t.runtime.attachedContainer = createFakeContainer() as unknown as HTMLDivElement;
     t.runtime.fitAddon = fitAddon as unknown as typeof t.runtime.fitAddon;
     t.runtime.xterm = xterm as unknown as typeof t.runtime.xterm;
+    // Drive the drag and debounce on one clock. Real 8 ms sleeps can span
+    // unrelated startup callbacks (or the 120 ms debounce) on a busy runner.
+    context.mock.timers.enable({ apis: ["setTimeout"] });
     for (let frame = 1; frame <= 30; frame++) {
       xterm.rows = 40 + frame;
       t.store.fitTerminalRuntime("terminal-1");
-      await new Promise((r) => setTimeout(r, 8));
+      context.mock.timers.tick(8);
     }
     assert.equal(stats.fitCalls, 30, "the tile follows every frame");
     assert.deepEqual(t.resized, [{ cols: 120, rows: 41 }]);
-    await new Promise((r) => setTimeout(r, 200));
+    context.mock.timers.tick(200);
     assert.deepEqual(t.resized, [
       { cols: 120, rows: 41 },
       { cols: 120, rows: 70 },
@@ -2196,6 +2199,7 @@ test("dragging a tile refits it every frame but tells the process twice: as the 
     assert.deepEqual(t.savedSize(), { cols: 120, rows: 70 });
   } finally {
     t.cleanup();
+    context.mock.timers.reset();
   }
 });
 

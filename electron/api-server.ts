@@ -76,6 +76,7 @@ import type { CaptureEvent, CaptureNodeRef } from "../shared/capture";
 import type { WebReadTracker } from "./web-read-tracker";
 import { journalWriteEvent, type JournalProvenance } from "./memory-notes";
 import type { MemoryPlace, MemoryStore } from "./memory-store";
+import type { ArtifactTools } from "./artifact-tools";
 import {
   BRIEF_BUDGET_WITH_NATIVE,
   MEMORY_SCOPES,
@@ -183,6 +184,11 @@ interface ApiServerDeps {
   wireStatePath: string;
   /** Feynest's memory (shared/memory.ts, electron/memory-store.ts). */
   memoryStore: MemoryStore;
+  /**
+   * What the artifact tools do (electron/artifact-tools.ts). There is no
+   * publish route: sending an artifact off the Mac is only ever the person's.
+   */
+  artifactTools?: ArtifactTools;
   /**
    * The engine behind recall and query_memory (electron/memory-engine.ts).
    * Absent means the default engine: today's search.
@@ -817,6 +823,10 @@ export class ApiServer {
     if (method === "GET" && pathname.match(/^\/terminal\/[^/]+\/browser-profiles$/)) {
       const id = pathname.split("/")[2];
       return this.listBrowserProfiles(id);
+    }
+    {
+      const art = method === "POST" ? pathname.match(/^\/terminal\/([^/]+)\/artifact\/(create|update|get|screenshot)$/) : null;
+      if (art) return this.artifactTool(decodeURIComponent(art[1]), art[2] as "create" | "update" | "get" | "screenshot", body, caller);
     }
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/spawn-note$/)) {
       const id = pathname.split("/")[2];
@@ -3325,6 +3335,51 @@ export class ApiServer {
         callout: typeof body?.callout === "string" ? body.callout.slice(0, 140) : undefined,
       })})`,
     );
+  }
+
+  /**
+   * Backs create_artifact, update_artifact, get_artifact and
+   * screenshot_artifact. They write files, so only a terminal that proved it
+   * is itself, on its own workdesk. A new artifact's tile goes next to its
+   * agent when the workdesk is open; the files are made either way.
+   */
+  private async artifactTool(terminalId: string, what: "create" | "update" | "get" | "screenshot", body: any, caller: string | null) {
+    const refuse = (message: string, status = 400) => Object.assign(new Error(message), { status });
+    if (!caller || caller !== terminalId) throw refuse("Artifact tools need the calling terminal's own credentials", 403);
+    const tools = this.deps.artifactTools;
+    if (!tools) throw refuse("Artifacts aren't available in this Feynest", 503);
+    const terminal = await this.taskTerminal(caller);
+    if (!terminal) throw refuse("calling terminal is unavailable", 403);
+    const who = { id: terminal.id, name: terminal.name, type: terminal.type, workdesk: terminal.workdesk, worktree: terminal.worktree };
+    const input = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    const brief = (a: { manifest: { id: string; title: string; kind: string; entry: string; version: number; size: number }; dir: string; manifestPath: string }) => ({
+      id: a.manifest.id, title: a.manifest.title, kind: a.manifest.kind, entry: a.manifest.entry, version: a.manifest.version, size: a.manifest.size, dir: a.dir,
+    });
+    if (what === "get") return tools.get(who, input);
+    if (what === "screenshot") {
+      const shot = await tools.screenshot(who, input);
+      return { png: shot.png.toString("base64"), width: shot.width, height: shot.height, artifact: brief(shot.artifact) };
+    }
+    if (what === "update") {
+      const done = await tools.update(who, input);
+      return { artifact: brief(done.artifact), version: done.version?.n ?? null, written: done.written, removed: done.removed };
+    }
+    const made = await tools.create(who, input);
+    let tile: unknown = null;
+    if (input.place_tile !== false) {
+      try {
+        await this.requireOpenWorkdesk(terminalId);
+        tile = await this.execRenderer(`window.__tcApi.placeArtifactTile(${JSON.stringify({
+          requesterTerminalId: terminalId,
+          path: made.artifact.manifestPath,
+          title: made.artifact.manifest.title,
+          focus: input.focus === true,
+        })})`);
+      } catch (err: any) {
+        tile = { placed: false, why: err?.message ?? String(err) };
+      }
+    }
+    return { artifact: brief(made.artifact), where: made.where, version: made.version.n, tile };
   }
 
   /** Backs the update_note MCP tool: any agent on its own open workdesk. */

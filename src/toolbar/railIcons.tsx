@@ -116,6 +116,15 @@ export function MemoryIcon() {
   return <Brain size={RAIL_ICON_SIZE} strokeWidth={RAIL_ICON_STROKE} aria-hidden="true" />;
 }
 
+/** The approved Artifacts rail mark: one solid diamond. */
+export function ArtifactsIcon() {
+  return (
+    <svg width={RAIL_ICON_SIZE} height={RAIL_ICON_SIZE} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M8 1.5 14.5 8 8 14.5 1.5 8z" />
+    </svg>
+  );
+}
+
 export function ActivityIcon() {
   return <Activity size={RAIL_ICON_SIZE} strokeWidth={RAIL_ICON_STROKE} aria-hidden="true" />;
 }

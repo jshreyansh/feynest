@@ -7,6 +7,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { useT } from "../i18n/useT";
 import { folderToolTitle } from "../components/FolderToolView";
 import { parseFolderToolId } from "../actions/folderTools";
+import { useArtifactsStore } from "../stores/artifactsStore";
 import { useProjectStore } from "../stores/projectStore";
 import { CanvasEmptyState } from "../components/CanvasEmptyState";
 import { JobCount } from "../toolbar/chat/JobBar";
@@ -346,16 +347,19 @@ export function WorkdeskView() {
     () => [...sections.agents, ...sections.terminals, ...sections.browserGroups.flatMap((g) => g.cards), ...sections.notes],
     [sections],
   );
+  // An artifact opened in a tab goes by its title, not "artifact.json".
+  const artifactList = useArtifactsStore((s) => (activeCanvasId ? s.byWorkdesk[activeCanvasId] : undefined));
+  const artifactTitles = useMemo(() => new Map((artifactList ?? []).map((a) => [a.manifestPath, a.manifest.title])), [artifactList]);
   // Past sessions and files opened here, each in a tab after the nodes.
   const extraCards = useMemo<TabCard[]>(
     () => [
       ...(tasksTab ? [{ kind: "tasks", id: "all", title: t.tb.navTasks } as TabCard] : []),
       ...(usageTab ? [{ kind: "usage", id: "all", title: t.usage_title } as TabCard] : []),
       ...sessionTabs.map((s): TabCard => ({ kind: "session", id: s.id, title: s.title ?? t.reader_loading, agent: s.agent })),
-      ...fileTabs.map((p): TabCard => ({ kind: "file", id: p, title: p.split("/").pop() ?? p })),
+      ...fileTabs.map((p): TabCard => ({ kind: "file", id: p, title: artifactTitles.get(p) ?? p.split("/").pop() ?? p })),
       ...toolTabs.map((id): TabCard => ({ kind: "tool", id, title: folderToolTitle(parseFolderToolId(id), t) })),
     ],
-    [sessionTabs, fileTabs, toolTabs, tasksTab, usageTab, t],
+    [sessionTabs, fileTabs, toolTabs, tasksTab, usageTab, t, artifactTitles],
   );
   const cardOf = useMemo(() => new Map([...allCards, ...extraCards].map((c) => [tabKey(c), c])), [allCards, extraCards]);
   // The layout, without panels whose node is gone or hasn't loaded yet.

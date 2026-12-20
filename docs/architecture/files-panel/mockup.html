@@ -1,0 +1,1877 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Feynest — Finder-style Files panel mockup (T-122)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root,
+[data-theme="dark"] {
+  --page-bg: #0e0d0c;
+  --rail-bg: #151413;
+  --panel: #1b1a19;
+  --pane: #191817;
+  --surface: #222120;
+  --surface2: #2b2a28;
+  --hover: #252422;
+  --selected: rgba(224, 183, 91, 0.14);
+  --selected-ring: rgba(224, 183, 91, 0.34);
+  --border: #2e2d2b;
+  --border2: #3f3d3a;
+  --text: #e6e4e0;
+  --text2: #a5a19b;
+  --muted: #7b7772;
+  --faint: #464440;
+  --amber: #e0b75b;
+  --amber-soft: rgba(224, 183, 91, 0.14);
+  --green: #4ade80;
+  --green-soft: rgba(74, 222, 128, 0.14);
+  --blue: #7aa7ff;
+  --blue-soft: rgba(122, 167, 255, 0.15);
+  --red: #f87171;
+  --red-soft: rgba(248, 113, 113, 0.14);
+  --purple: #b794f6;
+  --claude: #d97757;
+  --shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  --code-bg: #131211;
+  --thumb-bg: #201f1d;
+}
+
+[data-theme="light"] {
+  --page-bg: #e9e7e1;
+  --rail-bg: #f3f2ee;
+  --panel: #f8f7f4;
+  --pane: #ffffff;
+  --surface: #efeee9;
+  --surface2: #e5e3dc;
+  --hover: #eeede8;
+  --selected: rgba(186, 134, 24, 0.12);
+  --selected-ring: rgba(186, 134, 24, 0.36);
+  --border: #e1dfd8;
+  --border2: #ccc9c0;
+  --text: #1c1b19;
+  --text2: #5a5751;
+  --muted: #848078;
+  --faint: #c6c3ba;
+  --amber: #b88416;
+  --amber-soft: rgba(184, 132, 22, 0.13);
+  --green: #16a34a;
+  --green-soft: rgba(22, 163, 74, 0.12);
+  --blue: #2563eb;
+  --blue-soft: rgba(37, 99, 235, 0.11);
+  --red: #dc2626;
+  --red-soft: rgba(220, 38, 38, 0.11);
+  --purple: #7c3aed;
+  --claude: #c96442;
+  --shadow: 0 24px 70px rgba(28, 27, 25, 0.14);
+  --code-bg: #f5f4f0;
+  --thumb-bg: #f1f0eb;
+}
+
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body {
+  background: var(--page-bg);
+  color: var(--text);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  display: flex;
+  flex-direction: column;
+}
+button, input, select { font: inherit; color: inherit; }
+button { border: 0; background: none; cursor: pointer; text-align: left; }
+
+/* Demo header */
+.demo-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--rail-bg);
+  flex: none;
+  flex-wrap: wrap;
+}
+.demo-bar .badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.demo-bar h1 { font-size: 13px; font-weight: 600; }
+.demo-bar .hint { font-size: 12px; color: var(--muted); }
+.demo-bar .sp { flex: 1; }
+.seg {
+  display: inline-flex;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+.seg button {
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--text2);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 0.12s, color 0.12s;
+}
+.seg button:hover { color: var(--text); }
+.seg button.on {
+  background: var(--pane);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+/* App frame */
+.stage {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 18px 18px;
+  display: flex;
+  justify-content: center;
+}
+.app-shell {
+  width: 100%;
+  max-width: 1460px;
+  min-height: 620px;
+  height: 100%;
+  background: var(--page-bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  display: flex;
+  overflow: hidden;
+  padding: 8px;
+  gap: 8px;
+}
+
+/* Far-left rail (NO Files icon!) */
+.rail {
+  width: 44px;
+  flex: none;
+  background: var(--rail-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.rail .sep { width: 22px; height: 1px; background: var(--border); margin: 4px 0; }
+.rail .sp { flex: 1; }
+.rb {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  position: relative;
+}
+.rb:hover { background: var(--hover); color: var(--text); }
+.rb.on { background: var(--surface2); color: var(--text); }
+.rb.art { color: var(--amber); }
+.rb[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 42px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: #111;
+  color: #eee;
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  z-index: 30;
+  pointer-events: none;
+}
+
+/* Index panel (strip-only, no "Show tool rows") */
+.index-panel {
+  width: 248px;
+  flex: none;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.idx-hd {
+  height: 42px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.idx-hd .sp { flex: 1; }
+.idx-hd .ic { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; color: var(--muted); }
+.idx-hd .ic:hover { background: var(--hover); color: var(--text); }
+.idx-scroll { flex: 1; overflow: auto; padding: 0 8px 12px; }
+.mgr-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface);
+  margin-bottom: 10px;
+}
+.mgr-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(217, 119, 87, 0.16);
+  color: var(--claude);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.mgr-card .nm { font-weight: 600; font-size: 12.5px; line-height: 1.25; }
+.mgr-card .st { font-size: 11px; color: var(--muted); }
+.sec-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 6px 4px;
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--muted);
+}
+.folder-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.folder-row .br {
+  margin-left: auto;
+  font: 11px "SF Mono", ui-monospace, Menlo, monospace;
+  color: var(--muted);
+  font-weight: 400;
+}
+.folder-body {
+  margin-left: 11px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+.tool-strip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 0 4px;
+}
+.strip-btn {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  transition: background 0.12s, color 0.12s;
+}
+.strip-btn:hover { background: var(--hover); color: var(--text); }
+.strip-btn.on { background: var(--surface2); color: var(--text); }
+.strip-btn.art { color: var(--amber); }
+.strip-btn .mono { font: 10px "SF Mono", ui-monospace, Menlo, monospace; }
+.strip-btn .plus { color: var(--green); }
+.strip-btn .minus { color: var(--red); }
+
+/* Inline drawers (Changes & Actions stay inline!) */
+.inline-drawer {
+  margin: 2px 2px 6px 4px;
+  padding: 4px 0 4px 8px;
+  border-left: 1px solid var(--border);
+  display: none;
+}
+.inline-drawer.open { display: block; }
+.inline-drawer .dh {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  padding: 2px 4px 4px;
+}
+.inline-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--text2);
+}
+.inline-item:hover { background: var(--hover); color: var(--text); }
+.inline-item .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inline-item .st { font: 600 10px "SF Mono", ui-monospace, Menlo, monospace; }
+
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 27px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--text2);
+  font-size: 12.5px;
+}
+.nav-row:hover { background: var(--hover); color: var(--text); }
+.nav-row .r { margin-left: auto; font-size: 11px; color: var(--muted); }
+.chat-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text2);
+}
+.chat-row:hover { background: var(--hover); color: var(--text); }
+.chat-row.hi { background: var(--surface); color: var(--text); font-weight: 500; }
+.chat-row .tm { margin-left: auto; font-size: 11px; color: var(--muted); }
+.dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.dot.b { background: var(--blue); }
+
+/* Main FolderToolView Pane: Files · lantern */
+.files-pane {
+  flex: 1;
+  min-width: 0;
+  background: var(--pane);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Pane header (matches Memory · lantern / Artifacts chrome) */
+.pane-hd {
+  height: 42px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.pane-hd .title { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 7px; }
+.pane-hd .title .sep-dot { color: var(--muted); font-weight: 400; }
+.pane-hd .title .folder-name { color: var(--text2); font-weight: 500; }
+.pane-hd .branch-pill {
+  font: 11px "SF Mono", ui-monospace, Menlo, monospace;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+.pane-hd .sp { flex: 1; }
+.pane-hd .ghost {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--text2);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pane-hd .ghost:hover { background: var(--hover); color: var(--text); }
+
+/* Finder toolbar */
+.finder-bar {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: none;
+  background: color-mix(in srgb, var(--panel) 55%, var(--pane));
+}
+.nav-btns { display: inline-flex; gap: 2px; }
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--text2);
+  border: 1px solid transparent;
+}
+.icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); border-color: var(--border); }
+.icon-btn:disabled { opacity: 0.32; cursor: default; }
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.crumb {
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--text2);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.crumb:hover { background: var(--hover); color: var(--text); }
+.crumb.cur { color: var(--text); font-weight: 600; }
+.crumb-sep { color: var(--faint); font-size: 11px; user-select: none; }
+
+.search-box {
+  position: relative;
+  width: 196px;
+}
+.search-box svg {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.search-box input {
+  width: 100%;
+  height: 27px;
+  padding: 0 24px 0 27px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--pane);
+  font-size: 12px;
+  outline: none;
+}
+.search-box input:focus { border-color: var(--amber); }
+.search-box .clr {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: none;
+  place-items: center;
+  color: var(--muted);
+  font-size: 11px;
+}
+.search-box .clr.show { display: grid; }
+.search-box .clr:hover { background: var(--surface2); color: var(--text); }
+
+.chip {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--pane);
+  color: var(--text2);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.chip:hover { background: var(--hover); color: var(--text); }
+.chip.on {
+  background: var(--amber-soft);
+  border-color: var(--selected-ring);
+  color: var(--amber);
+  font-weight: 500;
+}
+
+.sort-sel {
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--pane);
+  color: var(--text2);
+  font-size: 11.5px;
+  outline: none;
+  cursor: pointer;
+}
+
+/* Main content area */
+.finder-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Git badges */
+.git-badge {
+  font: 600 10px/1 "SF Mono", ui-monospace, Menlo, monospace;
+  padding: 2px 5px;
+  border-radius: 4px;
+  display: inline-block;
+  text-align: center;
+  min-width: 18px;
+}
+.git-M { color: var(--amber); background: var(--amber-soft); }
+.git-A { color: var(--green); background: var(--green-soft); }
+.git-U { color: var(--blue); background: var(--blue-soft); }
+.git-I { color: var(--muted); background: var(--surface); }
+
+/* ---------- VIEW 1: LIST VIEW ---------- */
+.list-wrap {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.list-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 74px 118px 86px 112px;
+  align-items: center;
+  height: 30px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  user-select: none;
+}
+.list-head button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 600;
+}
+.list-head button:hover { color: var(--text); }
+.list-head .num { justify-self: end; }
+.list-rows { padding: 4px 8px 16px; }
+.lrow {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 74px 118px 86px 112px;
+  align-items: center;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+.lrow:hover { background: var(--hover); }
+.lrow.sel { background: var(--selected); box-shadow: inset 0 0 0 1px var(--selected-ring); }
+.lrow.dim { opacity: 0.56; }
+.lrow .name-cell {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding-right: 10px;
+}
+.lrow .twisty {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  border-radius: 4px;
+  flex: none;
+}
+.lrow .twisty:hover { background: var(--surface2); color: var(--text); }
+.lrow .fname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 450;
+}
+.lrow.is-dir .fname { font-weight: 550; }
+.lrow .meta { color: var(--text2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrow .num { justify-self: end; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11.5px; }
+.lrow .mod { justify-self: end; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.lrow .row-acts {
+  display: none;
+  margin-left: auto;
+  gap: 3px;
+}
+.lrow:hover .row-acts, .lrow.sel .row-acts { display: inline-flex; }
+.mini-act {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--text2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.mini-act:hover { background: var(--surface2); color: var(--text); }
+
+/* ---------- VIEW 2: COLUMNS (MILLER) VIEW ---------- */
+.cols-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.miller-col {
+  width: 236px;
+  min-width: 220px;
+  flex: none;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.miller-col-hd {
+  height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 50%, var(--pane));
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+}
+.miller-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mitem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 29px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+.mitem:hover { background: var(--hover); }
+.mitem.in-path { background: var(--surface); color: var(--text); }
+.mitem.sel { background: var(--selected); box-shadow: inset 0 0 0 1px var(--selected-ring); color: var(--text); font-weight: 500; }
+.mitem.dim { opacity: 0.56; }
+.mitem .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mitem .chev { color: var(--muted); font-size: 11px; flex: none; }
+
+/* Right-hand Preview column (Columns view & List/Grid inspector) */
+.split-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.preview-col {
+  flex: 1;
+  min-width: 310px;
+  background: color-mix(in srgb, var(--panel) 35%, var(--pane));
+  overflow-y: auto;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.preview-col.inspector {
+  flex: none;
+  width: 350px;
+  border-left: 1px solid var(--border);
+}
+.pv-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: -4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pv-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+}
+.pv-close:hover { background: var(--hover); color: var(--text); }
+.pv-stage {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--code-bg);
+  overflow: hidden;
+  min-height: 170px;
+  display: flex;
+  flex-direction: column;
+}
+.pv-stage.media {
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background: var(--thumb-bg);
+}
+.pv-code {
+  padding: 12px 14px;
+  font: 11.5px/1.55 "SF Mono", ui-monospace, Menlo, monospace;
+  color: var(--text2);
+  white-space: pre;
+  overflow: auto;
+  max-height: 240px;
+}
+.pv-md {
+  padding: 14px 16px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text2);
+}
+.pv-md h4 { font-size: 14px; color: var(--text); margin-bottom: 6px; }
+.pv-md p { margin-bottom: 8px; }
+.pv-md code {
+  font: 11px "SF Mono", ui-monospace, Menlo, monospace;
+  background: var(--surface);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--text);
+}
+.pv-title-row { display: flex; align-items: flex-start; gap: 10px; }
+.pv-title-row h3 { font-size: 15px; font-weight: 600; word-break: break-word; }
+.pv-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.pv-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn-primary {
+  height: 29px;
+  padding: 0 12px;
+  border-radius: 7px;
+  background: var(--text);
+  color: var(--pane);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-primary:hover { opacity: 0.9; }
+.btn-sec {
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border2);
+  background: var(--pane);
+  color: var(--text);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.btn-sec:hover { background: var(--hover); }
+.pv-meta {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  row-gap: 7px;
+  column-gap: 10px;
+  font-size: 12px;
+}
+.pv-meta dt { color: var(--muted); }
+.pv-meta dd { color: var(--text2); word-break: break-all; }
+.pv-meta dd.mono { font: 11px "SF Mono", ui-monospace, Menlo, monospace; }
+
+/* ---------- VIEW 3: GRID VIEW ---------- */
+.grid-wrap {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+.grid-sec-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 10px 2px;
+}
+.grid-sec-label.mt { margin-top: 20px; }
+.grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 12px;
+}
+.gcard {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  position: relative;
+  transition: border-color 0.12s, background 0.12s, transform 0.12s;
+  user-select: none;
+}
+.gcard:hover { background: var(--hover); border-color: var(--border2); }
+.gcard.sel { background: var(--selected); border-color: var(--amber); }
+.gcard.dim { opacity: 0.56; }
+.gthumb {
+  height: 92px;
+  border-radius: 7px;
+  background: var(--thumb-bg);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+.gthumb .gbadge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.gcard .gname {
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gcard .gsub {
+  font-size: 10.5px;
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.code-mini {
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  font: 7.5px/1.4 "SF Mono", ui-monospace, Menlo, monospace;
+  color: var(--muted);
+  overflow: hidden;
+  background: var(--code-bg);
+}
+.ext-pill {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  font: 700 9px/1 "SF Mono", ui-monospace, Menlo, monospace;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--surface2);
+  color: var(--text2);
+  text-transform: uppercase;
+}
+
+/* Status footer */
+.finder-foot {
+  height: 30px;
+  padding: 0 14px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 55%, var(--pane));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+  flex: none;
+}
+.finder-foot .sp { flex: 1; }
+.finder-foot .foot-acts { display: inline-flex; gap: 6px; }
+.finder-foot .foot-acts button {
+  color: var(--text2);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--pane);
+}
+.finder-foot .foot-acts button:hover { background: var(--hover); color: var(--text); }
+
+/* Empty state */
+.empty-state {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 40px;
+  color: var(--muted);
+  text-align: center;
+}
+.empty-state b { display: block; color: var(--text2); margin-bottom: 4px; font-weight: 500; }
+
+/* Toast */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  right: 26px;
+  background: var(--text);
+  color: var(--pane);
+  padding: 8px 13px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.16s, transform 0.16s;
+  pointer-events: none;
+  z-index: 60;
+}
+.toast.show { opacity: 1; transform: none; }
+
+/* File icon colors */
+.fi { width: 16px; height: 16px; flex: none; display: inline-grid; place-items: center; }
+.fi-dir { color: var(--blue); }
+.fi-ts { color: #60a5fa; }
+.fi-md { color: #34d399; }
+.fi-json { color: var(--amber); }
+.fi-img { color: var(--purple); }
+.fi-vid { color: #f472b6; }
+.fi-cfg { color: var(--muted); }
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <span class="badge">T-122 Mockup</span>
+  <h1>Finder-style Files panel (<span style="color:var(--text2);font-weight:500">Files · lantern</span>)</h1>
+  <span class="hint">Opened only from the folder strip (no far-left rail icon) · Changes &amp; Actions stay inline · Strip-only</span>
+  <div class="sp"></div>
+  <div class="seg" role="group" aria-label="Theme">
+    <button type="button" id="themeDark" class="on">Dark</button>
+    <button type="button" id="themeLight">Light</button>
+  </div>
+</div>
+
+<div class="stage">
+  <div class="app-shell">
+    <!-- Far-left rail: Workdesk, Overview, Tasks, Memory, Artifacts (NO Files!) -->
+    <nav class="rail" aria-label="App rail">
+      <button class="rb on" data-tip="Workdesk"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
+      <button class="rb" data-tip="Overview"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg></button>
+      <button class="rb" data-tip="Tasks"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5h10M3 8h10M3 11.5h6"/></svg></button>
+      <button class="rb" data-tip="Memory"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2.5c-2 0-3 1.2-3 2.5-1.3.3-2 1.3-2 2.5 0 1.3.8 2.2 2 2.5 0 1.5 1.2 3 3 3s3-1.5 3-3c1.2-.3 2-1.2 2-2.5 0-1.2-.7-2.2-2-2.5 0-1.3-1-2.5-3-2.5z"/><path d="M8 2.5v11"/></svg></button>
+      <button class="rb art" data-tip="Artifacts · all folders"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5 14.5 8 8 14.5 1.5 8z"/></svg></button>
+      <button class="rb" data-tip="Usage"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 13V8M8 13V4M13 13V6"/></svg></button>
+      <div class="sp"></div>
+      <div class="sep"></div>
+      <button class="rb" data-tip="Settings"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.5"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg></button>
+    </nav>
+
+    <!-- Index panel (strip-only; Files opens pane; Changes & Actions stay inline) -->
+    <aside class="index-panel" aria-label="Index panel">
+      <div class="idx-hd">
+        <span>Lantern 2</span>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" style="color:var(--muted)"><path d="M4 6l4 4 4-4"/></svg>
+        <div class="sp"></div>
+        <button class="ic" title="Search"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></button>
+        <button class="ic" title="Collapse sidebar"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
+      </div>
+      <div class="idx-scroll">
+        <div class="mgr-card">
+          <div class="mgr-icon">M</div>
+          <div>
+            <div class="nm">Manager</div>
+            <div class="st">Claude Code</div>
+          </div>
+        </div>
+
+        <div class="sec-hd"><span>Folders</span><span>+</span></div>
+
+        <div class="folder-row">
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="color:var(--muted)"><path d="M4 6l4 4 4-4"/></svg>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--green)" stroke-width="1.4"><path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5z"/></svg>
+          <span>lantern</span>
+          <span class="br">main</span>
+        </div>
+
+        <div class="folder-body">
+          <!-- Strip-only: NO "Show tool rows" below! -->
+          <div class="tool-strip" role="group" aria-label="Folder tools">
+            <button class="strip-btn on" id="stripFiles" title="Files · opens in pane">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 1.75h5l3 3v9.5H4z"/><path d="M9 1.75v3h3"/></svg>
+            </button>
+            <button class="strip-btn" id="stripChanges" title="Changes · opens below">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 2.5v6M2 5.5h6M8.5 12.5h5"/></svg>
+              <span class="mono"><span class="plus">+42</span> <span class="minus">−9</span></span>
+            </button>
+            <button class="strip-btn" id="stripActions" title="Actions · opens below">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 3l8 5-8 5z"/></svg>
+              <span>3</span>
+            </button>
+            <button class="strip-btn" title="History · opens in pane" onclick="toast('History opens in FolderToolView pane (unchanged)')">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>
+            </button>
+            <button class="strip-btn" title="Memory · opens in pane" onclick="toast('Memory opens in FolderToolView pane (unchanged)')">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2.5c-2 0-3 1.2-3 2.5-1.3.3-2 1.3-2 2.5 0 1.3.8 2.2 2 2.5 0 1.5 1.2 3 3 3s3-1.5 3-3c1.2-.3 2-1.2 2-2.5 0-1.2-.7-2.2-2-2.5 0-1.3-1-2.5-3-2.5z"/><path d="M8 2.5v11"/></svg>
+            </button>
+            <button class="strip-btn art" title="Artifacts · opens in pane" onclick="toast('Artifacts opens in FolderToolView pane (unchanged)')">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5 14.5 8 8 14.5 1.5 8z"/></svg>
+            </button>
+          </div>
+
+          <!-- Inline Changes drawer (stays inline!) -->
+          <div class="inline-drawer" id="drawerChanges">
+            <div class="dh">Changes (inline)</div>
+            <div class="inline-item"><span class="st" style="color:var(--amber)">M</span><span class="nm">src/components/Hero.tsx</span></div>
+            <div class="inline-item"><span class="st" style="color:var(--green)">A</span><span class="nm">art/hero-poster.png</span></div>
+            <div class="inline-item"><span class="st" style="color:var(--amber)">M</span><span class="nm">CLAUDE.md</span></div>
+          </div>
+
+          <!-- Inline Actions drawer (stays inline!) -->
+          <div class="inline-drawer" id="drawerActions">
+            <div class="dh">Actions (inline)</div>
+            <div class="inline-item"><span style="color:var(--green)">▶</span><span class="nm">dev</span><span style="color:var(--muted);font-size:10px">pnpm dev</span></div>
+            <div class="inline-item"><span style="color:var(--green)">▶</span><span class="nm">test</span><span style="color:var(--muted);font-size:10px">pnpm test</span></div>
+            <div class="inline-item"><span style="color:var(--green)">▶</span><span class="nm">build</span><span style="color:var(--muted);font-size:10px">pnpm build</span></div>
+          </div>
+
+          <div class="nav-row">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5 6.5l2 1.5-2 1.5M8.5 10h2.5"/></svg>
+            <span>Terminal</span>
+            <span class="r">4</span>
+          </div>
+
+          <div class="sec-hd" style="padding-left:4px"><span>Chats</span></div>
+          <div class="chat-row hi"><span style="color:var(--green);font-size:11px">✓</span><span>Brand</span><span class="tm">Thu</span></div>
+          <div class="chat-row"><span class="dot b"></span><span>Research</span><span class="tm">Wed</span></div>
+          <div class="chat-row"><span class="dot b"></span><span>Planner</span><span class="tm">Thu</span></div>
+          <div class="chat-row"><span class="dot b"></span><span>Docs</span><span class="tm">Thu</span></div>
+          <div class="chat-row"><span class="dot b"></span><span>API</span><span class="tm">Thu</span></div>
+          <div class="chat-row"><span class="dot b"></span><span>Interface</span><span class="tm">Thu</span></div>
+          <div class="chat-row"><span class="dot b"></span><span>QA</span><span class="tm">Thu</span></div>
+          <div class="chat-row"><span class="dot b"></span><span>Design</span><span class="tm">Thu</span></div>
+          <div class="chat-row"><span class="dot b"></span><span>Film</span><span class="tm">Thu</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Dedicated FolderToolView Pane: Files · lantern -->
+    <main class="files-pane" aria-label="Files panel">
+      <header class="pane-hd">
+        <div class="title">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" style="color:var(--text2)"><path d="M4 1.75h5l3 3v9.5H4z"/><path d="M9 1.75v3h3"/></svg>
+          <span>Files</span>
+          <span class="sep-dot">·</span>
+          <span class="folder-name">lantern</span>
+        </div>
+        <span class="branch-pill">main</span>
+        <div class="sp"></div>
+        <button class="ghost" onclick="toast('Reveal ~/code/lantern in Finder')">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5z"/></svg>
+          Finder
+        </button>
+        <button class="ghost" onclick="toast('Returns to Canvas (same FolderToolView header)')">Canvas ›</button>
+        <button class="ghost" aria-label="Close pane" onclick="toast('Closes Files pane')">×</button>
+      </header>
+
+      <!-- Finder Toolbar -->
+      <div class="finder-bar">
+        <div class="nav-btns">
+          <button class="icon-btn" id="btnBack" title="Back" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg></button>
+          <button class="icon-btn" id="btnFwd" title="Forward" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>
+        </div>
+
+        <div class="crumbs" id="crumbs" aria-label="Breadcrumb"></div>
+
+        <!-- View switcher: List / Columns / Grid -->
+        <div class="seg" role="group" aria-label="View mode">
+          <button type="button" data-view="list" title="List view">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+            List
+          </button>
+          <button type="button" data-view="columns" class="on" title="Columns view (Miller + Preview)">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/></svg>
+            Columns
+          </button>
+          <button type="button" data-view="grid" title="Grid view">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
+            Grid
+          </button>
+        </div>
+
+        <button class="chip" id="chipChanged" title="Show only git-changed files">Changed</button>
+        <button class="chip" id="chipHidden" title="Show hidden dotfiles">Hidden</button>
+
+        <select class="sort-sel" id="sortSelect" aria-label="Sort by">
+          <option value="name">Sort: Name</option>
+          <option value="modified">Sort: Modified</option>
+          <option value="size">Sort: Size</option>
+          <option value="kind">Sort: Kind</option>
+        </select>
+
+        <div class="search-box">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+          <input id="searchInput" type="text" placeholder="Filter files…" aria-label="Filter files">
+          <button class="clr" id="searchClear" aria-label="Clear filter">×</button>
+        </div>
+      </div>
+
+      <!-- Dynamic View Body -->
+      <div class="finder-body" id="finderBody"></div>
+
+      <!-- Status Footer -->
+      <footer class="finder-foot" id="finderFoot"></footer>
+    </main>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const TREE = {
+  id: "root",
+  name: "lantern",
+  type: "dir",
+  children: [
+    {
+      id: "d-claude", name: ".claude", type: "dir", hidden: true, git: "I", modified: "Today, 7:12 PM", modTs: 1734615120,
+      children: [
+        { id: "f-claude-settings", name: "settings.local.json", type: "file", kind: "JSON", size: "1.4 KB", bytes: 1420, modified: "Today, 7:12 PM", modTs: 1734615120, git: "I",
+          preview: '{\n  "permissions": {\n    "allow": ["Bash(pnpm test)", "Read"]\n  }\n}' }
+      ]
+    },
+    {
+      id: "d-art", name: "art", type: "dir", git: "A", modified: "Today, 6:48 PM", modTs: 1734613680,
+      children: [
+        { id: "f-poster", name: "hero-poster.png", type: "file", kind: "PNG Image", size: "2.4 MB", bytes: 2457600, modified: "Today, 6:48 PM", modTs: 1734613680, git: "A", dims: "1920 × 1080", media: "poster" },
+        { id: "f-brand", name: "brand-mark.svg", type: "file", kind: "SVG Image", size: "14 KB", bytes: 14320, modified: "Yesterday", modTs: 1734522000, git: "M", dims: "512 × 512", media: "brand" },
+        { id: "f-palette", name: "palette-study.png", type: "file", kind: "PNG Image", size: "840 KB", bytes: 860160, modified: "Dec 17", modTs: 1734430000, dims: "1600 × 1000", media: "palette" },
+        { id: "f-reel", name: "launch-cut6.mp4", type: "file", kind: "MP4 Video", size: "18.6 MB", bytes: 19503513, modified: "Dec 16", modTs: 1734350000, dims: "1920 × 1080 · 0:48", media: "video" }
+      ]
+    },
+    {
+      id: "d-docs", name: "docs", type: "dir", modified: "Yesterday", modTs: 1734530000,
+      children: [
+        { id: "f-arch", name: "architecture.md", type: "file", kind: "Markdown", size: "8.2 KB", bytes: 8396, modified: "Yesterday", modTs: 1734530000,
+          md: { h: "Lantern Architecture", p1: "Local-first rendering pipeline with deterministic scene snapshots and zero cloud lock-in.", p2: "Entry points live in `src/index.ts` and stream frames over the preload bridge." } },
+        { id: "f-release", name: "release-checklist.md", type: "file", kind: "Markdown", size: "3.1 KB", bytes: 3174, modified: "Dec 15", modTs: 1734250000,
+          md: { h: "Release Checklist", p1: "Verify signed macOS DMG, run `pnpm typecheck` and `pnpm test:bounded` unpiped.", p2: "Confirm updater feed matches the tagged version before publishing." } }
+      ]
+    },
+    {
+      id: "d-src", name: "src", type: "dir", git: "M", modified: "Today, 8:24 PM", modTs: 1734619440,
+      children: [
+        {
+          id: "d-comp", name: "components", type: "dir", git: "M", modified: "Today, 8:24 PM", modTs: 1734619440,
+          children: [
+            { id: "f-hero", name: "Hero.tsx", type: "file", kind: "TypeScript JSX", size: "6.4 KB", bytes: 6553, modified: "Today, 8:24 PM", modTs: 1734619440, git: "M",
+              preview: 'export function Hero({ title, poster }: HeroProps) {\n  const [ready, setReady] = useState(false);\n  return (\n    <section className="hero-stage">\n      <h1>{title}</h1>\n      <PosterFrame src={poster} onLoad={() => setReady(true)} />\n    </section>\n  );\n}' },
+            { id: "f-card", name: "FilePreviewCard.tsx", type: "file", kind: "TypeScript JSX", size: "4.1 KB", bytes: 4198, modified: "Today, 7:55 PM", modTs: 1734617700, git: "U",
+              preview: 'export function FilePreviewCard({ entry }: { entry: FileEntry }) {\n  return (\n    <article className="preview-card">\n      <Thumbnail path={entry.path} kind={entry.kind} />\n      <footer>{entry.name} · {entry.size}</footer>\n    </article>\n  );\n}' },
+            { id: "f-btn", name: "Button.tsx", type: "file", kind: "TypeScript JSX", size: "2.3 KB", bytes: 2355, modified: "Dec 16", modTs: 1734360000,
+              preview: 'export function Button({ variant = "ghost", ...props }: ButtonProps) {\n  return <button className={`btn btn-${variant}`} {...props} />;\n}' }
+          ]
+        },
+        {
+          id: "d-stores", name: "stores", type: "dir", modified: "Dec 17", modTs: 1734450000,
+          children: [
+            { id: "f-scene", name: "sceneStore.ts", type: "file", kind: "TypeScript", size: "5.8 KB", bytes: 5939, modified: "Dec 17", modTs: 1734450000,
+              preview: 'import { create } from "zustand";\n\nexport const useSceneStore = create<SceneState>((set) => ({\n  zoom: 1,\n  pan: { x: 0, y: 0 },\n  setZoom: (zoom) => set({ zoom }),\n}));' }
+          ]
+        },
+        { id: "f-index", name: "index.ts", type: "file", kind: "TypeScript", size: "1.1 KB", bytes: 1126, modified: "Today, 5:10 PM", modTs: 1734607800,
+          preview: 'import { createRoot } from "react-dom/client";\nimport { App } from "./App";\n\ncreateRoot(document.getElementById("root")!).render(<App />);' },
+        { id: "f-theme", name: "theme.css", type: "file", kind: "CSS", size: "3.7 KB", bytes: 3788, modified: "Yesterday", modTs: 1734525000,
+          preview: ':root {\n  --surface: #222120;\n  --accent: #e0b75b;\n  --radius-pane: 10px;\n}' }
+      ]
+    },
+    {
+      id: "d-web", name: "web", type: "dir", modified: "Dec 16", modTs: 1734340000,
+      children: [
+        { id: "f-landing", name: "index.html", type: "file", kind: "HTML", size: "4.9 KB", bytes: 5017, modified: "Dec 16", modTs: 1734340000,
+          preview: '<!doctype html>\n<html lang="en">\n  <head><title>Lantern</title></head>\n  <body><div id="root"></div></body>\n</html>' }
+      ]
+    },
+    { id: "f-ds", name: ".DS_Store", type: "file", kind: "System", hidden: true, size: "6 KB", bytes: 6148, modified: "Dec 15", modTs: 1734240000, git: "I", preview: "(binary macOS Finder metadata)" },
+    { id: "f-claude-md", name: "CLAUDE.md", type: "file", kind: "Markdown", size: "4.8 KB", bytes: 4915, modified: "Today, 8:02 PM", modTs: 1734618120, git: "M",
+      md: { h: "CLAUDE.md — Project Rules", p1: "Keep all Electron capabilities behind `window.tacit` in `electron/preload.ts`.", p2: "Run `pnpm typecheck` and `pnpm test:bounded` unpiped before finishing a task." } },
+    { id: "f-pkg", name: "package.json", type: "file", kind: "JSON", size: "2.9 KB", bytes: 2969, modified: "Yesterday", modTs: 1734510000,
+      preview: '{\n  "name": "lantern",\n  "version": "0.9.4",\n  "scripts": {\n    "dev": "vite",\n    "test": "tsx --test tests/*.test.ts",\n    "build": "tsc && vite build"\n  }\n}' },
+    { id: "f-plan", name: "plan.json", type: "file", kind: "JSON", size: "1.6 KB", bytes: 1638, modified: "Dec 17", modTs: 1734440000, git: "U",
+      preview: '{\n  "milestone": "Files Panel v1",\n  "views": ["list", "columns", "grid"],\n  "railIcon": false\n}' },
+    { id: "f-readme", name: "README.md", type: "file", kind: "Markdown", size: "5.2 KB", bytes: 5324, modified: "Dec 16", modTs: 1734370000,
+      md: { h: "Lantern", p1: "A fast studio workspace for code, visual assets, and interactive prototypes.", p2: "Start locally with `pnpm dev` and browse files via the folder tool strip." } },
+    { id: "f-server", name: "server.mjs", type: "file", kind: "JavaScript", size: "3.4 KB", bytes: 3481, modified: "Dec 15", modTs: 1734260000,
+      preview: 'import http from "node:http";\n\nconst server = http.createServer((req, res) => {\n  res.writeHead(200, { "content-type": "application/json" });\n  res.end(JSON.stringify({ ok: true }));\n});\nserver.listen(4173);' }
+  ]
+};
+
+// Index lookup helpers
+const byId = new Map();
+const parentOf = new Map();
+function indexTree(node, parent = null) {
+  byId.set(node.id, node);
+  if (parent) parentOf.set(node.id, parent);
+  if (node.children) node.children.forEach(c => indexTree(c, node));
+}
+indexTree(TREE);
+
+function pathTo(id) {
+  const out = [];
+  let cur = byId.get(id);
+  while (cur) { out.unshift(cur); cur = parentOf.get(cur.id); }
+  return out;
+}
+function relPath(id) {
+  return pathTo(id).slice(1).map(n => n.name).join("/") || ".";
+}
+function countItems(dir) {
+  return (dir.children || []).filter(c => state.showHidden || !c.hidden).length;
+}
+
+const state = {
+  view: "columns", // "list" | "columns" | "grid"
+  cwdId: "root",   // active folder for List & Grid
+  selectedId: "f-hero", // active selected item (starts deep in src/components/Hero.tsx so Miller columns shine!)
+  previewOpen: true, // right-hand preview pane in List & Grid (opens on file single-click, dismissible with ×)
+  expanded: new Set(["d-src", "d-comp", "d-art"]),
+  changedOnly: false,
+  showHidden: false,
+  sort: "name",
+  query: "",
+  history: ["root"],
+  histIdx: 0,
+};
+
+function matchesFilter(node) {
+  if (!state.showHidden && node.hidden) return false;
+  if (state.changedOnly) {
+    if (node.type === "file") {
+      if (!node.git || node.git === "I") return false;
+    } else {
+      if (!hasMatchingDescendant(node, n => n.type === "file" && n.git && n.git !== "I")) return false;
+    }
+  }
+  if (state.query) {
+    const q = state.query.toLowerCase();
+    if (node.name.toLowerCase().includes(q)) return true;
+    if (node.type === "dir") return hasMatchingDescendant(node, n => n.name.toLowerCase().includes(q));
+    return false;
+  }
+  return true;
+}
+function hasMatchingDescendant(dir, pred) {
+  for (const c of dir.children || []) {
+    if (!state.showHidden && c.hidden) continue;
+    if (pred(c)) return true;
+    if (c.type === "dir" && hasMatchingDescendant(c, pred)) return true;
+  }
+  return false;
+}
+
+function sortNodes(list) {
+  const copy = [...list];
+  copy.sort((a, b) => {
+    if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
+    if (state.sort === "modified") return (b.modTs || 0) - (a.modTs || 0);
+    if (state.sort === "size") return (b.bytes || 0) - (a.bytes || 0);
+    if (state.sort === "kind") return (a.kind || "Folder").localeCompare(b.kind || "Folder") || a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name);
+  });
+  return copy;
+}
+
+function visibleChildren(dir) {
+  return sortNodes((dir.children || []).filter(matchesFilter));
+}
+
+function fileIcon(node, size = 15) {
+  if (node.type === "dir") {
+    return `<span class="fi fi-dir"><svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="currentColor" opacity="0.9"><path d="M1.5 4A1.5 1.5 0 0 1 3 2.5h3.1c.4 0 .78.16 1.06.44L8.2 4H13a1.5 1.5 0 0 1 1.5 1.5v6.5A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12V4z"/></svg></span>`;
+  }
+  const n = node.name.toLowerCase();
+  if (n.endsWith(".png") || n.endsWith(".svg")) {
+    return `<span class="fi fi-img"><svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="2"/><circle cx="5.5" cy="6" r="1.1"/><path d="M2.5 11.5l3.2-3 2.6 2.3 2-1.8 3.2 2.5"/></svg></span>`;
+  }
+  if (n.endsWith(".mp4")) {
+    return `<span class="fi fi-vid"><svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.5 6l4 2-4 2z" fill="currentColor"/></svg></span>`;
+  }
+  if (n.endsWith(".md")) {
+    return `<span class="fi fi-md"><svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.5h7l3 3v8H3z"/><path d="M5.5 9.5V7l1.5 1.8L8.5 7v2.5M10.5 7v2.5"/></svg></span>`;
+  }
+  if (n.endsWith(".json")) {
+    return `<span class="fi fi-json"><svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 3.5c-1 0-1.5.5-1.5 1.5v1.5c0 .8-.5 1.5-1.2 1.5.7 0 1.2.7 1.2 1.5V11c0 1 .5 1.5 1.5 1.5M10 3.5c1 0 1.5.5 1.5 1.5v1.5c0 .8.5 1.5 1.2 1.5-.7 0-1.2.7-1.2 1.5V11c0 1-.5 1.5-1.5 1.5"/></svg></span>`;
+  }
+  if (n.endsWith(".ts") || n.endsWith(".tsx") || n.endsWith(".mjs") || n.endsWith(".html") || n.endsWith(".css")) {
+    return `<span class="fi fi-ts"><svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5.5 5L2.5 8l3 3M10.5 5l3 3-3 3M8.8 3.5l-1.6 9"/></svg></span>`;
+  }
+  return `<span class="fi fi-cfg"><svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></svg></span>`;
+}
+
+function mediaArtwork(kind, compact = false) {
+  const h = compact ? 92 : 176;
+  if (kind === "poster") {
+    return `<svg viewBox="0 0 320 180" width="100%" height="${h}" preserveAspectRatio="xMidYMid slice" style="display:block;border-radius:6px">
+      <defs>
+        <linearGradient id="pg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e1b2e"/><stop offset="55%" stop-color="#3a2548"/><stop offset="100%" stop-color="#b46b3e"/></linearGradient>
+        <radialGradient id="pg2" cx="72%" cy="32%" r="48%"><stop offset="0%" stop-color="#f6c76c" stop-opacity="0.9"/><stop offset="100%" stop-color="#f6c76c" stop-opacity="0"/></radialGradient>
+      </defs>
+      <rect width="320" height="180" fill="url(#pg1)"/>
+      <rect width="320" height="180" fill="url(#pg2)"/>
+      <path d="M0 132 Q80 96 165 124 T320 110 L320 180 L0 180 Z" fill="#14111c" opacity="0.86"/>
+      <circle cx="232" cy="56" r="22" fill="#ffe6a3" opacity="0.92"/>
+      <text x="18" y="156" fill="#f3eee6" font-family="-apple-system,sans-serif" font-size="13" font-weight="600">LANTERN · HERO POSTER</text>
+    </svg>`;
+  }
+  if (kind === "brand") {
+    return `<svg viewBox="0 0 240 160" width="100%" height="${h}" style="display:block">
+      <rect width="240" height="160" fill="none"/>
+      <g transform="translate(120 80)">
+        <polygon points="0,-46 42,0 0,46 -42,0" fill="none" stroke="#e0b75b" stroke-width="5"/>
+        <polygon points="0,-24 22,0 0,24 -22,0" fill="#e0b75b" opacity="0.9"/>
+        <circle cx="0" cy="0" r="6" fill="#191817"/>
+      </g>
+    </svg>`;
+  }
+  if (kind === "palette") {
+    return `<svg viewBox="0 0 320 180" width="100%" height="${h}" preserveAspectRatio="xMidYMid slice" style="display:block;border-radius:6px">
+      <rect x="0" width="64" height="180" fill="#1b1a19"/>
+      <rect x="64" width="64" height="180" fill="#2e2c29"/>
+      <rect x="128" width="64" height="180" fill="#e0b75b"/>
+      <rect x="192" width="64" height="180" fill="#d97757"/>
+      <rect x="256" width="64" height="180" fill="#e6e4e0"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 320 180" width="100%" height="${h}" preserveAspectRatio="xMidYMid slice" style="display:block;border-radius:6px">
+    <defs><linearGradient id="vg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#12141c"/><stop offset="100%" stop-color="#272038"/></linearGradient></defs>
+    <rect width="320" height="180" fill="url(#vg)"/>
+    <circle cx="160" cy="84" r="24" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.6)" stroke-width="1.5"/>
+    <polygon points="154,74 172,84 154,94" fill="#fff"/>
+    <rect x="24" y="148" width="272" height="4" rx="2" fill="rgba(255,255,255,0.18)"/>
+    <rect x="24" y="148" width="118" height="4" rx="2" fill="#e0b75b"/>
+    <text x="250" y="141" fill="#ccc" font-family="ui-monospace,monospace" font-size="10">0:48</text>
+  </svg>`;
+}
+
+function gitPill(code) {
+  if (!code) return "";
+  const label = code === "I" ? "ign" : code;
+  return `<span class="git-badge git-${code}">${label}</span>`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function navigateToDir(dirId, pushHist = true) {
+  const dir = byId.get(dirId);
+  if (!dir || dir.type !== "dir") return;
+  state.cwdId = dirId;
+  if (pushHist && state.history[state.histIdx] !== dirId) {
+    state.history = state.history.slice(0, state.histIdx + 1);
+    state.history.push(dirId);
+    state.histIdx = state.history.length - 1;
+  }
+  render();
+}
+
+function renderCrumbs() {
+  const el = document.getElementById("crumbs");
+  const targetId = state.view === "columns" ? state.selectedId : state.cwdId;
+  const chain = pathTo(targetId || "root");
+  el.innerHTML = chain.map((node, i) => {
+    const isLast = i === chain.length - 1;
+    const sep = i > 0 ? `<span class="crumb-sep">›</span>` : "";
+    return `${sep}<button class="crumb ${isLast ? "cur" : ""}" data-crumb="${node.id}">${escapeHtml(node.name)}</button>`;
+  }).join("");
+  el.querySelectorAll("[data-crumb]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.crumb;
+      const node = byId.get(id);
+      if (!node) return;
+      if (node.type === "dir") {
+        state.selectedId = id;
+        navigateToDir(id);
+      } else {
+        state.selectedId = id;
+        render();
+      }
+    });
+  });
+  document.getElementById("btnBack").disabled = state.histIdx <= 0;
+  document.getElementById("btnFwd").disabled = state.histIdx >= state.history.length - 1;
+}
+
+/* ---------- SHARED PREVIEW PANE ---------- */
+function renderPreviewHtml(selectedNode, inspector = false) {
+  if (!selectedNode) return "";
+  const closeBar = inspector
+    ? `<div class="pv-head-bar"><span>Preview</span><button class="pv-close" data-close-preview title="Close preview" aria-label="Close preview">✕</button></div>`
+    : "";
+  if (selectedNode.type === "file") {
+    let stage = "";
+    if (selectedNode.media) {
+      stage = `<div class="pv-stage media">${mediaArtwork(selectedNode.media, false)}</div>`;
+    } else if (selectedNode.md) {
+      stage = `<div class="pv-stage"><div class="pv-md"><h4>${escapeHtml(selectedNode.md.h)}</h4><p>${escapeHtml(selectedNode.md.p1)}</p><p>${escapeHtml(selectedNode.md.p2)}</p></div></div>`;
+    } else {
+      stage = `<div class="pv-stage"><pre class="pv-code">${escapeHtml(selectedNode.preview || "")}</pre></div>`;
+    }
+    return `
+      <aside class="preview-col ${inspector ? "inspector" : ""}" aria-label="File preview">
+        ${closeBar}
+        ${stage}
+        <div class="pv-title-row">
+          <div>
+            <h3>${escapeHtml(selectedNode.name)}</h3>
+            <div class="pv-sub">${escapeHtml(selectedNode.kind)} · ${escapeHtml(selectedNode.size)}${selectedNode.dims ? " · " + escapeHtml(selectedNode.dims) : ""}</div>
+          </div>
+          <div style="margin-left:auto">${gitPill(selectedNode.git)}</div>
+        </div>
+        <div class="pv-actions">
+          <button class="btn-primary" onclick="toast('Opened ${escapeHtml(selectedNode.name)} (tab in Grid / editor pane in Canvas)')">Open</button>
+          <button class="btn-sec" onclick="toast('Placed ${escapeHtml(selectedNode.name)} on Canvas')">Show on canvas</button>
+          <button class="btn-sec" onclick="toast('Revealed ${escapeHtml(relPath(selectedNode.id))} in Finder')">Reveal in Finder</button>
+          <button class="btn-sec" onclick="toast('Copied ${escapeHtml(relPath(selectedNode.id))}')">Copy path</button>
+        </div>
+        <dl class="pv-meta">
+          <dt>Path</dt><dd class="mono">${escapeHtml(relPath(selectedNode.id))}</dd>
+          <dt>Modified</dt><dd>${escapeHtml(selectedNode.modified)}</dd>
+          <dt>Size</dt><dd>${escapeHtml(selectedNode.size)}</dd>
+          <dt>Git status</dt><dd>${selectedNode.git ? ({ M: "Modified", A: "Added", U: "Untracked", I: "Ignored" }[selectedNode.git]) : "Clean"}</dd>
+        </dl>
+      </aside>
+    `;
+  }
+  return `
+    <aside class="preview-col ${inspector ? "inspector" : ""}" aria-label="Folder summary">
+      ${closeBar}
+      <div class="pv-stage media" style="min-height:130px">
+        ${fileIcon(selectedNode, 48)}
+      </div>
+      <div>
+        <h3 style="font-size:15px;font-weight:600">${escapeHtml(selectedNode.name)}</h3>
+        <div class="pv-sub">Folder · ${countItems(selectedNode)} items</div>
+      </div>
+      <div class="pv-actions">
+        <button class="btn-sec" onclick="toast('Revealed ${escapeHtml(relPath(selectedNode.id))} in Finder')">Reveal in Finder</button>
+        <button class="btn-sec" onclick="toast('New file in ${escapeHtml(selectedNode.name)}')">+ New file</button>
+      </div>
+      <dl class="pv-meta">
+        <dt>Path</dt><dd class="mono">${escapeHtml(relPath(selectedNode.id))}</dd>
+        <dt>Modified</dt><dd>${escapeHtml(selectedNode.modified || "Today")}</dd>
+      </dl>
+    </aside>
+  `;
+}
+
+function bindPreviewClose(container) {
+  const closeBtn = container.querySelector("[data-close-preview]");
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => {
+      state.previewOpen = false;
+      render();
+    });
+  }
+}
+
+/* ---------- LIST VIEW ---------- */
+function renderListView(container) {
+  const root = byId.get(state.cwdId) || TREE;
+  const rows = [];
+  function walk(dir, depth) {
+    for (const child of visibleChildren(dir)) {
+      rows.push({ node: child, depth });
+      const forceExpand = Boolean(state.query || state.changedOnly);
+      if (child.type === "dir" && (state.expanded.has(child.id) || forceExpand)) {
+        walk(child, depth + 1);
+      }
+    }
+  }
+  walk(root, 0);
+
+  if (!rows.length) {
+    container.innerHTML = `<div class="empty-state"><div><b>No matching files</b>Try clearing your filter or toggling Hidden files.</div></div>`;
+    return;
+  }
+
+  const arrow = k => state.sort === k ? " ↓" : "";
+  const selNode = byId.get(state.selectedId);
+  const showInspector = state.previewOpen && selNode && selNode.type === "file";
+  const html = `
+    <div class="split-pane">
+      <div class="list-wrap">
+        <div class="list-head">
+          <button data-sort="name">Name${arrow("name")}</button>
+          <span>Git</span>
+          <button data-sort="kind">Kind${arrow("kind")}</button>
+          <button class="num" data-sort="size">Size${arrow("size")}</button>
+          <button class="num" data-sort="modified">Modified${arrow("modified")}</button>
+        </div>
+        <div class="list-rows">
+          ${rows.map(({ node, depth }) => {
+            const isDir = node.type === "dir";
+            const isOpen = isDir && (state.expanded.has(node.id) || Boolean(state.query || state.changedOnly));
+            const sel = state.selectedId === node.id ? "sel" : "";
+            const dim = node.hidden || node.git === "I" ? "dim" : "";
+            const pad = depth * 18;
+            return `
+              <div class="lrow ${isDir ? "is-dir" : ""} ${sel} ${dim}" data-id="${node.id}">
+                <div class="name-cell" style="padding-left:${pad}px">
+                  ${isDir
+                    ? `<button class="twisty" data-twisty="${node.id}" aria-label="Toggle folder">${isOpen ? "▾" : "▸"}</button>`
+                    : `<span style="width:16px;flex:none"></span>`}
+                  ${fileIcon(node)}
+                  <span class="fname">${escapeHtml(node.name)}</span>
+                  <span class="row-acts">
+                    ${!isDir ? `<button class="mini-act" data-open="${node.id}">Open</button><button class="mini-act" data-canvas="${node.id}">Canvas</button>` : `<button class="mini-act" data-enter="${node.id}">Enter</button>`}
+                  </span>
+                </div>
+                <div>${gitPill(node.git)}</div>
+                <div class="meta">${isDir ? `Folder · ${countItems(node)}` : escapeHtml(node.kind || "File")}</div>
+                <div class="num">${isDir ? "—" : escapeHtml(node.size || "—")}</div>
+                <div class="mod">${escapeHtml(node.modified || "—")}</div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+      ${showInspector ? renderPreviewHtml(selNode, true) : ""}
+    </div>
+  `;
+  container.innerHTML = html;
+  bindPreviewClose(container);
+
+  container.querySelectorAll("[data-sort]").forEach(b => {
+    b.addEventListener("click", () => {
+      state.sort = b.dataset.sort;
+      document.getElementById("sortSelect").value = state.sort;
+      render();
+    });
+  });
+  container.querySelectorAll("[data-twisty]").forEach(b => {
+    b.addEventListener("click", e => {
+      e.stopPropagation();
+      const id = b.dataset.twisty;
+      if (state.expanded.has(id)) state.expanded.delete(id); else state.expanded.add(id);
+      render();
+    });
+  });
+  container.querySelectorAll("[data-open]").forEach(b => {
+    b.addEventListener("click", e => { e.stopPropagation(); toast(`Opened ${byId.get(b.dataset.open).name} (tab in Grid / editor pane in Canvas)`); });
+  });
+  container.querySelectorAll("[data-canvas]").forEach(b => {
+    b.addEventListener("click", e => { e.stopPropagation(); toast(`Placed ${byId.get(b.dataset.canvas).name} on Canvas`); });
+  });
+  container.querySelectorAll("[data-enter]").forEach(b => {
+    b.addEventListener("click", e => { e.stopPropagation(); navigateToDir(b.dataset.enter); });
+  });
+  container.querySelectorAll(".lrow").forEach(row => {
+    row.addEventListener("click", () => {
+      const node = byId.get(row.dataset.id);
+      state.selectedId = row.dataset.id;
+      if (node.type === "file") state.previewOpen = true;
+      render();
+    });
+    row.addEventListener("dblclick", () => {
+      const node = byId.get(row.dataset.id);
+      if (node.type === "dir") navigateToDir(node.id);
+      else toast(`Opened ${node.name} (tab in Grid / editor pane in Canvas)`);
+    });
+  });
+}
+
+/* ---------- COLUMNS (MILLER) VIEW ---------- */
+function renderColumnsView(container) {
+  const chain = pathTo(state.selectedId || "root");
+  // Build one Miller column for every directory in the active selection chain
+  const dirChain = chain.filter(n => n.type === "dir");
+  if (!dirChain.length) dirChain.push(TREE);
+  const selectedNode = byId.get(state.selectedId) || TREE;
+  const activeIds = new Set(chain.map(n => n.id));
+
+  let colsHtml = dirChain.map((dir, idx) => {
+    const items = visibleChildren(dir);
+    return `
+      <div class="miller-col">
+        <div class="miller-col-hd">
+          <span>${escapeHtml(dir.name)}</span>
+          <span>${items.length}</span>
+        </div>
+        <div class="miller-list">
+          ${items.length ? items.map(item => {
+            const isSel = item.id === state.selectedId;
+            const inPath = !isSel && activeIds.has(item.id);
+            const dim = item.hidden || item.git === "I" ? "dim" : "";
+            return `
+              <div class="mitem ${isSel ? "sel" : inPath ? "in-path" : ""} ${dim}" data-mid="${item.id}">
+                ${fileIcon(item, 14)}
+                <span class="nm">${escapeHtml(item.name)}</span>
+                ${gitPill(item.git)}
+                ${item.type === "dir" ? `<span class="chev">›</span>` : ""}
+              </div>
+            `;
+          }).join("") : `<div style="padding:18px 10px;font-size:11.5px;color:var(--muted)">No matching items</div>`}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  colsHtml += renderPreviewHtml(selectedNode, false);
+
+  container.innerHTML = `<div class="cols-wrap" id="colsWrap">${colsHtml}</div>`;
+  const wrap = document.getElementById("colsWrap");
+  wrap.scrollLeft = wrap.scrollWidth;
+
+  container.querySelectorAll("[data-mid]").forEach(el => {
+    el.addEventListener("click", () => {
+      const id = el.dataset.mid;
+      const node = byId.get(id);
+      state.selectedId = id;
+      if (node.type === "dir") state.cwdId = id;
+      else state.previewOpen = true;
+      render();
+    });
+    el.addEventListener("dblclick", () => {
+      const node = byId.get(el.dataset.mid);
+      if (node.type === "file") toast(`Opened ${node.name} (tab in Grid / editor pane in Canvas)`);
+    });
+  });
+}
+
+/* ---------- GRID VIEW ---------- */
+function renderGridView(container) {
+  const dir = byId.get(state.cwdId) || TREE;
+  const items = visibleChildren(dir);
+  const dirs = items.filter(i => i.type === "dir");
+  const files = items.filter(i => i.type === "file");
+
+  if (!items.length) {
+    container.innerHTML = `<div class="empty-state"><div><b>No matching files in ${escapeHtml(dir.name)}</b>Try clearing your filter or going up a folder.</div></div>`;
+    return;
+  }
+
+  function renderCard(node) {
+    const sel = state.selectedId === node.id ? "sel" : "";
+    const dim = node.hidden || node.git === "I" ? "dim" : "";
+    let thumb = "";
+    if (node.type === "dir") {
+      thumb = `${fileIcon(node, 42)}`;
+    } else if (node.media) {
+      thumb = mediaArtwork(node.media, true);
+    } else {
+      const ext = node.name.includes(".") ? node.name.split(".").pop() : "file";
+      const snippet = node.md ? `${node.md.h}\n\n${node.md.p1}` : (node.preview || "");
+      thumb = `<div class="code-mini">${escapeHtml(snippet)}</div><span class="ext-pill">${escapeHtml(ext)}</span>`;
+    }
+    return `
+      <div class="gcard ${sel} ${dim}" data-gid="${node.id}">
+        <div class="gthumb">
+          ${thumb}
+          ${node.git ? `<span class="gbadge">${gitPill(node.git)}</span>` : ""}
+        </div>
+        <div class="gname" title="${escapeHtml(node.name)}">${escapeHtml(node.name)}</div>
+        <div class="gsub">
+          <span>${node.type === "dir" ? `${countItems(node)} items` : escapeHtml(node.size)}</span>
+          <span>${escapeHtml((node.modified || "").split(",")[0])}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  const selNode = byId.get(state.selectedId);
+  const showInspector = state.previewOpen && selNode && selNode.type === "file";
+  container.innerHTML = `
+    <div class="split-pane">
+      <div class="grid-wrap">
+        ${dirs.length ? `<div class="grid-sec-label">Folders · ${dirs.length}</div><div class="grid-cards">${dirs.map(renderCard).join("")}</div>` : ""}
+        ${files.length ? `<div class="grid-sec-label ${dirs.length ? "mt" : ""}">Files · ${files.length}</div><div class="grid-cards">${files.map(renderCard).join("")}</div>` : ""}
+      </div>
+      ${showInspector ? renderPreviewHtml(selNode, true) : ""}
+    </div>
+  `;
+  bindPreviewClose(container);
+
+  container.querySelectorAll("[data-gid]").forEach(card => {
+    card.addEventListener("click", () => {
+      const node = byId.get(card.dataset.gid);
+      state.selectedId = card.dataset.gid;
+      if (node.type === "file") state.previewOpen = true;
+      render();
+    });
+    card.addEventListener("dblclick", () => {
+      const node = byId.get(card.dataset.gid);
+      if (node.type === "dir") navigateToDir(node.id);
+      else toast(`Opened ${node.name} (tab in Grid / editor pane in Canvas)`);
+    });
+  });
+}
+
+function renderFooter() {
+  const foot = document.getElementById("finderFoot");
+  const dir = byId.get(state.cwdId) || TREE;
+  const sel = byId.get(state.selectedId);
+  const count = visibleChildren(dir).length;
+  const selText = sel && sel.id !== "root"
+    ? `Selected: <strong style="color:var(--text);font-weight:500">${escapeHtml(relPath(sel.id))}</strong>${sel.size ? ` · ${escapeHtml(sel.size)}` : ""}`
+    : `${count} items in ${escapeHtml(dir.name)}`;
+  foot.innerHTML = `
+    <span>${selText}</span>
+    <span class="sp"></span>
+    ${sel && sel.type === "file" ? `
+      <span class="foot-acts">
+        <button onclick="toast('Opened ${escapeHtml(sel.name)} in File tab')">Open</button>
+        <button onclick="toast('Placed ${escapeHtml(sel.name)} on Canvas')">Show on canvas</button>
+        <button onclick="toast('Revealed ${escapeHtml(sel.name)} in Finder')">Reveal</button>
+      </span>
+    ` : `<span>Double-click a folder to enter · Click any file to preview</span>`}
+  `;
+}
+
+function render() {
+  renderCrumbs();
+  const body = document.getElementById("finderBody");
+  if (state.view === "list") renderListView(body);
+  else if (state.view === "columns") renderColumnsView(body);
+  else renderGridView(body);
+  renderFooter();
+
+  document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === state.view));
+  document.getElementById("chipChanged").classList.toggle("on", state.changedOnly);
+  document.getElementById("chipHidden").classList.toggle("on", state.showHidden);
+  document.getElementById("searchClear").classList.toggle("show", Boolean(state.query));
+}
+
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
+}
+
+// Toolbar & Theme bindings
+document.querySelectorAll("[data-view]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.view = btn.dataset.view;
+    if (state.view !== "columns" && byId.get(state.selectedId)?.type === "file") {
+      // Keep Grid/List rooted where user navigated
+    }
+    render();
+  });
+});
+document.getElementById("chipChanged").addEventListener("click", () => { state.changedOnly = !state.changedOnly; render(); });
+document.getElementById("chipHidden").addEventListener("click", () => { state.showHidden = !state.showHidden; render(); });
+document.getElementById("sortSelect").addEventListener("change", e => { state.sort = e.target.value; render(); });
+document.getElementById("searchInput").addEventListener("input", e => { state.query = e.target.value.trim(); render(); });
+document.getElementById("searchClear").addEventListener("click", () => {
+  state.query = "";
+  document.getElementById("searchInput").value = "";
+  render();
+});
+document.getElementById("btnBack").addEventListener("click", () => {
+  if (state.histIdx > 0) { state.histIdx--; state.cwdId = state.history[state.histIdx]; state.selectedId = state.cwdId; render(); }
+});
+document.getElementById("btnFwd").addEventListener("click", () => {
+  if (state.histIdx < state.history.length - 1) { state.histIdx++; state.cwdId = state.history[state.histIdx]; state.selectedId = state.cwdId; render(); }
+});
+
+document.getElementById("themeDark").addEventListener("click", () => {
+  document.documentElement.setAttribute("data-theme", "dark");
+  document.getElementById("themeDark").classList.add("on");
+  document.getElementById("themeLight").classList.remove("on");
+});
+document.getElementById("themeLight").addEventListener("click", () => {
+  document.documentElement.setAttribute("data-theme", "light");
+  document.getElementById("themeLight").classList.add("on");
+  document.getElementById("themeDark").classList.remove("on");
+});
+
+// Inline strip toggles to prove Changes & Actions stay inline
+function toggleInline(which) {
+  const ch = document.getElementById("drawerChanges");
+  const ac = document.getElementById("drawerActions");
+  const bCh = document.getElementById("stripChanges");
+  const bAc = document.getElementById("stripActions");
+  if (which === "changes") {
+    const open = !ch.classList.contains("open");
+    ch.classList.toggle("open", open);
+    ac.classList.remove("open");
+    bCh.classList.toggle("on", open);
+    bAc.classList.remove("on");
+  } else {
+    const open = !ac.classList.contains("open");
+    ac.classList.toggle("open", open);
+    ch.classList.remove("open");
+    bAc.classList.toggle("on", open);
+    bCh.classList.remove("on");
+  }
+}
+document.getElementById("stripChanges").addEventListener("click", () => toggleInline("changes"));
+document.getElementById("stripActions").addEventListener("click", () => toggleInline("actions"));
+document.getElementById("stripFiles").addEventListener("click", () => toast("Files · lantern pane is active"));
+
+// Basic keyboard arrows for current folder / Miller column
+document.addEventListener("keydown", e => {
+  if (document.activeElement?.tagName === "INPUT") return;
+  const sel = byId.get(state.selectedId);
+  if (!sel) return;
+  const parent = parentOf.get(sel.id) || TREE;
+  const siblings = visibleChildren(parent);
+  const idx = siblings.findIndex(s => s.id === sel.id);
+  if (e.key === "ArrowDown" && idx >= 0 && idx < siblings.length - 1) {
+    e.preventDefault(); state.selectedId = siblings[idx + 1].id; render();
+  } else if (e.key === "ArrowUp" && idx > 0) {
+    e.preventDefault(); state.selectedId = siblings[idx - 1].id; render();
+  } else if (e.key === "ArrowRight" && sel.type === "dir") {
+    const kids = visibleChildren(sel);
+    if (kids.length) { e.preventDefault(); state.expanded.add(sel.id); state.selectedId = kids[0].id; render(); }
+  } else if (e.key === "ArrowLeft" && parent && parent.id !== "root") {
+    e.preventDefault(); state.selectedId = parent.id; render();
+  } else if (e.key === "Enter" && sel.type === "file") {
+    e.preventDefault(); toast(`Opened ${sel.name} in File tab`);
+  }
+});
+
+render();
+</script>
+</body>
+</html>

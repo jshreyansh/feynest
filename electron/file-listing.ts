@@ -30,6 +30,9 @@ export type WorktreeListing =
 export interface DirectoryEntry {
   name: string;
   isDirectory: boolean;
+  size: number;
+  mtimeMs: number;
+  isSymlink: boolean;
 }
 
 /** Folder names never shown in the tree. */
@@ -98,16 +101,18 @@ export async function listDirectory(dirPath: string): Promise<DirectoryEntry[]> 
     entries
       .filter((entry) => !HIDDEN_DIRS.has(entry.name))
       .map(async (entry) => {
-        let isDirectory = entry.isDirectory();
+        const metadata = await fs.promises.lstat(path.join(dirPath, entry.name)).catch(() => null);
+        if (!metadata) return null; // Removed while the directory was being read.
+        let isDirectory = metadata.isDirectory();
         if (entry.isSymbolicLink()) {
           isDirectory = await fs.promises
             .stat(path.join(dirPath, entry.name))
             .then((stat) => stat.isDirectory(), () => false);
         }
-        return { name: entry.name, isDirectory };
+        return { name: entry.name, isDirectory, size: metadata.size, mtimeMs: metadata.mtimeMs, isSymlink: metadata.isSymbolicLink() };
       }),
   );
-  return listed.sort((a, b) => {
+  return listed.filter((entry): entry is DirectoryEntry => entry !== null).sort((a, b) => {
     if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
     return a.name.localeCompare(b.name);
   });

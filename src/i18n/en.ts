@@ -1,11 +1,25 @@
 import { taskWords } from "./tasks.en";
 import { memoryWords } from "./memory.en";
 import { phoneWords } from "./phone.en";
+import { artifactWords } from "./artifacts.en";
 
 export const en = {
   tb: taskWords,
   mp: memoryWords,
   ph: phoneWords,
+  art: artifactWords,
+  // index panel: rows
+  nav_row_settle: "Settle",
+  nav_row_settle_chat: (title: string) => `Settle ${title}`,
+  nav_row_settled: (n: number) => `Settled · ${n}`,
+  nav_row_done: "Done",
+  // index panel: strip
+  nav_strip_artifacts_all: "Artifacts · all folders",
+  nav_strip_tools: "Folder tools",
+  nav_strip_actions: "Actions",
+  nav_strip_configure_actions: "Configure actions…",
+  nav_strip_inline: (tool: string) => `${tool} · opens below`,
+  nav_strip_pane: (tool: string) => `${tool} · opens in pane`,
   chat_compact: "Compact",
   chat_compacting: "Compacting…",
   chat_compact_failed: "Compaction did not finish",
@@ -2572,6 +2586,26 @@ export const en = {
   "turnUndo.historyLate": "saved late",
   browser_paused_memory: "Paused to save memory",
   browser_click_to_resume: "Click to resume",
+
+  // index panel: notes
+  nav_notes: "Notes",
+  nav_notes_pinned: "pinned",
+  nav_notes_stack_row: (title: string, n: number) => `${title} · ${n} ${n === 1 ? "note" : "notes"}`,
+  nav_notes_stack_count: (n: number) => `${n} ${n === 1 ? "note" : "notes"}`,
+  nav_notes_untitled_section: "Section",
+  nav_notes_show_all: (n: number) => `Show all ${n}`,
+  nav_notes_show_fewer: "Show fewer",
+  nav_notes_settled: (n: number) => `Settled · ${n}`,
+  nav_note_open: "Open note",
+  nav_note_show_on_canvas: "Show on canvas",
+  nav_note_show_on_canvas_aria: (title: string) => `Show ${title} on canvas`,
+  nav_note_pin: "Pin note",
+  nav_note_unpin: "Unpin note",
+  nav_note_settle: "Settle",
+  nav_note_unsettle: "Restore",
+  nav_note_settle_stack: "Settle stack",
+  nav_note_unsettle_stack: "Restore stack",
+  nav_idle_worktrees: (n: number) => (n === 1 ? "1 idle worktree" : `${n} idle worktrees`),
 } as const;
 
 export type TranslationKey = keyof typeof en;

@@ -4,6 +4,16 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-20
+
+### Added
+- **Local Artifacts (`T-118`)**: Agents and users can create, version, inspect, and view rich local artifacts (`<folder>/artifacts/<slug>/` with hard-linked `.versions/` history) across web apps, markdown docs, charts, Mermaid diagrams, slides, galleries, and video — rendered inside a hardened `feynest-artifact://` sandbox with strict CSP and path confinement. Includes dedicated canvas artifact tiles, full-pane viewing, automatic thumbnails, a dedicated **Artifacts** rail page (`◆`), and `create_artifact` / `update_artifact` / `get_artifact` / `screenshot_artifact` MCP tools.
+- **Finder-Style Files Panel (`T-123`, `T-124`)**: Moved folder Files out of the narrow inline navigator tree into a spacious, wide `Files · <folder>` pane (and Grid tab), accessed from each folder's strip icon. Features **List** (expandable folders, git badges, sortable Name/Kind/Size/Modified), **Columns** (Finder Miller columns), and **Grid** (lazy-loaded thumbnails with video play badges) views, plus a shared right-hand **live preview pane** on single-click across all three views (playable video/audio, direct images/SVGs, scrollable code/Markdown/PDF, metadata, and Open / Show on canvas / Reveal in Finder / Copy path). Double-click or `Enter` opens files in the standard `FileEditorDrawer` (Canvas) or separate tab (Grid).
+- **Index Panel Redesign (`T-120`)**: Live chats now show clear status dots and contextual second lines (active tool/task, waiting ask, or Done summary) with quiet chat settling and automatic wake-on-activity, an always-strip-only folder tool bar (Files, Changes, Actions, History, Memory, Artifacts), quiet folded folder counts and idle worktrees folding, and a redesigned **Notes** section supporting pins, section stacks, recent, and settled notes.
+
+### Fixed
+- **Files Panel Performance, Watchers & Rename Safety (`T-124`)**: Scoped live directory reloads and incremental folder watching to visible expanded directories only (pruning collapsed/deleted subfolders), switched git-ignored lookups to collapsed directory mode with sender/path validation, prevented `fs:rename` from silently overwriting existing destination files, and ignored no-op self/ancestor drops.
+
 ## [0.55.2] - 2026-12-19
 
 ### Fixed

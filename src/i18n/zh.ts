@@ -1,11 +1,25 @@
 import { taskWords } from "./tasks.zh";
 import { memoryWords } from "./memory.zh";
 import { phoneWords } from "./phone.zh";
+import { artifactWords } from "./artifacts.zh";
 
 export const zh = {
   tb: taskWords,
   mp: memoryWords,
   ph: phoneWords,
+  art: artifactWords,
+  // index panel: rows
+  nav_row_settle: "归档",
+  nav_row_settle_chat: (title: string) => `归档 ${title}`,
+  nav_row_settled: (n: number) => `已归档 · ${n}`,
+  nav_row_done: "已完成",
+  // index panel: strip
+  nav_strip_artifacts_all: "作品 · 所有文件夹",
+  nav_strip_tools: "文件夹工具",
+  nav_strip_actions: "操作",
+  nav_strip_configure_actions: "配置操作…",
+  nav_strip_inline: (tool: string) => `${tool} · 在下方展开`,
+  nav_strip_pane: (tool: string) => `${tool} · 在面板中打开`,
   chat_compact: "压缩上下文",
   chat_compacting: "正在压缩…",
   chat_compact_failed: "上下文压缩未完成",
@@ -2510,4 +2524,24 @@ export const zh = {
   "turnUndo.historyLate": "保存较晚",
   browser_paused_memory: "已暂停以节省内存",
   browser_click_to_resume: "点击恢复",
+
+  // index panel: notes
+  nav_notes: "便签",
+  nav_notes_pinned: "已固定",
+  nav_notes_stack_row: (title: string, n: number) => `${title} · ${n} 条便签`,
+  nav_notes_stack_count: (n: number) => `${n} 条便签`,
+  nav_notes_untitled_section: "分区",
+  nav_notes_show_all: (n: number) => `显示全部 ${n} 条`,
+  nav_notes_show_fewer: "收起",
+  nav_notes_settled: (n: number) => `已沉淀 · ${n}`,
+  nav_note_open: "打开便签",
+  nav_note_show_on_canvas: "在画布上显示",
+  nav_note_show_on_canvas_aria: (title: string) => `在画布上显示 ${title}`,
+  nav_note_pin: "固定便签",
+  nav_note_unpin: "取消固定",
+  nav_note_settle: "沉淀",
+  nav_note_unsettle: "恢复",
+  nav_note_settle_stack: "沉淀整组",
+  nav_note_unsettle_stack: "恢复整组",
+  nav_idle_worktrees: (n: number) => `${n} 个空闲工作树`,
 } as const;
