@@ -47,22 +47,25 @@ def call(method: str, path: str, body: dict | None = None, ok: tuple[int, ...] =
 
 
 def ensure_push(bundle_id: str) -> None:
+    """Push Notifications, and Time Sensitive so approvals get through Focus."""
     caps = call("GET", f"/bundleIds/{bundle_id}/bundleIdCapabilities?limit=50")["data"]
-    if any(c["attributes"].get("capabilityType") == "PUSH_NOTIFICATIONS" for c in caps):
-        return
-    call(
-        "POST",
-        "/bundleIdCapabilities",
-        {
-            "data": {
-                "type": "bundleIdCapabilities",
-                "attributes": {"capabilityType": "PUSH_NOTIFICATIONS"},
-                "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_id}}},
-            }
-        },
-        ok=(409,),
-    )
-    print("Turned on Push Notifications for the bundle ID.")
+    have = {c["attributes"].get("capabilityType") for c in caps}
+    for cap in ("PUSH_NOTIFICATIONS", "USERNOTIFICATIONS_TIMESENSITIVE"):
+        if cap in have:
+            continue
+        call(
+            "POST",
+            "/bundleIdCapabilities",
+            {
+                "data": {
+                    "type": "bundleIdCapabilities",
+                    "attributes": {"capabilityType": cap},
+                    "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_id}}},
+                }
+            },
+            ok=(409,),
+        )
+        print(f"Turned on {cap} for the bundle ID.")
 
 
 def ensure_testers(app_id: str) -> None:
