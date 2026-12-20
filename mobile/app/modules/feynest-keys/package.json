@@ -1,0 +1,8 @@
+{
+  "name": "feynest-keys",
+  "version": "1.0.0",
+  "description": "The phone's pairing keys, kept in the Secure Enclave, and the sealing for Feynest's relay.",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "private": true
+}

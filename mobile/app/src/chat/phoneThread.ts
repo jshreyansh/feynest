@@ -1,0 +1,322 @@
+import type { ChatMessage, ChatPart } from "../../../../shared/chat-transcript";
+import type { MobileAsk } from "../../../../shared/mobile-protocol";
+import { currentPhase, toolPhase, type Phase } from "../../../../src/toolbar/chat/workingPhase";
+import { turnStartedAt } from "../../../../src/toolbar/chat/workingModel";
+import type { ChatView, PendingSend } from "../link/macLink";
+
+/**
+ * How a chat reads on the phone, the way Claude's own apps show a turn: the
+ * reply up front, and everything the agent did to get there (its thinking,
+ * the commands it ran, the files it read) folded into one line you can tap.
+ * While it works, one live line says what it's doing now.
+ *
+ * Pure, so it's tested without React. The rows are assistant-ui
+ * ThreadMessageLike, typed structurally so this file needs nothing from the
+ * library.
+ */
+
+/** One thing the agent did, as the steps sheet lists it. */
+export type Step =
+  | { kind: "thought"; key: string; text: string; live: boolean }
+  /** Words it said between steps ("Let me check the tests"). */
+  | { kind: "said"; key: string; text: string }
+  | {
+      kind: "tool";
+      key: string;
+      title: string;
+      /** The command, the file, the query: one line. */
+      detail: string | null;
+      /** What came back, clipped by the Mac. */
+      output: string | null;
+      status: "running" | "done" | "error";
+      /** Steps a helper agent took inside this one. */
+      subagentSteps: number;
+    }
+  | { kind: "picture"; key: string; ref: string };
+
+export interface WorkSummary {
+  steps: Step[];
+  running: boolean;
+  /** "Ran 12 steps", "Thought for a moment". */
+  label: string;
+}
+
+export type PhonePart =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "data-work"; readonly data: WorkSummary }
+  /** A picture the Mac names by ref; the screen fetches it. */
+  | { readonly type: "data-picture"; readonly data: { readonly ref: string } }
+  /** A picture on this phone that's on its way (a file:// uri, which assistant-ui's own image part won't take). */
+  | { readonly type: "data-photo"; readonly data: { readonly uri: string; readonly width: number; readonly height: number } }
+  | { readonly type: "data-turn-note"; readonly data: { readonly kind: "interrupted" | "error"; readonly error?: string } }
+  | { readonly type: "data-note"; readonly data: { readonly text: string } };
+
+export interface PhoneMessage {
+  readonly id: string;
+  readonly role: "user" | "assistant";
+  readonly content: readonly PhonePart[];
+  readonly createdAt?: Date;
+  readonly status?: { readonly type: "running" } | { readonly type: "complete"; readonly reason: "stop" } | { readonly type: "incomplete"; readonly reason: "cancelled" | "error"; readonly error?: string };
+  readonly metadata?: {
+    readonly custom: {
+      readonly note?: boolean;
+      readonly steered?: boolean;
+      /** A message from this phone the Mac hasn't put in the thread yet. */
+      readonly pending?: PendingSend["state"];
+      readonly localId?: string;
+      readonly error?: string;
+    };
+  };
+}
+
+type Input = Record<string, unknown>;
+type ToolPart = Extract<ChatPart, { type: "tool" }>;
+/** A picture the Mac placed in an assistant message (electron/mobile-bridge/thread.ts). */
+type ImagePart = { type: "image"; key: string; ref: string };
+type AnyPart = ChatPart | ImagePart;
+
+function inputOf(part: ToolPart): Input {
+  if (part.input && typeof part.input === "object" && !Array.isArray(part.input)) return part.input as Input;
+  try {
+    const parsed = JSON.parse(part.inputJson) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Input) : {};
+  } catch {
+    return {};
+  }
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+function oneLine(s: string | null, max = 160): string | null {
+  if (!s) return null;
+  const line = s.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line || null;
+}
+
+/** The one line that says what a tool call worked on. */
+function detailOf(name: string, input: Input): string | null {
+  const cmd = input.command ?? input.cmd;
+  if (Array.isArray(cmd)) return oneLine(cmd.join(" "));
+  const path = str(input.file_path) ?? str(input.path) ?? str(input.notebook_path) ?? str(input.filePath);
+  return oneLine(
+    str(cmd) ??
+      path ??
+      str(input.query) ??
+      str(input.pattern) ??
+      str(input.url) ??
+      str(input.description) ??
+      str(input.prompt) ??
+      str(input.title) ??
+      (Object.keys(input).length ? JSON.stringify(input) : null),
+  );
+}
+
+/** A phase in words, as the live line says it ("Running a command"). */
+export function phaseWords(p: Phase): string {
+  switch (p.kind) {
+    case "waiting": return "Waiting for you";
+    case "starting":
+    case "thinking": return "Thinking";
+    case "writing": return "Writing";
+    case "planning": return "Planning";
+    case "reading": return p.name ? `Reading ${p.name}` : "Reading files";
+    case "searching": return "Searching the code";
+    case "editing": return p.name ? `Editing ${p.name}` : "Editing files";
+    case "tests": return "Running tests";
+    case "building": return "Building";
+    case "git": return "Using git";
+    case "installing": return "Installing packages";
+    case "command": return "Running a command";
+    case "web_search": return "Searching the web";
+    case "web_page": return p.host ? `Reading ${p.host}` : "Reading a web page";
+    case "browsing": return p.host ? `Browsing ${p.host}` : "Using the browser";
+    case "agent_start": return "Starting an agent";
+    case "agent_message": return "Messaging an agent";
+    case "agent_wait": return "Waiting on its agents";
+    case "helper": return "Starting a helper";
+    case "canvas_draw": return "Drawing on the canvas";
+    case "canvas_read": return "Looking at the canvas";
+    case "memory": return "Checking memory";
+    case "remember": return "Saving to memory";
+    case "tasks": return "Updating tasks";
+    case "tool": return `Using ${p.tool}`;
+  }
+}
+
+/** The same, once it's done ("Ran a command"), for the steps sheet. */
+export function doneWords(p: Phase): string {
+  switch (p.kind) {
+    case "reading": return p.name ? `Read ${p.name}` : "Read files";
+    case "searching": return "Searched the code";
+    case "editing": return p.name ? `Edited ${p.name}` : "Edited files";
+    case "tests": return "Ran tests";
+    case "building": return "Built";
+    case "git": return "Used git";
+    case "installing": return "Installed packages";
+    case "command": return "Ran a command";
+    case "web_search": return "Searched the web";
+    case "web_page": return p.host ? `Read ${p.host}` : "Read a web page";
+    case "browsing": return p.host ? `Browsed ${p.host}` : "Used the browser";
+    case "agent_start": return "Started an agent";
+    case "agent_message": return "Messaged an agent";
+    case "agent_wait": return "Waited on its agents";
+    case "helper": return "Started a helper";
+    case "canvas_draw": return "Drew on the canvas";
+    case "canvas_read": return "Looked at the canvas";
+    case "memory": return "Checked memory";
+    case "remember": return "Saved to memory";
+    case "tasks": return "Updated tasks";
+    case "planning": return "Made a plan";
+    case "tool": return `Used ${p.tool}`;
+    default: return phaseWords(p);
+  }
+}
+
+function toolStep(part: ToolPart): Step {
+  const input = inputOf(part);
+  const phase = toolPhase(part.name, input);
+  return {
+    kind: "tool",
+    key: part.key,
+    title: part.status === "running" ? phaseWords(phase) : doneWords(phase),
+    detail: detailOf(part.name, input),
+    output: part.output ? part.output : null,
+    status: part.status,
+    subagentSteps: part.subagentSteps,
+  };
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function workLabel(steps: Step[], running: boolean): string {
+  const tools = steps.filter((s) => s.kind === "tool").length;
+  if (running) return tools ? `Working · ${plural(tools, "step")} so far` : "Working";
+  if (tools) return `Ran ${plural(tools, "step")}`;
+  return "Thought it through";
+}
+
+/**
+ * An assistant turn, split into the work and the reply. The reply is the
+ * text after its last step; text before that is the agent talking to itself
+ * along the way and goes with the work. Pictures stay with the reply.
+ */
+function assistantParts(parts: readonly AnyPart[], running: boolean): PhonePart[] {
+  let lastWork = -1;
+  parts.forEach((p, i) => {
+    if (p.type === "tool" || p.type === "thinking") lastWork = i;
+  });
+  // A thought still being had while words stream after it: the words are the reply.
+  const steps: Step[] = [];
+  const reply: PhonePart[] = [];
+  parts.forEach((p, i) => {
+    if (p.type === "image") {
+      reply.push({ type: "data-picture", data: { ref: p.ref } });
+      if (i < lastWork) steps.push({ kind: "picture", key: p.key, ref: p.ref });
+      return;
+    }
+    if (p.type === "tool") return void steps.push(toolStep(p));
+    if (p.type === "thinking") {
+      if (p.done && !p.text.trim()) return; // Codex's encrypted thoughts: nothing to show
+      return void steps.push({ kind: "thought", key: p.key, text: p.text, live: !p.done });
+    }
+    if (!p.text) return;
+    if (i < lastWork) steps.push({ kind: "said", key: p.key, text: p.text });
+    else reply.push({ type: "text", text: p.text });
+  });
+  const workRunning = running && !reply.some((r) => r.type === "text");
+  return steps.length ? [{ type: "data-work", data: { steps, running: workRunning, label: workLabel(steps, workRunning) } }, ...reply] : reply;
+}
+
+function noteText(m: Extract<ChatMessage, { role: "note" }>): string | null {
+  switch (m.kind) {
+    case "compacted": return "Earlier messages were summarized to make room";
+    case "briefing": return "Feynest briefed the manager on its role";
+    case "background": return m.text ? `A background job reported: ${oneLine(m.text, 200)}` : "A background job reported";
+    case "allowed": return m.text ?? null;
+    case "notice": return m.text ?? null;
+  }
+}
+
+/** The chat as the phone lists it, oldest first. */
+export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "running">): PhoneMessage[] {
+  const out: PhoneMessage[] = [];
+  const last = chat.messages.length - 1;
+  chat.messages.forEach((m, i) => {
+    if (m.role === "user") {
+      if (m.answersAsk) return; // its answer shows on the question card
+      const pictures: PhonePart[] = (m.attachments ?? []).filter((a) => a.kind === "image" && a.id).map((a) => ({ type: "data-picture", data: { ref: a.id! } }));
+      out.push({
+        id: m.id,
+        role: "user",
+        content: [...pictures, ...(m.text ? [{ type: "text" as const, text: m.text }] : [])],
+        createdAt: m.at ? new Date(m.at) : undefined,
+        ...(m.steered ? { metadata: { custom: { steered: true } } } : {}),
+      });
+      return;
+    }
+    if (m.role === "note") {
+      const text = noteText(m);
+      if (text) out.push({ id: m.id, role: "assistant", content: [{ type: "data-note", data: { text } }], status: { type: "complete", reason: "stop" }, metadata: { custom: { note: true } } });
+      return;
+    }
+    const live = !m.done && chat.running && i === last;
+    const content = assistantParts(m.parts as readonly AnyPart[], live);
+    if (m.done && m.outcome === "interrupted") content.push({ type: "data-turn-note", data: { kind: "interrupted" } });
+    if (m.done && m.outcome === "error") content.push({ type: "data-turn-note", data: { kind: "error", ...(m.error ? { error: m.error } : {}) } });
+    if (!content.length && !live) return;
+    out.push({
+      id: m.id,
+      role: "assistant",
+      content,
+      status: live ? { type: "running" } : m.outcome === "error" ? { type: "incomplete", reason: "error", ...(m.error ? { error: m.error } : {}) } : m.outcome === "interrupted" ? { type: "incomplete", reason: "cancelled" } : { type: "complete", reason: "stop" },
+    });
+  });
+  for (const p of chat.pending) {
+    out.push({
+      id: p.localId,
+      role: "user",
+      content: [...p.pictures.map((x) => ({ type: "data-photo" as const, data: { uri: x.uri, width: x.width, height: x.height } })), ...(p.text ? [{ type: "text" as const, text: p.text }] : [])],
+      createdAt: new Date(p.at),
+      metadata: { custom: { pending: p.state, localId: p.localId, ...(p.error ? { error: p.error } : {}) } },
+    });
+  }
+  return out;
+}
+
+export interface LiveStatus {
+  /** "Running a command", "Thinking", "Waiting for you". */
+  label: string;
+  /** When this turn began, for the timer. */
+  startedAt: number | null;
+  /** The plan step it's on, if it keeps a plan. */
+  step: { n: number; of: number; text: string } | null;
+  waiting: boolean;
+}
+
+/** The live line at the top while the manager works; null when it's idle. */
+export function liveStatus(chat: Pick<ChatView, "messages" | "running" | "asks" | "activity" | "pending">): LiveStatus | null {
+  const waiting = chat.asks.some((a: MobileAsk) => a.kind === "approval" || a.kind === "question");
+  const sending = chat.pending.some((p) => p.state !== "failed");
+  if (!chat.running && !waiting && !sending) return null;
+  const messages = chat.messages as ChatMessage[];
+  const phase: Phase = waiting ? { kind: "waiting" } : sending && !chat.running ? { kind: "starting" } : currentPhase({ messages, approvals: [], questions: [] });
+  const plan = chat.activity?.plan ?? [];
+  const i = plan.findIndex((s) => s.status === "active");
+  return {
+    label: phaseWords(phase),
+    startedAt: turnStartedAt({ messages, running: true }),
+    step: i < 0 || waiting ? null : { n: i + 1, of: plan.length, text: plan[i].text },
+    waiting,
+  };
+}
+
+/** 8s, 1m 05s, 1h 02m. */
+export function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
