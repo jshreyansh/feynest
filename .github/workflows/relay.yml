@@ -96,6 +96,19 @@ jobs:
           printf '%s' "$APNS_KEY_P8" | npx wrangler secret put APNS_KEY_P8
           printf '%s' "$APNS_KEY_ID" | npx wrangler secret put APNS_KEY_ID
           printf '%s' "$APNS_TEAM_ID" | npx wrangler secret put APNS_TEAM_ID
+      - name: Wait for the address to go live
+        # A new workers.dev address can take a few minutes to answer after the
+        # first deploy; until then Cloudflare serves its own HTML page.
+        if: steps.ready.outputs.ok == 'true' && steps.deploy.outputs.url != ''
+        run: |
+          for i in $(seq 1 40); do
+            body=$(curl -s -m 10 "${{ steps.deploy.outputs.url }}/v1/health" || true)
+            if printf '%s' "$body" | grep -q '"ok":true'; then echo "live: $body"; exit 0; fi
+            echo "not yet ($i): $(printf '%s' "$body" | head -c 160 | tr '\n' ' ')"
+            sleep 15
+          done
+          echo "::error::The relay deployed but its address never answered."
+          exit 1
       - name: Smoke test the live relay
         if: steps.ready.outputs.ok == 'true' && steps.deploy.outputs.url != ''
         run: node scripts/smoke.mjs "${{ steps.deploy.outputs.url }}"
