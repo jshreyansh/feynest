@@ -352,11 +352,12 @@ export class MobileBridge {
         const m = await this.manager(cmd.terminalId);
         if (!m) return this.refuse(device, seq, "unknown_manager");
         if (!m.chat) return this.refuse(device, seq, "not_a_chat");
-        if (typeof cmd.text !== "string" || !cmd.text.trim()) return this.refuse(device, seq, "malformed");
-        if (cmd.text.length > MOBILE_LIMITS.maxTextChars) return this.refuse(device, seq, "too_long");
-        if (!this.deps.chat.running(m.terminalId)) return this.refuse(device, seq, "not_running");
         const pictures = cleanAttachments(cmd.attachments);
         if (pictures === undefined) return this.refuse(device, seq, "malformed");
+        // A photo can go on its own; otherwise there must be words.
+        if (typeof cmd.text !== "string" || (!cmd.text.trim() && !pictures?.length)) return this.refuse(device, seq, "malformed");
+        if (cmd.text.length > MOBILE_LIMITS.maxTextChars) return this.refuse(device, seq, "too_long");
+        if (!this.deps.chat.running(m.terminalId)) return this.refuse(device, seq, "not_running");
         const attachments: ChatAttachment[] = [];
         if (pictures?.length) {
           if (!this.deps.saveAttachment) return this.refuse(device, seq, "failed");

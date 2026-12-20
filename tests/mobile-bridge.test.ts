@@ -401,6 +401,13 @@ test("a photo from the phone is checked, saved and sent with the message", async
   const refused = events(phone, out).at(-1);
   assert.ok(refused?.type === "result" && refused.ok === false);
   assert.equal(sent.length, 1);
+  // A photo can go with no words; empty words with no photo can't.
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "", via: "typed", attachments: [{ name: "IMG_2", mime: "image/jpeg", data: jpeg }] }));
+  assert.equal(sent.length, 2);
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "  ", via: "typed" }));
+  const empty = events(phone, out).at(-1);
+  assert.ok(empty?.type === "result" && empty.ok === false);
+  assert.equal(sent.length, 2);
 });
 
 test("the phone gets a picture by ref, and never by a path it names", async () => {
