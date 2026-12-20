@@ -4,6 +4,12 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-21
+
+### Added
+- **Workdesk-First Mobile Bridge v2 & Interactive Task Questions**: Upgraded the local-first E2EE phone bridge to stream full workdesk inventories, multi-agent threads, scoped new-agent spawning on registered folders, live Tasks, Mac-rendered Artifact previews, and Canvas Notes over the Cloudflare relay with zero sign-in. Unanswered Task board questions and approvals (`ask_user` / `ask_approval`) now surface live as interactive multi-step question cards in the iPhone chat tray and Task Detail view, and deliver answers directly back into the asking agent's thread.
+- **Pebbles Icon Set & Hover Labels**: Replaced generic chrome icons with 41 custom Pebbles icons across the left rail, folder tool strip, dock, canvas board tools, tab & pane headings, and Finder-style Files view — with subtle CSS transform/opacity hover and click motion, one-shot news nods, shared hover tooltips, and full `prefers-reduced-motion` support.
+
 ## [0.57.0] - 2026-12-20
 
 ### Added
