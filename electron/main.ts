@@ -259,7 +259,6 @@ import {
   handleAuthCallback,
   onAuthStateChange,
   isLoggedIn,
-  getSupabase,
 } from "./auth";
 import { MobileService, type MobileStatus } from "./mobile-bridge/service";
 import { toFileUrl } from "./file-url";
@@ -7720,7 +7719,6 @@ app.whenReady().then(async () => {
       encrypt: (text) => safeStorage.encryptString(text),
       decrypt: (data) => safeStorage.decryptString(data),
     },
-    supabase: getSupabase,
     managers: async () => {
       const win = mainWindow;
       if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
@@ -7748,7 +7746,6 @@ app.whenReady().then(async () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("auth:state-changed", user);
     }
-    void mobileService?.resume().catch((err) => console.error("[mobile] couldn't restart:", err));
     if (user) {
       backfillHistory().catch((err) =>
         console.error("[Auth] Backfill error:", err),

@@ -2,9 +2,10 @@
  * What Feynest on the Mac and Feynest on the phone say to each other.
  *
  * Everything after pairing travels sealed (AES-256-GCM, a key only the Mac
- * and that one phone hold), over a private Supabase Realtime channel that
- * only the signed-in account can join. The relay never sees a message, and
- * nothing is stored there: a phone that was away asks again on reconnect.
+ * and that one phone hold), over a Supabase Realtime broadcast channel whose
+ * name is a random secret that only the Mac and its paired phones know. No
+ * account or sign-in is involved. The relay never sees a message, and nothing
+ * is stored there: a phone that was away asks again on reconnect.
  *
  * The phone can do exactly what the commands below say and nothing else.
  * There is no command to change a chat's permission mode, model or settings,
@@ -14,9 +15,55 @@
 
 export const MOBILE_PROTOCOL_VERSION = 1;
 
-/** The Realtime topic a Mac listens on. RLS lets only its owner join it. */
-export function macTopic(macId: string): string {
-  return `feynest:mac:${macId}`;
+/**
+ * The Realtime topic a Mac listens on: its relay secret, 32 random bytes the
+ * phone learns only from the pairing QR code. Knowing it lets you see sealed
+ * boxes, never open or forge one.
+ */
+export function macTopic(relaySecret: string): string {
+  return `feynest:r:${relaySecret}`;
+}
+
+/** Where a Mac's relay lives: a Supabase project's URL and its public (publishable) key. */
+export interface RelayConfig {
+  url: string;
+  key: string;
+}
+
+/** What the pairing QR code holds, as a feynest://pair link the iPhone camera opens. */
+export interface PairInvite {
+  macId: string;
+  macName: string;
+  code: string;
+  relaySecret: string;
+  relay: RelayConfig;
+}
+
+export function pairInviteLink(invite: PairInvite): string {
+  const q = new URLSearchParams({
+    v: String(MOBILE_PROTOCOL_VERSION),
+    m: invite.macId,
+    n: invite.macName,
+    c: invite.code,
+    t: invite.relaySecret,
+    u: invite.relay.url,
+    k: invite.relay.key,
+  });
+  return `feynest://pair?${q.toString()}`;
+}
+
+export function parsePairInvite(link: string): PairInvite | null {
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "feynest:" || (url.hostname || url.pathname.replace(/^\/+/, "")) !== "pair") return null;
+  const get = (k: string) => url.searchParams.get(k) ?? "";
+  const invite = { macId: get("m"), macName: get("n") || "Mac", code: get("c"), relaySecret: get("t"), relay: { url: get("u"), key: get("k") } };
+  if (!invite.macId || !invite.code || invite.relaySecret.length < 32 || !/^https:\/\//.test(invite.relay.url) || !invite.relay.key) return null;
+  return invite;
 }
 
 /** The word a person says, after the read-back, to allow a permission by voice. */
@@ -225,12 +272,13 @@ export const MOBILE_LIMITS = {
 
 // ── The Mac's own Settings screen ───────────────────────────────────
 
-export type RelayState = "off" | "signed_out" | "connecting" | "live" | "error";
+export type RelayState = "off" | "not_configured" | "connecting" | "live" | "error";
 
 export interface MobileStatus {
   enabled: boolean;
   relay: RelayState;
   macName: string;
   devices: Array<{ deviceId: string; name: string; pairedAt: string; lastSeenAt?: string }>;
-  pairing: { code: string; expiresAt: string } | null;
+  /** The code, and the feynest://pair link the QR code shows. */
+  pairing: { code: string; expiresAt: string; link: string } | null;
 }
