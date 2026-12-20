@@ -1,6 +1,0 @@
-// Feynest's Supabase project, the same one the Mac app signs in to.
-// Left empty here; put the real values in Secrets.xcconfig (not committed).
-// Until then the app opens on a "not set up yet" screen.
-FEYNEST_SUPABASE_URL =
-FEYNEST_SUPABASE_ANON_KEY =
-#include? "Secrets.xcconfig"

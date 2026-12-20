@@ -6,7 +6,8 @@ import Foundation
 enum MobileProtocol {
     static let version = 1
     static let confirmWord = "confirm"
-    static func macTopic(_ macId: String) -> String { "feynest:mac:\(macId)" }
+    /// The Mac's channel, named by its relay secret from the pairing QR code.
+    static func macTopic(_ relaySecret: String) -> String { "feynest:r:\(relaySecret)" }
 
     static func pairingTranscript(macId: String, deviceId: String, agreeKey: String, faceIdKey: String) -> String {
         ["feynest-pair-v1", macId, deviceId, agreeKey, faceIdKey].joined(separator: "\n")
@@ -245,5 +246,47 @@ enum Refusal {
         case "too_long": "That message is too long."
         default: "Your Mac couldn't do that."
         }
+    }
+}
+
+/// Where a Mac's relay lives: a Supabase project's URL and its public key.
+struct RelayConfig: Codable, Hashable {
+    var url: String
+    var key: String
+}
+
+/// What the pairing QR code on the Mac holds: a feynest://pair link.
+struct PairInvite: Hashable, Identifiable {
+    var macId: String
+    var macName: String
+    var code: String
+    var relaySecret: String
+    var relay: RelayConfig
+    var id: String { macId + code }
+
+    init(macId: String, macName: String, code: String, relaySecret: String, relay: RelayConfig) {
+        self.macId = macId
+        self.macName = macName
+        self.code = code
+        self.relaySecret = relaySecret
+        self.relay = relay
+    }
+
+    init?(url: URL) {
+        let place = url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard url.scheme == "feynest", place == "pair",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+        func get(_ name: String) -> String { items.first { $0.name == name }?.value ?? "" }
+        // The Mac writes the query the web way, where "+" is a space.
+        let name = get("n").replacingOccurrences(of: "+", with: " ")
+        let invite = PairInvite(macId: get("m"), macName: name.isEmpty ? "Mac" : name, code: get("c"), relaySecret: get("t"), relay: RelayConfig(url: get("u"), key: get("k")))
+        guard !invite.macId.isEmpty, !invite.code.isEmpty, invite.relaySecret.count >= 32,
+              invite.relay.url.hasPrefix("https://"), URL(string: invite.relay.url)?.host != nil, !invite.relay.key.isEmpty else { return nil }
+        self = invite
+    }
+
+    init?(text: String) {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        self.init(url: url)
     }
 }

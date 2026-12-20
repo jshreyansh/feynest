@@ -1,62 +1,34 @@
 import Foundation
 import Observation
-import Supabase
 
-/// The app's state: who's signed in, which Macs this account has, and the link to the paired one.
+/// The app's state: the link to the paired Mac, voice, and a pairing link the
+/// person just opened (from the iPhone camera or the in-app scanner).
 @MainActor
 @Observable
 final class AppModel {
-    enum Account: Equatable { case unknown, signedOut, signedIn(String) }
-
-    private(set) var account: Account = .unknown
-    private(set) var macs: [MacRow] = []
-    private(set) var loadingMacs = false
+    /// A Mac's pairing QR code, scanned and waiting for the person to tap Pair.
+    var invite: PairInvite?
     var problem: String?
 
     let link = MacLink()
     let voice = VoiceSession()
 
-    var isConfigured: Bool { Backend.client != nil }
-
     func start() async {
-        guard let client = Backend.client else { account = .signedOut; return }
-        for await (_, session) in client.auth.authStateChanges {
-            if let session, !session.isExpired {
-                account = .signedIn(session.user.email ?? session.user.userMetadata["user_name"]?.stringValue ?? "GitHub")
-                await link.connect()
-            } else {
-                account = .signedOut
-            }
-        }
+        await link.connect()
     }
 
-    func signIn() async {
-        guard let client = Backend.client else { return }
-        do {
-            _ = try await client.auth.signInWithOAuth(provider: .github, redirectTo: Backend.redirect)
-        } catch {
-            if (error as NSError).code != 1 { problem = "Sign-in didn't finish. Try again." } // 1: the person closed the sheet
-        }
-    }
-
+    /// feynest://pair links: the iPhone camera opens them, and so does the in-app scanner.
     func handle(_ url: URL) {
-        Backend.client?.auth.handle(url)
-    }
-
-    func signOut() async {
-        voice.end()
-        await link.unpair()
-        try? await Backend.client?.auth.signOut()
-    }
-
-    func loadMacs() async {
-        guard let client = Backend.client else { return }
-        loadingMacs = true
-        defer { loadingMacs = false }
-        do {
-            macs = try await Relay.macs(client: client)
-        } catch {
-            problem = "Couldn't load your Macs. Pull to try again."
+        if let invite = PairInvite(url: url) {
+            self.invite = invite
+        } else if url.scheme == "feynest" {
+            problem = "That link isn't a Feynest pairing code. Make a new one on your Mac."
         }
+    }
+
+    func pair(_ invite: PairInvite) async throws {
+        voice.end()
+        try await link.pair(with: invite)
+        self.invite = nil
     }
 }

@@ -67,4 +67,17 @@ final class SealingTests: XCTestCase {
         XCTAssertEqual(VoiceSession.pick("let's ship it", from: ["Ship", "Wait"]), "Ship")
         XCTAssertNil(VoiceSession.pick("hmm", from: ["Ship", "Wait"]))
     }
+
+    func testReadsTheMacsPairingLink() throws {
+        // Made by pairInviteLink on the Mac.
+        let link = "feynest://pair?v=1&m=mac-1&n=Studio+Mac&c=ABCD-2345&t=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&u=https%3A%2F%2Fabc.supabase.co&k=sb_publishable_test"
+        let invite = try XCTUnwrap(PairInvite(text: link))
+        XCTAssertEqual(invite.macId, "mac-1")
+        XCTAssertEqual(invite.macName, "Studio Mac")
+        XCTAssertEqual(invite.code, "ABCD-2345")
+        XCTAssertEqual(invite.relay, RelayConfig(url: "https://abc.supabase.co", key: "sb_publishable_test"))
+        XCTAssertEqual(MobileProtocol.macTopic(invite.relaySecret), "feynest:r:" + String(repeating: "x", count: 43))
+        XCTAssertNil(PairInvite(text: link.replacingOccurrences(of: "https%3A", with: "http%3A")))
+        XCTAssertNil(PairInvite(text: "https://example.com/pair?m=mac-1"))
+    }
 }

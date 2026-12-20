@@ -3,11 +3,13 @@ import Foundation
 import Observation
 import UIKit
 
-/// The Mac this phone is paired with. Only public keys and ids: nothing secret.
+/// The Mac this phone is paired with: its id, its public key, and where its relay is.
 struct PairedMac: Codable, Hashable {
     var macId: String
     var macName: String
     var macAgreeKey: String
+    var relaySecret: String
+    var relay: RelayConfig
 }
 
 /// One manager's chat as the phone holds it.
@@ -47,13 +49,18 @@ final class MacLink {
 
     // MARK: Pairing
 
-    /// Pairs with a Mac: the person typed the code their Mac shows in Settings > Phone.
-    func pair(with mac: MacRow, code rawCode: String) async throws {
-        guard let client = Backend.client else { throw LinkError.notSignedIn }
-        let code = Sealing.normaliseCode(rawCode)
-        guard code.count == 9 else { throw LinkError.pairing("The code is eight letters and numbers, like ABCD-2345.") }
+    /// Pairs with the Mac whose QR code the person scanned in Feynest's Settings > Phone.
+    func pair(with mac: PairInvite) async throws {
+        let code = Sealing.normaliseCode(mac.code)
+        guard code.count == 9 else { throw LinkError.pairing("That QR code isn't a Feynest pairing code. Make a new one on your Mac.") }
+        let client = try RelayClients.client(for: mac.relay)
+        // A new pairing replaces the old one.
+        await self.relay?.stop()
+        self.relay = nil
+        self.key = nil
+        if paired != nil { connection = .idle }
 
-        let relay = Relay(client: client, macId: mac.macId)
+        let relay = Relay(client: client, relaySecret: mac.relaySecret)
         try await relay.start { [weak self] wire in Task { @MainActor in self?.receive(wire) } }
         self.relay = relay
 
@@ -70,7 +77,7 @@ final class MacLink {
                 Task { do { try await relay.send(request) } catch { self.failPairing(error) } }
                 Task {
                     try? await Task.sleep(for: .seconds(20))
-                    self.failPairing(LinkError.pairing("Your Mac didn't answer. Check that Feynest is open and Phone is on in its Settings."))
+                    self.failPairing(LinkError.pairing("Your Mac didn't answer. Check that Feynest is open, Phone access is on, and the code is still showing."))
                 }
             }
         } catch {
@@ -88,7 +95,7 @@ final class MacLink {
             await relay.stop()
             throw LinkError.pairing("That reply didn't come from the Mac showing this code, so I didn't pair.")
         }
-        let paired = PairedMac(macId: mac.macId, macName: mac.name, macAgreeKey: macAgreeKey)
+        let paired = PairedMac(macId: mac.macId, macName: mac.macName, macAgreeKey: macAgreeKey, relaySecret: mac.relaySecret, relay: mac.relay)
         if let data = try? JSONEncoder().encode(paired) { Keychain.set(data, for: "pairedMac") }
         UserDefaults.standard.set(0, forKey: "seq.\(mac.macId)")
         self.paired = paired
@@ -105,7 +112,7 @@ final class MacLink {
     private static func pairingWords(_ reason: String?) -> String {
         switch reason {
         case "expired": "That code has expired. Make a new one on your Mac."
-        case "bad_code": "That code doesn't match. Check it on your Mac and try again."
+        case "bad_code": "That code doesn't match the one on your Mac. Make a new one and scan again."
         case "too_many_tries": "Too many wrong codes. Make a new one on your Mac."
         default: "Your Mac couldn't pair with this phone."
         }
@@ -126,12 +133,13 @@ final class MacLink {
     // MARK: Connecting
 
     func connect() async {
-        guard let paired, let client = Backend.client else { return }
+        guard let paired else { return }
         if connection == .live || connection == .connecting { return }
         connection = .connecting
         do {
             try deriveKey()
-            let relay = Relay(client: client, macId: paired.macId)
+            let client = try RelayClients.client(for: paired.relay)
+            let relay = Relay(client: client, relaySecret: paired.relaySecret)
             try await relay.start { [weak self] wire in Task { @MainActor in self?.receive(wire) } }
             self.relay = relay
             connection = .live

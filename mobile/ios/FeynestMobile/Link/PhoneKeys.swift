@@ -96,14 +96,14 @@ final class PhoneKeys {
 }
 
 enum LinkError: LocalizedError {
-    case badKey, noFaceId, notPaired, notSignedIn, pairing(String)
+    case badKey, noFaceId, notPaired, badRelay, pairing(String)
 
     var errorDescription: String? {
         switch self {
         case .badKey: "Your Mac sent a key this phone can't read."
         case .noFaceId: "Face ID isn't set up on this phone."
         case .notPaired: "Pair this phone with your Mac first."
-        case .notSignedIn: "Sign in to Feynest first."
+        case .badRelay: "That pairing code points somewhere this app can't reach. Make a new one on your Mac."
         case .pairing(let why): why
         }
     }
