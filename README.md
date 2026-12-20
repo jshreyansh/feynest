@@ -19,6 +19,12 @@ Run Claude Code, Codex, Antigravity, OpenCode, browsers, files, artifacts, and s
 
 </div>
 
+https://github.com/user-attachments/assets/376d7171-e1ec-4221-b708-c78ac3ea7e59
+
+<p align="center">
+  <sub>Introducing Feynest (3 min) — also in full 1080p on <a href="https://youtu.be/DX_5UmiT4dA">YouTube</a>.</sub>
+</p>
+
 ---
 
 ## Why Feynest
