@@ -1,6 +1,6 @@
 # T-36 engine validation, 2 December 2026
 
-Branch `cm/engine`, worktree `/Users/openclaw/tacit-cm-engine`. Preserved the
+Branch `cm/engine`, worktree `/Users/dev/tacit-cm-engine`. Preserved the
 interrupted draft in `4f9b009d`, merged current compounding-memory in `d7bfb7e7`,
 then retained manager checkpoint `5eb9f268` (including bounded session run
 windows). Subsequent fixes: `93b9291e`, `53ea84d5`, `db8853c2`.

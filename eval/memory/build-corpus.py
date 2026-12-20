@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Read-only local snapshot. Private output belongs outside the repository."""
-import argparse, datetime, hashlib, json, pathlib, re
+import argparse, datetime, hashlib, json, os, pathlib, re
+
+DEFAULT_REPO = os.environ.get('FEYNEST_CORPUS_REPO', str(pathlib.Path(__file__).resolve().parents[2]))
 
 
 def fields(raw):
@@ -96,7 +98,7 @@ def build(out, cutoff, cap):
                     turns.append((timestamp, role + ': ' + content[:12000]))
             if provider == 'claude' and 'subagents' in p.parts:
                 sid += ':subagent:' + p.stem
-            if not sid or not cwd.startswith('/Users/openclaw/tacit') or not turns: continue
+            if not sid or not cwd.startswith(DEFAULT_REPO) or not turns: continue
             if f'session:{provider}:{sid}#0' in seen: continue
             # At most ~2 MiB per session; cap long sessions without retaining unbounded output.
             chunks, buf, size = [], [], 0

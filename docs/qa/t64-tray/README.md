@@ -2,7 +2,7 @@
 
 ## Evidence collected
 
-All eight attachments are listed with original paths and recording metadata in [attachments.json](attachments.json). Recordings were inspected through full-duration sampled contact sheets in `/Users/openclaw/Library/Caches/feynest-manager/rec/` (including both sheets for recording 1 and detail crops for recordings 5–6); both original screenshots were viewed directly. This is visual inspection of sampled frames, not frame-by-frame video playback.
+All eight attachments are listed with original paths and recording metadata in [attachments.json](attachments.json). Recordings were inspected through full-duration sampled contact sheets in `/Users/dev/Library/Caches/feynest-manager/rec/` (including both sheets for recording 1 and detail crops for recordings 5–6); both original screenshots were viewed directly. This is visual inspection of sampled frames, not frame-by-frame video playback.
 
 | Attachment | Visible failure |
 | --- | --- |
@@ -31,7 +31,7 @@ Screenshot review caught an additional problem: a wrapped sticky task header occ
 
 ### T-35 comparison and attribution
 
-Compared `/Users/openclaw/tacit`'s uncommitted changes before implementation. Ported its missing queued-agent `after` relation from `taskTrayModel.ts`, the queue chip/title rendering from `TaskTray.tsx`, the corresponding test, and only the new English/Chinese tray dictionary entry. Preserved rounded clipping with `overflow: clip` in the composer; unlike `hidden`, it does not add a competing scroll container. Main's ManagerMark/chat-history/task-page/navigation/backend changes remain untouched and unported by this bounded part.
+Compared `/Users/dev/tacit`'s uncommitted changes before implementation. Ported its missing queued-agent `after` relation from `taskTrayModel.ts`, the queue chip/title rendering from `TaskTray.tsx`, the corresponding test, and only the new English/Chinese tray dictionary entry. Preserved rounded clipping with `overflow: clip` in the composer; unlike `hidden`, it does not add a competing scroll container. Main's ManagerMark/chat-history/task-page/navigation/backend changes remain untouched and unported by this bounded part.
 
 ## Verification
 

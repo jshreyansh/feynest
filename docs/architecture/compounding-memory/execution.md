@@ -10,8 +10,8 @@ A change to a contract goes through the manager, not into one stream.
   nothing is released without the user's OK. The T-35 fixes on main are merged
   at release time.
 - One worktree per stream, branch `cm/<stream>` from `compounding-memory`:
-  `/Users/openclaw/tacit-cm-<stream>`. Do not touch `/Users/openclaw/tacit-memory-engine`
-  (T-34) or `/Users/openclaw/tacit` (main, holds the user's pending T-35 work).
+  `/Users/dev/tacit-cm-<stream>`. Do not touch `/Users/dev/tacit-memory-engine`
+  (T-34) or `/Users/dev/tacit` (main, holds the user's pending T-35 work).
 - Never commit symlinked node_modules/agent/browse/eval/axiom/feynest-bridge.
 - Commit on your own `cm/<stream>` branch freely; the manager reviews and merges.
 

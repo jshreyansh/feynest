@@ -165,6 +165,6 @@ Windows and Linux go through `electron-updater` normally.
 - [ ] `pnpm release:mac` passes (it runs the verification below on every app)
 - [ ] Opened from a quarantined copy on a clean machine
 - [ ] Published to a public repository (`pnpm release:mac --publish`)
-- [ ] Website (`/Users/openclaw/tacit-business`, `feynest.si`): update feature copy in `app/llms.txt/route.ts`, `app/v2/Facts.tsx`, `app/v2/stations.ts`, and `app/page.tsx` when user-facing capabilities changed, verify `npm run lint && npm run vercel-build`, and push to `main` (auto-deploys to Vercel)
+- [ ] Website (`feynest-business`, `feynest.si`): update feature copy in `app/llms.txt/route.ts`, `app/v2/Facts.tsx`, `app/v2/stations.ts`, and `app/page.tsx` when user-facing capabilities changed, verify `npm run lint && npm run vercel-build`, and push to `main` (auto-deploys to Vercel)
 - [ ] Verify live `https://www.feynest.si`, `https://www.feynest.si/download`, and `https://www.feynest.si/llms.txt` serve the new version and DMG
 - [ ] Update from the previous version tested end to end

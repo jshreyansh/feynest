@@ -30,7 +30,11 @@ const resources = path.resolve(process.env.FEYNEST_ENGINE_RESOURCES || path.join
 const mode = process.env.FEYNEST_ENGINE_MODE || "hybrid";
 if (!["keyword", "hybrid"].includes(mode)) throw new Error("FEYNEST_ENGINE_MODE must be keyword or hybrid");
 const memoryRoot = path.join(os.homedir(), ".feynest", "memory");
-const DEFAULT_AUDIENCE = { workdesk: "canvas-mwf1cwa8-2", folder: "/Users/openclaw/tacit", worktree: null as string | null };
+const DEFAULT_AUDIENCE = {
+  workdesk: process.env.FEYNEST_EVAL_WORKDESK || "canvas-mwf1cwa8-2",
+  folder: process.env.FEYNEST_EVAL_FOLDER || repo,
+  worktree: null as string | null,
+};
 
 const { positionals: [command], values: args } = parseArgs({
   allowPositionals: true,

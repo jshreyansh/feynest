@@ -100,7 +100,7 @@ All typechecks and every test run pass: the full unit suite (2,921 tests), the s
 
 ## 5. Independent test results
 
-All commands were run by me in `/Users/openclaw/tacit` on the current working tree (Node v26.7.0).
+All commands were run by me in `/Users/dev/tacit` on the current working tree (Node v26.7.0).
 
 | # | Command | Result |
 |---|---------|--------|

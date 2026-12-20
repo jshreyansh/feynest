@@ -29,7 +29,7 @@ for what it was intended.
   electron/memory-ipc.ts, shared/recall.ts, MemoryView, ActivityView.
 - Activity: local telemetry service, decision record, Activity page, task board
   (Done-when lines, parts, tries, reports, checks, decisions, Looks good, drops).
-- T-34 pilot (branch memory-engine-pilot, worktree /Users/openclaw/tacit-memory-engine,
+- T-34 pilot (branch memory-engine-pilot, worktree /Users/dev/tacit-memory-engine,
   docs/architecture/memory-engine-pilot.md there): Node SQLite FTS5 + MiniLM
   hybrid hit@5 77% vs 4.5% for searchNotes; no abstention; superseded decisions
   sometimes ranked; sessions not scoped; questions not held out; not packaged.

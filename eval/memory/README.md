@@ -67,7 +67,7 @@ Malformed, duplicate, unknown or missing results fail the run.
 
 The initial frozen snapshot contains 63 notes (all scopes and statuses), 891
 chunks from 91 Claude/Codex sessions, about 11.9 MB. Session cwd must begin with
-`/Users/openclaw/tacit`; turns at/after `2026-12-02T05:52:00Z` are excluded to
+the Feynest repo; turns at/after `2026-12-02T05:52:00Z` are excluded to
 prevent the pilot from becoming its own evidence. Session IDs are provider
 qualified; Claude subagent logs are distinguished from parent sessions. Duplicate
 session exports are included once. Chunk windows retain user/assistant text,

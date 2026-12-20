@@ -23,7 +23,7 @@ This was read-only: no code edited, no workers launched, and no `finish_task` ca
 | Parallel approvals | The second-request `409` originates in `shared/task.ts:495`. It prohibits another unanswered agent request **on the same try**, rather than universally on the same task. |
 | Brief changes | `apply_suggestion` is intentionally a manager applying the user’s approved words. Task participation alone is insufficient authority. |
 
-The main implementation points are [api-server.ts](/Users/openclaw/tacit/electron/api-server.ts:2506), [task-runner.ts](/Users/openclaw/tacit/electron/task-runner.ts:945), and [task.ts](/Users/openclaw/tacit/shared/task.ts:486).
+The main implementation points are [api-server.ts](../../electron/api-server.ts#L2506), [task-runner.ts](../../electron/task-runner.ts#L945), and [task.ts](../../shared/task.ts#L486).
 
 **Authorization issues to address before opening delegation**
 
@@ -35,7 +35,7 @@ The main implementation points are [api-server.ts](/Users/openclaw/tacit/electro
 
 4. **Spawned permissions do not reliably attenuate.** MCP spawning omits an explicit permission setting; terminal creation can then inherit the saved provider Full Access preference. CLI creation accepts `autoApprove`. Neither is a dependable “child has no more authority than parent” rule.
 
-5. **Prompt provenance assumes every sender is the manager.** [node-prompt.ts](/Users/openclaw/tacit/electron/node-prompt.ts:58) prefixes agent messages with `[From the workdesk manager]`. Scoped parents must be identified accurately, and their messages must not become user approvals.
+5. **Prompt provenance assumes every sender is the manager.** [node-prompt.ts](../../electron/node-prompt.ts#L58) prefixes agent messages with `[From the workdesk manager]`. Scoped parents must be identified accurately, and their messages must not become user approvals.
 
 These are source-confirmed paths, not a live adversarial reproduction. I did not attempt impersonation, destructive calls, or unauthorized launches.
 
@@ -75,14 +75,14 @@ On parent idle, children should continue and wake the parent through watches. On
 
 **Worker cap and fairness**
 
-[worker-cap.ts](/Users/openclaw/tacit/shared/worker-cap.ts:29) currently sets:
+[worker-cap.ts](../../shared/worker-cap.ts#L29) currently sets:
 
 - Terminals: `floor(memory GB / 2)`, bounded to 4–12.
 - Browsers: `floor(memory GB × 0.75)`, bounded to 6–16.
 
 At 16 GB, that is eight terminals and twelve browsers.
 
-[WorkerAdmission](/Users/openclaw/tacit/electron/worker-admission.ts:22) already serializes count-and-spawn per resource kind, preventing two admitted requests from taking the same last slot. Terminal and browser queues are separate.
+[WorkerAdmission](../../electron/worker-admission.ts#L22) already serializes count-and-spawn per resource kind, preventing two admitted requests from taking the same last slot. Terminal and browser queues are separate.
 
 However, the count comes from current renderer project/browser stores. **The thresholds are machine-sized; this is not a demonstrated machine-wide accounting service across all workdesks, instances, and launch paths.** Stashed terminals are excluded. That deserves explicit lifecycle/accounting coverage before promising a hard resource ceiling.
 

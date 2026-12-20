@@ -39,7 +39,7 @@ test("claudeKeychainServiceName leaves system default unsuffixed and hashes isol
   assert.equal(claudeKeychainServiceName(undefined), "Claude Code-credentials");
   assert.equal(claudeKeychainServiceName(""), "Claude Code-credentials");
 
-  const dir = "/Users/openclaw/.feynest/accounts/claude/acct_1234567890";
+  const dir = "/Users/dev/.feynest/accounts/claude/acct_1234567890";
   const expectedSuffix = createHash("sha256")
     .update(dir.normalize("NFC"), "utf8")
     .digest("hex")
@@ -52,11 +52,11 @@ test("claudeKeychainServiceName leaves system default unsuffixed and hashes isol
 
 test("buildAccountEnv never sets CLAUDE_CONFIG_DIR or CODEX_HOME for system default accounts", () => {
   assert.deepEqual(
-    buildAccountEnv({ harness: "claude", isSystemDefault: true, configDir: "/Users/openclaw/.claude" }),
+    buildAccountEnv({ harness: "claude", isSystemDefault: true, configDir: "/Users/dev/.claude" }),
     {},
   );
   assert.deepEqual(
-    buildAccountEnv({ harness: "codex", isSystemDefault: true, configDir: "/Users/openclaw/.codex" }),
+    buildAccountEnv({ harness: "codex", isSystemDefault: true, configDir: "/Users/dev/.codex" }),
     {},
   );
   assert.deepEqual(
@@ -474,8 +474,8 @@ test("sanitizeLoginShellSeedEnv strips CLAUDE_CONFIG_DIR and provisioner catches
   const cleaned = sanitizeLoginShellSeedEnv(
     {
       PATH: "/usr/bin",
-      CLAUDE_CONFIG_DIR: "/Users/openclaw/.feynest/accounts/claude/acct_1122334455",
-      CODEX_HOME: "/Users/openclaw/.feynest/accounts/codex/acct_1122334455",
+      CLAUDE_CONFIG_DIR: "/Users/dev/.feynest/accounts/claude/acct_1122334455",
+      CODEX_HOME: "/Users/dev/.feynest/accounts/codex/acct_1122334455",
     },
     { platform: "darwin", pathDelimiter: ":" },
   );
@@ -530,7 +530,7 @@ test("parseCodexQuotaFromContent maps window_minutes accurately and resets expir
 test("parseClaudeSession attributes projectPath accurately from isolated account projects directory", () => {
   const root = makeTempDir("feynest-claude-proj-");
   try {
-    const file = path.join(root, "acct_7f3a", "projects", "-Users-openclaw-tacit", "sess-1.jsonl");
+    const file = path.join(root, "acct_7f3a", "projects", "-Users-dev-tacit", "sess-1.jsonl");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(
       file,
@@ -544,7 +544,7 @@ test("parseClaudeSession attributes projectPath accurately from isolated account
       }) + "\n",
     );
     const res = parseClaudeSession(file, "2026-12-13T00:00:00", "2026-12-14T00:00:00");
-    assert.equal(res.projectPath, "/Users/openclaw/tacit");
+    assert.equal(res.projectPath, "/Users/dev/tacit");
     assert.equal(res.records.length, 1);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -552,10 +552,10 @@ test("parseClaudeSession attributes projectPath accurately from isolated account
 });
 
 test("sessionReaderModel detects isolated account Claude/Codex session files and infers accountId", () => {
-  const isoClaude = "/Users/openclaw/.feynest/accounts/claude/acct_7f3a12bc90/projects/-Users-openclaw-tacit/abc.jsonl";
-  const isoCodex = "/Users/openclaw/.feynest/accounts/codex/acct_deadbeef01/sessions/2026/12/13/rollout-1.jsonl";
-  const sysClaude = "/Users/openclaw/.claude/projects/-Users-openclaw-tacit/xyz.jsonl";
-  const sysCodex = "/Users/openclaw/.codex/archived_sessions/rollout-2.jsonl";
+  const isoClaude = "/Users/dev/.feynest/accounts/claude/acct_7f3a12bc90/projects/-Users-dev-tacit/abc.jsonl";
+  const isoCodex = "/Users/dev/.feynest/accounts/codex/acct_deadbeef01/sessions/2026/12/13/rollout-1.jsonl";
+  const sysClaude = "/Users/dev/.claude/projects/-Users-dev-tacit/xyz.jsonl";
+  const sysCodex = "/Users/dev/.codex/archived_sessions/rollout-2.jsonl";
 
   assert.equal(agentOfSessionFile(isoClaude), "claude");
   assert.equal(accountIdOfSessionFile(isoClaude), "acct_7f3a12bc90");

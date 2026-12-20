@@ -6,7 +6,7 @@ Export, Share, Publish and cloud resources remain outside this phase.
 ## Isolated live run
 
 ```sh
-node tests/artifacts-e2e/run.mjs --keep --out /Users/openclaw/tacit-artifacts/test-results/artifacts-phase1/try5-complete
+node tests/artifacts-e2e/run.mjs --keep --out /Users/dev/tacit-artifacts/test-results/artifacts-phase1/try5-complete
 ```
 
 51 of 51 checks passed, with none skipped. The installed Feynest app and any existing dev

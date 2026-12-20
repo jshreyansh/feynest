@@ -50,7 +50,7 @@ what it actually does.
 
 - **Feynest claims come from the code**, not the docs or the README: cite a
   file path (`src/...`, `electron/...`, `cli/...`). The repo is
-  `/Users/openclaw/tacit`, branch `main` at 0.42.0. If something exists
+  `/Users/dev/tacit`, branch `main` at 0.42.0. If something exists
   only in docs or on a branch, it's not shipped.
 - **Competitor claims come from their official docs, repo or changelog**,
   with a link in Sources. If you can't check it, mark it `?` and say why.

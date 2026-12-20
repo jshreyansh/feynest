@@ -243,7 +243,7 @@ console.log(`\n✓ Feynest ${version} is published: ${url}`);
 console.log("  Installed copies find it the next time they check for updates.");
 console.log("  Post-publish sync checklist:");
 console.log("    1. README.md & GitHub About/Homepage/Topics reflect this release.");
-console.log("    2. Update feature copy in /Users/openclaw/tacit-business if new capabilities shipped.");
+console.log("    2. Update feature copy in the feynest-business website repo if new capabilities shipped.");
 console.log("    3. Verify https://www.feynest.si, /download, and /llms.txt serve v" + version + " (ISR revalidates every 60s).");
 
 // ── This Mac only (--local) ─────────────────────────────────────────────────

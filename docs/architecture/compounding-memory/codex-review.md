@@ -58,7 +58,7 @@ Mem0 has an OSS library/server and configurable LLM, embedding and storage compo
 
 ## 2. What the code actually does
 
-Read against `/Users/openclaw/tacit` at HEAD `f7caaa0f14d963b9cfeef542bbf8f485b5fc27f6`, including existing uncommitted changes, and pilot worktree HEAD `88601d7c5df5840e1e24dcccfeac662476f7f18e`. The primary working tree is already dirty with unrelated/pending work. Findings describe inspected files, not an immutable release snapshot.
+Read against `/Users/dev/tacit` at HEAD `f7caaa0f14d963b9cfeef542bbf8f485b5fc27f6`, including existing uncommitted changes, and pilot worktree HEAD `88601d7c5df5840e1e24dcccfeac662476f7f18e`. The primary working tree is already dirty with unrelated/pending work. Findings describe inspected files, not an immutable release snapshot.
 
 ### Memory
 
