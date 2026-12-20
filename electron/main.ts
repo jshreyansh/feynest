@@ -261,6 +261,8 @@ import {
   isLoggedIn,
 } from "./auth";
 import { MobileService, type MobileStatus } from "./mobile-bridge/service";
+import { chatTasks } from "./mobile-bridge/thread";
+import { MOBILE_LIMITS } from "../shared/mobile-protocol";
 import { toFileUrl } from "./file-url";
 import {
   queryCloudUsage,
@@ -1349,6 +1351,26 @@ const chatAttachments = new ChatAttachments({
 /** Pictures agents looked at, shown in their chats by id (T-80). */
 const viewedImages = new ViewedImages();
 
+/**
+ * A picture as the paired phone gets it: at most MOBILE_LIMITS.imageMaxPx on
+ * its long side, as a JPEG small enough for one relay frame. Null when it
+ * can't be read or made small enough.
+ */
+function phoneImage(image: Electron.NativeImage): { mime: string; data: Buffer; width: number; height: number } | null {
+  if (image.isEmpty()) return null;
+  const { width, height } = image.getSize();
+  const scale = Math.min(1, MOBILE_LIMITS.imageMaxPx / Math.max(width, height));
+  const small = scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: "good" }) : image;
+  const size = small.getSize();
+  // Base64 grows a third, so the bytes must stay under three quarters of the frame's budget.
+  const budget = Math.floor((MOBILE_LIMITS.imageChars * 3) / 4);
+  for (const quality of [80, 65, 50, 35]) {
+    const data = small.toJPEG(quality);
+    if (data.byteLength <= budget) return { mime: "image/jpeg", data, width: size.width, height: size.height };
+  }
+  return null;
+}
+
 const runTracker = new RunTracker({
   statePath: path.join(FEYNEST_DIR, "current-run.json"),
   write: (event, now) => {
@@ -1954,6 +1976,7 @@ const apiServer: ApiServer = new ApiServer({
   // window isn't in front, and its webContents' focus says "yes" whenever it is.
   // A tile's screenshot comes at the screen's density, and see-through where the page has
   // no background: agents get it on white, as the person sees it, at the page's own size.
+  onBrowserScreenshot: (terminalId, shot) => mobileService?.onScreenshot(terminalId, shot),
   jpegOf: (pngBase64, width, quality) => {
     let image = nativeImage.createFromBuffer(Buffer.from(pngBase64, "base64"));
     if (image.isEmpty()) throw new Error("The page's picture couldn't be read.");
@@ -7729,13 +7752,25 @@ app.whenReady().then(async () => {
         running: (id) => chatEngine.isRunning(id),
         busy: (id) => chatEngine.isBusy(id),
         transcript: (id) => chatEngine.transcriptOf(id),
-        send: (id, text) => chatEngine.send(id, text),
+        send: (id, text, attachments) => chatEngine.send(id, text, attachments ?? []),
+        viewedImage: (id, toolCallId) => chatEngine.viewedImage(id, toolCallId),
         interrupt: (id) => chatEngine.interrupt(id),
         answer: (id, requestId, decision, note) => chatEngine.answer(id, requestId, decision, note),
         answerQuestion: (id, requestId, answers) => chatEngine.answerQuestion(id, requestId, answers),
         openAsks: () => chatEngine.openAsks(),
         lastReply: (id) => chatEngine.lastAssistantReply(id)?.text ?? null,
       },
+      // A photo from the phone is kept like one pasted on the Mac, so the agent reads it by path and the desktop chat shows it.
+      saveAttachment: async (name, _mime, data) => {
+        const held = await chatAttachments.addImage(name, new Uint8Array(data));
+        return chatAttachments.resolve([held.id])[0] ?? null;
+      },
+      readImage: async (filePath) => {
+        if ((fs.statSync(filePath, { throwIfNoEntry: false })?.size ?? Infinity) > 50 * 1024 * 1024) return null;
+        return phoneImage(nativeImage.createFromPath(filePath));
+      },
+      shrinkImage: async (data) => phoneImage(nativeImage.createFromBuffer(data)),
+      tasks: (id) => chatTasks(taskStore.all(), id),
       changed: (status: MobileStatus) => sendToWindow(mainWindow, "mobile:changed", status),
       log: (line) => console.log(line),
     });

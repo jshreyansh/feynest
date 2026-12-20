@@ -14,6 +14,10 @@
  * the Mac.
  */
 
+import type { ChatJobKind, ChatJobState } from "./chat-jobs";
+import type { PlanStep } from "./chat-events";
+import type { ChatMessage } from "./chat-transcript";
+
 export const MOBILE_PROTOCOL_VERSION = 1;
 
 /** Where the relay lives: an https base URL, e.g. https://feynest-relay.example.workers.dev. */
@@ -131,6 +135,46 @@ export interface MobileChatMessage {
   at?: string;
 }
 
+/**
+ * A message as the Mac's chat records it (shared/chat-transcript.ts), trimmed
+ * to travel: tool inputs and outputs clipped, pictures named by a ref the
+ * phone fetches with get_image instead of carried inline. The phone draws it
+ * with the same mapping desktop Feynest uses (toThreadMessages), so a tool
+ * step, a plan or a note looks the same on both.
+ *
+ * An assistant message may also hold `{ type: "image", key, ref }` parts:
+ * a picture the agent took (a browser screenshot), placed after the tool
+ * call that took it.
+ */
+export type MobileThreadMessage = ChatMessage;
+
+/** A picture the phone may ask for: never a path, only what the Mac named. */
+export type MobileImageRef = string;
+
+/** What runs beside a chat: its plan, and the shells, monitors and helpers it left going (T-3). */
+export interface MobileActivity {
+  plan: PlanStep[] | null;
+  jobs: Array<{
+    id: string;
+    kind: ChatJobKind;
+    name: string;
+    state: ChatJobState;
+    detail?: string;
+    summary?: string;
+    startedAt?: string;
+    endedAt?: string;
+  }>;
+  /** Board tasks this chat is on, when the Mac can tell. */
+  tasks: Array<{ id: string; n: number; title: string; column: string; partsDone: number; partsTotal: number }>;
+}
+
+/** A picture sent with a message from the phone: a JPEG or PNG, base64. */
+export interface MobileAttachmentIn {
+  name: string;
+  mime: "image/jpeg" | "image/png";
+  data: string;
+}
+
 // ── Commands (phone → Mac), inside the sealed box ───────────────────
 
 export type Via = "typed" | "tap" | "voice";
@@ -140,7 +184,9 @@ export type MobileCommand =
   | { type: "list_managers" }
   | { type: "open_chat"; terminalId: string }
   | { type: "list_asks" }
-  | { type: "send"; terminalId: string; text: string; via: Via }
+  | { type: "send"; terminalId: string; text: string; via: Via; attachments?: MobileAttachmentIn[] }
+  /** A picture the Mac named in a thread message (a ref), sent back as an `image` event. */
+  | { type: "get_image"; terminalId: string; ref: MobileImageRef }
   | { type: "interrupt"; terminalId: string }
   /** Ask the Mac for the words to read out, and a one-time token to answer with. */
   | { type: "prepare_voice_approval"; terminalId: string; requestId: string }
@@ -205,6 +251,13 @@ export type MobileEvent =
   | { type: "ask_settled"; terminalId: string; requestId: string }
   | { type: "asks"; asks: MobileAsk[] }
   | { type: "voice_approval"; terminalId: string; requestId: string; readBack: string; voiceToken: string; expiresAt: string }
+  /** The whole chat, as desktop draws it. Sent with `chat`, which older phones read. */
+  | { type: "thread"; terminalId: string; messages: MobileThreadMessage[]; running: boolean; asks: MobileAsk[]; activity: MobileActivity }
+  /** The message that's changing now (the reply being written, or the message just sent), as it stands. */
+  | { type: "thread_live"; terminalId: string; message: MobileThreadMessage; running: boolean }
+  | { type: "activity"; terminalId: string; activity: MobileActivity }
+  | { type: "image"; terminalId: string; ref: MobileImageRef; mime: string; data: string; width?: number; height?: number }
+  | { type: "image_missing"; terminalId: string; ref: MobileImageRef }
   | { type: "result"; seq: number; ok: true }
   | { type: "result"; seq: number; ok: false; refusal: MobileRefusal; detail?: string };
 
@@ -264,6 +317,18 @@ export const MOBILE_LIMITS = {
   deltaFlushMs: 250,
   readBackChars: 240,
   detailChars: 2_000,
+  /** A tool call's input and output on the phone; the Mac keeps the rest. */
+  toolInputChars: 1_500,
+  toolOutputChars: 2_000,
+  thinkingChars: 4_000,
+  /** Messages in a `thread` event. */
+  threadMessages: 40,
+  /** Pictures from the phone: how many per message, and their base64 in all (the relay carries 900 KB a frame). */
+  attachmentsPerMessage: 4,
+  attachmentChars: 600_000,
+  /** Pictures to the phone: their longest side, and their base64 at most. */
+  imageMaxPx: 1600,
+  imageChars: 600_000,
 } as const;
 
 // ── The Mac's own Settings screen ───────────────────────────────────

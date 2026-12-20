@@ -7,7 +7,7 @@
  * the relay (relay-client.ts) can change and the tests need no network.
  */
 
-import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
+import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAttachment, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
 import type { ChatTranscript, OpenAsk } from "../../shared/chat-transcript";
 import {
   MOBILE_LIMITS,
@@ -15,6 +15,7 @@ import {
   approvalChallenge,
   pairingReplyTranscript,
   pairingTranscript,
+  type MobileActivity,
   type MobileAgent,
   type MobileAsk,
   type MobileChatMessage,
@@ -30,6 +31,7 @@ import type { PushAlert } from "../../shared/relay-protocol";
 import { approvalAsk, judgeApproval } from "./approval-policy";
 import { hmac, keyFromX963, newPairingCode, newToken, normalisePairingCode, open as openBox, sameMac, seal, sharedKey, verifyFaceId } from "./device-crypto";
 import type { DeviceStore, PairedDevice } from "./device-store";
+import { activityOf, cleanAttachments, imageSource, threadMessages, trimMessage, type Shot } from "./thread";
 
 export interface ManagerRef {
   terminalId: string;
@@ -45,13 +47,18 @@ export interface BridgeChat {
   running(terminalId: string): boolean;
   busy(terminalId: string): boolean;
   transcript(terminalId: string): ChatTranscript | null;
-  send(terminalId: string, text: string): boolean;
+  send(terminalId: string, text: string, attachments?: ChatAttachment[]): boolean;
   interrupt(terminalId: string): void;
   answer(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): SettleAskResult;
   answerQuestion(terminalId: string, requestId: string, answers: ChatAnswers | null): SettleAskResult;
   openAsks(): OpenAsk[];
   lastReply(terminalId: string): string | null;
+  /** The picture a tool call in this chat looked at (T-80), by the call's id. */
+  viewedImage?(terminalId: string, toolCallId: string): string | null;
 }
+
+/** A picture, ready for the phone: a JPEG no larger than MOBILE_LIMITS allows, or null when it can't be read. */
+export type ImageOut = { mime: string; data: Buffer; width?: number; height?: number } | null;
 
 export interface MobileBridgeDeps {
   devices: DeviceStore;
@@ -65,6 +72,14 @@ export interface MobileBridgeDeps {
   /** Tell the relay to drop a device: removed here, or one that failed to pair. */
   forget?: (deviceId: string) => void;
   now?: () => number;
+  /** Keep a picture the phone sent as a file the agent can read. */
+  saveAttachment?: (name: string, mime: string, data: Buffer) => Promise<ChatAttachment | null>;
+  /** Read a picture the chat names, made small for the phone. */
+  readImage?: (path: string) => Promise<ImageOut>;
+  /** Shrink a picture the agent took (base64) for the phone. */
+  shrinkImage?: (data: Buffer, mime: string) => Promise<ImageOut>;
+  /** The board tasks a chat is on. */
+  tasks?: (terminalId: string) => MobileActivity["tasks"];
   /** A phone paired, or was removed: for the settings screen. */
   changed?: () => void;
   log?: (line: string) => void;
@@ -91,6 +106,12 @@ export class MobileBridge {
   private voiceTokens = new Map<string, VoiceToken>();
   private pairing: Pairing | null = null;
   private deltas = new Map<string, string>();
+  /** Chats whose last message changed since the last flush. */
+  private liveDirty = new Set<string>();
+  private activityDirty = new Set<string>();
+  /** Pictures agents took that aren't files (browser screenshots), newest last, per chat. */
+  private shots = new Map<string, Shot[]>();
+  private shotSeq = 0;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: MobileBridgeDeps) {}
@@ -317,6 +338,14 @@ export class MobileBridge {
           running: this.deps.chat.running(m.terminalId) && this.deps.chat.busy(m.terminalId),
           asks: this.asksFor(new Set([m.terminalId])),
         });
+        this.tell(device, {
+          type: "thread",
+          terminalId: m.terminalId,
+          messages: transcript ? threadMessages(transcript, this.shots.get(m.terminalId)) : [],
+          running: this.deps.chat.running(m.terminalId) && this.deps.chat.busy(m.terminalId),
+          asks: this.asksFor(new Set([m.terminalId])),
+          activity: this.activity(m.terminalId),
+        });
         return this.ok(device, seq);
       }
       case "send": {
@@ -326,7 +355,41 @@ export class MobileBridge {
         if (typeof cmd.text !== "string" || !cmd.text.trim()) return this.refuse(device, seq, "malformed");
         if (cmd.text.length > MOBILE_LIMITS.maxTextChars) return this.refuse(device, seq, "too_long");
         if (!this.deps.chat.running(m.terminalId)) return this.refuse(device, seq, "not_running");
-        return this.deps.chat.send(m.terminalId, cmd.text) ? this.ok(device, seq) : this.refuse(device, seq, "failed");
+        const pictures = cleanAttachments(cmd.attachments);
+        if (pictures === undefined) return this.refuse(device, seq, "malformed");
+        const attachments: ChatAttachment[] = [];
+        if (pictures?.length) {
+          if (!this.deps.saveAttachment) return this.refuse(device, seq, "failed");
+          for (const p of pictures) {
+            const saved = await this.deps.saveAttachment(p.name, p.mime, p.data);
+            if (!saved) return this.refuse(device, seq, "failed");
+            attachments.push(saved);
+          }
+        }
+        const sent = attachments.length ? this.deps.chat.send(m.terminalId, cmd.text, attachments) : this.deps.chat.send(m.terminalId, cmd.text);
+        return sent ? this.ok(device, seq) : this.refuse(device, seq, "failed");
+      }
+      case "get_image": {
+        const m = await this.manager(cmd.terminalId);
+        if (!m) return this.refuse(device, seq, "unknown_manager");
+        if (!m.chat) return this.refuse(device, seq, "not_a_chat");
+        const source = imageSource(cmd.ref, this.deps.chat.transcript(m.terminalId), this.shots.get(m.terminalId) ?? [], (id) => this.deps.chat.viewedImage?.(m.terminalId, id) ?? null);
+        const ref = String(cmd.ref);
+        let out: ImageOut = null;
+        if (source?.kind === "file") out = (await this.deps.readImage?.(source.path)) ?? null;
+        else if (source?.kind === "shot") {
+          const s = source.shot;
+          out = s.data.length <= MOBILE_LIMITS.imageChars
+            ? { mime: s.mime, data: Buffer.from(s.data, "base64"), ...(s.width ? { width: s.width } : {}), ...(s.height ? { height: s.height } : {}) }
+            : ((await this.deps.shrinkImage?.(Buffer.from(s.data, "base64"), s.mime)) ?? null);
+        }
+        const data = out?.data.toString("base64");
+        if (!out || !data || data.length > MOBILE_LIMITS.imageChars) {
+          this.tell(device, { type: "image_missing", terminalId: m.terminalId, ref });
+          return this.ok(device, seq);
+        }
+        this.tell(device, { type: "image", terminalId: m.terminalId, ref, mime: out.mime, data, ...(out.width ? { width: out.width } : {}), ...(out.height ? { height: out.height } : {}) }, true);
+        return this.ok(device, seq);
       }
       case "interrupt": {
         const m = await this.manager(cmd.terminalId);
@@ -407,6 +470,22 @@ export class MobileBridge {
     switch (event.kind) {
       case "text_delta":
         this.deltas.set(terminalId, (this.deltas.get(terminalId) ?? "") + event.text);
+        this.markLive(terminalId);
+        return;
+      case "user_message":
+      case "block_start":
+      case "thinking_delta":
+      case "tool_input_delta":
+      case "block_done":
+      case "tool_result":
+      case "subagent_activity":
+      case "started":
+        this.markLive(terminalId);
+        return;
+      case "job":
+      case "jobs_running":
+      case "plan":
+        this.activityDirty.add(terminalId);
         this.flushTimer ??= setTimeout(() => this.flush(), MOBILE_LIMITS.deltaFlushMs);
         return;
       case "approval_request":
@@ -426,6 +505,8 @@ export class MobileBridge {
         return;
       case "turn_ended": {
         if (event.housekeeping) return;
+        this.liveDirty.add(terminalId);
+        this.activityDirty.add(terminalId);
         this.flush();
         const reply = this.deps.chat.lastReply(terminalId);
         if (reply && event.outcome === "success") {
@@ -440,18 +521,70 @@ export class MobileBridge {
     }
   }
 
+  private markLive(terminalId: string): void {
+    this.liveDirty.add(terminalId);
+    this.flushTimer ??= setTimeout(() => this.flush(), MOBILE_LIMITS.deltaFlushMs);
+  }
+
+  private activity(terminalId: string): MobileActivity {
+    return activityOf(this.deps.chat.transcript(terminalId), this.deps.tasks?.(terminalId) ?? []);
+  }
+
+  /**
+   * A picture an agent took that isn't a file (a browser screenshot, by the
+   * terminal that asked for it). Kept for the phone to ask for, and shown in
+   * the reply after the tool call that took it.
+   */
+  onScreenshot(terminalId: string, shot: { data: string; mime?: string; width?: number; height?: number }): void {
+    if (!this.managerCache.has(terminalId) || this.deps.devices.list().length === 0) return;
+    if (typeof shot.data !== "string" || !shot.data) return;
+    const transcript = this.deps.chat.transcript(terminalId);
+    const last = transcript?.messages.at(-1);
+    if (!last || last.role !== "assistant") return;
+    const running = [...last.parts].reverse().find((p) => p.type === "tool");
+    const list = this.shots.get(terminalId) ?? [];
+    list.push({
+      ref: `shot:${++this.shotSeq}`,
+      messageId: last.id,
+      afterKey: running?.key ?? null,
+      mime: shot.mime ?? "image/jpeg",
+      data: shot.data,
+      ...(shot.width ? { width: shot.width } : {}),
+      ...(shot.height ? { height: shot.height } : {}),
+    });
+    // The newest few, so a long browsing session doesn't grow without end.
+    this.shots.set(terminalId, list.slice(-12));
+    this.markLive(terminalId);
+  }
+
   flush(): void {
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     const pending = [...this.deltas];
     this.deltas.clear();
     for (const [terminalId, text] of pending) if (text) this.tellAll({ type: "delta", terminalId, text }, true);
+    const live = [...this.liveDirty];
+    this.liveDirty.clear();
+    for (const terminalId of live) {
+      const transcript = this.deps.chat.transcript(terminalId);
+      const last = transcript?.messages.at(-1);
+      if (!transcript || !last) continue;
+      const running = this.deps.chat.running(terminalId) && this.deps.chat.busy(terminalId);
+      // While a turn runs it's only worth something live; its end is kept for a phone that's away.
+      this.tellAll({ type: "thread_live", terminalId, message: trimMessage(last, this.shots.get(terminalId)), running }, running);
+    }
+    const acts = [...this.activityDirty];
+    this.activityDirty.clear();
+    for (const terminalId of acts) this.tellAll({ type: "activity", terminalId, activity: this.activity(terminalId) }, true);
   }
 
   stop(): void {
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     this.deltas.clear();
+    this.liveDirty.clear();
+    this.activityDirty.clear();
+    this.shots.clear();
     this.voiceTokens.clear();
     this.keys.clear();
     this.pairing = null;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { MobileBridge, type BridgeChat, type ManagerRef } from "../electron/mobile-bridge/bridge.ts";
+import { MobileBridge, type BridgeChat, type ManagerRef, type MobileBridgeDeps } from "../electron/mobile-bridge/bridge.ts";
 import { judgeApproval, riskOf, transcriptConfirms } from "../electron/mobile-bridge/approval-policy.ts";
 import { hmac, keyFromX963, newMacKeyPair, open, seal, x963FromKey } from "../electron/mobile-bridge/device-crypto.ts";
 import { DeviceStore, memoryPersistence, type MobileState } from "../electron/mobile-bridge/device-store.ts";
@@ -17,8 +17,8 @@ import {
   type MobileEvent,
   type MobileWire,
 } from "../shared/mobile-protocol.ts";
-import type { ApprovalDecision, ChatAnswers, ChatQuestion, SettleAskResult } from "../shared/chat-events.ts";
-import type { OpenAsk } from "../shared/chat-transcript.ts";
+import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatQuestion, SettleAskResult } from "../shared/chat-events.ts";
+import type { ChatTranscript, OpenAsk } from "../shared/chat-transcript.ts";
 
 // ── The rules ─────────────────────────────────────────────────────
 
@@ -109,9 +109,9 @@ class Phone {
   }
 }
 
-function world() {
+function world(extra: Partial<MobileBridgeDeps> & { transcript?: ChatTranscript | null } = {}) {
   const out: MobileWire[] = [];
-  const sent: Array<{ id: string; text: string }> = [];
+  const sent: Array<{ id: string; text: string; attachments?: readonly ChatAttachment[] }> = [];
   const answered: Array<{ requestId: string; decision: ApprovalDecision }> = [];
   const questionsAnswered: Array<{ requestId: string; answers: ChatAnswers | null }> = [];
   const asks: OpenAsk[] = [];
@@ -128,8 +128,8 @@ function world() {
   const chat: BridgeChat = {
     running: (id) => id === "m1",
     busy: () => false,
-    transcript: () => null,
-    send: (id, text) => (sent.push({ id, text }), true),
+    transcript: () => extra.transcript ?? null,
+    send: (id, text, attachments) => (sent.push({ id, text, ...(attachments?.length ? { attachments } : {}) }), true),
     interrupt: () => {},
     answer: (_id, requestId, decision) => (answered.push({ requestId, decision }), settle(requestId)),
     answerQuestion: (_id, requestId, answers) => (questionsAnswered.push({ requestId, answers }), settle(requestId)),
@@ -148,12 +148,13 @@ function world() {
     send: (w, opts) => (opts?.live ? live : out).push(w),
     push: (_to, alert) => pushes.push(alert),
     forget: (id) => forgotten.push(id),
+    ...extra,
   });
   return { bridge, devices, out, live, pushes, forgotten, sent, answered, questionsAnswered, asks };
 }
 
-async function paired() {
-  const w = world();
+async function paired(extra: Parameters<typeof world>[0] = {}) {
+  const w = world(extra);
   const phone = new Phone();
   const { macId, code } = w.bridge.startPairing();
   await w.bridge.handleWire(phone.pairRequest(macId, code));
@@ -347,6 +348,80 @@ test("managers' replies stream in batches, asks arrive with their rules, others 
   ]);
   // The ask and the finished reply each wake the phone.
   assert.deepEqual(pushes, ["approval", "reply"]);
+});
+
+test("the phone gets the whole thread with tool steps, then live updates while a turn runs", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const transcript = {
+    messages: [
+      { role: "user", id: "u1", text: "fix the build", at: "2026-12-20T00:00:00Z" },
+      {
+        role: "assistant",
+        id: "a1",
+        done: false,
+        parts: [{ type: "tool", key: "k1", callId: "c1", name: "Bash", inputJson: "", input: { command: "pnpm test" }, status: "running", subagentSteps: 0 }],
+      },
+    ],
+    plan: [{ text: "Run the tests", status: "active" }],
+    jobs: [{ id: "j1", kind: "shell", name: "pnpm dev", state: "running" }],
+  } as unknown as ChatTranscript;
+  const { bridge, phone, out, live } = await paired({ transcript, tasks: () => [{ id: "t1", n: 7, title: "Fix CI", column: "working", partsDone: 1, partsTotal: 3 }] });
+  await bridge.refreshManagers();
+  await bridge.handleWire(phone.command({ type: "open_chat", terminalId: "m1" }));
+  const thread = [...events(phone, out), ...events(phone, live)].find((e) => e.type === "thread");
+  assert.ok(thread && thread.type === "thread");
+  if (thread?.type !== "thread") return;
+  assert.deepEqual(thread.messages.map((m) => m.role), ["user", "assistant"]);
+  const tool = thread.messages[1].role === "assistant" ? thread.messages[1].parts[0] : null;
+  assert.equal(tool?.type, "tool");
+  assert.deepEqual(thread.activity.plan, [{ text: "Run the tests", status: "active" }]);
+  assert.equal(thread.activity.jobs[0].name, "pnpm dev");
+  assert.equal(thread.activity.tasks[0].n, 7);
+
+  bridge.onChatEvent("m1", { kind: "tool_result", toolCallId: "c1", output: "ok", isError: false });
+  t.mock.timers.tick(300);
+  // This chat isn't busy, so the update is kept for a phone that's away rather than sent live only.
+  const update = events(phone, out).find((e) => e.type === "thread_live");
+  assert.ok(update && update.type === "thread_live" && update.message.id === "a1");
+});
+
+test("a photo from the phone is checked, saved and sent with the message", async () => {
+  const saved: string[] = [];
+  const { bridge, phone, out, sent } = await paired({
+    saveAttachment: async (name) => (saved.push(name), { id: "h1", name, path: `/feynest/chat-attachments/${name}`, kind: "image" }),
+  });
+  await bridge.refreshManagers();
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]).toString("base64");
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "what's this?", via: "typed", attachments: [{ name: "IMG_1", mime: "image/jpeg", data: jpeg }] }));
+  assert.equal(events(phone, out).at(-1)?.type, "result");
+  assert.deepEqual(saved, ["IMG_1.jpg"]);
+  assert.equal(sent.at(-1)?.attachments?.[0].path, "/feynest/chat-attachments/IMG_1.jpg");
+  // A "JPEG" that isn't one goes nowhere.
+  await bridge.handleWire(phone.command({ type: "send", terminalId: "m1", text: "x", via: "typed", attachments: [{ name: "x", mime: "image/jpeg", data: "AAAA" }] }));
+  const refused = events(phone, out).at(-1);
+  assert.ok(refused?.type === "result" && refused.ok === false);
+  assert.equal(sent.length, 1);
+});
+
+test("the phone gets a picture by ref, and never by a path it names", async () => {
+  const transcript = {
+    messages: [{ role: "user", id: "u1", text: "", at: "", attachments: [{ name: "a.png", path: "/pics/a.png", kind: "image" }] }],
+    plan: null,
+    jobs: [],
+  } as unknown as ChatTranscript;
+  const read: string[] = [];
+  const { bridge, phone, out, live } = await paired({
+    transcript,
+    readImage: async (p) => (read.push(p), { mime: "image/jpeg", data: Buffer.from("jpeg"), width: 10, height: 10 }),
+  });
+  await bridge.refreshManagers();
+  await bridge.handleWire(phone.command({ type: "get_image", terminalId: "m1", ref: "att:u1:0" }));
+  const got = events(phone, live).find((e) => e.type === "image");
+  assert.ok(got?.type === "image" && got.ref === "att:u1:0" && got.data === Buffer.from("jpeg").toString("base64"));
+  await bridge.handleWire(phone.command({ type: "get_image", terminalId: "m1", ref: "/etc/passwd" }));
+  const missing = [...events(phone, live), ...events(phone, out)].find((e) => e.type === "image_missing");
+  assert.ok(missing);
+  assert.deepEqual(read, ["/pics/a.png"]);
 });
 
 test("the pairing QR link carries what the phone needs, and nothing that doesn't fit is accepted", () => {

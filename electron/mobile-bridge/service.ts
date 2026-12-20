@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ChatEvent } from "../../shared/chat-events";
 import { pairInviteLink, type MobileAgent, type MobileStatus, type RelayConfig } from "../../shared/mobile-protocol";
-import { MobileBridge, type BridgeChat, type ManagerRef } from "./bridge";
+import { MobileBridge, type BridgeChat, type MobileBridgeDeps, type ManagerRef } from "./bridge";
 import { newMacKeyPair, type MacKeyPair } from "./device-crypto";
 import { DeviceStore, type MobileState, type MobileStatePersistence } from "./device-store";
 import { RelayClient, type SocketLike } from "./relay-client";
@@ -128,6 +128,14 @@ export interface MobileServiceDeps {
   connect?: (url: string) => SocketLike;
   managers: () => Promise<unknown>;
   chat: BridgeChat;
+  /** A photo from the phone, saved where the chat's agent can read it. */
+  saveAttachment?: MobileBridgeDeps["saveAttachment"];
+  /** A picture file, as the phone gets it (small JPEG). */
+  readImage?: MobileBridgeDeps["readImage"];
+  /** A picture in memory, made small for the phone. */
+  shrinkImage?: MobileBridgeDeps["shrinkImage"];
+  /** The board tasks a chat is working on. */
+  tasks?: MobileBridgeDeps["tasks"];
   changed: (status: MobileStatus) => void;
   log?: (line: string) => void;
 }
@@ -157,6 +165,10 @@ export class MobileService {
       macName,
       managers: async () => managersFrom(await deps.managers()),
       chat: deps.chat,
+      ...(deps.saveAttachment ? { saveAttachment: deps.saveAttachment } : {}),
+      ...(deps.readImage ? { readImage: deps.readImage } : {}),
+      ...(deps.shrinkImage ? { shrinkImage: deps.shrinkImage } : {}),
+      ...(deps.tasks ? { tasks: deps.tasks } : {}),
       send: (wire, opts) => this.relay.send(wire, opts),
       push: (to, alert) => this.relay.push(to, alert),
       forget: (deviceId) => this.relay.removeDevice(deviceId),
@@ -231,6 +243,11 @@ export class MobileService {
 
   onChatEvent(terminalId: string, event: ChatEvent): void {
     if (this.persistence.enabled()) this.bridge.onChatEvent(terminalId, event);
+  }
+
+  /** A browser screenshot an agent took, for its chat on the phone. */
+  onScreenshot(terminalId: string, shot: { data: string; mime?: string; width?: number; height?: number }): void {
+    if (this.persistence.enabled()) this.bridge.onScreenshot(terminalId, shot);
   }
 
   async shutdown(): Promise<void> {
