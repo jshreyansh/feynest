@@ -6,14 +6,21 @@ import {
   pairingTranscript,
   type MobileActivity,
   type MobileApprovalAsk,
+  type MobileArtifactSummary,
   type MobileAsk,
   type MobileAttachmentIn,
   type MobileChatMessage,
   type MobileCommand,
   type MobileEvent,
   type MobileManager,
+  type MobileNoteSummary,
   type MobileQuestionAsk,
+  type MobileSpawnableAgent,
+  type MobileTaskDetail,
+  type MobileTaskSummary,
+  type MobileThread,
   type MobileWire,
+  type MobileWorkdesk,
   type PairInvite,
   type Via,
 } from "../../../../shared/mobile-protocol";
@@ -56,8 +63,12 @@ export interface PendingSend {
   text: string;
   at: string;
   pictures: Array<{ uri: string; width: number; height: number }>;
-  /** sending: on its way. waiting: holding until the Mac is online (pictures don't queue on the relay). failed: the Mac said no. */
-  state: "sending" | "waiting" | "failed";
+  /** sending: on its way. sent: Mac accepted it. waiting: holding until the Mac is online (pictures don't queue on the relay). failed: the Mac said no. */
+  state: "sending" | "sent" | "waiting" | "failed";
+  /** Last server message id present when sent, so incoming replies stay below it even if the Mac skips echoing user_message. */
+  afterMessageId?: string | null;
+  /** True when this bubble was created from answering a question card. */
+  answerLabel?: boolean;
   error?: string;
 }
 
@@ -73,15 +84,40 @@ export interface ChatView {
 
 export type ImageState = { state: "loading" } | { state: "ready"; uri: string; width?: number; height?: number } | { state: "missing" };
 
+export type ArtifactPreviewState =
+  | { state: "loading" }
+  | { state: "ready"; uri?: string; width?: number; height?: number; markdown?: string }
+  | { state: "missing" };
+
 export interface LinkState {
   paired: PairedMac | null;
   connection: Connection;
   /** Whether the Mac is on the relay now. Messages sent while it's away wait for it. */
   macOnline: boolean;
   managers: readonly MobileManager[];
-  /** Every open question and permission, across managers. */
+  /** True once managers or workdesks have arrived at least once from the Mac (prevents blank/empty flash). */
+  workdesksLoaded: boolean;
+  /** Full workdesk inventory (or synthesized from managers when connected to an older Mac). */
+  workdesks: readonly MobileWorkdesk[];
+  /** Currently selected workdesk in the drawer / app. */
+  activeWorkdeskId: string | null;
+  /** Most recently opened chat terminalId, so the app lands directly in chat. */
+  lastChatId: string | null;
+  /** Whether the connected Mac supports v2 workdesk/spawn/tasks/artifacts commands. */
+  macSupportsV2: boolean;
+  /** Every open question and permission, across all threads. */
   asks: readonly MobileAsk[];
   chats: Readonly<Record<string, ChatView>>;
+  /** Tasks per workdeskId. */
+  tasksByWorkdesk: Readonly<Record<string, { loaded: boolean; items: readonly MobileTaskSummary[] }>>;
+  /** Full task detail by `${workdeskId}|${taskId}`. */
+  taskDetails: Readonly<Record<string, { loading: boolean; task: MobileTaskDetail | null }>>;
+  /** Artifacts per workdeskId. */
+  artifactsByWorkdesk: Readonly<Record<string, { loaded: boolean; items: readonly MobileArtifactSummary[] }>>;
+  /** Artifact preview by `${workdeskId}|${key}`. */
+  artifactPreviews: Readonly<Record<string, ArtifactPreviewState>>;
+  /** Notes per workdeskId. */
+  notesByWorkdesk: Readonly<Record<string, { loaded: boolean; items: readonly MobileNoteSummary[] }>>;
   /** Pictures by `${terminalId}|${ref}`. */
   images: Readonly<Record<string, ImageState>>;
   /** A short line for the person when something went wrong, cleared once seen. */
@@ -116,7 +152,12 @@ export class MacLink {
   private pairing: { resolve(w: Extract<MobileWire, { kind: "pair_result" }>): void; reject(e: Error): void } | null = null;
   private readonly voiceWaiters = new Map<string, { resolve(v: { readBack: string; token: string }): void; reject(e: Error): void }>();
   /** Sends awaiting the Mac's `result`, by seq. */
-  private readonly sendsBySeq = new Map<number, { terminalId: string; localId: string }>();
+  private readonly sendsBySeq = new Map<number, { terminalId: string; localId?: string; askDismissed?: boolean; silentUnsupported?: boolean }>();
+  /** Waiters for spawn_agent, resolved when `agent_spawned` or an error `result` arrives. */
+  private readonly spawnWaiters = new Map<number, { resolve(t: MobileThread): void; reject(e: Error): void }>();
+  private lastSpawnSeq: number | null = null;
+  /** The chat currently visible on screen, so reconnect/foreground resyncs it automatically. */
+  private activeChatId: string | null = null;
   /** Sends held until the Mac is online, in order. */
   private held: Array<{ terminalId: string; localId: string; cmd: MobileCommand }> = [];
   /** Which chats have had a `thread` event: their old `chat`/`delta` events are ignored. */
@@ -142,7 +183,26 @@ export class MacLink {
     } catch {
       paired = null;
     }
-    this.state = { paired, connection: { kind: "idle" }, macOnline: false, managers: [], asks: [], chats: {}, images: {}, notice: null };
+    this.state = {
+      paired,
+      connection: { kind: "idle" },
+      macOnline: false,
+      managers: [],
+      workdesksLoaded: false,
+      workdesks: [],
+      activeWorkdeskId: null,
+      lastChatId: null,
+      macSupportsV2: false,
+      asks: [],
+      chats: {},
+      tasksByWorkdesk: {},
+      taskDetails: {},
+      artifactsByWorkdesk: {},
+      artifactPreviews: {},
+      notesByWorkdesk: {},
+      images: {},
+      notice: null,
+    };
   }
 
   // ── Store ────────────────────────────────────────────────────
@@ -175,6 +235,11 @@ export class MacLink {
 
   clearNotice(): void {
     if (this.state.notice) this.set({ notice: null });
+  }
+
+  /** Dev-only: loads a preview snapshot into the store for local Simulator UI QA. */
+  loadDevState(patch: Partial<LinkState>): void {
+    this.set(patch);
   }
 
   private notify(words: string): void {
@@ -212,7 +277,10 @@ export class MacLink {
         if (paired) this.set({ connection: { kind: "connecting" }, macOnline: false });
         return;
       case "live":
-        if (paired) this.set({ connection: { kind: "live" } });
+        if (paired) {
+          this.set({ connection: { kind: "live" } });
+          if (this.activeChatId) this.openChat(this.activeChatId);
+        }
         return;
       case "stopped":
         if (paired) this.set({ connection: { kind: "idle" }, macOnline: false });
@@ -226,7 +294,10 @@ export class MacLink {
 
   private macOnlineChanged(online: boolean): void {
     this.set({ macOnline: online });
-    if (online) this.flushHeld();
+    if (online) {
+      this.flushHeld();
+      if (this.activeChatId) this.openChat(this.activeChatId);
+    }
   }
 
   /** Where Apple push reaches this phone; the relay keeps it so the Mac can wake the phone. */
@@ -290,7 +361,24 @@ export class MacLink {
     keys.setPairedMac(JSON.stringify(paired));
     keys.resetSeq(paired.macId);
     this.threaded.clear();
-    this.set({ paired, connection: { kind: "live" }, managers: [], asks: [], chats: {}, images: {} });
+    this.set({
+      paired,
+      connection: { kind: "live" },
+      managers: [],
+      workdesksLoaded: false,
+      workdesks: [],
+      activeWorkdeskId: null,
+      lastChatId: null,
+      macSupportsV2: false,
+      asks: [],
+      chats: {},
+      tasksByWorkdesk: {},
+      taskDetails: {},
+      artifactsByWorkdesk: {},
+      artifactPreviews: {},
+      notesByWorkdesk: {},
+      images: {},
+    });
     this.greet();
   }
 
@@ -308,7 +396,25 @@ export class MacLink {
     this.held = [];
     this.sendsBySeq.clear();
     this.threaded.clear();
-    this.set({ paired: null, connection: { kind: "idle" }, macOnline: false, managers: [], asks: [], chats: {}, images: {} });
+    this.set({
+      paired: null,
+      connection: { kind: "idle" },
+      macOnline: false,
+      managers: [],
+      workdesksLoaded: false,
+      workdesks: [],
+      activeWorkdeskId: null,
+      lastChatId: null,
+      macSupportsV2: false,
+      asks: [],
+      chats: {},
+      tasksByWorkdesk: {},
+      taskDetails: {},
+      artifactsByWorkdesk: {},
+      artifactPreviews: {},
+      notesByWorkdesk: {},
+      images: {},
+    });
   }
 
   // ── Connecting ───────────────────────────────────────────────
@@ -352,6 +458,8 @@ export class MacLink {
   private greet(): void {
     this.send({ type: "hello" });
     this.send({ type: "list_managers" });
+    const wdSeq = this.send({ type: "list_workdesks" });
+    if (wdSeq !== null) this.sendsBySeq.set(wdSeq, { terminalId: "", silentUnsupported: true });
     this.send({ type: "list_asks" });
   }
 
@@ -360,7 +468,111 @@ export class MacLink {
   refresh(): void {
     if (!this.relay) this.connect();
     this.send({ type: "list_managers" });
+    const wdSeq = this.send({ type: "list_workdesks" });
+    if (wdSeq !== null) this.sendsBySeq.set(wdSeq, { terminalId: "", silentUnsupported: true });
     this.send({ type: "list_asks" });
+    if (this.activeChatId) this.openChat(this.activeChatId);
+  }
+
+  selectWorkdesk(workdeskId: string): void {
+    if (this.state.activeWorkdeskId !== workdeskId) {
+      this.set({ activeWorkdeskId: workdeskId });
+    }
+  }
+
+  /** Marks which chat is currently open on screen so reconnect/foreground refreshes it. */
+  setActiveChat(terminalId: string | null): void {
+    this.activeChatId = terminalId;
+    if (terminalId) {
+      const wd = this.state.workdesks.find((w) => w.threads.some((t) => t.terminalId === terminalId));
+      this.set({
+        lastChatId: terminalId,
+        ...(wd && wd.workdeskId !== this.state.activeWorkdeskId ? { activeWorkdeskId: wd.workdeskId } : {}),
+      });
+      this.openChat(terminalId);
+    }
+  }
+
+  loadTasks(workdeskId: string): void {
+    const seq = this.send({ type: "list_tasks", workdeskId });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  loadTaskDetail(workdeskId: string, taskId: string): void {
+    const key = `${workdeskId}|${taskId}`;
+    const prev = this.state.taskDetails[key];
+    this.set({ taskDetails: { ...this.state.taskDetails, [key]: { loading: true, task: prev?.task ?? null } } });
+    const seq = this.send({ type: "get_task", workdeskId, taskId });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  answerTaskRequest(workdeskId: string, taskId: string, requestId: string, text: string, via: Via = "tap"): void {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const key = `${workdeskId}|${taskId}`;
+    const prev = this.state.taskDetails[key];
+    if (prev?.task) {
+      const nextRequests = prev.task.requests.filter((r) => r.id !== requestId);
+      this.set({
+        taskDetails: {
+          ...this.state.taskDetails,
+          [key]: {
+            loading: false,
+            task: { ...prev.task, requests: nextRequests, openRequests: nextRequests.length },
+          },
+        },
+      });
+    }
+    const seq = this.send({ type: "answer_task_request", workdeskId, taskId, requestId, text: trimmed.slice(0, 1000), via });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", askDismissed: true });
+    else if (prev?.task) this.loadTaskDetail(workdeskId, taskId);
+  }
+
+  loadArtifacts(workdeskId: string): void {
+    const seq = this.send({ type: "list_artifacts", workdeskId });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  loadArtifactPreview(workdeskId: string, key: string, theme: "dark" | "light" = "dark"): void {
+    const cacheKey = `${workdeskId}|${key}`;
+    const have = this.state.artifactPreviews[cacheKey];
+    if (have && have.state === "loading") return;
+    const seq = this.send({ type: "get_artifact_preview", workdeskId, key, theme });
+    if (seq === null) return;
+    this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+    this.set({ artifactPreviews: { ...this.state.artifactPreviews, [cacheKey]: { state: "loading" } } });
+  }
+
+  loadNotes(workdeskId: string): void {
+    const seq = this.send({ type: "list_notes", workdeskId });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  spawnAgent(opts: { workdeskId: string; folderId: string; agent: MobileSpawnableAgent; name?: string; prompt?: string }): Promise<MobileThread> {
+    return new Promise((resolve, reject) => {
+      const seq = this.send({ type: "spawn_agent", ...opts });
+      if (seq === null) {
+        reject(new Error("Your Mac isn't connected."));
+        return;
+      }
+      const timer = this.setTimer(() => {
+        if (this.spawnWaiters.has(seq)) {
+          this.spawnWaiters.delete(seq);
+          reject(new Error("Your Mac didn't respond in time."));
+        }
+      }, 20_000);
+      this.lastSpawnSeq = seq;
+      this.spawnWaiters.set(seq, {
+        resolve: (t) => {
+          this.clearTimer(timer);
+          resolve(t);
+        },
+        reject: (e) => {
+          this.clearTimer(timer);
+          reject(e);
+        },
+      });
+    });
   }
 
   openChat(terminalId: string): void {
@@ -383,12 +595,14 @@ export class MacLink {
     const cmd: MobileCommand = { type: "send", terminalId, text: words, via, ...(attachments.length ? { attachments } : {}) };
     const size = attachments.reduce((n, a) => n + a.data.length, 0);
     const holds = size > RELAY_QUEUE_LIMIT && !this.state.macOnline;
+    const existing = this.chat(terminalId);
     const pending: PendingSend = {
       localId,
       text: words,
       at: new Date(this.now()).toISOString(),
       pictures: pictures.map((p) => ({ uri: p.uri, width: p.width, height: p.height })),
       state: holds ? "waiting" : "sending",
+      afterMessageId: existing.messages.at(-1)?.id ?? null,
     };
     this.patchChat(terminalId, (c) => ({ ...c, running: true, pending: [...c.pending, pending] }));
     if (holds) this.held.push({ terminalId, localId, cmd });
@@ -439,8 +653,31 @@ export class MacLink {
     this.send({ type: "interrupt", terminalId });
   }
 
+  private dismissAskOptimistic(ask: MobileAsk): void {
+    const gone = (a: MobileAsk) => a.terminalId === ask.terminalId && a.requestId === ask.requestId;
+    const asks = this.state.asks.filter((a) => !gone(a));
+    this.set({
+      asks,
+      managers: this.state.managers.map((m) => ({ ...m, openAsks: asks.filter((a) => a.terminalId === m.terminalId).length })),
+      workdesks: this.state.workdesks.map((wd) => {
+        const threads = wd.threads.map((t) => ({ ...t, openAsks: asks.filter((a) => a.terminalId === t.terminalId).length }));
+        return { ...wd, threads, openAsks: threads.reduce((s, t) => s + t.openAsks, 0) };
+      }),
+    });
+    this.patchChat(ask.terminalId, (c) => ({ ...c, asks: c.asks.filter((a) => !gone(a)) }));
+  }
+
   deny(ask: MobileApprovalAsk, via: Via): void {
-    this.send({ type: "answer_approval", terminalId: ask.terminalId, requestId: ask.requestId, decision: "deny", via });
+    this.dismissAskOptimistic(ask);
+    const seq = this.send({ type: "answer_approval", terminalId: ask.terminalId, requestId: ask.requestId, decision: "deny", via });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: ask.terminalId, askDismissed: true });
+    else this.restoreAskOnFailure(ask);
+  }
+
+  private restoreAskOnFailure(ask: MobileAsk): void {
+    this.set({ asks: [...this.state.asks.filter((a) => !sameAsk(a, ask)), ask] });
+    this.patchChat(ask.terminalId, (c) => ({ ...c, asks: [...c.asks.filter((a) => !sameAsk(a, ask)), ask] }));
+    this.set({ managers: this.state.managers.map((m) => ({ ...m, openAsks: this.state.asks.filter((a) => a.terminalId === m.terminalId).length })) });
   }
 
   /** Allow once with a tap. A risky one also needs Face ID, and the Mac checks the signature. */
@@ -457,10 +694,18 @@ export class MacLink {
         this.notify("Face ID didn't go through, so nothing was allowed.");
         return;
       }
-      this.send({ type: "answer_approval", terminalId: ask.terminalId, requestId: ask.requestId, decision: "allow_once", via: "tap", faceIdSignature }, seq);
+      this.dismissAskOptimistic(ask);
+      this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
+      const sentSeq = this.send({ type: "answer_approval", terminalId: ask.terminalId, requestId: ask.requestId, decision: "allow_once", via: "tap", faceIdSignature }, seq);
+      if (sentSeq !== null) this.sendsBySeq.set(sentSeq, { terminalId: ask.terminalId, askDismissed: true });
+      else this.restoreAskOnFailure(ask);
       return;
     }
-    this.send({ type: "answer_approval", terminalId: ask.terminalId, requestId: ask.requestId, decision: "allow_once", via: "tap" });
+    this.dismissAskOptimistic(ask);
+    this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
+    const sentSeq = this.send({ type: "answer_approval", terminalId: ask.terminalId, requestId: ask.requestId, decision: "allow_once", via: "tap" });
+    if (sentSeq !== null) this.sendsBySeq.set(sentSeq, { terminalId: ask.terminalId, askDismissed: true });
+    else this.restoreAskOnFailure(ask);
   }
 
   /** Step one of a voice allow: the Mac hands back the exact words to read out and a one-time token. */
@@ -484,7 +729,9 @@ export class MacLink {
 
   /** Step two: what the speech recogniser heard goes to the Mac, which checks for "confirm" itself. */
   allowByVoice(ask: MobileApprovalAsk, token: string, transcript: string): void {
-    this.send({
+    this.dismissAskOptimistic(ask);
+    this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
+    const seq = this.send({
       type: "answer_approval",
       terminalId: ask.terminalId,
       requestId: ask.requestId,
@@ -493,10 +740,31 @@ export class MacLink {
       voiceToken: token,
       transcript: transcript.slice(0, MOBILE_LIMITS.maxTranscriptChars),
     });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: ask.terminalId, askDismissed: true });
+    else this.restoreAskOnFailure(ask);
   }
 
   answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via): void {
-    this.send({ type: "answer_question", terminalId: ask.terminalId, requestId: ask.requestId, answers, via });
+    this.dismissAskOptimistic(ask);
+    const summary = formatAnswerSummary(ask, answers);
+    const localId = this.newId();
+    const existing = this.chat(ask.terminalId);
+    const pending: PendingSend = {
+      localId,
+      text: summary,
+      at: new Date(this.now()).toISOString(),
+      pictures: [],
+      state: "sending",
+      afterMessageId: existing.messages.at(-1)?.id ?? null,
+      answerLabel: true,
+    };
+    this.patchChat(ask.terminalId, (c) => ({ ...c, running: true, pending: [...c.pending, pending] }));
+    const seq = this.send({ type: "answer_question", terminalId: ask.terminalId, requestId: ask.requestId, answers, via });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: ask.terminalId, localId, askDismissed: true });
+    else {
+      this.restoreAskOnFailure(ask);
+      this.markFailed(ask.terminalId, localId, "Your Mac isn't connected.");
+    }
   }
 
   /** A picture the Mac named in the thread. Fetched once; the screen shows it when it comes. */
@@ -522,7 +790,21 @@ export class MacLink {
   private send(cmd: MobileCommand, seq?: number): number | null {
     const paired = this.state.paired;
     if (!this.relay || !paired || !this.sessionOpen) {
-      if (cmd.type !== "hello" && cmd.type !== "list_managers" && cmd.type !== "list_asks") this.notify("Your Mac isn't connected.");
+      if (
+        cmd.type !== "hello" &&
+        cmd.type !== "list_managers" &&
+        cmd.type !== "list_workdesks" &&
+        cmd.type !== "list_tasks" &&
+        cmd.type !== "get_task" &&
+        cmd.type !== "list_artifacts" &&
+        cmd.type !== "get_artifact_preview" &&
+        cmd.type !== "list_notes" &&
+        cmd.type !== "list_asks" &&
+        cmd.type !== "open_chat" &&
+        cmd.type !== "get_image"
+      ) {
+        this.notify("Your Mac isn't connected.");
+      }
       return null;
     }
     const n = seq ?? this.deps.keys.nextSeq(paired.macId);
@@ -574,9 +856,94 @@ export class MacLink {
         }
         break;
       }
-      case "managers":
-        this.set({ managers: event.managers });
+      case "managers": {
+        const nextWorkdesks = this.state.macSupportsV2 ? this.state.workdesks : synthesizeWorkdesksFromManagers(event.managers, this.state.asks);
+        const activeWorkdeskId =
+          this.state.activeWorkdeskId && nextWorkdesks.some((w) => w.workdeskId === this.state.activeWorkdeskId)
+            ? this.state.activeWorkdeskId
+            : (nextWorkdesks.find((w) => w.active)?.workdeskId ?? nextWorkdesks[0]?.workdeskId ?? null);
+        this.set({
+          managers: event.managers,
+          workdesks: nextWorkdesks,
+          workdesksLoaded: true,
+          activeWorkdeskId,
+        });
         break;
+      }
+      case "workdesks": {
+        const activeWorkdeskId =
+          this.state.activeWorkdeskId && event.workdesks.some((w) => w.workdeskId === this.state.activeWorkdeskId)
+            ? this.state.activeWorkdeskId
+            : (event.workdesks.find((w) => w.active)?.workdeskId ?? event.workdesks[0]?.workdeskId ?? null);
+        this.set({
+          workdesks: event.workdesks,
+          workdesksLoaded: true,
+          macSupportsV2: true,
+          activeWorkdeskId,
+        });
+        break;
+      }
+      case "agent_spawned": {
+        if (this.lastSpawnSeq !== null) {
+          const w = this.spawnWaiters.get(this.lastSpawnSeq);
+          if (w) {
+            this.spawnWaiters.delete(this.lastSpawnSeq);
+            this.lastSpawnSeq = null;
+            w.resolve(event.thread);
+          }
+        }
+        break;
+      }
+      case "tasks": {
+        this.set({
+          tasksByWorkdesk: {
+            ...this.state.tasksByWorkdesk,
+            [event.workdeskId]: { loaded: true, items: event.tasks },
+          },
+        });
+        break;
+      }
+      case "task": {
+        const key = `${event.workdeskId}|${event.task.id}`;
+        this.set({
+          taskDetails: {
+            ...this.state.taskDetails,
+            [key]: { loading: false, task: event.task },
+          },
+        });
+        break;
+      }
+      case "artifacts": {
+        this.set({
+          artifactsByWorkdesk: {
+            ...this.state.artifactsByWorkdesk,
+            [event.workdeskId]: { loaded: true, items: event.artifacts },
+          },
+        });
+        break;
+      }
+      case "artifact_preview": {
+        const key = `${event.workdeskId}|${event.key}`;
+        const value: ArtifactPreviewState =
+          event.missing || (!event.data && !event.markdown)
+            ? { state: "missing" }
+            : {
+                state: "ready",
+                ...(event.data && event.mime ? { uri: `data:${event.mime};base64,${event.data}`, width: event.width, height: event.height } : {}),
+                ...(event.markdown ? { markdown: event.markdown } : {}),
+              };
+        this.set({ artifactPreviews: { ...this.state.artifactPreviews, [key]: value } });
+        break;
+      }
+      case "notes": {
+        this.set({
+          notesByWorkdesk: {
+            ...this.state.notesByWorkdesk,
+            [event.workdeskId]: { loaded: true, items: event.notes },
+          },
+        });
+        break;
+      }
       case "thread":
         this.threaded.add(event.terminalId);
         this.patchChat(event.terminalId, (c) => settle({ ...c, messages: event.messages, running: event.running, asks: event.asks, activity: event.activity, loaded: true }));
@@ -615,10 +982,15 @@ export class MacLink {
         this.legacyStream.delete(event.terminalId);
         this.patchChat(event.terminalId, (c) => ({ ...c, messages: withLegacyLive(c.messages, event.text, true) }));
         break;
-      case "turn_ended":
+      case "turn_ended": {
+        const chatBefore = this.chat(event.terminalId);
+        const needsSync = chatBefore.pending.some((p) => p.state === "sent" || p.state === "sending");
         this.patchChat(event.terminalId, (c) => ({ ...c, running: false }));
         if (event.outcome === "error") this.notify(event.error ? `The manager stopped: ${event.error}` : "The manager stopped with an error.");
+        // If an older Mac skipped echoing user_message via thread_live, silently resync the canonical thread once the turn ends.
+        if (needsSync && this.activeChatId === event.terminalId) this.openChat(event.terminalId);
         break;
+      }
       case "ask": {
         const ask = event.ask;
         this.set({ asks: [...this.state.asks.filter((a) => !sameAsk(a, ask)), ask] });
@@ -648,10 +1020,34 @@ export class MacLink {
       case "result": {
         const sent = this.sendsBySeq.get(event.seq);
         this.sendsBySeq.delete(event.seq);
-        if (event.ok) break;
+        if (event.ok) {
+          if (sent?.localId) {
+            this.patchChat(sent.terminalId, (c) => ({
+              ...c,
+              pending: c.pending.map((p) => (p.localId === sent.localId && p.state === "sending" ? { ...p, state: "sent" } : p)),
+            }));
+          }
+          break;
+        }
         const words = refusalWords(event.refusal, event.detail);
-        if (sent) this.markFailed(sent.terminalId, sent.localId, words);
+        const spawnWaiter = this.spawnWaiters.get(event.seq);
+        if (spawnWaiter) {
+          this.spawnWaiters.delete(event.seq);
+          if (this.lastSpawnSeq === event.seq) this.lastSpawnSeq = null;
+          spawnWaiter.reject(new Error(words));
+          break;
+        }
+        if (sent?.silentUnsupported && (event.refusal === "malformed" || event.refusal === "unsupported")) {
+          // Older Mac build doesn't recognize v2 commands yet; degrade gracefully without spamming notices.
+          break;
+        }
+        if (sent?.localId) this.markFailed(sent.terminalId, sent.localId, words);
         else this.notify(words);
+        // If an optimistic ask dismissal was refused, resync canonical asks from the Mac.
+        if (sent?.askDismissed) {
+          this.send({ type: "list_asks" });
+          if (this.activeChatId === sent.terminalId) this.openChat(sent.terminalId);
+        }
         // A refused prepare_voice_approval leaves its waiter hanging; let it go.
         for (const [k, w] of this.voiceWaiters) {
           this.voiceWaiters.delete(k);
@@ -661,9 +1057,14 @@ export class MacLink {
       }
     }
     // Keep the list's badges in step without waiting for the next refresh.
-    if (event.type === "ask" || event.type === "ask_settled" || event.type === "asks" || event.type === "managers") {
+    if (event.type === "ask" || event.type === "ask_settled" || event.type === "asks" || event.type === "managers" || event.type === "workdesks") {
       const asks = this.state.asks;
-      this.set({ managers: this.state.managers.map((m) => ({ ...m, openAsks: asks.filter((a) => a.terminalId === m.terminalId).length })) });
+      const managers = this.state.managers.map((m) => ({ ...m, openAsks: asks.filter((a) => a.terminalId === m.terminalId).length }));
+      const workdesks = this.state.workdesks.map((wd) => {
+        const threads = wd.threads.map((t) => ({ ...t, openAsks: asks.filter((a) => a.terminalId === t.terminalId).length }));
+        return { ...wd, threads, openAsks: threads.reduce((s, t) => s + t.openAsks, 0) };
+      });
+      this.set({ managers, workdesks });
     }
   }
 
@@ -675,9 +1076,25 @@ function sameAsk(a: MobileAsk, b: MobileAsk): boolean {
   return a.terminalId === b.terminalId && a.requestId === b.requestId;
 }
 
+function formatAnswerSummary(ask: MobileQuestionAsk, answers: Record<string, string[]> | null): string {
+  if (!answers) return "Skipped question";
+  const parts: string[] = [];
+  for (const q of ask.questions) {
+    const picks = answers[q.id];
+    if (picks?.length) parts.push(picks.join(", "));
+  }
+  if (!parts.length) {
+    for (const picks of Object.values(answers)) {
+      if (picks.length) parts.push(picks.join(", "));
+    }
+  }
+  return parts.join("\n") || "Answered";
+}
+
 /**
  * Drops a pending message once the thread has it: a user message with the
- * same words, sent no earlier than a minute before it.
+ * same words (or an answered-ask user message for a local answer), sent no
+ * earlier than a minute before it.
  */
 function settle(c: ChatView): ChatView {
   if (c.pending.length === 0) return c;
@@ -685,8 +1102,16 @@ function settle(c: ChatView): ChatView {
   const used = new Set<string>();
   const pending = c.pending.filter((p) => {
     if (p.state === "failed") return true;
-    const since = Date.parse(p.at) - 60_000;
-    const match = users.find((u) => !used.has(u.id) && u.text.trim() === p.text && (Date.parse(u.at) || 0) >= since);
+    const sentAt = Date.parse(p.at);
+    const since = p.answerLabel ? sentAt - 2_000 : sentAt - 60_000;
+    const match = users.find((u) => {
+      if (used.has(u.id)) return false;
+      const uAt = Date.parse(u.at) || 0;
+      if (uAt < since) return false;
+      if (u.text.trim() === p.text) return true;
+      if (p.answerLabel && (u.answersAsk || /^Task T-\d+\./.test(u.text.trim())) && uAt >= sentAt - 2_000) return true;
+      return false;
+    });
     if (!match) return true;
     used.add(match.id);
     return false;
@@ -705,4 +1130,44 @@ function withLegacyLive(messages: readonly ChatMessage[], text: string, done: bo
   const rest = messages.filter((m) => m.id !== LEGACY_LIVE);
   const live: ChatMessage = { role: "assistant", id: done ? `legacy-${rest.length}` : LEGACY_LIVE, parts: [{ type: "text", key: "t", text, done }], done };
   return [...rest, live];
+}
+
+function synthesizeWorkdesksFromManagers(managers: readonly MobileManager[], asks: readonly MobileAsk[]): MobileWorkdesk[] {
+  const byId = new Map<string, MobileWorkdesk>();
+  for (const m of managers) {
+    const openAsks = asks.filter((a) => a.terminalId === m.terminalId).length || m.openAsks;
+    const thread: MobileThread = {
+      terminalId: m.terminalId,
+      workdeskId: m.workdeskId,
+      workdeskName: m.workdeskName,
+      name: m.name,
+      agent: m.agent,
+      isManager: true,
+      chat: m.chat,
+      running: m.running,
+      busy: m.busy,
+      openAsks,
+      ...(m.lastReply ? { lastReply: m.lastReply } : {}),
+      ...(m.lastAt ? { lastAt: m.lastAt } : {}),
+    };
+    const existing = byId.get(m.workdeskId);
+    if (existing) {
+      existing.threads.push(thread);
+      existing.openAsks += openAsks;
+    } else {
+      byId.set(m.workdeskId, {
+        workdeskId: m.workdeskId,
+        name: m.workdeskName,
+        active: byId.size === 0,
+        managerId: m.terminalId,
+        folders: [],
+        threads: [thread],
+        taskCounts: { needs: 0, working: 0, next: 0, done: 0, total: 0 },
+        artifactCount: 0,
+        noteCount: 0,
+        openAsks,
+      });
+    }
+  }
+  return [...byId.values()];
 }

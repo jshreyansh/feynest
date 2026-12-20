@@ -34,7 +34,17 @@ export function refusalWords(code: MobileRefusal | string | undefined, detail?: 
     case "not_a_chat":
       return "That manager runs in a terminal, so it can be read on the Mac only.";
     case "unknown_manager":
-      return "That manager isn't on your Mac any more.";
+      return "That agent isn't on your Mac any more.";
+    case "unknown_workdesk":
+      return "That workdesk isn't on your Mac any more.";
+    case "unknown_folder":
+      return "That folder isn't registered on this workdesk.";
+    case "unknown_task":
+      return "That task isn't on your Mac any more.";
+    case "unknown_artifact":
+      return "That artifact isn't on your Mac any more.";
+    case "unsupported":
+      return "Update Feynest on your Mac to use this feature.";
     case "too_long":
       return "That message is too long.";
     case "malformed":

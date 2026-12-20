@@ -1,18 +1,19 @@
 import { useEffect, type ReactNode } from "react";
-import type { StyleProp, ViewStyle } from "react-native";
+import { View, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 
-/** Breathes while something is happening; still otherwise. */
+/** Breathes while something is happening; plain View otherwise so idle rows don't mount worklets. */
 export function Pulse({ on, children, style }: { on: boolean; children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  if (!on) return <View style={style}>{children}</View>;
+  return <ActivePulse style={style}>{children}</ActivePulse>;
+}
+
+function ActivePulse({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const v = useSharedValue(1);
   useEffect(() => {
-    if (on) v.value = withRepeat(withTiming(0.45, { duration: 900, easing: Easing.inOut(Easing.quad) }), -1, true);
-    else {
-      cancelAnimation(v);
-      v.value = withTiming(1, { duration: 150 });
-    }
+    v.value = withRepeat(withTiming(0.45, { duration: 900, easing: Easing.inOut(Easing.quad) }), -1, true);
     return () => cancelAnimation(v);
-  }, [on, v]);
+  }, [v]);
   const animated = useAnimatedStyle(() => ({ opacity: v.value }));
   return <Animated.View style={[style, animated]}>{children}</Animated.View>;
 }

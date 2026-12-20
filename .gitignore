@@ -48,6 +48,8 @@ git-harness-snapshot.md
 .feynest/
 .tacit/
 *.feynest
+/artifacts/
+mobile/app/*.ipa
 
 # Local-only archives
 .local-archive/

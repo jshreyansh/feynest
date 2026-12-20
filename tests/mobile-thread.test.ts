@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activityOf, attachmentRef, chatTasks, cleanAttachments, imageSource, threadMessages, trimMessage, viewedRef, type Shot } from "../electron/mobile-bridge/thread.ts";
+import { activityOf, attachmentRef, chatTasks, cleanAttachments, fitSingleMessage, imageSource, threadMessages, trimMessage, viewedRef, type Shot } from "../electron/mobile-bridge/thread.ts";
 import { MOBILE_LIMITS } from "../shared/mobile-protocol.ts";
+import { RELAY_LIMITS } from "../shared/relay-protocol.ts";
 import type { ChatAssistantMessage, ChatTranscript, ChatUserMessage } from "../shared/chat-transcript.ts";
 import type { Task } from "../shared/task.ts";
 
@@ -65,6 +66,59 @@ test("only the last messages travel", () => {
   const out = threadMessages(transcriptOf(messages), [], 10);
   assert.equal(out.length, 10);
   assert.equal(out[0].id, "a40");
+});
+
+test("a massive manager thread compacts to stay safely under the relay frame cap while keeping the latest replies", () => {
+  const heavyTurn = (i: number) =>
+    assistant(
+      [
+        { type: "thinking", key: `th-${i}`, text: "t".repeat(3_500), done: true },
+        ...Array.from({ length: 25 }, (_, j) => ({
+          type: "tool" as const,
+          key: `tool-${i}-${j}`,
+          callId: `c-${i}-${j}`,
+          name: "Bash",
+          inputJson: "",
+          input: { command: `cmd-${i}-${j} ${"a".repeat(800)}` },
+          status: "done" as const,
+          output: "o".repeat(1_800),
+          subagentSteps: 0,
+        })),
+        { type: "text", key: `txt-${i}`, text: `Final reply for turn ${i}`, done: true },
+      ],
+      `a${i}`,
+    );
+  const messages = Array.from({ length: 40 }, (_, i) => heavyTurn(i));
+  const out = threadMessages(transcriptOf(messages));
+  const rawBytes = Buffer.byteLength(JSON.stringify(out), "utf8");
+  assert.ok(rawBytes <= MOBILE_LIMITS.threadMaxBytes, `expected <= ${MOBILE_LIMITS.threadMaxBytes}, got ${rawBytes}`);
+  // Even after AES-GCM + base64 expansion (~1.34x), stays well under the 900 KB relay frame cap.
+  assert.ok(Math.ceil(rawBytes * 1.35) < RELAY_LIMITS.maxFrameBytes);
+  const newest = out.at(-1);
+  assert.ok(newest?.role === "assistant" && newest.id === "a39");
+  assert.ok(newest.parts.some((p) => p.type === "text" && p.text === "Final reply for turn 39"));
+
+  // A single extreme turn with 200 tool calls still fits via fitSingleMessage.
+  const monster = assistant(
+    [
+      ...Array.from({ length: 200 }, (_, j) => ({
+        type: "tool" as const,
+        key: `m-${j}`,
+        callId: `mc-${j}`,
+        name: "Read",
+        inputJson: "",
+        input: { file_path: `/repo/file-${j}.ts`, extra: "z".repeat(1_000) },
+        status: "done" as const,
+        output: "y".repeat(2_000),
+        subagentSteps: 0,
+      })),
+      { type: "text", key: "final", text: "Latest live answer", done: false },
+    ],
+    "monster",
+  );
+  const fitted = fitSingleMessage(trimMessage(monster), 40_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted), "utf8") <= 40_000);
+  assert.ok(fitted.role === "assistant" && fitted.parts.some((p) => p.type === "text" && p.text.includes("Latest live answer")));
 });
 
 test("an image ref resolves only to what this chat recorded", () => {

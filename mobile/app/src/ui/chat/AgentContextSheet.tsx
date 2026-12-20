@@ -1,0 +1,277 @@
+import * as Haptics from "expo-haptics";
+import { Check, Circle, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { MobileActivity, MobileAgent } from "../../../../../shared/mobile-protocol";
+import type { WorkSummary } from "../../chat/phoneThread";
+import { AgentLogo, AgentOrbit, ManagerMark } from "../AgentLogo";
+import { squircle } from "../Glass";
+import { agentLabel, type, useTheme } from "../theme";
+
+/**
+ * Rich Apple-native squircle context sheet opened when tapping the floating top AgentOrb.
+ * Always responsive (idle or working) so the top orb feels genuinely alive and useful.
+ */
+export function AgentContextSheet({
+  visible,
+  onClose,
+  agent,
+  name,
+  workdeskName,
+  folderName,
+  isManager,
+  running,
+  waiting,
+  macOnline,
+  activity,
+  work,
+  onStop,
+  onOpenDrawer,
+  onOpenTasks,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  agent: MobileAgent | string;
+  name: string;
+  workdeskName?: string;
+  folderName?: string;
+  isManager: boolean;
+  running: boolean;
+  waiting: boolean;
+  macOnline: boolean;
+  activity: MobileActivity | null;
+  work: WorkSummary | null;
+  onStop: () => void;
+  onOpenDrawer: () => void;
+  onOpenTasks?: () => void;
+}) {
+  const { c, dark } = useTheme();
+  const insets = useSafeAreaInsets();
+  if (!visible) return null;
+
+  const liveStatus = !macOnline
+    ? "Mac is away"
+    : waiting
+      ? "Waiting for your reply"
+      : running
+        ? "Working on your request"
+        : "Idle · Ready for instructions";
+  const statusColor = !macOnline ? c.textMuted : waiting ? c.amber : c.green;
+
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View
+          style={[
+            styles.sheet,
+            squircle(28),
+            {
+              backgroundColor: dark ? "#121214" : "#ffffff",
+              borderColor: c.border,
+              paddingBottom: Math.max(insets.bottom, 18),
+            },
+          ]}
+        >
+          <View style={[styles.grabber, { backgroundColor: c.textFaint }]} />
+
+          {/* Hero Identity */}
+          <View style={styles.heroRow}>
+            <View style={[styles.iconWell, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+              {running || waiting ? (
+                <AgentOrbit agent={agent} size={38} still={waiting} tileColor={c.text} />
+              ) : isManager ? (
+                <ManagerMark agent={agent} size={30} ringColor={dark ? "#141416" : "#ffffff"} />
+              ) : (
+                <AgentLogo agent={agent} size={28} />
+              )}
+            </View>
+            <View style={{ flex: 1, gap: 3 }}>
+              <View style={styles.badgeRow}>
+                {isManager && (
+                  <View style={[styles.tag, squircle(7), { backgroundColor: c.accentSoft }]}>
+                    <Text style={[styles.tagText, { color: c.text }]}>MANAGER</Text>
+                  </View>
+                )}
+                <View style={[styles.tag, squircle(7), { backgroundColor: c.accentSoft }]}>
+                  <Text style={[styles.tagText, { color: c.textSecondary }]}>{agentLabel(agent as MobileAgent)}</Text>
+                </View>
+              </View>
+              <Text style={[styles.name, { color: c.text }]} numberOfLines={1}>
+                {name}
+              </Text>
+              <View style={styles.statusLine}>
+                <View style={[styles.dot, { backgroundColor: statusColor }]} />
+                <Text style={[styles.statusText, { color: c.textSecondary }]} numberOfLines={1}>
+                  {liveStatus}
+                  {workdeskName ? ` · ${workdeskName}` : ""}
+                </Text>
+              </View>
+              {!!folderName && (
+                <Text style={[styles.folderLine, { color: c.textMuted }]} numberOfLines={1}>
+                  {folderName}
+                </Text>
+              )}
+            </View>
+            <Pressable onPress={onClose} style={[styles.closeBtn, squircle(13), { backgroundColor: c.accentSoft }]}>
+              <X size={16} color={c.textSecondary} />
+            </Pressable>
+          </View>
+
+          {/* Quick Actions */}
+          <View style={styles.actionsRow}>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onOpenDrawer();
+              }}
+              style={[styles.actionBtn, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
+            >
+              <Layers size={15} color={c.text} />
+              <Text style={[styles.actionLabel, { color: c.text }]}>Workdesk</Text>
+            </Pressable>
+            {onOpenTasks && (
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onOpenTasks();
+                }}
+                style={[styles.actionBtn, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
+              >
+                <ListChecks size={15} color={c.text} />
+                <Text style={[styles.actionLabel, { color: c.text }]}>Tasks</Text>
+              </Pressable>
+            )}
+            {running && (
+              <Pressable
+                onPress={() => {
+                  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+                  onStop();
+                  onClose();
+                }}
+                style={[styles.actionBtn, squircle(15), { backgroundColor: c.redSoft, borderColor: c.red }]}
+              >
+                <Square size={12} color={c.red} fill={c.red} />
+                <Text style={[styles.actionLabel, { color: c.red }]}>Stop</Text>
+              </Pressable>
+            )}
+          </View>
+
+          <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ gap: 12, paddingTop: 4 }} showsVerticalScrollIndicator={false}>
+            {/* Plan steps */}
+            {activity?.plan && activity.plan.length > 0 && (
+              <View style={[styles.sectionCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+                <Text style={[styles.sectionTitle, { color: c.textMuted }]}>PLAN</Text>
+                {activity.plan.map((step, idx) => (
+                  <View key={idx} style={styles.stepRow}>
+                    {step.status === "done" ? (
+                      <Check size={14} color={c.green} strokeWidth={2.5} style={{ marginTop: 2 }} />
+                    ) : (
+                      <Circle size={13} color={step.status === "active" ? c.warmAccent : c.textMuted} style={{ marginTop: 2 }} />
+                    )}
+                    <Text style={[styles.stepText, { color: step.status === "done" ? c.textMuted : c.text }]}>
+                      {step.text}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {/* Background Jobs */}
+            {activity?.jobs && activity.jobs.length > 0 && (
+              <View style={[styles.sectionCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+                <Text style={[styles.sectionTitle, { color: c.textMuted }]}>BACKGROUND JOBS</Text>
+                {activity.jobs.map((job) => (
+                  <View key={job.id} style={styles.stepRow}>
+                    <Terminal size={14} color={job.state === "running" ? c.warmAccent : c.textMuted} style={{ marginTop: 2 }} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.stepText, { color: c.text }]} numberOfLines={1}>
+                        {job.name}
+                      </Text>
+                      <Text style={[styles.meta, { color: c.textMuted }]} numberOfLines={1}>
+                        {job.state}
+                        {job.detail ? ` · ${job.detail}` : ""}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {/* Recent Tool Steps */}
+            {work && work.steps.length > 0 && (
+              <View style={[styles.sectionCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+                <Text style={[styles.sectionTitle, { color: c.textMuted }]}>LATEST STEPS ({work.steps.length})</Text>
+                {work.steps.slice(-8).map((s) => {
+                  const title =
+                    s.kind === "tool"
+                      ? s.title
+                      : s.kind === "thought"
+                        ? "Thinking"
+                        : s.kind === "said"
+                          ? "Note"
+                          : "Screenshot";
+                  const detail = s.kind === "tool" ? s.detail : s.kind === "thought" || s.kind === "said" ? s.text : null;
+                  const done = s.kind === "tool" ? s.status !== "running" : s.kind === "thought" ? !s.live : true;
+                  const isError = s.kind === "tool" && s.status === "error";
+                  return (
+                    <View key={s.key} style={styles.stepRow}>
+                      {done ? (
+                        <Check size={13} color={isError ? c.red : c.green} strokeWidth={2.4} style={{ marginTop: 3 }} />
+                      ) : (
+                        <Circle size={12} color={c.warmAccent} style={{ marginTop: 3 }} />
+                      )}
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.stepText, { color: c.text }]} numberOfLines={1}>
+                          {title}
+                        </Text>
+                        {!!detail && (
+                          <Text style={[styles.meta, { color: c.textMuted }]} numberOfLines={2}>
+                            {detail}
+                          </Text>
+                        )}
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.48)" },
+  sheet: { paddingHorizontal: 18, paddingTop: 10, gap: 13, borderTopWidth: StyleSheet.hairlineWidth },
+  grabber: { width: 38, height: 4.5, borderRadius: 2.5, alignSelf: "center", opacity: 0.45 },
+  heroRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  iconWell: { width: 52, height: 52, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth },
+  badgeRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  tag: { paddingHorizontal: 6, paddingVertical: 2 },
+  tagText: { fontSize: 10, fontWeight: "700", letterSpacing: 0.5 },
+  name: { fontSize: 18, fontWeight: "700", letterSpacing: -0.3 },
+  statusLine: { flexDirection: "row", alignItems: "center", gap: 6 },
+  dot: { width: 7, height: 7, borderRadius: 3.5 },
+  statusText: { fontSize: 12.5, fontWeight: "500", flex: 1 },
+  folderLine: { fontSize: 11.5 },
+  closeBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+  actionsRow: { flexDirection: "row", gap: 8 },
+  actionBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  actionLabel: { fontSize: 13.5, fontWeight: "600" },
+  sectionCard: { padding: 14, gap: 9, borderWidth: StyleSheet.hairlineWidth },
+  sectionTitle: { fontSize: 11, fontWeight: "700", letterSpacing: 0.7 },
+  stepRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  stepText: { flex: 1, fontSize: type.small, lineHeight: 19 },
+  meta: { fontSize: 11.5, lineHeight: 16 },
+});

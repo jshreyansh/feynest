@@ -106,9 +106,103 @@ export function trimMessage(message: ChatMessage, shots: readonly Shot[] = []): 
   return { ...message, parts, ...(message.error ? { error: clipText(message.error, 300) } : {}) };
 }
 
-/** The last messages of a chat, trimmed. */
-export function threadMessages(transcript: ChatTranscript, shots: readonly Shot[] = [], limit: number = MOBILE_LIMITS.threadMessages): MobileThreadMessage[] {
-  return transcript.messages.slice(-limit).map((m) => trimMessage(m, shots));
+function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+
+/** Slims down an assistant message's bulky tool outputs and thinking while keeping the reply text and step titles. */
+function compactMessage(message: MobileThreadMessage, aggressive = false): MobileThreadMessage {
+  if (message.role === "user") {
+    return aggressive && message.text.length > 8_000 ? { ...message, text: clipText(message.text, 8_000) } : message;
+  }
+  if (message.role === "note") {
+    return message.text ? { ...message, text: clipText(message.text, 400) } : message;
+  }
+  const inputBudget = aggressive ? 160 : 300;
+  let parts = message.parts.map((part) => {
+    if (part.type === "thinking") return { ...part, text: "" };
+    if (part.type === "tool") {
+      const { output: _drop, ...rest } = part;
+      const input = rest.input !== undefined ? clipInput(rest.input, inputBudget) : undefined;
+      return {
+        ...rest,
+        inputJson: rest.input !== undefined ? "" : clipText(rest.inputJson, inputBudget),
+        ...(input !== undefined ? { input } : {}),
+      };
+    }
+    return part;
+  });
+  if (aggressive) {
+    // Keep all reply text/images plus at most the newest 30 tool steps.
+    const toolIndices: number[] = [];
+    parts.forEach((p, idx) => {
+      if (p.type === "tool") toolIndices.push(idx);
+    });
+    if (toolIndices.length > 30) {
+      const drop = new Set(toolIndices.slice(0, toolIndices.length - 30));
+      parts = parts.filter((_, idx) => !drop.has(idx));
+    }
+  }
+  return { ...message, parts };
+}
+
+/** Ensures a single message fits under the relay's frame budget even for an extreme turn. */
+export function fitSingleMessage(message: MobileThreadMessage, maxBytes: number = MOBILE_LIMITS.threadMaxBytes): MobileThreadMessage {
+  if (jsonBytes(message) <= maxBytes) return message;
+  let out = compactMessage(message, false);
+  if (jsonBytes(out) <= maxBytes) return out;
+  out = compactMessage(out, true);
+  if (jsonBytes(out) <= maxBytes || out.role !== "assistant") return out;
+  // Last resort: drop tool/thinking parts and clip text so the latest reply still reaches the phone.
+  const textParts = out.parts.filter((p) => p.type === "text" || (p as { type: string }).type === "image");
+  let perText = Math.max(500, Math.floor((Math.max(1_000, Math.floor(maxBytes * 0.75))) / Math.max(1, textParts.length)));
+  let clipped: MobileThreadMessage = {
+    ...out,
+    parts: textParts.map((p) => (p.type === "text" ? { ...p, text: clipText(p.text, perText) } : p)),
+  };
+  // Re-check serialized UTF-8 byte length so multi-byte / CJK replies never exceed the relay cap.
+  while (jsonBytes(clipped) > maxBytes && perText > 200) {
+    perText = Math.floor(perText * 0.65);
+    clipped = {
+      ...out,
+      parts: textParts.map((p) => (p.type === "text" ? { ...p, text: clipText(p.text, perText) } : p)),
+    };
+  }
+  return clipped;
+}
+
+/** The last messages of a chat, trimmed and budgeted so the sealed frame never exceeds the relay limit. */
+export function threadMessages(
+  transcript: ChatTranscript,
+  shots: readonly Shot[] = [],
+  limit: number = MOBILE_LIMITS.threadMessages,
+  maxBytes: number = MOBILE_LIMITS.threadMaxBytes,
+): MobileThreadMessage[] {
+  const out = transcript.messages.slice(-limit).map((m) => trimMessage(m, shots));
+  if (out.length === 0 || jsonBytes(out) <= maxBytes) return out;
+
+  // Stage 1: compact older turns first, preserving full tool details on the newest 3 turns.
+  const keepFull = Math.min(3, out.length);
+  for (let i = 0; i < out.length - keepFull; i++) {
+    out[i] = compactMessage(out[i], false);
+    if (jsonBytes(out) <= maxBytes) return out;
+  }
+
+  // Stage 2: compact the newest turns too if still over budget.
+  for (let i = Math.max(0, out.length - keepFull); i < out.length; i++) {
+    out[i] = compactMessage(out[i], false);
+    if (jsonBytes(out) <= maxBytes) return out;
+  }
+
+  // Stage 3: drop oldest messages until it fits, always keeping at least the newest message.
+  while (out.length > 1 && jsonBytes(out) > maxBytes) {
+    out.shift();
+  }
+  if (jsonBytes(out) <= maxBytes) return out;
+
+  // Stage 4: aggressively fit the single newest message.
+  out[0] = fitSingleMessage(out[0], maxBytes);
+  return out;
 }
 
 /** What runs beside the chat. */

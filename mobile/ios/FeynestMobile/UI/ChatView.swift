@@ -183,11 +183,17 @@ struct VoiceBar: View {
         GlassGroup(spacing: 12) {
             HStack(spacing: 12) {
                 Button { voice.end() } label: {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 48, height: 48)
+                    HStack(spacing: 5) {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
+                        Text("End").font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(Color.red)
+                    .padding(.horizontal, 14)
+                    .frame(height: 48)
                 }
                 .buttonStyle(.plain)
-                .glassCircle()
-                .accessibilityLabel("End voice")
+                .glassCapsule(tint: Color.red.opacity(0.14))
+                .accessibilityLabel("End voice mode")
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(status).font(.subheadline.weight(.semibold))

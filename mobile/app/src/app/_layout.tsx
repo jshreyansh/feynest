@@ -1,5 +1,6 @@
+import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
-import { Stack } from "expo-router";
+import { router, Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import { AppState } from "react-native";
@@ -7,6 +8,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { macLink, pushSandbox } from "../link/app";
+import { buildDevPreviewState } from "../link/devPreview";
 import { useTheme } from "../ui/theme";
 
 Notifications.setNotificationHandler({
@@ -42,9 +44,38 @@ export default function Root() {
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") link.refresh();
     });
+    const handleDevUrl = (url: string | null) => {
+      if (!__DEV__ || !url) return;
+      try {
+        const parsed = new URL(url);
+        const host = parsed.hostname || parsed.pathname.replace(/^\/+/, "");
+        const screen = host === "dev-preview" ? parsed.searchParams.get("screen") : parsed.searchParams.get("devPreview");
+        if (host !== "dev-preview" && !screen) return;
+        link.loadDevState(buildDevPreviewState({ skeleton: screen === "skeleton" }));
+        setTimeout(() => {
+          if (screen === "chat") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy" } });
+          else if (screen === "drawer") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", openDrawer: "1" } });
+          else if (screen === "tasks") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", openHub: "tasks" } });
+          else if (screen === "artifacts") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", openHub: "artifacts" } });
+          else if (screen === "skeleton") router.replace({ pathname: "/chat/[id]", params: { id: "dev-loading" } });
+          else if (screen === "voice") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", voice: "1" } });
+          else if (screen === "busy") router.replace({ pathname: "/chat/[id]", params: { id: "dev-live" } });
+          else if (screen === "activity") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", openTray: "activity" } });
+          else if (screen === "question") router.replace({ pathname: "/chat/[id]", params: { id: "dev-question", openTray: "ask" } });
+          else if (screen === "question-closed") router.replace({ pathname: "/chat/[id]", params: { id: "dev-question", openTray: "closed" } });
+          else if (screen === "settings") router.push("/settings");
+          else router.replace("/");
+        }, 60);
+      } catch {
+        // ignore non-preview URLs
+      }
+    };
+    const urlSub = __DEV__ ? Linking.addEventListener("url", (e) => handleDevUrl(e.url)) : null;
+    if (__DEV__) void Linking.getInitialURL().then(handleDevUrl);
     return () => {
       unsub();
       sub.remove();
+      urlSub?.remove();
     };
   }, []);
   return (

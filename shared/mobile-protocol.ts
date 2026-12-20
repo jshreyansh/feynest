@@ -72,6 +72,112 @@ export const VOICE_CONFIRM_WORD = "confirm";
 // ── What the phone sees ─────────────────────────────────────────────
 
 export type MobileAgent = "claude" | "codex" | "opencode" | "antigravity" | "custom" | "terminal";
+export type MobileSpawnableAgent = "claude" | "codex" | "opencode" | "antigravity";
+
+export interface MobileFolder {
+  folderId: string;
+  projectName: string;
+  worktreeName?: string;
+  isPrimary: boolean;
+}
+
+export interface MobileThread {
+  terminalId: string;
+  workdeskId: string;
+  workdeskName: string;
+  folderId?: string;
+  folderName?: string;
+  /** What Feynest calls the agent ("App Factory manager", "QA reviewer"). */
+  name: string;
+  agent: MobileAgent;
+  isManager: boolean;
+  /** A chat-mode agent: the phone can read and write it. */
+  chat: boolean;
+  running: boolean;
+  busy: boolean;
+  /** Questions and permissions it is waiting on. */
+  openAsks: number;
+  lastReply?: string;
+  lastAt?: string;
+}
+
+export interface MobileWorkdesk {
+  workdeskId: string;
+  name: string;
+  active: boolean;
+  managerId: string | null;
+  folders: MobileFolder[];
+  threads: MobileThread[];
+  taskCounts: { needs: number; working: number; next: number; done: number; total: number };
+  artifactCount: number;
+  noteCount: number;
+  openAsks: number;
+}
+
+export interface MobileTaskSummary {
+  id: string;
+  n: number;
+  workdeskId: string;
+  title: string;
+  column: string;
+  priority: string;
+  kind: string;
+  partsDone: number;
+  partsTotal: number;
+  doneWhenTotal: number;
+  doneWhenChecked: number;
+  openRequests: number;
+  activeAgents: string[];
+  updatedAt: string;
+}
+
+export interface MobileTaskDetail extends MobileTaskSummary {
+  body: string;
+  leaveAlone: string;
+  doneWhen: Array<{ id: string; text: string; checked: boolean; proofText?: string; src?: string }>;
+  parts: Array<{ id: string; text: string; state: "todo" | "doing" | "done" }>;
+  requests: Array<{
+    id: string;
+    kind: string;
+    byName: string;
+    text: string;
+    why?: string;
+    at: string;
+    multi?: boolean;
+    options?: Array<{ label: string; detail?: string; recommended?: boolean }>;
+  }>;
+  decisions: Array<{ id: string; text: string; answer: string; at: string }>;
+  report: {
+    summary: string;
+    left?: string;
+    at: string;
+    byName: string;
+    reasons: string[];
+    files: Array<{ path: string; kind: string }>;
+  } | null;
+  messages: Array<{ id: string; at: string; byName: string; text: string }>;
+}
+
+export interface MobileArtifactSummary {
+  key: string;
+  id: string;
+  workdeskId: string;
+  title: string;
+  kind: string;
+  version: number;
+  updatedAt?: string;
+  placeLabel: string;
+  hasThumbnail: boolean;
+  publishedUrl?: string;
+}
+
+export interface MobileNoteSummary {
+  id: string;
+  workdeskId: string;
+  title: string;
+  preview: string;
+  body: string;
+}
 
 export interface MobileManager {
   terminalId: string;
@@ -182,6 +288,20 @@ export type Via = "typed" | "tap" | "voice";
 export type MobileCommand =
   | { type: "hello" }
   | { type: "list_managers" }
+  | { type: "list_workdesks" }
+  | {
+      type: "spawn_agent";
+      workdeskId: string;
+      folderId: string;
+      agent: MobileSpawnableAgent;
+      name?: string;
+      prompt?: string;
+    }
+  | { type: "list_tasks"; workdeskId: string }
+  | { type: "get_task"; workdeskId: string; taskId: string }
+  | { type: "list_artifacts"; workdeskId: string }
+  | { type: "get_artifact_preview"; workdeskId: string; key: string; theme?: "dark" | "light" }
+  | { type: "list_notes"; workdeskId: string }
   | { type: "open_chat"; terminalId: string }
   | { type: "list_asks" }
   | { type: "send"; terminalId: string; text: string; via: Via; attachments?: MobileAttachmentIn[] }
@@ -212,6 +332,14 @@ export type MobileCommand =
       requestId: string;
       answers: Record<string, string[]> | null;
       via: Via;
+    }
+  | {
+      type: "answer_task_request";
+      workdeskId: string;
+      taskId: string;
+      requestId: string;
+      text: string;
+      via: Via;
     };
 
 /** Every command is numbered, so a replayed one is dropped. */
@@ -226,6 +354,11 @@ export interface MobileCommandEnvelope {
 
 export type MobileRefusal =
   | "unknown_manager"
+  | "unknown_workdesk"
+  | "unknown_folder"
+  | "unknown_task"
+  | "unknown_artifact"
+  | "unsupported"
   | "not_a_chat"
   | "not_running"
   | "ask_gone"
@@ -243,6 +376,23 @@ export type MobileRefusal =
 export type MobileEvent =
   | { type: "hello"; macName: string; version: number }
   | { type: "managers"; managers: MobileManager[] }
+  | { type: "workdesks"; workdesks: MobileWorkdesk[] }
+  | { type: "agent_spawned"; workdeskId: string; thread: MobileThread }
+  | { type: "tasks"; workdeskId: string; tasks: MobileTaskSummary[] }
+  | { type: "task"; workdeskId: string; task: MobileTaskDetail }
+  | { type: "artifacts"; workdeskId: string; artifacts: MobileArtifactSummary[] }
+  | {
+      type: "artifact_preview";
+      workdeskId: string;
+      key: string;
+      mime?: string;
+      data?: string;
+      width?: number;
+      height?: number;
+      markdown?: string;
+      missing?: boolean;
+    }
+  | { type: "notes"; workdeskId: string; notes: MobileNoteSummary[] }
   | { type: "chat"; terminalId: string; messages: MobileChatMessage[]; running: boolean; asks: MobileAsk[] }
   | { type: "delta"; terminalId: string; text: string }
   | { type: "reply_done"; terminalId: string; text: string }
@@ -314,7 +464,7 @@ export const MOBILE_LIMITS = {
   pairingCodeMs: 5 * 60_000,
   pairingTries: 5,
   /** Text deltas are sent in batches, not per token. */
-  deltaFlushMs: 250,
+  deltaFlushMs: 100,
   readBackChars: 240,
   detailChars: 2_000,
   /** A tool call's input and output on the phone; the Mac keeps the rest. */
@@ -323,6 +473,8 @@ export const MOBILE_LIMITS = {
   thinkingChars: 4_000,
   /** Messages in a `thread` event. */
   threadMessages: 40,
+  /** Plaintext JSON budget for a `thread` or `thread_live` payload (~640 KB sealed, safely under the 900 KB relay cap). */
+  threadMaxBytes: 480_000,
   /** Pictures from the phone: how many per message, and their base64 in all (the relay carries 900 KB a frame). */
   attachmentsPerMessage: 4,
   attachmentChars: 600_000,

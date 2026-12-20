@@ -16,11 +16,11 @@ extension View {
 
     /// A glass capsule that reacts to touch, for the composer and voice bar.
     @ViewBuilder
-    func glassCapsule() -> some View {
+    func glassCapsule(tint: Color? = nil) -> some View {
         if #available(iOS 26, *) {
-            self.glassEffect(.regular.interactive(), in: .capsule)
+            self.glassEffect(tint.map { Glass.regular.tint($0).interactive() } ?? .regular.interactive(), in: .capsule)
         } else {
-            self.background(.regularMaterial, in: Capsule())
+            self.background(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.regularMaterial), in: Capsule())
         }
     }
 

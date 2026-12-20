@@ -262,6 +262,8 @@ import {
 } from "./auth";
 import { MobileService, type MobileStatus } from "./mobile-bridge/service";
 import { chatTasks } from "./mobile-bridge/thread";
+import { sortMobileTasks, taskAsksForTerminal, toMobileArtifactSummary, toMobileTaskDetail, toMobileTaskSummary } from "./mobile-bridge/workdesk-data";
+import { resolveArtifactFile, thumbnailPath } from "./artifact-store";
 import { MOBILE_LIMITS } from "../shared/mobile-protocol";
 import { toFileUrl } from "./file-url";
 import {
@@ -1670,6 +1672,9 @@ taskStore.on("changed", ({ task, before }) => {
   sendToWindow(mainWindow, "tasks:event", { type: "changed", task });
   attention.observeTask(task, before);
   pokeNotch?.(true);
+  const beforeOpen = before ? before.requests.filter((r) => !r.answer).length : 0;
+  const nowOpen = task.requests.filter((r) => !r.answer).length;
+  mobileService?.onTaskChanged(task.workdesk, task.id, { notifyNewAsk: nowOpen > beforeOpen });
 });
 taskStore.on("removed", (gone) => {
   sendToWindow(mainWindow, "tasks:event", { type: "removed", ...gone });
@@ -7747,6 +7752,76 @@ app.whenReady().then(async () => {
         const win = mainWindow;
         if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
         return win.webContents.executeJavaScript("window.__tcApi?.mobileManagers?.() ?? []");
+      },
+      workdesks: async () => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
+        return win.webContents.executeJavaScript("window.__tcApi?.mobileWorkdesks?.() ?? []");
+      },
+      spawnAgent: async (req) => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
+        const res = await win.webContents.executeJavaScript(
+          `window.__tcApi?.mobileSpawnAgent?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
+        );
+        return res ?? { ok: false, refusal: "failed" };
+      },
+      workdeskTasks: (workdeskId) => sortMobileTasks(taskStore.list(workdeskId).map(toMobileTaskSummary)),
+      taskDetail: (workdeskId, taskId) => {
+        const found = taskStore.find(workdeskId, taskId);
+        return found ? toMobileTaskDetail(found) : null;
+      },
+      workdeskArtifacts: async (workdeskId) => {
+        const items = await artifactService.list(workdeskId);
+        return items.map((item) => toMobileArtifactSummary(workdeskId, item));
+      },
+      artifactPreview: async (workdeskId, key, theme) => {
+        await artifactService.list(workdeskId);
+        const found = artifactService.lookup(key);
+        if (!found) return null;
+        let markdown: string | undefined;
+        const entryFile = resolveArtifactFile(found.dir, found.manifest.entry);
+        if (entryFile && /\.(md|markdown|txt)$/i.test(found.manifest.entry)) {
+          try {
+            const raw = fs.readFileSync(entryFile, "utf8");
+            if (raw.trim()) markdown = raw.slice(0, 120_000);
+          } catch {
+            // Fall through to rendered image.
+          }
+        }
+        let image: { mime: string; data: Buffer; width?: number; height?: number } | null = null;
+        // Prefer a fresh mobile-aspect capture when sandbox is ready; fall back to cached thumb.png.
+        if (artifactSandboxSession && !markdown) {
+          try {
+            const png = await captureArtifact(artifactSandboxSession, key, found.manifest, { width: 460, height: 820, theme, settleMs: 900 });
+            image = phoneImage(nativeImage.createFromBuffer(png));
+          } catch {
+            // Fall back to cached thumbnail below.
+          }
+        }
+        if (!image) {
+          const thumb = thumbnailPath(found.dir);
+          if (fs.existsSync(thumb)) {
+            image = phoneImage(nativeImage.createFromPath(thumb));
+          }
+        }
+        if (!image && !markdown) return null;
+        return { ...(image ? { image } : {}), ...(markdown ? { markdown } : {}) };
+      },
+      workdeskNotes: async (workdeskId) => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
+        return win.webContents.executeJavaScript(`window.__tcApi?.mobileNotes?.(${JSON.stringify(workdeskId)}) ?? []`);
+      },
+      taskAsks: (id) => taskAsksForTerminal(taskStore.all(), id),
+      answerTaskRequest: async ({ workdeskId, taskId, requestId, text }) => {
+        try {
+          const saved = await taskRunner.answer(workdeskId, taskId, requestId, text, "user");
+          return { ok: true, task: toMobileTaskDetail(saved) };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't submit answer.";
+          return { ok: false, refusal: "failed", detail };
+        }
       },
       chat: {
         running: (id) => chatEngine.isRunning(id),

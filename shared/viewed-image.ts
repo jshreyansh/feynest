@@ -19,7 +19,7 @@ const VIEW_TOOLS = new Set(["ViewImage", "view_image", "viewImage"]);
 /** Tools that read any file: they count only when the file is a picture. */
 const READ_TOOLS = new Set(["Read", "read", "read_file", "ReadFile"]);
 
-const PATH_KEYS = ["path", "file_path", "filePath", "image_path", "imagePath"];
+const PATH_KEYS = ["path", "Path", "file_path", "filePath", "image_path", "imagePath"];
 
 /** What main says about a picture a tool call viewed: served by id, or no longer there. */
 export type ViewedImage =

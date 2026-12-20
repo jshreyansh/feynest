@@ -5,7 +5,7 @@ import { MobileBridge, type BridgeChat, type ManagerRef, type MobileBridgeDeps }
 import { keyFromX963, newMacKeyPair, open, seal, x963FromKey, hmac as macHmac } from "../electron/mobile-bridge/device-crypto.ts";
 import { DeviceStore, memoryPersistence } from "../electron/mobile-bridge/device-store.ts";
 import { newRelayKey } from "../electron/mobile-bridge/relay-identity.ts";
-import type { MobileApprovalAsk, MobileWire, PairInvite } from "../shared/mobile-protocol.ts";
+import type { MobileApprovalAsk, MobileQuestionAsk, MobileWire, PairInvite } from "../shared/mobile-protocol.ts";
 import type { ChatAttachment } from "../shared/chat-events.ts";
 import type { ChatMessage, ChatTranscript, OpenAsk } from "../shared/chat-transcript.ts";
 import type { PhoneKeys } from "../mobile/app/src/link/keys.ts";
@@ -122,7 +122,12 @@ function world(extra: Partial<MobileBridgeDeps> = {}) {
       asks.splice(i, 1);
       return { ok: true, outcome: "answered" };
     },
-    answerQuestion: () => ({ ok: false, reason: "gone" }),
+    answerQuestion: (_id, requestId) => {
+      const i = asks.findIndex((a) => a.requestId === requestId);
+      if (i < 0) return { ok: false, reason: "gone" };
+      asks.splice(i, 1);
+      return { ok: true, outcome: "answered" };
+    },
     openAsks: () => asks,
     lastReply: () => "",
   };
@@ -364,4 +369,70 @@ test("a risky allow goes with a Face ID signature the Mac accepts", async () => 
   await settle();
   assert.deepEqual(p.answered, ["r1:allow_once"]);
   assert.match(p.link.getState().notice ?? "", /Face ID/);
+});
+
+test("answering a question dismisses the card immediately and keeps the answer visible in chat", async () => {
+  const p = await pairedPhone();
+  p.setTranscript(transcriptOf([{ role: "assistant", id: "a0", done: true, outcome: "success", parts: [{ type: "text", key: "t0", text: "Pick one.", done: true }] }]));
+  p.asks.push({
+    key: "q1",
+    terminalId: "m1",
+    requestId: "q1",
+    at: new Date().toISOString(),
+    blocking: true,
+    kind: "question",
+    question: {
+      requestId: "q1",
+      questions: [{ id: "q-1", question: "How does it feel?", options: [{ label: "Smooth" }], multiSelect: false, allowOther: false }],
+    },
+  });
+  p.link.setActiveChat("m1");
+  await settle();
+  const ask = p.link.chat("m1").asks[0] as MobileQuestionAsk;
+  assert.ok(ask);
+  p.link.answer(ask, { "q-1": ["Smooth"] }, "tap");
+  // Card is gone immediately and the user's answer is visible in the thread right away.
+  assert.equal(p.link.chat("m1").asks.length, 0);
+  let view = phoneMessages(p.link.chat("m1"));
+  assert.equal(view.at(-1)?.role, "user");
+  assert.deepEqual(view.at(-1)?.content, [{ type: "text", text: "Smooth" }]);
+  assert.equal(view.at(-1)?.metadata?.custom.answered, true);
+  await settle();
+  assert.equal(p.link.chat("m1").pending[0]?.state, "sent");
+  // When the canonical thread arrives with answersAsk, it replaces the local pending bubble with no duplicate.
+  p.setTranscript(
+    transcriptOf([
+      { role: "assistant", id: "a0", done: true, outcome: "success", parts: [{ type: "text", key: "t0", text: "Pick one.", done: true }] },
+      { role: "user", id: "u-ans", text: "Smooth", at: new Date().toISOString(), answersAsk: true },
+    ]),
+  );
+  p.link.openChat("m1");
+  await settle();
+  assert.equal(p.link.chat("m1").pending.length, 0);
+  view = phoneMessages(p.link.chat("m1"));
+  assert.equal(view.filter((m) => m.role === "user").length, 1);
+  assert.deepEqual(view.at(-1)?.content, [{ type: "text", text: "Smooth" }]);
+});
+
+test("a sent message stays above a fast incoming reply even if user_message was not echoed via thread_live", async () => {
+  const p = await pairedPhone();
+  p.setTranscript(transcriptOf([{ role: "assistant", id: "a0", done: true, outcome: "success", parts: [{ type: "text", key: "t0", text: "Hi", done: true }] }]));
+  p.link.setActiveChat("m1");
+  await settle();
+  p.link.say("m1", "Fix the icons", "typed");
+  await settle();
+  assert.equal(p.link.chat("m1").pending[0]?.state, "sent");
+  // Simulate an older Mac flushing only the new assistant message without echoing user_message first.
+  p.setTranscript(
+    transcriptOf([
+      { role: "assistant", id: "a0", done: true, outcome: "success", parts: [{ type: "text", key: "t0", text: "Hi", done: true }] },
+      { role: "user", id: "u1", text: "Fix the icons", at: new Date().toISOString() },
+      { role: "assistant", id: "a1", done: false, parts: [{ type: "text", key: "t1", text: "On it!", done: false }] },
+    ]),
+  );
+  p.bridge.onChatEvent("m1", { kind: "text_delta", text: "On it!" } as never);
+  p.bridge.flush();
+  await settle();
+  const view = phoneMessages(p.link.chat("m1"));
+  assert.deepEqual(view.map((m) => m.role), ["assistant", "user", "assistant"]);
 });

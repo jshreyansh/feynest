@@ -62,43 +62,50 @@ export default function PairScreen() {
   };
 
   return (
-    <View style={[styles.screen, { backgroundColor: c.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }]}>
+    <View style={[styles.screen, { backgroundColor: c.bg, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 20 }]}>
       <View style={styles.head}>
         <Text style={[styles.title, { color: c.text }]}>Connect your Mac</Text>
         {router.canGoBack() && (
-          <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Close">
-            <X size={22} color={c.textSecondary} />
+          <Pressable
+            onPress={() => router.back()}
+            hitSlop={12}
+            style={({ pressed }) => [styles.closeBtn, { backgroundColor: pressed ? c.surfaceHover : c.surfaceElevated }]}
+            accessibilityLabel="Close"
+          >
+            <X size={18} color={c.textSecondary} />
           </Pressable>
         )}
       </View>
-      <Text style={[styles.body, { color: c.textSecondary }]}>In Feynest on your Mac, open Settings, then Phone, and scan the code it shows.</Text>
+      <Text style={[styles.body, { color: c.textSecondary }]}>
+        In Feynest on your Mac, open Settings → Phone and scan the QR code. No account or sign-in required.
+      </Text>
 
-      <View style={[styles.camera, { backgroundColor: c.surface, borderColor: c.border }]}>
+      <View style={[styles.camera, { backgroundColor: c.surfaceElevated, borderColor: c.border }]}>
         {state.kind === "pairing" ? (
           <View style={styles.center}>
             <ActivityIndicator color={c.text} />
-            <Text style={[styles.body, { color: c.text }]}>Pairing with {state.name}</Text>
+            <Text style={[styles.body, { color: c.text }]}>Pairing with {state.name}…</Text>
           </View>
         ) : !permission ? null : permission.granted ? (
           <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={state.kind === "scanning" ? scanned : undefined} />
         ) : (
           <View style={styles.center}>
-            <Text style={[styles.body, { color: c.textSecondary, textAlign: "center" }]}>Feynest uses the camera only to read the code.</Text>
+            <Text style={[styles.body, { color: c.textSecondary, textAlign: "center" }]}>Feynest uses the camera only to scan your Mac's pairing code.</Text>
             <Pressable
               onPress={() => (permission.canAskAgain ? void requestPermission() : void Linking.openSettings())}
               style={[styles.button, { backgroundColor: c.accent }]}
               accessibilityRole="button"
             >
-              <Text style={[styles.buttonText, { color: c.accentForeground }]}>{permission.canAskAgain ? "Allow the camera" : "Open Settings"}</Text>
+              <Text style={[styles.buttonText, { color: c.accentForeground }]}>{permission.canAskAgain ? "Allow Camera" : "Open Settings"}</Text>
             </Pressable>
           </View>
         )}
       </View>
 
       {state.kind === "failed" && (
-        <View style={{ gap: 10 }}>
+        <View style={[styles.errCard, { backgroundColor: c.redSoft, borderColor: c.borderSubtle }]}>
           <Text style={[styles.body, { color: c.red }]}>{state.why}</Text>
-          <Pressable onPress={() => setState({ kind: "scanning" })} style={[styles.button, { backgroundColor: c.surfaceHover, alignSelf: "flex-start" }]} accessibilityRole="button">
+          <Pressable onPress={() => setState({ kind: "scanning" })} style={[styles.button, { backgroundColor: c.surfaceElevated, alignSelf: "flex-start" }]} accessibilityRole="button">
             <Text style={[styles.buttonText, { color: c.text }]}>Scan again</Text>
           </Pressable>
         </View>
@@ -110,10 +117,12 @@ export default function PairScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: 20, gap: 14 },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  title: { fontSize: 24, fontWeight: "700" },
+  title: { fontSize: 26, fontWeight: "700", letterSpacing: -0.4 },
+  closeBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   body: { fontSize: type.small, lineHeight: 20 },
   camera: { aspectRatio: 1, borderRadius: 24, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 14, padding: 24 },
   button: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12 },
   buttonText: { fontSize: type.small, fontWeight: "600" },
+  errCard: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 10 },
 });

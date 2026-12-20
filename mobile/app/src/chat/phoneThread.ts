@@ -61,6 +61,8 @@ export interface PhoneMessage {
     readonly custom: {
       readonly note?: boolean;
       readonly steered?: boolean;
+      /** User message answering an interactive question card. */
+      readonly answered?: boolean;
       /** A message from this phone the Mac hasn't put in the thread yet. */
       readonly pending?: PendingSend["state"];
       readonly localId?: string;
@@ -239,48 +241,89 @@ function noteText(m: Extract<ChatMessage, { role: "note" }>): string | null {
   }
 }
 
+/** Formats a pending local send as a PhoneMessage. */
+function pendingToPhone(p: PendingSend): PhoneMessage {
+  return {
+    id: p.localId,
+    role: "user",
+    content: [
+      ...p.pictures.map((x) => ({ type: "data-photo" as const, data: { uri: x.uri, width: x.width, height: x.height } })),
+      ...(p.text ? [{ type: "text" as const, text: p.text }] : []),
+    ],
+    createdAt: new Date(p.at),
+    metadata: {
+      custom: {
+        pending: p.state,
+        localId: p.localId,
+        ...(p.answerLabel ? { answered: true } : {}),
+        ...(p.error ? { error: p.error } : {}),
+      },
+    },
+  };
+}
+
 /** The chat as the phone lists it, oldest first. */
 export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "running">): PhoneMessage[] {
   const out: PhoneMessage[] = [];
   const last = chat.messages.length - 1;
+  const placedPending = new Set<string>();
+
+  // Pending messages anchored before any server message existed go at the start.
+  for (const p of chat.pending) {
+    if (p.afterMessageId === null) {
+      out.push(pendingToPhone(p));
+      placedPending.add(p.localId);
+    }
+  }
+
   chat.messages.forEach((m, i) => {
     if (m.role === "user") {
-      if (m.answersAsk) return; // its answer shows on the question card
       const pictures: PhonePart[] = (m.attachments ?? []).filter((a) => a.kind === "image" && a.id).map((a) => ({ type: "data-picture", data: { ref: a.id! } }));
-      out.push({
-        id: m.id,
-        role: "user",
-        content: [...pictures, ...(m.text ? [{ type: "text" as const, text: m.text }] : [])],
-        createdAt: m.at ? new Date(m.at) : undefined,
-        ...(m.steered ? { metadata: { custom: { steered: true } } } : {}),
-      });
-      return;
-    }
-    if (m.role === "note") {
+      if (pictures.length > 0 || m.text.trim()) {
+        out.push({
+          id: m.id,
+          role: "user",
+          content: [...pictures, ...(m.text ? [{ type: "text" as const, text: m.text }] : [])],
+          createdAt: m.at ? new Date(m.at) : undefined,
+          ...(m.steered || m.answersAsk
+            ? { metadata: { custom: { ...(m.steered ? { steered: true } : {}), ...(m.answersAsk ? { answered: true } : {}) } } }
+            : {}),
+        });
+      }
+    } else if (m.role === "note") {
       const text = noteText(m);
       if (text) out.push({ id: m.id, role: "assistant", content: [{ type: "data-note", data: { text } }], status: { type: "complete", reason: "stop" }, metadata: { custom: { note: true } } });
-      return;
+    } else {
+      const live = !m.done && chat.running && i === last;
+      const content = assistantParts(m.parts as readonly AnyPart[], live);
+      if (m.done && m.outcome === "interrupted") content.push({ type: "data-turn-note", data: { kind: "interrupted" } });
+      if (m.done && m.outcome === "error") content.push({ type: "data-turn-note", data: { kind: "error", ...(m.error ? { error: m.error } : {}) } });
+      if (content.length || live) {
+        out.push({
+          id: m.id,
+          role: "assistant",
+          content,
+          status: live
+            ? { type: "running" }
+            : m.outcome === "error"
+              ? { type: "incomplete", reason: "error", ...(m.error ? { error: m.error } : {}) }
+              : m.outcome === "interrupted"
+                ? { type: "incomplete", reason: "cancelled" }
+                : { type: "complete", reason: "stop" },
+        });
+      }
     }
-    const live = !m.done && chat.running && i === last;
-    const content = assistantParts(m.parts as readonly AnyPart[], live);
-    if (m.done && m.outcome === "interrupted") content.push({ type: "data-turn-note", data: { kind: "interrupted" } });
-    if (m.done && m.outcome === "error") content.push({ type: "data-turn-note", data: { kind: "error", ...(m.error ? { error: m.error } : {}) } });
-    if (!content.length && !live) return;
-    out.push({
-      id: m.id,
-      role: "assistant",
-      content,
-      status: live ? { type: "running" } : m.outcome === "error" ? { type: "incomplete", reason: "error", ...(m.error ? { error: m.error } : {}) } : m.outcome === "interrupted" ? { type: "incomplete", reason: "cancelled" } : { type: "complete", reason: "stop" },
-    });
+    // Insert any pending sends anchored right after this server message so new assistant replies never jump above them.
+    for (const p of chat.pending) {
+      if (!placedPending.has(p.localId) && p.afterMessageId === m.id) {
+        out.push(pendingToPhone(p));
+        placedPending.add(p.localId);
+      }
+    }
   });
+
   for (const p of chat.pending) {
-    out.push({
-      id: p.localId,
-      role: "user",
-      content: [...p.pictures.map((x) => ({ type: "data-photo" as const, data: { uri: x.uri, width: x.width, height: x.height } })), ...(p.text ? [{ type: "text" as const, text: p.text }] : [])],
-      createdAt: new Date(p.at),
-      metadata: { custom: { pending: p.state, localId: p.localId, ...(p.error ? { error: p.error } : {}) } },
-    });
+    if (!placedPending.has(p.localId)) out.push(pendingToPhone(p));
   }
   return out;
 }
@@ -298,7 +341,7 @@ export interface LiveStatus {
 /** The live line at the top while the manager works; null when it's idle. */
 export function liveStatus(chat: Pick<ChatView, "messages" | "running" | "asks" | "activity" | "pending">): LiveStatus | null {
   const waiting = chat.asks.some((a: MobileAsk) => a.kind === "approval" || a.kind === "question");
-  const sending = chat.pending.some((p) => p.state !== "failed");
+  const sending = chat.pending.some((p) => p.state === "sending" || p.state === "waiting");
   if (!chat.running && !waiting && !sending) return null;
   const messages = chat.messages as ChatMessage[];
   const phase: Phase = waiting ? { kind: "waiting" } : sending && !chat.running ? { kind: "starting" } : currentPhase({ messages, approvals: [], questions: [] });

@@ -1,5 +1,5 @@
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * Talk instead of typing. One recogniser for the app: the composer uses it
@@ -10,6 +10,7 @@ export function useDictation(onText: (text: string, final: boolean) => void): {
   listening: boolean;
   start: () => Promise<boolean>;
   stop: () => void;
+  cancel: () => void;
   error: string | null;
 } {
   const [listening, setListening] = useState(false);
@@ -38,6 +39,14 @@ export function useDictation(onText: (text: string, final: boolean) => void): {
     if (e.error !== "aborted" && e.error !== "no-speech") setError(e.message || "Dictation stopped.");
   });
 
+  useEffect(() => {
+    return () => {
+      if (!mine.current) return;
+      mine.current = false;
+      ExpoSpeechRecognitionModule.abort();
+    };
+  }, []);
+
   const start = useCallback(async () => {
     setError(null);
     const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
@@ -53,8 +62,17 @@ export function useDictation(onText: (text: string, final: boolean) => void): {
   }, []);
 
   const stop = useCallback(() => {
-    if (mine.current) ExpoSpeechRecognitionModule.stop();
+    if (!mine.current) return;
+    ExpoSpeechRecognitionModule.stop();
   }, []);
 
-  return { listening, start, stop, error };
+  const cancel = useCallback(() => {
+    if (!mine.current) return;
+    mine.current = false;
+    last.current = "";
+    setListening(false);
+    ExpoSpeechRecognitionModule.abort();
+  }, []);
+
+  return { listening, start, stop, cancel, error };
 }

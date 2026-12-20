@@ -1178,6 +1178,136 @@ export function App() {
         });
       },
 
+      // Feynest on the phone v2: every workdesk's folders, manager, and all
+      // chat-mode agent threads (no raw filesystem paths leave the Mac).
+      mobileWorkdesks: () => {
+        const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
+        return canvases.map((canvas) => {
+          const isActive = canvas.id === activeCanvasId;
+          const projects = isActive ? useProjectStore.getState().projects : (canvas.scene?.projects ?? []);
+          const managerId = canvas.workspaceManagerTerminalId ?? null;
+          const names = agentNames(agentsIn(projects));
+          const folders: Array<{ folderId: string; projectName: string; worktreeName?: string; isPrimary: boolean }> = [];
+          const threads: Array<{
+            terminalId: string;
+            name: string;
+            type: string;
+            chat: boolean;
+            isManager: boolean;
+            folderId: string;
+            folderName: string;
+          }> = [];
+          for (const project of projects) {
+            for (const worktree of project.worktrees) {
+              const folderId = `${project.id}:${worktree.id}`;
+              const isPrimary = worktree.isPrimary === true || worktree.name === "main" || project.worktrees.length === 1;
+              const folderName = worktree.name && !isPrimary ? `${project.name} · ${worktree.name}` : project.name;
+              folders.push({
+                folderId,
+                projectName: project.name,
+                ...(worktree.name && !isPrimary ? { worktreeName: worktree.name } : {}),
+                isPrimary,
+              });
+              for (const terminal of worktree.terminals) {
+                const isManager = terminal.id === managerId;
+                if (!terminal.chatMode && !isManager) continue;
+                threads.push({
+                  terminalId: terminal.id,
+                  name: terminal.customTitle?.trim() || names.get(terminal.id) || terminal.title,
+                  type: terminal.type,
+                  chat: terminal.chatMode === true,
+                  isManager,
+                  folderId,
+                  folderName,
+                });
+              }
+            }
+          }
+          const boardEls = isActive ? undefined : (canvas.scene?.board ?? []);
+          const workdeskNotes = isActive ? notes() : notes(boardEls ?? []);
+          return {
+            workdeskId: canvas.id,
+            name: canvas.name,
+            active: isActive,
+            managerId,
+            folders,
+            threads,
+            noteCount: workdeskNotes.length,
+          };
+        });
+      },
+
+      // Notes on one workdesk, for the phone's workdesk drawer.
+      mobileNotes: (workdeskId: string) => {
+        const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
+        const canvas = canvases.find((c) => c.id === workdeskId);
+        if (!canvas) return [];
+        const list = canvas.id === activeCanvasId ? notes() : notes(canvas.scene?.board ?? []);
+        return list.slice(0, 60).map((n) => ({
+          id: n.id,
+          workdeskId: canvas.id,
+          title: (n.title || "Note").slice(0, 120),
+          preview: n.text.replace(/\s+/g, " ").trim().slice(0, 180),
+          body: n.text.slice(0, 12_000),
+        }));
+      },
+
+      // Scoped spawn of a new chat agent from the paired phone on an existing
+      // workdesk folder. Never takes raw paths, never enables autoApprove.
+      mobileSpawnAgent: (opts: { workdeskId: string; folderId: string; agent: string; name?: string; prompt?: string }) => {
+        const allowed = new Set(["claude", "codex", "opencode", "antigravity"]);
+        if (!allowed.has(opts.agent) || !isTerminalType(opts.agent)) {
+          return { ok: false, refusal: "malformed", detail: "Unsupported agent" };
+        }
+        const registry = useCanvasRegistryStore.getState();
+        const canvas = registry.canvases.find((c) => c.id === opts.workdeskId);
+        if (!canvas) return { ok: false, refusal: "unknown_workdesk" };
+        if (registry.activeCanvasId !== opts.workdeskId) {
+          registry.switchCanvas(opts.workdeskId);
+        }
+        const projects = useProjectStore.getState().projects;
+        let matched: { projectId: string; worktreeId: string; folderName: string } | null = null;
+        for (const project of projects) {
+          for (const worktree of project.worktrees) {
+            if (`${project.id}:${worktree.id}` === opts.folderId) {
+              const isPrimary = worktree.isPrimary === true || project.worktrees.length === 1;
+              matched = {
+                projectId: project.id,
+                worktreeId: worktree.id,
+                folderName: worktree.name && !isPrimary ? `${project.name} · ${worktree.name}` : project.name,
+              };
+              break;
+            }
+          }
+          if (matched) break;
+        }
+        if (!matched) return { ok: false, refusal: "unknown_folder" };
+        const created = createTerminalInScene({
+          projectId: matched.projectId,
+          worktreeId: matched.worktreeId,
+          type: opts.agent,
+          initialPrompt: opts.prompt,
+          origin: "user",
+          autoApprove: false,
+          role: cleanRoleName(opts.name) ?? undefined,
+          promptName: nameFromPrompt(opts.prompt) ?? undefined,
+        });
+        return {
+          ok: true,
+          thread: {
+            terminalId: created.id,
+            workdeskId: canvas.id,
+            workdeskName: canvas.name,
+            name: created.customTitle?.trim() || created.agentName || created.title,
+            agent: created.type,
+            chat: created.chatMode === true,
+            isManager: false,
+            folderId: opts.folderId,
+            folderName: matched.folderName,
+          },
+        };
+      },
+
       // Why a manager's tool was refused (notManagerText in shared/manager-role.ts).
       workdeskManager: (terminalId: string) => {
         const id = getWorkspaceManagerTerminalId();
