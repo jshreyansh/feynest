@@ -48,19 +48,25 @@ import { Markdown } from "../Markdown";
 import { TaskDetailSkeleton, TasksSkeleton } from "../Skeleton";
 import { type, useTheme } from "../theme";
 
-export type TaskCategory = "all" | "important" | "queued" | "resolved";
+export type TaskCategory = "all" | "needs" | "working" | "next" | "later" | "done" | "dropped";
 
 const CATEGORY_LABELS: Record<TaskCategory, string> = {
   all: "All tasks",
-  important: "Important",
-  queued: "Queued",
-  resolved: "Resolved",
+  needs: "Needs you",
+  working: "Working",
+  next: "Next",
+  later: "Later",
+  done: "Done",
+  dropped: "Dropped",
 };
 
-export function categoryOfTask(task: Pick<MobileTaskSummary, "column">): Exclude<TaskCategory, "all"> {
-  if (task.column === "needs" || task.column === "working") return "important";
-  if (task.column === "done" || task.column === "dropped") return "resolved";
-  return "queued";
+export function categoryOfTask(task: Pick<MobileTaskSummary, "column" | "openRequests">): Exclude<TaskCategory, "all"> {
+  if (task.column === "needs" || task.openRequests > 0) return "needs";
+  if (task.column === "working") return "working";
+  if (task.column === "later") return "later";
+  if (task.column === "done") return "done";
+  if (task.column === "dropped") return "dropped";
+  return "next";
 }
 
 function relativeTime(iso?: string): string {
@@ -94,21 +100,26 @@ function statusMeta(task: Pick<MobileTaskSummary, "column" | "openRequests">): {
   label: string;
   tone: "amber" | "green" | "active" | "muted";
 } {
-  if (task.column === "needs" || task.openRequests > 0) return { label: "Needs input", tone: "amber" };
+  if (task.column === "needs" || task.openRequests > 0) return { label: "Needs you", tone: "amber" };
   if (task.column === "working") return { label: "Working", tone: "active" };
+  if (task.column === "later") return { label: "Later", tone: "muted" };
   if (task.column === "done") return { label: "Done", tone: "green" };
-  if (task.column === "dropped") return { label: "Stopped", tone: "muted" };
-  return { label: "Queued", tone: "muted" };
+  if (task.column === "dropped") return { label: "Dropped", tone: "muted" };
+  return { label: "Next", tone: "muted" };
 }
 
 // ── Grouped Tasks Board (Claude Duet-style) ─────────────────────────────────
 
 export function TasksBoardView({
   workdeskId,
+  scope: controlledScope,
+  onScopeChange,
   onSelectTask,
   onSelectArtifact,
 }: {
   workdeskId: string;
+  scope?: string;
+  onScopeChange?: (next: string) => void;
   onSelectTask: (task: MobileTaskSummary, category: TaskCategory) => void;
   onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
 }) {
@@ -119,18 +130,29 @@ export function TasksBoardView({
   const artifactsByWorkdesk = useLink((s) => s.artifactsByWorkdesk);
   const macOnline = useLink((s) => s.macOnline);
 
-  const [scope, setScope] = useState<string>(workdeskId);
+  const [localScope, setLocalScope] = useState<string>(workdeskId);
+  const scope = controlledScope ?? localScope;
+  const setScope = useCallback(
+    (next: string) => {
+      if (onScopeChange) onScopeChange(next);
+      else setLocalScope(next);
+    },
+    [onScopeChange],
+  );
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [importantOpen, setImportantOpen] = useState(true);
-  const [queuedOpen, setQueuedOpen] = useState(true);
-  const [resolvedOpen, setResolvedOpen] = useState(false);
+  const [needsOpen, setNeedsOpen] = useState(true);
+  const [workingOpen, setWorkingOpen] = useState(true);
+  const [nextOpen, setNextOpen] = useState(true);
+  const [laterOpen, setLaterOpen] = useState(true);
+  const [doneOpen, setDoneOpen] = useState(false);
+  const [droppedOpen, setDroppedOpen] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
 
   useEffect(() => {
-    setScope(workdeskId);
-  }, [workdeskId]);
+    if (!onScopeChange) setLocalScope(workdeskId);
+  }, [workdeskId, onScopeChange]);
 
   useEffect(() => {
     if (scope === "all") {
@@ -173,16 +195,22 @@ export function TasksBoardView({
   }, [items, query]);
 
   const groups = useMemo(() => {
-    const important: MobileTaskSummary[] = [];
-    const queued: MobileTaskSummary[] = [];
-    const resolved: MobileTaskSummary[] = [];
+    const needs: MobileTaskSummary[] = [];
+    const working: MobileTaskSummary[] = [];
+    const next: MobileTaskSummary[] = [];
+    const later: MobileTaskSummary[] = [];
+    const done: MobileTaskSummary[] = [];
+    const dropped: MobileTaskSummary[] = [];
     for (const t of filtered) {
       const cat = categoryOfTask(t);
-      if (cat === "important") important.push(t);
-      else if (cat === "queued") queued.push(t);
-      else resolved.push(t);
+      if (cat === "needs") needs.push(t);
+      else if (cat === "working") working.push(t);
+      else if (cat === "next") next.push(t);
+      else if (cat === "later") later.push(t);
+      else if (cat === "done") done.push(t);
+      else dropped.push(t);
     }
-    return { important, queued, resolved };
+    return { needs, working, next, later, done, dropped };
   }, [filtered]);
 
   const handleCreate = () => {
@@ -326,59 +354,121 @@ export function TasksBoardView({
           />
         ) : (
           <>
-            {/* Important (Needs you + Working) */}
-            {groups.important.length > 0 && (
+            {/* Needs you */}
+            {groups.needs.length > 0 && (
               <TaskSection
-                title="Important"
-                count={groups.important.length}
-                open={importantOpen}
-                onToggle={() => setImportantOpen((v) => !v)}
+                title="Needs you"
+                count={groups.needs.length}
+                open={needsOpen}
+                onToggle={() => setNeedsOpen((v) => !v)}
               >
-                {groups.important.map((task, idx) => (
+                {groups.needs.map((task, idx) => (
                   <TaskBoardRow
                     key={task.id}
                     task={task}
                     artifacts={idx === 0 ? (artifactsByWorkdesk[task.workdeskId]?.items ?? []).slice(0, 3) : undefined}
-                    onPress={() => onSelectTask(task, "important")}
+                    onPress={() => onSelectTask(task, "needs")}
                     onSelectArtifact={onSelectArtifact}
                   />
                 ))}
               </TaskSection>
             )}
 
-            {/* Queued (Next + Later) */}
-            {groups.queued.length > 0 && (
+            {/* Working */}
+            {groups.working.length > 0 && (
               <TaskSection
-                title="Queued"
-                count={groups.queued.length}
-                open={queuedOpen}
-                onToggle={() => setQueuedOpen((v) => !v)}
+                title="Working"
+                count={groups.working.length}
+                open={workingOpen}
+                onToggle={() => setWorkingOpen((v) => !v)}
               >
-                {groups.queued.map((task) => (
+                {groups.working.map((task, idx) => (
                   <TaskBoardRow
                     key={task.id}
                     task={task}
-                    showStart
-                    onStart={() => handleQuickStart(task)}
-                    onPress={() => onSelectTask(task, "queued")}
+                    artifacts={
+                      groups.needs.length === 0 && idx === 0
+                        ? (artifactsByWorkdesk[task.workdeskId]?.items ?? []).slice(0, 3)
+                        : undefined
+                    }
+                    onPress={() => onSelectTask(task, "working")}
+                    onSelectArtifact={onSelectArtifact}
                   />
                 ))}
               </TaskSection>
             )}
 
-            {/* Resolved (Done + Dropped — collapsed by default) */}
-            {groups.resolved.length > 0 && (
+            {/* Next */}
+            {groups.next.length > 0 && (
               <TaskSection
-                title="Resolved"
-                count={groups.resolved.length}
-                open={resolvedOpen}
-                onToggle={() => setResolvedOpen((v) => !v)}
+                title="Next"
+                count={groups.next.length}
+                open={nextOpen}
+                onToggle={() => setNextOpen((v) => !v)}
               >
-                {groups.resolved.map((task) => (
+                {groups.next.map((task) => (
                   <TaskBoardRow
                     key={task.id}
                     task={task}
-                    onPress={() => onSelectTask(task, "resolved")}
+                    showStart
+                    onStart={() => handleQuickStart(task)}
+                    onPress={() => onSelectTask(task, "next")}
+                  />
+                ))}
+              </TaskSection>
+            )}
+
+            {/* Later */}
+            {groups.later.length > 0 && (
+              <TaskSection
+                title="Later"
+                count={groups.later.length}
+                open={laterOpen}
+                onToggle={() => setLaterOpen((v) => !v)}
+              >
+                {groups.later.map((task) => (
+                  <TaskBoardRow
+                    key={task.id}
+                    task={task}
+                    showStart
+                    onStart={() => handleQuickStart(task)}
+                    onPress={() => onSelectTask(task, "later")}
+                  />
+                ))}
+              </TaskSection>
+            )}
+
+            {/* Done (collapsed by default) */}
+            {groups.done.length > 0 && (
+              <TaskSection
+                title="Done"
+                count={groups.done.length}
+                open={doneOpen}
+                onToggle={() => setDoneOpen((v) => !v)}
+              >
+                {groups.done.map((task) => (
+                  <TaskBoardRow
+                    key={task.id}
+                    task={task}
+                    onPress={() => onSelectTask(task, "done")}
+                  />
+                ))}
+              </TaskSection>
+            )}
+
+            {/* Dropped (collapsed by default) */}
+            {groups.dropped.length > 0 && (
+              <TaskSection
+                title="Dropped"
+                count={groups.dropped.length}
+                open={droppedOpen}
+                onToggle={() => setDroppedOpen((v) => !v)}
+              >
+                {groups.dropped.map((task) => (
+                  <TaskBoardRow
+                    key={task.id}
+                    task={task}
+                    onPress={() => onSelectTask(task, "dropped")}
                   />
                 ))}
               </TaskSection>
@@ -484,7 +574,7 @@ const TaskBoardRow = memo(function TaskBoardRow({
 
   const subtitle =
     meta.tone === "amber"
-      ? `Needs input${task.statusSummary ? ` · ${task.statusSummary}` : ""}`
+      ? `Needs you${task.statusSummary ? ` · ${task.statusSummary}` : ""}`
       : meta.tone === "active"
         ? `${task.activeAgents.length > 0 ? task.activeAgents.join(", ") : "Working"}${task.statusSummary ? ` · ${task.statusSummary}` : ""}`
         : task.statusSummary ?? task.bodyPreview ?? `T-${task.n}`;
@@ -597,7 +687,7 @@ const TaskBoardRow = memo(function TaskBoardRow({
 export function TaskDeckView({
   workdeskId,
   initialTaskId,
-  initialCategory = "important",
+  initialCategory = "needs",
   onBack,
   onSelectThread,
   onSelectArtifact,
@@ -627,16 +717,19 @@ export function TaskDeckView({
   }, [tasksByWorkdesk, workdeskId, workdesks]);
 
   const counts = useMemo(() => {
-    let important = 0;
-    let queued = 0;
-    let resolved = 0;
+    const map: Record<TaskCategory, number> = {
+      all: allTasks.length,
+      needs: 0,
+      working: 0,
+      next: 0,
+      later: 0,
+      done: 0,
+      dropped: 0,
+    };
     for (const t of allTasks) {
-      const cat = categoryOfTask(t);
-      if (cat === "important") important++;
-      else if (cat === "queued") queued++;
-      else resolved++;
+      map[categoryOfTask(t)] += 1;
     }
-    return { all: allTasks.length, important, queued, resolved };
+    return map;
   }, [allTasks]);
 
   const [category, setCategory] = useState<TaskCategory>(() => {
@@ -781,11 +874,21 @@ export function TaskDeckView({
         </Pressable>
       </View>
 
-      {/* Category Switcher Popover (Claude Duet floating menu) */}
+      {/* Category Switcher Popover (Feynest real statuses) */}
       {catMenuOpen && (
         <View style={styles.catPopoverAnchor}>
           <GlassSurface radius={20} effect="regular" style={[styles.popoverMenu, { borderColor: c.border, minWidth: 205 }]}>
-            {(["all", "important", "queued", "resolved"] as const).map((cat, idx) => {
+            {(
+              [
+                "all",
+                "needs",
+                "working",
+                "next",
+                "later",
+                "done",
+                ...(counts.dropped > 0 ? (["dropped"] as const) : []),
+              ] as const
+            ).map((cat, idx) => {
               const selected = category === cat;
               return (
                 <Pressable

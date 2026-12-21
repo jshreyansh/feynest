@@ -196,7 +196,7 @@ export default function ChatScreen() {
   useEffect(() => {
     if (!__DEV__) return;
     if (openDrawer === "1") setDrawerOpen(true);
-    if (openHub === "tasks" || openHub === "artifacts" || openHub === "notes") {
+    if (openHub === "tasks" || openHub === "artifacts") {
       const wdId = threadInfo.thread?.workdeskId ?? workdesks[0]?.workdeskId;
       if (wdId) setHubState({ workdeskId: wdId, tab: openHub, ...(openTaskId ? { taskId: openTaskId } : {}) });
     }

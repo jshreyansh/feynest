@@ -596,6 +596,12 @@ export class MacLink {
     if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
   }
 
+  loadAllArtifacts(): void {
+    for (const wd of this.state.workdesks) {
+      this.loadArtifacts(wd.workdeskId);
+    }
+  }
+
   loadArtifactPreview(workdeskId: string, key: string, theme: "dark" | "light" = "dark"): void {
     const cacheKey = `${workdeskId}|${key}`;
     const have = this.state.artifactPreviews[cacheKey];

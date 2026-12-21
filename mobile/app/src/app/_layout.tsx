@@ -9,7 +9,9 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { macLink, pushSandbox } from "../link/app";
 import { buildDevPreviewState } from "../link/devPreview";
+import { UpdateToast } from "../ui/UpdateToast";
 import { useTheme } from "../ui/theme";
+import { startUpdatesAutoCheck } from "../updates";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: true }),
@@ -30,6 +32,7 @@ async function registerPush(): Promise<void> {
 export default function Root() {
   const { c, dark } = useTheme();
   useEffect(() => {
+    const stopUpdates = startUpdatesAutoCheck();
     const link = macLink();
     link.connect();
     let registered = !!link.getState().paired;
@@ -74,6 +77,7 @@ export default function Root() {
     const urlSub = __DEV__ ? Linking.addEventListener("url", (e) => handleDevUrl(e.url)) : null;
     if (__DEV__) void Linking.getInitialURL().then(handleDevUrl);
     return () => {
+      stopUpdates();
       unsub();
       sub.remove();
       urlSub?.remove();
@@ -95,6 +99,7 @@ export default function Root() {
             <Stack.Screen name="settings" options={{ presentation: "modal" }} />
             <Stack.Screen name="chat/[id]" />
           </Stack>
+          <UpdateToast />
         </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

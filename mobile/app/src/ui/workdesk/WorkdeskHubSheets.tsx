@@ -2,40 +2,33 @@ import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import * as Linking from "expo-linking";
 import {
+  Check,
+  ChevronDown,
   ChevronLeft,
-  ChevronRight,
   ExternalLink,
   FileCode2,
-  FileText,
   ImageOff,
   Layers,
   ListChecks,
   RefreshCw,
   X,
 } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type {
-  MobileArtifactSummary,
-  MobileNoteSummary,
-} from "../../../../../shared/mobile-protocol";
+import type { MobileArtifactSummary } from "../../../../../shared/mobile-protocol";
 import { macLink, useLink } from "../../link/app";
-import { squircle } from "../Glass";
+import { GlassSurface, squircle } from "../Glass";
 import { Markdown } from "../Markdown";
-import {
-  ArtifactsSkeleton,
-  NotesSkeleton,
-  ShimmerBox,
-} from "../Skeleton";
+import { ArtifactsSkeleton, ShimmerBox } from "../Skeleton";
 import { type, useTheme } from "../theme";
 import { TaskDeckView, TasksBoardView, type TaskCategory } from "./TasksExperience";
 import type { WorkdeskHubTab } from "./WorkdeskDrawer";
 
 /**
  * Full-height Apple continuous-squircle modal hub for a Workdesk's
- * Tasks (board + full task details), Artifacts (list + E2EE Mac-rendered preview / Markdown),
- * and Notes — with shimmer skeletons everywhere while syncing over the E2EE relay.
+ * Tasks (board + swipeable full task deck) and Artifacts (gallery + E2EE Mac-rendered preview),
+ * with a shared Workdesk switcher across both tabs.
  */
 export function WorkdeskHubSheet({
   visible,
@@ -54,47 +47,49 @@ export function WorkdeskHubSheet({
 }) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
-  const workdesk = useLink((s) => s.workdesks.find((w) => w.workdeskId === workdeskId));
   const macSupportsV2 = useLink((s) => s.macSupportsV2);
   const [tab, setTab] = useState<WorkdeskHubTab>(initialTab);
+  const [scope, setScope] = useState<string>(workdeskId ?? "all");
   const [selectedTask, setSelectedTask] = useState<{ id: string; workdeskId: string; category: TaskCategory } | null>(
-    initialTaskId && workdeskId ? { id: initialTaskId, workdeskId, category: "important" } : null,
+    initialTaskId && workdeskId ? { id: initialTaskId, workdeskId, category: "needs" } : null,
   );
   const [selectedArtifact, setSelectedArtifact] = useState<MobileArtifactSummary | null>(null);
-  const [selectedNote, setSelectedNote] = useState<MobileNoteSummary | null>(null);
 
   useEffect(() => {
     if (visible) {
       setTab(initialTab);
-      setSelectedTask(initialTaskId && workdeskId ? { id: initialTaskId, workdeskId, category: "important" } : null);
+      setScope(workdeskId ?? "all");
+      setSelectedTask(initialTaskId && workdeskId ? { id: initialTaskId, workdeskId, category: "needs" } : null);
       setSelectedArtifact(null);
-      setSelectedNote(null);
     }
   }, [visible, initialTab, initialTaskId, workdeskId]);
 
   useEffect(() => {
     if (!visible || !workdeskId) return;
     if (tab === "tasks") {
-      macLink().loadTasks(workdeskId);
-      macLink().loadArtifacts(workdeskId);
-    } else if (tab === "artifacts") macLink().loadArtifacts(workdeskId);
-    else if (tab === "notes") macLink().loadNotes(workdeskId);
-  }, [visible, workdeskId, tab]);
+      if (scope === "all") macLink().loadAllTasks();
+      else macLink().loadTasks(scope);
+      if (scope === "all") macLink().loadAllArtifacts();
+      else macLink().loadArtifacts(scope);
+    } else if (tab === "artifacts") {
+      if (scope === "all") macLink().loadAllArtifacts();
+      else macLink().loadArtifacts(scope);
+    }
+  }, [visible, workdeskId, tab, scope]);
 
   if (!visible || !workdeskId) return null;
 
-  const isDetail = !!selectedTask || !!selectedArtifact || !!selectedNote;
+  const isDetail = !!selectedTask || !!selectedArtifact;
 
   const goBack = () => {
     void Haptics.selectionAsync();
     if (selectedArtifact) setSelectedArtifact(null);
-    else if (selectedNote) setSelectedNote(null);
     else if (selectedTask) setSelectedTask(null);
     else onClose();
   };
 
   // Full-screen Swipeable Task Deck takes over cleanly when a task is open (unless viewing an artifact from it).
-  if (selectedTask && !selectedArtifact && !selectedNote) {
+  if (selectedTask && !selectedArtifact) {
     return (
       <Modal visible transparent animationType="slide" onRequestClose={() => setSelectedTask(null)}>
         <TaskDeckView
@@ -127,13 +122,7 @@ export function WorkdeskHubSheet({
 
           <View style={styles.navCenter}>
             <Text style={[styles.navTitle, { color: c.text }]} numberOfLines={1}>
-              {selectedArtifact
-                ? selectedArtifact.title
-                : selectedNote
-                  ? selectedNote.title
-                  : tab === "tasks"
-                    ? "Tasks"
-                    : workdesk?.name ?? "Workdesk"}
+              {selectedArtifact ? selectedArtifact.title : tab === "tasks" ? "Tasks" : "Artifacts"}
             </Text>
           </View>
 
@@ -149,7 +138,6 @@ export function WorkdeskHubSheet({
               [
                 { id: "tasks" as const, label: "Tasks", icon: ListChecks },
                 { id: "artifacts" as const, label: "Artifacts", icon: Layers },
-                { id: "notes" as const, label: "Notes", icon: FileText },
               ] as const
             ).map((item) => {
               const active = tab === item.id;
@@ -182,19 +170,36 @@ export function WorkdeskHubSheet({
         )}
 
         {/* Body */}
-        {!selectedArtifact && !selectedNote && tab === "tasks" ? (
+        {!selectedArtifact && tab === "tasks" ? (
           <View style={{ flex: 1, paddingTop: 6 }}>
             {!macSupportsV2 && (
               <View style={[styles.noticeCard, squircle(18), { backgroundColor: c.amberSoft, borderColor: c.amber, marginHorizontal: 16, marginBottom: 8 }]}>
                 <Text style={[styles.noticeText, { color: c.amber }]}>
-                  Update Feynest on your Mac to stream live Tasks, Artifacts, and Notes over your encrypted relay.
+                  Update Feynest on your Mac to stream live Tasks and Artifacts over your encrypted relay.
                 </Text>
               </View>
             )}
             <TasksBoardView
               workdeskId={workdeskId}
+              scope={scope}
+              onScopeChange={setScope}
               onSelectTask={(task, category) => setSelectedTask({ id: task.id, workdeskId: task.workdeskId, category })}
               onSelectArtifact={(art) => setSelectedArtifact(art)}
+            />
+          </View>
+        ) : !selectedArtifact ? (
+          <View style={{ flex: 1, paddingTop: 6 }}>
+            {!macSupportsV2 && (
+              <View style={[styles.noticeCard, squircle(18), { backgroundColor: c.amberSoft, borderColor: c.amber, marginHorizontal: 16, marginBottom: 8 }]}>
+                <Text style={[styles.noticeText, { color: c.amber }]}>
+                  Update Feynest on your Mac to stream live Tasks and Artifacts over your encrypted relay.
+                </Text>
+              </View>
+            )}
+            <ArtifactsGalleryView
+              scope={scope}
+              onScopeChange={setScope}
+              onSelect={(a) => setSelectedArtifact(a)}
             />
           </View>
         ) : (
@@ -204,25 +209,7 @@ export function WorkdeskHubSheet({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {!macSupportsV2 && (
-              <View style={[styles.noticeCard, squircle(18), { backgroundColor: c.amberSoft, borderColor: c.amber, marginBottom: 12 }]}>
-                <Text style={[styles.noticeText, { color: c.amber }]}>
-                  Update Feynest on your Mac to stream live Tasks, Artifacts, and Notes over your encrypted relay.
-                </Text>
-              </View>
-            )}
-
-            {selectedArtifact ? (
-              <ArtifactDetailView workdeskId={workdeskId} artifact={selectedArtifact} />
-            ) : selectedNote ? (
-              <View style={[styles.card, squircle(22), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
-                <Markdown text={selectedNote.body || selectedNote.preview || "Empty note."} />
-              </View>
-            ) : tab === "artifacts" ? (
-              <ArtifactsGridView workdeskId={workdeskId} onSelect={(a) => setSelectedArtifact(a)} />
-            ) : (
-              <NotesListView workdeskId={workdeskId} onSelect={(n) => setSelectedNote(n)} />
-            )}
+            <ArtifactDetailView workdeskId={selectedArtifact.workdeskId || workdeskId} artifact={selectedArtifact} />
           </ScrollView>
         )}
       </KeyboardAvoidingView>
@@ -230,68 +217,171 @@ export function WorkdeskHubSheet({
   );
 }
 
-// ── Artifacts Gallery + Preview ──────────────────────────────────────────────
+// ── Artifacts Gallery + Shared Workdesk Switcher + Preview ───────────────────
 
-function ArtifactsGridView({
-  workdeskId,
+function ArtifactsGalleryView({
+  scope,
+  onScopeChange,
   onSelect,
 }: {
-  workdeskId: string;
+  scope: string;
+  onScopeChange: (next: string) => void;
   onSelect: (a: MobileArtifactSummary) => void;
 }) {
   const { c } = useTheme();
-  const bucket = useLink((s) => s.artifactsByWorkdesk[workdeskId]);
+  const insets = useSafeAreaInsets();
+  const workdesks = useLink((s) => s.workdesks);
+  const artifactsByWorkdesk = useLink((s) => s.artifactsByWorkdesk);
   const macOnline = useLink((s) => s.macOnline);
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
 
-  if (!bucket?.loaded) {
-    return macOnline ? (
-      <ArtifactsSkeleton />
-    ) : (
-      <EmptyState title="Mac is away" body="Connect your Mac to view this workdesk's artifacts." />
-    );
-  }
-  if (bucket.items.length === 0) {
-    return (
-      <EmptyState
-        title="No artifacts yet"
-        body="HTML mockups, decks, reports, and prototypes created in this workdesk appear here."
-      />
-    );
-  }
+  const workdeskNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const wd of workdesks) map[wd.workdeskId] = wd.name;
+    return map;
+  }, [workdesks]);
+
+  const { items, loaded } = useMemo(() => {
+    if (scope === "all") {
+      const all: MobileArtifactSummary[] = [];
+      let anyLoaded = false;
+      for (const wd of workdesks) {
+        const b = artifactsByWorkdesk[wd.workdeskId];
+        if (b?.loaded) anyLoaded = true;
+        if (b?.items) all.push(...b.items);
+      }
+      return { items: all, loaded: anyLoaded };
+    }
+    const bucket = artifactsByWorkdesk[scope];
+    return { items: bucket?.items ?? [], loaded: !!bucket?.loaded };
+  }, [scope, workdesks, artifactsByWorkdesk]);
+
+  const scopeLabel =
+    scope === "all"
+      ? "All workdesks"
+      : workdesks.find((w) => w.workdeskId === scope)?.name ?? "This workdesk";
 
   return (
-    <View style={styles.artGrid}>
-      {bucket.items.map((art) => (
+    <View style={{ flex: 1 }}>
+      {/* Workdesk Scope Switcher Toolbar (matches Tasks tab) */}
+      <View style={styles.artToolbar}>
         <Pressable
-          key={art.key}
           onPress={() => {
             void Haptics.selectionAsync();
-            onSelect(art);
+            setScopeMenuOpen((v) => !v);
           }}
-          style={({ pressed }) => [
-            styles.artCard,
-            squircle(20),
-            {
-              backgroundColor: c.surface,
-              borderColor: c.borderSubtle,
-              opacity: pressed ? 0.8 : 1,
-            },
-          ]}
+          style={({ pressed }) => [styles.scopeBtn, { opacity: pressed ? 0.72 : 1 }]}
         >
-          <View style={[styles.artThumbPlaceholder, squircle(14), { backgroundColor: c.accentSoft }]}>
-            <FileCode2 size={24} color={c.text} />
-            <View style={[styles.artVerPill, squircle(7), { backgroundColor: c.surfaceElevated }]}>
-              <Text style={[styles.artVerText, { color: c.textSecondary }]}>v{art.version}</Text>
-            </View>
-          </View>
-          <Text style={[styles.artTitle, { color: c.text }]} numberOfLines={2}>
-            {art.title}
+          <Text style={[styles.scopeBtnText, { color: c.text }]} numberOfLines={1}>
+            {scopeLabel}
           </Text>
-          <Text style={[styles.artMeta, { color: c.textMuted }]} numberOfLines={1}>
-            {art.kind} · {art.placeLabel}
-          </Text>
+          <ChevronDown size={15} color={c.textSecondary} />
         </Pressable>
-      ))}
+
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            if (scope === "all") macLink().loadAllArtifacts();
+            else macLink().loadArtifacts(scope);
+          }}
+          hitSlop={8}
+          style={[styles.toolIconBtn, squircle(12)]}
+          accessibilityLabel="Refresh artifacts"
+        >
+          <RefreshCw size={16} color={c.textSecondary} />
+        </Pressable>
+      </View>
+
+      {scopeMenuOpen && (
+        <View style={styles.scopeMenuAnchor}>
+          <GlassSurface radius={18} effect="regular" style={[styles.popoverMenu, { borderColor: c.border }]}>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onScopeChange("all");
+                setScopeMenuOpen(false);
+              }}
+              style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.7 : 1 }]}
+            >
+              <Text style={[styles.popoverLabel, { color: c.text }]}>All workdesks</Text>
+              {scope === "all" && <Check size={15} color={c.text} />}
+            </Pressable>
+            {workdesks.map((wd) => (
+              <Pressable
+                key={wd.workdeskId}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onScopeChange(wd.workdeskId);
+                  setScopeMenuOpen(false);
+                }}
+                style={({ pressed }) => [
+                  styles.popoverRow,
+                  { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.borderSubtle, opacity: pressed ? 0.7 : 1 },
+                ]}
+              >
+                <Text style={[styles.popoverLabel, { color: c.text }]} numberOfLines={1}>
+                  {wd.name}
+                </Text>
+                {scope === wd.workdeskId && <Check size={15} color={c.text} />}
+              </Pressable>
+            ))}
+          </GlassSurface>
+        </View>
+      )}
+
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: Math.max(insets.bottom, 24) + 16 }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {!loaded ? (
+          macOnline ? (
+            <ArtifactsSkeleton />
+          ) : (
+            <EmptyState title="Mac is away" body="Connect your Mac to view this workdesk's artifacts." />
+          )
+        ) : items.length === 0 ? (
+          <EmptyState
+            title="No artifacts yet"
+            body="HTML mockups, decks, reports, and prototypes created in this workdesk appear here."
+          />
+        ) : (
+          <View style={styles.artGrid}>
+            {items.map((art) => (
+              <Pressable
+                key={`${art.workdeskId}|${art.key}`}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onSelect(art);
+                }}
+                style={({ pressed }) => [
+                  styles.artCard,
+                  squircle(20),
+                  {
+                    backgroundColor: c.surface,
+                    borderColor: c.borderSubtle,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <View style={[styles.artThumbPlaceholder, squircle(14), { backgroundColor: c.accentSoft }]}>
+                  <FileCode2 size={24} color={c.text} />
+                  <View style={[styles.artVerPill, squircle(7), { backgroundColor: c.surfaceElevated }]}>
+                    <Text style={[styles.artVerText, { color: c.textSecondary }]}>v{art.version}</Text>
+                  </View>
+                </View>
+                <Text style={[styles.artTitle, { color: c.text }]} numberOfLines={2}>
+                  {art.title}
+                </Text>
+                <Text style={[styles.artMeta, { color: c.textMuted }]} numberOfLines={1}>
+                  {art.kind} · {scope === "all" ? workdeskNameById[art.workdeskId] ?? art.placeLabel : art.placeLabel}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </ScrollView>
     </View>
   );
 }
@@ -377,62 +467,6 @@ function ArtifactDetailView({
   );
 }
 
-// ── Notes List ───────────────────────────────────────────────────────────────
-
-function NotesListView({
-  workdeskId,
-  onSelect,
-}: {
-  workdeskId: string;
-  onSelect: (n: MobileNoteSummary) => void;
-}) {
-  const { c } = useTheme();
-  const bucket = useLink((s) => s.notesByWorkdesk[workdeskId]);
-  const macOnline = useLink((s) => s.macOnline);
-
-  if (!bucket?.loaded) {
-    return macOnline ? (
-      <NotesSkeleton />
-    ) : (
-      <EmptyState title="Mac is away" body="Connect your Mac to read this workdesk's notes." />
-    );
-  }
-  if (bucket.items.length === 0) {
-    return <EmptyState title="No notes yet" body="Canvas notes on this workdesk will appear here." />;
-  }
-
-  return (
-    <View style={{ gap: 10 }}>
-      {bucket.items.map((note) => (
-        <Pressable
-          key={note.id}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            onSelect(note);
-          }}
-          style={({ pressed }) => [
-            styles.card,
-            squircle(20),
-            { backgroundColor: c.surface, borderColor: c.borderSubtle, opacity: pressed ? 0.82 : 1 },
-          ]}
-        >
-          <View style={styles.rowBetween}>
-            <Text style={[styles.cardTitle, { color: c.text, flex: 1 }]} numberOfLines={1}>
-              {note.title}
-            </Text>
-            <ChevronRight size={15} color={c.textMuted} />
-          </View>
-          {!!note.preview && (
-            <Text style={[styles.cardMeta, { color: c.textMuted }]} numberOfLines={3}>
-              {note.preview}
-            </Text>
-          )}
-        </Pressable>
-      ))}
-    </View>
-  );
-}
-
 function EmptyState({ title, body }: { title: string; body: string }) {
   const { c } = useTheme();
   return (
@@ -454,37 +488,40 @@ const styles = StyleSheet.create({
   segmentLabel: { fontSize: 13, fontWeight: "600" },
   noticeCard: { padding: 12, borderWidth: StyleSheet.hairlineWidth },
   noticeText: { fontSize: 12.5, lineHeight: 17, fontWeight: "600" },
-  filterPill: { paddingHorizontal: 12, paddingVertical: 7, borderWidth: StyleSheet.hairlineWidth },
-  filterText: { fontSize: 12.5, fontWeight: "600" },
+  artToolbar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
+  scopeBtn: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "75%" },
+  scopeBtnText: { fontSize: 15, fontWeight: "600", letterSpacing: -0.2 },
+  toolIconBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+  scopeMenuAnchor: { position: "absolute", top: 44, left: 16, zIndex: 30 },
+  popoverMenu: {
+    paddingVertical: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    minWidth: 185,
+    shadowColor: "#000",
+    shadowOpacity: 0.3,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+  },
+  popoverRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  popoverLabel: { fontSize: 14.5, fontWeight: "600", letterSpacing: -0.15 },
   card: { padding: 15, gap: 8, borderWidth: StyleSheet.hairlineWidth },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  rowGap: { flexDirection: "row", alignItems: "center", gap: 6 },
-  taskNumPill: { paddingHorizontal: 8, paddingVertical: 3 },
-  taskNum: { fontSize: 11.5, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  colPill: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, paddingVertical: 3 },
-  tinyDot: { width: 6, height: 6, borderRadius: 3 },
-  colText: { fontSize: 11.5, fontWeight: "600" },
   cardTitle: { fontSize: 15.5, fontWeight: "700", letterSpacing: -0.2 },
   cardMeta: { fontSize: 12.5, lineHeight: 18 },
-  progressTrack: { height: 5, overflow: "hidden" },
-  progressFill: { height: "100%" },
-  detailTitle: { fontSize: 21, fontWeight: "700", letterSpacing: -0.4, lineHeight: 27 },
-  sectionHead: { fontSize: 11, fontWeight: "700", letterSpacing: 0.7 },
-  reqBy: { fontSize: 12, fontWeight: "600" },
-  reqQuestion: { fontSize: 15, fontWeight: "600", lineHeight: 21, letterSpacing: -0.15 },
-  reqOption: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderWidth: StyleSheet.hairlineWidth },
-  reqOptLabel: { fontSize: 14, fontWeight: "600" },
-  reqOptDetail: { fontSize: 12, lineHeight: 16 },
-  recTag: { fontSize: 11, fontWeight: "600" },
-  reqInputRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12, paddingRight: 5, paddingVertical: 5, borderWidth: StyleSheet.hairlineWidth, marginTop: 2 },
-  reqInput: { flex: 1, fontSize: 14, paddingVertical: 6 },
-  reqSendBtn: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" },
-  approvalRow: { flexDirection: "row", gap: 8, marginTop: 4 },
-  approvalBtn: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 10 },
-  approvalBtnText: { fontSize: 14, fontWeight: "600" },
-  bodyText: { fontSize: type.small, lineHeight: 20 },
-  checkRow: { flexDirection: "row", alignItems: "flex-start", gap: 9 },
-  monoLine: { fontFamily: type.mono, fontSize: 11.5 },
   artGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   artCard: { width: "48.3%", padding: 10, gap: 7, borderWidth: StyleSheet.hairlineWidth },
   artThumbPlaceholder: { width: "100%", height: 108, alignItems: "center", justifyContent: "center", position: "relative" },
@@ -497,4 +534,5 @@ const styles = StyleSheet.create({
   publishBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingVertical: 11, borderWidth: 1 },
   publishText: { fontSize: 13.5, fontWeight: "700" },
   previewFrame: { overflow: "hidden", borderWidth: StyleSheet.hairlineWidth },
+  monoLine: { fontFamily: type.mono, fontSize: 11.5 },
 });

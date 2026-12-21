@@ -1,12 +1,13 @@
 import * as Application from "expo-application";
+import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { Laptop, ShieldCheck, X } from "lucide-react-native";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Check, Laptop, RefreshCw, RotateCw, ShieldCheck, X } from "lucide-react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { macLink, useLink } from "../link/app";
-import { GlassSurface } from "../ui/Glass";
+import { GlassSurface, squircle } from "../ui/Glass";
 import { type, useTheme } from "../ui/theme";
-import { runningUpdate } from "../updates";
+import { checkForUpdateNow, restartToApplyUpdate, runningUpdate, useUpdatesState } from "../updates";
 
 export default function SettingsScreen() {
   const { c } = useTheme();
@@ -14,6 +15,7 @@ export default function SettingsScreen() {
   const paired = useLink((s) => s.paired);
   const macOnline = useLink((s) => s.macOnline);
   const update = runningUpdate();
+  const updatesState = useUpdatesState();
 
   const unpair = () =>
     Alert.alert("Disconnect this iPhone?", `It stops reaching ${paired?.macName ?? "your Mac"} until you scan a new code.`, [
@@ -29,19 +31,40 @@ export default function SettingsScreen() {
       },
     ]);
 
+  const busyChecking = updatesState.phase === "checking" || updatesState.phase === "downloading";
+
+  const otaLabel = update.shortId
+    ? `OTA #${update.otaNumber} · ${update.shortId}`
+    : __DEV__
+      ? `OTA #${update.otaNumber} · Dev`
+      : update.embedded
+        ? `OTA #${update.otaNumber} · Build`
+        : `OTA #${update.otaNumber}`;
+
+  const publishedLabel = update.createdAt
+    ? update.createdAt.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+    : update.otaDate;
+
+  const statusHint =
+    updatesState.phase === "checking"
+      ? "Checking for updates..."
+      : updatesState.phase === "downloading"
+        ? "Downloading latest OTA..."
+        : updatesState.ready
+          ? "New OTA downloaded — tap Restart to apply"
+          : updatesState.phase === "up-to-date"
+            ? "You're on the latest update"
+            : updatesState.phase === "dev"
+              ? "Running in local dev mode"
+              : updatesState.phase === "error"
+                ? updatesState.error ?? "Couldn't check for updates"
+                : null;
+
   const rows: Array<[string, string]> = [
     ["Version", `${Application.nativeApplicationVersion ?? "?"} (${Application.nativeBuildVersion ?? "?"})`],
-    ["Update channel", update.channel || (__DEV__ ? "development" : "None")],
-    [
-      "Running",
-      update.embedded
-        ? "Build bundle"
-        : update.createdAt
-          ? `OTA · ${update.createdAt.toLocaleString()}`
-          : __DEV__
-            ? "Metro dev server"
-            : "Build bundle",
-    ],
+    ["OTA update", otaLabel],
+    ["Channel", update.channel || (__DEV__ ? "development" : "None")],
+    ["Updated", publishedLabel],
   ];
 
   return (
@@ -54,12 +77,12 @@ export default function SettingsScreen() {
           </GlassSurface>
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={{ gap: 18, paddingBottom: insets.bottom + 28 }}>
+      <ScrollView contentContainerStyle={{ gap: 18, paddingBottom: insets.bottom + 28 }} showsVerticalScrollIndicator={false}>
         <View style={{ gap: 6 }}>
           <Text style={[styles.section, { color: c.textMuted }]}>Paired Mac</Text>
           <GlassSurface radius={20} style={styles.group}>
             <View style={styles.macRow}>
-              <View style={[styles.macIcon, { backgroundColor: c.surface }]}>
+              <View style={[styles.macIcon, squircle(11), { backgroundColor: c.surface }]}>
                 <Laptop size={18} color={c.textSecondary} />
               </View>
               <View style={{ flex: 1 }}>
@@ -84,8 +107,30 @@ export default function SettingsScreen() {
         </View>
 
         <View style={{ gap: 6 }}>
-          <Text style={[styles.section, { color: c.textMuted }]}>App</Text>
+          <Text style={[styles.section, { color: c.textMuted }]}>App & Updates</Text>
           <GlassSurface radius={20} style={styles.group}>
+            {updatesState.ready && (
+              <>
+                <Pressable
+                  onPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    void restartToApplyUpdate();
+                  }}
+                  style={({ pressed }) => [
+                    styles.primaryActionBtn,
+                    squircle(14),
+                    { backgroundColor: c.accent, opacity: pressed ? 0.82 : 1 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Restart to apply update"
+                >
+                  <RotateCw size={15} color={c.accentForeground} strokeWidth={2.3} />
+                  <Text style={[styles.primaryActionText, { color: c.accentForeground }]}>Restart to update</Text>
+                </Pressable>
+                <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
+              </>
+            )}
+
             {rows.map(([k, v], i) => (
               <View key={k}>
                 {i > 0 && <View style={[styles.sep, { backgroundColor: c.borderSubtle, marginBottom: 10 }]} />}
@@ -97,18 +142,73 @@ export default function SettingsScreen() {
                 </View>
               </View>
             ))}
+
+            <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
+
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void checkForUpdateNow();
+              }}
+              disabled={busyChecking}
+              style={({ pressed }) => [
+                styles.checkBtn,
+                squircle(14),
+                {
+                  backgroundColor: c.surface,
+                  borderColor: c.borderSubtle,
+                  opacity: busyChecking ? 0.7 : pressed ? 0.78 : 1,
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Check for updates"
+            >
+              {busyChecking ? (
+                <ActivityIndicator size="small" color={c.textSecondary} />
+              ) : updatesState.phase === "up-to-date" ? (
+                <Check size={15} color={c.green} strokeWidth={2.4} />
+              ) : (
+                <RefreshCw size={15} color={c.text} strokeWidth={2} />
+              )}
+              <Text style={[styles.checkBtnText, { color: c.text }]}>
+                {updatesState.phase === "checking"
+                  ? "Checking..."
+                  : updatesState.phase === "downloading"
+                    ? "Downloading update..."
+                    : "Check for updates"}
+              </Text>
+            </Pressable>
+
+            {statusHint && (
+              <Text
+                style={[
+                  styles.statusHint,
+                  {
+                    color:
+                      updatesState.phase === "error"
+                        ? c.red
+                        : updatesState.ready || updatesState.phase === "up-to-date"
+                          ? c.green
+                          : c.textMuted,
+                  },
+                ]}
+              >
+                {statusHint}
+              </Text>
+            )}
+
             {update.updateId && (
               <>
                 <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
                 <Text style={[styles.mono, { color: c.textMuted }]} selectable>
-                  {update.updateId}
+                  ID: {update.updateId}
                 </Text>
               </>
             )}
           </GlassSurface>
         </View>
 
-        <View style={[styles.noteCard, { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+        <View style={[styles.noteCard, squircle(14), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
           <ShieldCheck size={16} color={c.textMuted} style={{ marginTop: 1 }} />
           <Text style={[styles.foot, { color: c.textMuted }]}>
             Permissions allowed from your iPhone apply once. Always-allow rules and secret answers stay on your Mac only.
@@ -127,7 +227,7 @@ const styles = StyleSheet.create({
   section: { fontSize: type.micro, fontWeight: "600", textTransform: "uppercase", letterSpacing: 0.7, paddingHorizontal: 4 },
   group: { padding: 14, gap: 10 },
   macRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  macIcon: { width: 38, height: 38, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  macIcon: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
   onlineRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 },
   dot: { width: 7, height: 7, borderRadius: 3.5 },
   sep: { height: StyleSheet.hairlineWidth },
@@ -137,6 +237,24 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
   danger: { paddingVertical: 2 },
   dangerText: { fontSize: type.body, fontWeight: "500" },
-  noteCard: { flexDirection: "row", gap: 10, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
+  primaryActionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 12,
+  },
+  primaryActionText: { fontSize: 14.5, fontWeight: "700" },
+  checkBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  checkBtnText: { fontSize: 14, fontWeight: "600" },
+  statusHint: { fontSize: 12, textAlign: "center" },
+  noteCard: { flexDirection: "row", gap: 10, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
   foot: { flex: 1, fontSize: type.caption, lineHeight: 17 },
 });

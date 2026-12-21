@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronRight,
   Crown,
-  FileText,
   Layers,
   ListChecks,
   MoreHorizontal,
@@ -41,12 +40,13 @@ import { AgentLogo, AgentOrbit, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { DrawerSkeleton } from "../Skeleton";
 import { agentLabel, cleanManagerName, stripMarkdown, useTheme } from "../theme";
+import { useUpdatesState } from "../../updates";
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
 const DRAWER_WIDTH = Math.min(324, Math.round(SCREEN_WIDTH * 0.82));
 const SPRING = { damping: 28, stiffness: 320, mass: 0.9 };
 
-export type WorkdeskHubTab = "tasks" | "artifacts" | "notes";
+export type WorkdeskHubTab = "tasks" | "artifacts";
 
 /**
  * Native push-over drawer shell (Claude Duet / X style):
@@ -259,6 +259,7 @@ function WorkdeskSidebar({
   const macOnline = useLink((s) => s.macOnline);
   const paired = useLink((s) => s.paired);
   const connection = useLink((s) => s.connection);
+  const updateReady = useUpdatesState().ready;
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -653,7 +654,7 @@ function WorkdeskSidebar({
                 </View>
               )}
 
-              {/* ── #3 CLEAN MONOCHROME HUB (Tasks · Artifacts · Notes) ── */}
+              {/* ── #3 CLEAN MONOCHROME HUB (Tasks · Artifacts) ── */}
               <View style={styles.hubRow}>
                 <HubTile
                   icon={<ListChecks size={16} color={c.text} strokeWidth={1.9} />}
@@ -673,15 +674,6 @@ function WorkdeskSidebar({
                   onPress={() => {
                     void Haptics.selectionAsync();
                     onOpenHub(activeWorkdesk.workdeskId, "artifacts");
-                  }}
-                />
-                <HubTile
-                  icon={<FileText size={16} color={c.text} strokeWidth={1.9} />}
-                  label="Notes"
-                  count={activeWorkdesk.noteCount}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onOpenHub(activeWorkdesk.workdeskId, "notes");
                   }}
                 />
               </View>
@@ -838,6 +830,19 @@ function WorkdeskSidebar({
           ]}
         >
           <Settings size={18} color={c.textSecondary} strokeWidth={1.85} />
+          {updateReady && (
+            <View
+              style={{
+                position: "absolute",
+                top: 6,
+                right: 6,
+                width: 7,
+                height: 7,
+                borderRadius: 3.5,
+                backgroundColor: c.green,
+              }}
+            />
+          )}
         </Pressable>
       </View>
     </View>
