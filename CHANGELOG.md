@@ -4,6 +4,16 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-21
+
+### Changed
+- **Feynest Design System v1.0 (Quiet Surface System)**: Standardized the entire desktop app on a frozen warm-monochrome token system (`docs/design-system/tokens.json` synced 1:1 with `src/index.css`, Dark + Light AA contrast ink tokens, unified spacing/radius/motion and `--z-*` layer scales, plus CI guardrail tests). Applied the Golden Opacity Rule so every reading and working pane (Files, Tasks, Artifacts, Changes, Memory, Usage, Overview, Notes, Settings, and Session overlays) uses a crisp 100% opaque `.tc-pane` surface with 48px headers and wide Canvas defaults, while floating navigation chrome uses frosted `.tc-float` glass (preserving transparent Grid browser apertures and Manager custom wallpaper).
+- **Navigation, Settings & Working Panes Polish**: The Index Panel now auto-expands only the active Manager's folder by default (with per-workdesk toggle memory) and adds a direct **Folder Settings** gear icon in each folder's tool strip. The unpinned Grid vertical rail glides smoothly via `clip-path`, Settings and Folder Settings share a unified monochrome modal shell wired into a LIFO `dismissStack` with portaled dropdowns above modals, and all legacy native `<select>` / checkbox controls and hardcoded colors across working and reading panes are replaced with canonical UI primitives.
+- **Orthogonal Canvas Wires, Tile Stacking & `WirePanel`**: Replaced curved canvas wires with monochrome rounded-orthogonal routing and deterministic side-anchor distribution. Resting wires now render cleanly behind tiles while hovered/active wires and labels stay legible above; clicking tiles brings them to front cleanly; `WirePanel` is now a portaled frosted squircle popover; and Terminal, Browser, File, and Task canvas tiles share unified 14px squircle corners, 36px headers, and elevation shadows.
+
+### Fixed
+- **Mobile Chat Composer & Answered-Ask Ordering**: Removed the duplicate dictation button in the idle mobile composer and preserved chronological message ordering in the phone thread after answering an interactive ask and sending follow-up messages.
+
 ## [0.58.0] - 2026-12-21
 
 ### Added

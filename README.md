@@ -11,7 +11,7 @@
 **The workdesk for AI builders.**  
 Run Claude Code, Codex, Antigravity, OpenCode, browsers, files, artifacts, and shared memory on one canvas.
 
-[Website](https://feynest.si) · [Download for macOS](https://feynest.si/download) · [Watch the 3-min Demo](https://youtu.be/DX_5UmiT4dA) · [Releases](https://github.com/jshreyansh/feynest/releases/latest) · [User Guide](./docs/user-guide.md)
+[Website](https://feynest.si) · [Download for macOS](https://feynest.si/download) · [Watch the 3-min Demo](https://youtu.be/DX_5UmiT4dA) · [Releases](https://github.com/jshreyansh/feynest/releases/latest) · [User Guide](./docs/user-guide.md) · [Design System](./docs/design-system/README.md)
 
 [![GitHub release](https://img.shields.io/github/v/release/jshreyansh/feynest?style=flat-square)](https://github.com/jshreyansh/feynest/releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square)](https://feynest.si/download)
@@ -31,15 +31,16 @@ https://github.com/user-attachments/assets/376d7171-e1ec-4221-b708-c78ac3ea7e59
 
 When you run several coding agents across repos, worktrees, browsers, and docs, tabs and terminal splits fall apart fast. Feynest puts your entire workdesk in one place:
 
-- **Infinite Canvas + Multi-Pane Grid** — Arrange terminals, chats, browsers, notes, files, and artifacts spatially on an infinite canvas, or switch into **Grid mode** with draggable multi-pane splits and tabs.
+- **Infinite Canvas + Multi-Pane Grid** — Arrange terminals, chats, browsers, notes, files, and artifacts spatially on an infinite canvas with rounded-orthogonal agent wires, click-to-front tile stacking, and a quiet warm-monochrome surface system, or switch into **Grid mode** with draggable multi-pane splits and a smooth auto-hiding rail.
 - **First-Class Coding Agents** — Native support for **Claude Code**, **Codex**, **Antigravity**, and **OpenCode** (plus custom ACP agents) in both Chat and Terminal views, with 2-line thread tiles (status dot, agent icon, model label, relative time, and live activity snippet), quiet chat settling, session replay, and automatic failure recovery / model fallback.
 - **Workdesk Manager & Non-Blocking Orchestration** — Delegate bounded work across parallel git worktrees with host-owned watches (`watch_node`), scoped worker delegation, and a live **Task Board** with `Needs you` approval queues unified in the composer dock and Notch Island.
 - **Shared Cross-Agent Memory** — Decisions, preferences, repo facts, and workdesk handovers persist across sessions and are shared across every agent, whichever CLI it runs.
 - **Built-In Browsers with Your Profiles** — Import Chrome profiles locally (cookies and storage stay on your machine) with granular per-site agent permission levels (*Look only*, *Ask for big steps*, *Ask for every step*, *Full access*) and live action logs.
 - **Local Artifacts** — Agents and builders create versioned local web apps, docs, charts, Mermaid diagrams, slides, galleries, and video rendered inside a hardened `feynest-artifact://` sandbox — viewable as canvas tiles or in the dedicated **Artifacts** page.
-- **Finder-Style Files Panel & Direct Changes Pane** — Browse any folder in **List**, **Miller Columns**, or **Grid** views with persistent per-folder navigation, git badges, lazy thumbnails, and single-click live preview (playable video/audio, images/SVGs, scrollable code/Markdown/PDF), plus direct full-width **Changes**, Actions, History, and Memory panes.
+- **Finder-Style Files Panel & Direct Changes Pane** — Browse any folder in **List**, **Miller Columns**, or **Grid** views with persistent per-folder navigation, git badges, lazy thumbnails, and single-click live preview (playable video/audio, images/SVGs, scrollable code/Markdown/PDF), plus direct full-width **Changes**, Actions, History, Memory, and **Folder Settings** controls right from each folder's tool strip.
 - **Feynest on Your Phone** — Pair the Feynest iPhone companion directly from **Settings → Phone** by scanning a QR code (off by default; no account or sign-in). Switch workdesks, chat with managers and worker threads, spawn new agents on registered folders, inspect Artifacts and Notes, and answer both chat-native and Task-board `Needs you` questions/approvals end-to-end encrypted between your Mac and iPhone, with one-time approvals and Face ID gating for risky actions.
 - **Usage & Quota Tracking** — Track spend and live 5-hour / 7-day usage windows across Claude, Codex, and Antigravity accounts.
+- **Quiet Surface Design System (v1.0)** — Frozen semantic token system ([`docs/design-system/`](./docs/design-system/README.md)), custom Pebbles icon set, Dark & Light AA-contrast surfaces, canonical UI primitives, and automated CI guardrails for contributors.
 
 ---
 
