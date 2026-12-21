@@ -17,12 +17,25 @@ export function toMobileTaskSummary(task: Task): MobileTaskSummary {
   const partsDone = task.parts.filter((p) => p.state === "done").length;
   const doneWhenChecked = task.doneWhen.filter((d) => d.proof && d.proof.src !== "no").length;
   const openRequests = task.requests.filter((r) => !r.answer).length;
-  const activeAgents = [...new Set(task.tries.filter((tr) => isActive(tr.state)).map((tr) => tr.name).filter(Boolean))];
+  const activeTries = task.tries.filter((tr) => isActive(tr.state));
+  const activeAgents = [...new Set(activeTries.map((tr) => tr.name).filter(Boolean))];
+  const ownerTry = activeTries[activeTries.length - 1] ?? task.tries[task.tries.length - 1];
+  const openReq = task.requests.find((r) => !r.answer);
+  const activePart = task.parts.find((p) => p.state === "doing");
+  const statusSummary = openReq
+    ? clip(openReq.text, 160)
+    : activePart
+      ? clip(activePart.text, 160)
+      : task.report?.summary
+        ? clip(task.report.summary, 160)
+        : undefined;
+  const bodyPreview = task.body?.trim() ? clip(task.body.replace(/\s+/g, " "), 240) : undefined;
   return {
     id: task.id,
     n: task.n,
     workdeskId: task.workdesk,
     title: clip(task.title, 200),
+    ...(bodyPreview ? { bodyPreview } : {}),
     column: col,
     priority: task.priority,
     kind: task.kind,
@@ -32,6 +45,10 @@ export function toMobileTaskSummary(task: Task): MobileTaskSummary {
     doneWhenChecked,
     openRequests,
     activeAgents: activeAgents.slice(0, 6),
+    ...(ownerTry?.terminal ? { ownerTerminalId: ownerTry.terminal } : {}),
+    ...(ownerTry?.name ? { ownerName: clip(ownerTry.name, 80) } : {}),
+    ...(statusSummary ? { statusSummary } : {}),
+    ...(task.created ? { createdAt: task.created } : {}),
     updatedAt: task.updated,
   };
 }

@@ -189,7 +189,13 @@ export const EMPTY_TRANSCRIPT: ChatTranscript = {
   jobs: [],
 };
 
-let assistantSeq = 0;
+/** Deterministic per-transcript ID so replaying events always produces identical message IDs. */
+function nextTranscriptId(messages: readonly ChatMessage[], prefix: "a" | "n"): string {
+  const used = new Set(messages.map((m) => m.id));
+  let seq = 1;
+  while (used.has(`${prefix}${seq}`)) seq++;
+  return `${prefix}${seq}`;
+}
 
 function currentAssistant(t: ChatTranscript): { message: ChatAssistantMessage; index: number } | null {
   const index = t.messages.length - 1;
@@ -204,7 +210,7 @@ function withAssistant(t: ChatTranscript, update: (m: ChatAssistantMessage) => C
     messages[current.index] = update(current.message);
     return { ...t, messages, running: true, ...(t.retry ? { retry: null } : {}) };
   }
-  const fresh: ChatAssistantMessage = { role: "assistant", id: `a${++assistantSeq}`, parts: [], done: false };
+  const fresh: ChatAssistantMessage = { role: "assistant", id: nextTranscriptId(t.messages, "a"), parts: [], done: false };
   return { ...t, messages: [...t.messages, update(fresh)], running: true, ...(t.retry ? { retry: null } : {}) };
 }
 
@@ -289,7 +295,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         compaction: { status: "completed" },
         messages: [
           ...t.messages,
-          { role: "note", id: `n${++assistantSeq}`, kind: "compacted", ...(event.preTokens !== undefined ? { preTokens: event.preTokens } : {}) },
+          { role: "note", id: nextTranscriptId(t.messages, "n"), kind: "compacted", ...(event.preTokens !== undefined ? { preTokens: event.preTokens } : {}) },
         ],
       };
 
@@ -316,7 +322,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         messages[at] = { ...(messages[at] as ChatNoteMessage), text: event.text };
         return { ...t, messages };
       }
-      const note: ChatNoteMessage = { role: "note", id: event.id ?? `n${++assistantSeq}`, kind: "background", ...(event.text ? { text: event.text } : {}) };
+      const note: ChatNoteMessage = { role: "note", id: event.id ?? nextTranscriptId(t.messages, "n"), kind: "background", ...(event.text ? { text: event.text } : {}) };
       // Told once the turn's reply is there: the note goes before it.
       const before = event.afterReply && messages[messages.length - 1]?.role === "assistant" ? messages.length - 1 : messages.length;
       messages.splice(before, 0, note);
@@ -497,7 +503,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       }
       // A turn that produced nothing still ends, and an error says why.
       if (event.outcome !== "success") {
-        const empty: ChatAssistantMessage = settle({ role: "assistant", id: `a${++assistantSeq}`, parts: [], done: false });
+        const empty: ChatAssistantMessage = settle({ role: "assistant", id: nextTranscriptId(t.messages, "a"), parts: [], done: false });
         return { ...t, messages: [...t.messages, empty], running: false, problem, retry: null, approvals: [], questions: survivingQuestions };
       }
       return { ...t, running: false, problem, retry: null, approvals: [], questions: survivingQuestions };

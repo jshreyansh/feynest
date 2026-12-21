@@ -380,6 +380,7 @@ export const en = {
   chat_worker: "worker",
   chat_started_worker: "Started a worker",
   chat_show_on_canvas: "Show on canvas",
+  chat_show_as_tile: "Show as tile",
   chat_subagent_steps: (n: number) => `${n} ${n === 1 ? "step" : "steps"} by its subagent`,
   chat_card_plan: "Plan",
   chat_card_approval: "Approval",

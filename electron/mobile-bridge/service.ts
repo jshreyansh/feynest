@@ -157,6 +157,10 @@ export function workdesksFrom(raw: unknown): WorkdeskRef[] {
           name: typeof tr.name === "string" && tr.name ? tr.name : "Agent",
           agent: (AGENTS as readonly string[]).includes(type) ? (type as MobileAgent) : "terminal",
           chat: tr.chat === true,
+          ...(typeof tr.canChat === "boolean" ? { canChat: tr.canChat } : {}),
+          ...(typeof tr.parentTerminalId === "string" && tr.parentTerminalId ? { parentTerminalId: tr.parentTerminalId } : {}),
+          ...(typeof tr.ptyRunning === "boolean" ? { ptyRunning: tr.ptyRunning } : {}),
+          ...(typeof tr.ptyBusy === "boolean" ? { ptyBusy: tr.ptyBusy } : {}),
           isManager: tr.isManager === true || tr.terminalId === managerId,
           ...(typeof tr.folderId === "string" && tr.folderId ? { folderId: tr.folderId } : {}),
           ...(typeof tr.folderName === "string" && tr.folderName ? { folderName: tr.folderName } : {}),
@@ -186,6 +190,9 @@ export interface MobileServiceDeps {
   managers: () => Promise<unknown>;
   workdesks?: () => Promise<unknown>;
   spawnAgent?: MobileBridgeDeps["spawnAgent"];
+  startChat?: MobileBridgeDeps["startChat"];
+  assignManager?: MobileBridgeDeps["assignManager"];
+  removeManager?: MobileBridgeDeps["removeManager"];
   workdeskTasks?: MobileBridgeDeps["workdeskTasks"];
   taskDetail?: MobileBridgeDeps["taskDetail"];
   workdeskArtifacts?: MobileBridgeDeps["workdeskArtifacts"];
@@ -193,6 +200,9 @@ export interface MobileServiceDeps {
   workdeskNotes?: MobileBridgeDeps["workdeskNotes"];
   taskAsks?: MobileBridgeDeps["taskAsks"];
   answerTaskRequest?: MobileBridgeDeps["answerTaskRequest"];
+  createTask?: MobileBridgeDeps["createTask"];
+  startTask?: MobileBridgeDeps["startTask"];
+  replyTask?: MobileBridgeDeps["replyTask"];
   chat: BridgeChat;
   /** A photo from the phone, saved where the chat's agent can read it. */
   saveAttachment?: MobileBridgeDeps["saveAttachment"];
@@ -213,6 +223,7 @@ export class MobileService {
   private readonly relay: RelayClient;
   private pairing: { code: string; expiresAt: string; link: string } | null = null;
   private refresh: ReturnType<typeof setInterval> | null = null;
+  private workdeskSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: MobileServiceDeps) {
     this.persistence = filePersistence(deps.dir, deps.secrets);
@@ -232,6 +243,9 @@ export class MobileService {
       managers: async () => managersFrom(await deps.managers()),
       ...(deps.workdesks ? { workdesks: async () => workdesksFrom(await deps.workdesks!()) } : {}),
       ...(deps.spawnAgent ? { spawnAgent: deps.spawnAgent } : {}),
+      ...(deps.startChat ? { startChat: deps.startChat } : {}),
+      ...(deps.assignManager ? { assignManager: deps.assignManager } : {}),
+      ...(deps.removeManager ? { removeManager: deps.removeManager } : {}),
       ...(deps.workdeskTasks ? { workdeskTasks: deps.workdeskTasks } : {}),
       ...(deps.taskDetail ? { taskDetail: deps.taskDetail } : {}),
       ...(deps.workdeskArtifacts ? { workdeskArtifacts: deps.workdeskArtifacts } : {}),
@@ -239,6 +253,9 @@ export class MobileService {
       ...(deps.workdeskNotes ? { workdeskNotes: deps.workdeskNotes } : {}),
       ...(deps.taskAsks ? { taskAsks: deps.taskAsks } : {}),
       ...(deps.answerTaskRequest ? { answerTaskRequest: deps.answerTaskRequest } : {}),
+      ...(deps.createTask ? { createTask: deps.createTask } : {}),
+      ...(deps.startTask ? { startTask: deps.startTask } : {}),
+      ...(deps.replyTask ? { replyTask: deps.replyTask } : {}),
       chat: deps.chat,
       ...(deps.saveAttachment ? { saveAttachment: deps.saveAttachment } : {}),
       ...(deps.readImage ? { readImage: deps.readImage } : {}),
@@ -330,9 +347,21 @@ export class MobileService {
     if (this.persistence.enabled()) this.bridge.onTaskChanged(workdeskId, taskId, opts);
   }
 
+  /** Terminals, spawned workers, or manager seat changed on the Mac: push fresh workdesks to phones. */
+  onWorkdesksChanged(): void {
+    if (!this.persistence.enabled()) return;
+    if (this.workdeskSyncTimer) clearTimeout(this.workdeskSyncTimer);
+    this.workdeskSyncTimer = setTimeout(() => {
+      this.workdeskSyncTimer = null;
+      void this.bridge.broadcastWorkdesks().catch(() => {});
+    }, 220);
+  }
+
   async shutdown(): Promise<void> {
     if (this.refresh) clearInterval(this.refresh);
     this.refresh = null;
+    if (this.workdeskSyncTimer) clearTimeout(this.workdeskSyncTimer);
+    this.workdeskSyncTimer = null;
     this.bridge.stop();
     this.pairing = null;
     await this.relay.stop();

@@ -50,6 +50,13 @@ export interface ManagerRef {
   agent: MobileAgent;
   /** In chat mode, so the phone can drive it. */
   chat: boolean;
+  /** Supports Chat mode (so a PTY worker can be moved into Chat mode from the phone). */
+  canChat?: boolean;
+  /** Parent terminal that spawned this worker, when any. */
+  parentTerminalId?: string;
+  /** Live PTY runtime state for terminal-mode workers (chat === false). */
+  ptyRunning?: boolean;
+  ptyBusy?: boolean;
   isManager?: boolean;
   folderId?: string;
   folderName?: string;
@@ -105,6 +112,20 @@ export interface MobileBridgeDeps {
     name?: string;
     prompt?: string;
   }) => Promise<SpawnAgentResult>;
+  /** Wakes an unstarted chat-mode agent, or moves a chat-capable PTY worker into Chat mode. */
+  startChat?: (terminalId: string) => Promise<{ ok: true } | { ok: false; refusal?: MobileRefusal; detail?: string }>;
+  /** Seats an existing agent or starts a new agent as the workdesk manager. */
+  assignManager?: (req: {
+    workdeskId: string;
+    terminalId?: string;
+    folderId?: string;
+    agent?: MobileSpawnableAgent;
+    name?: string;
+  }) => Promise<SpawnAgentResult>;
+  /** Clears the workdesk manager seat (leaving agents running). */
+  removeManager?: (req: {
+    workdeskId: string;
+  }) => Promise<{ ok: true } | { ok: false; refusal?: MobileRefusal; detail?: string }>;
   /** Tasks belonging to a workdesk. */
   workdeskTasks?: (workdeskId: string) => MobileTaskSummary[];
   /** Full task detail for one task on a workdesk. */
@@ -122,6 +143,24 @@ export interface MobileBridgeDeps {
     workdeskId: string;
     taskId: string;
     requestId: string;
+    text: string;
+  }) => Promise<{ ok: true; task?: MobileTaskDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  /** Creates a new task on a registered workdesk. */
+  createTask?: (req: {
+    workdeskId: string;
+    title: string;
+    body?: string;
+  }) => Promise<{ ok: true; task: MobileTaskDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  /** Starts / hands over a task to the workdesk manager (or chosen terminal). */
+  startTask?: (req: {
+    workdeskId: string;
+    taskId: string;
+    terminalId: string;
+  }) => Promise<{ ok: true; task?: MobileTaskDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  /** Posts a user reply onto a task thread (and delivers it to the active agent). */
+  replyTask?: (req: {
+    workdeskId: string;
+    taskId: string;
     text: string;
   }) => Promise<{ ok: true; task?: MobileTaskDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
   chat: BridgeChat;
@@ -345,7 +384,8 @@ export class MobileBridge {
   }
 
   private toMobileThread(m: ManagerRef, asks: readonly OpenAsk[]): MobileThread {
-    const running = m.chat && this.deps.chat.running(m.terminalId);
+    const running = m.chat ? this.deps.chat.running(m.terminalId) : m.ptyRunning === true;
+    const busy = m.chat ? (running && this.deps.chat.busy(m.terminalId)) : m.ptyBusy === true;
     const transcript = m.chat ? this.deps.chat.transcript(m.terminalId) : null;
     const last = transcript ? lastAssistantText(transcript) : null;
     const lastAt = transcript ? lastTranscriptAt(transcript) : null;
@@ -357,16 +397,29 @@ export class MobileBridge {
       workdeskName: m.workdeskName,
       ...(m.folderId ? { folderId: m.folderId } : {}),
       ...(m.folderName ? { folderName: m.folderName } : {}),
+      ...(m.parentTerminalId ? { parentTerminalId: m.parentTerminalId } : {}),
       name: m.name,
       agent: m.agent,
       isManager: m.isManager === true,
       chat: m.chat,
+      ...(m.canChat !== undefined ? { canChat: m.canChat } : {}),
       running,
-      busy: running && this.deps.chat.busy(m.terminalId),
+      busy,
       openAsks: chatAskCount + taskAskCount,
       ...(last ? { lastReply: clip(last, 160) } : {}),
       ...(lastAt ? { lastAt } : {}),
     };
+  }
+
+  /** Pushes the freshest workdesk + thread + manager snapshot to every paired phone. */
+  async broadcastWorkdesks(): Promise<void> {
+    if (this.deps.devices.list().length === 0) return;
+    const [managers, workdesks] = await Promise.all([
+      this.managerList(),
+      this.deps.workdesks ? this.workdeskList() : Promise.resolve(null),
+    ]);
+    this.tellAll({ type: "managers", managers }, true);
+    if (workdesks) this.tellAll({ type: "workdesks", workdesks }, true);
   }
 
   async managerList(): Promise<MobileManager[]> {
@@ -492,6 +545,77 @@ export class MobileBridge {
         this.tellAll({ type: "workdesks", workdesks: await this.workdeskList() });
         return this.ok(device, seq);
       }
+      case "start_chat": {
+        if (!this.deps.startChat) return this.refuse(device, seq, "unsupported");
+        const m = await this.manager(cmd.terminalId);
+        if (!m) return this.refuse(device, seq, "unknown_manager");
+        const started = await this.deps.startChat(m.terminalId);
+        if (!started.ok) return this.refuse(device, seq, started.refusal ?? "failed", started.detail);
+        await this.refreshManagers();
+        const updated = this.managerCache.get(m.terminalId) ?? { ...m, chat: true };
+        const transcript = this.deps.chat.transcript(updated.terminalId);
+        const running = this.deps.chat.running(updated.terminalId) && this.deps.chat.busy(updated.terminalId);
+        const asks = this.asksFor(new Set([updated.terminalId]));
+        this.tell(device, {
+          type: "thread",
+          terminalId: updated.terminalId,
+          messages: transcript ? threadMessages(transcript, this.shots.get(updated.terminalId)) : [],
+          running,
+          asks,
+          activity: this.activity(updated.terminalId),
+        });
+        await this.broadcastWorkdesks();
+        return this.ok(device, seq);
+      }
+      case "assign_manager": {
+        if (!this.deps.assignManager) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (cmd.terminalId !== undefined && (typeof cmd.terminalId !== "string" || cmd.terminalId.length > MOBILE_LIMITS.maxIdChars)) {
+          return this.refuse(device, seq, "malformed");
+        }
+        if (cmd.folderId !== undefined && (typeof cmd.folderId !== "string" || cmd.folderId.length > MOBILE_LIMITS.maxIdChars)) {
+          return this.refuse(device, seq, "malformed");
+        }
+        if (cmd.agent !== undefined && (typeof cmd.agent !== "string" || !SPAWNABLE_AGENTS.has(cmd.agent))) {
+          return this.refuse(device, seq, "malformed");
+        }
+        if (cmd.name !== undefined && (typeof cmd.name !== "string" || cmd.name.length > 80)) {
+          return this.refuse(device, seq, "malformed");
+        }
+        if (!cmd.terminalId && !cmd.agent) return this.refuse(device, seq, "malformed");
+        await this.refreshManagers();
+        const wd = this.workdeskCache.get(cmd.workdeskId);
+        if (!wd) return this.refuse(device, seq, "unknown_workdesk");
+        if (cmd.folderId && !wd.folders.some((f) => f.folderId === cmd.folderId)) {
+          return this.refuse(device, seq, "unknown_folder");
+        }
+        if (cmd.terminalId && !wd.threads.some((t) => t.terminalId === cmd.terminalId)) {
+          return this.refuse(device, seq, "unknown_manager");
+        }
+        const assigned = await this.deps.assignManager({
+          workdeskId: cmd.workdeskId,
+          ...(cmd.terminalId ? { terminalId: cmd.terminalId } : {}),
+          ...(cmd.folderId ? { folderId: cmd.folderId } : {}),
+          ...(cmd.agent ? { agent: cmd.agent as MobileSpawnableAgent } : {}),
+          ...(cmd.name?.trim() ? { name: cmd.name.trim().slice(0, 60) } : {}),
+        });
+        if (!assigned.ok) return this.refuse(device, seq, assigned.refusal, assigned.detail);
+        this.managerCache.set(assigned.thread.terminalId, { ...assigned.thread, isManager: true });
+        const thread = this.toMobileThread({ ...assigned.thread, isManager: true }, this.deps.chat.openAsks());
+        this.tellAll({ type: "manager_assigned", workdeskId: cmd.workdeskId, thread });
+        await this.broadcastWorkdesks();
+        return this.ok(device, seq);
+      }
+      case "remove_manager": {
+        if (!this.deps.removeManager) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        await this.refreshManagers();
+        if (!this.workdeskCache.has(cmd.workdeskId)) return this.refuse(device, seq, "unknown_workdesk");
+        const removed = await this.deps.removeManager({ workdeskId: cmd.workdeskId });
+        if (!removed.ok) return this.refuse(device, seq, removed.refusal ?? "failed", removed.detail);
+        await this.broadcastWorkdesks();
+        return this.ok(device, seq);
+      }
       case "list_tasks": {
         if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
         const tasks = this.deps.workdeskTasks?.(cmd.workdeskId) ?? [];
@@ -504,6 +628,57 @@ export class MobileBridge {
         const task = this.deps.taskDetail?.(cmd.workdeskId, cmd.taskId) ?? null;
         if (!task) return this.refuse(device, seq, "unknown_task");
         this.tell(device, { type: "task", workdeskId: cmd.workdeskId, task });
+        return this.ok(device, seq);
+      }
+      case "create_task": {
+        if (!this.deps.createTask) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.title !== "string" || !cmd.title.trim()) return this.refuse(device, seq, "malformed");
+        if (cmd.title.length > 300) return this.refuse(device, seq, "too_long");
+        if (cmd.body !== undefined && (typeof cmd.body !== "string" || cmd.body.length > MOBILE_LIMITS.maxTextChars)) {
+          return this.refuse(device, seq, typeof cmd.body === "string" ? "too_long" : "malformed");
+        }
+        await this.refreshManagers();
+        if (!this.workdeskCache.has(cmd.workdeskId)) return this.refuse(device, seq, "unknown_workdesk");
+        const created = await this.deps.createTask({
+          workdeskId: cmd.workdeskId,
+          title: cmd.title.trim().slice(0, 200),
+          ...(cmd.body?.trim() ? { body: cmd.body.trim() } : {}),
+        });
+        if (!created.ok) return this.refuse(device, seq, created.refusal, created.detail);
+        this.broadcastTaskUpdate(cmd.workdeskId, created.task.id, created.task);
+        return this.ok(device, seq);
+      }
+      case "start_task": {
+        if (!this.deps.startTask) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.taskId !== "string" || cmd.taskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (cmd.terminalId !== undefined && (typeof cmd.terminalId !== "string" || cmd.terminalId.length > MOBILE_LIMITS.maxIdChars)) {
+          return this.refuse(device, seq, "malformed");
+        }
+        await this.refreshManagers();
+        const wd = this.workdeskCache.get(cmd.workdeskId);
+        if (!wd) return this.refuse(device, seq, "unknown_workdesk");
+        const targetTerminal = cmd.terminalId ?? wd.managerId ?? wd.threads.find((t) => t.chat)?.terminalId ?? null;
+        if (!targetTerminal || !this.managerCache.has(targetTerminal)) return this.refuse(device, seq, "unknown_manager");
+        const started = await this.deps.startTask({ workdeskId: cmd.workdeskId, taskId: cmd.taskId, terminalId: targetTerminal });
+        if (!started.ok) return this.refuse(device, seq, started.refusal, started.detail);
+        this.broadcastTaskUpdate(cmd.workdeskId, cmd.taskId, started.task);
+        return this.ok(device, seq);
+      }
+      case "reply_task": {
+        if (!this.deps.replyTask) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.taskId !== "string" || cmd.taskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.text !== "string" || !cmd.text.trim()) return this.refuse(device, seq, "malformed");
+        if (cmd.text.length > MOBILE_LIMITS.maxTextChars) return this.refuse(device, seq, "too_long");
+        const replied = await this.deps.replyTask({
+          workdeskId: cmd.workdeskId,
+          taskId: cmd.taskId,
+          text: cmd.text.trim().slice(0, 4_000),
+        });
+        if (!replied.ok) return this.refuse(device, seq, replied.refusal, replied.detail);
+        this.broadcastTaskUpdate(cmd.workdeskId, cmd.taskId, replied.task);
         return this.ok(device, seq);
       }
       case "list_artifacts": {
@@ -553,7 +728,26 @@ export class MobileBridge {
       case "open_chat": {
         const m = await this.manager(cmd.terminalId);
         if (!m) return this.refuse(device, seq, "unknown_manager");
-        if (!m.chat) return this.refuse(device, seq, "not_a_chat");
+        if (!m.chat) {
+          // PTY terminal worker: return a clean empty thread snapshot so the phone can show
+          // its live status and offer 1-tap "Open in Chat mode" instead of an error toast.
+          const asks = this.asksFor(new Set([m.terminalId]));
+          this.tell(device, {
+            type: "thread",
+            terminalId: m.terminalId,
+            messages: [],
+            running: m.ptyBusy === true,
+            asks,
+            activity: this.activity(m.terminalId),
+          });
+          return this.ok(device, seq);
+        }
+        // Auto-wake dormant chat agents (like an inactive workdesk's manager) on open,
+        // matching desktop Feynest's ensureManagerChat behavior so history hydrates immediately.
+        if (!this.deps.chat.running(m.terminalId) && this.deps.startChat) {
+          const woke = await this.deps.startChat(m.terminalId).catch(() => ({ ok: false as const }));
+          if (woke.ok) void this.broadcastWorkdesks().catch(() => {});
+        }
         const transcript = this.deps.chat.transcript(m.terminalId);
         const running = this.deps.chat.running(m.terminalId) && this.deps.chat.busy(m.terminalId);
         const asks = this.asksFor(new Set([m.terminalId]));
@@ -584,7 +778,15 @@ export class MobileBridge {
         // A photo can go on its own; otherwise there must be words.
         if (typeof cmd.text !== "string" || (!cmd.text.trim() && !pictures?.length)) return this.refuse(device, seq, "malformed");
         if (cmd.text.length > MOBILE_LIMITS.maxTextChars) return this.refuse(device, seq, "too_long");
-        if (!this.deps.chat.running(m.terminalId)) return this.refuse(device, seq, "not_running");
+        if (!this.deps.chat.running(m.terminalId)) {
+          // Auto-wake dormant chat agents (e.g. an inactive workdesk's manager like Content Factory).
+          if (!this.deps.startChat) return this.refuse(device, seq, "not_running");
+          const woke = await this.deps.startChat(m.terminalId);
+          if (!woke.ok || !this.deps.chat.running(m.terminalId)) {
+            return this.refuse(device, seq, woke.ok ? "not_running" : (woke.refusal ?? "not_running"), woke.ok ? undefined : woke.detail);
+          }
+          void this.broadcastWorkdesks().catch(() => {});
+        }
         const attachments: ChatAttachment[] = [];
         if (pictures?.length) {
           if (!this.deps.saveAttachment) return this.refuse(device, seq, "failed");
@@ -762,11 +964,25 @@ export class MobileBridge {
         }
         return;
       }
+      case "tool_result":
+        this.markLive(terminalId);
+        // When a manager spawns a worker, immediately sync workdesks so the phone sees the new agent right away.
+        if (event.toolCallId) {
+          const transcript = this.deps.chat.transcript(terminalId);
+          const last = transcript?.messages.at(-1);
+          const toolPart =
+            last?.role === "assistant"
+              ? last.parts.find((p) => p.type === "tool" && p.key === event.toolCallId)
+              : undefined;
+          if (toolPart?.type === "tool" && /spawn_(?:terminal|worker)$/.test(toolPart.name)) {
+            void this.broadcastWorkdesks().catch(() => {});
+          }
+        }
+        return;
       case "block_start":
       case "thinking_delta":
       case "tool_input_delta":
       case "block_done":
-      case "tool_result":
       case "subagent_activity":
       case "started":
         this.markLive(terminalId);

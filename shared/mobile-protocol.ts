@@ -93,6 +93,10 @@ export interface MobileThread {
   isManager: boolean;
   /** A chat-mode agent: the phone can read and write it. */
   chat: boolean;
+  /** Whether this agent supports Chat mode (can be switched from Terminal → Chat). */
+  canChat?: boolean;
+  /** Terminal id of the manager/agent that spawned this worker, when applicable. */
+  parentTerminalId?: string;
   running: boolean;
   busy: boolean;
   /** Questions and permissions it is waiting on. */
@@ -119,6 +123,7 @@ export interface MobileTaskSummary {
   n: number;
   workdeskId: string;
   title: string;
+  bodyPreview?: string;
   column: string;
   priority: string;
   kind: string;
@@ -128,6 +133,11 @@ export interface MobileTaskSummary {
   doneWhenChecked: number;
   openRequests: number;
   activeAgents: string[];
+  /** Terminal ID of the active or most recent agent try on this task, for 1-tap Jump to Chat. */
+  ownerTerminalId?: string;
+  ownerName?: string;
+  statusSummary?: string;
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -297,8 +307,23 @@ export type MobileCommand =
       name?: string;
       prompt?: string;
     }
+  | { type: "start_chat"; terminalId: string }
+  | {
+      type: "assign_manager";
+      workdeskId: string;
+      /** Seat an existing agent on this workdesk as manager. */
+      terminalId?: string;
+      /** Or start a brand-new manager agent in this folder (defaults to primary folder). */
+      folderId?: string;
+      agent?: MobileSpawnableAgent;
+      name?: string;
+    }
+  | { type: "remove_manager"; workdeskId: string }
   | { type: "list_tasks"; workdeskId: string }
   | { type: "get_task"; workdeskId: string; taskId: string }
+  | { type: "create_task"; workdeskId: string; title: string; body?: string }
+  | { type: "start_task"; workdeskId: string; taskId: string; terminalId?: string }
+  | { type: "reply_task"; workdeskId: string; taskId: string; text: string; via: Via }
   | { type: "list_artifacts"; workdeskId: string }
   | { type: "get_artifact_preview"; workdeskId: string; key: string; theme?: "dark" | "light" }
   | { type: "list_notes"; workdeskId: string }
@@ -378,6 +403,7 @@ export type MobileEvent =
   | { type: "managers"; managers: MobileManager[] }
   | { type: "workdesks"; workdesks: MobileWorkdesk[] }
   | { type: "agent_spawned"; workdeskId: string; thread: MobileThread }
+  | { type: "manager_assigned"; workdeskId: string; thread: MobileThread }
   | { type: "tasks"; workdeskId: string; tasks: MobileTaskSummary[] }
   | { type: "task"; workdeskId: string; task: MobileTaskDetail }
   | { type: "artifacts"; workdeskId: string; artifacts: MobileArtifactSummary[] }

@@ -3,9 +3,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Crown,
   FileText,
   Layers,
   ListChecks,
+  MoreHorizontal,
   Plus,
   Search,
   Settings,
@@ -60,6 +62,7 @@ export function WorkdeskPushDrawer({
   onOpenChange,
   onSelectThread,
   onOpenSpawn,
+  onManageManager,
   onOpenHub,
   onOpenSettings,
   children,
@@ -69,6 +72,7 @@ export function WorkdeskPushDrawer({
   onOpenChange: (next: boolean) => void;
   onSelectThread: (terminalId: string) => void;
   onOpenSpawn: (workdeskId: string) => void;
+  onManageManager?: (workdeskId: string) => void;
   onOpenHub: (workdeskId: string, tab: WorkdeskHubTab) => void;
   onOpenSettings: () => void;
   children: React.ReactNode;
@@ -176,6 +180,14 @@ export function WorkdeskPushDrawer({
               onOpenChange(false);
               onOpenSpawn(wdId);
             }}
+            onManageManager={
+              onManageManager
+                ? (wdId) => {
+                    onOpenChange(false);
+                    onManageManager(wdId);
+                  }
+                : undefined
+            }
             onOpenHub={(wdId, tab) => {
               onOpenChange(false);
               onOpenHub(wdId, tab);
@@ -226,6 +238,7 @@ function WorkdeskSidebar({
   onClose,
   onSelectThread,
   onOpenSpawn,
+  onManageManager,
   onOpenHub,
   onOpenSettings,
 }: {
@@ -234,6 +247,7 @@ function WorkdeskSidebar({
   onClose: () => void;
   onSelectThread: (terminalId: string) => void;
   onOpenSpawn: (workdeskId: string) => void;
+  onManageManager?: (workdeskId: string) => void;
   onOpenHub: (workdeskId: string, tab: WorkdeskHubTab) => void;
   onOpenSettings: () => void;
 }) {
@@ -475,8 +489,8 @@ function WorkdeskSidebar({
             </View>
           ) : (
             <>
-              {/* ── #1 PINNED WORKDESK MANAGER CARD (Signature Monochrome Elevation) ── */}
-              {managerThread && (
+              {/* ── #1 PINNED WORKDESK MANAGER CARD (or Assign Manager CTA when none is seated) ── */}
+              {managerThread ? (
                 <ManagerCard
                   thread={managerThread}
                   selected={managerThread.terminalId === currentTerminalId}
@@ -485,8 +499,55 @@ function WorkdeskSidebar({
                     onSelectThread(managerThread.terminalId);
                     onClose();
                   }}
+                  onManage={
+                    onManageManager
+                      ? () => {
+                          void Haptics.selectionAsync();
+                          onManageManager(activeWorkdesk.workdeskId);
+                        }
+                      : undefined
+                  }
                 />
-              )}
+              ) : onManageManager ? (
+                <Pressable
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    onManageManager(activeWorkdesk.workdeskId);
+                  }}
+                  style={({ pressed }) => [
+                    styles.managerCard,
+                    squircle(20),
+                    {
+                      backgroundColor: dark ? "#121215" : "rgba(255,255,255,0.84)",
+                      borderColor: c.borderSubtle,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                    !dark && styles.lightCardShadow,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Assign workdesk manager"
+                >
+                  <View style={styles.managerTop}>
+                    <View
+                      style={[
+                        styles.assignMark,
+                        squircle(12),
+                        { backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)" },
+                      ]}
+                    >
+                      <Crown size={17} color={c.text} strokeWidth={2} />
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={[styles.managerTitle, { color: c.text }]}>Assign manager</Text>
+                      <Text style={[styles.managerSub, { color: c.textMuted }]} numberOfLines={1}>
+                        Pick an agent or start a new one
+                      </Text>
+                    </View>
+                    <ChevronRight size={16} color={c.textMuted} />
+                  </View>
+                </Pressable>
+              ) : null}
 
               {/* ── #2 COMPACT 1-ROW NEEDS YOU STRIP (Fixed height even with 5+ waiting agents) ── */}
               {allWaitingThreads.length > 0 && (
@@ -791,15 +852,26 @@ function ManagerCard({
   thread,
   selected,
   onPress,
+  onManage,
 }: {
   thread: MobileThread;
   selected: boolean;
   onPress: () => void;
+  onManage?: () => void;
 }) {
   const { c, dark } = useTheme();
   const title = cleanManagerName(thread.name);
-  const snippet = thread.lastReply ? stripMarkdown(thread.lastReply) : "Workdesk command & coordination";
+  const snippet = thread.lastReply
+    ? stripMarkdown(thread.lastReply)
+    : !thread.running
+      ? "Tap to start this workdesk manager"
+      : "Workdesk command & coordination";
   const needs = thread.openAsks > 0;
+  const subLabel = thread.busy
+    ? `${agentLabel(thread.agent)} · Working…`
+    : !thread.running
+      ? `${agentLabel(thread.agent)} · Tap to start`
+      : agentLabel(thread.agent);
 
   return (
     <Pressable
@@ -862,9 +934,26 @@ function ManagerCard({
                 {needs ? "Needs you" : "Manager"}
               </Text>
             </View>
+            {onManage && (
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onManage();
+                }}
+                hitSlop={8}
+                accessibilityLabel="Manage workdesk manager"
+                style={({ pressed }) => [
+                  styles.manageMoreBtn,
+                  squircle(8),
+                  { opacity: pressed ? 0.55 : 0.78 },
+                ]}
+              >
+                <MoreHorizontal size={15} color={c.textSecondary} />
+              </Pressable>
+            )}
           </View>
           <Text style={[styles.managerSub, { color: thread.busy ? c.text : c.textMuted }]} numberOfLines={1}>
-            {thread.busy ? `${agentLabel(thread.agent)} · Working…` : agentLabel(thread.agent)}
+            {subLabel}
           </Text>
         </View>
       </View>
@@ -981,8 +1070,12 @@ function ThreadRow({
           {needs
             ? "Needs your reply"
             : thread.busy
-              ? "Working…"
-              : thread.folderName || agentLabel(thread.agent)}
+              ? thread.chat
+                ? "Working…"
+                : "Working in terminal"
+              : !thread.chat && thread.running
+                ? "Running in terminal"
+                : thread.folderName || agentLabel(thread.agent)}
         </Text>
       </View>
       {needs && <View style={[styles.needsDot, { backgroundColor: c.text }]} />}
@@ -1090,10 +1183,12 @@ const styles = StyleSheet.create({
   },
   managerTop: { flexDirection: "row", alignItems: "center", gap: 12 },
   managerMarkWrap: { width: 38, height: 36, alignItems: "center", justifyContent: "center" },
-  managerTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  managerTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   managerTitle: { flex: 1, fontSize: 16, fontWeight: "600", letterSpacing: -0.3 },
   managerPill: { paddingHorizontal: 7, paddingVertical: 2.5 },
   managerPillText: { fontSize: 10.5, fontWeight: "600", letterSpacing: 0.1 },
+  manageMoreBtn: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
+  assignMark: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
   managerSub: { fontSize: 12.5, fontWeight: "500" },
   managerSnippet: { fontSize: 13, lineHeight: 18.5 },
   needsWrap: { gap: 6 },

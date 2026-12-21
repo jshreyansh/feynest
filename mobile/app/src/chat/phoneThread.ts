@@ -1,6 +1,7 @@
 import type { ChatMessage, ChatPart } from "../../../../shared/chat-transcript";
 import type { MobileAsk } from "../../../../shared/mobile-protocol";
 import { askedView, isAskedTool, withoutAnswerEchoes, type AskedView } from "../../../../src/toolbar/chat/askedModel";
+import { spawnedTerminalId, workerSpawn } from "../../../../src/toolbar/chat/threadMessages";
 import { currentPhase, toolPhase, type Phase } from "../../../../src/toolbar/chat/workingPhase";
 import { turnStartedAt } from "../../../../src/toolbar/chat/workingModel";
 import type { ChatView, PendingSend } from "../link/macLink";
@@ -42,11 +43,22 @@ export interface WorkSummary {
   label: string;
 }
 
+export interface WorkerCardData {
+  readonly key: string;
+  readonly agent: string | null;
+  readonly title: string;
+  readonly terminalId: string | null;
+  readonly status: "running" | "done" | "error";
+  readonly error?: string;
+}
+
 export type PhonePart =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "data-work"; readonly data: WorkSummary }
   /** Answered interactive question tool call, rendered inline inside the turn just like Desktop. */
   | { readonly type: "data-asked"; readonly data: { readonly key: string; readonly view: AskedView } }
+  /** A worker spawned by this agent (spawn_terminal / spawn_worker), with 1-tap Show agent. */
+  | { readonly type: "data-worker"; readonly data: WorkerCardData }
   /** A picture the Mac names by ref; the screen fetches it. */
   | { readonly type: "data-picture"; readonly data: { readonly ref: string } }
   /** A picture on this phone that's on its way (a file:// uri, which assistant-ui's own image part won't take). */
@@ -208,9 +220,13 @@ function workLabel(steps: Step[], running: boolean): string {
  * along the way and goes with the work. Pictures stay with the reply.
  */
 function assistantParts(parts: readonly AnyPart[], running: boolean): PhonePart[] {
+  const isInlineCardTool = (p: AnyPart) => {
+    if (p.type !== "tool") return false;
+    return isAskedTool(p.name) || !!workerSpawn(p.name, inputOf(p));
+  };
   let lastWork = -1;
   parts.forEach((p, i) => {
-    if ((p.type === "tool" && !isAskedTool(p.name)) || p.type === "thinking") lastWork = i;
+    if ((p.type === "tool" && !isInlineCardTool(p)) || p.type === "thinking") lastWork = i;
   });
   // A thought still being had while words stream after it: the words are the reply.
   const steps: Step[] = [];
@@ -222,9 +238,26 @@ function assistantParts(parts: readonly AnyPart[], running: boolean): PhonePart[
       return;
     }
     if (p.type === "tool") {
+      const inp = inputOf(p);
       if (isAskedTool(p.name)) {
-        const asked = askedView(p.name, inputOf(p), p.output);
+        const asked = askedView(p.name, inp, p.output);
         if (asked?.settled) reply.push({ type: "data-asked", data: { key: p.key, view: asked } });
+        return;
+      }
+      const spawn = workerSpawn(p.name, inp);
+      if (spawn) {
+        const tid = spawnedTerminalId(p.output);
+        reply.push({
+          type: "data-worker",
+          data: {
+            key: p.key,
+            agent: spawn.agent,
+            title: spawn.title,
+            terminalId: tid,
+            status: p.status,
+            ...(p.status === "error" && p.output ? { error: oneLine(p.output, 160) ?? undefined } : {}),
+          },
+        });
         return;
       }
       return void steps.push(toolStep(p));
@@ -237,7 +270,8 @@ function assistantParts(parts: readonly AnyPart[], running: boolean): PhonePart[
     if (i < lastWork) steps.push({ kind: "said", key: p.key, text: p.text });
     else reply.push({ type: "text", text: p.text });
   });
-  const workRunning = running && !reply.some((r) => r.type === "text" || r.type === "data-asked");
+  // Only consider work settled when final reply text begins (not merely because an Asked or Worker card appeared mid-turn).
+  const workRunning = running && !reply.some((r) => r.type === "text");
   return steps.length ? [{ type: "data-work", data: { steps, running: workRunning, label: workLabel(steps, workRunning) } }, ...reply] : reply;
 }
 

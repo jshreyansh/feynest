@@ -4911,6 +4911,11 @@ function setupIpc() {
     if (!isMainWindowSender(event) || typeof deviceId !== "string") return null;
     return mobileService?.removeDevice(deviceId) ?? null;
   });
+  ipcMain.on("mobile:workdesks-changed", (event) => {
+    if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) {
+      mobileService?.onWorkdesksChanged();
+    }
+  });
 
   // A picture, video, sound or PDF pasted or dropped from outside: saved in
   // one of this workdesk's folders (workdesk-media.ts), then shown as a file tile.
@@ -7766,6 +7771,30 @@ app.whenReady().then(async () => {
         );
         return res ?? { ok: false, refusal: "failed" };
       },
+      startChat: async (terminalId) => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
+        const res = await win.webContents.executeJavaScript(
+          `window.__tcApi?.mobileStartChat?.(${JSON.stringify(terminalId)}) ?? { ok: false, refusal: "unsupported" }`,
+        );
+        return res ?? { ok: false, refusal: "failed" };
+      },
+      assignManager: async (req) => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
+        const res = await win.webContents.executeJavaScript(
+          `window.__tcApi?.mobileAssignManager?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
+        );
+        return res ?? { ok: false, refusal: "failed" };
+      },
+      removeManager: async (req) => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
+        const res = await win.webContents.executeJavaScript(
+          `window.__tcApi?.mobileRemoveManager?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
+        );
+        return res ?? { ok: false, refusal: "failed" };
+      },
       workdeskTasks: (workdeskId) => sortMobileTasks(taskStore.list(workdeskId).map(toMobileTaskSummary)),
       taskDetail: (workdeskId, taskId) => {
         const found = taskStore.find(workdeskId, taskId);
@@ -7820,6 +7849,40 @@ app.whenReady().then(async () => {
           return { ok: true, task: toMobileTaskDetail(saved) };
         } catch (err) {
           const detail = err instanceof Error ? err.message : "Couldn't submit answer.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      createTask: async ({ workdeskId, title, body }) => {
+        try {
+          const created = taskStore.create(workdeskId, { title, body: body ?? "" }, "user");
+          return { ok: true, task: toMobileTaskDetail(created) };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't create task.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      startTask: async ({ workdeskId, taskId, terminalId }) => {
+        try {
+          const res = await taskRunner.handOver({
+            workdesk: workdeskId,
+            id: taskId,
+            terminal: terminalId,
+            how: "queue",
+            elsewhere: true,
+            by: "user",
+          });
+          return { ok: true, task: toMobileTaskDetail(res.task) };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't start task.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      replyTask: async ({ workdeskId, taskId, text }) => {
+        try {
+          const saved = await taskRunner.say(workdeskId, taskId, text, "user", "You");
+          return { ok: true, task: toMobileTaskDetail(saved) };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't send task reply.";
           return { ok: false, refusal: "failed", detail };
         }
       },

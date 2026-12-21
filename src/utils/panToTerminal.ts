@@ -18,6 +18,7 @@ import {
 } from "../stores/tileDimensionsStore";
 import { recordRenderDiagnostic } from "../terminal/renderDiagnostics";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { useCanvasPageStore } from "../stores/canvasPageStore";
 
 interface PanToTerminalOptions {
   immediate?: boolean;
@@ -29,10 +30,18 @@ interface PanToTerminalOptions {
 /** Explicit Show on canvas actions must uncover the canvas before moving it. */
 export function showTerminalOnCanvas(terminalId: string, opts?: PanToTerminalOptions): void {
   if (!findTerminal(terminalId)) return;
+  useCanvasPageStore.getState().close();
   if (useWorkdeskViewStore.getState().mode !== "canvas") {
     useWorkdeskViewStore.getState().setMode("canvas");
   }
   panToTerminal(terminalId, opts);
+}
+
+/** Opens the workdesk in Grid view with this terminal's tab focused. */
+export function showTerminalInGrid(terminalId: string): void {
+  if (!findTerminal(terminalId)) return;
+  useCanvasPageStore.getState().close();
+  useWorkdeskViewStore.getState().showGrid({ kind: "terminal", id: terminalId });
 }
 
 export interface FlyToBoundsOptions {

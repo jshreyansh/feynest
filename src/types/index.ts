@@ -1942,6 +1942,7 @@ export interface FeynestAPI {
     startPairing: () => Promise<MobileStatus | null>;
     cancelPairing: () => Promise<MobileStatus | null>;
     removeDevice: (deviceId: string) => Promise<MobileStatus | null>;
+    notifyWorkdesksChanged?: () => void;
     onChange: (callback: (status: MobileStatus) => void) => () => void;
   };
   notch?: {

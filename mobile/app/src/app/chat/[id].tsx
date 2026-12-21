@@ -1,9 +1,9 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
-import { ArrowDown, Check, Copy, PanelLeft, RotateCw, Trash2 } from "lucide-react-native";
+import { ArrowDown, ArrowUpRight, Check, Copy, ListChecks, MessageSquare, PanelLeft, RotateCw, Trash2, X } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, FlatList, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, {
@@ -19,7 +19,8 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { liveStatus, phoneMessages, type PhoneMessage, type WorkSummary } from "../../chat/phoneThread";
 import { macLink, useLink } from "../../link/app";
 import type { ChatView, OutPicture } from "../../link/macLink";
-import { AgentOrb, DeliveryReceipt, ExpandableUserText, ThinkingPill, TypingDots } from "../../ui/ChatMotion";
+import { AgentLogo } from "../../ui/AgentLogo";
+import { AgentOrb, DeliveryReceipt, ExpandableContent, ExpandableUserText, ThinkingPill, TypingDots } from "../../ui/ChatMotion";
 import { GlassSurface, squircle } from "../../ui/Glass";
 import { Markdown } from "../../ui/Markdown";
 import { Notice } from "../../ui/Notice";
@@ -28,8 +29,9 @@ import { AgentContextSheet } from "../../ui/chat/AgentContextSheet";
 import { Composer } from "../../ui/chat/Composer";
 import { Dock, type TrayMode } from "../../ui/chat/Dock";
 import { Picture } from "../../ui/chat/Picture";
-import { WorkRow } from "../../ui/chat/Work";
-import { cleanManagerName, type, useTheme } from "../../ui/theme";
+import { StepsSheet, WorkRow } from "../../ui/chat/Work";
+import { agentLabel, cleanManagerName, type, useTheme } from "../../ui/theme";
+import { ManageManagerSheet } from "../../ui/workdesk/ManageManagerSheet";
 import { SpawnAgentSheet } from "../../ui/workdesk/SpawnAgentSheet";
 import { WorkdeskPushDrawer, type WorkdeskHubTab } from "../../ui/workdesk/WorkdeskDrawer";
 import { WorkdeskHubSheet } from "../../ui/workdesk/WorkdeskHubSheets";
@@ -51,11 +53,12 @@ interface ListEntry {
  * - Smooth shimmer ChatSkeleton while hydrating (never blank or plain "Loading...")
  */
 export default function ChatScreen() {
-  const { id, voice, openDrawer, openHub, openTray } = useLocalSearchParams<{
+  const { id, voice, openDrawer, openHub, openTaskId, openTray } = useLocalSearchParams<{
     id: string;
     voice?: string;
     openDrawer?: string;
     openHub?: string;
+    openTaskId?: string;
     openTray?: string;
   }>();
   const terminalId = String(id);
@@ -87,6 +90,7 @@ export default function ChatScreen() {
           agent: m.agent,
           isManager: true,
           chat: m.chat,
+          canChat: m.chat || m.agent !== "terminal",
           running: m.running,
           busy: m.busy,
           openAsks: m.openAsks,
@@ -130,7 +134,10 @@ export default function ChatScreen() {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(false);
   const [spawnWorkdeskId, setSpawnWorkdeskId] = useState<string | null>(null);
+  const [manageManagerWorkdeskId, setManageManagerWorkdeskId] = useState<string | null>(null);
+  const [switchingToChat, setSwitchingToChat] = useState(false);
   const [hubState, setHubState] = useState<{ workdeskId: string; tab: WorkdeskHubTab; taskId?: string | null } | null>(null);
   const [trayMode, setTrayMode] = useState<TrayMode>("closed");
   const [composerFocused, setComposerFocused] = useState(false);
@@ -152,7 +159,10 @@ export default function ChatScreen() {
       setDrawerOpen(false);
       setHubState(null);
       setContextOpen(false);
+      setStepsOpen(false);
       setSpawnWorkdeskId(null);
+      setManageManagerWorkdeskId(null);
+      setSwitchingToChat(false);
       setTrayMode("closed");
       setComposerFocused(false);
       setAskInputFocused(false);
@@ -188,14 +198,14 @@ export default function ChatScreen() {
     if (openDrawer === "1") setDrawerOpen(true);
     if (openHub === "tasks" || openHub === "artifacts" || openHub === "notes") {
       const wdId = threadInfo.thread?.workdeskId ?? workdesks[0]?.workdeskId;
-      if (wdId) setHubState({ workdeskId: wdId, tab: openHub });
+      if (wdId) setHubState({ workdeskId: wdId, tab: openHub, ...(openTaskId ? { taskId: openTaskId } : {}) });
     }
     if (openTray === "activity") setTrayMode("activity");
     else if (openTray === "ask") setTrayMode("ask");
     else if (openTray === "closed") setTrayMode("closed");
     // Only react to explicit dev-preview URL params.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openDrawer, openHub, openTray]);
+  }, [openDrawer, openHub, openTaskId, openTray]);
 
   const messages = useMemo(() => phoneMessages(chat), [chat]);
   const status = useMemo(() => liveStatus(chat), [chat]);
@@ -272,6 +282,30 @@ export default function ChatScreen() {
   const onStop = useCallback(() => link.stop(terminalId), [link, terminalId]);
   const onNotice = useCallback((w: string) => link.showNotice(w), [link]);
 
+  const onOpenAgent = useCallback(
+    (nextId: string) => {
+      void Haptics.selectionAsync();
+      link.refresh();
+      if (nextId !== terminalId) {
+        router.replace({ pathname: "/chat/[id]", params: { id: nextId } });
+      }
+    },
+    [link, terminalId],
+  );
+
+  const onSwitchToChatMode = useCallback(async () => {
+    if (switchingToChat) return;
+    setSwitchingToChat(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await link.startChat(terminalId);
+    } catch (e) {
+      link.showNotice(e instanceof Error ? e.message : "Couldn't open this agent in Chat mode.");
+    } finally {
+      setSwitchingToChat(false);
+    }
+  }, [link, switchingToChat, terminalId]);
+
   const keyExtractor = useCallback((item: ListEntry) => item.message.id, []);
   const renderItem = useCallback(
     ({ item }: { item: ListEntry }) => (
@@ -280,11 +314,11 @@ export default function ChatScreen() {
         {item.message.role === "user" ? (
           <UserRow message={item.message} terminalId={terminalId} receipt={item.receipt} />
         ) : (
-          <AssistantRow message={item.message} terminalId={terminalId} />
+          <AssistantRow message={item.message} terminalId={terminalId} onOpenAgent={onOpenAgent} />
         )}
       </View>
     ),
-    [terminalId, c.textMuted],
+    [terminalId, c.textMuted, onOpenAgent],
   );
 
   const thread = threadInfo.thread;
@@ -294,6 +328,13 @@ export default function ChatScreen() {
   const canWrite = thread ? thread.chat : true;
   const isWorking = chat.running || (!!status && !status.waiting);
   const isWaiting = !!status?.waiting;
+
+  const activeWorkdeskId = thread?.workdeskId ?? workdesks.find((w) => w.active)?.workdeskId ?? workdesks[0]?.workdeskId ?? null;
+  const activeWorkdesk = useMemo(
+    () => (activeWorkdeskId ? workdesks.find((w) => w.workdeskId === activeWorkdeskId) ?? null : null),
+    [workdesks, activeWorkdeskId],
+  );
+  const workdeskTaskNeeds = activeWorkdesk?.taskCounts.needs ?? 0;
 
   const latestMsg = messages.at(-1);
   const hasLiveReplyText =
@@ -371,6 +412,7 @@ export default function ChatScreen() {
         }
       }}
       onOpenSpawn={(wdId) => setSpawnWorkdeskId(wdId)}
+      onManageManager={(wdId) => setManageManagerWorkdeskId(wdId)}
       onOpenHub={(wdId, tab) => setHubState({ workdeskId: wdId, tab })}
       onOpenSettings={() => router.push("/settings")}
     >
@@ -407,7 +449,10 @@ export default function ChatScreen() {
                         <ThinkingPill
                           label={hasLiveReplyText ? "Working on it" : status.label}
                           waiting={status.waiting}
-                          onPress={() => setContextOpen(true)}
+                          onPress={() => {
+                            if (liveWork && liveWork.steps.length > 0) setStepsOpen(true);
+                            else setContextOpen(true);
+                          }}
                         />
                       ) : null}
                     </View>
@@ -431,7 +476,7 @@ export default function ChatScreen() {
           <EdgeFade color={c.bg} direction="top" />
         </View>
 
-        {/* Minimal floating Apple Liquid Glass top bar: Drawer squircle (left) + reactive AgentOrb (center) */}
+        {/* Minimal floating Apple Liquid Glass top bar: Drawer (left) + AgentOrb (center) + Tasks (right) */}
         <View style={[styles.floatingHeader, { paddingTop: headerTop }]} pointerEvents="box-none">
           <View style={styles.headerRow} pointerEvents="box-none">
             <Pressable
@@ -456,6 +501,33 @@ export default function ChatScreen() {
                 )}
               </View>
             </Pressable>
+
+            {activeWorkdeskId ? (
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setHubState({ workdeskId: activeWorkdeskId, tab: "tasks" });
+                }}
+                hitSlop={10}
+                accessibilityLabel="Open tasks board"
+                style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] })}
+              >
+                <View style={styles.drawerBtnWrap}>
+                  <GlassSurface radius={16} interactive style={styles.circleBtn}>
+                    <ListChecks size={19} color={c.text} />
+                  </GlassSurface>
+                  {workdeskTaskNeeds > 0 && (
+                    <View style={[styles.drawerBadge, { backgroundColor: c.amber, borderColor: c.bg }]}>
+                      <Text style={styles.drawerBadgeText}>
+                        {workdeskTaskNeeds > 9 ? "9+" : workdeskTaskNeeds}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              </Pressable>
+            ) : (
+              <View style={{ width: 44 }} />
+            )}
           </View>
 
           <Animated.View style={[styles.centerOrbWrap, { top: headerTop }, centerOrbScrollStyle]} pointerEvents="box-none">
@@ -527,9 +599,45 @@ export default function ChatScreen() {
               />
             </View>
           ) : (
-            <Text style={[styles.readOnly, { color: c.textMuted }]}>
-              This one runs in a terminal on your Mac, so you can watch it here but not write to it.
-            </Text>
+            <View style={[styles.terminalModeCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[styles.terminalModeTitle, { color: c.text }]}>
+                  {thread?.busy ? "Working in terminal on Mac" : "Running in terminal on Mac"}
+                </Text>
+                <Text style={[styles.terminalModeSub, { color: c.textMuted }]}>
+                  {thread?.canChat !== false
+                    ? "Move it to Chat mode to read its thread and reply from iPhone."
+                    : "This terminal can only be driven on your Mac."}
+                </Text>
+              </View>
+              {thread?.canChat !== false && (
+                <Pressable
+                  onPress={onSwitchToChatMode}
+                  disabled={!macOnline || switchingToChat}
+                  style={({ pressed }) => [
+                    styles.switchChatBtn,
+                    squircle(13),
+                    {
+                      backgroundColor: macOnline ? c.accent : c.surfaceHover,
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open in Chat mode"
+                >
+                  {switchingToChat ? (
+                    <ActivityIndicator size="small" color={c.accentForeground} />
+                  ) : (
+                    <>
+                      <MessageSquare size={14} color={macOnline ? c.accentForeground : c.textMuted} />
+                      <Text style={[styles.switchChatText, { color: macOnline ? c.accentForeground : c.textMuted }]}>
+                        Open in Chat
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              )}
+            </View>
           )}
         </View>
       </Animated.View>
@@ -562,6 +670,30 @@ export default function ChatScreen() {
               }
             : undefined
         }
+        onManageManager={
+          activeWorkdeskId
+            ? () => {
+                const wdId = activeWorkdeskId;
+                setContextOpen(false);
+                setTimeout(() => setManageManagerWorkdeskId(wdId), 260);
+              }
+            : undefined
+        }
+      />
+
+      {/* Assign / Reassign / Remove Workdesk Manager Sheet */}
+      <ManageManagerSheet
+        visible={!!manageManagerWorkdeskId}
+        workdeskId={manageManagerWorkdeskId}
+        onClose={() => setManageManagerWorkdeskId(null)}
+        onAssigned={(assigned) => {
+          setManageManagerWorkdeskId(null);
+          if (assigned.terminalId !== terminalId) {
+            router.replace({ pathname: "/chat/[id]", params: { id: assigned.terminalId } });
+          } else {
+            link.openChat(assigned.terminalId);
+          }
+        }}
       />
 
       {/* Spawn New Agent Sheet */}
@@ -575,12 +707,29 @@ export default function ChatScreen() {
         }}
       />
 
+      {/* Live Steps Sheet opened by tapping the inline live status line */}
+      {stepsOpen && liveWork && (
+        <StepsSheet
+          steps={liveWork.steps}
+          title={liveWork.label}
+          open
+          onClose={() => setStepsOpen(false)}
+          terminalId={terminalId}
+        />
+      )}
+
       {/* Tasks / Artifacts / Notes Hub Sheet */}
       <WorkdeskHubSheet
         visible={!!hubState}
         workdeskId={hubState?.workdeskId ?? null}
         initialTab={hubState?.tab ?? "tasks"}
         initialTaskId={hubState?.taskId ?? null}
+        onSelectThread={(nextId) => {
+          setHubState(null);
+          if (nextId !== terminalId) {
+            router.replace({ pathname: "/chat/[id]", params: { id: nextId } });
+          }
+        }}
         onClose={() => setHubState(null)}
       />
       </KeyboardAvoidingView>
@@ -720,7 +869,15 @@ const UserRow = memo(function UserRow({
   );
 });
 
-const AssistantRow = memo(function AssistantRow({ message, terminalId }: { message: PhoneMessage; terminalId: string }) {
+const AssistantRow = memo(function AssistantRow({
+  message,
+  terminalId,
+  onOpenAgent,
+}: {
+  message: PhoneMessage;
+  terminalId: string;
+  onOpenAgent: (terminalId: string) => void;
+}) {
   const { c } = useTheme();
   const [copied, setCopied] = useState(false);
   const running = message.status?.type === "running";
@@ -728,7 +885,11 @@ const AssistantRow = memo(function AssistantRow({ message, terminalId }: { messa
   const workParts = message.content.filter((p) => p.type === "data-work");
   const bodyParts = message.content.filter((p) => p.type !== "data-work");
   const isNoteOnly = bodyParts.length > 0 && bodyParts.every((p) => p.type === "data-note");
-  const hasBodyCard = bodyParts.length > 0 && !isNoteOnly;
+  const hasBody = bodyParts.length > 0 && !isNoteOnly;
+
+  // Never flash "Ran N steps" while this turn is actively running — the single calm ThinkingPill below
+  // handles live status without duplicating step counts mid-turn (even after an inline Asked or Worker card).
+  const visibleWorkParts = running ? [] : workParts.filter((p) => p.type === "data-work" && !p.data.running && hasBody);
 
   const replyText = useMemo(
     () =>
@@ -748,9 +909,13 @@ const AssistantRow = memo(function AssistantRow({ message, terminalId }: { messa
     setTimeout(() => setCopied(false), 1600);
   }, [replyText]);
 
+  if (visibleWorkParts.length === 0 && !isNoteOnly && !hasBody) {
+    return null;
+  }
+
   return (
     <View style={styles.assistant}>
-      {workParts.map((part, idx) =>
+      {visibleWorkParts.map((part, idx) =>
         part.type === "data-work" ? <WorkRow key={`wk-${idx}`} work={part.data} terminalId={terminalId} /> : null,
       )}
 
@@ -762,68 +927,136 @@ const AssistantRow = memo(function AssistantRow({ message, terminalId }: { messa
             </Text>
           ) : null,
         )
-      ) : hasBodyCard ? (
-        <View style={[styles.assistantCard, squircle(20), { backgroundColor: c.assistantCard, borderColor: c.borderSubtle }]}>
-          {bodyParts.map((part, idx) => {
-            switch (part.type) {
-              case "text":
-                return <Markdown key={`md-${idx}`} text={part.text} />;
-              case "data-asked": {
-                const { view } = part.data;
-                const total = view.questions.length;
-                const statusLabel =
-                  view.answered === 0
-                    ? "Skipped"
-                    : total > 1
-                      ? `${view.answered} of ${total} answered`
-                      : "Answered";
-                return (
-                  <View
-                    key={`ask-${part.data.key}-${idx}`}
-                    style={[styles.askedCard, squircle(14), { backgroundColor: c.surfaceElevated, borderColor: c.borderSubtle }]}
-                  >
-                    <View style={styles.askedHead}>
-                      <Text style={[styles.askedTitle, { color: c.text }]}>Asked</Text>
-                      <Text style={[styles.askedState, { color: c.textMuted }]}>· {statusLabel}</Text>
-                      {view.answered > 0 && <Check size={13} color={c.green} strokeWidth={2.5} style={styles.askedCheck} />}
-                    </View>
-                    {view.questions.map((q) => (
-                      <View key={q.id} style={styles.askedItem}>
-                        <Text style={[styles.askedQ, { color: c.textSecondary }]}>{q.question}</Text>
-                        <Text style={[styles.askedA, { color: q.answer.length > 0 ? c.text : c.textMuted }]}>
-                          {q.answer.length > 0 ? `→ ${q.secret ? "••••••" : q.answer.join(", ")}` : "Skipped"}
-                        </Text>
+      ) : hasBody ? (
+        <View style={styles.assistantEditorial}>
+          <View style={{ gap: 10 }}>
+            {bodyParts.map((part, idx) => {
+              switch (part.type) {
+                case "text":
+                  return (
+                    <ExpandableContent
+                      key={`md-${idx}`}
+                      fadeColor={c.bg}
+                      collapsedHeight={240}
+                      shouldCollapse={part.text.trim().length > 0}
+                    >
+                      <Markdown text={part.text} />
+                    </ExpandableContent>
+                  );
+                case "data-asked": {
+                    const { view } = part.data;
+                    const total = view.questions.length;
+                    const statusLabel =
+                      view.answered === 0
+                        ? "Skipped"
+                        : total > 1
+                          ? `${view.answered} of ${total} answered`
+                          : "Answered";
+                    return (
+                      <View
+                        key={`ask-${part.data.key}-${idx}`}
+                        style={[styles.askedCard, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
+                      >
+                        <View style={styles.askedHead}>
+                          <Text style={[styles.askedTitle, { color: c.text }]}>Asked</Text>
+                          <Text style={[styles.askedState, { color: c.textMuted }]}>· {statusLabel}</Text>
+                          {view.answered > 0 && <Check size={13} color={c.green} strokeWidth={2.5} style={styles.askedCheck} />}
+                        </View>
+                        {view.questions.map((q) => (
+                          <View key={q.id} style={styles.askedItem}>
+                            <Text style={[styles.askedQ, { color: c.textSecondary }]}>{q.question}</Text>
+                            <Text style={[styles.askedA, { color: q.answer.length > 0 ? c.text : c.textMuted }]}>
+                              {q.answer.length > 0 ? `→ ${q.secret ? "••••••" : q.answer.join(", ")}` : "Skipped"}
+                            </Text>
+                          </View>
+                        ))}
                       </View>
-                    ))}
-                  </View>
-                );
-              }
-              case "data-picture":
-                return <Picture key={`pic-${part.data.ref}-${idx}`} terminalId={terminalId} refName={part.data.ref} />;
-              case "data-note":
-                return (
-                  <Text key={`n-${idx}`} style={[styles.note, { color: c.textMuted }]}>
-                    {part.data.text}
-                  </Text>
-                );
-              case "data-turn-note":
-                return (
-                  <Text key={`tn-${idx}`} style={[styles.meta, { color: part.data.kind === "error" ? c.red : c.textMuted }]}>
-                    {part.data.kind === "error"
-                      ? part.data.error
-                        ? `It stopped with an error: ${part.data.error}`
-                        : "It stopped with an error."
-                      : "Stopped."}
-                  </Text>
-                );
-              default:
-                return null;
-            }
-          })}
+                    );
+                  }
+                  case "data-worker": {
+                    const w = part.data;
+                    const displayAgent = w.agent ? agentLabel(w.agent as "claude" | "codex" | "opencode" | "antigravity" | "custom" | "terminal") : "Agent";
+                    return (
+                      <View
+                        key={`wkcard-${w.key}-${idx}`}
+                        style={[styles.workerCard, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
+                      >
+                        <View style={[styles.workerIcon, squircle(10), { backgroundColor: c.accentSoft }]}>
+                          <AgentLogo agent={w.agent ?? "terminal"} size={18} />
+                        </View>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <View style={styles.workerTitleRow}>
+                            <Text style={[styles.workerTitle, { color: c.text }]} numberOfLines={1}>
+                              Started worker · {displayAgent}
+                            </Text>
+                            {w.status === "done" ? (
+                              <Check size={13} color={c.green} strokeWidth={2.5} />
+                            ) : w.status === "error" ? (
+                              <X size={13} color={c.red} strokeWidth={2.5} />
+                            ) : (
+                              <View style={[styles.workerLiveDot, { backgroundColor: c.text }]} />
+                            )}
+                          </View>
+                          {!!w.title && (
+                            <Text style={[styles.workerSub, { color: c.textMuted }]} numberOfLines={2}>
+                              “{w.title}”
+                            </Text>
+                          )}
+                          {w.status === "error" && !!w.error && (
+                            <Text style={[styles.workerSub, { color: c.red }]} numberOfLines={2}>
+                              {w.error}
+                            </Text>
+                          )}
+                        </View>
+                        {w.terminalId && (
+                          <Pressable
+                            onPress={() => onOpenAgent(w.terminalId!)}
+                            style={({ pressed }) => [
+                              styles.showAgentBtn,
+                              squircle(11),
+                              {
+                                backgroundColor: c.accentSoft,
+                                borderColor: c.border,
+                                opacity: pressed ? 0.72 : 1,
+                              },
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Show ${displayAgent} agent`}
+                          >
+                            <Text style={[styles.showAgentText, { color: c.text }]}>Show agent</Text>
+                            <ArrowUpRight size={13} color={c.textSecondary} />
+                          </Pressable>
+                        )}
+                      </View>
+                    );
+                  }
+                  case "data-picture":
+                    return <Picture key={`pic-${part.data.ref}-${idx}`} terminalId={terminalId} refName={part.data.ref} />;
+                  case "data-note":
+                    return (
+                      <Text key={`n-${idx}`} style={[styles.note, { color: c.textMuted }]}>
+                        {part.data.text}
+                      </Text>
+                    );
+                  case "data-turn-note":
+                    return (
+                      <Text key={`tn-${idx}`} style={[styles.meta, { color: part.data.kind === "error" ? c.red : c.textMuted }]}>
+                        {part.data.kind === "error"
+                          ? part.data.error
+                            ? `It stopped with an error: ${part.data.error}`
+                            : "It stopped with an error."
+                          : "Stopped."}
+                      </Text>
+                    );
+                  default:
+                    return null;
+                }
+              })}
+          </View>
         </View>
       ) : null}
 
-      {!running && hasBodyCard && !!replyText && (
+      {!running && hasBody && !!replyText && (
         <Pressable onPress={onCopy} hitSlop={8} style={styles.copyAction} accessibilityRole="button" accessibilityLabel="Copy reply">
           {copied ? <Check size={13} color={c.green} /> : <Copy size={13} color={c.textMuted} />}
           {copied && <Text style={[styles.copyLabel, { color: c.green }]}>Copied</Text>}
@@ -868,12 +1101,10 @@ const styles = StyleSheet.create({
   answeredTag: { fontSize: type.micro, fontWeight: "600", letterSpacing: 0.3, paddingRight: 6 },
   bubble: { paddingHorizontal: 15, paddingVertical: 11, maxWidth: "100%", borderWidth: StyleSheet.hairlineWidth },
   userPicture: { width: 180 },
-  assistant: { gap: 5 },
-  assistantCard: {
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 15,
-    paddingVertical: 13,
-    gap: 8,
+  assistant: { gap: 4 },
+  assistantEditorial: {
+    paddingHorizontal: 3,
+    paddingVertical: 2,
   },
   askedCard: {
     borderWidth: StyleSheet.hairlineWidth,
@@ -916,6 +1147,47 @@ const styles = StyleSheet.create({
   failBtn: { flexDirection: "row", alignItems: "center", gap: 4 },
   composerRow: { flexDirection: "row", alignItems: "flex-end", gap: 8, paddingHorizontal: 12 },
   composerHidden: { display: "none" },
+  terminalModeCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginHorizontal: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  terminalModeTitle: { fontSize: type.small, fontWeight: "600" },
+  terminalModeSub: { fontSize: 12, lineHeight: 16 },
+  switchChatBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  switchChatText: { fontSize: 13, fontWeight: "600" },
+  workerCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  workerIcon: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+  workerTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  workerTitle: { fontSize: type.caption, fontWeight: "600", flexShrink: 1 },
+  workerLiveDot: { width: 6, height: 6, borderRadius: 3 },
+  workerSub: { fontSize: 12, lineHeight: 16 },
+  showAgentBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  showAgentText: { fontSize: 12, fontWeight: "600" },
   readOnly: { fontSize: type.small, textAlign: "center", paddingHorizontal: 24, paddingVertical: 12 },
   downWrap: { position: "absolute", bottom: 12, right: 16 },
   down: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },

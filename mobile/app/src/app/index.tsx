@@ -9,6 +9,7 @@ import { GlassSurface, squircle } from "../ui/Glass";
 import { Notice } from "../ui/Notice";
 import { ChatSkeleton, ShimmerBox } from "../ui/Skeleton";
 import { type, useTheme } from "../ui/theme";
+import { ManageManagerSheet } from "../ui/workdesk/ManageManagerSheet";
 import { SpawnAgentSheet } from "../ui/workdesk/SpawnAgentSheet";
 import { WorkdeskPushDrawer, type WorkdeskHubTab } from "../ui/workdesk/WorkdeskDrawer";
 import { WorkdeskHubSheet } from "../ui/workdesk/WorkdeskHubSheets";
@@ -35,6 +36,7 @@ export default function EntryScreen() {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [spawnWorkdeskId, setSpawnWorkdeskId] = useState<string | null>(null);
+  const [manageManagerWorkdeskId, setManageManagerWorkdeskId] = useState<string | null>(null);
   const [hubState, setHubState] = useState<{ workdeskId: string; tab: WorkdeskHubTab } | null>(null);
 
   const defaultChatId = useMemo(() => {
@@ -67,6 +69,7 @@ export default function EntryScreen() {
       onOpenChange={setDrawerOpen}
       onSelectThread={(nextId) => router.replace({ pathname: "/chat/[id]", params: { id: nextId } })}
       onOpenSpawn={(wdId) => setSpawnWorkdeskId(wdId)}
+      onManageManager={(wdId) => setManageManagerWorkdeskId(wdId)}
       onOpenHub={(wdId, tab) => setHubState({ workdeskId: wdId, tab })}
       onOpenSettings={() => router.push("/settings")}
     >
@@ -157,6 +160,16 @@ export default function EntryScreen() {
         onSpawned={(spawned) => {
           setSpawnWorkdeskId(null);
           router.replace({ pathname: "/chat/[id]", params: { id: spawned.terminalId } });
+        }}
+      />
+
+      <ManageManagerSheet
+        visible={!!manageManagerWorkdeskId}
+        workdeskId={manageManagerWorkdeskId}
+        onClose={() => setManageManagerWorkdeskId(null)}
+        onAssigned={(assigned) => {
+          setManageManagerWorkdeskId(null);
+          router.replace({ pathname: "/chat/[id]", params: { id: assigned.terminalId } });
         }}
       />
 

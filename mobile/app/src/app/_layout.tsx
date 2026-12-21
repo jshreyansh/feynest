@@ -56,6 +56,7 @@ export default function Root() {
           if (screen === "chat") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy" } });
           else if (screen === "drawer") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", openDrawer: "1" } });
           else if (screen === "tasks") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", openHub: "tasks" } });
+          else if (screen === "task-deck") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", openHub: "tasks", openTaskId: "t125" } });
           else if (screen === "artifacts") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", openHub: "artifacts" } });
           else if (screen === "skeleton") router.replace({ pathname: "/chat/[id]", params: { id: "dev-loading" } });
           else if (screen === "voice") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", voice: "1" } });

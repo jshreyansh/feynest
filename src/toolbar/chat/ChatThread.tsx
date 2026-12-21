@@ -21,7 +21,7 @@ import type { AskProblem } from "../../stores/askStore";
 import { AskProblemLine } from "./AskProblemLine";
 import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
-import { showTerminalOnCanvas } from "../../utils/panToTerminal";
+import { showTerminalInGrid, showTerminalOnCanvas } from "../../utils/panToTerminal";
 import { DrawCard } from "./DrawCard";
 import { canvasTool, createdTaskId, memoryTool, noteKind, spawnedTerminalId, taskTool, toolRunSummary, isAwaitingReply, toThreadMessages, workerSpawn, type MemoryToolView, type TaskToolView } from "./threadMessages";
 import { currentFolderPath, openFolderTool, workdeskMemoryTool } from "../../actions/folderTools";
@@ -167,13 +167,22 @@ function WorkerCard({ props, spawn, t }: { props: ToolCardProps; spawn: { agent:
       </span>
       <StatusMark status={status} />
       {id && (
-        <button
-          type="button"
-          className="tc-rail-btn shrink-0 border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          onClick={() => showTerminalOnCanvas(id)}
-        >
-          {t.chat_show_on_canvas}
-        </button>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            className="tc-rail-btn shrink-0 border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            onClick={() => showTerminalInGrid(id)}
+          >
+            {t.chat_show_as_tile}
+          </button>
+          <button
+            type="button"
+            className="tc-rail-btn shrink-0 border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            onClick={() => showTerminalOnCanvas(id)}
+          >
+            {t.chat_show_on_canvas}
+          </button>
+        </span>
       )}
     </div>
   );

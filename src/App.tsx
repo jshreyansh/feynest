@@ -133,7 +133,17 @@ import {
 import { appendSnapshotToHistory } from "./snapshotHistory";
 import { recordDecision, setCaptureCanvas } from "./capture";
 import { installRunStartCheckpoint, recordTopologyCheckpoint } from "./captureTopology";
-import { installManagerChatListener } from "./actions/managerChatMode";
+import {
+  ensureManagerChat,
+  hasChatMode,
+  installManagerChatListener,
+  moveManagerToChat,
+  sendToManagerChat,
+} from "./actions/managerChatMode";
+import { seatManager, workdeskHasWork } from "./actions/managerSeat";
+import { useManagerChatStore } from "./stores/managerChatStore";
+import { findAgentAdapter } from "../shared/agent-adapters";
+import { workspaceManagerBriefing } from "../shared/manager-role";
 import { initAccountsStore } from "./stores/accountsStore";
 import { initHarnessProfilesStore } from "./stores/harnessProfilesStore";
 import { initCustomAgentsStore } from "./stores/customAgentsStore";
@@ -146,7 +156,7 @@ import { NewCanvasDialog } from "./components/NewCanvasDialog";
 import { IdentityManagerModal } from "./components/IdentityManagerModal";
 import { AgentProfilePromptModal } from "./components/AgentProfilePromptModal";
 import { updateWindowTitle } from "./titleHelper";
-import { resolveTerminalWithRuntimeState } from "./stores/terminalRuntimeStateStore";
+import { resolveTerminalWithRuntimeState, useTerminalRuntimeStateStore } from "./stores/terminalRuntimeStateStore";
 import { logSlowRendererPath } from "./utils/devPerf";
 import { selectAllTerminalRuntime, sleepLaunchFor } from "./terminal/terminalRuntimeStore";
 import { performContextualSelectAll } from "./utils/contextualSelectAll";
@@ -558,6 +568,51 @@ export function App() {
   // whole interaction — nothing reads the response back.
   useEffect(() => installReplyDelivery(), []);
   useEffect(() => installWireMailbox(), []);
+  // Keep paired phones in sync whenever agents/workers spawn, exit, switch mode, or manager seat changes.
+  useEffect(() => {
+    const notify = window.feynest?.mobile?.notifyWorkdesksChanged;
+    if (!notify) return;
+    const fingerprint = () => {
+      const reg = useCanvasRegistryStore.getState();
+      const liveProjects = useProjectStore.getState().projects;
+      const runtimeMap = useTerminalRuntimeStateStore.getState().terminals;
+      return reg.canvases
+        .map((c) => {
+          const isActive = c.id === reg.activeCanvasId;
+          const projects = isActive ? liveProjects : (c.scene?.projects ?? []);
+          const terms = projects.flatMap((p) =>
+            p.worktrees.flatMap((w) =>
+              w.terminals
+                .filter((t) => !t.stashed)
+                .map((t) => {
+                  const patch = runtimeMap[t.id];
+                  const ptyId = patch && "ptyId" in patch ? patch.ptyId : ("ptyId" in t ? t.ptyId : null);
+                  const status = patch?.status ?? ("status" in t ? t.status : "idle");
+                  return `${t.id}:${t.type}:${t.chatMode ? 1 : 0}:${ptyId != null ? 1 : 0}:${status}:${t.customTitle ?? ""}:${t.agentName ?? ""}`;
+                }),
+            ),
+          );
+          return `${c.id}|${c.name}|${c.workspaceManagerTerminalId ?? ""}|${terms.join(",")}`;
+        })
+        .join(";");
+    };
+    let last = fingerprint();
+    const check = () => {
+      const next = fingerprint();
+      if (next !== last) {
+        last = next;
+        notify();
+      }
+    };
+    const u1 = useProjectStore.subscribe(check);
+    const u2 = useCanvasRegistryStore.subscribe(check);
+    const u3 = useTerminalRuntimeStateStore.subscribe(check);
+    return () => {
+      u1();
+      u2();
+      u3();
+    };
+  }, []);
   useEffect(() => installRereadNotes(), []);
   // Where pasted text came from (SHR-62): which node has focus, and copies
   // made inside browser tiles.
@@ -1179,7 +1234,8 @@ export function App() {
       },
 
       // Feynest on the phone v2: every workdesk's folders, manager, and all
-      // chat-mode agent threads (no raw filesystem paths leave the Mac).
+      // agent threads (both chat-mode AND manager-spawned PTY coding workers;
+      // no raw filesystem paths leave the Mac).
       mobileWorkdesks: () => {
         const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
         return canvases.map((canvas) => {
@@ -1193,7 +1249,11 @@ export function App() {
             name: string;
             type: string;
             chat: boolean;
+            canChat: boolean;
             isManager: boolean;
+            parentTerminalId?: string;
+            ptyRunning: boolean;
+            ptyBusy: boolean;
             folderId: string;
             folderName: string;
           }> = [];
@@ -1209,14 +1269,29 @@ export function App() {
                 isPrimary,
               });
               for (const terminal of worktree.terminals) {
+                if (terminal.stashed) continue;
                 const isManager = terminal.id === managerId;
-                if (!terminal.chatMode && !isManager) continue;
+                const isAgent =
+                  terminal.chatMode === true ||
+                  isManager ||
+                  !!findAgentAdapter(terminal.type) ||
+                  (terminal.type === "custom" && !!terminal.customAgentId);
+                if (!isAgent) continue;
+                const patch = isActive ? useTerminalRuntimeStateStore.getState().terminals[terminal.id] : undefined;
+                const ptyId = patch && "ptyId" in patch ? patch.ptyId : ("ptyId" in terminal ? (terminal as { ptyId?: number | null }).ptyId : null);
+                const status = patch?.status ?? ("status" in terminal ? (terminal as { status?: string }).status : "idle");
+                const ptyRunning = !terminal.chatMode && isActive && ptyId != null;
+                const ptyBusy = ptyRunning && (status === "running" || status === "active" || status === "waiting");
                 threads.push({
                   terminalId: terminal.id,
                   name: terminal.customTitle?.trim() || names.get(terminal.id) || terminal.title,
                   type: terminal.type,
                   chat: terminal.chatMode === true,
+                  canChat: hasChatMode(terminal.type, terminal.customAgentId),
                   isManager,
+                  ...(terminal.parentTerminalId ? { parentTerminalId: terminal.parentTerminalId } : {}),
+                  ptyRunning,
+                  ptyBusy,
                   folderId,
                   folderName,
                 });
@@ -1253,8 +1328,9 @@ export function App() {
       },
 
       // Scoped spawn of a new chat agent from the paired phone on an existing
-      // workdesk folder. Never takes raw paths, never enables autoApprove.
-      mobileSpawnAgent: (opts: { workdeskId: string; folderId: string; agent: string; name?: string; prompt?: string }) => {
+      // workdesk folder. Always starts in Chat mode so the phone can immediately
+      // drive it; never takes raw paths, never enables autoApprove.
+      mobileSpawnAgent: async (opts: { workdeskId: string; folderId: string; agent: string; name?: string; prompt?: string }) => {
         const allowed = new Set(["claude", "codex", "opencode", "antigravity"]);
         if (!allowed.has(opts.agent) || !isTerminalType(opts.agent)) {
           return { ok: false, refusal: "malformed", detail: "Unsupported agent" };
@@ -1286,12 +1362,17 @@ export function App() {
           projectId: matched.projectId,
           worktreeId: matched.worktreeId,
           type: opts.agent,
-          initialPrompt: opts.prompt,
           origin: "user",
           autoApprove: false,
           role: cleanRoleName(opts.name) ?? undefined,
           promptName: nameFromPrompt(opts.prompt) ?? undefined,
         });
+        useProjectStore.getState().setTerminalChatMode(matched.projectId, matched.worktreeId, created.id, true);
+        await ensureManagerChat(created.id);
+        if (opts.prompt?.trim()) {
+          void sendToManagerChat(created.id, opts.prompt.trim());
+        }
+        window.feynest?.mobile?.notifyWorkdesksChanged?.();
         return {
           ok: true,
           thread: {
@@ -1300,12 +1381,203 @@ export function App() {
             workdeskName: canvas.name,
             name: created.customTitle?.trim() || created.agentName || created.title,
             agent: created.type,
-            chat: created.chatMode === true,
+            chat: true,
+            canChat: true,
             isManager: false,
             folderId: opts.folderId,
             folderName: matched.folderName,
           },
         };
+      },
+
+      // Wakes an unstarted chat-mode agent on ANY workdesk (even inactive ones
+      // like Content Factory without switching the Mac's open canvas), OR moves
+      // a chat-capable PTY worker into Chat mode so the phone can read & drive it.
+      mobileStartChat: async (terminalId: string) => {
+        const active = findTerminal(terminalId);
+        if (active) {
+          if (!hasChatMode(active.terminal.type, active.terminal.customAgentId)) {
+            return { ok: false, refusal: "not_a_chat", detail: "This agent doesn't support Chat mode." };
+          }
+          if (!active.terminal.chatMode) {
+            await moveManagerToChat(terminalId);
+          } else {
+            await ensureManagerChat(terminalId);
+          }
+          window.feynest?.mobile?.notifyWorkdesksChanged?.();
+          return { ok: true };
+        }
+        // Inactive workdesk: start chat directly in background without switching Mac's canvas.
+        const reg = useCanvasRegistryStore.getState();
+        for (const canvas of reg.canvases) {
+          if (canvas.id === reg.activeCanvasId) continue;
+          const projects = canvas.scene?.projects ?? [];
+          for (const project of projects) {
+            for (const worktree of project.worktrees) {
+              const terminal = worktree.terminals.find((t) => t.id === terminalId && !t.stashed);
+              if (!terminal) continue;
+              if (!hasChatMode(terminal.type, terminal.customAgentId)) {
+                return { ok: false, refusal: "not_a_chat", detail: "This agent doesn't support Chat mode." };
+              }
+              if (!terminal.chatMode) {
+                terminal.chatMode = true;
+                useWorkspaceStore.getState().markDirty();
+              }
+              const result = await window.feynest.chat.start({
+                terminalId,
+                agent: terminal.type,
+                cwd: worktree.path,
+                sessionId: terminal.sessionId ?? null,
+                ...(terminal.profileId ? { profileId: terminal.profileId } : {}),
+                ...(terminal.customAgentId ? { customAgentId: terminal.customAgentId } : {}),
+                ...(terminal.accountId ? { accountId: terminal.accountId } : {}),
+                ...(terminal.type === "codex"
+                  ? { fullAccess: !!terminal.autoApprove }
+                  : terminal.type === "antigravity" && terminal.autoApprove !== undefined
+                    ? { fullAccess: terminal.autoApprove }
+                    : {}),
+              });
+              if (!result.ok) {
+                return { ok: false, refusal: "failed", detail: result.error ?? "Couldn't start that chat." };
+              }
+              const snapshot = await window.feynest.chat.snapshot(terminalId);
+              useManagerChatStore.getState().hydrate(terminalId, snapshot.events);
+              window.feynest?.mobile?.notifyWorkdesksChanged?.();
+              return { ok: true };
+            }
+          }
+        }
+        return { ok: false, refusal: "unknown_manager" };
+      },
+
+      // Assign or reassign a workdesk's manager from the phone: either seat an
+      // existing agent on that workdesk, or start a fresh Chat-mode manager.
+      mobileAssignManager: async (opts: {
+        workdeskId: string;
+        terminalId?: string;
+        folderId?: string;
+        agent?: string;
+        name?: string;
+      }) => {
+        const reg = useCanvasRegistryStore.getState();
+        const canvas = reg.canvases.find((c) => c.id === opts.workdeskId);
+        if (!canvas) return { ok: false, refusal: "unknown_workdesk" };
+        const isActive = reg.activeCanvasId === opts.workdeskId;
+
+        if (opts.terminalId) {
+          const projects = isActive ? useProjectStore.getState().projects : (canvas.scene?.projects ?? []);
+          const names = agentNames(agentsIn(projects));
+          for (const project of projects) {
+            for (const worktree of project.worktrees) {
+              const terminal = worktree.terminals.find((t) => t.id === opts.terminalId && !t.stashed);
+              if (!terminal) continue;
+              const isPrimary = worktree.isPrimary === true || worktree.name === "main" || project.worktrees.length === 1;
+              const folderId = `${project.id}:${worktree.id}`;
+              const folderName = worktree.name && !isPrimary ? `${project.name} · ${worktree.name}` : project.name;
+              if (isActive) {
+                seatManager(terminal.id);
+              } else {
+                reg.setWorkspaceManager(canvas.id, terminal.id);
+                if (terminal.chatMode && hasChatMode(terminal.type, terminal.customAgentId)) {
+                  const res = await window.feynest.chat.start({
+                    terminalId: terminal.id,
+                    agent: terminal.type,
+                    cwd: worktree.path,
+                    sessionId: terminal.sessionId ?? null,
+                    ...(terminal.profileId ? { profileId: terminal.profileId } : {}),
+                    ...(terminal.customAgentId ? { customAgentId: terminal.customAgentId } : {}),
+                    ...(terminal.accountId ? { accountId: terminal.accountId } : {}),
+                  });
+                  if (res.ok) {
+                    const hasOther = projects.some((p) =>
+                      p.worktrees.some((w) => w.terminals.some((x) => !x.stashed && x.id !== terminal.id)),
+                    );
+                    void sendToManagerChat(terminal.id, workspaceManagerBriefing(hasOther));
+                  }
+                }
+              }
+              window.feynest?.mobile?.notifyWorkdesksChanged?.();
+              return {
+                ok: true,
+                thread: {
+                  terminalId: terminal.id,
+                  workdeskId: canvas.id,
+                  workdeskName: canvas.name,
+                  name: terminal.customTitle?.trim() || names.get(terminal.id) || terminal.title,
+                  agent: terminal.type,
+                  chat: terminal.chatMode === true,
+                  canChat: hasChatMode(terminal.type, terminal.customAgentId),
+                  isManager: true,
+                  folderId,
+                  folderName,
+                },
+              };
+            }
+          }
+          return { ok: false, refusal: "unknown_manager" };
+        }
+
+        const allowed = new Set(["claude", "codex", "opencode", "antigravity"]);
+        if (!opts.agent || !allowed.has(opts.agent) || !isTerminalType(opts.agent)) {
+          return { ok: false, refusal: "malformed", detail: "Choose an agent for the manager." };
+        }
+        if (!isActive) reg.switchCanvas(opts.workdeskId);
+        const projects = useProjectStore.getState().projects;
+        let matched: { projectId: string; worktreeId: string; folderId: string; folderName: string } | null = null;
+        for (const project of projects) {
+          for (const worktree of project.worktrees) {
+            const folderId = `${project.id}:${worktree.id}`;
+            const isPrimary = worktree.isPrimary === true || project.worktrees.length === 1;
+            const folderName = worktree.name && !isPrimary ? `${project.name} · ${worktree.name}` : project.name;
+            if (opts.folderId ? folderId === opts.folderId : !matched || isPrimary) {
+              matched = { projectId: project.id, worktreeId: worktree.id, folderId, folderName };
+              if (opts.folderId || isPrimary) break;
+            }
+          }
+          if (matched && (opts.folderId || matched.folderName)) break;
+        }
+        if (!matched) {
+          return { ok: false, refusal: "unknown_folder", detail: "Add a folder to this workdesk on your Mac first." };
+        }
+        const created = createTerminalInScene({
+          projectId: matched.projectId,
+          worktreeId: matched.worktreeId,
+          type: opts.agent,
+          origin: "user",
+          autoApprove: false,
+          role: cleanRoleName(opts.name) ?? undefined,
+        });
+        useProjectStore.getState().setTerminalChatMode(matched.projectId, matched.worktreeId, created.id, true);
+        seatManager(created.id, { briefedAtLaunch: true });
+        await ensureManagerChat(created.id);
+        void sendToManagerChat(created.id, workspaceManagerBriefing(workdeskHasWork(created.id)));
+        window.feynest?.mobile?.notifyWorkdesksChanged?.();
+        return {
+          ok: true,
+          thread: {
+            terminalId: created.id,
+            workdeskId: canvas.id,
+            workdeskName: canvas.name,
+            name: created.customTitle?.trim() || created.agentName || created.title,
+            agent: created.type,
+            chat: true,
+            canChat: true,
+            isManager: true,
+            folderId: matched.folderId,
+            folderName: matched.folderName,
+          },
+        };
+      },
+
+      // Clears the workdesk's manager seat; the agent and any workers keep running.
+      mobileRemoveManager: (opts: { workdeskId: string }) => {
+        const reg = useCanvasRegistryStore.getState();
+        if (!reg.canvases.some((c) => c.id === opts.workdeskId)) {
+          return { ok: false, refusal: "unknown_workdesk" };
+        }
+        reg.setWorkspaceManager(opts.workdeskId, null);
+        window.feynest?.mobile?.notifyWorkdesksChanged?.();
+        return { ok: true };
       },
 
       // Why a manager's tool was refused (notManagerText in shared/manager-role.ts).

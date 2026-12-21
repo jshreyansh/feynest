@@ -1,0 +1,1631 @@
+import * as Haptics from "expo-haptics";
+import {
+  AlertCircle,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  ExternalLink,
+  FileCode2,
+  MessageCircle,
+  MoreHorizontal,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  X,
+} from "lucide-react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type {
+  MobileArtifactSummary,
+  MobileTaskDetail,
+  MobileTaskSummary,
+  MobileWorkdesk,
+} from "../../../../../shared/mobile-protocol";
+import { macLink, useLink } from "../../link/app";
+import { ExpandableContent } from "../ChatMotion";
+import { GlassSurface, squircle } from "../Glass";
+import { Markdown } from "../Markdown";
+import { TaskDetailSkeleton, TasksSkeleton } from "../Skeleton";
+import { type, useTheme } from "../theme";
+
+export type TaskCategory = "all" | "important" | "queued" | "resolved";
+
+const CATEGORY_LABELS: Record<TaskCategory, string> = {
+  all: "All tasks",
+  important: "Important",
+  queued: "Queued",
+  resolved: "Resolved",
+};
+
+export function categoryOfTask(task: Pick<MobileTaskSummary, "column">): Exclude<TaskCategory, "all"> {
+  if (task.column === "needs" || task.column === "working") return "important";
+  if (task.column === "done" || task.column === "dropped") return "resolved";
+  return "queued";
+}
+
+function relativeTime(iso?: string): string {
+  if (!iso) return "";
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms) || ms < 0) return "now";
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 1) return "now";
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  if (days < 14) return `${days}d`;
+  return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function updatedAgo(iso?: string): string {
+  if (!iso) return "";
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms) || ms < 0) return "Updated just now";
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 1) return "Updated just now";
+  if (mins < 60) return `Updated ${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Updated ${hrs} hr ago`;
+  const days = Math.floor(hrs / 24);
+  return `Updated ${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
+function statusMeta(task: Pick<MobileTaskSummary, "column" | "openRequests">): {
+  label: string;
+  tone: "amber" | "green" | "active" | "muted";
+} {
+  if (task.column === "needs" || task.openRequests > 0) return { label: "Needs input", tone: "amber" };
+  if (task.column === "working") return { label: "Working", tone: "active" };
+  if (task.column === "done") return { label: "Done", tone: "green" };
+  if (task.column === "dropped") return { label: "Stopped", tone: "muted" };
+  return { label: "Queued", tone: "muted" };
+}
+
+// ── Grouped Tasks Board (Claude Duet-style) ─────────────────────────────────
+
+export function TasksBoardView({
+  workdeskId,
+  onSelectTask,
+  onSelectArtifact,
+}: {
+  workdeskId: string;
+  onSelectTask: (task: MobileTaskSummary, category: TaskCategory) => void;
+  onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
+}) {
+  const { c, dark } = useTheme();
+  const insets = useSafeAreaInsets();
+  const workdesks = useLink((s) => s.workdesks);
+  const tasksByWorkdesk = useLink((s) => s.tasksByWorkdesk);
+  const artifactsByWorkdesk = useLink((s) => s.artifactsByWorkdesk);
+  const macOnline = useLink((s) => s.macOnline);
+
+  const [scope, setScope] = useState<string>(workdeskId);
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [importantOpen, setImportantOpen] = useState(true);
+  const [queuedOpen, setQueuedOpen] = useState(true);
+  const [resolvedOpen, setResolvedOpen] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState("");
+
+  useEffect(() => {
+    setScope(workdeskId);
+  }, [workdeskId]);
+
+  useEffect(() => {
+    if (scope === "all") {
+      macLink().loadAllTasks();
+    } else {
+      macLink().loadTasks(scope);
+      macLink().loadArtifacts(scope);
+    }
+  }, [scope]);
+
+  const activeWorkdesk = useMemo(
+    () => workdesks.find((w) => w.workdeskId === (scope === "all" ? workdeskId : scope)) ?? workdesks[0] ?? null,
+    [workdesks, scope, workdeskId],
+  );
+
+  const { items, loaded } = useMemo(() => {
+    if (scope === "all") {
+      const all: MobileTaskSummary[] = [];
+      let anyLoaded = false;
+      for (const wd of workdesks) {
+        const b = tasksByWorkdesk[wd.workdeskId];
+        if (b?.loaded) anyLoaded = true;
+        if (b?.items) all.push(...b.items);
+      }
+      return { items: all, loaded: anyLoaded };
+    }
+    const bucket = tasksByWorkdesk[scope];
+    return { items: bucket?.items ?? [], loaded: !!bucket?.loaded };
+  }, [scope, workdesks, tasksByWorkdesk]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        (t.bodyPreview?.toLowerCase().includes(q) ?? false) ||
+        `t-${t.n}`.includes(q),
+    );
+  }, [items, query]);
+
+  const groups = useMemo(() => {
+    const important: MobileTaskSummary[] = [];
+    const queued: MobileTaskSummary[] = [];
+    const resolved: MobileTaskSummary[] = [];
+    for (const t of filtered) {
+      const cat = categoryOfTask(t);
+      if (cat === "important") important.push(t);
+      else if (cat === "queued") queued.push(t);
+      else resolved.push(t);
+    }
+    return { important, queued, resolved };
+  }, [filtered]);
+
+  const handleCreate = () => {
+    const title = newTaskTitle.trim();
+    if (!title) return;
+    const targetWd = scope === "all" ? workdeskId : scope;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (macLink().createTask(targetWd, title)) {
+      setNewTaskTitle("");
+    }
+  };
+
+  const handleQuickStart = (task: MobileTaskSummary) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    macLink().startTask(task.workdeskId, task.id);
+  };
+
+  const scopeLabel =
+    scope === "all"
+      ? "All workdesks"
+      : workdesks.find((w) => w.workdeskId === scope)?.name ?? "This workdesk";
+
+  return (
+    <View style={{ flex: 1 }}>
+      {/* Filter & Search sub-header */}
+      <View style={styles.boardToolbar}>
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setScopeMenuOpen((v) => !v);
+          }}
+          style={({ pressed }) => [styles.scopeBtn, { opacity: pressed ? 0.72 : 1 }]}
+        >
+          <Text style={[styles.scopeBtnText, { color: c.text }]} numberOfLines={1}>
+            {scopeLabel}
+          </Text>
+          <ChevronDown size={15} color={c.textSecondary} />
+        </Pressable>
+
+        <View style={styles.rowGap}>
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setSearchOpen((v) => !v);
+              if (searchOpen) setQuery("");
+            }}
+            hitSlop={8}
+            style={[styles.toolIconBtn, squircle(12), { backgroundColor: searchOpen ? c.accentSoft : "transparent" }]}
+          >
+            <Search size={17} color={searchOpen ? c.text : c.textSecondary} />
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              if (scope === "all") macLink().loadAllTasks();
+              else macLink().loadTasks(scope);
+            }}
+            hitSlop={8}
+            style={[styles.toolIconBtn, squircle(12)]}
+          >
+            <RefreshCw size={16} color={c.textSecondary} />
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Workdesk scope dropdown */}
+      {scopeMenuOpen && (
+        <View style={styles.scopeMenuAnchor}>
+          <GlassSurface radius={18} effect="regular" style={[styles.popoverMenu, { borderColor: c.border }]}>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setScope("all");
+                setScopeMenuOpen(false);
+              }}
+              style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.7 : 1 }]}
+            >
+              <Text style={[styles.popoverLabel, { color: c.text }]}>All workdesks</Text>
+              {scope === "all" && <Check size={15} color={c.text} />}
+            </Pressable>
+            {workdesks.map((wd) => (
+              <Pressable
+                key={wd.workdeskId}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setScope(wd.workdeskId);
+                  setScopeMenuOpen(false);
+                }}
+                style={({ pressed }) => [
+                  styles.popoverRow,
+                  { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.borderSubtle, opacity: pressed ? 0.7 : 1 },
+                ]}
+              >
+                <Text style={[styles.popoverLabel, { color: c.text }]} numberOfLines={1}>
+                  {wd.name}
+                </Text>
+                {scope === wd.workdeskId && <Check size={15} color={c.text} />}
+              </Pressable>
+            ))}
+          </GlassSurface>
+        </View>
+      )}
+
+      {/* Search bar */}
+      {searchOpen && (
+        <View style={[styles.searchBox, squircle(14), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+          <Search size={15} color={c.textMuted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Filter tasks..."
+            placeholderTextColor={c.textMuted}
+            style={[styles.searchInput, { color: c.text }]}
+            autoFocus
+            returnKeyType="search"
+          />
+          {query.length > 0 && (
+            <Pressable onPress={() => setQuery("")} hitSlop={8}>
+              <X size={15} color={c.textMuted} />
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 92, gap: 18 }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {!loaded ? (
+          macOnline ? (
+            <TasksSkeleton />
+          ) : (
+            <BoardEmpty title="Mac is away" body="Connect your Mac to load this workdesk's task board." />
+          )
+        ) : filtered.length === 0 ? (
+          <BoardEmpty
+            title={query ? "No matching tasks" : "No tasks yet"}
+            body={query ? "Try a different search term." : "Add a task below to start directing your agents."}
+          />
+        ) : (
+          <>
+            {/* Important (Needs you + Working) */}
+            {groups.important.length > 0 && (
+              <TaskSection
+                title="Important"
+                count={groups.important.length}
+                open={importantOpen}
+                onToggle={() => setImportantOpen((v) => !v)}
+              >
+                {groups.important.map((task, idx) => (
+                  <TaskBoardRow
+                    key={task.id}
+                    task={task}
+                    artifacts={idx === 0 ? (artifactsByWorkdesk[task.workdeskId]?.items ?? []).slice(0, 3) : undefined}
+                    onPress={() => onSelectTask(task, "important")}
+                    onSelectArtifact={onSelectArtifact}
+                  />
+                ))}
+              </TaskSection>
+            )}
+
+            {/* Queued (Next + Later) */}
+            {groups.queued.length > 0 && (
+              <TaskSection
+                title="Queued"
+                count={groups.queued.length}
+                open={queuedOpen}
+                onToggle={() => setQueuedOpen((v) => !v)}
+              >
+                {groups.queued.map((task) => (
+                  <TaskBoardRow
+                    key={task.id}
+                    task={task}
+                    showStart
+                    onStart={() => handleQuickStart(task)}
+                    onPress={() => onSelectTask(task, "queued")}
+                  />
+                ))}
+              </TaskSection>
+            )}
+
+            {/* Resolved (Done + Dropped — collapsed by default) */}
+            {groups.resolved.length > 0 && (
+              <TaskSection
+                title="Resolved"
+                count={groups.resolved.length}
+                open={resolvedOpen}
+                onToggle={() => setResolvedOpen((v) => !v)}
+              >
+                {groups.resolved.map((task) => (
+                  <TaskBoardRow
+                    key={task.id}
+                    task={task}
+                    onPress={() => onSelectTask(task, "resolved")}
+                  />
+                ))}
+              </TaskSection>
+            )}
+          </>
+        )}
+      </ScrollView>
+
+      {/* Sticky bottom "Add a task..." Liquid Glass bar */}
+      <View
+        style={[
+          styles.boardComposerWrap,
+          {
+            paddingBottom: Math.max(insets.bottom, 12),
+            backgroundColor: dark ? "rgba(9,9,11,0.92)" : "rgba(245,245,247,0.92)",
+            borderTopColor: c.borderSubtle,
+          },
+        ]}
+      >
+        <GlassSurface radius={22} effect="regular" style={[styles.addTaskPill, { borderColor: c.border }]}>
+          <TextInput
+            value={newTaskTitle}
+            onChangeText={setNewTaskTitle}
+            placeholder={`Add a task to ${activeWorkdesk?.name ?? "workdesk"}...`}
+            placeholderTextColor={c.textMuted}
+            style={[styles.addTaskInput, { color: c.text }]}
+            returnKeyType="send"
+            onSubmitEditing={handleCreate}
+          />
+          <Pressable
+            onPress={handleCreate}
+            disabled={!newTaskTitle.trim()}
+            style={({ pressed }) => [
+              styles.addTaskSend,
+              {
+                backgroundColor: newTaskTitle.trim() ? c.accent : c.accentSoft,
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
+            accessibilityLabel="Add task"
+          >
+            <ArrowUp size={16} color={newTaskTitle.trim() ? c.accentForeground : c.textMuted} strokeWidth={2.4} />
+          </Pressable>
+        </GlassSurface>
+      </View>
+    </View>
+  );
+}
+
+function TaskSection({
+  title,
+  count,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  const { c } = useTheme();
+  return (
+    <View style={{ gap: 2 }}>
+      <Pressable
+        onPress={() => {
+          void Haptics.selectionAsync();
+          onToggle();
+        }}
+        hitSlop={6}
+        style={styles.sectionToggle}
+      >
+        <Text style={[styles.sectionTitle, { color: c.textSecondary }]}>
+          {title} · {count}
+        </Text>
+        {open ? <ChevronDown size={14} color={c.textMuted} /> : <ChevronRight size={14} color={c.textMuted} />}
+      </Pressable>
+      {open && <View style={{ gap: 2 }}>{children}</View>}
+    </View>
+  );
+}
+
+const TaskBoardRow = memo(function TaskBoardRow({
+  task,
+  artifacts,
+  showStart = false,
+  onStart,
+  onPress,
+  onSelectArtifact,
+}: {
+  task: MobileTaskSummary;
+  artifacts?: MobileArtifactSummary[];
+  showStart?: boolean;
+  onStart?: () => void;
+  onPress: () => void;
+  onSelectArtifact?: (a: MobileArtifactSummary) => void;
+}) {
+  const { c } = useTheme();
+  const meta = statusMeta(task);
+  const ringColor =
+    meta.tone === "amber" ? c.amber : meta.tone === "green" ? c.green : meta.tone === "active" ? c.text : c.textMuted;
+
+  const subtitle =
+    meta.tone === "amber"
+      ? `Needs input${task.statusSummary ? ` · ${task.statusSummary}` : ""}`
+      : meta.tone === "active"
+        ? `${task.activeAgents.length > 0 ? task.activeAgents.join(", ") : "Working"}${task.statusSummary ? ` · ${task.statusSummary}` : ""}`
+        : task.statusSummary ?? task.bodyPreview ?? `T-${task.n}`;
+
+  return (
+    <Pressable
+      onPress={() => {
+        void Haptics.selectionAsync();
+        onPress();
+      }}
+      style={({ pressed }) => [
+        styles.boardRow,
+        squircle(18),
+        {
+          backgroundColor: pressed ? c.surfaceHover : "transparent",
+        },
+      ]}
+    >
+      <View style={styles.boardRowIcon}>
+        {meta.tone === "green" ? (
+          <CheckCircle2 size={17} color={c.green} />
+        ) : (
+          <View
+            style={[
+              styles.statusRing,
+              {
+                borderColor: ringColor,
+                borderWidth: meta.tone === "amber" || meta.tone === "active" ? 2 : 1.5,
+              },
+            ]}
+          />
+        )}
+      </View>
+
+      <View style={{ flex: 1, gap: 4 }}>
+        <View style={styles.rowBetween}>
+          <Text style={[styles.boardRowTitle, { color: c.text, flex: 1 }]} numberOfLines={2}>
+            {task.title}
+          </Text>
+          {showStart && onStart ? (
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation();
+                onStart();
+              }}
+              hitSlop={6}
+              style={({ pressed }) => [
+                styles.inlineStartPill,
+                squircle(12),
+                { backgroundColor: c.surfaceElevated, borderColor: c.border, opacity: pressed ? 0.72 : 1 },
+              ]}
+            >
+              <Text style={[styles.inlineStartText, { color: c.text }]}>Start</Text>
+            </Pressable>
+          ) : (
+            <Text style={[styles.boardRowTime, { color: c.textMuted }]}>{relativeTime(task.updatedAt)}</Text>
+          )}
+        </View>
+
+        <Text
+          style={[
+            styles.boardRowSub,
+            { color: meta.tone === "amber" ? c.amber : c.textMuted },
+          ]}
+          numberOfLines={1}
+        >
+          {subtitle}
+        </Text>
+
+        {/* Mini artifact/preview strip under active task (Claude Duet style) */}
+        {artifacts && artifacts.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8, paddingTop: 6 }}
+          >
+            {artifacts.map((art) => (
+              <Pressable
+                key={art.key}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  if (onSelectArtifact) {
+                    void Haptics.selectionAsync();
+                    onSelectArtifact(art);
+                  } else {
+                    onPress();
+                  }
+                }}
+                style={[
+                  styles.miniArtifactChip,
+                  squircle(12),
+                  { backgroundColor: c.surface, borderColor: c.borderSubtle },
+                ]}
+              >
+                <FileCode2 size={13} color={c.textSecondary} />
+                <Text style={[styles.miniArtifactText, { color: c.text }]} numberOfLines={1}>
+                  {art.title}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
+      </View>
+    </Pressable>
+  );
+});
+
+// ── Swipeable Full-Screen Task Deck (Claude Duet-style) ──────────────────────
+
+export function TaskDeckView({
+  workdeskId,
+  initialTaskId,
+  initialCategory = "important",
+  onBack,
+  onSelectThread,
+  onSelectArtifact,
+}: {
+  workdeskId: string;
+  initialTaskId: string;
+  initialCategory?: TaskCategory;
+  onBack: () => void;
+  onSelectThread?: (terminalId: string) => void;
+  onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
+}) {
+  const { c, dark } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const workdesks = useLink((s) => s.workdesks);
+  const tasksByWorkdesk = useLink((s) => s.tasksByWorkdesk);
+
+  const allTasks = useMemo(() => {
+    const wdBucket = tasksByWorkdesk[workdeskId]?.items ?? [];
+    if (wdBucket.length > 0) return wdBucket;
+    const flat: MobileTaskSummary[] = [];
+    for (const wd of workdesks) {
+      const b = tasksByWorkdesk[wd.workdeskId];
+      if (b?.items) flat.push(...b.items);
+    }
+    return flat;
+  }, [tasksByWorkdesk, workdeskId, workdesks]);
+
+  const counts = useMemo(() => {
+    let important = 0;
+    let queued = 0;
+    let resolved = 0;
+    for (const t of allTasks) {
+      const cat = categoryOfTask(t);
+      if (cat === "important") important++;
+      else if (cat === "queued") queued++;
+      else resolved++;
+    }
+    return { all: allTasks.length, important, queued, resolved };
+  }, [allTasks]);
+
+  const [category, setCategory] = useState<TaskCategory>(() => {
+    const target = allTasks.find((t) => t.id === initialTaskId);
+    if (target) return categoryOfTask(target);
+    return initialCategory;
+  });
+
+  const deckTasks = useMemo(() => {
+    if (category === "all") return allTasks;
+    return allTasks.filter((t) => categoryOfTask(t) === category);
+  }, [allTasks, category]);
+
+  const initialIndex = useMemo(() => {
+    const idx = deckTasks.findIndex((t) => t.id === initialTaskId);
+    return idx >= 0 ? idx : 0;
+  }, [deckTasks, initialTaskId]);
+
+  const [activeIndex, setActiveIndex] = useState(initialIndex);
+  const [catMenuOpen, setCatMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const flatRef = useRef<FlatList<MobileTaskSummary> | null>(null);
+
+  // Clamp index if tasks list changes
+  useEffect(() => {
+    if (activeIndex >= deckTasks.length && deckTasks.length > 0) {
+      setActiveIndex(deckTasks.length - 1);
+    }
+  }, [deckTasks.length, activeIndex]);
+
+  const activeTask = deckTasks[activeIndex] ?? deckTasks[0] ?? null;
+
+  // Prefetch active task + immediate neighbors for silky horizontal swiping
+  useEffect(() => {
+    if (!activeTask) return;
+    macLink().loadTaskDetail(activeTask.workdeskId, activeTask.id);
+    const prev = deckTasks[activeIndex - 1];
+    const next = deckTasks[activeIndex + 1];
+    if (prev) macLink().loadTaskDetail(prev.workdeskId, prev.id);
+    if (next) macLink().loadTaskDetail(next.workdeskId, next.id);
+  }, [activeTask, activeIndex, deckTasks]);
+
+  const handleSwitchCategory = (nextCat: TaskCategory) => {
+    void Haptics.selectionAsync();
+    setCategory(nextCat);
+    setCatMenuOpen(false);
+    setActiveIndex(0);
+    requestAnimationFrame(() => {
+      flatRef.current?.scrollToOffset({ offset: 0, animated: false });
+    });
+  };
+
+  const onMomentumEnd = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const nextIdx = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, windowWidth));
+      if (nextIdx !== activeIndex && nextIdx >= 0 && nextIdx < deckTasks.length) {
+        void Haptics.selectionAsync();
+        setActiveIndex(nextIdx);
+      }
+    },
+    [activeIndex, deckTasks.length, windowWidth],
+  );
+
+  const activeWorkdesk = useMemo<MobileWorkdesk | null>(
+    () => (activeTask ? workdesks.find((w) => w.workdeskId === activeTask.workdeskId) ?? null : null),
+    [activeTask, workdesks],
+  );
+
+  const jumpTerminalId =
+    activeTask?.ownerTerminalId ?? activeWorkdesk?.managerId ?? activeWorkdesk?.threads.find((t) => t.chat)?.terminalId ?? null;
+
+  const isQueuedTask = !!activeTask && (activeTask.column === "next" || activeTask.column === "later") && activeTask.activeAgents.length === 0;
+
+  const handleSendReply = () => {
+    if (!activeTask || !replyText.trim()) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (macLink().replyTask(activeTask.workdeskId, activeTask.id, replyText, "typed")) {
+      setReplyText("");
+    }
+  };
+
+  const handleStartActive = () => {
+    if (!activeTask) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    macLink().startTask(activeTask.workdeskId, activeTask.id);
+  };
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      style={[styles.deckScreen, { backgroundColor: c.bg, paddingTop: insets.top + 6 }]}
+    >
+      {/* Top Deck Bar: < Back · Category Switcher + Dot Pager · ... Menu */}
+      <View style={styles.deckHeader}>
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            onBack();
+          }}
+          hitSlop={10}
+          style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+          accessibilityLabel="Back to tasks board"
+        >
+          <GlassSurface radius={20} interactive style={styles.deckIconBtn}>
+            <ChevronLeft size={20} color={c.text} />
+          </GlassSurface>
+        </Pressable>
+
+        {/* Center Category Switcher + Animated Dash/Dot Pager */}
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setMoreMenuOpen(false);
+            setCatMenuOpen((v) => !v);
+          }}
+          hitSlop={8}
+          style={styles.deckCenter}
+          accessibilityRole="button"
+          accessibilityLabel={`Task category ${CATEGORY_LABELS[category]}. Tap to switch.`}
+        >
+          <View style={styles.deckCatRow}>
+            <Text style={[styles.deckCatLabel, { color: c.text }]}>{CATEGORY_LABELS[category]}</Text>
+            <ChevronDown size={14} color={c.textSecondary} />
+          </View>
+          <DeckDotPager count={deckTasks.length} activeIndex={activeIndex} />
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setCatMenuOpen(false);
+            setMoreMenuOpen((v) => !v);
+          }}
+          hitSlop={10}
+          style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+          accessibilityLabel="Task actions"
+        >
+          <GlassSurface radius={20} interactive style={styles.deckIconBtn}>
+            <MoreHorizontal size={19} color={c.text} />
+          </GlassSurface>
+        </Pressable>
+      </View>
+
+      {/* Category Switcher Popover (Claude Duet floating menu) */}
+      {catMenuOpen && (
+        <View style={styles.catPopoverAnchor}>
+          <GlassSurface radius={20} effect="regular" style={[styles.popoverMenu, { borderColor: c.border, minWidth: 205 }]}>
+            {(["all", "important", "queued", "resolved"] as const).map((cat, idx) => {
+              const selected = category === cat;
+              return (
+                <Pressable
+                  key={cat}
+                  onPress={() => handleSwitchCategory(cat)}
+                  style={({ pressed }) => [
+                    styles.popoverRow,
+                    idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.borderSubtle },
+                    { opacity: pressed ? 0.7 : 1 },
+                  ]}
+                >
+                  <Text style={[styles.popoverLabel, { color: c.text }]}>
+                    {CATEGORY_LABELS[cat]} · {counts[cat]}
+                  </Text>
+                  {selected && <Check size={15} color={c.text} />}
+                </Pressable>
+              );
+            })}
+          </GlassSurface>
+        </View>
+      )}
+
+      {/* More Actions Popover */}
+      {moreMenuOpen && activeTask && (
+        <View style={styles.morePopoverAnchor}>
+          <GlassSurface radius={18} effect="regular" style={[styles.popoverMenu, { borderColor: c.border, minWidth: 190 }]}>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setMoreMenuOpen(false);
+                macLink().loadTaskDetail(activeTask.workdeskId, activeTask.id);
+              }}
+              style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.7 : 1 }]}
+            >
+              <Text style={[styles.popoverLabel, { color: c.text }]}>Refresh task</Text>
+              <RefreshCw size={14} color={c.textSecondary} />
+            </Pressable>
+            {jumpTerminalId && onSelectThread && (
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setMoreMenuOpen(false);
+                  onSelectThread(jumpTerminalId);
+                }}
+                style={({ pressed }) => [
+                  styles.popoverRow,
+                  { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.borderSubtle, opacity: pressed ? 0.7 : 1 },
+                ]}
+              >
+                <Text style={[styles.popoverLabel, { color: c.text }]}>Open agent chat</Text>
+                <MessageCircle size={14} color={c.textSecondary} />
+              </Pressable>
+            )}
+          </GlassSurface>
+        </View>
+      )}
+
+      {/* Horizontal Swipeable Deck */}
+      {deckTasks.length === 0 ? (
+        <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: 24 }}>
+          <BoardEmpty title={`No ${CATEGORY_LABELS[category].toLowerCase()}`} body="Switch categories above or go back to the tasks board." />
+        </View>
+      ) : (
+        <FlatList
+          ref={flatRef}
+          data={deckTasks}
+          keyExtractor={(item) => `${item.workdeskId}|${item.id}`}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          initialScrollIndex={initialIndex < deckTasks.length ? initialIndex : 0}
+          getItemLayout={(_, index) => ({ length: windowWidth, offset: windowWidth * index, index })}
+          onMomentumScrollEnd={onMomentumEnd}
+          windowSize={3}
+          renderItem={({ item }) => (
+            <View style={{ width: windowWidth, flex: 1 }}>
+              <TaskDeckPage
+                summary={item}
+                onSelectArtifact={onSelectArtifact}
+              />
+            </View>
+          )}
+        />
+      )}
+
+      {/* Bottom Sticky Action Bar */}
+      {activeTask && (
+        <View
+          style={[
+            styles.deckBottomBar,
+            {
+              paddingBottom: Math.max(insets.bottom, 12),
+              backgroundColor: dark ? "rgba(9,9,11,0.92)" : "rgba(245,245,247,0.92)",
+              borderTopColor: c.borderSubtle,
+            },
+          ]}
+        >
+          {isQueuedTask ? (
+            <Pressable
+              onPress={handleStartActive}
+              style={({ pressed }) => [
+                styles.startTaskCta,
+                squircle(22),
+                { backgroundColor: c.accent, opacity: pressed ? 0.85 : 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Start task"
+            >
+              <Play size={15} color={c.accentForeground} fill={c.accentForeground} />
+              <Text style={[styles.startTaskCtaText, { color: c.accentForeground }]}>Start task</Text>
+            </Pressable>
+          ) : (
+            <View style={styles.deckReplyRow}>
+              {jumpTerminalId && onSelectThread && (
+                <Pressable
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    onSelectThread(jumpTerminalId);
+                  }}
+                  hitSlop={8}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+                  accessibilityLabel="Jump to agent chat"
+                >
+                  <GlassSurface radius={22} interactive style={styles.deckChatBtn}>
+                    <MessageCircle size={19} color={c.text} />
+                  </GlassSurface>
+                </Pressable>
+              )}
+
+              <GlassSurface radius={22} effect="regular" style={[styles.deckReplyPill, { borderColor: c.border }]}>
+                <Plus size={17} color={c.textMuted} />
+                <TextInput
+                  value={replyText}
+                  onChangeText={setReplyText}
+                  placeholder="Reply to task"
+                  placeholderTextColor={c.textMuted}
+                  style={[styles.deckReplyInput, { color: c.text }]}
+                  returnKeyType="send"
+                  onSubmitEditing={handleSendReply}
+                />
+                {replyText.trim().length > 0 && (
+                  <Pressable
+                    onPress={handleSendReply}
+                    style={({ pressed }) => [
+                      styles.addTaskSend,
+                      { backgroundColor: c.accent, opacity: pressed ? 0.78 : 1 },
+                    ]}
+                    accessibilityLabel="Send reply to task"
+                  >
+                    <ArrowUp size={15} color={c.accentForeground} strokeWidth={2.5} />
+                  </Pressable>
+                )}
+              </GlassSurface>
+            </View>
+          )}
+        </View>
+      )}
+    </KeyboardAvoidingView>
+  );
+}
+
+/** Claude Duet-style sliding horizontal dash & dot indicator under the category switcher. */
+function DeckDotPager({ count, activeIndex }: { count: number; activeIndex: number }) {
+  const { c } = useTheme();
+  if (count <= 1) return null;
+
+  const MAX_VISIBLE = 9;
+  let start = 0;
+  let end = count;
+  if (count > MAX_VISIBLE) {
+    start = Math.max(0, Math.min(activeIndex - 4, count - MAX_VISIBLE));
+    end = start + MAX_VISIBLE;
+  }
+
+  const indices: number[] = [];
+  for (let i = start; i < end; i++) indices.push(i);
+
+  return (
+    <View style={styles.dotRow}>
+      {indices.map((i) => {
+        const dist = Math.abs(i - activeIndex);
+        const active = dist === 0;
+        const width = active ? 22 : dist <= 2 ? 12 : 4;
+        return (
+          <View
+            key={i}
+            style={[
+              styles.dotPill,
+              {
+                width,
+                backgroundColor: active ? c.text : dist <= 2 ? c.textMuted : c.textFaint,
+                opacity: active ? 1 : dist <= 2 ? 0.55 : 0.45,
+              },
+            ]}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
+// ── Single Page Inside Swipeable Deck ────────────────────────────────────────
+
+const TaskDeckPage = memo(function TaskDeckPage({
+  summary,
+  onSelectArtifact,
+}: {
+  summary: MobileTaskSummary;
+  onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
+}) {
+  const { c } = useTheme();
+  const detailBucket = useLink((s) => s.taskDetails[`${summary.workdeskId}|${summary.id}`]);
+  const artifacts = useLink((s) => s.artifactsByWorkdesk[summary.workdeskId]?.items ?? []);
+  const [earlierOpen, setEarlierOpen] = useState(false);
+
+  const task: MobileTaskDetail | null = detailBucket?.task ?? null;
+  const meta = statusMeta(task ?? summary);
+  const statusColor =
+    meta.tone === "amber" ? c.amber : meta.tone === "green" ? c.green : meta.tone === "active" ? c.textSecondary : c.textMuted;
+
+  // Build unified timeline steps (completed earlier steps vs active step)
+  const { earlierSteps, activeStep } = useMemo(() => {
+    const done: Array<{ id: string; title: string; detail?: string; kind: "done" | "decision" }> = [];
+    let current: { title: string; detail?: string; tone: "amber" | "active" | "green" | "muted" } | null = null;
+
+    if (task) {
+      for (const p of task.parts) {
+        if (p.state === "done") done.push({ id: `p-${p.id}`, title: p.text, kind: "done" });
+        else if (p.state === "doing" && !current) {
+          current = { title: p.text, detail: task.activeAgents.length > 0 ? `In progress · ${task.activeAgents.join(", ")}` : "In progress", tone: "active" };
+        }
+      }
+      for (const d of task.doneWhen) {
+        if (d.checked) done.push({ id: `c-${d.id}`, title: d.text, detail: d.proofText, kind: "done" });
+      }
+      for (const dec of task.decisions) {
+        done.push({ id: `dec-${dec.id}`, title: dec.text, detail: `Decided: ${dec.answer}`, kind: "decision" });
+      }
+      if (!current && task.requests.length > 0) {
+        current = {
+          title: task.requests[0].text,
+          detail: `${task.requests[0].byName} needs your input`,
+          tone: "amber",
+        };
+      }
+      if (!current && task.report) {
+        current = {
+          title: `Report from ${task.report.byName}`,
+          detail: updatedAgo(task.report.at),
+          tone: task.column === "done" ? "green" : "active",
+        };
+      }
+      if (!current) {
+        const todoPart = task.parts.find((p) => p.state === "todo");
+        if (todoPart) {
+          current = { title: todoPart.text, detail: "Up next", tone: "muted" };
+        }
+      }
+    }
+    return { earlierSteps: done, activeStep: current };
+  }, [task]);
+
+  return (
+    <ScrollView
+      style={{ flex: 1 }}
+      contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: 32, gap: 16 }}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+    >
+      {/* Display Title + Brief */}
+      <View style={{ gap: 8 }}>
+        <Text style={[styles.deckTitle, { color: c.text }]}>{task?.title ?? summary.title}</Text>
+
+        {!!(task?.body || summary.bodyPreview) && (
+          <ExpandableContent fadeColor={c.bg} collapsedHeight={116}>
+            <Markdown text={(task?.body || summary.bodyPreview)!} />
+          </ExpandableContent>
+        )}
+
+        <View style={styles.deckMetaRow}>
+          <Text style={[styles.deckStatusText, { color: statusColor }]}>{meta.label}</Text>
+          <Text style={[styles.deckStatusSep, { color: c.textMuted }]}>·</Text>
+          <Text style={[styles.deckStatusTime, { color: c.textMuted }]}>{updatedAgo((task ?? summary).updatedAt)}</Text>
+          <Text style={[styles.deckStatusSep, { color: c.textMuted }]}>·</Text>
+          <Text style={[styles.deckStatusTime, { color: c.textMuted }]}>T-{summary.n}</Text>
+        </View>
+      </View>
+
+      {/* Horizontal Artifact Preview Strip (like Claude Duet's document cards) */}
+      {artifacts.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+          {artifacts.slice(0, 6).map((art) => (
+            <Pressable
+              key={art.key}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onSelectArtifact?.(art);
+              }}
+              style={({ pressed }) => [
+                styles.deckArtifactCard,
+                squircle(16),
+                { backgroundColor: c.surface, borderColor: c.borderSubtle, opacity: pressed ? 0.78 : 1 },
+              ]}
+            >
+              <View style={styles.rowBetween}>
+                <Text style={[styles.deckArtKind, { color: c.textMuted }]}>{art.kind.toUpperCase()}</Text>
+                <ExternalLink size={12} color={c.textMuted} />
+              </View>
+              <Text style={[styles.deckArtTitle, { color: c.text }]} numberOfLines={2}>
+                {art.title}
+              </Text>
+              <Text style={[styles.deckArtMeta, { color: c.textMuted }]} numberOfLines={1}>
+                v{art.version} · {art.placeLabel}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
+
+      {/* Detail body or loading skeleton */}
+      {!task && detailBucket?.loading ? (
+        <TaskDetailSkeleton />
+      ) : task ? (
+        <>
+          {/* Timeline / Steps Container (Claude Duet style) */}
+          {(earlierSteps.length > 0 || activeStep || task.requests.length > 0 || task.report || task.messages.length > 0) && (
+            <View style={[styles.timelineCard, squircle(22), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+              {/* Collapsible "> N earlier steps" */}
+              {earlierSteps.length > 0 && (
+                <View style={{ gap: 10 }}>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setEarlierOpen((v) => !v);
+                    }}
+                    hitSlop={8}
+                    style={styles.earlierToggle}
+                  >
+                    {earlierOpen ? (
+                      <ChevronDown size={15} color={c.textMuted} />
+                    ) : (
+                      <ChevronRight size={15} color={c.textMuted} />
+                    )}
+                    <Text style={[styles.earlierText, { color: c.textSecondary }]}>
+                      {earlierOpen
+                        ? "Hide steps"
+                        : `${earlierSteps.length} earlier ${earlierSteps.length === 1 ? "step" : "steps"}`}
+                    </Text>
+                  </Pressable>
+
+                  {earlierOpen && (
+                    <View style={styles.timelineList}>
+                      {earlierSteps.map((st, idx) => (
+                        <View key={st.id} style={styles.timelineItem}>
+                          <View style={styles.railCol}>
+                            <View style={[styles.railDotDone, { backgroundColor: c.textMuted }]} />
+                            {idx < earlierSteps.length - 1 && (
+                              <View style={[styles.railLine, { backgroundColor: c.borderSubtle }]} />
+                            )}
+                          </View>
+                          <View style={{ flex: 1, paddingBottom: 10, gap: 2 }}>
+                            <Text style={[styles.timelineStepTitle, { color: c.textSecondary }]}>{st.title}</Text>
+                            {!!st.detail && (
+                              <Text style={[styles.timelineStepSub, { color: c.textMuted }]}>{st.detail}</Text>
+                            )}
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* Active Step Header */}
+              {activeStep && (
+                <View style={styles.activeStepRow}>
+                  <View
+                    style={[
+                      styles.activeRing,
+                      {
+                        borderColor:
+                          activeStep.tone === "amber"
+                            ? c.amber
+                            : activeStep.tone === "green"
+                              ? c.green
+                              : activeStep.tone === "active"
+                                ? c.text
+                                : c.textMuted,
+                      },
+                    ]}
+                  />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text style={[styles.activeStepTitle, { color: c.text }]}>{activeStep.title}</Text>
+                    {!!activeStep.detail && (
+                      <Text style={[styles.activeStepSub, { color: c.textSecondary }]}>{activeStep.detail}</Text>
+                    )}
+                  </View>
+                </View>
+              )}
+
+              {/* Open Interactive Needs-You Requests */}
+              {task.requests.map((req) => (
+                <DeckRequestCard key={req.id} workdeskId={summary.workdeskId} taskId={task.id} req={req} />
+              ))}
+
+              {/* Latest Report Card (truncated with Show more fade!) */}
+              {task.report && (
+                <View style={[styles.replyCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.borderSubtle }]}>
+                  <ExpandableContent fadeColor={c.surfaceElevated} collapsedHeight={185}>
+                    <View style={{ gap: 8 }}>
+                      <Markdown text={task.report.summary} />
+                      {!!task.report.left && (
+                        <Text style={[styles.timelineStepSub, { color: c.textMuted }]}>Left: {task.report.left}</Text>
+                      )}
+                    </View>
+                  </ExpandableContent>
+
+                  {task.report.files.length > 0 && (
+                    <View style={styles.fileChipWrap}>
+                      {task.report.files.slice(0, 6).map((f) => (
+                        <View
+                          key={f.path}
+                          style={[styles.fileChip, squircle(10), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
+                        >
+                          <FileCode2 size={12} color={c.textMuted} />
+                          <Text style={[styles.fileChipText, { color: c.textSecondary }]} numberOfLines={1}>
+                            {f.path.split("/").pop() ?? f.path}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* Recent Task Messages (truncated with Show more fade!) */}
+              {task.messages.map((m) => (
+                <View
+                  key={m.id}
+                  style={[styles.replyCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.borderSubtle }]}
+                >
+                  <View style={styles.rowBetween}>
+                    <Text style={[styles.msgAuthor, { color: c.textSecondary }]}>{m.byName}</Text>
+                    <Text style={[styles.msgTime, { color: c.textMuted }]}>{relativeTime(m.at)}</Text>
+                  </View>
+                  <ExpandableContent fadeColor={c.surfaceElevated} collapsedHeight={175}>
+                    <Markdown text={m.text} />
+                  </ExpandableContent>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {/* Unchecked Done-When Checklist */}
+          {task.doneWhen.some((d) => !d.checked) && (
+            <View style={[styles.timelineCard, squircle(20), { backgroundColor: c.surface, borderColor: c.borderSubtle, gap: 10 }]}>
+              <Text style={[styles.deckSectionKicker, { color: c.textMuted }]}>DONE WHEN</Text>
+              {task.doneWhen.map((d) => (
+                <View key={d.id} style={styles.checkRow}>
+                  {d.checked ? <CheckCircle2 size={15} color={c.green} /> : <Circle size={15} color={c.textMuted} />}
+                  <Text style={[styles.timelineStepTitle, { color: d.checked ? c.textMuted : c.text, flex: 1 }]}>
+                    {d.text}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </>
+      ) : null}
+    </ScrollView>
+  );
+});
+
+function DeckRequestCard({
+  workdeskId,
+  taskId,
+  req,
+}: {
+  workdeskId: string;
+  taskId: string;
+  req: MobileTaskDetail["requests"][number];
+}) {
+  const { c } = useTheme();
+  const [custom, setCustom] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+
+  const isApproval = req.kind === "approve" || req.kind === "allow";
+  const hasOptions = !!req.options && req.options.length > 0;
+
+  const submit = (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    macLink().answerTaskRequest(workdeskId, taskId, req.id, clean, "tap");
+    setCustom("");
+  };
+
+  return (
+    <View style={[styles.requestCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.amber }]}>
+      <View style={styles.rowGap}>
+        {isApproval ? <ShieldAlert size={14} color={c.amber} /> : <AlertCircle size={14} color={c.amber} />}
+        <Text style={[styles.reqBy, { color: c.amber }]}>
+          {req.byName} · {isApproval ? "Approval needed" : "Question"}
+        </Text>
+      </View>
+
+      <Text style={[styles.reqQuestion, { color: c.text }]}>{req.text}</Text>
+      {!!req.why && <Text style={[styles.timelineStepSub, { color: c.textSecondary }]}>{req.why}</Text>}
+
+      {hasOptions && (
+        <View style={{ gap: 7, marginTop: 2 }}>
+          {req.options!.map((opt) => {
+            const picked = selected.includes(opt.label);
+            return (
+              <Pressable
+                key={opt.label}
+                onPress={() => {
+                  if (req.multi) {
+                    void Haptics.selectionAsync();
+                    setSelected((prev) =>
+                      prev.includes(opt.label) ? prev.filter((x) => x !== opt.label) : [...prev, opt.label],
+                    );
+                  } else {
+                    submit(opt.label);
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.reqOption,
+                  squircle(14),
+                  {
+                    backgroundColor: picked ? c.accentSoft : c.surface,
+                    borderColor: picked ? c.accent : c.borderSubtle,
+                    opacity: pressed ? 0.78 : 1,
+                  },
+                ]}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <View style={styles.rowGap}>
+                    <Text style={[styles.reqOptLabel, { color: c.text }]}>{opt.label}</Text>
+                    {opt.recommended && <Text style={[styles.recTag, { color: c.textMuted }]}>Recommended</Text>}
+                  </View>
+                  {!!opt.detail && <Text style={[styles.reqOptDetail, { color: c.textMuted }]}>{opt.detail}</Text>}
+                </View>
+                {picked && <Check size={15} color={c.text} />}
+              </Pressable>
+            );
+          })}
+          {req.multi && selected.length > 0 && (
+            <Pressable
+              onPress={() => submit(selected.join(", "))}
+              style={[styles.multiSubmitBtn, squircle(14), { backgroundColor: c.accent }]}
+            >
+              <Text style={[styles.multiSubmitText, { color: c.accentForeground }]}>Send ({selected.length})</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {!hasOptions && isApproval && (
+        <View style={styles.approvalRow}>
+          <Pressable
+            onPress={() => submit("Don't")}
+            style={[styles.approvalBtn, squircle(14), { backgroundColor: c.surface, borderColor: c.border, borderWidth: StyleSheet.hairlineWidth }]}
+          >
+            <Text style={[styles.approvalBtnText, { color: c.textSecondary }]}>Don't</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => submit("Go ahead")}
+            style={[styles.approvalBtn, squircle(14), { backgroundColor: c.accent }]}
+          >
+            <Text style={[styles.approvalBtnText, { color: c.accentForeground }]}>Go ahead</Text>
+          </Pressable>
+        </View>
+      )}
+
+      <View style={[styles.reqInputRow, squircle(14), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+        <TextInput
+          value={custom}
+          onChangeText={setCustom}
+          placeholder="Or write your answer..."
+          placeholderTextColor={c.textMuted}
+          style={[styles.reqInput, { color: c.text }]}
+          returnKeyType="send"
+          onSubmitEditing={() => submit(custom)}
+        />
+        <Pressable
+          onPress={() => submit(custom)}
+          disabled={!custom.trim()}
+          style={[styles.reqSendBtn, { backgroundColor: custom.trim() ? c.accent : c.accentSoft }]}
+        >
+          <ArrowUp size={15} color={custom.trim() ? c.accentForeground : c.textMuted} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function BoardEmpty({ title, body }: { title: string; body: string }) {
+  const { c } = useTheme();
+  return (
+    <View style={[styles.emptyCard, squircle(22), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+      <Text style={[styles.emptyTitle, { color: c.text }]}>{title}</Text>
+      <Text style={[styles.emptyBody, { color: c.textMuted }]}>{body}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  rowGap: { flexDirection: "row", alignItems: "center", gap: 6 },
+  boardToolbar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
+  scopeBtn: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "70%" },
+  scopeBtnText: { fontSize: 15, fontWeight: "600", letterSpacing: -0.2 },
+  toolIconBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+  scopeMenuAnchor: { position: "absolute", top: 44, left: 16, zIndex: 30 },
+  catPopoverAnchor: { position: "absolute", top: 58, alignSelf: "center", zIndex: 30 },
+  morePopoverAnchor: { position: "absolute", top: 58, right: 16, zIndex: 30 },
+  popoverMenu: {
+    paddingVertical: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    minWidth: 185,
+    shadowColor: "#000",
+    shadowOpacity: 0.3,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+  },
+  popoverRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  popoverLabel: { fontSize: 14.5, fontWeight: "600", letterSpacing: -0.15 },
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  searchInput: { flex: 1, fontSize: 14.5, paddingVertical: 0 },
+  sectionToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 4,
+    paddingVertical: 6,
+  },
+  sectionTitle: { fontSize: 13.5, fontWeight: "600", letterSpacing: -0.1 },
+  boardRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 11,
+  },
+  boardRowIcon: { paddingTop: 2 },
+  statusRing: { width: 17, height: 17, borderRadius: 8.5 },
+  boardRowTitle: { fontSize: 15.5, fontWeight: "600", lineHeight: 20, letterSpacing: -0.2 },
+  boardRowTime: { fontSize: 12, fontWeight: "500" },
+  boardRowSub: { fontSize: 13.5, lineHeight: 18 },
+  inlineStartPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  inlineStartText: { fontSize: 13, fontWeight: "600" },
+  miniArtifactChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: 180,
+  },
+  miniArtifactText: { fontSize: 12, fontWeight: "600", flexShrink: 1 },
+  boardComposerWrap: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  addTaskPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingLeft: 16,
+    paddingRight: 7,
+    paddingVertical: 7,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  addTaskInput: { flex: 1, fontSize: 15, paddingVertical: 5 },
+  addTaskSend: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+
+  // Swipeable Deck
+  deckScreen: { flex: 1 },
+  deckHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+  },
+  deckIconBtn: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },
+  deckCenter: { flex: 1, alignItems: "center", gap: 6, paddingHorizontal: 10 },
+  deckCatRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  deckCatLabel: { fontSize: 16, fontWeight: "700", letterSpacing: -0.25 },
+  dotRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, height: 6 },
+  dotPill: { height: 4, borderRadius: 2 },
+  deckTitle: { fontSize: 26, fontWeight: "700", lineHeight: 31, letterSpacing: -0.55 },
+  deckSummary: { fontSize: 15.5, lineHeight: 22 },
+  deckMetaRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", paddingTop: 2 },
+  deckStatusText: { fontSize: 13.5, fontWeight: "600" },
+  deckStatusSep: { fontSize: 13 },
+  deckStatusTime: { fontSize: 13.5, fontWeight: "500" },
+  deckArtifactCard: {
+    width: 176,
+    padding: 12,
+    gap: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  deckArtKind: { fontSize: 10, fontWeight: "700", letterSpacing: 0.6 },
+  deckArtTitle: { fontSize: 13.5, fontWeight: "700", lineHeight: 18, letterSpacing: -0.15 },
+  deckArtMeta: { fontSize: 11.5 },
+  timelineCard: {
+    padding: 15,
+    gap: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  earlierToggle: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2 },
+  earlierText: { fontSize: 14, fontWeight: "600" },
+  timelineList: { paddingLeft: 4 },
+  timelineItem: { flexDirection: "row", gap: 11 },
+  railCol: { width: 12, alignItems: "center", paddingTop: 6 },
+  railDotDone: { width: 7, height: 7, borderRadius: 3.5 },
+  railLine: { width: 1.5, flex: 1, marginTop: 4 },
+  timelineStepTitle: { fontSize: 14.5, fontWeight: "600", lineHeight: 19, letterSpacing: -0.1 },
+  timelineStepSub: { fontSize: 13, lineHeight: 18 },
+  activeStepRow: { flexDirection: "row", alignItems: "flex-start", gap: 11 },
+  activeRing: { width: 17, height: 17, borderRadius: 8.5, borderWidth: 2, marginTop: 2 },
+  activeStepTitle: { fontSize: 16, fontWeight: "700", lineHeight: 21, letterSpacing: -0.25 },
+  activeStepSub: { fontSize: 14, lineHeight: 19 },
+  replyCard: {
+    padding: 14,
+    gap: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  msgAuthor: { fontSize: 12.5, fontWeight: "700" },
+  msgTime: { fontSize: 11.5 },
+  fileChipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 4 },
+  fileChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: "100%",
+  },
+  fileChipText: { fontFamily: type.mono, fontSize: 11.5 },
+  deckSectionKicker: { fontSize: 11, fontWeight: "700", letterSpacing: 0.7 },
+  checkRow: { flexDirection: "row", alignItems: "flex-start", gap: 9 },
+  requestCard: { padding: 14, gap: 9, borderWidth: 1 },
+  reqBy: { fontSize: 12.5, fontWeight: "700" },
+  reqQuestion: { fontSize: 15, fontWeight: "600", lineHeight: 21, letterSpacing: -0.15 },
+  reqOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  reqOptLabel: { fontSize: 14, fontWeight: "600" },
+  reqOptDetail: { fontSize: 12, lineHeight: 16 },
+  recTag: { fontSize: 11, fontWeight: "600" },
+  multiSubmitBtn: { alignItems: "center", paddingVertical: 10 },
+  multiSubmitText: { fontSize: 14, fontWeight: "700" },
+  approvalRow: { flexDirection: "row", gap: 8, marginTop: 2 },
+  approvalBtn: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 10 },
+  approvalBtnText: { fontSize: 14, fontWeight: "600" },
+  reqInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingLeft: 12,
+    paddingRight: 5,
+    paddingVertical: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  reqInput: { flex: 1, fontSize: 14, paddingVertical: 6 },
+  reqSendBtn: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" },
+  deckBottomBar: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  startTaskCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 14,
+  },
+  startTaskCtaText: { fontSize: 16, fontWeight: "700", letterSpacing: -0.2 },
+  deckReplyRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  deckChatBtn: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
+  deckReplyPill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingLeft: 14,
+    paddingRight: 7,
+    paddingVertical: 7,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  deckReplyInput: { flex: 1, fontSize: 15, paddingVertical: 5 },
+  emptyCard: {
+    padding: 28,
+    alignItems: "center",
+    gap: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  emptyTitle: { fontSize: 16, fontWeight: "700" },
+  emptyBody: { fontSize: 13.5, textAlign: "center", lineHeight: 19, maxWidth: 260 },
+});

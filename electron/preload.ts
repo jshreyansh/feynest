@@ -1359,6 +1359,7 @@ contextBridge.exposeInMainWorld("feynest", {
     startPairing: () => ipcRenderer.invoke("mobile:start-pairing") as Promise<MobileStatus | null>,
     cancelPairing: () => ipcRenderer.invoke("mobile:cancel-pairing") as Promise<MobileStatus | null>,
     removeDevice: (deviceId: string) => ipcRenderer.invoke("mobile:remove-device", deviceId) as Promise<MobileStatus | null>,
+    notifyWorkdesksChanged: () => ipcRenderer.send("mobile:workdesks-changed"),
     onChange: (callback: (status: MobileStatus) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, status: MobileStatus) => callback(status);
       ipcRenderer.on("mobile:changed", listener);

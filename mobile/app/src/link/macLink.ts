@@ -154,6 +154,11 @@ export class MacLink {
   /** Waiters for spawn_agent, resolved when `agent_spawned` or an error `result` arrives. */
   private readonly spawnWaiters = new Map<number, { resolve(t: MobileThread): void; reject(e: Error): void }>();
   private lastSpawnSeq: number | null = null;
+  /** Waiters for assign_manager, resolved when `manager_assigned` or an error `result` arrives. */
+  private readonly managerWaiters = new Map<number, { resolve(t: MobileThread): void; reject(e: Error): void }>();
+  private lastManagerSeq: number | null = null;
+  /** Waiters for void RPC commands (start_chat, remove_manager), resolved on `result`. */
+  private readonly actionWaiters = new Map<number, { resolve(): void; reject(e: Error): void }>();
   /** The chat currently visible on screen, so reconnect/foreground resyncs it automatically. */
   private activeChatId: string | null = null;
   /** Sends held until the Mac is online, in order. */
@@ -496,12 +501,72 @@ export class MacLink {
     if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
   }
 
+  loadAllTasks(): void {
+    for (const wd of this.state.workdesks) {
+      this.loadTasks(wd.workdeskId);
+    }
+  }
+
   loadTaskDetail(workdeskId: string, taskId: string): void {
     const key = `${workdeskId}|${taskId}`;
     const prev = this.state.taskDetails[key];
     this.set({ taskDetails: { ...this.state.taskDetails, [key]: { loading: true, task: prev?.task ?? null } } });
     const seq = this.send({ type: "get_task", workdeskId, taskId });
     if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  createTask(workdeskId: string, title: string, body?: string): boolean {
+    const clean = title.trim();
+    if (!clean) return false;
+    const seq = this.send({
+      type: "create_task",
+      workdeskId,
+      title: clean.slice(0, 200),
+      ...(body?.trim() ? { body: body.trim().slice(0, 4000) } : {}),
+    });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  startTask(workdeskId: string, taskId: string, terminalId?: string): boolean {
+    const seq = this.send({
+      type: "start_task",
+      workdeskId,
+      taskId,
+      ...(terminalId ? { terminalId } : {}),
+    });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  replyTask(workdeskId: string, taskId: string, text: string, via: Via = "typed"): boolean {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    const key = `${workdeskId}|${taskId}`;
+    const prev = this.state.taskDetails[key];
+    if (prev?.task) {
+      const optimistic = {
+        id: `local-${this.now().toString(36)}`,
+        at: new Date(this.now()).toISOString(),
+        byName: "You",
+        text: trimmed.slice(0, 1200),
+      };
+      this.set({
+        taskDetails: {
+          ...this.state.taskDetails,
+          [key]: { loading: false, task: { ...prev.task, messages: [...prev.task.messages, optimistic] } },
+        },
+      });
+    }
+    const seq = this.send({ type: "reply_task", workdeskId, taskId, text: trimmed.slice(0, 4000), via });
+    if (seq === null) {
+      if (prev?.task) this.loadTaskDetail(workdeskId, taskId);
+      return false;
+    }
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
   }
 
   answerTaskRequest(workdeskId: string, taskId: string, requestId: string, text: string, via: Via = "tap"): void {
@@ -564,6 +629,94 @@ export class MacLink {
         resolve: (t) => {
           this.clearTimer(timer);
           resolve(t);
+        },
+        reject: (e) => {
+          this.clearTimer(timer);
+          reject(e);
+        },
+      });
+    });
+  }
+
+  /** Wakes an unstarted chat-mode agent, or moves a chat-capable PTY worker into Chat mode. */
+  startChat(terminalId: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const seq = this.send({ type: "start_chat", terminalId });
+      if (seq === null) {
+        reject(new Error("Your Mac isn't connected."));
+        return;
+      }
+      const timer = this.setTimer(() => {
+        if (this.actionWaiters.has(seq)) {
+          this.actionWaiters.delete(seq);
+          reject(new Error("Your Mac didn't respond in time."));
+        }
+      }, 25_000);
+      this.actionWaiters.set(seq, {
+        resolve: () => {
+          this.clearTimer(timer);
+          resolve();
+        },
+        reject: (e) => {
+          this.clearTimer(timer);
+          reject(e);
+        },
+      });
+    });
+  }
+
+  /** Assigns or reassigns a workdesk's manager (seat an existing agent or start a fresh one). */
+  assignManager(opts: {
+    workdeskId: string;
+    terminalId?: string;
+    folderId?: string;
+    agent?: MobileSpawnableAgent;
+    name?: string;
+  }): Promise<MobileThread> {
+    return new Promise((resolve, reject) => {
+      const seq = this.send({ type: "assign_manager", ...opts });
+      if (seq === null) {
+        reject(new Error("Your Mac isn't connected."));
+        return;
+      }
+      const timer = this.setTimer(() => {
+        if (this.managerWaiters.has(seq)) {
+          this.managerWaiters.delete(seq);
+          reject(new Error("Your Mac didn't respond in time."));
+        }
+      }, 25_000);
+      this.lastManagerSeq = seq;
+      this.managerWaiters.set(seq, {
+        resolve: (t) => {
+          this.clearTimer(timer);
+          resolve(t);
+        },
+        reject: (e) => {
+          this.clearTimer(timer);
+          reject(e);
+        },
+      });
+    });
+  }
+
+  /** Removes the workdesk's manager seat while keeping agents running. */
+  removeManager(workdeskId: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const seq = this.send({ type: "remove_manager", workdeskId });
+      if (seq === null) {
+        reject(new Error("Your Mac isn't connected."));
+        return;
+      }
+      const timer = this.setTimer(() => {
+        if (this.actionWaiters.has(seq)) {
+          this.actionWaiters.delete(seq);
+          reject(new Error("Your Mac didn't respond in time."));
+        }
+      }, 15_000);
+      this.actionWaiters.set(seq, {
+        resolve: () => {
+          this.clearTimer(timer);
+          resolve();
         },
         reject: (e) => {
           this.clearTimer(timer);
@@ -880,6 +1033,17 @@ export class MacLink {
         }
         break;
       }
+      case "manager_assigned": {
+        if (this.lastManagerSeq !== null) {
+          const w = this.managerWaiters.get(this.lastManagerSeq);
+          if (w) {
+            this.managerWaiters.delete(this.lastManagerSeq);
+            this.lastManagerSeq = null;
+            w.resolve(event.thread);
+          }
+        }
+        break;
+      }
       case "tasks": {
         this.set({
           tasksByWorkdesk: {
@@ -936,8 +1100,7 @@ export class MacLink {
         break;
       case "thread_live":
         this.patchChat(event.terminalId, (c) => {
-          const i = c.messages.findIndex((m) => m.id === event.message.id);
-          const messages = i < 0 ? [...c.messages, event.message] : c.messages.map((m, j) => (j === i ? event.message : m));
+          const messages = mergeLiveMessage(c.messages, event.message);
           return settle({ ...c, messages, running: event.running });
         });
         break;
@@ -1006,7 +1169,10 @@ export class MacLink {
       case "result": {
         const sent = this.sendsBySeq.get(event.seq);
         this.sendsBySeq.delete(event.seq);
+        const actionWaiter = this.actionWaiters.get(event.seq);
+        if (actionWaiter) this.actionWaiters.delete(event.seq);
         if (event.ok) {
+          actionWaiter?.resolve();
           if (sent?.localId) {
             this.patchChat(sent.terminalId, (c) => ({
               ...c,
@@ -1016,11 +1182,22 @@ export class MacLink {
           break;
         }
         const words = refusalWords(event.refusal, event.detail);
+        if (actionWaiter) {
+          actionWaiter.reject(new Error(words));
+          break;
+        }
         const spawnWaiter = this.spawnWaiters.get(event.seq);
         if (spawnWaiter) {
           this.spawnWaiters.delete(event.seq);
           if (this.lastSpawnSeq === event.seq) this.lastSpawnSeq = null;
           spawnWaiter.reject(new Error(words));
+          break;
+        }
+        const managerWaiter = this.managerWaiters.get(event.seq);
+        if (managerWaiter) {
+          this.managerWaiters.delete(event.seq);
+          if (this.lastManagerSeq === event.seq) this.lastManagerSeq = null;
+          managerWaiter.reject(new Error(words));
           break;
         }
         if (sent?.silentUnsupported && (event.refusal === "malformed" || event.refusal === "unsupported")) {
@@ -1060,6 +1237,34 @@ export class MacLink {
 
 function sameAsk(a: MobileAsk, b: MobileAsk): boolean {
   return a.terminalId === b.terminalId && a.requestId === b.requestId;
+}
+
+/**
+ * Merges a live `thread_live` update into the existing message list in-place.
+ * Handles both deterministic IDs (exact match) and older Mac builds whose
+ * streaming flush assigned a fresh `aN` ID on each tick — replacing the
+ * active unfinished assistant turn (or matching first part key) in-place so
+ * steps and partial replies never duplicate and collapse on refresh.
+ */
+export function mergeLiveMessage(messages: readonly ChatMessage[], incoming: ChatMessage): ChatMessage[] {
+  const exactIdx = messages.findIndex((m) => m.id === incoming.id);
+  if (exactIdx >= 0) {
+    return messages.map((m, j) => (j === exactIdx ? incoming : m));
+  }
+  if (incoming.role === "assistant" && messages.length > 0) {
+    const lastIdx = messages.length - 1;
+    const last = messages[lastIdx];
+    if (last.role === "assistant") {
+      const sameTurnByFirstKey =
+        !!incoming.parts[0]?.key &&
+        !!last.parts[0]?.key &&
+        last.parts[0].key === incoming.parts[0].key;
+      if (!last.done || sameTurnByFirstKey) {
+        return messages.map((m, j) => (j === lastIdx ? incoming : m));
+      }
+    }
+  }
+  return [...messages, incoming];
 }
 
 /**

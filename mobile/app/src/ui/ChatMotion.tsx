@@ -1,7 +1,8 @@
 import * as Haptics from "expo-haptics";
 import { Layers, Square, SlidersHorizontal } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, {
   Easing,
   FadeIn,
@@ -468,9 +469,86 @@ export function ExpandableUserText({ text, color }: { text: string; color: strin
       <Text style={[styles.userText, { color }]} numberOfLines={expanded ? undefined : 6} selectable>
         {text}
       </Text>
-      <Pressable onPress={() => setExpanded((e) => !e)} hitSlop={8} accessibilityRole="button">
+      <Pressable
+        onPress={() => {
+          void Haptics.selectionAsync();
+          setExpanded((e) => !e);
+        }}
+        hitSlop={8}
+        accessibilityRole="button"
+      >
         <Text style={[styles.showMore, { color: c.textSecondary }]}>{expanded ? "Show less" : "Show more"}</Text>
       </Pressable>
+    </View>
+  );
+}
+
+/**
+ * Claude Duet-style collapsible container for long assistant replies & task updates:
+ * clips tall content cleanly with a smooth bottom fade and a crisp "Show more / Show less" toggle.
+ */
+export function ExpandableContent({
+  children,
+  fadeColor,
+  collapsedHeight = 230,
+  shouldCollapse = true,
+}: {
+  children: ReactNode;
+  fadeColor: string;
+  collapsedHeight?: number;
+  shouldCollapse?: boolean;
+}) {
+  const { c } = useTheme();
+  const [expanded, setExpanded] = useState(false);
+  const [measuredHeight, setMeasuredHeight] = useState(0);
+
+  const overflow = shouldCollapse && measuredHeight > collapsedHeight + 28;
+  const clamped = overflow && !expanded;
+  const gradId = `exp-fade-${fadeColor.replace(/[^a-zA-Z0-9]/g, "")}`;
+
+  return (
+    <View>
+      <View style={clamped ? { maxHeight: collapsedHeight, overflow: "hidden" } : undefined}>
+        <View
+          onLayout={(e) => {
+            const h = e.nativeEvent.layout.height;
+            if (h > measuredHeight || !clamped) {
+              setMeasuredHeight(h);
+            }
+          }}
+        >
+          {children}
+        </View>
+        {clamped && (
+          <View pointerEvents="none" style={styles.expandFade}>
+            <Svg width="100%" height="100%" preserveAspectRatio="none">
+              <Defs>
+                <LinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor={fadeColor} stopOpacity={0} />
+                  <Stop offset="45%" stopColor={fadeColor} stopOpacity={0.62} />
+                  <Stop offset="80%" stopColor={fadeColor} stopOpacity={0.94} />
+                  <Stop offset="100%" stopColor={fadeColor} stopOpacity={1} />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradId})`} />
+            </Svg>
+          </View>
+        )}
+      </View>
+      {overflow && (
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setExpanded((v) => !v);
+          }}
+          hitSlop={10}
+          style={({ pressed }) => [styles.expandToggle, { opacity: pressed ? 0.65 : 1 }]}
+          accessibilityRole="button"
+          accessibilityLabel={expanded ? "Show less" : "Show more"}
+        >
+          <Text style={[styles.showMore, { color: c.textSecondary }]}>{expanded ? "Show less" : "Show more"}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -593,5 +671,17 @@ const styles = StyleSheet.create({
   receiptDot: { width: 5.5, height: 5.5, borderRadius: 3 },
   receiptText: { fontSize: 11.5, fontWeight: "500" },
   userText: { fontSize: type.body, lineHeight: 22 },
-  showMore: { fontSize: 13, fontWeight: "600" },
+  showMore: { fontSize: 13.5, fontWeight: "600" },
+  expandFade: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 62,
+  },
+  expandToggle: {
+    alignSelf: "flex-start",
+    paddingTop: 6,
+    paddingBottom: 2,
+  },
 });

@@ -7,9 +7,9 @@ import { DeviceStore, memoryPersistence } from "../electron/mobile-bridge/device
 import { newRelayKey } from "../electron/mobile-bridge/relay-identity.ts";
 import type { MobileApprovalAsk, MobileQuestionAsk, MobileWire, PairInvite } from "../shared/mobile-protocol.ts";
 import type { ChatAttachment } from "../shared/chat-events.ts";
-import type { ChatMessage, ChatTranscript, OpenAsk } from "../shared/chat-transcript.ts";
+import { EMPTY_TRANSCRIPT, reduceChat, type ChatMessage, type ChatTranscript, type OpenAsk } from "../shared/chat-transcript.ts";
 import type { PhoneKeys } from "../mobile/app/src/link/keys.ts";
-import { MacLink } from "../mobile/app/src/link/macLink.ts";
+import { MacLink, mergeLiveMessage } from "../mobile/app/src/link/macLink.ts";
 import { readPairLink } from "../mobile/app/src/link/pairLink.ts";
 import { connectUrl, helloSigningString, Relay, type Socket } from "../mobile/app/src/link/relay.ts";
 import { liveStatus, phoneMessages } from "../mobile/app/src/chat/phoneThread.ts";
@@ -475,4 +475,295 @@ test("a sent message stays above a fast incoming reply even if user_message was 
   await settle();
   const view = phoneMessages(p.link.chat("m1"));
   assert.deepEqual(view.map((m) => m.role), ["assistant", "user", "assistant"]);
+});
+
+test("replaying chat events produces deterministic assistant and note IDs across flushes", () => {
+  const events = [
+    { kind: "user_message" as const, id: "u1", text: "Check tests", at: new Date().toISOString() },
+    { kind: "block_start" as const, key: "k1", block: "tool" as const, toolCallId: "c1", toolName: "Bash" },
+    { kind: "tool_result" as const, toolCallId: "c1", output: "ok", isError: false },
+    { kind: "block_start" as const, key: "k2", block: "text" as const },
+    { kind: "text_delta" as const, key: "k2", text: "All good." },
+  ];
+  const first = events.reduce(reduceChat, EMPTY_TRANSCRIPT);
+  const second = events.reduce(reduceChat, EMPTY_TRANSCRIPT);
+  assert.deepEqual(
+    first.messages.map((m) => m.id),
+    second.messages.map((m) => m.id),
+  );
+  assert.equal(first.messages[1]?.id, "a1");
+});
+
+test("mergeLiveMessage updates active streaming turns in-place even when older Macs emit changing IDs", () => {
+  const u1: ChatMessage = { role: "user", id: "u1", text: "Audit UI", at: new Date().toISOString() };
+  let list: ChatMessage[] = [u1];
+  // Simulate an older Mac build sending a fresh assistant ID on every 100ms flush.
+  list = mergeLiveMessage(list, {
+    role: "assistant",
+    id: "a40",
+    done: false,
+    parts: [{ type: "tool", key: "t1", callId: "c1", name: "Bash", inputJson: "", status: "running", subagentSteps: 0 }],
+  });
+  list = mergeLiveMessage(list, {
+    role: "assistant",
+    id: "a41",
+    done: false,
+    parts: [
+      { type: "tool", key: "t1", callId: "c1", name: "Bash", inputJson: "", status: "done", subagentSteps: 0 },
+      { type: "text", key: "tx1", text: "Capturing the full set of", done: false },
+    ],
+  });
+  list = mergeLiveMessage(list, {
+    role: "assistant",
+    id: "a42",
+    done: true,
+    outcome: "success",
+    parts: [
+      { type: "tool", key: "t1", callId: "c1", name: "Bash", inputJson: "", status: "done", subagentSteps: 0 },
+      { type: "text", key: "tx1", text: "Capturing the full set of screenshots now.", done: true },
+    ],
+  });
+  // Late post-completion flush with same first part key and another new ID still replaces in-place.
+  list = mergeLiveMessage(list, {
+    role: "assistant",
+    id: "a43",
+    done: true,
+    outcome: "success",
+    parts: [
+      { type: "tool", key: "t1", callId: "c1", name: "Bash", inputJson: "", status: "done", subagentSteps: 0 },
+      { type: "text", key: "tx1", text: "Capturing the full set of screenshots now.", done: true },
+    ],
+  });
+  assert.equal(list.length, 2, "never duplicates assistant rows across live streaming ticks");
+  assert.equal(list[1]?.role, "assistant");
+  if (list[1]?.role === "assistant") {
+    assert.equal(list[1].id, "a43");
+    assert.equal(list[1].done, true);
+  }
+});
+
+test("createTask, startTask, and replyTask round-trip over the sealed mobile bridge", async () => {
+  const created: string[] = [];
+  const started: string[] = [];
+  const replied: string[] = [];
+  const sampleTask = {
+    id: "t-new",
+    n: 99,
+    workdeskId: "w1",
+    title: "Polish mobile tasks deck",
+    column: "next",
+    priority: "medium",
+    kind: "build",
+    partsDone: 0,
+    partsTotal: 0,
+    doneWhenTotal: 0,
+    doneWhenChecked: 0,
+    openRequests: 0,
+    activeAgents: [],
+    updatedAt: new Date().toISOString(),
+    body: "",
+    leaveAlone: "",
+    doneWhen: [],
+    parts: [],
+    requests: [],
+    decisions: [],
+    report: null,
+    messages: [],
+  };
+  const p = await pairedPhone({
+    workdesks: async () => [
+      {
+        workdeskId: "w1",
+        name: "Feynest",
+        active: true,
+        managerId: "m1",
+        folders: [{ folderId: "f1", projectName: "tacit", isPrimary: true }],
+        threads: [{ terminalId: "m1", workdeskId: "w1", workdeskName: "Feynest", name: "Manager", agent: "claude", chat: true, isManager: true }],
+        noteCount: 0,
+      },
+    ],
+    workdeskTasks: () => [sampleTask],
+    taskDetail: () => sampleTask,
+    createTask: async ({ title }) => {
+      created.push(title);
+      return { ok: true, task: { ...sampleTask, title } };
+    },
+    startTask: async ({ taskId, terminalId }) => {
+      started.push(`${taskId}:${terminalId}`);
+      return { ok: true, task: { ...sampleTask, column: "working", activeAgents: ["Manager"] } };
+    },
+    replyTask: async ({ taskId, text }) => {
+      replied.push(`${taskId}:${text}`);
+      return {
+        ok: true,
+        task: { ...sampleTask, messages: [{ id: "m1", at: new Date().toISOString(), byName: "You", text }] },
+      };
+    },
+  });
+  await settle();
+  assert.equal(p.link.createTask("w1", "Polish mobile tasks deck"), true);
+  await settle();
+  assert.deepEqual(created, ["Polish mobile tasks deck"]);
+  assert.equal(p.link.startTask("w1", "t-new"), true);
+  await settle();
+  assert.deepEqual(started, ["t-new:m1"]);
+  assert.equal(p.link.replyTask("w1", "t-new", "Looks great, ship it"), true);
+  await settle();
+  assert.deepEqual(replied, ["t-new:Looks great, ship it"]);
+  assert.equal(p.link.getState().taskDetails["w1|t-new"]?.task?.messages[0]?.text, "Looks great, ship it");
+});
+
+test("opening or messaging a dormant workdesk manager auto-wakes it via startChat", async () => {
+  const woke: string[] = [];
+  let isRunning = false;
+  const p = await pairedPhone({
+    startChat: async (terminalId) => {
+      woke.push(terminalId);
+      isRunning = true;
+      p.setRunning(true);
+      return { ok: true };
+    },
+  });
+  p.setRunning(false);
+  p.setTranscript(
+    transcriptOf([
+      { role: "assistant", id: "a0", done: true, outcome: "success", parts: [{ type: "text", key: "t0", text: "Content Factory ready.", done: true }] },
+    ]),
+  );
+  // Opening a stopped chat wakes it automatically and hydrates history.
+  p.link.setActiveChat("m1");
+  await settle();
+  assert.deepEqual(woke, ["m1"]);
+  assert.equal(isRunning, true);
+  assert.equal(p.link.chat("m1").messages.length, 1);
+
+  // If stopped again before sending, `send` also auto-wakes and delivers the message without failing.
+  p.setRunning(false);
+  isRunning = false;
+  assert.equal(p.link.say("m1", "Start the final render", "typed"), true);
+  await settle();
+  assert.deepEqual(woke, ["m1", "m1"]);
+  assert.equal(p.sent.at(-1)?.text, "Start the final render");
+});
+
+test("assignManager, removeManager, and startChat (PTY -> Chat) work end-to-end over the sealed bridge", async () => {
+  let managerId: string | null = "m1";
+  let workerChat = false;
+  const workdeskSnapshot = () => [
+    {
+      workdeskId: "w1",
+      name: "Content Factory",
+      active: true,
+      managerId,
+      folders: [{ folderId: "f1", projectName: "launch-film", isPrimary: true }],
+      threads: [
+        { terminalId: "m1", workdeskId: "w1", workdeskName: "Content Factory", name: "Claude Manager", agent: "claude" as const, chat: true, canChat: true, isManager: managerId === "m1" },
+        { terminalId: "w-codex", workdeskId: "w1", workdeskName: "Content Factory", name: "Codex Worker", agent: "codex" as const, chat: workerChat, canChat: true, parentTerminalId: "m1", ptyRunning: !workerChat, ptyBusy: !workerChat, isManager: managerId === "w-codex" },
+      ],
+      noteCount: 0,
+    },
+  ];
+  const p = await pairedPhone({
+    workdesks: async () => workdeskSnapshot(),
+    startChat: async (terminalId) => {
+      if (terminalId === "w-codex") workerChat = true;
+      return { ok: true };
+    },
+    assignManager: async ({ workdeskId, terminalId, agent }) => {
+      const nextId = terminalId ?? "m-new";
+      managerId = nextId;
+      return {
+        ok: true,
+        thread: {
+          terminalId: nextId,
+          workdeskId,
+          workdeskName: "Content Factory",
+          name: terminalId ? "Codex Worker" : `New ${agent}`,
+          agent: agent ?? "codex",
+          chat: true,
+          canChat: true,
+          isManager: true,
+        },
+      };
+    },
+    removeManager: async () => {
+      managerId = null;
+      return { ok: true };
+    },
+  });
+  await settle();
+  // Both chat manager AND PTY worker appear in the synced workdesk threads list.
+  const initialWd = p.link.getState().workdesks.find((w) => w.workdeskId === "w1");
+  assert.equal(initialWd?.threads.length, 2);
+  const ptyWorker = initialWd?.threads.find((t) => t.terminalId === "w-codex");
+  assert.equal(ptyWorker?.chat, false);
+  assert.equal(ptyWorker?.running, true);
+  assert.equal(ptyWorker?.busy, true);
+
+  // 1-tap startChat moves the PTY worker into Chat mode and syncs workdesks.
+  await p.link.startChat("w-codex");
+  await settle();
+  assert.equal(workerChat, true);
+  assert.equal(p.link.getState().workdesks[0]?.threads.find((t) => t.terminalId === "w-codex")?.chat, true);
+
+  // Reassign manager to the Codex worker.
+  const reassigned = await p.link.assignManager({ workdeskId: "w1", terminalId: "w-codex" });
+  await settle();
+  assert.equal(reassigned.terminalId, "w-codex");
+  assert.equal(p.link.getState().workdesks[0]?.managerId, "w-codex");
+
+  // Remove manager seat cleanly.
+  await p.link.removeManager("w1");
+  await settle();
+  assert.equal(p.link.getState().workdesks[0]?.managerId, null);
+});
+
+test("phoneMessages surfaces spawn_terminal as an inline data-worker card and keeps work.running true after Asked mid-turn", () => {
+  const view = phoneMessages({
+    running: true,
+    pending: [],
+    messages: [
+      {
+        role: "assistant",
+        id: "a1",
+        done: false,
+        parts: [
+          { type: "tool", key: "t1", callId: "c1", name: "Bash", inputJson: "", input: { command: "pnpm test" }, status: "done", output: "ok", subagentSteps: 0 },
+          {
+            type: "tool",
+            key: "t-ask",
+            callId: "c-ask",
+            name: "ask_question",
+            inputJson: "",
+            input: { questions: [{ question: "Proceed?", options: ["Yes"] }] },
+            status: "done",
+            output: JSON.stringify({ answers: { "Proceed?": { answers: ["Yes"] } } }),
+            subagentSteps: 0,
+          },
+          {
+            type: "tool",
+            key: "t-spawn",
+            callId: "c-spawn",
+            name: "mcp__feynest__spawn_terminal",
+            inputJson: "",
+            input: { type: "codex", name: "Bridge Worker", prompt: "Implement worker sync" },
+            status: "done",
+            output: JSON.stringify({ ok: true, id: "term-codex-1" }),
+            subagentSteps: 0,
+          },
+          { type: "tool", key: "t2", callId: "c2", name: "Bash", inputJson: "", input: { command: "pnpm build" }, status: "running", subagentSteps: 0 },
+        ],
+      },
+    ],
+  });
+  assert.equal(view.length, 1);
+  const parts = view[0].content;
+  const work = parts.find((p) => p.type === "data-work");
+  assert.ok(work && work.type === "data-work");
+  assert.equal(work.data.running, true, "work stays running mid-turn even after Asked and Worker cards appear");
+  const worker = parts.find((p) => p.type === "data-worker");
+  assert.ok(worker && worker.type === "data-worker");
+  assert.equal(worker.data.agent, "codex");
+  assert.equal(worker.data.terminalId, "term-codex-1");
+  assert.equal(worker.data.status, "done");
 });

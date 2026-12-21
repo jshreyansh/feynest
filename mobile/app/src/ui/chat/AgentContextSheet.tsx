@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { Check, Circle, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
+import { Check, Circle, Crown, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MobileActivity, MobileAgent } from "../../../../../shared/mobile-protocol";
@@ -28,6 +28,7 @@ export function AgentContextSheet({
   onStop,
   onOpenDrawer,
   onOpenTasks,
+  onManageManager,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -44,6 +45,7 @@ export function AgentContextSheet({
   onStop: () => void;
   onOpenDrawer: () => void;
   onOpenTasks?: () => void;
+  onManageManager?: () => void;
 }) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -140,6 +142,18 @@ export function AgentContextSheet({
               >
                 <ListChecks size={15} color={c.text} />
                 <Text style={[styles.actionLabel, { color: c.text }]}>Tasks</Text>
+              </Pressable>
+            )}
+            {onManageManager && (
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onManageManager();
+                }}
+                style={[styles.actionBtn, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
+              >
+                <Crown size={15} color={c.text} />
+                <Text style={[styles.actionLabel, { color: c.text }]}>{isManager ? "Manager" : "Seat"}</Text>
               </Pressable>
             )}
             {running && (

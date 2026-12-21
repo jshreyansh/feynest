@@ -379,6 +379,7 @@ export const zh = {
   chat_worker: "工作者",
   chat_started_worker: "启动了一个工作者",
   chat_show_on_canvas: "在画布上显示",
+  chat_show_as_tile: "在网格中打开",
   chat_subagent_steps: (n: number) => `子代理执行了 ${n} 步`,
   chat_card_plan: "计划",
   chat_card_approval: "审批",
