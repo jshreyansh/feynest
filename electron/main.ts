@@ -4905,6 +4905,10 @@ function setupIpc() {
     if (!isMainWindowSender(event) || typeof on !== "boolean") return null;
     return (await mobileService?.setEnabled(on)) ?? null;
   });
+  ipcMain.handle("mobile:set-mac-name", (event, name: unknown) => {
+    if (!isMainWindowSender(event) || typeof name !== "string") return null;
+    return mobileService?.setMacName(name) ?? null;
+  });
   ipcMain.handle("mobile:start-pairing", (event) => (isMainWindowSender(event) ? mobileService?.startPairing() ?? null : null));
   ipcMain.handle("mobile:cancel-pairing", (event) => (isMainWindowSender(event) ? mobileService?.cancelPairing() ?? null : null));
   ipcMain.handle("mobile:remove-device", (event, deviceId: unknown) => {
@@ -7748,6 +7752,7 @@ app.whenReady().then(async () => {
   try {
     mobileService = new MobileService({
       dir: FEYNEST_DIR,
+      ...(!app.isPackaged ? { channel: "dev" as const } : {}),
       secrets: {
         available: () => safeStorage.isEncryptionAvailable(),
         encrypt: (text) => safeStorage.encryptString(text),

@@ -27,7 +27,9 @@ Clients (iPhone, Desktop, future web/watch)      Hosts (each Feynest instance: 1
 
 | Decision | Locked Direction |
 | --- | --- |
-| **Mobile multi-host UX** | **Host switcher** at the top of the sidebar (one machine's workdesks at a time, with Dev/Prod/Online/Offline badges + `+ Add a host`) **plus a unified cross-host "Needs you" inbox** so approvals and asks from any laptop are 1 tap away without mixing workdesk lists. |
+| **Mobile multi-device UX** | **Floating Liquid Glass bottom nav** (`[Chat \| Tasks \| Artifacts]` + separate circular `[Devices]` button that auto-hides on scroll). **Single `Devices` hub** (`DevicesSheet`) handles 1-tap switching, rename, per-device push alerts (Dev defaults `Off`), two-sided disconnect, and `+ Pair another device`; `Settings` keeps one compact `Paired Devices (N) ›` row opening that same sheet. Sidebar keeps its existing Workdesk switcher untouched at the top and a switchable Device footer at the bottom-left. Normal `.dmg` apps show **zero `PROD` badges** (only local dev builds show a subtle `DEV` badge). |
+| **Tasks & Artifacts scope** | Zero redundant heading above Tasks/Artifacts; one header Scope pill opens an **iOS bottom tray** with a unified hierarchical **`Device → Workdesk` multi-select checkbox tree** (shared across Tasks and Artifacts) with real Feynest statuses (`Needs you`, `Working`, `Next`, `Later`, `Done`). |
+| **Push notifications** | Two-step: Step 1 (immediate via Relay + Mac) sends sanitized `Device · Workdesk` + `Agent · Action` context, sets `apns-collapse-id` per thread, and embeds `roomId` + `terminalId` in `feynest` payload for exact tap routing. Step 2 (next TestFlight binary) adds iOS Notification Service Extension for E2EE 1–2 line message preview snippets. |
 | **Desktop multi-machine priority** | **Remote workdesks in Desktop's navigator** grouped by Host first (see & steer chat, tasks, artifacts, agents on another Mac/server from your laptop), before cross-machine delegation. |
 | **Zero-account cross-machine pairing** | **Phone-as-Keyring Introductions:** once the iPhone is paired with Host A and Host B, it can introduce them via Face ID over its two existing E2EE channels (explicit, revocable on either host, zero Feynest accounts). |
 | **Work vs Personal trust model** | **Same trust rules across user's machines** — Work & Personal hosts can freely connect and collaborate once introduced (while every host retains local per-peer revocation and permission enforcement). |
@@ -94,20 +96,18 @@ export interface EntityRef {
 
 ## 5. Phased Implementation Plan
 
-### Phase 0 — Foundation Fixes (Small)
-- Hold offline text sends on client until host online + `too_old` error from `MobileBridge` (keep 2-min limit for approvals).
-- Two-sided `unpair` / `leave` + relay APNs unregister.
-- Include host `channel` (`prod`/`dev`), `kind`, and alias in pairing & `hello`; isolate custom dev instance state roots.
-- Move default relay URL to `relay.feynest.si` with signed relay-move support.
-- Add `roomId` to APNs `feynest` payload (`relay/src/apns.ts`) for exact host routing on notification tap.
+### Phase 0 — Foundation Fixes (Shipped)
+- Hold all offline text sends on phone until Mac is online (editable/cancellable) + stamp fresh timestamp on wake + explicit `too_old` refusal from `MobileBridge` (strict 2-min `clockSkewMs` preserved).
+- Two-sided `unpair` / `leave` + relay APNs token clearing (`token: null`).
+- Editable **"This Mac's name"** in `src/components/PhoneSettings.tsx` (persisted in `mobile.json`, sent in QR invite & live `hello`), plus `channel: "dev"` ONLY on dev builds (zero `PROD` tags).
+- Rich contextual & collapsed pushes (`Device · Workdesk` + `Agent · Action`, `apns-collapse-id`, `roomId` + `terminalId` in APNs `feynest` payload).
 
-### Phase 1 — Mobile Multi-Host Profiles (Medium — Ships via OTA First)
-- `HostRegistry` storage + lossless migration from single `PairedMac` (zero re-pairing).
-- Refactor singleton `MacLink` into `MultiHostManager` owning per-host `HostSession` instances + host-qualified routes, caches, and async callbacks.
-- Sidebar **Host Switcher** (with online/asleep/dev badges + `+ Add a host` + rename/forget) + unified cross-host **"Needs you"** strip + host name pill in chat header/composer whenever >1 host is paired.
-- Encrypted per-host offline snapshot cache (`"As of HH:MM"`).
-- APNs token fan-out across all paired rooms + notification-tap routing by `roomId`.
-- *Follow-up TestFlight native build:* Dedicated Keychain `hostRegistry.v1` account + Notification Service Extension for E2EE host-named push banners (`"Work MacBook · App Factory needs you"`).
+### Phase 1 — Mobile Multi-Device & Craft Polish (Shipped in Expo OTA #2)
+- `DeviceRegistry` (`schemaVersion: 1`) + lossless `v1 → v2` migration inside existing Keychain `pairedMac` slot (zero re-pairing, zero native rebuild).
+- `MultiHostManager` coordinating N live `MacLink` sessions with APNs token fan-out and exact `roomId` + `terminalId` notification tap routing.
+- Floating Liquid Glass bottom nav (`[Chat | Tasks | Artifacts]` + `[Devices]`, auto-hides on scroll), single `DevicesSheet` hub (bottom nav + Sidebar footer + compact `Paired Devices (N) ›` row in Settings), and iOS bottom-tray hierarchical `Device → Workdesk` multi-select Scope filter across Tasks & Artifacts.
+- Chat craft polish: untouched real `AgentOrb` (+ device name in `AgentContextSheet` subtitle), anchored Liquid Glass `+` popover (`Camera`, `Photos` | `New task`, `New agent`), long-press blurred `MessageFocusOverlay` with native iOS draggable partial text selection (`Reply / Quote`, `Copy`, `Share`, zero emojis), and untruncated Question Tray options.
+- *Follow-up TestFlight native build:* Dedicated Keychain `hostRegistry.v1` account + Notification Service Extension (Step 2 E2EE snippet previews).
 
 ### Phase 2 — Desktop Remote Hosts & Headless Daemon (Large)
 - **2a (`HostCore`):** Move workdesk state & commands out of renderer `window.__tcApi` into main process (unlocks closed-window reachability + headless).

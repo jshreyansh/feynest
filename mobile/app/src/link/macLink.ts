@@ -92,6 +92,12 @@ export interface LinkState {
   connection: Connection;
   /** Whether the Mac is on the relay now. Messages sent while it's away wait for it. */
   macOnline: boolean;
+  /** Last known online timestamp (ISO) for offline "As of HH:MM" badges. */
+  lastSeenAt?: string;
+  /** Only "dev" for local dev builds; undefined on normal production apps. */
+  channel?: "dev";
+  /** Whether push alerts are enabled for this device. */
+  alertsEnabled: boolean;
   managers: readonly MobileManager[];
   /** True once managers or workdesks have arrived at least once from the Mac (prevents blank/empty flash). */
   workdesksLoaded: boolean;
@@ -127,6 +133,15 @@ export interface MacLinkDeps {
   deviceName: string;
   /** Apple's test push service (development builds) or the real one. */
   pushSandbox: boolean;
+  /** When false (used by MultiHostManager), the caller owns Keychain registry persistence. */
+  persistToKeychain?: boolean;
+  /** Optional initial paired Mac when managed by MultiHostManager. */
+  initialPaired?: PairedMac | null;
+  initialChannel?: "dev";
+  initialAlertsEnabled?: boolean;
+  initialLastSeenAt?: string;
+  onPairedChange?: (paired: PairedMac | null, channel?: "dev") => void;
+  onMacSeenAt?: (iso: string) => void;
   connect?: (url: string) => Socket;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -171,25 +186,40 @@ export class MacLink {
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (t: unknown) => void;
   private readonly newId: () => string;
+  private readonly persistToKeychain: boolean;
   private sessionOpen = false;
 
   constructor(private readonly deps: MacLinkDeps) {
     this.now = deps.now ?? Date.now;
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimer = deps.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+    this.persistToKeychain = deps.persistToKeychain !== false;
     let n = 0;
     this.newId = deps.newId ?? (() => `local-${this.now().toString(36)}-${(n++).toString(36)}`);
-    let paired: PairedMac | null = null;
-    try {
-      const json = deps.keys.pairedMac();
-      if (json) paired = JSON.parse(json) as PairedMac;
-    } catch {
-      paired = null;
+    let paired: PairedMac | null = deps.initialPaired ?? null;
+    if (this.persistToKeychain && paired === null && deps.initialPaired === undefined) {
+      try {
+        const json = deps.keys.pairedMac();
+        if (json) {
+          const parsed = JSON.parse(json) as Record<string, unknown>;
+          if (parsed.schemaVersion === 1 && Array.isArray(parsed.devices)) {
+            const first = (parsed.devices.find((d: { macId?: string }) => d.macId === parsed.activeDeviceId) ?? parsed.devices[0]) as PairedMac | undefined;
+            paired = first ?? null;
+          } else {
+            paired = parsed as unknown as PairedMac;
+          }
+        }
+      } catch {
+        paired = null;
+      }
     }
     this.state = {
       paired,
       connection: { kind: "idle" },
       macOnline: false,
+      ...(deps.initialLastSeenAt ? { lastSeenAt: deps.initialLastSeenAt } : {}),
+      ...(deps.initialChannel ? { channel: deps.initialChannel } : {}),
+      alertsEnabled: deps.initialAlertsEnabled ?? deps.initialChannel !== "dev",
       managers: [],
       workdesksLoaded: false,
       workdesks: [],
@@ -260,13 +290,13 @@ export class MacLink {
       deviceName: this.deps.deviceName,
       onWire: (w) => this.receive(w),
       onState: (s) => this.relayChanged(relay, s),
-      onMacOnline: (online) => this.macOnlineChanged(online),
+      onMacOnline: (online, seenAt) => this.macOnlineChanged(online, seenAt),
       connect: this.deps.connect,
       now: this.deps.now,
       setTimer: this.deps.setTimer,
       clearTimer: this.deps.clearTimer,
     });
-    if (this.pushToken) relay.setPushToken(this.pushToken.token, this.pushToken.sandbox);
+    if (this.pushToken && this.state.alertsEnabled) relay.setPushToken(this.pushToken.token, this.pushToken.sandbox);
     relay.start();
     return relay;
   }
@@ -295,8 +325,10 @@ export class MacLink {
     }
   }
 
-  private macOnlineChanged(online: boolean): void {
-    this.set({ macOnline: online });
+  private macOnlineChanged(online: boolean, seenAt?: number): void {
+    const iso = seenAt ? new Date(seenAt).toISOString() : online ? new Date(this.now()).toISOString() : this.state.lastSeenAt;
+    this.set({ macOnline: online, ...(iso ? { lastSeenAt: iso } : {}) });
+    if (iso) this.deps.onMacSeenAt?.(iso);
     if (online) {
       this.flushHeld();
       if (this.activeChatId) this.openChat(this.activeChatId);
@@ -306,7 +338,17 @@ export class MacLink {
   /** Where Apple push reaches this phone; the relay keeps it so the Mac can wake the phone. */
   setPushToken(token: string, sandbox = this.deps.pushSandbox): void {
     this.pushToken = { token, sandbox };
-    this.relay?.setPushToken(token, sandbox);
+    if (this.state.alertsEnabled) this.relay?.setPushToken(token, sandbox);
+    else this.relay?.setPushToken(null, sandbox);
+  }
+
+  /** Enable or mute push alerts for this specific Mac. */
+  setAlertsEnabled(enabled: boolean): void {
+    if (this.state.alertsEnabled === enabled) return;
+    this.set({ alertsEnabled: enabled });
+    if (!this.relay) return;
+    if (enabled && this.pushToken) this.relay.setPushToken(this.pushToken.token, this.pushToken.sandbox);
+    else if (!enabled) this.relay.setPushToken(null, this.pushToken?.sandbox ?? this.deps.pushSandbox);
   }
 
   // ── Pairing ──────────────────────────────────────────────────
@@ -361,12 +403,17 @@ export class MacLink {
       throw new Error("Your Mac's key didn't check out, so I didn't pair.");
     }
     this.sessionOpen = true;
-    keys.setPairedMac(JSON.stringify(paired));
+    if (this.persistToKeychain) keys.setPairedMac(JSON.stringify(paired));
     keys.resetSeq(paired.macId);
     this.threaded.clear();
+    const channel = mac.channel === "dev" ? ("dev" as const) : undefined;
+    const alertsEnabled = channel !== "dev";
     this.set({
       paired,
       connection: { kind: "live" },
+      ...(channel ? { channel } : { channel: undefined }),
+      alertsEnabled,
+      lastSeenAt: new Date(this.now()).toISOString(),
       managers: [],
       workdesksLoaded: false,
       workdesks: [],
@@ -382,6 +429,9 @@ export class MacLink {
       notesByWorkdesk: {},
       images: {},
     });
+    if (!alertsEnabled) this.relay?.setPushToken(null, this.pushToken?.sandbox ?? this.deps.pushSandbox);
+    else if (this.pushToken) this.relay?.setPushToken(this.pushToken.token, this.pushToken.sandbox);
+    this.deps.onPairedChange?.(paired, channel);
     this.greet();
   }
 
@@ -392,10 +442,20 @@ export class MacLink {
   }
 
   async unpair(): Promise<void> {
-    this.stopRelay();
+    // Two-sided disconnect: notify the Mac + clear APNs token + leave the relay room before removing locally.
+    if (this.relay && this.state.paired && this.sessionOpen) {
+      if (this.state.macOnline) {
+        this.send({ type: "unpair" });
+      }
+      const relay = this.relay;
+      this.relay = null;
+      relay.leave();
+    } else {
+      this.stopRelay();
+    }
     if (this.state.paired) this.deps.keys.closeSession(this.state.paired.macId);
     this.sessionOpen = false;
-    this.deps.keys.clearPairedMac();
+    if (this.persistToKeychain) this.deps.keys.clearPairedMac();
     this.held = [];
     this.sendsBySeq.clear();
     this.threaded.clear();
@@ -403,6 +463,7 @@ export class MacLink {
       paired: null,
       connection: { kind: "idle" },
       macOnline: false,
+      channel: undefined,
       managers: [],
       workdesksLoaded: false,
       workdesks: [],
@@ -418,6 +479,7 @@ export class MacLink {
       notesByWorkdesk: {},
       images: {},
     });
+    this.deps.onPairedChange?.(null);
   }
 
   // ── Connecting ───────────────────────────────────────────────
@@ -750,8 +812,9 @@ export class MacLink {
     const localId = this.newId();
     const attachments = pictures.slice(0, MOBILE_LIMITS.attachmentsPerMessage).map((p) => p.attachment);
     const cmd: MobileCommand = { type: "send", terminalId, text: words, via, ...(attachments.length ? { attachments } : {}) };
-    const size = attachments.reduce((n, a) => n + a.data.length, 0);
-    const holds = size > RELAY_QUEUE_LIMIT && !this.state.macOnline;
+    // Hold ALL messages typed while the Mac is offline/asleep on the phone so they are
+    // stamped with a fresh timestamp on wake (prevents >2 min clockSkew silent drops).
+    const holds = !this.state.macOnline;
     const existing = this.chat(terminalId);
     const pending: PendingSend = {
       localId,
@@ -761,9 +824,23 @@ export class MacLink {
       state: holds ? "waiting" : "sending",
       afterMessageId: existing.messages.at(-1)?.id ?? null,
     };
-    this.patchChat(terminalId, (c) => ({ ...c, running: true, pending: [...c.pending, pending] }));
+    this.patchChat(terminalId, (c) => ({ ...c, running: !holds || c.running, pending: [...c.pending, pending] }));
     if (holds) this.held.push({ terminalId, localId, cmd });
     else this.sendTracked(terminalId, localId, cmd);
+    return true;
+  }
+
+  /** Edits a waiting offline message before the Mac wakes. */
+  editPending(terminalId: string, localId: string, nextText: string): boolean {
+    const words = nextText.trim();
+    if (!words || words.length > MOBILE_LIMITS.maxTextChars) return false;
+    const heldItem = this.held.find((h) => h.terminalId === terminalId && h.localId === localId);
+    if (!heldItem || heldItem.cmd.type !== "send") return false;
+    heldItem.cmd = { ...heldItem.cmd, text: words };
+    this.patchChat(terminalId, (c) => ({
+      ...c,
+      pending: c.pending.map((p) => (p.localId === localId ? { ...p, text: words } : p)),
+    }));
     return true;
   }
 
@@ -777,6 +854,7 @@ export class MacLink {
   }
 
   discard(terminalId: string, localId: string): void {
+    this.held = this.held.filter((h) => !(h.terminalId === terminalId && h.localId === localId));
     this.patchChat(terminalId, (c) => ({ ...c, pending: c.pending.filter((x) => x.localId !== localId) }));
   }
 
@@ -994,10 +1072,16 @@ export class MacLink {
     switch (event.type) {
       case "hello": {
         const paired = this.state.paired;
-        if (paired && event.macName && paired.macName !== event.macName) {
-          const next = { ...paired, macName: event.macName };
-          this.deps.keys.setPairedMac(JSON.stringify(next));
-          this.set({ paired: next });
+        const nextChannel = event.channel === "dev" ? ("dev" as const) : this.state.channel;
+        if (paired) {
+          const nameChanged = !!(event.macName && paired.macName !== event.macName);
+          const channelChanged = nextChannel !== this.state.channel;
+          if (nameChanged || channelChanged) {
+            const next = nameChanged ? { ...paired, macName: event.macName } : paired;
+            if (this.persistToKeychain && nameChanged) this.deps.keys.setPairedMac(JSON.stringify(next));
+            this.set({ paired: next, ...(nextChannel ? { channel: nextChannel } : {}) });
+            this.deps.onPairedChange?.(next, nextChannel);
+          }
         }
         break;
       }

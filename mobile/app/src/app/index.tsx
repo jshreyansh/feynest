@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { macLink, useLink } from "../link/app";
+import { FloatingBottomNav } from "../ui/FloatingBottomNav";
 import { GlassSurface, squircle } from "../ui/Glass";
 import { Notice } from "../ui/Notice";
 import { ChatSkeleton, ShimmerBox } from "../ui/Skeleton";
@@ -153,6 +154,19 @@ export default function EntryScreen() {
 
       <Notice />
 
+      <View style={[styles.bottomNavWrap, { paddingBottom: Math.max(insets.bottom, 10) }]} pointerEvents="box-none">
+        <FloatingBottomNav
+          activeTab="chat"
+          visible
+          onSelectTab={(next) => {
+            const wdId = activeWorkdeskId ?? workdesks[0]?.workdeskId;
+            if (next === "tasks" && wdId) setHubState({ workdeskId: wdId, tab: "tasks" });
+            else if (next === "artifacts" && wdId) setHubState({ workdeskId: wdId, tab: "artifacts" });
+          }}
+          onOpenDevices={() => macLink().openDevicesSheet()}
+        />
+      </View>
+
       <SpawnAgentSheet
         visible={!!spawnWorkdeskId}
         workdeskId={spawnWorkdeskId}
@@ -213,4 +227,5 @@ const styles = StyleSheet.create({
   emptyBody: { fontSize: type.small, lineHeight: 20, textAlign: "center" },
   refreshBtn: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 16, paddingVertical: 10, marginTop: 6 },
   refreshText: { fontSize: 13.5, fontWeight: "600" },
+  bottomNavWrap: { position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 15 },
 });

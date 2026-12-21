@@ -1,8 +1,8 @@
 import * as Application from "expo-application";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { Check, Laptop, RefreshCw, RotateCw, ShieldCheck, X } from "lucide-react-native";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Check, ChevronRight, Laptop, RefreshCw, RotateCw, ShieldCheck, X } from "lucide-react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { macLink, useLink } from "../link/app";
 import { GlassSurface, squircle } from "../ui/Glass";
@@ -12,24 +12,17 @@ import { checkForUpdateNow, restartToApplyUpdate, runningUpdate, useUpdatesState
 export default function SettingsScreen() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const paired = useLink((s) => s.paired);
+  const devices = useLink((s) => s.devices);
+  const activeDevice = useLink((s) => s.activeDevice);
   const macOnline = useLink((s) => s.macOnline);
   const update = runningUpdate();
   const updatesState = useUpdatesState();
 
-  const unpair = () =>
-    Alert.alert("Disconnect this iPhone?", `It stops reaching ${paired?.macName ?? "your Mac"} until you scan a new code.`, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Disconnect",
-        style: "destructive",
-        onPress: () => {
-          void macLink()
-            .unpair()
-            .then(() => router.replace("/pair"));
-        },
-      },
-    ]);
+  const openDevices = () => {
+    void Haptics.selectionAsync();
+    router.back();
+    setTimeout(() => macLink().openDevicesSheet(), 180);
+  };
 
   const busyChecking = updatesState.phase === "checking" || updatesState.phase === "downloading";
 
@@ -79,31 +72,40 @@ export default function SettingsScreen() {
       </View>
       <ScrollView contentContainerStyle={{ gap: 18, paddingBottom: insets.bottom + 28 }} showsVerticalScrollIndicator={false}>
         <View style={{ gap: 6 }}>
-          <Text style={[styles.section, { color: c.textMuted }]}>Paired Mac</Text>
-          <GlassSurface radius={20} style={styles.group}>
-            <View style={styles.macRow}>
-              <View style={[styles.macIcon, squircle(11), { backgroundColor: c.surface }]}>
-                <Laptop size={18} color={c.textSecondary} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.value, { color: c.text, fontWeight: "600" }]}>{paired?.macName ?? "Not connected"}</Text>
-                <View style={styles.onlineRow}>
-                  <View style={[styles.dot, { backgroundColor: paired ? (macOnline ? c.green : c.amber) : c.textMuted }]} />
-                  <Text style={[styles.meta, { color: c.textMuted }]}>
-                    {!paired ? "Scan a QR code from Feynest on your Mac" : macOnline ? "Online · end-to-end sealed" : "Away"}
-                  </Text>
+          <Text style={[styles.section, { color: c.textMuted }]}>Devices</Text>
+          <Pressable
+            onPress={openDevices}
+            accessibilityRole="button"
+            accessibilityLabel="Manage paired devices"
+            style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
+          >
+            <GlassSurface radius={20} style={styles.group}>
+              <View style={styles.macRow}>
+                <View style={[styles.macIcon, squircle(11), { backgroundColor: c.surface }]}>
+                  <Laptop size={18} color={c.textSecondary} />
                 </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.value, { color: c.text, fontWeight: "600" }]}>
+                    Paired Devices ({devices.length})
+                  </Text>
+                  <View style={styles.onlineRow}>
+                    <View
+                      style={[
+                        styles.dot,
+                        { backgroundColor: activeDevice ? (macOnline ? c.green : c.amber) : c.textMuted },
+                      ]}
+                    />
+                    <Text style={[styles.meta, { color: c.textMuted }]} numberOfLines={1}>
+                      {!activeDevice
+                        ? "Scan a QR code from Feynest on your Mac"
+                        : `${activeDevice.displayName} · ${macOnline ? "Online" : "Away"}`}
+                    </Text>
+                  </View>
+                </View>
+                <ChevronRight size={17} color={c.textMuted} />
               </View>
-            </View>
-            {paired && (
-              <>
-                <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
-                <Pressable onPress={unpair} style={styles.danger} accessibilityRole="button">
-                  <Text style={[styles.dangerText, { color: c.red }]}>Disconnect this iPhone</Text>
-                </Pressable>
-              </>
-            )}
-          </GlassSurface>
+            </GlassSurface>
+          </Pressable>
         </View>
 
         <View style={{ gap: 6 }}>

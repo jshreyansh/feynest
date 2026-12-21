@@ -36,6 +36,8 @@ export interface PairInvite {
   /** One-time token that lets this phone join the room once. */
   invite: string;
   relayUrl: string;
+  /** Only set on local dev builds; normal production apps omit this entirely. */
+  channel?: "dev";
 }
 
 export function pairInviteLink(invite: PairInvite): string {
@@ -48,6 +50,7 @@ export function pairInviteLink(invite: PairInvite): string {
     t: invite.invite,
     u: invite.relayUrl,
   });
+  if (invite.channel === "dev") q.set("ch", "dev");
   return `feynest://pair?${q.toString()}`;
 }
 
@@ -60,7 +63,16 @@ export function parsePairInvite(link: string): PairInvite | null {
   }
   if (url.protocol !== "feynest:" || (url.hostname || url.pathname.replace(/^\/+/, "")) !== "pair") return null;
   const get = (k: string) => url.searchParams.get(k) ?? "";
-  const invite = { macId: get("m"), macName: get("n") || "Mac", code: get("c"), roomId: get("r"), invite: get("t"), relayUrl: get("u") };
+  const ch = get("ch");
+  const invite: PairInvite = {
+    macId: get("m"),
+    macName: get("n") || "Mac",
+    code: get("c"),
+    roomId: get("r"),
+    invite: get("t"),
+    relayUrl: get("u"),
+    ...(ch === "dev" ? { channel: "dev" } : {}),
+  };
   if (!invite.macId || !invite.code || !/^[A-Za-z0-9_-]{43}$/.test(invite.roomId)) return null;
   if (invite.invite.length < 16 || invite.invite.length > 128 || !/^https:\/\/[^\s/]+/.test(invite.relayUrl)) return null;
   return invite;
@@ -297,6 +309,7 @@ export type Via = "typed" | "tap" | "voice";
 
 export type MobileCommand =
   | { type: "hello" }
+  | { type: "unpair" }
   | { type: "list_managers" }
   | { type: "list_workdesks" }
   | {
@@ -394,12 +407,13 @@ export type MobileRefusal =
   | "voice_confirm_word_missing"
   | "risky_needs_face_id"
   | "face_id_signature_bad"
+  | "too_old"
   | "too_long"
   | "malformed"
   | "failed";
 
 export type MobileEvent =
-  | { type: "hello"; macName: string; version: number }
+  | { type: "hello"; macName: string; version: number; channel?: "dev" }
   | { type: "managers"; managers: MobileManager[] }
   | { type: "workdesks"; workdesks: MobileWorkdesk[] }
   | { type: "agent_spawned"; workdeskId: string; thread: MobileThread }
@@ -484,7 +498,7 @@ export const MOBILE_LIMITS = {
   maxIdChars: 256,
   maxRequestIdChars: 256,
   maxTranscriptChars: 400,
-  /** How far a command's clock may be off. */
+  /** How far a command's clock may be off. Offline sends are held on the phone and stamped fresh on reconnect. */
   clockSkewMs: 2 * 60_000,
   voiceTokenMs: 90_000,
   pairingCodeMs: 5 * 60_000,

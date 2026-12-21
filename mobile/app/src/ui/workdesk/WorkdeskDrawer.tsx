@@ -258,6 +258,7 @@ function WorkdeskSidebar({
   const activeWorkdeskId = useLink((s) => s.activeWorkdeskId);
   const macOnline = useLink((s) => s.macOnline);
   const paired = useLink((s) => s.paired);
+  const devices = useLink((s) => s.devices);
   const connection = useLink((s) => s.connection);
   const updateReady = useUpdatesState().ready;
 
@@ -784,9 +785,19 @@ function WorkdeskSidebar({
         </ScrollView>
       )}
 
-      {/* ── Minimal Aligned Footer: Mac Connection + Single Settings Icon ── */}
+      {/* ── Minimal Aligned Footer: Switchable Devices Row + Single Settings Icon ── */}
       <View style={styles.footer}>
-        <View style={styles.macRow}>
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            onClose();
+            macLink().openDevicesSheet();
+          }}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="Switch device"
+          style={({ pressed }) => [styles.macRow, { opacity: pressed ? 0.68 : 1 }]}
+        >
           <View
             style={[
               styles.statusDot,
@@ -808,7 +819,11 @@ function WorkdeskSidebar({
           <Text style={[styles.macText, { color: isLive ? c.textSecondary : c.textMuted }]} numberOfLines={1}>
             {isLive ? macLabel : `${macLabel} · ${connection.kind === "connecting" ? "Connecting" : "Away"}`}
           </Text>
-        </View>
+          {devices.length > 1 && (
+            <Text style={[styles.macText, { color: c.textMuted, flexShrink: 0 }]}>({devices.length})</Text>
+          )}
+          <ChevronDown size={13} color={c.textMuted} style={{ marginLeft: -2 }} />
+        </Pressable>
 
         <Pressable
           onPress={() => {

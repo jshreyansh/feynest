@@ -1939,6 +1939,7 @@ export interface FeynestAPI {
   mobile?: {
     status: () => Promise<MobileStatus | null>;
     setEnabled: (on: boolean) => Promise<MobileStatus | null>;
+    setMacName?: (name: string) => Promise<MobileStatus | null>;
     startPairing: () => Promise<MobileStatus | null>;
     cancelPairing: () => Promise<MobileStatus | null>;
     removeDevice: (deviceId: string) => Promise<MobileStatus | null>;

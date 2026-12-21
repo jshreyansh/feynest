@@ -34,7 +34,9 @@ function CodeBlock({ code, language, c }: { code: string; language?: string; c: 
 
 class FeynestRenderer extends Renderer {
   constructor(private readonly palette: Palette) {
-    super({ selectable: true });
+    // Keep inline chat text non-selectable on single tap so tapping never bulk-copies;
+    // long-pressing opens MessageFocusOverlay with native iOS draggable partial selection.
+    super({ selectable: false });
   }
 
   override code(text: string, language?: string): ReactNode {

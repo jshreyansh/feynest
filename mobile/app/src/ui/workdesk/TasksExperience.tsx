@@ -114,18 +114,24 @@ export function TasksBoardView({
   workdeskId,
   scope: controlledScope,
   onScopeChange,
+  hideScopeToolbar = false,
+  bottomNavReserve = 0,
   onSelectTask,
   onSelectArtifact,
 }: {
   workdeskId: string;
   scope?: string;
   onScopeChange?: (next: string) => void;
+  hideScopeToolbar?: boolean;
+  bottomNavReserve?: number;
   onSelectTask: (task: MobileTaskSummary, category: TaskCategory) => void;
   onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
 }) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const workdesks = useLink((s) => s.workdesks);
+  const devices = useLink((s) => s.devices);
+  const hubScope = useLink((s) => s.hubScope);
   const tasksByWorkdesk = useLink((s) => s.tasksByWorkdesk);
   const artifactsByWorkdesk = useLink((s) => s.artifactsByWorkdesk);
   const macOnline = useLink((s) => s.macOnline);
@@ -155,13 +161,17 @@ export function TasksBoardView({
   }, [workdeskId, onScopeChange]);
 
   useEffect(() => {
+    if (hideScopeToolbar) {
+      macLink().loadScopeTasks();
+      return;
+    }
     if (scope === "all") {
       macLink().loadAllTasks();
     } else {
       macLink().loadTasks(scope);
       macLink().loadArtifacts(scope);
     }
-  }, [scope]);
+  }, [hideScopeToolbar, scope, hubScope]);
 
   const activeWorkdesk = useMemo(
     () => workdesks.find((w) => w.workdeskId === (scope === "all" ? workdeskId : scope)) ?? workdesks[0] ?? null,
@@ -169,6 +179,9 @@ export function TasksBoardView({
   );
 
   const { items, loaded } = useMemo(() => {
+    if (hideScopeToolbar) {
+      return macLink().scopedTasks();
+    }
     if (scope === "all") {
       const all: MobileTaskSummary[] = [];
       let anyLoaded = false;
@@ -181,7 +194,8 @@ export function TasksBoardView({
     }
     const bucket = tasksByWorkdesk[scope];
     return { items: bucket?.items ?? [], loaded: !!bucket?.loaded };
-  }, [scope, workdesks, tasksByWorkdesk]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hideScopeToolbar, scope, workdesks, tasksByWorkdesk, devices, hubScope]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -223,9 +237,9 @@ export function TasksBoardView({
     }
   };
 
-  const handleQuickStart = (task: MobileTaskSummary) => {
+  const handleQuickStart = (task: MobileTaskSummary & { macId?: string }) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    macLink().startTask(task.workdeskId, task.id);
+    macLink().startTask(task.workdeskId, task.id, undefined, task.macId);
   };
 
   const scopeLabel =
@@ -235,37 +249,59 @@ export function TasksBoardView({
 
   return (
     <View style={{ flex: 1 }}>
-      {/* Filter & Search sub-header */}
+      {/* Filter & Search sub-header (when unified bottom-tray Scope is in the header, keep only compact Search + Refresh) */}
       <View style={styles.boardToolbar}>
-        <Pressable
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setScopeMenuOpen((v) => !v);
-          }}
-          style={({ pressed }) => [styles.scopeBtn, { opacity: pressed ? 0.72 : 1 }]}
-        >
-          <Text style={[styles.scopeBtnText, { color: c.text }]} numberOfLines={1}>
-            {scopeLabel}
-          </Text>
-          <ChevronDown size={15} color={c.textSecondary} />
-        </Pressable>
+        {hideScopeToolbar ? (
+          <View style={[styles.inlineSearchBox, squircle(12), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+            <Search size={14} color={c.textMuted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search tasks..."
+              placeholderTextColor={c.textMuted}
+              style={[styles.searchInput, { color: c.text }]}
+              returnKeyType="search"
+            />
+            {query.length > 0 && (
+              <Pressable onPress={() => setQuery("")} hitSlop={8}>
+                <X size={14} color={c.textMuted} />
+              </Pressable>
+            )}
+          </View>
+        ) : (
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setScopeMenuOpen((v) => !v);
+            }}
+            style={({ pressed }) => [styles.scopeBtn, { opacity: pressed ? 0.72 : 1 }]}
+          >
+            <Text style={[styles.scopeBtnText, { color: c.text }]} numberOfLines={1}>
+              {scopeLabel}
+            </Text>
+            <ChevronDown size={15} color={c.textSecondary} />
+          </Pressable>
+        )}
 
         <View style={styles.rowGap}>
+          {!hideScopeToolbar && (
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setSearchOpen((v) => !v);
+                if (searchOpen) setQuery("");
+              }}
+              hitSlop={8}
+              style={[styles.toolIconBtn, squircle(12), { backgroundColor: searchOpen ? c.accentSoft : "transparent" }]}
+            >
+              <Search size={17} color={searchOpen ? c.text : c.textSecondary} />
+            </Pressable>
+          )}
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync();
-              setSearchOpen((v) => !v);
-              if (searchOpen) setQuery("");
-            }}
-            hitSlop={8}
-            style={[styles.toolIconBtn, squircle(12), { backgroundColor: searchOpen ? c.accentSoft : "transparent" }]}
-          >
-            <Search size={17} color={searchOpen ? c.text : c.textSecondary} />
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              void Haptics.selectionAsync();
-              if (scope === "all") macLink().loadAllTasks();
+              if (hideScopeToolbar) macLink().loadScopeTasks();
+              else if (scope === "all") macLink().loadAllTasks();
               else macLink().loadTasks(scope);
             }}
             hitSlop={8}
@@ -276,8 +312,8 @@ export function TasksBoardView({
         </View>
       </View>
 
-      {/* Workdesk scope dropdown */}
-      {scopeMenuOpen && (
+      {/* Legacy workdesk scope dropdown (only when used standalone outside WorkdeskHubSheet) */}
+      {!hideScopeToolbar && scopeMenuOpen && (
         <View style={styles.scopeMenuAnchor}>
           <GlassSurface radius={18} effect="regular" style={[styles.popoverMenu, { borderColor: c.border }]}>
             <Pressable
@@ -482,7 +518,7 @@ export function TasksBoardView({
         style={[
           styles.boardComposerWrap,
           {
-            paddingBottom: Math.max(insets.bottom, 12),
+            paddingBottom: Math.max(insets.bottom, 12) + bottomNavReserve,
             backgroundColor: dark ? "rgba(9,9,11,0.92)" : "rgba(245,245,247,0.92)",
             borderTopColor: c.borderSubtle,
           },
@@ -1531,6 +1567,16 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
   },
   popoverLabel: { fontSize: 14.5, fontWeight: "600", letterSpacing: -0.15 },
+  inlineSearchBox: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginRight: 8,
+    paddingHorizontal: 11,
+    height: 36,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   searchBox: {
     flexDirection: "row",
     alignItems: "center",

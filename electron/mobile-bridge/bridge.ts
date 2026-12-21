@@ -35,7 +35,7 @@ import {
   type MobileWire,
   type MobileWorkdesk,
 } from "../../shared/mobile-protocol";
-import type { PushAlert } from "../../shared/relay-protocol";
+import type { PushAlert, PushMeta } from "../../shared/relay-protocol";
 import { approvalAsk, judgeApproval } from "./approval-policy";
 import { hmac, keyFromX963, newPairingCode, newToken, normalisePairingCode, open as openBox, sameMac, seal, sharedKey, verifyFaceId } from "./device-crypto";
 import type { DeviceStore, PairedDevice } from "./device-store";
@@ -101,6 +101,8 @@ export type ImageOut = { mime: string; data: Buffer; width?: number; height?: nu
 export interface MobileBridgeDeps {
   devices: DeviceStore;
   macName: () => string;
+  /** Only "dev" on local dev builds; undefined on normal production apps. */
+  channel?: () => "dev" | undefined;
   managers: () => Promise<ManagerRef[]>;
   /** Full workdesk inventory (folders, manager, all chat threads). Falls back to synthesizing from managers(). */
   workdesks?: () => Promise<WorkdeskRef[]>;
@@ -166,8 +168,8 @@ export interface MobileBridgeDeps {
   chat: BridgeChat;
   /** live: live text that isn't worth keeping for a phone that's away. */
   send: (wire: MobileWire, opts?: { live?: boolean }) => void;
-  /** Wake the phones with a push that says only what kind of thing is waiting. */
-  push?: (to: string, alert: PushAlert) => void;
+  /** Wake the phones with a push and optional non-secret routing/context metadata. */
+  push?: (to: string, alert: PushAlert, meta?: PushMeta) => void;
   /** Tell the relay to drop a device: removed here, or one that failed to pair. */
   forget?: (deviceId: string) => void;
   now?: () => number;
@@ -324,7 +326,13 @@ export class MobileBridge {
     }
     if (envelope?.v !== MOBILE_PROTOCOL_VERSION || !envelope.cmd || typeof envelope.at !== "string") return;
     const at = Date.parse(envelope.at);
-    if (!Number.isFinite(at) || Math.abs(at - this.now()) > MOBILE_LIMITS.clockSkewMs) return;
+    if (!Number.isFinite(at) || Math.abs(at - this.now()) > MOBILE_LIMITS.clockSkewMs) {
+      // Reply with explicit too_old (after replay protection) so the phone shows a clear state instead of hanging.
+      if (this.deps.devices.takeSeq(device.deviceId, envelope.seq, new Date(this.now()).toISOString())) {
+        this.refuse(device, envelope.seq, "too_old");
+      }
+      return;
+    }
     if (!this.deps.devices.takeSeq(device.deviceId, envelope.seq, new Date(this.now()).toISOString())) return;
     try {
       await this.dispatch(device, envelope.seq, envelope.cmd);
@@ -500,15 +508,37 @@ export class MobileBridge {
     return this.deps.chat.openAsks().find((a) => a.terminalId === terminalId && a.requestId === requestId) ?? null;
   }
 
+  /** Broadcast updated Mac identity (e.g. after editing "This Mac's name" in Settings). */
+  broadcastHello(): void {
+    const channel = this.deps.channel?.();
+    this.tellAll({
+      type: "hello",
+      macName: this.deps.macName(),
+      version: MOBILE_PROTOCOL_VERSION,
+      ...(channel === "dev" ? { channel: "dev" } : {}),
+    });
+  }
+
   private async dispatch(device: PairedDevice, seq: number, cmd: MobileCommand): Promise<void> {
     switch (cmd.type) {
       case "hello": {
-        this.tell(device, { type: "hello", macName: this.deps.macName(), version: MOBILE_PROTOCOL_VERSION });
+        const channel = this.deps.channel?.();
+        this.tell(device, {
+          type: "hello",
+          macName: this.deps.macName(),
+          version: MOBILE_PROTOCOL_VERSION,
+          ...(channel === "dev" ? { channel: "dev" } : {}),
+        });
         this.tell(device, { type: "managers", managers: await this.managerList() });
         if (this.deps.workdesks) {
           this.tell(device, { type: "workdesks", workdesks: await this.workdeskList() });
         }
         return this.ok(device, seq);
+      }
+      case "unpair": {
+        this.ok(device, seq);
+        this.removeDevice(device.deviceId);
+        return;
       }
       case "list_managers": {
         this.tell(device, { type: "managers", managers: await this.managerList() });
@@ -993,16 +1023,20 @@ export class MobileBridge {
         this.activityDirty.add(terminalId);
         this.flushTimer ??= setTimeout(() => this.flush(), MOBILE_LIMITS.deltaFlushMs);
         return;
-      case "approval_request":
+      case "approval_request": {
         this.flush();
-        this.tellAll({ type: "ask", ask: approvalAsk(terminalId, event.requestId, event.toolName, event.input, event.ask?.at ?? new Date(this.now()).toISOString()) });
-        this.deps.push?.("*", "approval");
+        const ask = approvalAsk(terminalId, event.requestId, event.toolName, event.input, event.ask?.at ?? new Date(this.now()).toISOString());
+        this.tellAll({ type: "ask", ask });
+        this.deps.push?.("*", "approval", this.pushMetaFor(terminalId, "approval", { toolName: event.toolName }));
         return;
-      case "question_request":
+      }
+      case "question_request": {
         this.flush();
-        this.tellAll({ type: "ask", ask: questionAsk(terminalId, event.requestId, event.questions, event.ask?.at ?? new Date(this.now()).toISOString()) });
-        this.deps.push?.("*", "question");
+        const ask = questionAsk(terminalId, event.requestId, event.questions, event.ask?.at ?? new Date(this.now()).toISOString());
+        this.tellAll({ type: "ask", ask });
+        this.deps.push?.("*", "question", this.pushMetaFor(terminalId, "question", { count: event.questions.length }));
         return;
+      }
       case "approval_settled":
       case "question_settled":
         for (const [token, v] of this.voiceTokens) if (v.terminalId === terminalId && v.requestId === event.requestId) this.voiceTokens.delete(token);
@@ -1016,7 +1050,7 @@ export class MobileBridge {
         const reply = this.deps.chat.lastReply(terminalId);
         if (reply && event.outcome === "success") {
           this.tellAll({ type: "reply_done", terminalId, text: reply });
-          this.deps.push?.("*", "reply");
+          this.deps.push?.("*", "reply", this.pushMetaFor(terminalId, "reply"));
         }
         this.tellAll({ type: "turn_ended", terminalId, outcome: event.outcome, ...(event.error ? { error: clip(event.error, 300) } : {}) });
         return;
@@ -1062,12 +1096,54 @@ export class MobileBridge {
     this.markLive(terminalId);
   }
 
+  private pushMetaFor(
+    terminalId: string,
+    alert: PushAlert,
+    extra?: { toolName?: string; count?: number },
+  ): PushMeta {
+    const ref = this.managerCache.get(terminalId);
+    const mac = clip(this.deps.macName(), 36);
+    const wd = ref?.workdeskName ? clip(ref.workdeskName, 36) : "";
+    const agent = ref?.name ? clip(ref.name, 40) : "Manager";
+    const title = wd ? `${mac} · ${wd}` : mac;
+    let body: string;
+    if (alert === "approval") {
+      const tool = extra?.toolName ? clip(extra.toolName, 32) : "";
+      body = tool ? `${agent} needs approval · ${tool}` : `${agent} needs approval`;
+    } else if (alert === "question") {
+      const n = extra?.count ?? 1;
+      body = n > 1 ? `${agent} asked ${n} questions` : `${agent} has a question for you`;
+    } else {
+      body = `${agent} replied`;
+    }
+    return {
+      title,
+      body,
+      collapseId: `${alert === "reply" ? "reply" : "ask"}:${terminalId}`.slice(0, 64),
+      threadId: terminalId.slice(0, 64),
+      terminalId,
+    };
+  }
+
   /** Push updated tasks, task detail, activity, and task-sourced asks whenever a Mac task changes. */
   onTaskChanged(workdeskId: string, taskId: string, opts?: { notifyNewAsk?: boolean }): void {
     if (this.deps.devices.list().length === 0) return;
     const detail = this.deps.taskDetail?.(workdeskId, taskId) ?? undefined;
     this.broadcastTaskUpdate(workdeskId, taskId, detail);
-    if (opts?.notifyNewAsk) this.deps.push?.("*", "question");
+    if (opts?.notifyNewAsk) {
+      const wd = this.workdeskCache.get(workdeskId);
+      const mac = clip(this.deps.macName(), 36);
+      const wdName = wd?.name ? clip(wd.name, 36) : "";
+      const title = wdName ? `${mac} · ${wdName}` : mac;
+      const body = detail ? `${detail.ownerName ? clip(detail.ownerName, 28) : "Task"} needs input · T-${detail.n}` : "A task needs your input";
+      this.deps.push?.("*", "question", {
+        title,
+        body,
+        collapseId: `task:${taskId}`.slice(0, 64),
+        threadId: (detail?.ownerTerminalId ?? workdeskId).slice(0, 64),
+        ...(detail?.ownerTerminalId ? { terminalId: detail.ownerTerminalId } : {}),
+      });
+    }
   }
 
   private broadcastTaskUpdate(workdeskId: string, taskId: string, detail?: MobileTaskDetail): void {

@@ -7,13 +7,13 @@
  * opens the app and fetches the real message, sealed, from the relay.
  */
 
-import { PUSH_TEXT, type PushAlert } from "../../shared/relay-protocol";
+import { PUSH_TEXT, type PushAlert, type PushMeta } from "../../shared/relay-protocol";
 import { b64urlEncode } from "./crypto";
 
 export type PushResult = "sent" | "gone" | "failed" | "off";
 
 export interface PushSender {
-  send(target: { token: string; sandbox: boolean }, alert: PushAlert, roomId: string): Promise<PushResult>;
+  send(target: { token: string; sandbox: boolean }, alert: PushAlert, roomId: string, meta?: PushMeta): Promise<PushResult>;
 }
 
 export interface ApnsEnv {
@@ -40,28 +40,39 @@ export function apnsSender(env: ApnsEnv, fetcher: typeof fetch = fetch): PushSen
   }
 
   return {
-    async send(target, alert, roomId) {
+    async send(target, alert, roomId, meta) {
       if (!ready) return "off";
       const host = target.sandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com";
+      const title = cleanPushText(meta?.title, 80) || "Feynest";
+      const body = cleanPushText(meta?.body, 140) || PUSH_TEXT[alert];
+      const threadId = cleanPushId(meta?.threadId, 64) || roomId.slice(0, 16);
+      const collapseId = cleanPushId(meta?.collapseId, 64);
+      const terminalId = cleanPushText(meta?.terminalId, 128);
       try {
+        const headers: Record<string, string> = {
+          authorization: `bearer ${await jwt(Date.now())}`,
+          "apns-topic": env.APNS_TOPIC!,
+          "apns-push-type": "alert",
+          "apns-priority": "10",
+          "content-type": "application/json",
+        };
+        if (collapseId) headers["apns-collapse-id"] = collapseId;
         const res = await fetcher(`https://${host}/3/device/${target.token}`, {
           method: "POST",
-          headers: {
-            authorization: `bearer ${await jwt(Date.now())}`,
-            "apns-topic": env.APNS_TOPIC!,
-            "apns-push-type": "alert",
-            "apns-priority": "10",
-            "content-type": "application/json",
-          },
+          headers,
           body: JSON.stringify({
             aps: {
-              alert: { title: "Feynest", body: PUSH_TEXT[alert] },
+              alert: { title, body },
               sound: "default",
-              "thread-id": roomId.slice(0, 16),
+              "thread-id": threadId,
               // A manager waiting on your yes or answer gets through Focus; a finished reply doesn't.
               "interruption-level": alert === "reply" ? "active" : "time-sensitive",
             },
-            feynest: { kind: alert },
+            feynest: {
+              kind: alert,
+              roomId,
+              ...(terminalId ? { terminalId } : {}),
+            },
           }),
         });
         if (res.status === 200) return "sent";
@@ -73,6 +84,16 @@ export function apnsSender(env: ApnsEnv, fetcher: typeof fetch = fetch): PushSen
       }
     },
   };
+}
+
+function cleanPushText(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function cleanPushId(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/[^A-Za-z0-9._:-]/g, "").slice(0, max);
 }
 
 function pemBody(pem: string): Uint8Array {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import type { MobileStatus } from "../../shared/mobile-protocol";
 import { useT } from "../i18n/useT";
-import { StatusChip, Switch } from "./ui/parts";
+import { Button, Field, StatusChip, Switch, TextInput } from "./ui/parts";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 
 const MONO_STYLE = { fontFamily: '"Geist Mono", monospace' } as const;
@@ -16,11 +16,19 @@ export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } =
   const [removing, setRemoving] = useState<{ deviceId: string; name: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [qr, setQr] = useState<string | null>(null);
+  const [macNameDraft, setMacNameDraft] = useState("");
+  const [macNameSaved, setMacNameSaved] = useState(false);
 
   useEffect(() => {
     if (!api) return;
-    void api.status().then(setStatus);
-    return api.onChange(setStatus);
+    void api.status().then((s) => {
+      setStatus(s);
+      if (s) setMacNameDraft(s.macName);
+    });
+    return api.onChange((s) => {
+      setStatus(s);
+      setMacNameDraft((prev) => (prev ? prev : s.macName));
+    });
   }, [api]);
 
   // The code's minutes left, and its end.
@@ -48,6 +56,19 @@ export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } =
   const pairing = status.pairing && minutesLeft > 0 ? status.pairing : null;
   const tone = status.relay === "live" ? "live" : status.relay === "error" ? "error" : status.relay === "not_configured" ? "ask" : "neutral";
   const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const trimmedName = macNameDraft.trim();
+  const macNameDirty = trimmedName !== status.macName;
+
+  const commitMacName = () => {
+    if (!api.setMacName || !macNameDirty) return;
+    void api.setMacName(trimmedName).then((next) => {
+      if (!next) return;
+      setStatus(next);
+      setMacNameDraft(next.macName);
+      setMacNameSaved(true);
+      setTimeout(() => setMacNameSaved(false), 1800);
+    });
+  };
 
   return (
     <div className="flex flex-col gap-5" data-settings-section="phone">
@@ -71,6 +92,35 @@ export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } =
           <div>
             <StatusChip tone={tone}>{words.relay[status.relay]}</StatusChip>
           </div>
+
+          <Field label={words.macName} hint={words.macNameDesc}>
+            <div className="flex items-center gap-2">
+              <TextInput
+                value={macNameDraft}
+                onChange={(e) => {
+                  setMacNameDraft(e.target.value);
+                  if (macNameSaved) setMacNameSaved(false);
+                }}
+                onBlur={commitMacName}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.currentTarget.blur();
+                    commitMacName();
+                  }
+                }}
+                placeholder={words.macNamePlaceholder}
+                maxLength={64}
+                className="flex-1"
+              />
+              {macNameDirty ? (
+                <Button size="sm" tone="primary" onClick={commitMacName}>
+                  {words.macNameSave}
+                </Button>
+              ) : macNameSaved ? (
+                <span className="tc-meta shrink-0 text-[var(--status-live-ink)]">{words.macNameSaved}</span>
+              ) : null}
+            </div>
+          </Field>
 
           {pairing ? (
             <div className="flex flex-col gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">

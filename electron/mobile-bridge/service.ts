@@ -28,6 +28,8 @@ export interface SecretBox {
 interface OnDisk {
   macId: string;
   enabled: boolean;
+  /** Optional user-defined name for this Mac (overrides OS hostname in QR & live hello). */
+  macName?: string;
   /** base64 of the Mac's key, sealed by the OS keychain when it can be. */
   macKey: string;
   macKeySealed: boolean;
@@ -37,9 +39,18 @@ interface OnDisk {
 }
 
 /** mobile.json in Feynest's folder, owner-only; the Mac's private key through the keychain where there is one. */
-export function filePersistence(dir: string, secrets: SecretBox | null): MobileStatePersistence & { enabled(): boolean; setEnabled(on: boolean): void } {
+export function filePersistence(
+  dir: string,
+  secrets: SecretBox | null,
+): MobileStatePersistence & {
+  enabled(): boolean;
+  setEnabled(on: boolean): void;
+  customMacName(): string | null;
+  setCustomMacName(name: string | null): void;
+} {
   const file = path.join(dir, "mobile.json");
   let enabled = false;
+  let customName: string | null = null;
   const read = (): OnDisk | null => {
     try {
       return JSON.parse(fs.readFileSync(file, "utf8")) as OnDisk;
@@ -53,7 +64,9 @@ export function filePersistence(dir: string, secrets: SecretBox | null): MobileS
     fs.writeFileSync(tmp, JSON.stringify(disk, null, 2), { encoding: "utf8", mode: 0o600 });
     fs.renameSync(tmp, file);
   };
-  enabled = read()?.enabled === true;
+  const initial = read();
+  enabled = initial?.enabled === true;
+  customName = typeof initial?.macName === "string" && initial.macName.trim() ? initial.macName.trim().slice(0, 64) : null;
   return {
     load() {
       const disk = read();
@@ -77,6 +90,7 @@ export function filePersistence(dir: string, secrets: SecretBox | null): MobileS
       write({
         macId: state.macId,
         enabled,
+        ...(customName ? { macName: customName } : {}),
         macKey: box(state.macKey),
         macKeySealed: sealed,
         relayKey: box(state.relayKey),
@@ -88,6 +102,18 @@ export function filePersistence(dir: string, secrets: SecretBox | null): MobileS
       enabled = on;
       const disk = read();
       if (disk) write({ ...disk, enabled: on });
+    },
+    customMacName: () => customName,
+    setCustomMacName(name: string | null) {
+      const clean = name ? name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 64) : "";
+      customName = clean || null;
+      const disk = read();
+      if (disk) {
+        const next: OnDisk = { ...disk };
+        if (customName) next.macName = customName;
+        else delete next.macName;
+        write(next);
+      }
     },
   };
 }
@@ -183,6 +209,8 @@ export function workdesksFrom(raw: unknown): WorkdeskRef[] {
 export interface MobileServiceDeps {
   dir: string;
   secrets: SecretBox | null;
+  /** Only "dev" for local dev builds; normal production builds omit this. */
+  channel?: "dev";
   /** Defaults to relayConfig(): the built-in relay, or FEYNEST_RELAY_URL. */
   relay?: () => RelayConfig | null;
   /** For tests: how to open the relay WebSocket. */
@@ -221,25 +249,30 @@ export class MobileService {
   private readonly devices: DeviceStore;
   private readonly bridge: MobileBridge;
   private readonly relay: RelayClient;
-  private pairing: { code: string; expiresAt: string; link: string } | null = null;
+  private pairing: { code: string; expiresAt: string; link: string; invite: string; relayUrl: string } | null = null;
   private refresh: ReturnType<typeof setInterval> | null = null;
   private workdeskSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: MobileServiceDeps) {
     this.persistence = filePersistence(deps.dir, deps.secrets);
     this.devices = new DeviceStore(this.persistence, () => ({ macId: crypto.randomUUID(), macKey: newMacKeyPair(), relayKey: newRelayKey(), devices: [] }));
+    const resolvedMacName = () => this.persistence.customMacName() || macName();
     this.relay = new RelayClient({
       config: deps.relay ?? (() => relayConfig()),
       key: () => this.devices.relayKey,
       onWire: (wire, from) => void this.bridge.handleWire(wire, from),
       onDevices: () => this.emit(),
+      onDeviceRemoved: (deviceId) => {
+        this.bridge.removeDevice(deviceId);
+      },
       onState: () => this.emit(),
       log: deps.log,
       ...(deps.connect ? { connect: deps.connect } : {}),
     });
     this.bridge = new MobileBridge({
       devices: this.devices,
-      macName,
+      macName: resolvedMacName,
+      channel: () => deps.channel,
       managers: async () => managersFrom(await deps.managers()),
       ...(deps.workdesks ? { workdesks: async () => workdesksFrom(await deps.workdesks!()) } : {}),
       ...(deps.spawnAgent ? { spawnAgent: deps.spawnAgent } : {}),
@@ -262,7 +295,7 @@ export class MobileService {
       ...(deps.shrinkImage ? { shrinkImage: deps.shrinkImage } : {}),
       ...(deps.tasks ? { tasks: deps.tasks } : {}),
       send: (wire, opts) => this.relay.send(wire, opts),
-      push: (to, alert) => this.relay.push(to, alert),
+      push: (to, alert, meta) => this.relay.push(to, alert, meta),
       forget: (deviceId) => this.relay.removeDevice(deviceId),
       changed: () => {
         if (!this.bridge.pairingOpen) this.pairing = null;
@@ -272,12 +305,16 @@ export class MobileService {
     });
   }
 
+  private resolvedMacName(): string {
+    return this.persistence.customMacName() || macName();
+  }
+
   status(): MobileStatus {
     if (this.pairing && Date.parse(this.pairing.expiresAt) <= Date.now()) this.pairing = null;
     return {
       enabled: this.persistence.enabled(),
       relay: this.relay.current,
-      macName: macName(),
+      macName: this.resolvedMacName(),
       devices: this.devices.list().map(({ deviceId, name, pairedAt, lastSeenAt }) => ({
         deviceId,
         name,
@@ -285,8 +322,29 @@ export class MobileService {
         ...(lastSeenAt ? { lastSeenAt } : {}),
         online: this.relay.online(deviceId),
       })),
-      pairing: this.pairing,
+      pairing: this.pairing ? { code: this.pairing.code, expiresAt: this.pairing.expiresAt, link: this.pairing.link } : null,
     };
+  }
+
+  setMacName(name: string): MobileStatus {
+    this.persistence.setCustomMacName(name);
+    if (this.pairing) {
+      this.pairing = {
+        ...this.pairing,
+        link: pairInviteLink({
+          macId: this.devices.macId,
+          macName: this.resolvedMacName(),
+          code: this.pairing.code,
+          roomId: this.devices.roomId,
+          invite: this.pairing.invite,
+          relayUrl: this.pairing.relayUrl,
+          ...(this.deps.channel === "dev" ? { channel: "dev" } : {}),
+        }),
+      };
+    }
+    this.bridge.broadcastHello();
+    this.emit();
+    return this.status();
   }
 
   private emit(): void {
@@ -315,8 +373,16 @@ export class MobileService {
     const { code, expiresAt } = this.bridge.startPairing();
     const invite = newInviteToken();
     this.relay.invite(invite, Date.parse(expiresAt));
-    const link = pairInviteLink({ macId: this.devices.macId, macName: macName(), code, roomId: this.devices.roomId, invite, relayUrl: config.url });
-    this.pairing = { code, expiresAt, link };
+    const link = pairInviteLink({
+      macId: this.devices.macId,
+      macName: this.resolvedMacName(),
+      code,
+      roomId: this.devices.roomId,
+      invite,
+      relayUrl: config.url,
+      ...(this.deps.channel === "dev" ? { channel: "dev" } : {}),
+    });
+    this.pairing = { code, expiresAt, link, invite, relayUrl: config.url };
     this.emit();
     return this.status();
   }

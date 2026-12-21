@@ -2,14 +2,14 @@ import * as Application from "expo-application";
 import * as Device from "expo-device";
 import { useSyncExternalStore } from "react";
 import { nativeKeys } from "../../modules/feynest-keys";
-import { MacLink, type LinkState } from "./macLink";
+import { MultiHostManager, type MultiLinkState } from "./multiHostManager";
 
-/** The one link this app holds to its Mac. */
-let link: MacLink | null = null;
+/** The multi-device manager coordinating all paired Macs for this iPhone. */
+let manager: MultiHostManager | null = null;
 
-export function macLink(): MacLink {
-  link ??= new MacLink({ keys: nativeKeys, deviceName: Device.deviceName ?? "iPhone", pushSandbox: false });
-  return link;
+export function macLink(): MultiHostManager {
+  manager ??= new MultiHostManager({ keys: nativeKeys, deviceName: Device.deviceName ?? "iPhone", pushSandbox: false });
+  return manager;
 }
 
 /** Development builds talk to Apple's test push service; TestFlight and the App Store to the real one. */
@@ -21,7 +21,7 @@ export async function pushSandbox(): Promise<boolean> {
   }
 }
 
-export function useLink<T>(select: (s: LinkState) => T): T {
-  const l = macLink();
-  return useSyncExternalStore(l.subscribe, () => select(l.getState()));
+export function useLink<T>(select: (s: MultiLinkState) => T): T {
+  const m = macLink();
+  return useSyncExternalStore(m.subscribe, () => select(m.getState()));
 }

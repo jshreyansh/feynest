@@ -27,6 +27,7 @@ export function readPairLink(link: string): PairInvite | null {
     roomId: q.r ?? "",
     invite: q.t ?? "",
     relayUrl: q.u ?? "",
+    ...(q.ch === "dev" ? { channel: "dev" } : {}),
   };
   if (!invite.macId || !invite.code || !/^[A-Za-z0-9_-]{43}$/.test(invite.roomId)) return null;
   if (invite.invite.length < 16 || invite.invite.length > 128 || !/^https:\/\/[^\s/]+/.test(invite.relayUrl)) return null;

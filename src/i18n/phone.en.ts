@@ -4,6 +4,11 @@ export const phoneWords = {
   subtitle: "Talk to your workdesk managers from the Feynest iPhone app, with or without your glasses. Chats are encrypted between this Mac and your phone.",
   enable: "Phone access",
   enableDesc: "Lets the phones you pair here read and write your managers' chats and answer their questions. Off until you turn it on.",
+  macName: "This Mac's name",
+  macNameDesc: "Shown on your iPhone in Devices and notifications when you pair multiple Macs.",
+  macNamePlaceholder: "e.g. Personal MacBook or Work MacBook",
+  macNameSave: "Save",
+  macNameSaved: "Saved",
   relay: {
     off: "Off",
     not_configured: "This build of Feynest has no phone relay set up yet",

@@ -1037,13 +1037,13 @@ function QuestionCard({
                 accessibilityRole="button"
               >
                 {!tapSends && <Icon size={16} color={on ? c.text : c.textMuted} style={{ marginTop: 1.5 }} />}
-                <View style={{ flex: 1, gap: 1 }}>
-                  <Text style={[styles.optionLabel, { color: c.text }]} numberOfLines={keyboardOpen ? 2 : 3}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={[styles.optionLabel, { color: c.text }]}>
                     {o.label}
                     {o.recommended ? <Text style={{ color: c.textMuted, fontWeight: "400" }}>  Suggested</Text> : null}
                   </Text>
                   {!!o.description && !keyboardOpen && (
-                    <Text style={[styles.caption, { color: c.textSecondary }]} numberOfLines={2}>
+                    <Text style={[styles.caption, { color: c.textSecondary }]}>
                       {o.description}
                     </Text>
                   )}

@@ -36,7 +36,7 @@ export interface RelayOptions {
   deviceName: string;
   onWire(wire: MobileWire): void;
   onState(state: RelayState): void;
-  onMacOnline(online: boolean): void;
+  onMacOnline(online: boolean, lastSeenAt?: number): void;
   /** Defaults to the platform WebSocket. */
   connect?: (url: string) => Socket;
   now?: () => number;
@@ -114,9 +114,20 @@ export class Relay {
   }
 
   /** Where Apple push reaches this phone. Sent now if connected, and on every reconnect. */
-  setPushToken(token: string, sandbox: boolean): void {
-    this.pushToken = { token, sandbox };
-    if (this.welcomed) this.sendPushToken();
+  setPushToken(token: string | null, sandbox: boolean): void {
+    this.pushToken = token === null ? null : { token, sandbox };
+    if (this.welcomed) {
+      this.transmit(JSON.stringify({ t: "apns", token, sandbox }));
+    }
+  }
+
+  /** Clean two-sided disconnect: tell the relay to remove this phone from the room, then close. */
+  leave(): void {
+    if (this.welcomed) {
+      this.transmit(JSON.stringify({ t: "apns", token: null, sandbox: this.pushToken?.sandbox ?? false }));
+      this.transmit(JSON.stringify({ t: "leave" }));
+    }
+    this.stop();
   }
 
   private open(): void {
@@ -188,7 +199,9 @@ export class Relay {
         this.backoff = 1;
         this.invite = null; // used up: from now on the room knows this phone
         this.o.onState({ kind: "live" });
-        this.o.onMacOnline(frame.macOnline === true);
+        const macOnline = frame.macOnline === true;
+        const macSeenAt = typeof frame.macSeenAt === "number" ? frame.macSeenAt : undefined;
+        this.o.onMacOnline(macOnline, macSeenAt);
         const waiting = this.outbox;
         this.outbox = [];
         for (const f of waiting) this.transmit(f);
@@ -200,7 +213,10 @@ export class Relay {
         if (frame.wire && typeof frame.wire === "object") this.o.onWire(frame.wire as MobileWire);
         return;
       case "presence":
-        if (frame.id === "mac") this.o.onMacOnline(frame.online === true);
+        if (frame.id === "mac") {
+          const at = typeof frame.at === "number" ? frame.at : undefined;
+          this.o.onMacOnline(frame.online === true, at);
+        }
         return;
       case "removed":
         this.refuse("Your Mac removed this phone. Pair again from Feynest's Settings > Phone.");

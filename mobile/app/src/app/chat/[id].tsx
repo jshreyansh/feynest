@@ -1,7 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
-import { ArrowDown, ArrowUpRight, Check, Copy, ListChecks, MessageSquare, PanelLeft, RotateCw, Trash2, X } from "lucide-react-native";
+import { ArrowDown, ArrowUpRight, Check, Copy, MessageSquare, PanelLeft, RotateCw, Trash2, X } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -21,6 +21,7 @@ import { macLink, useLink } from "../../link/app";
 import type { ChatView, OutPicture } from "../../link/macLink";
 import { AgentLogo } from "../../ui/AgentLogo";
 import { AgentOrb, DeliveryReceipt, ExpandableContent, ExpandableUserText, ThinkingPill, TypingDots } from "../../ui/ChatMotion";
+import { FloatingBottomNav } from "../../ui/FloatingBottomNav";
 import { GlassSurface, squircle } from "../../ui/Glass";
 import { Markdown } from "../../ui/Markdown";
 import { Notice } from "../../ui/Notice";
@@ -28,6 +29,7 @@ import { ChatSkeleton } from "../../ui/Skeleton";
 import { AgentContextSheet } from "../../ui/chat/AgentContextSheet";
 import { Composer } from "../../ui/chat/Composer";
 import { Dock, type TrayMode } from "../../ui/chat/Dock";
+import { MessageFocusOverlay, type FocusedMessage } from "../../ui/chat/MessageFocusOverlay";
 import { Picture } from "../../ui/chat/Picture";
 import { StepsSheet, WorkRow } from "../../ui/chat/Work";
 import { agentLabel, cleanManagerName, type, useTheme } from "../../ui/theme";
@@ -71,6 +73,7 @@ export default function ChatScreen() {
   const managers = useLink((s) => s.managers);
   const macOnline = useLink((s) => s.macOnline);
   const connection = useLink((s) => s.connection);
+  const activeDevice = useLink((s) => s.activeDevice);
 
   // Resolve this chat's thread metadata across all workdesks (falls back to managers).
   const threadInfo = useMemo(() => {
@@ -142,6 +145,9 @@ export default function ChatScreen() {
   const [trayMode, setTrayMode] = useState<TrayMode>("closed");
   const [composerFocused, setComposerFocused] = useState(false);
   const [askInputFocused, setAskInputFocused] = useState(false);
+  const [focusedMessage, setFocusedMessage] = useState<FocusedMessage | null>(null);
+  const [draftQuote, setDraftQuote] = useState<{ id: number; text: string } | null>(null);
+  const quoteSeqRef = useRef(0);
   const seenAskKeyRef = useRef<string | null>(null);
   const prevTerminalIdRef = useRef(terminalId);
 
@@ -306,19 +312,25 @@ export default function ChatScreen() {
     }
   }, [link, switchingToChat, terminalId]);
 
+  const onLongPressMessage = useCallback((msg: FocusedMessage) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Keyboard.dismiss();
+    setFocusedMessage(msg);
+  }, []);
+
   const keyExtractor = useCallback((item: ListEntry) => item.message.id, []);
   const renderItem = useCallback(
     ({ item }: { item: ListEntry }) => (
       <View style={{ gap: 10 }}>
         {item.timestamp && <Text style={[styles.timestamp, { color: c.textMuted }]}>{item.timestamp}</Text>}
         {item.message.role === "user" ? (
-          <UserRow message={item.message} terminalId={terminalId} receipt={item.receipt} />
+          <UserRow message={item.message} terminalId={terminalId} receipt={item.receipt} onFocusMessage={onLongPressMessage} />
         ) : (
-          <AssistantRow message={item.message} terminalId={terminalId} onOpenAgent={onOpenAgent} />
+          <AssistantRow message={item.message} terminalId={terminalId} onOpenAgent={onOpenAgent} onFocusMessage={onLongPressMessage} />
         )}
       </View>
     ),
-    [terminalId, c.textMuted, onOpenAgent],
+    [terminalId, c.textMuted, onOpenAgent, onLongPressMessage],
   );
 
   const thread = threadInfo.thread;
@@ -330,11 +342,6 @@ export default function ChatScreen() {
   const isWaiting = !!status?.waiting;
 
   const activeWorkdeskId = thread?.workdeskId ?? workdesks.find((w) => w.active)?.workdeskId ?? workdesks[0]?.workdeskId ?? null;
-  const activeWorkdesk = useMemo(
-    () => (activeWorkdeskId ? workdesks.find((w) => w.workdeskId === activeWorkdeskId) ?? null : null),
-    [workdesks, activeWorkdeskId],
-  );
-  const workdeskTaskNeeds = activeWorkdesk?.taskCounts.needs ?? 0;
 
   const latestMsg = messages.at(-1);
   const hasLiveReplyText =
@@ -502,32 +509,7 @@ export default function ChatScreen() {
               </View>
             </Pressable>
 
-            {activeWorkdeskId ? (
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setHubState({ workdeskId: activeWorkdeskId, tab: "tasks" });
-                }}
-                hitSlop={10}
-                accessibilityLabel="Open tasks board"
-                style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] })}
-              >
-                <View style={styles.drawerBtnWrap}>
-                  <GlassSurface radius={16} interactive style={styles.circleBtn}>
-                    <ListChecks size={19} color={c.text} />
-                  </GlassSurface>
-                  {workdeskTaskNeeds > 0 && (
-                    <View style={[styles.drawerBadge, { backgroundColor: c.amber, borderColor: c.bg }]}>
-                      <Text style={styles.drawerBadgeText}>
-                        {workdeskTaskNeeds > 9 ? "9+" : workdeskTaskNeeds}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-              </Pressable>
-            ) : (
-              <View style={{ width: 44 }} />
-            )}
+            <View style={{ width: 44 }} />
           </View>
 
           <Animated.View style={[styles.centerOrbWrap, { top: headerTop }, centerOrbScrollStyle]} pointerEvents="box-none">
@@ -595,6 +577,17 @@ export default function ChatScreen() {
                 onStop={onStop}
                 onNotice={onNotice}
                 onFocusChange={onComposerFocusChange}
+                onNewTask={
+                  activeWorkdeskId
+                    ? () => setHubState({ workdeskId: activeWorkdeskId, tab: "tasks" })
+                    : undefined
+                }
+                onNewAgent={
+                  activeWorkdeskId
+                    ? () => setSpawnWorkdeskId(activeWorkdeskId)
+                    : undefined
+                }
+                draftQuote={draftQuote}
                 devPreviewListening={__DEV__ && voice === "1"}
               />
             </View>
@@ -640,7 +633,34 @@ export default function ChatScreen() {
             </View>
           )}
         </View>
+
+        {/* Claude Duet-style Floating Liquid Glass Bottom Nav (auto-hides smoothly on scroll / keyboard) */}
+        {!keyboardOpen && trayMode === "closed" && (
+          <FloatingBottomNav
+            activeTab="chat"
+            visible={!away}
+            onSelectTab={(next) => {
+              if (next === "tasks" && activeWorkdeskId) {
+                setHubState({ workdeskId: activeWorkdeskId, tab: "tasks" });
+              } else if (next === "artifacts" && activeWorkdeskId) {
+                setHubState({ workdeskId: activeWorkdeskId, tab: "artifacts" });
+              }
+            }}
+            onOpenDevices={() => macLink().openDevicesSheet()}
+            bottomOffset={2}
+          />
+        )}
       </Animated.View>
+
+      {/* Long-press Message Focus Overlay (native iOS draggable partial selection + Reply/Copy/Share) */}
+      <MessageFocusOverlay
+        message={focusedMessage}
+        onClose={() => setFocusedMessage(null)}
+        onQuote={(quotedText) => {
+          quoteSeqRef.current += 1;
+          setDraftQuote({ id: quoteSeqRef.current, text: quotedText });
+        }}
+      />
 
       {/* Tap-to-Inspect Agent Context Sheet (always interactive from AgentOrb) */}
       <AgentContextSheet
@@ -648,6 +668,7 @@ export default function ChatScreen() {
         onClose={() => setContextOpen(false)}
         agent={agent}
         name={name}
+        deviceName={activeDevice?.displayName}
         workdeskName={thread?.workdeskName}
         folderName={thread?.folderName}
         isManager={isManager}
@@ -807,23 +828,28 @@ const UserRow = memo(function UserRow({
   message,
   terminalId,
   receipt,
+  onFocusMessage,
 }: {
   message: PhoneMessage;
   terminalId: string;
   receipt: ListEntry["receipt"];
+  onFocusMessage: (msg: FocusedMessage) => void;
 }) {
   const { c } = useTheme();
   const custom = (message.metadata?.custom ?? {}) as Custom;
   const failed = custom.pending === "failed";
-  const inFlight = custom.pending === "sending" || custom.pending === "waiting";
+  const waiting = custom.pending === "waiting";
+  const inFlight = custom.pending === "sending" || waiting;
   return (
     <View style={[styles.userWrap, { opacity: inFlight ? 0.78 : 1 }]}>
       {custom.answered && <Text style={[styles.answeredTag, { color: c.textMuted }]}>Answered</Text>}
       {message.content.map((part, idx) => {
         if (part.type === "text") {
           return (
-            <View
+            <Pressable
               key={`t-${idx}`}
+              onLongPress={() => onFocusMessage({ role: "user", text: part.text })}
+              delayLongPress={260}
               style={[
                 styles.bubble,
                 squircle(20),
@@ -831,7 +857,7 @@ const UserRow = memo(function UserRow({
               ]}
             >
               <ExpandableUserText text={part.text} color={c.userBubbleText} />
-            </View>
+            </Pressable>
           );
         }
         if (part.type === "data-picture") {
@@ -862,6 +888,14 @@ const UserRow = memo(function UserRow({
             <Text style={[styles.meta, { color: c.textMuted }]}>Remove</Text>
           </Pressable>
         </View>
+      ) : waiting && custom.localId ? (
+        <View style={styles.failRow}>
+          <DeliveryReceipt state="waiting" />
+          <Pressable onPress={() => macLink().discard(terminalId, custom.localId!)} hitSlop={8} style={styles.failBtn}>
+            <Trash2 size={12} color={c.textMuted} />
+            <Text style={[styles.meta, { color: c.textMuted }]}>Cancel</Text>
+          </Pressable>
+        </View>
       ) : receipt ? (
         <DeliveryReceipt state={receipt} />
       ) : null}
@@ -873,10 +907,12 @@ const AssistantRow = memo(function AssistantRow({
   message,
   terminalId,
   onOpenAgent,
+  onFocusMessage,
 }: {
   message: PhoneMessage;
   terminalId: string;
   onOpenAgent: (terminalId: string) => void;
+  onFocusMessage: (msg: FocusedMessage) => void;
 }) {
   const { c } = useTheme();
   const [copied, setCopied] = useState(false);
@@ -934,14 +970,19 @@ const AssistantRow = memo(function AssistantRow({
               switch (part.type) {
                 case "text":
                   return (
-                    <ExpandableContent
+                    <Pressable
                       key={`md-${idx}`}
-                      fadeColor={c.bg}
-                      collapsedHeight={240}
-                      shouldCollapse={part.text.trim().length > 0}
+                      onLongPress={() => onFocusMessage({ role: "assistant", text: part.text })}
+                      delayLongPress={260}
                     >
-                      <Markdown text={part.text} />
-                    </ExpandableContent>
+                      <ExpandableContent
+                        fadeColor={c.bg}
+                        collapsedHeight={240}
+                        shouldCollapse={part.text.trim().length > 0}
+                      >
+                        <Markdown text={part.text} />
+                      </ExpandableContent>
+                    </Pressable>
                   );
                 case "data-asked": {
                     const { view } = part.data;

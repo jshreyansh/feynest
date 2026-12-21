@@ -45,6 +45,20 @@ export const PUSH_TEXT: Record<PushAlert, string> = {
   reply: "A manager replied",
 };
 
+/** Optional non-secret routing & context metadata for an Apple push (never message prose). */
+export interface PushMeta {
+  /** Short context title (e.g. "Personal MacBook · Feynest App"). */
+  title?: string;
+  /** Short action summary (e.g. "Claude needs approval · Bash"). */
+  body?: string;
+  /** APNs collapse id so repeated notifications for the same thread replace in place. */
+  collapseId?: string;
+  /** APNs thread-id grouping key. */
+  threadId?: string;
+  /** Target terminalId so tapping the alert routes directly to that chat. */
+  terminalId?: string;
+}
+
 /** A device as the room knows it. */
 export interface RelayDevice {
   id: string;
@@ -85,9 +99,11 @@ export type RelayClientFrame =
   /** Mac only: forget a device and close its connection. */
   | { t: "remove_device"; deviceId: string }
   /** Mac only: wake a device (or "*") with an Apple push. */
-  | { t: "push"; to: string; alert: PushAlert }
-  /** Device only: where Apple push reaches it. */
-  | { t: "apns"; token: string; sandbox: boolean };
+  | ({ t: "push"; to: string; alert: PushAlert } & PushMeta)
+  /** Device only: where Apple push reaches it (token null clears push alerts for this device). */
+  | { t: "apns"; token: string | null; sandbox: boolean }
+  /** Device only: two-sided disconnect — remove this device from the room and clear its queue & push token. */
+  | { t: "leave" };
 
 // ── Relay → client ──────────────────────────────────────────────────
 
@@ -118,6 +134,7 @@ export type RelayServerFrame =
   | { t: "recv"; from: string; wire: unknown; at: number }
   | { t: "presence"; id: string; online: boolean; at: number }
   | { t: "device_added"; device: RelayDevice }
+  | { t: "device_removed"; id: string }
   | { t: "removed" }
   | { t: "error"; code: RelayErrorCode; detail?: string };
 

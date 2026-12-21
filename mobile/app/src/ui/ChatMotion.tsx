@@ -458,7 +458,7 @@ export function ExpandableUserText({ text, color }: { text: string; color: strin
 
   if (!isLong) {
     return (
-      <Text style={[styles.userText, { color }]} selectable>
+      <Text style={[styles.userText, { color }]}>
         {text}
       </Text>
     );
@@ -466,7 +466,7 @@ export function ExpandableUserText({ text, color }: { text: string; color: strin
 
   return (
     <View style={{ gap: 6 }}>
-      <Text style={[styles.userText, { color }]} numberOfLines={expanded ? undefined : 6} selectable>
+      <Text style={[styles.userText, { color }]} numberOfLines={expanded ? undefined : 6}>
         {text}
       </Text>
       <Pressable

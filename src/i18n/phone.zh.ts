@@ -6,6 +6,11 @@ export const phoneWords: PhoneWords = {
   subtitle: "用 Feynest iPhone 应用和工作台的经理对话，戴不戴眼镜都可以。这台 Mac 和你的手机之间的对话是加密的。",
   enable: "手机访问",
   enableDesc: "让你在这里配对的手机读写经理的对话，并回答它们的问题。打开之前一直关闭。",
+  macName: "这台 Mac 的名称",
+  macNameDesc: "配对多台 Mac 时，会显示在 iPhone 的设备和通知中。",
+  macNamePlaceholder: "例如：个人 MacBook 或工作 MacBook",
+  macNameSave: "保存",
+  macNameSaved: "已保存",
   relay: {
     off: "已关闭",
     not_configured: "这个 Feynest 版本还没有设置手机中转",

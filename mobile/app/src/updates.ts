@@ -8,10 +8,10 @@ import { AppState } from "react-native";
  * Bump `number`, `tag`, `date`, and `summary` on every EAS OTA publish.
  */
 export const OTA_RELEASE = {
-  number: 1,
-  tag: "0.2.0-ota.1",
+  number: 2,
+  tag: "0.2.0-ota.2",
   date: "21 Dec 2026",
-  summary: "Real task statuses, Artifacts workdesk switcher & OTA update controls",
+  summary: "Multi-device Devices hub, floating Liquid Glass bottom nav, hierarchical Scope bottom tray & chat polish",
 } as const;
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error" | "dev";

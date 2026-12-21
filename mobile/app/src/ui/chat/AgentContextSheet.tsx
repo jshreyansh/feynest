@@ -17,6 +17,7 @@ export function AgentContextSheet({
   onClose,
   agent,
   name,
+  deviceName,
   workdeskName,
   folderName,
   isManager,
@@ -34,6 +35,7 @@ export function AgentContextSheet({
   onClose: () => void;
   agent: MobileAgent | string;
   name: string;
+  deviceName?: string;
   workdeskName?: string;
   folderName?: string;
   isManager: boolean;
@@ -106,6 +108,7 @@ export function AgentContextSheet({
                 <View style={[styles.dot, { backgroundColor: statusColor }]} />
                 <Text style={[styles.statusText, { color: c.textSecondary }]} numberOfLines={1}>
                   {liveStatus}
+                  {deviceName ? ` · ${deviceName}` : ""}
                   {workdeskName ? ` · ${workdeskName}` : ""}
                 </Text>
               </View>

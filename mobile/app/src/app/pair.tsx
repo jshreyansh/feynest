@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { PairInvite } from "../../../../shared/mobile-protocol";
-import { macLink } from "../link/app";
+import { macLink, useLink } from "../link/app";
 import { readPairLink } from "../link/pairLink";
 import { type, useTheme } from "../ui/theme";
 
@@ -20,6 +20,7 @@ export default function PairScreen() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<Record<string, string>>();
+  const existingCount = useLink((s) => s.devices.length);
   const [permission, requestPermission] = useCameraPermissions();
   const [state, setState] = useState<{ kind: "scanning" } | { kind: "pairing"; name: string } | { kind: "failed"; why: string }>({ kind: "scanning" });
   const busy = useRef(false);
@@ -64,7 +65,7 @@ export default function PairScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: c.bg, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 20 }]}>
       <View style={styles.head}>
-        <Text style={[styles.title, { color: c.text }]}>Connect your Mac</Text>
+        <Text style={[styles.title, { color: c.text }]}>{existingCount > 0 ? "Pair another device" : "Connect your Mac"}</Text>
         {router.canGoBack() && (
           <Pressable
             onPress={() => router.back()}
@@ -77,7 +78,9 @@ export default function PairScreen() {
         )}
       </View>
       <Text style={[styles.body, { color: c.textSecondary }]}>
-        In Feynest on your Mac, open Settings → Phone and scan the QR code. No account or sign-in required.
+        {existingCount > 0
+          ? "In Feynest on the other Mac, open Settings → Phone and scan the QR code. Your existing paired Macs stay connected."
+          : "In Feynest on your Mac, open Settings → Phone and scan the QR code. No account or sign-in required."}
       </Text>
 
       <View style={[styles.camera, { backgroundColor: c.surfaceElevated, borderColor: c.border }]}>

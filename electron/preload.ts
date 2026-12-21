@@ -1356,6 +1356,7 @@ contextBridge.exposeInMainWorld("feynest", {
   mobile: {
     status: () => ipcRenderer.invoke("mobile:status") as Promise<MobileStatus | null>,
     setEnabled: (on: boolean) => ipcRenderer.invoke("mobile:set-enabled", on) as Promise<MobileStatus | null>,
+    setMacName: (name: string) => ipcRenderer.invoke("mobile:set-mac-name", name) as Promise<MobileStatus | null>,
     startPairing: () => ipcRenderer.invoke("mobile:start-pairing") as Promise<MobileStatus | null>,
     cancelPairing: () => ipcRenderer.invoke("mobile:cancel-pairing") as Promise<MobileStatus | null>,
     removeDevice: (deviceId: string) => ipcRenderer.invoke("mobile:remove-device", deviceId) as Promise<MobileStatus | null>,

@@ -1,8 +1,9 @@
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { ArrowUp, ImagePlus, Mic, Plus, Square, X } from "lucide-react-native";
-import { useEffect, useRef, useState } from "react";
-import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ArrowUp, Bot, Camera, Image as ImageIcon, ImagePlus, ListChecks, Mic, Plus, Square, X } from "lucide-react-native";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MOBILE_LIMITS } from "../../../../../shared/mobile-protocol";
 import { pickPhotos } from "../../chat/photos";
 import type { OutPicture } from "../../link/macLink";
@@ -30,6 +31,9 @@ export function Composer({
   onStop,
   onNotice,
   onFocusChange,
+  onNewTask,
+  onNewAgent,
+  draftQuote,
   devPreviewListening = false,
 }: {
   running: boolean;
@@ -40,19 +44,37 @@ export function Composer({
   onStop: () => void;
   onNotice: (words: string) => void;
   onFocusChange?: (focused: boolean) => void;
+  onNewTask?: () => void;
+  onNewAgent?: () => void;
+  draftQuote?: { id: number; text: string } | null;
   /** __DEV__-only preview flag for Simulator visual QA of active voice mode. */
   devPreviewListening?: boolean;
 }) {
   const { c } = useTheme();
+  const insets = useSafeAreaInsets();
   const [text, setText] = useState(__DEV__ && devPreviewListening ? "Can you check the latest TestFlight build and push the OTA" : "");
   const [pictures, setPictures] = useState<OutPicture[]>([]);
   const [busy, setBusy] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [previewListening, setPreviewListening] = useState(__DEV__ && devPreviewListening);
+  const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const before = useRef("");
+  const lastQuoteId = useRef<number | null>(null);
   const dictation = useDictation((heard) => {
     const lead = before.current;
     setText(lead ? `${lead}${/\s$/.test(lead) ? "" : " "}${heard}` : heard);
   });
+
+  useEffect(() => {
+    if (!draftQuote || draftQuote.id === lastQuoteId.current) return;
+    lastQuoteId.current = draftQuote.id;
+    const quoted = draftQuote.text
+      .split("\n")
+      .map((line) => `> ${line}`)
+      .join("\n");
+    setText((prev) => (prev.trim() ? `${quoted}\n\n${prev}` : `${quoted}\n\n`));
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [draftQuote]);
 
   useEffect(() => {
     if (dictation.error) onNotice(dictation.error);
@@ -96,14 +118,18 @@ export function Composer({
   };
 
   const attach = () => {
+    void Haptics.selectionAsync();
+    Keyboard.dismiss();
+    setAttachMenuOpen(true);
+  };
+
+  const runPhotoPick = (from: "library" | "camera") => {
+    setAttachMenuOpen(false);
     if (pictures.length >= MOBILE_LIMITS.attachmentsPerMessage) {
       onNotice(`You can send up to ${MOBILE_LIMITS.attachmentsPerMessage} photos with one message.`);
       return;
     }
-    ActionSheetIOS.showActionSheetWithOptions({ options: ["Photo library", "Take a photo", "Cancel"], cancelButtonIndex: 2 }, (i) => {
-      if (i === 0) void add("library");
-      if (i === 1) void add("camera");
-    });
+    setTimeout(() => void add(from), 120);
   };
 
   const stopVoice = () => {
@@ -155,6 +181,7 @@ export function Composer({
         </View>
 
         <TextInput
+          ref={inputRef}
           value={text}
           onChangeText={setText}
           placeholder="Listening… tap Stop voice when done"
@@ -241,6 +268,7 @@ export function Composer({
         </Pressable>
 
         <TextInput
+          ref={inputRef}
           value={text}
           onChangeText={setText}
           placeholder={compact ? "Message" : placeholder}
@@ -297,6 +325,73 @@ export function Composer({
       </View>
 
       {busy && <Text style={[styles.caption, { color: c.textMuted }]}>Getting the photo ready…</Text>}
+
+      {/* Anchored Liquid Glass + Popover Menu (replaces disconnected ActionSheetIOS) */}
+      <Modal
+        visible={attachMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAttachMenuOpen(false)}
+      >
+        <View style={styles.popoverBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setAttachMenuOpen(false)} />
+          <View style={[styles.popoverAnchor, { bottom: Math.max(insets.bottom, 16) + 124 }]}>
+            <GlassSurface radius={20} style={[styles.popoverCard, { borderColor: c.border }]}>
+              <Pressable
+                onPress={() => runPhotoPick("camera")}
+                style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
+                accessibilityRole="button"
+              >
+                <Camera size={16} color={c.text} strokeWidth={1.95} />
+                <Text style={[styles.popoverLabel, { color: c.text }]}>Camera</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => runPhotoPick("library")}
+                style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
+                accessibilityRole="button"
+              >
+                <ImageIcon size={16} color={c.text} strokeWidth={1.95} />
+                <Text style={[styles.popoverLabel, { color: c.text }]}>Photos</Text>
+              </Pressable>
+
+              {(onNewTask || onNewAgent) && (
+                <>
+                  <View style={[styles.popoverSep, { backgroundColor: c.borderSubtle }]} />
+                  {onNewTask && (
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setAttachMenuOpen(false);
+                        setTimeout(() => onNewTask(), 120);
+                      }}
+                      style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
+                      accessibilityRole="button"
+                    >
+                      <ListChecks size={16} color={c.text} strokeWidth={1.95} />
+                      <Text style={[styles.popoverLabel, { color: c.text }]}>New task</Text>
+                    </Pressable>
+                  )}
+                  {onNewAgent && (
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setAttachMenuOpen(false);
+                        setTimeout(() => onNewAgent(), 120);
+                      }}
+                      style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
+                      accessibilityRole="button"
+                    >
+                      <Bot size={16} color={c.text} strokeWidth={1.95} />
+                      <Text style={[styles.popoverLabel, { color: c.text }]}>New agent</Text>
+                    </Pressable>
+                  )}
+                </>
+              )}
+            </GlassSurface>
+          </View>
+        </View>
+      </Modal>
     </GlassSurface>
   );
 }
@@ -397,4 +492,24 @@ const styles = StyleSheet.create({
   thumb: { width: 60, height: 60, borderRadius: 13, borderCurve: "continuous" },
   remove: { position: "absolute", top: -5, right: -5, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   caption: { fontSize: type.caption, paddingHorizontal: 8, paddingBottom: 2 },
+  popoverBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.22)" },
+  popoverAnchor: { position: "absolute", left: 16 },
+  popoverCard: {
+    minWidth: 196,
+    paddingVertical: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: "#000",
+    shadowOpacity: 0.28,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+  },
+  popoverRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
+  },
+  popoverLabel: { fontSize: 15, fontWeight: "600", letterSpacing: -0.15 },
+  popoverSep: { height: StyleSheet.hairlineWidth, marginHorizontal: 12, marginVertical: 3 },
 });

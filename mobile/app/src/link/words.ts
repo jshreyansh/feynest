@@ -45,6 +45,8 @@ export function refusalWords(code: MobileRefusal | string | undefined, detail?: 
       return "That artifact isn't on your Mac any more.";
     case "unsupported":
       return "Update Feynest on your Mac to use this feature.";
+    case "too_old":
+      return "Your Mac was asleep too long for that request. Try again now that it's awake.";
     case "too_long":
       return "That message is too long.";
     case "malformed":

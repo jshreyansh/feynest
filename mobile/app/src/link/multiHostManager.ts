@@ -1,0 +1,790 @@
+import type {
+  MobileApprovalAsk,
+  MobileArtifactSummary,
+  MobileAsk,
+  MobileQuestionAsk,
+  MobileSpawnableAgent,
+  MobileTaskSummary,
+  MobileThread,
+  MobileWorkdesk,
+  PairInvite,
+  Via,
+} from "../../../../shared/mobile-protocol";
+import { displayDeviceName, readDeviceRegistry, writeDeviceRegistry, type DeviceEntry, type DeviceRegistry } from "./hostRegistry";
+import { MacLink, type ChatView, type Connection, type LinkState, type MacLinkDeps, type OutPicture } from "./macLink";
+
+export interface DeviceSummary {
+  macId: string;
+  macName: string;
+  alias?: string;
+  displayName: string;
+  roomId: string;
+  relayUrl: string;
+  /** Only "dev" on local dev builds; omitted on normal production apps. */
+  channel?: "dev";
+  alertsEnabled: boolean;
+  addedAt: string;
+  lastSeenAt?: string;
+  online: boolean;
+  connection: Connection;
+  workdesksLoaded: boolean;
+  workdesks: readonly MobileWorkdesk[];
+  asks: readonly MobileAsk[];
+  waitingCount: number;
+  tasksByWorkdesk: LinkState["tasksByWorkdesk"];
+  artifactsByWorkdesk: LinkState["artifactsByWorkdesk"];
+  taskDetails: LinkState["taskDetails"];
+  artifactPreviews: LinkState["artifactPreviews"];
+}
+
+export interface MultiLinkState extends LinkState {
+  devices: readonly DeviceSummary[];
+  activeDeviceId: string | null;
+  activeDevice: DeviceSummary | null;
+  /** Shared modal state so bottom nav Devices, Sidebar footer, and Settings open the same Devices sheet. */
+  devicesSheetOpen: boolean;
+  /** Hierarchical Device -> Workdesk scope map keyed by `${macId}::${workdeskId}`. */
+  hubScope: Readonly<Record<string, boolean>>;
+  /** Total open asks + waiting tasks across all non-active devices (for bottom-right Devices dot/badge). */
+  otherDevicesWaiting: number;
+}
+
+export function scopeKey(macId: string, workdeskId: string): string {
+  return `${macId}::${workdeskId}`;
+}
+
+export function parseScopeKey(key: string): { macId: string; workdeskId: string } | null {
+  const idx = key.indexOf("::");
+  if (idx <= 0 || idx + 2 >= key.length) return null;
+  return { macId: key.slice(0, idx), workdeskId: key.slice(idx + 2) };
+}
+
+const EMPTY_LINK_STATE: LinkState = {
+  paired: null,
+  connection: { kind: "idle" },
+  macOnline: false,
+  alertsEnabled: true,
+  managers: [],
+  workdesksLoaded: false,
+  workdesks: [],
+  activeWorkdeskId: null,
+  lastChatId: null,
+  macSupportsV2: false,
+  asks: [],
+  chats: {},
+  tasksByWorkdesk: {},
+  taskDetails: {},
+  artifactsByWorkdesk: {},
+  artifactPreviews: {},
+  notesByWorkdesk: {},
+  images: {},
+  notice: null,
+};
+
+/**
+ * Orchestrates N independent E2EE MacLink sessions (Personal MacBook, Work MacBook,
+ * local Dev build, etc.) over the existing Swift Keychain slot with zero native rebuild.
+ *
+ * Exposes a superset of MacLink's store & API so existing screens keep reading the
+ * active device seamlessly while multi-device screens (DevicesSheet, FloatingBottomNav,
+ * hierarchical Tasks/Artifacts Scope) read across all paired Macs live.
+ */
+export class MultiHostManager {
+  private registry: DeviceRegistry;
+  private readonly sessions = new Map<string, { link: MacLink; unsub: () => void }>();
+  private readonly listeners = new Set<() => void>();
+  private pushToken: { token: string; sandbox: boolean } | null = null;
+  private devicesSheetOpen = false;
+  private hubScope: Record<string, boolean> = {};
+  private hubScopeUserEdited = false;
+  private devOverride: Partial<MultiLinkState> | null = null;
+  private cachedState: MultiLinkState;
+  private readonly now: () => number;
+
+  /** Voice mode hooks in here to speak a new ask on the active device. */
+  askArrived: ((ask: MobileAsk) => void) | null = null;
+
+  constructor(private readonly deps: MacLinkDeps) {
+    this.now = deps.now ?? Date.now;
+    const raw = deps.keys.pairedMac();
+    this.registry = readDeviceRegistry(raw, () => new Date(this.now()).toISOString());
+
+    // Migrate legacy single-Mac JSON in-place on first load (lossless).
+    if (raw && this.registry.devices.length > 0) {
+      try {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed.schemaVersion !== 1) this.persistRegistry();
+      } catch {
+        // ignore
+      }
+    }
+
+    for (const entry of this.registry.devices) {
+      this.createSession(entry);
+    }
+    this.cachedState = this.computeState();
+  }
+
+  // ── Store ────────────────────────────────────────────────────
+
+  getState = (): MultiLinkState => this.cachedState;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  private emit(): void {
+    this.cachedState = this.computeState();
+    for (const l of this.listeners) l();
+  }
+
+  private persistRegistry(): void {
+    if (this.registry.devices.length === 0) {
+      this.deps.keys.clearPairedMac();
+    } else {
+      this.deps.keys.setPairedMac(writeDeviceRegistry(this.registry));
+    }
+  }
+
+  private createSession(entry: DeviceEntry): MacLink {
+    const existing = this.sessions.get(entry.macId);
+    if (existing) return existing.link;
+
+    const link = new MacLink({
+      ...this.deps,
+      persistToKeychain: false,
+      initialPaired: {
+        macId: entry.macId,
+        macName: entry.macName,
+        macAgreeKey: entry.macAgreeKey,
+        roomId: entry.roomId,
+        relayUrl: entry.relayUrl,
+      },
+      initialChannel: entry.channel,
+      initialAlertsEnabled: entry.alertsEnabled,
+      initialLastSeenAt: entry.lastSeenAt,
+      onPairedChange: (paired, channel) => {
+        if (!paired) return;
+        const idx = this.registry.devices.findIndex((d) => d.macId === entry.macId);
+        if (idx >= 0) {
+          const cur = this.registry.devices[idx];
+          const updated: DeviceEntry = {
+            ...cur,
+            macName: paired.macName,
+            macAgreeKey: paired.macAgreeKey,
+            roomId: paired.roomId,
+            relayUrl: paired.relayUrl,
+            ...(channel === "dev" ? { channel: "dev" } : {}),
+          };
+          this.registry = {
+            ...this.registry,
+            devices: this.registry.devices.map((d, i) => (i === idx ? updated : d)),
+          };
+          this.persistRegistry();
+          this.emit();
+        }
+      },
+      onMacSeenAt: (iso) => {
+        const idx = this.registry.devices.findIndex((d) => d.macId === entry.macId);
+        if (idx >= 0 && this.registry.devices[idx].lastSeenAt !== iso) {
+          this.registry = {
+            ...this.registry,
+            devices: this.registry.devices.map((d, i) => (i === idx ? { ...d, lastSeenAt: iso } : d)),
+          };
+          this.persistRegistry();
+        }
+      },
+    });
+    link.askArrived = (ask) => {
+      if (this.registry.activeDeviceId === entry.macId) {
+        this.askArrived?.(ask);
+      }
+    };
+    if (this.pushToken) {
+      link.setPushToken(this.pushToken.token, this.pushToken.sandbox);
+    }
+    const unsub = link.subscribe(() => {
+      this.syncDefaultScope();
+      this.emit();
+    });
+    this.sessions.set(entry.macId, { link, unsub });
+    return link;
+  }
+
+  private syncDefaultScope(): void {
+    if (this.hubScopeUserEdited) return;
+    const active = this.activeLink();
+    if (!active || !this.registry.activeDeviceId) return;
+    const s = active.getState();
+    const wdId = s.activeWorkdeskId ?? s.workdesks.find((w) => w.active)?.workdeskId ?? s.workdesks[0]?.workdeskId;
+    if (!wdId) return;
+    const key = scopeKey(this.registry.activeDeviceId, wdId);
+    const keys = Object.keys(this.hubScope);
+    if (keys.length === 1 && this.hubScope[key]) return;
+    this.hubScope = { [key]: true };
+  }
+
+  private computeState(): MultiLinkState {
+    const devices: DeviceSummary[] = this.registry.devices.map((entry) => {
+      const s = this.sessions.get(entry.macId)?.link.getState() ?? EMPTY_LINK_STATE;
+      const waitingCount = s.workdesks.reduce((sum, wd) => sum + wd.openAsks + wd.taskCounts.needs, 0) || s.asks.length;
+      return {
+        macId: entry.macId,
+        macName: s.paired?.macName ?? entry.macName,
+        ...(entry.alias ? { alias: entry.alias } : {}),
+        displayName: displayDeviceName({ alias: entry.alias, macName: s.paired?.macName ?? entry.macName }),
+        roomId: entry.roomId,
+        relayUrl: entry.relayUrl,
+        ...(entry.channel || s.channel ? { channel: "dev" as const } : {}),
+        alertsEnabled: entry.alertsEnabled,
+        addedAt: entry.addedAt,
+        lastSeenAt: s.lastSeenAt ?? entry.lastSeenAt,
+        online: s.connection.kind === "live" && s.macOnline,
+        connection: s.connection,
+        workdesksLoaded: s.workdesksLoaded,
+        workdesks: s.workdesks,
+        asks: s.asks,
+        waitingCount,
+        tasksByWorkdesk: s.tasksByWorkdesk,
+        artifactsByWorkdesk: s.artifactsByWorkdesk,
+        taskDetails: s.taskDetails,
+        artifactPreviews: s.artifactPreviews,
+      };
+    });
+
+    const activeId = this.registry.activeDeviceId;
+    const activeSession = activeId ? this.sessions.get(activeId)?.link ?? null : null;
+    const base = activeSession ? activeSession.getState() : EMPTY_LINK_STATE;
+    const activeDevice = devices.find((d) => d.macId === activeId) ?? null;
+    const pairedWithAlias =
+      base.paired && activeDevice
+        ? { ...base.paired, macName: activeDevice.displayName }
+        : base.paired;
+
+    const otherDevicesWaiting = devices
+      .filter((d) => d.macId !== activeId)
+      .reduce((sum, d) => sum + d.waitingCount, 0);
+
+    const state: MultiLinkState = {
+      ...base,
+      paired: pairedWithAlias,
+      devices,
+      activeDeviceId: activeId,
+      activeDevice,
+      devicesSheetOpen: this.devicesSheetOpen,
+      hubScope: this.hubScope,
+      otherDevicesWaiting,
+    };
+    return this.devOverride ? { ...state, ...this.devOverride } : state;
+  }
+
+  activeLink(): MacLink | null {
+    const id = this.registry.activeDeviceId;
+    return id ? (this.sessions.get(id)?.link ?? null) : null;
+  }
+
+  linkFor(macId: string): MacLink | null {
+    return this.sessions.get(macId)?.link ?? null;
+  }
+
+  // ── Multi-device actions ─────────────────────────────────────
+
+  openDevicesSheet(): void {
+    if (!this.devicesSheetOpen) {
+      this.devicesSheetOpen = true;
+      this.emit();
+    }
+  }
+
+  closeDevicesSheet(): void {
+    if (this.devicesSheetOpen) {
+      this.devicesSheetOpen = false;
+      this.emit();
+    }
+  }
+
+  setDevicesSheetOpen(open: boolean): void {
+    if (this.devicesSheetOpen !== open) {
+      this.devicesSheetOpen = open;
+      this.emit();
+    }
+  }
+
+  switchDevice(macId: string): boolean {
+    if (!this.registry.devices.some((d) => d.macId === macId)) return false;
+    if (this.registry.activeDeviceId === macId) return true;
+    this.registry = { ...this.registry, activeDeviceId: macId };
+    this.persistRegistry();
+    this.hubScopeUserEdited = false;
+    this.syncDefaultScope();
+    const session = this.sessions.get(macId)?.link;
+    if (session) {
+      session.connect();
+      session.refresh();
+    }
+    this.emit();
+    return true;
+  }
+
+  renameDevice(macId: string, alias: string): void {
+    const clean = alias.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 64);
+    const idx = this.registry.devices.findIndex((d) => d.macId === macId);
+    if (idx < 0) return;
+    const prev = this.registry.devices[idx];
+    const next: DeviceEntry = { ...prev };
+    if (clean && clean !== prev.macName) next.alias = clean;
+    else delete next.alias;
+    this.registry = {
+      ...this.registry,
+      devices: this.registry.devices.map((d, i) => (i === idx ? next : d)),
+    };
+    this.persistRegistry();
+    this.emit();
+  }
+
+  setDeviceAlerts(macId: string, enabled: boolean): void {
+    const idx = this.registry.devices.findIndex((d) => d.macId === macId);
+    if (idx < 0) return;
+    const nextDevices = this.registry.devices.map((d, i) => (i === idx ? { ...d, alertsEnabled: enabled } : d));
+    this.registry = { ...this.registry, devices: nextDevices };
+    this.persistRegistry();
+    this.sessions.get(macId)?.link.setAlertsEnabled(enabled);
+    this.emit();
+  }
+
+  deviceForRoom(roomId: string): DeviceSummary | null {
+    return this.cachedState.devices.find((d) => d.roomId === roomId) ?? null;
+  }
+
+  /** Non-destructive pairing: adds or updates a Mac while keeping all other paired Macs intact. */
+  async pair(invite: PairInvite): Promise<void> {
+    const temp = new MacLink({
+      ...this.deps,
+      persistToKeychain: false,
+      initialPaired: null,
+      initialChannel: invite.channel,
+      initialAlertsEnabled: invite.channel !== "dev",
+    });
+    if (this.pushToken) temp.setPushToken(this.pushToken.token, this.pushToken.sandbox);
+
+    try {
+      await temp.pair(invite);
+    } catch (e) {
+      temp.disconnect();
+      throw e;
+    }
+
+    const paired = temp.getState().paired;
+    if (!paired) {
+      temp.disconnect();
+      throw new Error("Pairing did not complete.");
+    }
+
+    // Replace existing session if re-pairing the same Mac, keeping any local alias.
+    const existingEntry = this.registry.devices.find((d) => d.macId === paired.macId);
+    const oldSession = this.sessions.get(paired.macId);
+    if (oldSession) {
+      oldSession.unsub();
+      oldSession.link.disconnect();
+      this.sessions.delete(paired.macId);
+    }
+
+    const channel = invite.channel === "dev" ? ("dev" as const) : existingEntry?.channel;
+    const entry: DeviceEntry = {
+      macId: paired.macId,
+      macName: paired.macName,
+      macAgreeKey: paired.macAgreeKey,
+      roomId: paired.roomId,
+      relayUrl: paired.relayUrl,
+      ...(existingEntry?.alias ? { alias: existingEntry.alias } : {}),
+      ...(channel ? { channel } : {}),
+      alertsEnabled: existingEntry ? existingEntry.alertsEnabled : channel !== "dev",
+      addedAt: existingEntry?.addedAt ?? new Date(this.now()).toISOString(),
+      lastSeenAt: new Date(this.now()).toISOString(),
+    };
+
+    const nextDevices = existingEntry
+      ? this.registry.devices.map((d) => (d.macId === entry.macId ? entry : d))
+      : [...this.registry.devices, entry];
+
+    this.registry = {
+      schemaVersion: 1,
+      activeDeviceId: entry.macId,
+      devices: nextDevices,
+    };
+    this.persistRegistry();
+
+    // Wire the live already-authenticated temp session directly so we don't reconnect twice.
+    temp.askArrived = (ask) => {
+      if (this.registry.activeDeviceId === entry.macId) this.askArrived?.(ask);
+    };
+    const unsub = temp.subscribe(() => {
+      const s = temp.getState();
+      if (s.paired) {
+        const idx = this.registry.devices.findIndex((d) => d.macId === entry.macId);
+        if (idx >= 0) {
+          const cur = this.registry.devices[idx];
+          const nextChannel = s.channel ?? cur.channel;
+          if (cur.macName !== s.paired.macName || cur.channel !== nextChannel || (s.lastSeenAt && cur.lastSeenAt !== s.lastSeenAt)) {
+            this.registry = {
+              ...this.registry,
+              devices: this.registry.devices.map((d, i) =>
+                i === idx
+                  ? {
+                      ...d,
+                      macName: s.paired!.macName,
+                      ...(nextChannel ? { channel: nextChannel } : {}),
+                      ...(s.lastSeenAt ? { lastSeenAt: s.lastSeenAt } : {}),
+                    }
+                  : d,
+              ),
+            };
+            this.persistRegistry();
+          }
+        }
+      }
+      this.syncDefaultScope();
+      this.emit();
+    });
+    this.sessions.set(entry.macId, { link: temp, unsub });
+    this.hubScopeUserEdited = false;
+    this.syncDefaultScope();
+    this.emit();
+  }
+
+  /** Clean two-sided disconnect for one Mac, leaving other paired Macs untouched. */
+  async disconnectDevice(macId: string): Promise<void> {
+    const entry = this.sessions.get(macId);
+    if (entry) {
+      entry.unsub();
+      this.sessions.delete(macId);
+      await entry.link.unpair();
+    }
+    const remaining = this.registry.devices.filter((d) => d.macId !== macId);
+    const nextActive =
+      this.registry.activeDeviceId === macId
+        ? (remaining[0]?.macId ?? null)
+        : this.registry.activeDeviceId;
+    this.registry = {
+      schemaVersion: 1,
+      activeDeviceId: nextActive,
+      devices: remaining,
+    };
+    // Prune scope entries for removed Mac
+    const nextScope: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(this.hubScope)) {
+      if (v && !k.startsWith(`${macId}::`)) nextScope[k] = true;
+    }
+    this.hubScope = nextScope;
+    if (Object.keys(this.hubScope).length === 0) {
+      this.hubScopeUserEdited = false;
+      this.syncDefaultScope();
+    }
+    this.persistRegistry();
+    this.emit();
+  }
+
+  async unpair(): Promise<void> {
+    if (this.registry.activeDeviceId) {
+      await this.disconnectDevice(this.registry.activeDeviceId);
+    }
+  }
+
+  // ── Unified Hierarchical Scope (Device -> Workdesk) ──────────
+
+  toggleScopeDevice(macId: string): void {
+    const dev = this.cachedState.devices.find((d) => d.macId === macId);
+    if (!dev || dev.workdesks.length === 0) return;
+    this.hubScopeUserEdited = true;
+    const allOn = dev.workdesks.every((w) => this.hubScope[scopeKey(macId, w.workdeskId)]);
+    const next = { ...this.hubScope };
+    for (const w of dev.workdesks) {
+      const k = scopeKey(macId, w.workdeskId);
+      if (allOn) delete next[k];
+      else next[k] = true;
+    }
+    this.hubScope = next;
+    this.emit();
+  }
+
+  toggleScopeWorkdesk(macId: string, workdeskId: string): void {
+    this.hubScopeUserEdited = true;
+    const k = scopeKey(macId, workdeskId);
+    const next = { ...this.hubScope };
+    if (next[k]) delete next[k];
+    else next[k] = true;
+    this.hubScope = next;
+    this.emit();
+  }
+
+  setScopeCurrent(): void {
+    this.hubScopeUserEdited = false;
+    this.hubScope = {};
+    this.syncDefaultScope();
+    this.emit();
+  }
+
+  setScopeAll(): void {
+    this.hubScopeUserEdited = true;
+    const next: Record<string, boolean> = {};
+    for (const d of this.cachedState.devices) {
+      for (const w of d.workdesks) {
+        next[scopeKey(d.macId, w.workdeskId)] = true;
+      }
+    }
+    this.hubScope = next;
+    this.emit();
+  }
+
+  selectedScopePairs(): Array<{ macId: string; workdeskId: string }> {
+    const pairs: Array<{ macId: string; workdeskId: string }> = [];
+    for (const [k, on] of Object.entries(this.hubScope)) {
+      if (!on) continue;
+      const parsed = parseScopeKey(k);
+      if (parsed) pairs.push(parsed);
+    }
+    if (pairs.length > 0) return pairs;
+    const activeId = this.registry.activeDeviceId;
+    const wdId = this.cachedState.activeWorkdeskId ?? this.cachedState.workdesks[0]?.workdeskId;
+    return activeId && wdId ? [{ macId: activeId, workdeskId: wdId }] : [];
+  }
+
+  loadScopeTasks(): void {
+    for (const { macId, workdeskId } of this.selectedScopePairs()) {
+      this.sessions.get(macId)?.link.loadTasks(workdeskId);
+    }
+  }
+
+  loadScopeArtifacts(): void {
+    for (const { macId, workdeskId } of this.selectedScopePairs()) {
+      this.sessions.get(macId)?.link.loadArtifacts(workdeskId);
+    }
+  }
+
+  // ── Lifecycle & Fan-out ──────────────────────────────────────
+
+  connect(): void {
+    for (const { link } of this.sessions.values()) link.connect();
+  }
+
+  disconnect(): void {
+    for (const { link } of this.sessions.values()) link.disconnect();
+  }
+
+  refresh(): void {
+    for (const { link } of this.sessions.values()) link.refresh();
+  }
+
+  setPushToken(token: string, sandbox = this.deps.pushSandbox): void {
+    this.pushToken = { token, sandbox };
+    for (const { link } of this.sessions.values()) {
+      link.setPushToken(token, sandbox);
+    }
+  }
+
+  // ── Active-device delegators (100% MacLink-compatible API) ───
+
+  chat(terminalId: string): ChatView {
+    return this.activeLink()?.chat(terminalId) ?? { messages: [], running: false, asks: [], activity: null, pending: [], loaded: false };
+  }
+
+  showNotice(words: string): void {
+    this.activeLink()?.showNotice(words);
+  }
+
+  clearNotice(): void {
+    this.activeLink()?.clearNotice();
+  }
+
+  loadDevState(patch: Partial<MultiLinkState>): void {
+    this.devOverride = { ...(this.devOverride ?? {}), ...patch };
+    this.emit();
+  }
+
+  selectWorkdesk(workdeskId: string): void {
+    this.activeLink()?.selectWorkdesk(workdeskId);
+    if (!this.hubScopeUserEdited && this.registry.activeDeviceId) {
+      this.hubScope = { [scopeKey(this.registry.activeDeviceId, workdeskId)]: true };
+      this.emit();
+    }
+  }
+
+  setActiveChat(terminalId: string | null): void {
+    this.activeLink()?.setActiveChat(terminalId);
+  }
+
+  loadTasks(workdeskId: string, macId?: string): void {
+    (macId ? this.linkFor(macId) : this.activeLink())?.loadTasks(workdeskId);
+  }
+
+  loadAllTasks(): void {
+    for (const { link } of this.sessions.values()) link.loadAllTasks();
+  }
+
+  loadTaskDetail(workdeskId: string, taskId: string, macId?: string): void {
+    (macId ? this.linkFor(macId) : this.activeLink())?.loadTaskDetail(workdeskId, taskId);
+  }
+
+  createTask(workdeskId: string, title: string, body?: string, macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.createTask(workdeskId, title, body) ?? false;
+  }
+
+  startTask(workdeskId: string, taskId: string, terminalId?: string, macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.startTask(workdeskId, taskId, terminalId) ?? false;
+  }
+
+  replyTask(workdeskId: string, taskId: string, text: string, via: Via = "typed", macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.replyTask(workdeskId, taskId, text, via) ?? false;
+  }
+
+  answerTaskRequest(workdeskId: string, taskId: string, requestId: string, text: string, via: Via = "tap", macId?: string): void {
+    (macId ? this.linkFor(macId) : this.activeLink())?.answerTaskRequest(workdeskId, taskId, requestId, text, via);
+  }
+
+  loadArtifacts(workdeskId: string, macId?: string): void {
+    (macId ? this.linkFor(macId) : this.activeLink())?.loadArtifacts(workdeskId);
+  }
+
+  loadAllArtifacts(): void {
+    for (const { link } of this.sessions.values()) link.loadAllArtifacts();
+  }
+
+  loadArtifactPreview(workdeskId: string, key: string, theme: "dark" | "light" = "dark", macId?: string): void {
+    (macId ? this.linkFor(macId) : this.activeLink())?.loadArtifactPreview(workdeskId, key, theme);
+  }
+
+  loadNotes(workdeskId: string): void {
+    this.activeLink()?.loadNotes(workdeskId);
+  }
+
+  spawnAgent(opts: { workdeskId: string; folderId: string; agent: MobileSpawnableAgent; name?: string; prompt?: string }): Promise<MobileThread> {
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.spawnAgent(opts);
+  }
+
+  startChat(terminalId: string): Promise<void> {
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.startChat(terminalId);
+  }
+
+  assignManager(opts: { workdeskId: string; terminalId?: string; folderId?: string; agent?: MobileSpawnableAgent; name?: string }): Promise<MobileThread> {
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.assignManager(opts);
+  }
+
+  removeManager(workdeskId: string): Promise<void> {
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.removeManager(workdeskId);
+  }
+
+  openChat(terminalId: string): void {
+    this.activeLink()?.openChat(terminalId);
+  }
+
+  say(terminalId: string, text: string, via: Via, pictures: readonly OutPicture[] = []): boolean {
+    return this.activeLink()?.say(terminalId, text, via, pictures) ?? false;
+  }
+
+  editPending(terminalId: string, localId: string, nextText: string): boolean {
+    return this.activeLink()?.editPending(terminalId, localId, nextText) ?? false;
+  }
+
+  retry(terminalId: string, localId: string): void {
+    this.activeLink()?.retry(terminalId, localId);
+  }
+
+  discard(terminalId: string, localId: string): void {
+    this.activeLink()?.discard(terminalId, localId);
+  }
+
+  stop(terminalId: string): void {
+    this.activeLink()?.stop(terminalId);
+  }
+
+  deny(ask: MobileApprovalAsk, via: Via): void {
+    this.activeLink()?.deny(ask, via);
+  }
+
+  allowByTap(ask: MobileApprovalAsk): Promise<void> {
+    return this.activeLink()?.allowByTap(ask) ?? Promise.resolve();
+  }
+
+  prepareVoiceAllow(ask: MobileApprovalAsk): Promise<{ readBack: string; token: string }> {
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.prepareVoiceAllow(ask);
+  }
+
+  allowByVoice(ask: MobileApprovalAsk, token: string, transcript: string): void {
+    this.activeLink()?.allowByVoice(ask, token, transcript);
+  }
+
+  answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via): void {
+    this.activeLink()?.answer(ask, answers, via);
+  }
+
+  requestImage(terminalId: string, ref: string): void {
+    this.activeLink()?.requestImage(terminalId, ref);
+  }
+
+  /** Helper: collect scoped tasks across all paired devices with their owning device metadata. */
+  scopedTasks(): {
+    items: Array<MobileTaskSummary & { macId: string; deviceName: string; workdeskName: string }>;
+    loaded: boolean;
+  } {
+    const pairs = this.selectedScopePairs();
+    const items: Array<MobileTaskSummary & { macId: string; deviceName: string; workdeskName: string }> = [];
+    let anyLoaded = false;
+    for (const { macId, workdeskId } of pairs) {
+      const dev = this.cachedState.devices.find((d) => d.macId === macId);
+      if (!dev) continue;
+      const wd = dev.workdesks.find((w) => w.workdeskId === workdeskId);
+      const bucket = dev.tasksByWorkdesk[workdeskId];
+      if (bucket?.loaded) anyLoaded = true;
+      if (bucket?.items) {
+        for (const t of bucket.items) {
+          items.push({
+            ...t,
+            macId,
+            deviceName: dev.displayName,
+            workdeskName: wd?.name ?? "Workdesk",
+          });
+        }
+      }
+    }
+    return { items, loaded: anyLoaded };
+  }
+
+  /** Helper: collect scoped artifacts across all paired devices with their owning device metadata. */
+  scopedArtifacts(): {
+    items: Array<MobileArtifactSummary & { macId: string; deviceName: string; workdeskName: string }>;
+    loaded: boolean;
+  } {
+    const pairs = this.selectedScopePairs();
+    const items: Array<MobileArtifactSummary & { macId: string; deviceName: string; workdeskName: string }> = [];
+    let anyLoaded = false;
+    for (const { macId, workdeskId } of pairs) {
+      const dev = this.cachedState.devices.find((d) => d.macId === macId);
+      if (!dev) continue;
+      const wd = dev.workdesks.find((w) => w.workdeskId === workdeskId);
+      const bucket = dev.artifactsByWorkdesk[workdeskId];
+      if (bucket?.loaded) anyLoaded = true;
+      if (bucket?.items) {
+        for (const a of bucket.items) {
+          items.push({
+            ...a,
+            macId,
+            deviceName: dev.displayName,
+            workdeskName: wd?.name ?? a.placeLabel,
+          });
+        }
+      }
+    }
+    return { items, loaded: anyLoaded };
+  }
+}

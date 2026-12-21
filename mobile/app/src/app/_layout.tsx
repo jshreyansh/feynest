@@ -10,6 +10,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { macLink, pushSandbox } from "../link/app";
 import { buildDevPreviewState } from "../link/devPreview";
 import { UpdateToast } from "../ui/UpdateToast";
+import { DevicesSheet } from "../ui/workdesk/DevicesSheet";
 import { useTheme } from "../ui/theme";
 import { startUpdatesAutoCheck } from "../updates";
 
@@ -47,6 +48,26 @@ export default function Root() {
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") link.refresh();
     });
+
+    // Multi-device push tap routing: switch to the Mac matching `roomId` and jump straight to `terminalId`.
+    const routeNotification = (response: Notifications.NotificationResponse | null) => {
+      const data = response?.notification.request.content.data as Record<string, unknown> | undefined;
+      const feynest = (data?.feynest ?? data) as { roomId?: unknown; terminalId?: unknown } | undefined;
+      if (!feynest || typeof feynest !== "object") return;
+      const roomId = typeof feynest.roomId === "string" ? feynest.roomId : null;
+      const terminalId = typeof feynest.terminalId === "string" ? feynest.terminalId : null;
+      if (roomId) {
+        const dev = link.deviceForRoom(roomId);
+        if (dev && dev.macId !== link.getState().activeDeviceId) {
+          link.switchDevice(dev.macId);
+        }
+      }
+      if (terminalId) {
+        router.replace({ pathname: "/chat/[id]", params: { id: terminalId } });
+      }
+    };
+    const notifSub = Notifications.addNotificationResponseReceivedListener(routeNotification);
+    void Notifications.getLastNotificationResponseAsync().then(routeNotification).catch(() => {});
     const handleDevUrl = (url: string | null) => {
       if (!__DEV__ || !url) return;
       try {
@@ -80,6 +101,7 @@ export default function Root() {
       stopUpdates();
       unsub();
       sub.remove();
+      notifSub.remove();
       urlSub?.remove();
     };
   }, []);
@@ -100,6 +122,7 @@ export default function Root() {
             <Stack.Screen name="chat/[id]" />
           </Stack>
           <UpdateToast />
+          <DevicesSheet />
         </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

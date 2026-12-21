@@ -11,6 +11,7 @@ import {
   helloSigningString,
   type DeviceKind,
   type PushAlert,
+  type PushMeta,
   type RelayClientFrame,
   type RelayDevice,
   type RelayErrorCode,
@@ -96,7 +97,7 @@ export class RoomCore {
       if (frame.t === "send") return this.send(who, frame, text.length);
       if (frame.t === "invite") return this.invite(sock, frame);
       if (frame.t === "remove_device") return this.removeDevice(sock, frame.deviceId);
-      if (frame.t === "push") return this.sendPush(sock, frame.to, frame.alert);
+      if (frame.t === "push") return this.sendPush(sock, frame);
       return this.fail(sock, "not_allowed", frame.t);
     }
     if (frame.t === "send") {
@@ -104,6 +105,7 @@ export class RoomCore {
       return this.send(who, frame, text.length);
     }
     if (frame.t === "apns") return this.saveApns(sock, who.id, frame);
+    if (frame.t === "leave") return this.leaveDevice(sock, who.id);
     return this.fail(sock, "not_allowed", frame.t);
   }
 
@@ -237,27 +239,55 @@ export class RoomCore {
     }
   }
 
-  private async sendPush(sock: RoomSocket, to: string, alert: PushAlert): Promise<void> {
+  private async leaveDevice(sock: RoomSocket, deviceId: string): Promise<void> {
+    await this.storage.delete(`dev:${deviceId}`);
+    for (const key of (await this.storage.list({ prefix: `q:${deviceId}:` })).keys()) await this.storage.delete(key);
+    this.toMac({ t: "device_removed", id: deviceId });
+    for (const s of this.socketsFor(deviceId)) {
+      if (s !== sock) s.close(RELAY_CLOSE.removed, "left");
+    }
+    sock.close(1000, "left");
+  }
+
+  private async sendPush(sock: RoomSocket, frame: Extract<RelayClientFrame, { t: "push" }>): Promise<void> {
+    const { to, alert } = frame;
     if (!ALERTS.includes(alert)) return this.fail(sock, "bad_frame", "push");
     const at = this.now();
     this.pushTimes = this.pushTimes.filter((t) => at - t < 60_000);
     if (this.pushTimes.length >= RELAY_LIMITS.pushesPerMinute) return;
     this.pushTimes.push(at);
+    const meta: PushMeta | undefined =
+      frame.title || frame.body || frame.collapseId || frame.threadId || frame.terminalId
+        ? {
+            ...(typeof frame.title === "string" && frame.title ? { title: frame.title } : {}),
+            ...(typeof frame.body === "string" && frame.body ? { body: frame.body } : {}),
+            ...(typeof frame.collapseId === "string" && frame.collapseId ? { collapseId: frame.collapseId } : {}),
+            ...(typeof frame.threadId === "string" && frame.threadId ? { threadId: frame.threadId } : {}),
+            ...(typeof frame.terminalId === "string" && frame.terminalId ? { terminalId: frame.terminalId } : {}),
+          }
+        : undefined;
     const devices = [...(await this.storage.list<StoredDevice>({ prefix: "dev:" })).values()].filter((d) => to === "*" || d.id === to);
     for (const device of devices) {
       if (!device.apns) continue;
-      const result = await this.push.send(device.apns, alert, this.roomId);
+      const result = meta ? await this.push.send(device.apns, alert, this.roomId, meta) : await this.push.send(device.apns, alert, this.roomId);
       if (result === "gone") await this.storage.put(`dev:${device.id}`, { ...device, apns: undefined });
       if (result === "failed") this.log(`push failed for a device in ${this.roomId.slice(0, 8)}`);
     }
   }
 
   private async saveApns(sock: RoomSocket, id: string, frame: Extract<RelayClientFrame, { t: "apns" }>): Promise<void> {
-    if (typeof frame.token !== "string" || !/^[0-9a-fA-F]{32,200}$/.test(frame.token)) return this.fail(sock, "bad_frame", "apns");
     const device = await this.storage.get<StoredDevice>(`dev:${id}`);
     if (!device) return;
-    await this.storage.put(`dev:${id}`, { ...device, apns: { token: frame.token.toLowerCase(), sandbox: frame.sandbox === true } });
-    this.toMac({ t: "device_added", device: this.view({ ...device, apns: { token: frame.token, sandbox: !!frame.sandbox } }) });
+    if (frame.token === null) {
+      const updated: StoredDevice = { ...device, apns: undefined };
+      await this.storage.put(`dev:${id}`, updated);
+      this.toMac({ t: "device_added", device: this.view(updated) });
+      return;
+    }
+    if (typeof frame.token !== "string" || !/^[0-9a-fA-F]{32,200}$/.test(frame.token)) return this.fail(sock, "bad_frame", "apns");
+    const updated: StoredDevice = { ...device, apns: { token: frame.token.toLowerCase(), sandbox: frame.sandbox === true } };
+    await this.storage.put(`dev:${id}`, updated);
+    this.toMac({ t: "device_added", device: this.view(updated) });
   }
 
   // ── Queue ─────────────────────────────────────────────────────────

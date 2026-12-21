@@ -12,6 +12,7 @@ import {
   RELAY_PROTOCOL_VERSION,
   relayConnectUrl,
   type PushAlert,
+  type PushMeta,
   type RelayClientFrame,
   type RelayDevice,
   type RelayServerFrame,
@@ -38,6 +39,8 @@ export interface RelayClientDeps {
   onWire: (wire: unknown, from: string) => void;
   /** Which devices the relay knows and which are online, for Settings. */
   onDevices?: (devices: Map<string, { online: boolean; push: boolean }>) => void;
+  /** Called when a phone cleanly disconnects itself (two-sided disconnect). */
+  onDeviceRemoved?: (deviceId: string) => void;
   onState?: (state: RelayState) => void;
   log?: (line: string) => void;
   connect?: (url: string) => SocketLike;
@@ -108,8 +111,8 @@ export class RelayClient {
     this.frame({ t: "remove_device", deviceId });
   }
 
-  push(to: string, alert: PushAlert): void {
-    this.frame({ t: "push", to, alert }, true);
+  push(to: string, alert: PushAlert, meta?: PushMeta): void {
+    this.frame({ t: "push", to, alert, ...(meta ?? {}) }, true);
   }
 
   // ── Inside ────────────────────────────────────────────────────────
@@ -207,6 +210,11 @@ export class RelayClient {
       case "device_added":
         this.devices.set(frame.device.id, { online: frame.device.online || this.online(frame.device.id), push: frame.device.push });
         this.deps.onDevices?.(this.devices);
+        return;
+      case "device_removed":
+        this.devices.delete(frame.id);
+        this.deps.onDevices?.(this.devices);
+        this.deps.onDeviceRemoved?.(frame.id);
         return;
       case "error":
         this.deps.log?.(`[mobile] relay error: ${frame.code}${frame.detail ? ` (${frame.detail})` : ""}`);
