@@ -185,7 +185,7 @@ export function CanvasManagerModal() {
         role="dialog"
         aria-modal="true"
         aria-label={t["canvas.manager.title"]}
-        className="fixed inset-0 z-[1000] flex items-center justify-center bg-[var(--scrim)] tc-enter-fade-up"
+        className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--scrim)] tc-enter-fade-up"
         onClick={() => {
           if (!editingId) closeManager();
         }}

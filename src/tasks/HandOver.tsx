@@ -1,3 +1,4 @@
+import { Dropdown } from "../components/ui/parts";
 import { useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/useT";
 import type { Task } from "../types";
@@ -112,13 +113,7 @@ function HandOverMenu({ task, part, note, anchor, onClose, onDone }: { task: Tas
           <PickerHeading
             trailing={
               folders.length > 1 ? (
-                <select className="tc-ap-folder" aria-label={t.tb.folder} value={where?.worktreeId} onChange={(e) => setChosen(e.target.value)}>
-                  {folders.map((f) => (
-                    <option key={f.worktreeId} value={f.worktreeId}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
+                <Dropdown label={t.tb.folder} value={where?.worktreeId ?? ""} onChange={setChosen} options={folders.map(f => ({ value: f.worktreeId, label: f.label }))} />
               ) : (
                 where && <span className="truncate text-[var(--text-primary)]">{where.label}</span>
               )

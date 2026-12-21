@@ -33,7 +33,7 @@
 
 /* ---------- on the canvas ---------- */
 
-.tc-board { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; font-family: "Geist", ui-sans-serif, system-ui, sans-serif; }
+.tc-board { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; font-family: "Geist Sans", ui-sans-serif, system-ui, sans-serif; }
 /* Behind the tiles: sections, frames, shapes, text, and what belongs to a diagram. In front: what marks tiles (boardLayers.ts). */
 .tc-board-back { position: absolute; left: 0; top: 0; z-index: -1; }
 .tc-board-top { position: absolute; left: 0; top: 0; z-index: 10; }
@@ -139,7 +139,7 @@
 .tc-bd-end { fill: var(--text-primary); stroke: var(--bg); r: calc(5.5px * var(--inv)); stroke-width: calc(1.5px * var(--inv)); }
 .tc-bd-end:hover { fill: var(--board-sel); }
 .tc-bd-label rect { fill: var(--surface); stroke-opacity: 0.45; }
-.tc-bd-label text { font-size: 12.5px; font-weight: 600; fill: var(--text-primary); font-family: "Geist", sans-serif; }
+.tc-bd-label text { font-size: 12.5px; font-weight: 600; fill: var(--text-primary); font-family: "Geist Sans", sans-serif; }
 .tc-bd-draft { stroke: var(--board-sel); }
 
 /* Quick connect: four arrows around a shape, as in draw.io. */
@@ -257,7 +257,7 @@
 
 /* ---------- chrome: the rail, its options, zoom ---------- */
 
-.tc-bd-rail { position: fixed; z-index: 55; width: 48px; padding: 5px; display: flex; flex-direction: column; align-items: center; gap: 2px; transform: translateY(-50%); border-radius: 16px; }
+.tc-bd-rail { position: fixed; z-index: var(--z-chrome); width: 48px; padding: 5px; display: flex; flex-direction: column; align-items: center; gap: 2px; transform: translateY(-50%); border-radius: 16px; }
 .tc-bd-rail-ind { position: absolute; left: 5px; top: 0; width: 38px; height: 38px; border-radius: 11px; corner-shape: squircle; background: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent); transition: transform 220ms cubic-bezier(0.2, 0, 0, 1); pointer-events: none; }
 .tc-bd-tool { position: relative; z-index: 1; width: 38px; height: 38px; border-radius: 11px; corner-shape: squircle; display: grid; place-items: center; color: var(--text-muted); transition: color 80ms, background-color 80ms; }
 .tc-bd-tool:hover { color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 5%, transparent); }
@@ -268,7 +268,7 @@
 .tc-bd-rail-sep { width: 22px; height: 1px; margin: 3px 0; background: color-mix(in srgb, var(--border) 80%, transparent); flex: none; }
 
 .tc-bd-tip {
-  position: fixed; z-index: 60; transform: translateY(-50%); display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 10px;
+  position: fixed; z-index: calc(var(--z-chrome) + 5); transform: translateY(-50%); display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 10px;
   border-radius: 8px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), 0 8px 22px rgba(0, 0, 0, 0.35);
   color: var(--text-primary); font-size: 12px; font-weight: 500; white-space: nowrap; pointer-events: none; animation: tc-bd-tip-in 140ms cubic-bezier(0.05, 0.7, 0.1, 1);
 }
@@ -276,7 +276,7 @@
 @keyframes tc-bd-tip-in { from { opacity: 0; transform: translate(4px, -50%); } }
 
 .tc-bd-options {
-  position: fixed; z-index: 54; width: 212px; overflow-y: auto; padding: 10px; border-radius: 16px; scrollbar-width: thin;
+  position: fixed; z-index: var(--z-chrome); width: 212px; overflow-y: auto; padding: 10px; border-radius: 16px; scrollbar-width: thin;
   /* In from the rail on its right; out the same way. */
   opacity: 0; transform: translateX(24px); pointer-events: none; visibility: hidden;
   transition: opacity 160ms cubic-bezier(0.3, 0, 0.8, 0.15), transform 160ms cubic-bezier(0.3, 0, 0.8, 0.15), visibility 0s linear 160ms;
@@ -312,7 +312,7 @@
 /* Q: the tool stays after drawing; a small lock mark on it says so. */
 .tc-bd-kept { position: absolute; right: 3px; top: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--board-sel); box-shadow: 0 0 0 2px var(--surface); }
 
-.tc-bd-zoom { position: fixed; z-index: 55; display: flex; align-items: center; gap: 1px; padding: 4px; border-radius: 14px; }
+.tc-bd-zoom { position: fixed; z-index: var(--z-chrome); display: flex; align-items: center; gap: 1px; padding: 4px; border-radius: 14px; }
 .tc-bd-zoom button { height: 30px; min-width: 30px; padding: 0 6px; border-radius: 8px; color: var(--text-secondary); font-size: 13px; display: inline-flex; align-items: center; justify-content: center; transition: background-color 80ms, color 80ms; }
 .tc-bd-zoom button:hover { background: color-mix(in srgb, var(--text-primary) 6%, transparent); color: var(--text-primary); }
 .tc-bd-zoom .tc-bd-pct { min-width: 48px; font: 500 12px "Geist Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }

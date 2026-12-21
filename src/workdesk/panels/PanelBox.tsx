@@ -62,7 +62,7 @@ export const PanelBox = memo(function PanelBox({ id, role, name, icon, browser =
   return (
     <div
       ref={ref}
-      className={`tc-wd-box ${panel ? "tc-float" : ""}`}
+      className={`tc-wd-box ${panel ? "tc-pane" : ""}`}
       role={panel ? "region" : "tabpanel"}
       aria-label={panel ? t.panel_of(name) : name}
       data-wd-box={id}

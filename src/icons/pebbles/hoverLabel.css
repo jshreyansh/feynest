@@ -1,7 +1,7 @@
 /* Names on hover for the rail and the folder strip (see hoverLabel.ts). */
 #pb-tip {
   position: fixed;
-  z-index: 10000;
+  z-index: var(--z-tooltip);
   left: 0;
   top: 0;
   pointer-events: none;

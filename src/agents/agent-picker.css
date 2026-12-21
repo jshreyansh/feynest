@@ -1,6 +1,6 @@
 /* Choosing an agent (src/agents/AgentPicker.tsx). Unlayered, as the other panels' styles are. */
 .tc-menu-pop.tc-ap {
-  z-index: 1000;
+  z-index: var(--z-menu);
   max-height: none;
   padding: 8px;
   border-radius: 14px;

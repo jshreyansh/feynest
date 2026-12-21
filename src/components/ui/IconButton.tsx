@@ -35,22 +35,15 @@ interface Props extends Omit<
 }
 
 const sizeClass: Record<IconButtonSize, string> = {
-  // sm is for very dense rows (tree rows). Padding is p-1 around a ~10px
-  // icon ≈ 18px hit area — denser than ideal but consistent with the
-  // existing tree visual density.
-  sm: "p-1 rounded",
-  // md is the default for standalone buttons. p-1.5 around a ~12px icon
-  // ≈ 24px hit area, satisfying the touch-target floor (P5).
-  md: "p-1.5 rounded",
+  sm: "p-1 rounded-[var(--radius-ctrl)]",
+  md: "p-1.5 rounded-[var(--radius-ctrl)]",
 };
 
 const toneClass: Record<IconButtonTone, string> = {
   neutral:
-    "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]",
-  // Danger tone: red foreground at rest (slightly muted), brighter on hover.
-  // This satisfies P4: severity is recognizable without hover.
+    "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--fill-hover)]",
   danger:
-    "text-[var(--red)]/70 hover:text-[var(--red)] hover:bg-[var(--border)]",
+    "text-[var(--status-err-ink)]/80 hover:text-[var(--status-err-ink)] hover:bg-[var(--status-err-soft)]",
 };
 
 /**
@@ -87,7 +80,7 @@ export const IconButton = forwardRef<HTMLButtonElement, Props>(
           // P1 follow-through: keyboard users need to see where focus is.
           // outline-none + a tinted ring matches the rest of the surface and
           // doesn't fight with the row's background hover.
-          "outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]",
+          "outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
           sizeClass[size],
           toneClass[tone],
           busy ? "opacity-60 cursor-progress" : "",

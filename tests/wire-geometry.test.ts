@@ -5,8 +5,14 @@ import {
   anchorToward,
   arrowHead,
   curvePoint,
+  distributeSideAnchors,
   facingAnchors,
+  orthogonalArrowHead,
+  orthogonalMidpoint,
+  orthogonalPath,
+  orthogonalWire,
   trimmed,
+  trimOrthogonal,
   wireCurve,
 } from "../src/canvas/wireGeometry.ts";
 
@@ -63,4 +69,60 @@ test("a wire still being dragged leaves the side facing the pointer", () => {
   assert.equal(from.side, "bottom");
   assert.equal(to.side, "top");
   assert.deepEqual({ x: to.x, y: to.y }, { x: 50, y: 400 });
+});
+
+test("orthogonalWire creates rounded orthogonal corridors with clamped corner radii", () => {
+  const [a, b] = facingAnchors(left, right);
+  const route = orthogonalWire(a, b, 14);
+  assert.equal(route.points.length, 4);
+  assert.equal(route.points[0].x, 100);
+  assert.equal(route.points[1].x, 250);
+  assert.equal(route.points[2].x, 250);
+  assert.equal(route.points[3].x, 400);
+
+  const d = orthogonalPath(route);
+  assert.ok(d.includes(" Q"), "rounded orthogonal path must contain quadratic corner curves");
+
+  const mid = orthogonalMidpoint(route);
+  assert.equal(mid.x, 250);
+  assert.equal(mid.y, 150);
+
+  // Tight vertical offset clamps corner radius cleanly without inverting
+  const tight = orthogonalWire({ x: 100, y: 50, side: "right" }, { x: 120, y: 56, side: "left" }, 14);
+  const tightD = orthogonalPath(tight);
+  assert.ok(tightD.startsWith("M100,50 "), tightD);
+  assert.ok(tightD.endsWith("L120,56"), tightD);
+});
+
+test("orthogonalArrowHead and trimOrthogonal align cleanly with the arrival axis", () => {
+  const [a, b] = facingAnchors(left, right);
+  const route = orthogonalWire(a, b, 14);
+  const arrow = orthogonalArrowHead(route, "end", 10);
+  assert.ok(arrow.startsWith(`M${b.x},${b.y} `), arrow);
+
+  const pulled = trimOrthogonal(route, 0, 7);
+  assert.equal(pulled.points[pulled.points.length - 1].x, b.x - 7);
+  assert.equal(pulled.points[pulled.points.length - 1].y, b.y);
+});
+
+test("distributeSideAnchors spreads multiple wires sharing a side in opposite-end order", () => {
+  const rects = new Map([
+    ["a", { x: 0, y: 100, w: 100, h: 100 }],
+    ["topTarget", { x: 300, y: 0, w: 100, h: 100 }],
+    ["bottomTarget", { x: 300, y: 200, w: 100, h: 100 }],
+  ]);
+  const distributed = distributeSideAnchors(
+    [
+      { id: "w-bottom", fromKey: "a", toKey: "bottomTarget" },
+      { id: "w-top", fromKey: "a", toKey: "topTarget" },
+    ],
+    rects,
+  );
+  const [fromTop] = distributed.get("w-top")!;
+  const [fromBottom] = distributed.get("w-bottom")!;
+  assert.equal(fromTop.side, "right");
+  assert.equal(fromBottom.side, "right");
+  assert.ok(fromTop.y < fromBottom.y, "upper target must get the upper port on the shared side");
+  assert.equal(fromTop.y, 120);
+  assert.equal(fromBottom.y, 180);
 });

@@ -27,7 +27,7 @@ export function NotePage({ id, onCanvas }: { id: string; onCanvas?: boolean }) {
   }, [id]);
   if (!note) return <p className="tc-tk-empty-board">{t.tb.noteEmpty}</p>;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="tc-note-page flex min-h-0 flex-1 flex-col">
       <div className="tc-tk-head">
         <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--text-metadata)]">{t.tb.noteHint}</span>
         {tasks.map((x) => (

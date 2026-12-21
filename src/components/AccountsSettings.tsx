@@ -1,3 +1,4 @@
+import { Dropdown, Checkbox } from "./ui/parts";
 import { useEffect, useMemo, useState } from "react";
 import {
   ACCOUNT_CRIT_THRESHOLD,
@@ -570,21 +571,13 @@ export function AccountsSettings() {
                           className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]"
                         >
                           <span>{harnessLabel(g.id)}:</span>
-                          <select
-                            value={current[g.id] ?? ""}
-                            onChange={(e) => {
-                              const nextVal = e.target.value || null;
+                          <Dropdown label={"AccountsSettings current g id       "} value={current[g.id] ?? ""} onChange={(next) => {
+                              const nextVal = next || null;
                               void setFolderDefault(folderPath, g.id, nextVal);
-                            }}
-                            className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text-primary)]"
-                          >
-                            <option value="">Global default</option>
-                            {g.items.map((acct) => (
-                              <option key={acct.id} value={acct.id}>
-                                {acct.label}
-                              </option>
-                            ))}
-                          </select>
+                            }} options={[{value: "", label: ["Global default"].join(" ").trim()},
+...(g.items.map((acct) => (
+                              ({value: acct.id, label: [(acct.label)].join(" ").trim()})
+                            )))]}  />
                         </label>
                       ))}
                   </div>
@@ -716,19 +709,10 @@ export function AccountsSettings() {
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5">
-                  <label className="flex cursor-pointer items-start gap-2 text-[11.5px] text-[var(--text-primary)]">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5"
-                      checked={addCopyFromDefault}
-                      disabled={loginInProgress}
-                      onChange={(e) => setAddCopyFromDefault(e.target.checked)}
-                    />
-                    <span>
+                  <Checkbox checked={addCopyFromDefault} onChange={(checked) => setAddCopyFromDefault(checked)} disabled={loginInProgress} label={<><span>
                       Copy skills, commands &amp; preferences once from System default{" "}
                       <span className="text-[var(--text-metadata)]">(never symlinks)</span>
-                    </span>
-                  </label>
+                    </span></>} />
                   <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/40 px-2.5 py-2 text-[10.5px] leading-relaxed">
                     {addHarness === "claude" ? (
                       <>

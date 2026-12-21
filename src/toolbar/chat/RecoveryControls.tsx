@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Dropdown } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { FALLBACK_DISABLED } from "../../../shared/chat-failure";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
@@ -47,26 +48,24 @@ export function FallbackModelPicker({ terminalId, transcript, compact = false }:
 
   return (
     <div className={`${compact ? "mt-1.5" : "mt-1 border-t border-[var(--border)] px-2.5 pb-1 pt-2"}`} onMouseDown={(e) => e.stopPropagation()}>
-      <label className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1">
         <span className="text-[11.5px] text-[var(--text-muted)]">{t.chat_fallback_label}</span>
-        <select
-          className="h-7 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 text-[12px] text-[var(--text-primary)] disabled:opacity-60"
+        <Dropdown
+          label={t.chat_fallback_label}
           value={chosen ?? ""}
           disabled={saving}
-          onChange={(e) => void pick(e.target.value)}
-          aria-label={t.chat_fallback_label}
-        >
-          <option value="">{t.chat_fallback_auto}</option>
-          {models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-              {m.id === transcript.settings.model ? ` · ${t.chat_fallback_current}` : ""}
-            </option>
-          ))}
-          <option value={FALLBACK_DISABLED}>{t.chat_fallback_never}</option>
-          {chosen && !offered && <option value={chosen}>{`${chosen} · ${t.chat_fallback_not_offered}`}</option>}
-        </select>
-      </label>
+          onChange={(next) => void pick(next)}
+          options={[
+            { value: "", label: t.chat_fallback_auto },
+            ...models.map((m) => ({
+              value: m.id,
+              label: `${m.label}${m.id === transcript.settings.model ? ` · ${t.chat_fallback_current}` : ""}`,
+            })),
+            { value: FALLBACK_DISABLED, label: t.chat_fallback_never },
+            ...(chosen && !offered ? [{ value: chosen, label: `${chosen} · ${t.chat_fallback_not_offered}` }] : []),
+          ]}
+        />
+      </div>
       <div className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">{hint}</div>
     </div>
   );

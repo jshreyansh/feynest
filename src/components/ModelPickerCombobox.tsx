@@ -221,7 +221,7 @@ export function ModelPickerCombobox({
             )}
 
             {error && (
-              <div className="flex flex-col gap-1.5 rounded px-2.5 py-2 text-[11.5px] text-[var(--danger,#e5484d)]">
+              <div className="flex flex-col gap-1.5 rounded px-2.5 py-2 text-[11.5px] text-[var(--status-err-ink)]">
                 <span>{error}</span>
                 <div>
                   <button

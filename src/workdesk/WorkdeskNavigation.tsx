@@ -98,8 +98,12 @@ export function WorkdeskNavigation({ cards, active, close, width, reserved, pane
   }
   const hasStarDivider = lastStarredIndex >= 0 && lastStarredIndex < cards.length - 1;
   return (
-    <nav ref={nav} aria-label={t.nav_tabs} className={`tc-workdesk-navigation ${vertical ? "is-vertical" : "is-horizontal"} ${expanded ? "is-expanded" : ""} ${overflowing ? "is-overflowing" : ""}`}
-      style={{ width: vertical ? (expanded ? width : reserved) : undefined, "--nav-expanded": `${width}px` } as CSSProperties}
+    <nav ref={nav} aria-label={t.nav_tabs} className={`tc-workdesk-navigation ${vertical ? "is-vertical" : "is-horizontal"} ${docked ? "is-docked" : ""} ${expanded ? "is-expanded" : ""} ${overflowing ? "is-overflowing" : ""}`}
+      style={{
+        width: vertical ? (docked ? width : width) : undefined,
+        "--nav-expanded": `${width}px`,
+        "--nav-reserved": `${reserved}px`,
+      } as CSSProperties}
       {...preview.events}
       onKeyDown={e => {
         if (e.key === "Escape" && vertical && !docked) {

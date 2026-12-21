@@ -336,7 +336,7 @@ function ActionButton({
         e.stopPropagation();
         onClick();
       }}
-      className={`flex h-5 w-5 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--surface-hover)] disabled:opacity-40 ${className}`}
+      className={`flex h-5 w-5 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--surface-card-hover)] disabled:opacity-40 ${className}`}
       style={{ color: "var(--text-secondary)" }}
     >
       {children}
@@ -364,7 +364,7 @@ function CollapsibleGroup({
   return (
     <div className={className}>
       <button
-        className="group flex w-full shrink-0 items-center gap-1 px-2 py-2 text-left hover:bg-[var(--surface-hover)] transition-colors duration-quick"
+        className="group flex w-full shrink-0 items-center gap-1 px-2 py-2 text-left hover:bg-[var(--surface-card-hover)] transition-colors duration-quick"
         onClick={() => setExpanded((prev) => !prev)}
       >
         <IconChevron expanded={expanded} />
@@ -381,7 +381,7 @@ function CollapsibleGroup({
               ...MONO_STYLE,
               color: "var(--text-muted)",
               backgroundColor:
-                "color-mix(in srgb, var(--surface) 60%, transparent)",
+                "color-mix(in srgb, var(--surface-card) 60%, transparent)",
             }}
           >
             {count}
@@ -397,7 +397,7 @@ function CollapsibleGroup({
         )}
       </button>
       {expanded && (
-        <div className="flex-1 min-h-0 flex flex-col border-b border-[var(--border)]">
+        <div className="flex-1 min-h-0 flex flex-col border-b border-[var(--divider)]">
           {children}
         </div>
       )}
@@ -448,7 +448,7 @@ function FileDiffInline({
   }
 
   return (
-    <div className="overflow-x-auto border-t" style={{ borderColor: "color-mix(in srgb, var(--border) 50%, transparent)", backgroundColor: "var(--surface)" }}>
+    <div className="overflow-x-auto border-t" style={{ borderColor: "color-mix(in srgb, var(--divider) 50%, transparent)", backgroundColor: "var(--surface-inset)", borderRadius: "var(--radius-card)" }}>
       {diff.hunks.map((hunkContent, hunkIdx) => {
         const hunkHeaderLine = hunkContent.split("\n")[0] ?? "";
         const hunkHeaderMatch = hunkHeaderLine.match(/@@ [^@]+ @@/)?.[0] ?? "";
@@ -461,8 +461,8 @@ function FileDiffInline({
               {!staged && onStageHunk && (
                 <button
                   onClick={() => onStageHunk(hunkHeaderMatch)}
-                  className="shrink-0 rounded px-1 text-[10px] hover:bg-[var(--surface-hover)]"
-                  style={{ ...MONO_STYLE, color: "var(--cyan)" }}
+                  className="shrink-0 rounded px-1 text-[10px] hover:bg-[var(--surface-card-hover)]"
+                  style={{ ...MONO_STYLE, color: "var(--status-info-ink)" }}
                   title="Stage Hunk"
                 >
                   +Stage
@@ -471,8 +471,8 @@ function FileDiffInline({
               {staged && onUnstageHunk && (
                 <button
                   onClick={() => onUnstageHunk(hunkHeaderMatch)}
-                  className="shrink-0 rounded px-1 text-[10px] hover:bg-[var(--surface-hover)]"
-                  style={{ ...MONO_STYLE, color: "var(--amber)" }}
+                  className="shrink-0 rounded px-1 text-[10px] hover:bg-[var(--surface-card-hover)]"
+                  style={{ ...MONO_STYLE, color: "var(--status-warn-ink)" }}
                   title="Unstage Hunk"
                 >
                   -Unstage
@@ -482,8 +482,8 @@ function FileDiffInline({
             {hunkContent.split("\n").slice(1).map((line, lineIdx) => {
               let lineColor = "var(--text-muted)";
               let lineBg = "transparent";
-              if (line.startsWith("+")) { lineColor = "var(--cyan)"; lineBg = "color-mix(in srgb, var(--cyan) 8%, transparent)"; }
-              else if (line.startsWith("-")) { lineColor = "var(--red)"; lineBg = "color-mix(in srgb, var(--red) 8%, transparent)"; }
+              if (line.startsWith("+")) { lineColor = "var(--status-info-ink)"; lineBg = "color-mix(in srgb, var(--status-info-ink) 8%, transparent)"; }
+              else if (line.startsWith("-")) { lineColor = "var(--status-err-ink)"; lineBg = "color-mix(in srgb, var(--status-err-ink) 8%, transparent)"; }
               return (
                 <div key={lineIdx} className="whitespace-pre text-[10px] px-2" style={{ ...MONO_STYLE, color: lineColor, backgroundColor: lineBg }}>
                   {line}
@@ -540,17 +540,17 @@ function MergeStateBanner({
   };
 
   return (
-    <div className="shrink-0 flex items-center gap-2 border-b px-3 py-1.5" style={{ borderColor: "var(--border)", backgroundColor: "color-mix(in srgb, var(--amber) 8%, transparent)" }}>
+    <div className="shrink-0 flex items-center gap-2 border-b px-3 py-1.5" style={{ borderColor: "var(--divider)", backgroundColor: "color-mix(in srgb, var(--status-warn-ink) 8%, transparent)" }}>
       <IconMerge size={12} />
-      <span className="flex-1 truncate text-[11px] font-medium" style={{ ...MONO_STYLE, color: "var(--amber)" }}>
+      <span className="flex-1 truncate text-[11px] font-medium" style={{ ...MONO_STYLE, color: "var(--status-warn-ink)" }}>
         {label}
       </span>
       {mergeState.type === "rebase" && (
-        <button disabled={busy} onClick={handleContinue} className="rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--surface-hover)]" style={{ ...MONO_STYLE, color: "var(--cyan)" }}>
+        <button disabled={busy} onClick={handleContinue} className="rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--surface-card-hover)]" style={{ ...MONO_STYLE, color: "var(--status-info-ink)" }}>
           {t.git_rebase_continue}
         </button>
       )}
-      <button disabled={busy} onClick={handleAbort} className="rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--surface-hover)]" style={{ ...MONO_STYLE, color: "var(--red)" }}>
+      <button disabled={busy} onClick={handleAbort} className="rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--surface-card-hover)]" style={{ ...MONO_STYLE, color: "var(--status-err-ink)" }}>
         Abort
       </button>
     </div>
@@ -591,7 +591,7 @@ function StashSection({
       count={stashes.length}
       defaultExpanded={false}
       actions={
-        <button title={t.git_stash_create} disabled={busy} onClick={handleCreate} className="flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--surface-hover)]" style={{ color: "var(--text-secondary)" }}>
+        <button title={t.git_stash_create} disabled={busy} onClick={handleCreate} className="flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--surface-card-hover)]" style={{ color: "var(--text-secondary)" }}>
           <IconArchive />
         </button>
       }
@@ -599,7 +599,7 @@ function StashSection({
       {stashes.length === 0 ? (
         <div className="px-4 py-2 text-[10px] text-[var(--text-muted)]" style={MONO_STYLE}>{t.git_stash_empty}</div>
       ) : stashes.map((s) => (
-        <div key={s.index} className="group flex items-center gap-1.5 mx-1 px-3 py-1 rounded-md hover:bg-[var(--surface-hover)]" style={{ minHeight: 26 }}>
+        <div key={s.index} className="group flex items-center gap-1.5 mx-1 px-3 py-1 rounded-md hover:bg-[var(--surface-card-hover)]" style={{ minHeight: 26 }}>
           {/*
             `truncate` (overflow:hidden + text-overflow:ellipsis +
             white-space:nowrap) only takes effect on a block-level
@@ -624,9 +624,9 @@ function StashSection({
             {s.message || `stash@{${s.index}}`}
           </span>
           <span className="shrink-0 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button title={t.git_stash_pop} onClick={async () => { try { await onStashPop(s.index); } catch (err) { notify("error", t.git_stash_failed(String(err))); } }} className="rounded px-1 text-[10px] hover:bg-[var(--surface-hover)]" style={{ ...MONO_STYLE, color: "var(--cyan)" }}>Pop</button>
-            <button title={t.git_stash_apply} onClick={async () => { try { await onStashApply(s.index); } catch (err) { notify("error", t.git_stash_failed(String(err))); } }} className="rounded px-1 text-[10px] hover:bg-[var(--surface-hover)]" style={{ ...MONO_STYLE, color: "var(--text-secondary)" }}>Apply</button>
-            <button title={t.git_stash_drop} onClick={async () => { try { await onStashDrop(s.index); } catch (err) { notify("error", t.git_stash_failed(String(err))); } }} className="rounded px-1 text-[10px] hover:bg-[var(--surface-hover)]" style={{ ...MONO_STYLE, color: "var(--red)" }}>Drop</button>
+            <button title={t.git_stash_pop} onClick={async () => { try { await onStashPop(s.index); } catch (err) { notify("error", t.git_stash_failed(String(err))); } }} className="rounded px-1 text-[10px] hover:bg-[var(--surface-card-hover)]" style={{ ...MONO_STYLE, color: "var(--status-info-ink)" }}>Pop</button>
+            <button title={t.git_stash_apply} onClick={async () => { try { await onStashApply(s.index); } catch (err) { notify("error", t.git_stash_failed(String(err))); } }} className="rounded px-1 text-[10px] hover:bg-[var(--surface-card-hover)]" style={{ ...MONO_STYLE, color: "var(--text-secondary)" }}>Apply</button>
+            <button title={t.git_stash_drop} onClick={async () => { try { await onStashDrop(s.index); } catch (err) { notify("error", t.git_stash_failed(String(err))); } }} className="rounded px-1 text-[10px] hover:bg-[var(--surface-card-hover)]" style={{ ...MONO_STYLE, color: "var(--status-err-ink)" }}>Drop</button>
           </span>
         </div>
       ))}
@@ -654,7 +654,7 @@ function FileListItem({
   return (
     <div>
       <div
-        className="group flex items-center gap-1.5 mx-1 px-3 py-1 rounded-md hover:bg-[var(--surface-hover)] transition-colors duration-quick cursor-pointer"
+        className="group flex items-center gap-1.5 mx-1 px-3 py-1 rounded-md hover:bg-[var(--surface-card-hover)] transition-colors duration-quick cursor-pointer"
         style={{ minHeight: 26 }}
         onClick={onToggle}
       >
@@ -747,12 +747,12 @@ function BranchPopover({
           top: "100%",
           marginTop: 4,
           backgroundColor: "var(--bg)",
-          borderColor: "var(--border)",
+          borderColor: "var(--divider)",
         }}
       >
         <div
           className="flex items-center gap-1.5 border-b px-2 py-1.5"
-          style={{ borderColor: "var(--border)" }}
+          style={{ borderColor: "var(--divider)" }}
         >
           <IconSearch />
           <input
@@ -766,7 +766,7 @@ function BranchPopover({
           {onToggleNewBranch && (
             <button
               onClick={onToggleNewBranch}
-              className="shrink-0 rounded px-1 text-[10px] hover:bg-[var(--surface-hover)]"
+              className="shrink-0 rounded px-1 text-[10px] hover:bg-[var(--surface-card-hover)]"
               style={{ ...MONO_STYLE, color: "var(--accent)" }}
               title="New branch"
             >
@@ -775,7 +775,7 @@ function BranchPopover({
           )}
         </div>
         {showNewBranch && onCreateBranch && onNewBranchNameChange && (
-          <div className="flex items-center gap-1.5 border-b px-2 py-1.5" style={{ borderColor: "var(--border)" }}>
+          <div className="flex items-center gap-1.5 border-b px-2 py-1.5" style={{ borderColor: "var(--divider)" }}>
             <input
               ref={newBranchRef}
               value={newBranchName ?? ""}
@@ -785,7 +785,7 @@ function BranchPopover({
               style={MONO_STYLE}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onCreateBranch(); } }}
             />
-            <button onClick={onCreateBranch} className="shrink-0 rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--surface-hover)]" style={{ ...MONO_STYLE, color: "var(--cyan)" }}>
+            <button onClick={onCreateBranch} className="shrink-0 rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--surface-card-hover)]" style={{ ...MONO_STYLE, color: "var(--status-info-ink)" }}>
               Create
             </button>
           </div>
@@ -794,7 +794,7 @@ function BranchPopover({
           {filtered.map((name) => (
             <div
               key={name}
-              className="group flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]"
+              className="group flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--surface-card-hover)]"
             >
               <button
                 className="flex min-w-0 flex-1 items-center gap-2"
@@ -813,8 +813,8 @@ function BranchPopover({
               {onDelete && name !== currentBranch && (
                 <button
                   onClick={(e) => { e.stopPropagation(); onDelete(name); }}
-                  className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity rounded hover:bg-[var(--surface-hover)]"
-                  style={{ color: "var(--red)" }}
+                  className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity rounded hover:bg-[var(--surface-card-hover)]"
+                  style={{ color: "var(--status-err-ink)" }}
                   title="Delete branch"
                 >
                   <IconX size={10} />
@@ -893,8 +893,9 @@ function CommitDetailInline({
     <div
       className="border-t"
       style={{
-        borderColor: "color-mix(in srgb, var(--border) 50%, transparent)",
-        backgroundColor: "var(--surface)",
+        borderColor: "color-mix(in srgb, var(--divider) 50%, transparent)",
+        backgroundColor: "var(--surface-card)",
+                          borderRadius: "var(--radius-card)",
       }}
     >
       {detail.files.map((file) => {
@@ -904,7 +905,7 @@ function CommitDetailInline({
         return (
           <div key={file.name}>
             <button
-              className="flex w-full items-center gap-1.5 py-1 pr-6 text-left hover:bg-[var(--surface-hover)]"
+              className="flex w-full items-center gap-1.5 py-1 pr-6 text-left hover:bg-[var(--surface-card-hover)]"
               style={{ paddingLeft: contentInset }}
               onClick={() => {
                 setExpandedFiles((prev) => {
@@ -924,13 +925,13 @@ function CommitDetailInline({
               </span>
               <span
                 className="text-[10px]"
-                style={{ ...MONO_STYLE, color: "var(--cyan)" }}
+                style={{ ...MONO_STYLE, color: "var(--status-info-ink)" }}
               >
                 {file.additions > 0 ? `+${file.additions}` : ""}
               </span>
               <span
                 className="text-[10px]"
-                style={{ ...MONO_STYLE, color: "var(--red)" }}
+                style={{ ...MONO_STYLE, color: "var(--status-err-ink)" }}
               >
                 {file.deletions > 0 ? `-${file.deletions}` : ""}
               </span>
@@ -946,13 +947,13 @@ function CommitDetailInline({
                       let lineColor = "var(--text-muted)";
                       let lineBg = "transparent";
                       if (line.startsWith("+")) {
-                        lineColor = "var(--cyan)";
+                        lineColor = "var(--status-info-ink)";
                         lineBg =
-                          "color-mix(in srgb, var(--cyan) 8%, transparent)";
+                          "color-mix(in srgb, var(--status-info-ink) 8%, transparent)";
                       } else if (line.startsWith("-")) {
-                        lineColor = "var(--red)";
+                        lineColor = "var(--status-err-ink)";
                         lineBg =
-                          "color-mix(in srgb, var(--red) 8%, transparent)";
+                          "color-mix(in srgb, var(--status-err-ink) 8%, transparent)";
                       } else if (line.startsWith("@@")) {
                         lineColor = "var(--accent)";
                       }
@@ -1047,7 +1048,7 @@ function GitGraphRail({
           )}
           <circle
             r={node.radius}
-            fill={node.isOverflow ? "var(--surface)" : node.color}
+            fill={node.isOverflow ? "var(--surface-card)" : node.color}
             stroke={
               node.isOverflow
                 ? node.color
@@ -1587,8 +1588,8 @@ export function GitContent({
             {t.git_not_repository_hint}
           </p>
           <button
-            className="mt-2 inline-flex h-7 items-center rounded-md border px-3 text-[11px] text-[var(--text-primary)] transition-colors duration-quick hover:bg-[var(--surface-hover)] disabled:opacity-60"
-            style={{ ...MONO_STYLE, borderColor: "var(--border)" }}
+            className="mt-2 inline-flex h-7 items-center rounded-md border px-3 text-[11px] text-[var(--text-primary)] transition-colors duration-quick hover:bg-[var(--surface-card-hover)] disabled:opacity-60"
+            style={{ ...MONO_STYLE, borderColor: "var(--divider)" }}
             disabled={initializingRepo}
             onClick={async () => {
               setInitializingRepo(true);
@@ -1611,14 +1612,14 @@ export function GitContent({
 
   return (
     <>
-      <div ref={gitContentRef} className="flex min-h-0 flex-1 flex-col">
+      <div ref={gitContentRef} className="flex min-h-0 flex-1 flex-col bg-[var(--surface-pane)]">
       <div
         className="relative shrink-0 border-b px-3 py-2"
-        style={{ borderColor: "var(--border)" }}
+        style={{ borderColor: "var(--divider)" }}
       >
         <div className="flex items-center gap-2">
           <button
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:bg-[var(--surface-hover)]"
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:bg-[var(--surface-card-hover)]"
             onClick={() => setBranchPopoverOpen((prev) => !prev)}
             disabled={switchingBranch}
             title={t.git_branch}
@@ -1647,7 +1648,7 @@ export function GitContent({
               title={t.git_fetch}
               disabled={fetching}
               onClick={handleFetch}
-              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40"
+              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-card-hover)] disabled:opacity-40"
               style={{ color: "var(--text-secondary)" }}
             >
               <IconDownload size={14} />
@@ -1656,7 +1657,7 @@ export function GitContent({
               title={t.git_pull}
               disabled={pulling}
               onClick={handlePull}
-              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40"
+              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-card-hover)] disabled:opacity-40"
               style={{ color: "var(--text-secondary)" }}
             >
               <IconArrowDown size={14} />
@@ -1665,7 +1666,7 @@ export function GitContent({
               title={t.git_push}
               disabled={pushing}
               onClick={handlePush}
-              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40"
+              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-card-hover)] disabled:opacity-40"
               style={{ color: "var(--text-secondary)" }}
             >
               <IconArrowUp size={14} />
@@ -1673,7 +1674,7 @@ export function GitContent({
             <button
               title={t.git_refresh}
               onClick={refreshAll}
-              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-hover)]"
+              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-card-hover)]"
               style={{ color: "var(--text-secondary)" }}
             >
               <span className={syncing ? "animate-spin" : undefined}>
@@ -1685,7 +1686,7 @@ export function GitContent({
                 title="Axiom"
                 disabled={axiomEnabling}
                 onClick={onEnableAxiom}
-                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40"
+                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-card-hover)] disabled:opacity-40"
                 style={{ color: "var(--text-secondary)" }}
               >
                 <IconAxiom size={14} />
@@ -1716,7 +1717,7 @@ export function GitContent({
 
       <div
         className="shrink-0 border-b px-3 py-2"
-        style={{ borderColor: "var(--border)" }}
+        style={{ borderColor: "var(--divider)" }}
       >
         <div className="flex gap-1.5">
           <div className="min-w-0 flex-1">
@@ -1729,7 +1730,7 @@ export function GitContent({
               className="h-7 min-w-0 w-full rounded-md border bg-transparent px-2 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
               style={{
                 ...MONO_STYLE,
-                borderColor: amendMode ? "var(--amber)" : "var(--border)",
+                borderColor: amendMode ? "var(--status-warn-ink)" : "var(--divider)",
                 lineHeight: "18px",
               }}
               onKeyDown={(e) => {
@@ -1743,8 +1744,8 @@ export function GitContent({
           <button
             title={t.git_amend}
             onClick={() => setAmendMode((p) => !p)}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-hover)]"
-            style={{ color: amendMode ? "var(--amber)" : "var(--text-faint)" }}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-card-hover)]"
+            style={{ color: amendMode ? "var(--status-warn-ink)" : "var(--text-faint)" }}
           >
             <IconPencil size={12} />
           </button>
@@ -1752,10 +1753,10 @@ export function GitContent({
             title={amendMode ? t.git_amend : t.git_commit}
             disabled={committing || !commitMessage.trim()}
             onClick={handleCommit}
-            className="flex h-7 w-7 shrink-0 items-center justify-center self-end rounded-md transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            className="flex h-7 w-7 shrink-0 items-center justify-center self-end rounded-md transition-colors hover:bg-[var(--surface-card-hover)] disabled:opacity-40"
             style={{
               color: commitMessage.trim()
-                ? amendMode ? "var(--amber)" : "var(--accent)"
+                ? amendMode ? "var(--status-warn-ink)" : "var(--accent)"
                 : "var(--text-faint)",
             }}
           >
@@ -1769,7 +1770,7 @@ export function GitContent({
         <>
           <div
             ref={changesPaneRef}
-            className="shrink-0 overflow-auto"
+            className="shrink-0 overflow-auto m-2 rounded-[var(--radius-card)] bg-[var(--surface-inset)] [corner-shape:squircle]"
             style={
               changesPaneHeight === null
                 ? { maxHeight: DEFAULT_CHANGES_PANE_MAX_HEIGHT }
@@ -1790,7 +1791,7 @@ export function GitContent({
                       notify("error", t.git_unstage_failed(String(error)));
                     }
                   }}
-                  className="flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--surface-hover)]"
+                  className="flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--surface-card-hover)]"
                   style={{ color: "var(--text-secondary)" }}
                 >
                   <IconMinus />
@@ -1847,7 +1848,7 @@ export function GitContent({
                         notify("error", t.git_stage_failed(String(error)));
                       }
                     }}
-                    className="flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--surface-hover)]"
+                    className="flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--surface-card-hover)]"
                     style={{ color: "var(--text-secondary)" }}
                   >
                     <IconPlus />
@@ -1861,7 +1862,7 @@ export function GitContent({
                         notify("error", t.git_discard_failed(String(error)));
                       }
                     }}
-                    className="flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--surface-hover)]"
+                    className="flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--surface-card-hover)]"
                     style={{ color: "var(--text-secondary)" }}
                   >
                     <IconX />
@@ -1926,10 +1927,10 @@ export function GitContent({
             aria-label={t.git_resize_history}
             title={t.git_resize_history}
             onPointerDown={handleChangesPaneResizePointerDown}
-            className="group flex h-2 shrink-0 cursor-row-resize items-center justify-center border-b border-[var(--border)] transition-colors hover:bg-[var(--surface-hover)]"
+            className="group flex h-2 shrink-0 cursor-row-resize items-center justify-center border-b border-[var(--divider)] transition-colors hover:bg-[var(--surface-card-hover)]"
             style={{
               backgroundColor: resizingChangesPane
-                ? "color-mix(in srgb, var(--surface-hover) 80%, transparent)"
+                ? "color-mix(in srgb, var(--surface-card-hover) 80%, transparent)"
                 : undefined,
             }}
           >
@@ -1937,8 +1938,8 @@ export function GitContent({
               className="h-px w-9 rounded-full transition-colors"
               style={{
                 backgroundColor: resizingChangesPane
-                  ? "var(--border-hover)"
-                  : "var(--border)",
+                  ? "var(--divider-strong)"
+                  : "var(--divider)",
               }}
             />
           </button>
@@ -1989,7 +1990,7 @@ export function GitContent({
         ) : (
           <div
             ref={scrollRef}
-            className="relative flex-1 min-h-0 overflow-auto"
+            className="relative flex-1 min-h-0 overflow-auto mx-2 mb-2 rounded-[var(--radius-card)] bg-[var(--surface-inset)] [corner-shape:squircle]"
             onScroll={(e) => {
               const el = e.currentTarget;
               setScrollTop(el.scrollTop);
@@ -2046,7 +2047,7 @@ export function GitContent({
                         backgroundColor: isSelected
                           ? "color-mix(in srgb, var(--accent) 8%, transparent)"
                           : isHovered
-                            ? "color-mix(in srgb, var(--surface-hover) 82%, transparent)"
+                            ? "color-mix(in srgb, var(--surface-card-hover) 82%, transparent)"
                             : undefined,
                       }}
                       onClick={() => handleCommitSelection(c.hash)}
@@ -2132,7 +2133,8 @@ export function GitContent({
                           left: graphRailModel.railWidth,
                           right: 0,
                           zIndex: 5,
-                          backgroundColor: "var(--surface)",
+                          backgroundColor: "var(--surface-card)",
+                          borderRadius: "var(--radius-card)",
                         }}
                       >
                         <CommitDetailInline

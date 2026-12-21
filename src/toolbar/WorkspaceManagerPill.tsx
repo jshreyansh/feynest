@@ -811,7 +811,7 @@ export function WorkspaceManagerPill() {
   const restingPill = !dockOpen && !gridMode && !pageOpen && !fileOpen && (showRestingInput || showMinimizedChip || hasUrgentAsk) && (
       <div
         // Centred on the canvas you can see, right of the docked panels.
-        className="tc-enter-fade-up pointer-events-none fixed z-[95] flex -translate-x-1/2 items-end gap-2"
+        className="tc-enter-fade-up pointer-events-none fixed z-[calc(var(--z-chrome)+10)] flex -translate-x-1/2 items-end gap-2"
         style={{ bottom: bottomOffset, left: `calc(${leftInset}px + (100vw - ${leftInset}px) / 2)` }}
       >
         <div className="pointer-events-auto flex flex-col items-center gap-1.5">
@@ -1117,14 +1117,14 @@ export function WorkspaceManagerPill() {
       // Let go here and it docks.
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed z-[69] rounded-[20px] border-2 border-dashed"
-        style={{ top: `calc(${TITLE_STRIP_CSS} + ${CHROME_INSET}px)`, bottom: CHROME_INSET, left: chatDockLeft(railEdge, { listShown, listWidth }, CHROME_GAP), width: dockWidth, borderColor: "color-mix(in srgb, var(--cyan) 60%, transparent)", background: "color-mix(in srgb, var(--cyan) 7%, transparent)" }}
+        className="pointer-events-none fixed z-[var(--z-chrome)] rounded-[20px] border-2 border-dashed"
+        style={{ top: `calc(${TITLE_STRIP_CSS} + ${CHROME_INSET}px)`, bottom: CHROME_INSET, left: chatDockLeft(railEdge, { listShown, listWidth }, CHROME_GAP), width: dockWidth, borderColor: "color-mix(in srgb, var(--accent) 60%, transparent)", background: "color-mix(in srgb, var(--accent) 7%, transparent)" }}
       />
     )}
     {dockMounted && (
     <aside
       data-chat-surface=""
-      className={`tc-float tc-manager-panel fixed overflow-hidden ${placement === "float" ? "z-[70]" : placement === "full" ? "z-[39]" : "z-[44]"}`}
+      className={`tc-pane tc-manager-panel fixed overflow-hidden ${placement === "float" ? "z-[calc(var(--z-chrome)+10)]" : placement === "full" ? "z-[var(--z-pane)]" : "z-[calc(var(--z-pane)+10)]"}`}
       data-placement={placement}
       aria-label={t.project_chat_title}
       aria-hidden={!dockOpen}

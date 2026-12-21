@@ -109,7 +109,7 @@ export function AttachmentViewer({ source, name, kind, onClose }: { source: Atta
     <div
       role="dialog"
       aria-label={name}
-      className="fixed inset-0 z-[1000] flex flex-col items-center gap-3 px-8 pb-8 pt-5"
+      className="fixed inset-0 z-[var(--z-modal)] flex flex-col items-center gap-3 px-8 pb-8 pt-5"
       style={{ background: "color-mix(in srgb, black 76%, transparent)" }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();

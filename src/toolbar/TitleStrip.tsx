@@ -26,7 +26,7 @@ const isMac = platform === "darwin";
 export function TitleStrip() {
   return (
     <div
-      className="fixed top-0 left-0 right-0 z-50"
+      className="fixed top-0 left-0 right-0 z-[var(--z-chrome)]"
       style={
         {
           // 0 in full screen, where the OS shows its own title bar on hover.

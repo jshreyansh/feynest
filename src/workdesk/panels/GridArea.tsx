@@ -154,7 +154,7 @@ export function GridArea({ tree, open, boxes, nav, inset, vertical, left, shift,
       ref={area}
       data-workdesk-grid=""
       data-tabs={vertical ? "vertical" : "horizontal"}
-      className="tc-wd-area tc-view-in fixed z-[30]"
+      className="tc-wd-area tc-view-in fixed z-[var(--z-grid)]"
       style={{ left, right: CHROME_INSET, transition: shift, top: `calc(${TITLE_STRIP_CSS} + ${CHROME_INSET}px)`, bottom: CHROME_INSET }}
       onKeyDown={onKeyDown}
     >
@@ -164,7 +164,7 @@ export function GridArea({ tree, open, boxes, nav, inset, vertical, left, shift,
         // A browser tab is a window onto the tile laid under it: the pane
         // paints only its tabs, and lets clicks through to the page.
         data-window={windowed || undefined}
-        className="tc-float tc-wd-main"
+        className="tc-pane tc-wd-main"
         aria-label={label}
         onPointerDownCapture={() => useWorkdeskViewStore.getState().focusPanel(null)}
       />

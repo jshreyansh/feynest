@@ -1,3 +1,4 @@
+import { Checkbox } from "../ui/parts";
 import { useState, type ReactNode } from "react";
 import { Check, Layers, Pencil, Quote } from "lucide-react";
 import type { CuratorReviewItem } from "../../../shared/curator";
@@ -122,10 +123,9 @@ function AutoHint({ kind, scope }: { kind: MemoryKind; scope: MemoryScope }) {
   if (scope === "you") return <span className="mp-hint">{w.youAlwaysAsks}</span>;
   if (kind === "procedure") return <span className="mp-hint">{w.procWaits}</span>;
   return (
-    <label className="mp-auto" title={w.autoKindOff} data-off>
-      <input type="checkbox" disabled checked={false} readOnly aria-describedby={undefined} />
-      {w.autoKind(w.kinds.many[kind])}
-    </label>
+    <div className="mp-auto" title={w.autoKindOff} data-off>
+      <Checkbox disabled checked={false} onChange={() => {}} label={w.autoKind(w.kinds.many[kind])} />
+    </div>
   );
 }
 

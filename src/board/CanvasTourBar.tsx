@@ -72,7 +72,7 @@ export function CanvasTourBar() {
       data-playing={tour.playing ? "true" : "false"}
       role="region"
       aria-label={tour.title}
-      className={`tc-enter-fade-up fixed z-[62] w-[min(492px,calc(100vw-32px))] -translate-x-1/2 overflow-hidden rounded-2xl px-4 py-3 ${PILL_GLASS}`}
+      className={`tc-enter-fade-up fixed z-[calc(var(--z-chrome)+10)] w-[min(492px,calc(100vw-32px))] -translate-x-1/2 overflow-hidden rounded-2xl px-4 py-3 ${PILL_GLASS}`}
       style={{
         bottom: bottomOffset,
         left: `calc(${leftInset}px + (100vw - ${leftInset}px) / 2)`,

@@ -1,3 +1,6 @@
+import { createPortal } from "react-dom";
+import { focusInitialDialogTarget, trapDialogTabKey } from "./ui/ConfirmDialog";
+import { useDismissLayer, isTargetInsideLayerOrAbove } from "./ui/dismissStack";
 import { AUTO_COMPACT_CHOICES } from "../../shared/auto-compact";
 import {
   useState,
@@ -792,7 +795,7 @@ function BrowserActivityRow() {
           <button
             type="button"
             disabled={entries === 0}
-            className="text-[11px] text-[var(--text-metadata)] hover:text-[var(--danger,#e5484d)] disabled:opacity-40 disabled:hover:text-[var(--text-metadata)] transition-colors duration-quick"
+            className="text-[11px] text-[var(--text-metadata)] hover:text-[var(--status-err-ink)] disabled:opacity-40 disabled:hover:text-[var(--text-metadata)] transition-colors duration-quick"
             onClick={() => setConfirming(true)}
           >
             {t.browser_activity_erase}
@@ -885,6 +888,14 @@ export function SettingsModal({ onClose }: Props) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
+  const dismissLayerId = useDismissLayer({
+    open: true, onDismiss: onClose, containerRef: shellRef,
+    canDismiss: () => !recordingKey,
+  });
+  // Recording is a temporary layer: Escape cancels it before Settings can close.
+  useDismissLayer({
+    open: Boolean(recordingKey), onDismiss: () => setRecordingKey(null), containerRef: shellRef,
+  });
   const [cliRegistered, setCliRegistered] = useState<boolean | null>(null);
   const [cliLoading, setCliLoading] = useState(false);
   const [cliPendingAction, setCliPendingAction] = useState<
@@ -934,7 +945,7 @@ export function SettingsModal({ onClose }: Props) {
       const first = shellRef.current?.querySelector<HTMLElement>(
         '[data-rail-active="true"]',
       );
-      first?.focus();
+      if (shellRef.current) focusInitialDialogTarget(shellRef.current, first as HTMLButtonElement | null);
     });
     return () => {
       previouslyFocused.current?.focus?.();
@@ -1026,33 +1037,12 @@ export function SettingsModal({ onClose }: Props) {
         setRecordingKey(null);
         return;
       }
-      if (e.key === "Escape") {
-        if (shellRef.current?.querySelector('[data-settings-popover-open="true"]')) {
-          return;
-        }
-        e.preventDefault();
-        onClose();
-        return;
-      }
       const shell = shellRef.current;
       if (!shell) return;
-      if (e.key === "Tab") {
-        const focusables = Array.from(
-          shell.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        ).filter((el) => el.offsetParent !== null);
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement as HTMLElement | null;
-        if (e.shiftKey && active === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-        }
+      if (document.activeElement instanceof Node && shell.contains(document.activeElement)) {
+        trapDialogTabKey(shell, e);
+      } else if (!isTargetInsideLayerOrAbove(dismissLayerId, document.activeElement)) {
+        trapDialogTabKey(shell, e);
       }
       const active = document.activeElement as HTMLElement | null;
       if (active?.dataset.railItem === "true") {
@@ -1075,19 +1065,19 @@ export function SettingsModal({ onClose }: Props) {
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [recordingKey, shortcuts, setShortcut, onClose, tab, tabs]);
+  }, [recordingKey, shortcuts, setShortcut, onClose, tab, tabs, dismissLayerId]);
 
   const handleBackdropClick = useCallback(
     (e: React.MouseEvent) => {
-      if (e.target === backdropRef.current) onClose();
+      if (e.target === backdropRef.current && !recordingKey) onClose();
     },
-    [onClose],
+    [onClose, recordingKey],
   );
 
-  return (
+  return createPortal(
     <div
       ref={backdropRef}
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-[var(--scrim)] tc-enter-fade"
+      className="tc-modal-backdrop tc-enter-fade"
       onClick={handleBackdropClick}
       role="dialog"
       aria-modal="true"
@@ -1095,7 +1085,7 @@ export function SettingsModal({ onClose }: Props) {
     >
       <div
         ref={shellRef}
-        className="tc-enter-fade-up tc-squircle flex h-[85vh] w-full max-w-3xl mx-4 flex-col overflow-hidden border border-[var(--border)] bg-[var(--bg)] shadow-2xl"
+        className="tc-modal-dialog tc-enter-fade-up flex h-[85vh] w-full max-w-3xl mx-4 flex-col overflow-hidden"
         style={{ minHeight: 540 }}
       >
 
@@ -1106,7 +1096,7 @@ export function SettingsModal({ onClose }: Props) {
               into a tab for it. */}
           <nav
             aria-label="Settings sections"
-            className="flex w-[200px] shrink-0 flex-col justify-between border-r border-[var(--border)] bg-[var(--sidebar)]"
+            className="flex w-[200px] shrink-0 flex-col justify-between border-r border-[var(--divider)] bg-[var(--surface-inset)]"
           >
             <div className="flex flex-col gap-0.5 p-2">
               <h2 className="tc-panel-title px-3 pb-3 pt-2">{t.settings}</h2>
@@ -1965,6 +1955,7 @@ export function SettingsModal({ onClose }: Props) {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

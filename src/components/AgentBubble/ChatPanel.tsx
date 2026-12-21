@@ -222,7 +222,7 @@ export function ChatPanel({ messages, onSendMessage, onCollapse }: ChatPanelProp
   return (
     <div
       ref={panelRef}
-      className="fixed z-[95] panel flex flex-col tc-enter-fade-up"
+      className="fixed z-[calc(var(--z-chrome)+10)] panel flex flex-col tc-enter-fade-up"
       style={{
         width: size.w,
         height: size.h,

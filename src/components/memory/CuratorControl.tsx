@@ -1,3 +1,4 @@
+import { Dropdown } from "../ui/parts";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, TerminalSquare } from "lucide-react";
 import type { AgentCuratorCli, CuratorSetupStatus } from "../../../shared/curator";
@@ -202,13 +203,8 @@ function Assign({ agents, onChosen }: { agents: AgentChoice[]; onChosen: (s: Cur
       ) : (
         <div className="mp-assign-row">
           <label className="mp-pick mp-pick-wide">
-            <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label={w.curator.pick}>
-              {can.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} ({runnerName(a.type)}), {a.folder}
-                </option>
-              ))}
-            </select>
+            <Dropdown value={pick} onChange={setPick} label={w.curator.pick}
+              options={can.map((a) => ({ value: a.id, label: `${a.name} (${runnerName(a.type)}), ${a.folder}` }))} />
           </label>
           <Btn
             tone="primary"
@@ -239,25 +235,13 @@ function ChangeAgent({ agents, current, onChosen }: { agents: AgentChoice[]; cur
   return (
     <label className="mp-pick mp-pick-wide mp-change">
       <span>{w.curator.change}</span>
-      <select
-        value=""
-        onChange={async (e) => {
-          const a = others.find((x) => x.id === e.target.value);
+      <Dropdown value="" placeholder={w.curator.pick} label={w.curator.change}
+        onChange={async (value) => {
+          const a = others.find((x) => x.id === value);
           if (!a) return;
           const r = await window.feynest?.curator?.choose?.({ runner: "agent", terminal: a.id, cli: a.type as AgentCuratorCli });
           onChosen(r?.status ?? null);
-        }}
-        aria-label={w.curator.change}
-      >
-        <option value="" disabled>
-          {w.curator.pick}
-        </option>
-        {others.map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.name} ({runnerName(a.type)})
-          </option>
-        ))}
-      </select>
+        }} options={others.map((a) => ({ value: a.id, label: `${a.name} (${runnerName(a.type)})` }))} />
     </label>
   );
 }

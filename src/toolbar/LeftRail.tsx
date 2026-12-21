@@ -501,7 +501,7 @@ export function LeftRail() {
       // Floats over the canvas rather than being welded to the window edge.
       // A welded rail cannot start below the title strip without leaving a
       // corner nothing paints — which on a transparent window is the desktop.
-      className="tc-float fixed z-50 flex flex-col items-center py-2"
+      className="tc-float fixed z-[var(--z-chrome)] flex flex-col items-center py-2"
       // Icon-only buttons: their names show on hover (hoverLabel.ts).
       data-pb-tips="right"
       // Full screen is the manager's chat alone: the rail steps aside (a short

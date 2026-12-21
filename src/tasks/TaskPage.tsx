@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n/useT";
-import { Dropdown } from "../components/ui/parts";
+import { Checkbox, Dropdown } from "../components/ui/parts";
 import type { Task } from "../types";
 import { CHECK_RULES, PRIORITIES, WORK_KINDS, activeTries, columnOf, isActive, isLive, type Part, type Ref, type TextField } from "../../shared/task";
 import { findTerminal } from "../actions/terminalLookup";
@@ -121,7 +121,7 @@ function HeadActions({ task }: { task: Task }) {
     <button
       type="button"
       role="menuitem"
-      className={`tc-menu-option text-[13px] ${danger ? "text-[var(--red)]" : ""}`}
+      className={`tc-menu-option text-[13px] ${danger ? "text-[var(--status-err-ink)]" : ""}`}
       onClick={() => {
         setMenu(false);
         run();
@@ -165,7 +165,7 @@ function HeadActions({ task }: { task: Task }) {
             {placed && item(t.tb.takeOffCanvas, () => takeOffCanvas(task.id))}
             {!task.closed && item(t.tb.drop, () => void changeTask(task, { op: "drop" }), true)}
             {task.closed && (
-              <button type="button" role="menuitem" className="tc-menu-option text-[13px] text-[var(--red)]" onClick={() => (arm ? void deleteTask(task) : setArm(true))}>
+              <button type="button" role="menuitem" className="tc-menu-option text-[13px] text-[var(--status-err-ink)]" onClick={() => (arm ? void deleteTask(task) : setArm(true))}>
                 {arm ? t.tb.deleteConfirm : t.tb.delete}
               </button>
             )}
@@ -182,7 +182,7 @@ function Conflict({ text }: { text: ReturnType<typeof useTaskText> }) {
   const t = useT();
   if (!text.conflict) return null;
   return (
-    <p role="alert" className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-[var(--amber)]">
+    <p role="alert" className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-[var(--status-warn-ink)]">
       {t.tb.conflict}
       <button type="button" className="tc-tk-btn" onClick={text.useMine}>
         {t.tb.useMine}
@@ -561,13 +561,11 @@ function PartRow({ task, part, first, last, change }: { task: Task; part: Part; 
   const active = on && isActive(on.state) ? on : null;
   return (
     <div className="tc-tk-line flex-wrap">
-      <input
-        type="checkbox"
-        className="tc-tk-check"
+      <Checkbox
         checked={part.state === "done"}
         disabled={!!active}
-        aria-label={part.text}
-        onChange={(e) => void change({ op: "part-state", id: part.id, state: e.target.checked ? "done" : "todo" })}
+        label={<span className="sr-only">{part.text}</span>}
+        onChange={(checked) => void change({ op: "part-state", id: part.id, state: checked ? "done" : "todo" })}
       />
       <span className="min-w-[140px] flex-1">
         <LineField value={part.text} label={t.tb.parts} done={part.state === "done"} onSave={(text) => void change({ op: "part", change: { op: "text", id: part.id, text } })} />
@@ -745,7 +743,7 @@ function TaskComposer({ task }: { task: Task }) {
             <AttachmentTray items={attachments.items} onRemove={attachments.remove} />
           </div>
         )}
-        <button type="button" className="tc-sq-ctl -ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50" disabled={attachments.busy} aria-label={t.chat_attach} title={t.chat_attach_hint} onClick={attachments.pick}>
+        <button type="button" className="tc-sq-ctl -ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)] disabled:opacity-50" disabled={attachments.busy} aria-label={t.chat_attach} title={t.chat_attach_hint} onClick={attachments.pick}>
           <PaperclipIcon size={15} />
         </button>
         {on.length > 1 && <Dropdown label={t.tb.conversation} value={target?.id ?? ""} options={on.map((x) => ({ value: x.id, label: x.name }))} onChange={setTo} />}

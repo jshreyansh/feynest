@@ -61,7 +61,12 @@ export function TaskNode({ data, width }: NodeProps<TaskFlowNode>) {
         data-connect-id={task.id}
         className="tc-tk-tile"
         data-column={column}
-        style={selected ? SELECTED_OUTLINE : undefined}
+        style={{
+          borderRadius: "var(--radius-tile)",
+          cornerShape: "squircle",
+          boxShadow: "var(--shadow-elev-1)",
+          ...(selected ? SELECTED_OUTLINE : {}),
+        } as React.CSSProperties}
         // Pressing anywhere in it is being on this task, as with a browser.
         onMouseDownCapture={activate}
         onFocus={activate}
@@ -69,7 +74,7 @@ export function TaskNode({ data, width }: NodeProps<TaskFlowNode>) {
         onMouseLeave={() => window.dispatchEvent(new CustomEvent("feynest:node-hover", { detail: null }))}
       >
         <div
-          className="@container flex flex-none items-center gap-1.5 border-b border-[var(--border)] px-2.5 py-1.5"
+          className="@container flex h-[var(--tile-header-height)] flex-none items-center gap-1.5 border-b border-[var(--divider)] px-3"
           data-scene-box-select-block
           onDoubleClick={(e) => {
             e.stopPropagation();

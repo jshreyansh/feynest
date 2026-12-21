@@ -151,7 +151,7 @@ export function UpdateModal({ onClose }: Props) {
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="tc-enter-fade fixed inset-0 z-[9999] flex items-center justify-center bg-[var(--scrim)]"
+      className="tc-enter-fade fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--scrim)]"
       onClick={onClose}
     >
       <div

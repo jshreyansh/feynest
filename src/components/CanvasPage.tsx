@@ -65,10 +65,10 @@ export function CanvasPage() {
   const pebble: PebbleName = page === "tasks" ? "tasks" : page === "usage" ? "usage" : page === "note" ? "note" : TOOL_ICON[(toolId ? parseFolderToolId(toolId)?.kind : null) ?? "files"];
   const glowKey = page === "tasks" ? "tasks" : page === "usage" ? "usage" : page === "note" ? `note:${noteId ?? ""}` : page === "tool" ? `tool:${toolId ?? ""}` : `session:${sessionId ?? ""}`;
   return (
-    <PaneFrame label={title} title={title} glowKey={glowKey} wide={page === "tasks" || page === "usage" || (page === "tool" && !!toolId && ["files", "memory", "artifacts"].includes(parseFolderToolId(toolId)?.kind ?? ""))}>
+    <PaneFrame label={title} title={title} glowKey={glowKey} wide={page !== "session"}>
       {page !== "session" ? (
         <>
-          <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[var(--border)] pl-4 pr-2">
+          <div className="flex h-[var(--pane-header-height)] shrink-0 items-center gap-2 border-b border-[var(--divider)] bg-[var(--surface-pane)] pl-4 pr-2">
             {/* The page's own icon, as in the rail and the grid's heading. */}
             <span data-pb-host="" className="inline-flex shrink-0 cursor-default">
               <PebbleIcon name={pebble} size={20} />

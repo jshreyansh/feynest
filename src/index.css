@@ -7,7 +7,7 @@
   --duration-instant: 80ms;
   --duration-quick: 140ms;
   --duration-natural: 240ms;
-  --duration-deliberate: 320ms;
+  --duration-deliberate: 280ms;
 }
 
 @font-face {
@@ -41,15 +41,26 @@
 [data-theme="dark"] {
   --link: #93b4e6;
   --bg: #1a1918;
+  --surface-pane: #1a1918;
+  --surface-card: #222120;
+  --surface-card-hover: #2a2928;
+  --surface-inset: #141312;
   --sidebar: #141312;
   --sidebar-hover: #1c1b1a;
   --surface: #222120;
   --surface-hover: #2a2928;
   --border: #333231;
   --border-hover: #43423f;
+  --divider: rgba(255, 255, 255, 0.07);
+  --divider-strong: rgba(255, 255, 255, 0.13);
+  --fill-hover: rgba(228, 226, 223, 0.06);
+  --fill-pressed: rgba(228, 226, 223, 0.12);
+  --fill-selected: rgba(228, 226, 223, 0.09);
+  --control-border: #7a7773;
+  --focus-ring: #a8a59f;
   --text-primary: #e4e2df;
-  --text-secondary: #918e89;
-  --text-muted: #7a7773;
+  --text-secondary: #a09d97;
+  --text-muted: #949189;
   --text-faint: #3e3c39;
   /* --text-metadata sits between secondary and muted: bright enough to
      read at a glance, dim enough not to fight the primary line. Used
@@ -58,7 +69,7 @@
      the text rather than just sense its presence. --text-faint is
      decoration only; --text-muted is for tertiary controls; metadata is
      the "I want you to read this" middle tier. */
-  --text-metadata: #a8a59f;
+  --text-metadata: #b5b2ab;
   --text-timestamp: #918e89;
   /* --role-user / --role-assistant retired: the replay view used to
      paint a "You" eyebrow in accent and an "Assistant" eyebrow in amber.
@@ -69,6 +80,20 @@
   --accent: #c4c0b8;
   --accent-soft: rgba(196, 192, 184, 0.14);
   --accent-foreground: #1a1918;
+  --status-ok: #4ade80;
+  --status-ok-ink: #4ade80;
+  --status-ok-soft: rgba(74, 222, 128, 0.14);
+  --status-warn: #d4a24e;
+  --status-warn-ink: #d4a24e;
+  --status-warn-soft: rgba(212, 162, 78, 0.15);
+  --status-err: #e87272;
+  --status-err-ink: #ee8585;
+  --status-err-soft: rgba(232, 114, 114, 0.16);
+  --status-info: #6cc4b0;
+  --status-info-ink: #6cc4b0;
+  --status-info-soft: rgba(108, 196, 176, 0.14);
+  --shadow-elev-1: 0 8px 24px rgba(10, 9, 8, 0.36), 0 1px 3px rgba(10, 9, 8, 0.24);
+  --shadow-elev-2: 0 18px 46px rgba(10, 9, 8, 0.48), 0 2px 6px rgba(10, 9, 8, 0.28);
   --pin: #e0b75b;
   --pin-soft: rgba(224, 183, 91, 0.16);
   --pin-foreground: #1a1918;
@@ -145,15 +170,26 @@
 [data-theme="light"] {
   --link: #2f5ea6;
   --bg: #eae8e4;
+  --surface-pane: #f5f4f0;
+  --surface-card: #ffffff;
+  --surface-card-hover: #ebe9e4;
+  --surface-inset: #e2e0dc;
   --sidebar: #e2e0dc;
   --sidebar-hover: #dbd9d5;
   --surface: #f3f2ef;
   --surface-hover: #e5e3df;
   --border: #dbd8d3;
   --border-hover: #c9c5bf;
+  --divider: rgba(28, 25, 23, 0.08);
+  --divider-strong: rgba(28, 25, 23, 0.15);
+  --fill-hover: rgba(28, 25, 23, 0.05);
+  --fill-pressed: rgba(28, 25, 23, 0.11);
+  --fill-selected: rgba(28, 25, 23, 0.08);
+  --control-border: #7d7871;
+  --focus-ring: #6b6660;
   --text-primary: #1c1917;
   --text-secondary: #57534e;
-  --text-muted: #6b6660;
+  --text-muted: #66615b;
   --text-faint: #c4c0ba;
   --text-metadata: #4a4540;
   --text-timestamp: #57534e;
@@ -162,6 +198,20 @@
   --accent: #44403c;
   --accent-soft: rgba(68, 64, 60, 0.12);
   --accent-foreground: #f3f2ef;
+  --status-ok: #16a34a;
+  --status-ok-ink: #166534;
+  --status-ok-soft: rgba(22, 163, 74, 0.11);
+  --status-warn: #d97706;
+  --status-warn-ink: #92400e;
+  --status-warn-soft: rgba(217, 119, 6, 0.12);
+  --status-err: #dc2626;
+  --status-err-ink: #a51b1b;
+  --status-err-soft: rgba(220, 38, 38, 0.11);
+  --status-info: #0d9488;
+  --status-info-ink: #115e59;
+  --status-info-soft: rgba(13, 148, 136, 0.12);
+  --shadow-elev-1: 0 6px 20px rgba(28, 25, 23, 0.08), 0 1px 3px rgba(28, 25, 23, 0.05);
+  --shadow-elev-2: 0 18px 42px rgba(28, 25, 23, 0.14), 0 2px 6px rgba(28, 25, 23, 0.07);
   --pin: #b45309;
   --pin-soft: rgba(180, 83, 9, 0.14);
   --pin-foreground: #fff7ed;
@@ -222,6 +272,48 @@
 }
 
 :root {
+  /* ── Fonts & Spacing & Radii (Design System v1.0) ───────── */
+  --font-sans: "Geist Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-ctrl: 9px;
+  --radius-card: 12px;
+  --radius-tile: 14px;
+  --radius-pane: 22px;
+  --radius-pill: 999px;
+
+  --opacity-disabled: 0.45;
+  --pane-header-height: 48px;
+  --tile-header-height: 36px;
+  --control-sm: 28px;
+  --control-md: 32px;
+
+  /* ── Scoped Z-Index Scale (Design System v1.0) ──────────── */
+  --z-canvas-floor: 0;
+  --z-canvas-resting-wires: 10;
+  --z-canvas-tile-min: 20;
+  --z-canvas-tile-max: 399;
+  --z-canvas-active-wire: 400;
+
+  --z-grid: 100;
+  --z-pane: 200;
+  --z-chrome: 500;
+  --z-inspector: 600;
+  --z-modal: 700;
+  --z-confirm: 800;
+  --z-menu: 900;
+  --z-toast: 950;
+  --z-tooltip: 1000;
+  --z-capture: 1100;
+
   /* ── Type scale ─────────────────────────────────────────── */
   --text-tiny: 10px; /* eyebrow / micro caption */
   --text-xs: 11px; /* tertiary metadata, status */
@@ -273,37 +365,16 @@
   --duration-instant: 80ms;
   --duration-quick: 140ms;
   --duration-natural: 240ms;
-  --duration-deliberate: 320ms;
+  --duration-deliberate: 280ms;
 
-  /* Easings. --ease-out-soft is the workhorse: arrives confident, settles
-     gently — right for things appearing or moving toward rest. --ease-out-snap
-     overshoots-then-settles slightly, used sparingly for affordances we want
-     the user to *notice* (a pin engaging, a save confirming). --ease-in-soft
-     is for exits — the user shouldn't track something that's leaving.
-     --ease-in-out-soft is for in-place state shifts (a value updating). */
+  /* Easings. --ease-standard and --ease-glide are canonical v1.0 curves
+     (critically damped, zero bounce). Legacy aliases preserved below. */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out-soft: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-out-snap: cubic-bezier(0.05, 0.7, 0.1, 1); /* no overshoot: UI motion never bounces (utils/motion.ts) */
   --ease-in-soft: cubic-bezier(0.4, 0, 0.6, 0.2);
   --ease-in-out-soft: cubic-bezier(0.4, 0, 0.2, 1);
-
-  /* ── Elevation ───────────────────────────────────────────────
-     Two layered shadow primitives the floating-UI family shares.
-     Cast colour comes from --shadow-color so depth lands in the
-     same hue family as the neutrals (warm near-black in dark, warm
-     ink in light). Each token is a pair — a tight contact shadow
-     plus a softer cast — read together as one elevation rather
-     than a stack of effects.
-       --shadow-elev-1: drawers anchored to a panel edge, small
-         floating widgets, on-canvas cards. Subtle.
-       --shadow-elev-2: floating modals/widgets that sit free over
-         the canvas (toasts, modal dialogs, file editor). Deeper. */
-  --shadow-elev-1:
-    0 1px 2px color-mix(in srgb, var(--shadow-color) 14%, transparent),
-    0 6px 16px color-mix(in srgb, var(--shadow-color) 14%, transparent);
-  --shadow-elev-2:
-    0 2px 6px color-mix(in srgb, var(--shadow-color) 22%, transparent),
-    0 14px 36px color-mix(in srgb, var(--shadow-color) 26%, transparent);
-
 }
 
 body {
@@ -1253,7 +1324,7 @@ html.tc-scrolling ::-webkit-scrollbar-thumb {
    it never blocks elementFromPoint hit tests. */
 .tc-handoff-chip {
   position: fixed;
-  z-index: 9999;
+  z-index: var(--z-capture);
   pointer-events: none;
   display: inline-flex;
   align-items: center;
@@ -1457,9 +1528,8 @@ a.tc-kbd[data-dragover="true"] {
   font-weight: var(--weight-medium);
 }
 /* The fill marks the selected tab; no bar beside it. */
-.tc-settings-rail-item.is-active::before { background: transparent !important; }
 .tc-settings-rail-item.is-active::before {
-  background: var(--accent);
+  background: transparent;
 }
 
 /* Live indicator on the Project Chat panel's running step. The pulse is the
@@ -1686,14 +1756,42 @@ a.tc-kbd[data-dragover="true"] {
   box-shadow: var(--chrome-shadow), var(--chrome-highlight);
 }
 
+/* Golden Opacity Rule (Design System v1.0): every reading and working pane
+   uses 100% opaque --surface-pane top to bottom (no glass, no backdrop blur).
+   Named Exception 1: Grid browser projection apertures stay transparent so
+   the live projected BrowserCard underneath remains visible. */
+.tc-pane {
+  background: var(--surface-pane);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--divider-strong);
+  border-radius: var(--radius-pane);
+  corner-shape: squircle;
+  box-shadow: var(--shadow-elev-2);
+}
+.tc-pane[data-browser]:not([data-phase]) {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .tc-float,
+  .tc-menu-pop {
+    background: var(--surface-card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 /* One calm surface in every placement. Photos use the canvas wallpaper
    layers; their controls remain in Settings, separate from the conversation. */
 .tc-manager-panel {
-  background: var(--bg);
-  border-color: var(--chrome-edge);
+  background: var(--surface-pane);
+  border-color: var(--divider-strong);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  box-shadow: var(--chrome-shadow), var(--chrome-highlight);
+  box-shadow: var(--shadow-elev-2);
 }
 .tc-manager-header { position: relative; z-index: 1; }
 /* Mask the scroll surface itself: text disappears into the header without
@@ -1724,7 +1822,7 @@ a.tc-kbd[data-dragover="true"] {
   from { opacity: 0; transform: translateX(12px); }
   to { opacity: 1; transform: none; }
 }
-.tc-pane-enter { animation: tc-pane-in 240ms cubic-bezier(0.05, 0.7, 0.1, 1) both; }
+.tc-pane-enter { animation: tc-pane-in 240ms cubic-bezier(0.05, 0.7, 0.1, 1) backwards; }
 @keyframes tc-afterglow {
   from { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent), 0 0 36px color-mix(in srgb, var(--accent) 18%, transparent); }
   to { box-shadow: inset 0 0 0 1.5px transparent, 0 0 0 3px transparent, 0 0 36px transparent; }
@@ -2442,9 +2540,340 @@ a.tc-kbd[data-dragover="true"] {
    from the type scale; readable text never uses --text-faint. */
 
 /* One keyboard focus ring for every control. */
-:where(button, a, [role="tab"], [role="switch"], [role="option"], [tabindex]):focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+:where(button, a, input, textarea, select, [role="tab"], [role="switch"], [role="option"], [role="checkbox"], [role="radio"], [role="menuitemradio"], [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
+}
+
+/* Canonical Button (.tc-btn, Design System v1.0) */
+.tc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--control-sm);
+  padding: 0 11px;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  border: 1px solid transparent;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-instant) var(--ease-standard),
+    border-color var(--duration-instant) var(--ease-standard),
+    color var(--duration-instant) var(--ease-standard),
+    opacity var(--duration-instant) var(--ease-standard);
+}
+.tc-btn[data-size="md"] {
+  height: var(--control-md);
+  padding: 0 14px;
+  font-size: var(--text-base);
+}
+.tc-btn[data-tone="primary"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: var(--weight-semibold);
+}
+.tc-btn[data-tone="primary"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
+}
+.tc-btn[data-tone="neutral"] {
+  background: var(--surface-card);
+  border-color: var(--divider-strong);
+  color: var(--text-primary);
+}
+.tc-btn[data-tone="neutral"]:hover:not(:disabled) {
+  background: var(--surface-card-hover);
+  border-color: var(--control-border);
+}
+.tc-btn[data-tone="quiet"] {
+  background: transparent;
+  color: var(--text-secondary);
+}
+.tc-btn[data-tone="quiet"]:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+.tc-btn[data-tone="danger"] {
+  background: var(--status-err-soft);
+  border-color: color-mix(in srgb, var(--status-err) 30%, transparent);
+  color: var(--status-err-ink);
+}
+.tc-btn[data-tone="danger"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-err) 22%, transparent);
+  border-color: color-mix(in srgb, var(--status-err) 48%, transparent);
+}
+.tc-btn:active:not(:disabled) {
+  filter: brightness(0.96);
+}
+.tc-btn:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+.tc-btn[data-busy="true"] {
+  cursor: progress;
+}
+
+/* Canonical Field / Input / TextArea / SearchInput */
+.tc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.tc-field-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.tc-field-hint {
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--text-muted);
+}
+.tc-field-error {
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--status-err-ink);
+}
+.tc-input,
+.tc-textarea {
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  border: 1px solid var(--control-border);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  transition:
+    border-color var(--duration-instant) var(--ease-standard),
+    background-color var(--duration-instant) var(--ease-standard);
+}
+.tc-input {
+  height: var(--control-md);
+  padding: 0 10px;
+}
+.tc-input[data-size="sm"] {
+  height: var(--control-sm);
+  padding: 0 9px;
+  font-size: var(--text-sm);
+}
+.tc-textarea {
+  min-height: 76px;
+  padding: 8px 10px;
+  line-height: var(--leading-normal);
+  resize: vertical;
+}
+.tc-input::placeholder,
+.tc-textarea::placeholder {
+  color: var(--text-muted);
+}
+.tc-input:hover:not(:disabled),
+.tc-textarea:hover:not(:disabled) {
+  border-color: var(--text-secondary);
+}
+.tc-input:focus-visible,
+.tc-textarea:focus-visible {
+  border-color: var(--focus-ring);
+}
+.tc-input[aria-invalid="true"],
+.tc-textarea[aria-invalid="true"] {
+  border-color: var(--status-err);
+}
+.tc-input:disabled,
+.tc-textarea:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+.tc-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.tc-search-wrap > .tc-search-icon {
+  position: absolute;
+  left: 10px;
+  pointer-events: none;
+  color: var(--text-muted);
+}
+.tc-search-wrap > .tc-input {
+  padding-left: 30px;
+}
+.tc-search-wrap[data-has-clear="true"] > .tc-input {
+  padding-right: 28px;
+}
+.tc-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.tc-search-clear:hover {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+
+/* Canonical Checkbox (distinct from Switch) */
+.tc-checkbox {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 24px;
+  padding: 2px 0;
+  cursor: pointer;
+  user-select: none;
+}
+.tc-checkbox[data-disabled="true"] {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+.tc-checkbox-box {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 5px;
+  corner-shape: squircle;
+  border: 1.5px solid var(--control-border);
+  background: var(--surface-inset);
+  color: var(--accent-foreground);
+  transition:
+    background-color var(--duration-instant) var(--ease-standard),
+    border-color var(--duration-instant) var(--ease-standard);
+}
+.tc-checkbox[data-checked="true"] .tc-checkbox-box {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.tc-checkbox-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.tc-checkbox-input:focus-visible + .tc-checkbox-box {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.tc-checkbox-label {
+  font-size: var(--text-base);
+  line-height: var(--leading-snug);
+  color: var(--text-primary);
+}
+.tc-checkbox-desc {
+  display: block;
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--text-muted);
+}
+
+/* Canonical Modal Shell (Design System v1.0) */
+.tc-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--scrim);
+}
+.tc-modal-dialog {
+  display: flex;
+  flex-direction: column;
+  max-width: 94vw;
+  max-height: 88vh;
+  overflow: hidden;
+  border-radius: var(--radius-pane);
+  corner-shape: squircle;
+  border: 1px solid var(--divider-strong);
+  background: var(--surface-pane);
+  box-shadow: var(--shadow-elev-2);
+}
+.tc-modal-split {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+.tc-modal-rail {
+  width: 210px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 10px;
+  background: var(--surface-inset);
+  border-right: 1px solid var(--divider);
+}
+.tc-modal-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.tc-modal-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--pane-header-height);
+  padding: 0 14px 0 20px;
+  border-bottom: 1px solid var(--divider);
+}
+.tc-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px;
+}
+.tc-modal-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--divider);
+}
+.tc-modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-ctrl);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard);
+}
+.tc-modal-close:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+.tc-modal-close:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
 }
 
 /* A section's label inside a panel: eyebrow, count, optional action. */
@@ -2461,7 +2890,34 @@ a.tc-kbd[data-dragover="true"] {
   color: var(--text-secondary);
 }
 
-/* A list row: icon, title, one meta line, one trailing time or chip. */
+/* A list row: icon, title, one meta line, one trailing time or chip.
+   When interactive trailing actions are present, .tc-row-wrap holds the
+   primary <button> and sibling .tc-row-actions so buttons never nest. */
+.tc-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin: 0 6px;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  transition: background-color var(--duration-instant) var(--ease-standard);
+}
+.tc-row-wrap:hover { background: var(--fill-hover); }
+.tc-row-wrap[data-selected="true"] { background: var(--fill-selected); }
+.tc-row-wrap > .tc-row {
+  margin: 0;
+  flex: 1 1 auto;
+  background: transparent;
+}
+.tc-row-wrap > .tc-row:hover { background: transparent; }
+.tc-row-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding-right: 6px;
+}
 .tc-row {
   display: flex;
   align-items: center;
@@ -2469,13 +2925,14 @@ a.tc-kbd[data-dragover="true"] {
   min-width: 0;
   padding: 7px 10px;
   margin: 0 6px;
-  border-radius: 8px;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
   text-align: left;
-  transition: background-color var(--duration-instant) var(--ease-out-soft);
+  transition: background-color var(--duration-instant) var(--ease-standard);
 }
-.tc-row:hover { background: color-mix(in srgb, var(--surface-hover) 70%, transparent); }
-.tc-row[aria-selected="true"], .tc-row[data-selected="true"] { background: var(--surface-hover); }
-.tc-row:disabled, .tc-row[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.tc-row:hover { background: var(--fill-hover); }
+.tc-row[aria-selected="true"], .tc-row[data-selected="true"] { background: var(--fill-selected); }
+.tc-row:disabled, .tc-row[aria-disabled="true"] { opacity: var(--opacity-disabled); cursor: default; }
 .tc-row-title {
   font-size: var(--text-base);
   color: var(--text-primary);
@@ -2492,74 +2949,103 @@ a.tc-kbd[data-dragover="true"] {
   margin-top: 2px;
 }
 
-/* Status chip: one shape for Live, Needs you, Current, role tags. */
+/* Status chip: one shape for Live/ok, Needs you/warn, Error/err, Info, Neutral.
+   Readable text always uses --status-*-ink (WCAG AA >= 4.5:1); dots use --status-*. */
 .tc-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 18px;
-  padding: 0 7px;
-  border-radius: 9px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
   font-size: var(--text-tiny);
   font-weight: var(--weight-semibold);
   letter-spacing: 0.02em;
   white-space: nowrap;
   flex: none;
-  background: var(--surface-hover);
+  background: var(--surface-card);
   color: var(--text-metadata);
 }
-.tc-chip-live { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
-.tc-chip-ask { background: var(--pin-soft); color: var(--pin); }
-.tc-chip-error { background: var(--red-soft); color: var(--red); }
+.tc-chip-ok, .tc-chip-live { background: var(--status-ok-soft); color: var(--status-ok-ink); }
+.tc-chip-ok .tc-chip-dot, .tc-chip-live .tc-chip-dot { background: var(--status-ok); }
+.tc-chip-warn, .tc-chip-ask { background: var(--status-warn-soft); color: var(--status-warn-ink); }
+.tc-chip-warn .tc-chip-dot, .tc-chip-ask .tc-chip-dot { background: var(--status-warn); }
+.tc-chip-err, .tc-chip-error { background: var(--status-err-soft); color: var(--status-err-ink); }
+.tc-chip-err .tc-chip-dot, .tc-chip-error .tc-chip-dot { background: var(--status-err); }
+.tc-chip-info { background: var(--status-info-soft); color: var(--status-info-ink); }
+.tc-chip-info .tc-chip-dot { background: var(--status-info); }
 .tc-chip-dot { width: 6px; height: 6px; border-radius: 3px; background: currentColor; }
 
-/* On/off switch. */
+/* On/off switch: >= 24px vertical hit target with >= 3:1 off-track boundary. */
 .tc-switch {
   position: relative;
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 24px;
+  padding: 3px 2px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.tc-switch::before {
+  content: "";
+  display: block;
   width: 30px;
   height: 18px;
   border-radius: 9px;
-  background: var(--border-hover);
-  transition: background-color var(--duration-quick) var(--ease-out-soft);
+  background: var(--surface-inset);
+  box-shadow: inset 0 0 0 1.25px var(--control-border);
+  transition: background-color var(--duration-quick) var(--ease-standard), box-shadow var(--duration-quick) var(--ease-standard);
 }
 .tc-switch::after {
   content: "";
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 5px;
+  left: 4px;
   width: 14px;
   height: 14px;
   border-radius: 7px;
   background: var(--text-secondary);
-  transition: transform var(--duration-quick) var(--ease-out-soft), background-color var(--duration-quick) var(--ease-out-soft);
+  transition: transform var(--duration-quick) var(--ease-standard), background-color var(--duration-quick) var(--ease-standard);
 }
-.tc-switch[aria-checked="true"] { background: var(--accent); }
-.tc-switch[aria-checked="true"]::after { transform: translateX(12px); background: var(--accent-foreground); }
-.tc-switch:disabled { opacity: 0.45; }
+.tc-switch[aria-checked="true"]::before {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1.25px var(--accent);
+}
+.tc-switch[aria-checked="true"]::after {
+  transform: translateX(12px);
+  background: var(--accent-foreground);
+}
+.tc-switch:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 
-/* Segmented control: two to four short views. */
+/* Segmented control: two to four short views (tabs or radio group). */
 .tc-seg {
   display: inline-flex;
   padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--divider-strong);
+  border-radius: var(--radius-ctrl);
   corner-shape: squircle;
-  background: color-mix(in srgb, var(--surface) 40%, transparent);
+  background: var(--surface-inset);
 }
 .tc-seg > button {
   height: 26px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: 7px;
+  corner-shape: squircle;
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   color: var(--text-secondary);
-  transition: color var(--duration-instant) var(--ease-out-soft), background-color var(--duration-instant) var(--ease-out-soft);
+  transition: color var(--duration-instant) var(--ease-standard), background-color var(--duration-instant) var(--ease-standard);
 }
 .tc-seg > button:hover { color: var(--text-primary); }
-.tc-seg > button[aria-selected="true"], .tc-seg > button[aria-pressed="true"] {
-  background: var(--surface-hover);
+.tc-seg > button[aria-selected="true"],
+.tc-seg > button[aria-checked="true"],
+.tc-seg > button[aria-pressed="true"] {
+  background: var(--surface-card);
   color: var(--text-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--shadow-color) 16%, transparent);
 }
 .tc-seg-fill { display: flex; }
 .tc-seg-fill > button { flex: 1; }
@@ -2740,38 +3226,40 @@ button.tc-br-in:hover { background: color-mix(in srgb, var(--text-primary) 9%, t
 @media (prefers-reduced-motion: reduce) { .tc-br-loading::after { width: 100%; animation: none; opacity: 0.5; } }
 
 /* Dropdown chip and menu (Dropdown in parts.tsx): Feynest's own, not the
-   system's <select> menu. Menus share the overlay glass. */
+   system's <select> menu. Menus share the floating overlay glass at --z-menu. */
 .tc-dropdown {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  height: 28px;
+  height: var(--control-sm);
   padding: 0 9px 0 11px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 50%, transparent);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
   font-size: var(--text-sm);
   color: var(--text-primary);
-  transition: border-color var(--duration-instant) var(--ease-out-soft), background-color var(--duration-instant) var(--ease-out-soft);
+  cursor: pointer;
+  transition: border-color var(--duration-instant) var(--ease-standard), background-color var(--duration-instant) var(--ease-standard);
 }
-.tc-dropdown[data-size="md"] { height: 32px; border-radius: 9px; }
-.tc-dropdown:hover, .tc-dropdown[aria-expanded="true"] { border-color: var(--border-hover); background: var(--surface-hover); }
+.tc-dropdown[data-size="md"] { height: var(--control-md); border-radius: var(--radius-ctrl); corner-shape: squircle; }
+.tc-dropdown:hover:not(:disabled), .tc-dropdown[aria-expanded="true"] { border-color: var(--text-secondary); background: var(--surface-card-hover); }
+.tc-dropdown:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 .tc-menu-pop {
   position: fixed;
-  z-index: 400;
-  max-width: 320px;
+  z-index: var(--z-menu);
+  max-width: min(320px, calc(100vw - 16px));
   max-height: min(320px, 60vh);
   overflow-y: auto;
   padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
+  border: 1px solid var(--divider-strong);
+  border-radius: var(--radius-card);
   corner-shape: squircle;
-  background: color-mix(in srgb, var(--surface) 96%, var(--bg));
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 12px 30px color-mix(in srgb, var(--shadow-color) 55%, transparent);
+  background: var(--chrome-glass);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--shadow-elev-2);
 }
 .tc-menu-option {
   display: flex;
@@ -2781,11 +3269,14 @@ button.tc-br-in:hover { background: color-mix(in srgb, var(--text-primary) 9%, t
   min-height: 30px;
   padding: 5px 8px 5px 10px;
   border-radius: 7px;
+  corner-shape: squircle;
   text-align: left;
   font-size: var(--text-base);
   color: var(--text-primary);
+  cursor: pointer;
 }
-.tc-menu-option:hover, .tc-menu-option:focus-visible { background: var(--surface-hover); outline: none; }
+.tc-menu-option:hover:not(:disabled), .tc-menu-option:focus-visible:not(:disabled) { background: var(--fill-hover); outline: none; }
+.tc-menu-option:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 .tc-menu-option-detail { font-size: var(--text-xs); color: var(--text-secondary); line-height: var(--leading-snug); }
 .tc-menu-check { flex: none; opacity: 0; color: var(--text-primary); }
 .tc-menu-option[aria-checked="true"] .tc-menu-check { opacity: 1; }

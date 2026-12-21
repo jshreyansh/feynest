@@ -1,3 +1,4 @@
+import { Dropdown, EmptyState } from "../components/ui/parts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Folder, FolderOpen, GitBranch, Layers, MoreHorizontal, Search, Trash2, Inbox } from "lucide-react";
 import { KIND_GROUPS, type ArtifactSummary, type KindGroup } from "../../shared/artifacts";
@@ -123,9 +124,7 @@ export function ArtifactsView({ place }: { place: string | null }) {
             </label>
             <label className="art-sort">
               <span className="mp-sr">{w.sort}</span>
-              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label={w.sort}>
-                {(Object.keys(w.sorts) as Sort[]).map((k) => <option key={k} value={k}>{w.sorts[k]}</option>)}
-              </select>
+              <Dropdown<Sort> value={sort} onChange={setSort} label={w.sort} options={(Object.keys(w.sorts) as Sort[]).map(value => ({ value, label: w.sorts[value] }))} />
             </label>
           </header>
           <div className="art-chips" role="toolbar" aria-label={w.kinds.all}>
@@ -136,9 +135,9 @@ export function ArtifactsView({ place }: { place: string | null }) {
           {!loaded ? (
             <p className="mp-hint art-state" role="status">{w.loading}</p>
           ) : list.length === 0 ? (
-            <div className="art-state"><b>{w.empty}</b><p className="mp-hint">{w.emptyHint}</p></div>
+            <EmptyState className="art-state" title={w.empty} description={w.emptyHint} />
           ) : shown.length === 0 ? (
-            <div className="art-state"><b>{w.noMatch}</b><p className="mp-hint">{w.noMatchHint}</p></div>
+            <EmptyState className="art-state" title={w.noMatch} description={w.noMatchHint} />
           ) : (
             <div className="art-grid">
               {shown.map((a) => <Card key={a.key} a={a} workdeskId={workdeskId} />)}

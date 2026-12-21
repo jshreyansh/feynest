@@ -1,3 +1,4 @@
+import { Dropdown, Checkbox } from "./ui/parts";
 import { useEffect, useMemo, useState } from "react";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import {
@@ -34,7 +35,7 @@ const ghostBtnCls =
   "rounded-md border border-[var(--border)] px-2.5 py-1 text-[11.5px] text-[var(--text-secondary)] transition-colors duration-quick hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]";
 
 const dangerTextBtnCls =
-  "text-[11.5px] text-[var(--text-metadata)] transition-colors duration-quick hover:text-[var(--danger,#e5484d)]";
+  "text-[11.5px] text-[var(--text-metadata)] transition-colors duration-quick hover:text-[var(--status-err-ink)]";
 
 function harnessDisplayName(id: ProfileHarnessId): string {
   return findAgentAdapter(id)?.displayName ?? id;
@@ -394,18 +395,9 @@ export function HarnessProfilesSettings() {
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--text-metadata)]">Provider</span>
-                <select
-                  aria-label="Connection preset"
-                  className={selectCls}
-                  value={connDraft.presetId}
-                  onChange={(e) => handleApplyPreset(e.target.value)}
-                >
-                  {MODEL_CONNECTION_PRESETS.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
-                    </option>
-                  ))}
-                </select>
+                <Dropdown label={"Connection preset"} value={connDraft.presetId} onChange={(next) => handleApplyPreset(next)} options={[...(MODEL_CONNECTION_PRESETS.map((preset) => (
+                    ({value: preset.id, label: [(preset.name)].join(" ").trim()})
+                  )))]}  />
               </label>
 
               <label className="flex flex-col gap-1">
@@ -527,53 +519,29 @@ export function HarnessProfilesSettings() {
                 <div className="grid grid-cols-3 gap-3">
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] text-[var(--text-metadata)]">API Format</span>
-                    <select
-                      aria-label="API format"
-                      className={selectCls}
-                      value={connDraft.kind}
-                      onChange={(e) =>
-                        setConnDraft({ ...connDraft, kind: e.target.value as ModelConnectionKind })
-                      }
-                    >
-                      <option value="multi">Universal (Claude + Codex + OpenCode)</option>
-                      <option value="anthropic">Anthropic (Claude / OpenCode)</option>
-                      <option value="openai">OpenAI (Codex / OpenCode)</option>
-                    </select>
+                    <Dropdown label={"API format"} value={connDraft.kind} onChange={(next) =>
+                        setConnDraft({ ...connDraft, kind: next as ModelConnectionKind })} options={[{value: "multi", label: ["Universal (Claude + Codex + OpenCode)"].join(" ").trim()},
+{value: "anthropic", label: ["Anthropic (Claude / OpenCode)"].join(" ").trim()},
+{value: "openai", label: ["OpenAI (Codex / OpenCode)"].join(" ").trim()}]}  />
                   </label>
 
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] text-[var(--text-metadata)]">Auth Mode</span>
-                    <select
-                      aria-label="Auth mode"
-                      className={selectCls}
-                      value={connDraft.authMode}
-                      onChange={(e) =>
+                    <Dropdown label={"Auth mode"} value={connDraft.authMode} onChange={(next) =>
                         setConnDraft({
                           ...connDraft,
-                          authMode: e.target.value as ModelConnectionAuthMode,
-                        })
-                      }
-                    >
-                      <option value="api-key">API Key</option>
-                      <option value="bearer">Bearer Token</option>
-                      <option value="none">None (Local)</option>
-                    </select>
+                          authMode: next as ModelConnectionAuthMode,
+                        })} options={[{value: "api-key", label: ["API Key"].join(" ").trim()},
+{value: "bearer", label: ["Bearer Token"].join(" ").trim()},
+{value: "none", label: ["None (Local)"].join(" ").trim()}]}  />
                   </label>
 
                   {(connDraft.kind === "openai" || connDraft.kind === "multi") && (
                     <label className="flex flex-col gap-1">
                       <span className="text-[11px] text-[var(--text-metadata)]">Codex Wire API</span>
-                      <select
-                        aria-label="Wire API"
-                        className={selectCls}
-                        value={connDraft.wireApi}
-                        onChange={(e) =>
-                          setConnDraft({ ...connDraft, wireApi: e.target.value as OpenAiWireApi })
-                        }
-                      >
-                        <option value="responses">Responses (recommended)</option>
-                        <option value="chat">Chat Completions (legacy)</option>
-                      </select>
+                      <Dropdown label={"Wire API"} value={connDraft.wireApi} onChange={(next) =>
+                          setConnDraft({ ...connDraft, wireApi: next as OpenAiWireApi })} options={[{value: "responses", label: ["Responses (recommended)"].join(" ").trim()},
+{value: "chat", label: ["Chat Completions (legacy)"].join(" ").trim()}]}  />
                     </label>
                   )}
                 </div>
@@ -611,7 +579,7 @@ export function HarnessProfilesSettings() {
             )}
 
             {connError && (
-              <p className="text-[11.5px] text-[var(--danger,#e5484d)]">{connError}</p>
+              <p className="text-[11.5px] text-[var(--status-err-ink)]">{connError}</p>
             )}
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -759,12 +727,8 @@ export function HarnessProfilesSettings() {
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--text-metadata)]">Harness</span>
-                <select
-                  aria-label="Profile harness"
-                  className={selectCls}
-                  value={profDraft.harnessId}
-                  onChange={(e) => {
-                    const nextHarness = e.target.value as ProfileHarnessId;
+                <Dropdown label={"Profile harness"} value={profDraft.harnessId} onChange={(next) => {
+                    const nextHarness = next as ProfileHarnessId;
                     const currentConn = profDraft.connectionId
                       ? connectionById.get(profDraft.connectionId)
                       : undefined;
@@ -777,14 +741,9 @@ export function HarnessProfilesSettings() {
                       harnessId: nextHarness,
                       connectionId: keepConn,
                     });
-                  }}
-                >
-                  {PROFILE_HARNESS_IDS.map((id) => (
-                    <option key={id} value={id}>
-                      {harnessDisplayName(id)}
-                    </option>
-                  ))}
-                </select>
+                  }} options={[...(PROFILE_HARNESS_IDS.map((id) => (
+                    ({value: id, label: [(harnessDisplayName(id))].join(" ").trim()})
+                  )))]}  />
               </label>
 
               <label className="flex flex-col gap-1">
@@ -804,12 +763,8 @@ export function HarnessProfilesSettings() {
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--text-metadata)]">Model Connection</span>
                 {harnessSupportsConnections(profDraft.harnessId) ? (
-                  <select
-                    aria-label="Model connection"
-                    className={selectCls}
-                    value={profDraft.connectionId}
-                    onChange={(e) => {
-                      const nextConnId = e.target.value;
+                  <Dropdown label={"Model connection"} value={profDraft.connectionId} onChange={(next) => {
+                      const nextConnId = next;
                       const pickedConn = nextConnId ? connectionById.get(nextConnId) : undefined;
                       const autoLabel =
                         !profDraft.label.trim() && pickedConn
@@ -820,15 +775,10 @@ export function HarnessProfilesSettings() {
                         connectionId: nextConnId,
                         label: autoLabel,
                       });
-                    }}
-                  >
-                    <option value="">Built-in subscription / default</option>
-                    {compatibleConnections.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.kind})
-                      </option>
-                    ))}
-                  </select>
+                    }} options={[{value: "", label: ["Built-in subscription / default"].join(" ").trim()},
+...(compatibleConnections.map((c) => (
+                      ({value: c.id, label: [(c.name),"(",(c.kind),")"].join(" ").trim()})
+                    )))]}  />
                 ) : (
                   <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/30 px-2.5 py-1.5 text-[11.5px] text-[var(--text-metadata)]">
                     Uses built-in Antigravity multi-model account
@@ -865,23 +815,12 @@ export function HarnessProfilesSettings() {
                   <span className="text-[11px] text-[var(--text-metadata)]">
                     Subscription Sign-in (optional — defaults to active harness sign-in)
                   </span>
-                  <select
-                    aria-label="Subscription sign-in"
-                    className={selectCls}
-                    value={profDraft.accountId}
-                    onChange={(e) => setProfDraft({ ...profDraft, accountId: e.target.value })}
-                  >
-                    <option value="">Follow active default sign-in</option>
-                    {accounts
+                  <Dropdown label={"Subscription sign-in"} value={profDraft.accountId} onChange={(next) => setProfDraft({ ...profDraft, accountId: next })} options={[{value: "", label: ["Follow active default sign-in"].join(" ").trim()},
+...(accounts
                       .filter((a) => a.harness === profDraft.harnessId)
                       .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.label}
-                          {a.email ? ` (${a.email})` : ""}
-                          {a.isDefault ? " ★" : ""}
-                        </option>
-                      ))}
-                  </select>
+                        ({value: a.id, label: [(a.label),(a.email ? ` (${a.email})` : ""),(a.isDefault ? " ★" : "")].join(" ").trim()})
+                      )))]}  />
                 </label>
               ) : (
                 <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/40 px-2.5 py-2 text-[11px] text-[var(--text-secondary)]">
@@ -905,7 +844,7 @@ export function HarnessProfilesSettings() {
             </label>
 
             {profError && (
-              <p className="text-[11.5px] text-[var(--danger,#e5484d)]">{profError}</p>
+              <p className="text-[11.5px] text-[var(--status-err-ink)]">{profError}</p>
             )}
 
             <div className="flex items-center justify-end gap-2 pt-1">

@@ -238,7 +238,7 @@ export function OnboardingModal() {
 
   return (
     <div
-      className="tc-onboarding fixed inset-0 z-[300] grid place-items-center p-8"
+      className="tc-onboarding fixed inset-0 z-[var(--z-modal)] grid place-items-center p-8"
       role="dialog"
       aria-modal="true"
       aria-label={step === 0 ? t.onboarding_folders_title : t.onboarding_agents_title}

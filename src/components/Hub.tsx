@@ -640,7 +640,7 @@ export function Hub() {
       // from off-screen on its own timing tokens. Same surface class, same
       // gesture: the box grows from the edge it hinges on while the contents
       // sit still behind the clip.
-      className="tc-float fixed z-[60] overflow-hidden"
+      className="tc-float fixed z-[calc(var(--z-chrome)+10)] overflow-hidden"
       style={{
         top: CHROME_TOP,
         left: HUB_LEFT + chatOffset,

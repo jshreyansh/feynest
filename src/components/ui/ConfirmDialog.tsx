@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBodyScrollLock } from "../../hooks/useBodyScrollLock";
 import { useT } from "../../i18n/useT";
+import { useDismissLayer } from "./dismissStack";
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -124,23 +125,21 @@ export function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useDismissLayer({
+    open,
+    onDismiss: onCancel,
+    containerRef: dialogRef,
+    canDismiss: () => !busy,
+    dismissOnOutsideClick: false,
+    dismissOnEscape: true,
+  });
 
   useEffect(() => {
     if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
-  }, [open, busy, onCancel]);
-
-  useEffect(() => {
-    if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     // Defer one tick so any caller-provided body input can grab focus
     // first if it autoFocuses; otherwise focus lands on the confirm button.
     const id = window.setTimeout(() => {
@@ -148,7 +147,12 @@ export function ConfirmDialog({
       if (!dialog) return;
       focusInitialDialogTarget(dialog, focusCancel ? cancelRef.current : confirmRef.current);
     }, 0);
-    return () => window.clearTimeout(id);
+    return () => {
+      window.clearTimeout(id);
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected) prev.focus();
+      previousFocusRef.current = null;
+    };
   }, [open, focusCancel]);
 
   useEffect(() => {
@@ -165,12 +169,8 @@ export function ConfirmDialog({
 
   if (!open) return null;
 
-  const confirmBaseClass =
-    "text-[11px] px-2.5 py-1 rounded disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-quick";
-  const confirmToneClass =
-    confirmTone === "danger"
-      ? "bg-[var(--red-soft)] text-[var(--red)] border border-[var(--red)]/25 hover:bg-[var(--red)]/20 hover:border-[var(--red)]/40"
-      : "border border-[var(--accent)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]";
+  const confirmBaseClass = "tc-btn";
+  const confirmToneAttr = confirmTone === "danger" ? "danger" : "primary";
 
   return createPortal(
     <div
@@ -178,24 +178,24 @@ export function ConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-[1400] flex items-center justify-center bg-[var(--scrim)]"
+      className="fixed inset-0 z-[var(--z-confirm)] flex items-center justify-center bg-[var(--scrim)] p-5"
       onClick={() => {
         if (!busy) onCancel();
       }}
     >
       <div
-        className="flex max-h-[85vh] w-[460px] max-w-[90vw] flex-col rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 shadow-xl"
+        className="tc-squircle flex max-h-[85vh] w-[460px] max-w-[90vw] flex-col border border-[var(--divider-strong)] bg-[var(--surface-pane)] p-5 shadow-[var(--shadow-elev-2)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-2 flex shrink-0 items-start justify-between gap-2">
-          <div className="text-[12px] font-semibold text-[var(--text-primary)]">
+        <div className="mb-2.5 flex shrink-0 items-start justify-between gap-2">
+          <div className="text-[14px] font-semibold text-[var(--text-primary)]">
             {title}
           </div>
           <button
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="shrink-0 p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors duration-quick disabled:opacity-50"
+            className="tc-modal-close shrink-0"
             aria-label={t.close}
           >
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
@@ -208,7 +208,7 @@ export function ConfirmDialog({
             </svg>
           </button>
         </div>
-        <div className="mb-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--text-muted)]">
+        <div className="mb-5 min-h-0 flex-1 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--text-secondary)]">
           {body}
         </div>
         <div className="flex shrink-0 justify-end gap-2">
@@ -217,7 +217,8 @@ export function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="text-[11px] px-2.5 py-1 rounded border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--sidebar-hover)] transition-colors duration-quick disabled:opacity-50"
+            data-tone="neutral"
+            className="tc-btn"
           >
             {cancelLabel ?? t.cancel}
           </button>
@@ -226,7 +227,9 @@ export function ConfirmDialog({
             type="button"
             disabled={busy || disableConfirm}
             onClick={onConfirm}
-            className={`${confirmBaseClass} ${confirmToneClass}`}
+            data-tone={confirmToneAttr}
+            data-busy={busy ? "true" : undefined}
+            className={confirmBaseClass}
           >
             {busy ? (busyLabel ?? confirmLabel) : confirmLabel}
           </button>

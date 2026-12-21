@@ -224,7 +224,7 @@ export function AddMenu({
             ref={menuRef}
             role="menu"
             aria-label={t.chat_add}
-            className="tc-menu-pop !fixed z-[1000] w-[300px] !max-h-[min(420px,70vh)]"
+            className="tc-menu-pop !fixed z-[var(--z-menu)] w-[300px] !max-h-[min(420px,70vh)]"
             style={{ bottom: window.innerHeight - rect.top + 8, left: Math.max(8, Math.min(rect.left - 6, window.innerWidth - 308)) }}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -377,7 +377,7 @@ function ScreenshotPicker({ onDone }: { onDone: (area: { x: number; y: number; w
   return createPortal(
     <div
       ref={layer}
-      className="fixed inset-0 z-[3000] cursor-crosshair"
+      className="fixed inset-0 z-[var(--z-capture)] cursor-crosshair"
       style={{ background: box ? "transparent" : "rgba(0,0,0,0.28)" }}
       onPointerMove={(e) => {
         if (drag) setDrag({ ...drag, x1: e.clientX, y1: e.clientY });

@@ -1,5 +1,5 @@
-.tc-workdesk-navigation { position: absolute; z-index: 10; pointer-events: auto; background: var(--chrome-glass, var(--surface)); backdrop-filter: var(--glass-filter); color: var(--text-secondary); font-size: 12px; }
-.tc-workdesk-navigation.is-horizontal { top: 0; left: 0; right: 0; height: 48px; display: flex; align-items: center; gap: 6px; padding: 6px; border-bottom: 1px solid var(--border); }
+.tc-workdesk-navigation { position: absolute; z-index: 10; pointer-events: auto; background: var(--chrome-glass, var(--surface)); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); color: var(--text-secondary); font-size: 12px; }
+.tc-workdesk-navigation.is-horizontal { top: 0; left: 0; right: 0; height: var(--pane-header-height); display: flex; align-items: center; gap: 6px; padding: 6px; border-bottom: 1px solid var(--divider); }
 .tc-nav-start { display: flex; align-items: center; flex-shrink: 0; gap: 2px; }
 .tc-nav-control { display: flex; align-items: center; justify-content: center; gap: 8px; height: 32px; min-width: 32px; padding: 0 8px; border-radius: 6px; }
 .tc-nav-control:hover, .tc-nav-tab:hover, .tc-nav-close:hover { background: var(--surface-hover); color: var(--text-primary); }
@@ -23,8 +23,28 @@
 .tc-nav-close { position: absolute; right: 3px; top: 6px; width: 20px; height: 20px; border-radius: 4px; opacity: 0; }
 .tc-nav-tab:hover .tc-nav-close, .tc-nav-tab:focus-within .tc-nav-close, .tc-nav-tab[data-selected] .tc-nav-close { opacity: 1; }
 .is-horizontal .tc-nav-control .tc-nav-name { display: none; }
-.tc-workdesk-navigation.is-vertical { top: 0; left: 0; bottom: 0; display: flex; flex-direction: column; padding: 6px; gap: 6px; border-right: 1px solid var(--border); }
-.is-vertical.is-expanded { background: var(--surface); box-shadow: 5px 0 16px #0002; }
+.tc-workdesk-navigation.is-vertical { top: 0; left: 0; bottom: 0; display: flex; flex-direction: column; padding: 6px; gap: 6px; border-right: 1px solid var(--divider); }
+/* Unpinned vertical rail (Design System v1.0): stays laid out at expanded
+   width and glides open/closed via clip-path (no width layout thrashing,
+   hit-testing automatically clips to visible strip). */
+.tc-workdesk-navigation.is-vertical:not(.is-docked) {
+  background: var(--chrome-glass);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border-right: 1px solid var(--divider-strong);
+  clip-path: inset(0 calc(var(--nav-expanded, 220px) - var(--nav-reserved, 52px)) 0 0);
+  transition: clip-path 200ms var(--ease-glide), box-shadow 200ms var(--ease-glide);
+}
+.tc-workdesk-navigation.is-vertical:not(.is-docked).is-expanded {
+  clip-path: inset(0 0 0 0 round 0 18px 18px 0);
+  box-shadow: var(--shadow-elev-2);
+  transition: clip-path var(--duration-deliberate) var(--ease-glide), box-shadow var(--duration-deliberate) var(--ease-glide);
+}
+.tc-workdesk-navigation.is-vertical.is-docked {
+  background: var(--surface-inset);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 .is-vertical .tc-nav-start { flex-direction: column; align-items: stretch; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
 .is-vertical .tc-nav-pin { position: absolute; top: 6px; right: 6px; }
 .is-vertical.is-expanded [data-overview] { padding-right: 36px; }
@@ -52,8 +72,12 @@
 /* A chat's running background jobs (T-3): beside its name, or on the icon's corner when the rail is narrow. */
 .is-vertical:not(.is-expanded) .tc-nav-tab .tc-job-count { position: absolute; bottom: 1px; right: -2px; height: 13px; padding: 0 3px; font-size: 9px; }
 .is-vertical:not(.is-expanded) .tc-nav-tab .tc-job-count svg { display: none; }
-.tc-workdesk-navigation { transition: width 140ms ease; }
-.tc-workdesk-body { transition: margin-left 140ms ease, padding-top 140ms ease; }
+.tc-workdesk-navigation.is-vertical:not(.is-expanded):not(.is-docked) .tc-nav-start,
+.tc-workdesk-navigation.is-vertical:not(.is-expanded):not(.is-docked) .tc-nav-scroll {
+  width: calc(var(--nav-reserved, 52px) - 12px);
+}
+.tc-workdesk-navigation { transition: width var(--duration-quick) var(--ease-standard); }
+.tc-workdesk-body { transition: margin-left var(--duration-deliberate) var(--ease-glide), padding-top var(--duration-quick) var(--ease-standard); }
 @media (prefers-reduced-motion: reduce) {
   .tc-workdesk-navigation, .tc-workdesk-body { transition: none; }
 }

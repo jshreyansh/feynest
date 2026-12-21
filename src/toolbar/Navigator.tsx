@@ -65,7 +65,7 @@ export function Navigator() {
     <aside
       ref={ref}
       aria-label={t.chat_list_label}
-      className={`tc-float tc-navigator fixed overflow-hidden ${showOverlay ? "z-[96] tc-navigator-over" : "z-[44]"}`}
+      className={`tc-float tc-navigator fixed overflow-hidden ${showOverlay ? "z-[calc(var(--z-chrome)+20)] tc-navigator-over" : "z-[var(--z-chrome)]"}`}
       style={{
         top: `calc(${TITLE_STRIP_CSS} + ${CHROME_INSET}px)`,
         bottom: CHROME_INSET,

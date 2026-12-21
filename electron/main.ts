@@ -18,6 +18,7 @@ import {
   dialog,
   Menu,
   nativeImage,
+  nativeTheme,
   shell,
   safeStorage,
   protocol,
@@ -2630,10 +2631,9 @@ const TITLE_STRIP_HEIGHT = 28;
     width: 1400,
     height: 900,
     show: false,
-    // Opaque everywhere. The Mac window was transparent for a canvas
-    // opacity setting that showed the desktop through; a wallpaper with its
-    // own dim replaced it (29 Oct).
-    backgroundColor: "#101010",
+    // Opaque everywhere, matching Design System v1.0 --bg for Dark/Light
+    // so launch never flashes dark in Light mode.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#1a1918" : "#eae8e4",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,

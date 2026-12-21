@@ -259,7 +259,7 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
   const inner = (
     <>
       {/* Header */}
-      <div data-panel-bar="" className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-[var(--border)] bg-[var(--surface)]">
+      <div data-panel-bar="" className="shrink-0 flex h-[var(--pane-header-height)] items-center gap-2 px-3 border-b border-[var(--divider)] bg-[var(--surface-pane)]">
         {returnToolId && (
           <button
             type="button"
@@ -440,9 +440,9 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
     </>
   );
 
-  if (embedded) return <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{inner}</div>;
+  if (embedded) return <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-pane)]">{inner}</div>;
   return (
-    <PaneFrame label={fileName} title={fileName} glowKey={path}>
+    <PaneFrame label={fileName} title={fileName} glowKey={path} wide>
       {inner}
     </PaneFrame>
   );

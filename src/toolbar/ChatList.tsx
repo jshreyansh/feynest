@@ -167,6 +167,32 @@ function Dot({ kind }: { kind: "run" | "need" | "ended" | "done" | "unread" }) {
   return <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: kind === "unread" ? "var(--blue, #93b4e6)" : "var(--amber)" }} />;
 }
 
+const FOLDER_OPEN_STORAGE_PREFIX = "feynest-nav-folder-open:v1:";
+
+function loadFolderOpenOverrides(workdeskId: string): Record<string, boolean> {
+  if (!workdeskId) return {};
+  try {
+    const raw = localStorage.getItem(`${FOLDER_OPEN_STORAGE_PREFIX}${workdeskId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const out: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "boolean") out[k] = v;
+      }
+      return out;
+    }
+  } catch {}
+  return {};
+}
+
+function saveFolderOpenOverrides(workdeskId: string, overrides: Record<string, boolean>): void {
+  if (!workdeskId) return;
+  try {
+    localStorage.setItem(`${FOLDER_OPEN_STORAGE_PREFIX}${workdeskId}`, JSON.stringify(overrides));
+  } catch {}
+}
+
 export function ChatList() {
   const t = useT();
   const projects = useProjectStore((s) => s.projects);
@@ -214,8 +240,24 @@ export function ChatList() {
   const { tree } = useLiveTree();
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
-  // Folders opened or closed by hand; the rest follow `defaultOpen`.
-  const [openState, setOpenState] = useState<Record<string, boolean>>({});
+  // Manual expand/collapse overrides persisted per workdesk; untouched folders
+  // follow `defaultOpen` (only the active Manager's folder opens by default).
+  const [openStateByDesk, setOpenStateByDesk] = useState<{ workdesk: string; overrides: Record<string, boolean> }>(() => ({
+    workdesk: workdeskId,
+    overrides: loadFolderOpenOverrides(workdeskId),
+  }));
+  const openState = useMemo(
+    () => (openStateByDesk.workdesk === workdeskId ? openStateByDesk.overrides : loadFolderOpenOverrides(workdeskId)),
+    [openStateByDesk, workdeskId],
+  );
+  const setOpenState = (updater: Record<string, boolean> | ((prev: Record<string, boolean>) => Record<string, boolean>)) => {
+    setOpenStateByDesk((prev) => {
+      const base = prev.workdesk === workdeskId ? prev.overrides : loadFolderOpenOverrides(workdeskId);
+      const next = typeof updater === "function" ? updater(base) : updater;
+      saveFolderOpenOverrides(workdeskId, next);
+      return { workdesk: workdeskId, overrides: next };
+    });
+  };
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // One folder's files or changes unfolded at a time.
   const [section, setSection] = useState<{ key: string; kind: FolderSection } | null>(null);
@@ -411,25 +453,25 @@ export function ChatList() {
   useEffect(() => {
     if (readingSession) markOpened(`past:${readingSession}`);
   }, [readingSession, workdeskId]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The folder you're in opens by itself: the one whose chat is open, or
-  // any with something live; a lone folder is always open.
-  const openChatId = focusedId;
-  const defaultOpen = (folder: ChatListFolder) =>
-    projects.length === 1 || folder.live.some((i) => i.terminalId === openChatId) || folder.live.some((i) => i.state === "attention" || i.state === "active");
+  // Design System v1.0 locked rule: auto-expand ONLY the active Manager's
+  // folder by default (if the Manager's folder cannot be resolved, do not
+  // auto-expand any folder). Collapsed folders still show status/attention dots.
+  const managerFolderId = managerId ? (terminalLocations.get(managerId)?.projectId ?? null) : null;
+  const defaultOpen = (folder: ChatListFolder) => Boolean(managerFolderId && folder.key === managerFolderId);
   useEffect(() => {
     if (!navRequest) return;
     const project = projects.find((p) => p.path === navRequest.path || p.worktrees.some((w) => w.path === navRequest.path));
     useChatDockStore.getState().requestNavSection(null);
     if (!project) return;
     setSection(null);
-    setOpenState(Object.fromEntries(projects.map((p) => [p.id, p.id === project.id])));
+    setOpenState((prev) => ({ ...prev, [project.id]: true }));
     openFolderTool({ kind: navRequest.kind, path: navRequest.path });
   }, [navRequest, projects]);
   const isOpen = (folder: ChatListFolder) => openState[folder.key] ?? defaultOpen(folder);
 
   return (
     <nav aria-label={t.chat_list_label} className="relative flex h-full min-h-0 flex-col">
-      <div className="flex h-[52px] shrink-0 items-center gap-1 pl-2.5 pr-2">
+      <div className="flex h-[var(--pane-header-height)] shrink-0 items-center gap-1 pl-2.5 pr-2">
         <WorkdeskMenu name={workdeskName} />
         <span className="flex-1" />
         <button
@@ -647,8 +689,7 @@ export function ChatList() {
                       section={section?.key === folder.key ? section.kind : null}
                       onSection={(kind) => {
                         setSection(kind ? { key: folder.key, kind } : null);
-                        // Unfolding one folder's files or changes folds the others to one line.
-                        if (kind) setOpenState(Object.fromEntries(folders.map((f) => [f.key, f.key === folder.key])));
+                        if (kind) setOpenState((prev) => ({ ...prev, [folder.key]: true }));
                       }}
                     />
                   )}
@@ -1498,7 +1539,7 @@ function Chevron({ open }: { open: boolean }) {
 }
 
 /** The folder strip's icons: big enough to read at a glance, no labels (names on hover). */
-const STRIP_ICON = 20;
+const STRIP_ICON = 17;
 
 /** A folder's own places: Files, Changes, Actions, History, Memory, Artifacts; or a way to start git. */
 function FolderTools({
@@ -1630,13 +1671,31 @@ function FolderTools({
                   openFolderTool({ kind: tool.key as FolderToolKind, path });
                 }
               }}
-              className={`tc-sq-sm flex h-[32px] min-w-[32px] shrink-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-35 ${selected ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
+              className={`tc-sq-sm flex h-[28px] min-w-[26px] shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-[11px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-35 ${selected ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
             >
               {tool.icon}
               {"count" in tool && tool.count}
             </button>
           );
         })}
+        {path && (
+          <button
+            type="button"
+            title={`Folder Settings — ${project.name}`}
+            aria-label={`Folder Settings — ${project.name}`}
+            onClick={() =>
+              openFolderSettings({
+                folderPath: project.path,
+                projectName: project.name,
+                isGit: git,
+                tab: "defaults",
+              })
+            }
+            className="tc-sq-sm flex h-[28px] min-w-[26px] shrink-0 items-center justify-center rounded-lg px-1 text-[11px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <PebbleIcon name="settings" size={STRIP_ICON} />
+          </button>
+        )}
       </div>
       {activeDrawer && path && (
         <div className="my-1 ml-2 mr-1 border-l border-[var(--border)] py-1 pl-2" data-folder-tool-drawer={activeDrawer}>

@@ -713,7 +713,7 @@ function ProjectRow({
                 }
               }}
               placeholder={project.projectName}
-              className="mt-2 w-full text-[11px] px-2 py-1 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-50"
+              className="mt-2 w-full text-[11px] px-2 py-1 rounded bg-[var(--surface-inset)] border border-[var(--control-border)] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)] disabled:opacity-50"
               style={{ fontFamily: '"Geist Mono", monospace' }}
             />
           </>

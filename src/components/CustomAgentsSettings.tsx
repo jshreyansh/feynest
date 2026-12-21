@@ -1,3 +1,4 @@
+import { Dropdown, Checkbox } from "./ui/parts";
 import { useEffect, useMemo, useState } from "react";
 import {
   CUSTOM_AGENT_PRESETS,
@@ -24,7 +25,7 @@ const ghostBtnCls =
   "rounded-md border border-[var(--border)] px-2.5 py-1 text-[11.5px] text-[var(--text-secondary)] transition-colors duration-quick hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40";
 
 const dangerTextBtnCls =
-  "text-[11.5px] text-[var(--text-metadata)] transition-colors duration-quick hover:text-[var(--danger,#e5484d)]";
+  "text-[11.5px] text-[var(--text-metadata)] transition-colors duration-quick hover:text-[var(--status-err-ink)]";
 
 function parseEnvText(text: string): { env?: Record<string, string>; error?: string } {
   const lines = text.split(/\r?\n/);
@@ -367,35 +368,21 @@ export function CustomAgentsSettings() {
             <div className="grid grid-cols-2 gap-2.5">
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--text-metadata)]">Starter template</span>
-                <select
-                  className={selectCls}
-                  value={draft.presetId}
-                  onChange={(e) => setDraft(draftFromPreset(e.target.value))}
-                >
-                  {CUSTOM_AGENT_PRESETS.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.label}
-                    </option>
-                  ))}
-                </select>
+                <Dropdown label={"CustomAgentsSettings draft presetId"} value={draft.presetId} onChange={(next) => setDraft(draftFromPreset(next))} options={[...(CUSTOM_AGENT_PRESETS.map((preset) => (
+                    ({value: preset.id, label: [(preset.label)].join(" ").trim()})
+                  )))]}  />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--text-metadata)]">Protocol</span>
-                <select
-                  className={selectCls}
-                  value={draft.protocol}
-                  onChange={(e) => {
-                    const protocol = e.target.value as CustomAgentProtocol;
+                <Dropdown label={"CustomAgentsSettings draft protocol"} value={draft.protocol} onChange={(next) => {
+                    const protocol = next as CustomAgentProtocol;
                     setDraft({
                       ...draft,
                       protocol,
                       supportsTerminal: protocol === "pty-only" ? true : draft.supportsTerminal,
                     });
-                  }}
-                >
-                  <option value="pty-only">Terminal CLI (Native PTY tile)</option>
-                  <option value="acp">ACP Server (Structured Chat over stdio)</option>
-                </select>
+                  }} options={[{value: "pty-only", label: ["Terminal CLI (Native PTY tile)"].join(" ").trim()},
+{value: "acp", label: ["ACP Server (Structured Chat over stdio)"].join(" ").trim()}]}  />
               </label>
             </div>
           )}
@@ -440,14 +427,8 @@ export function CustomAgentsSettings() {
 
           {draft.protocol === "acp" && (
             <div className="flex flex-col gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)]/30 p-2.5">
-              <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={draft.supportsTerminal}
-                  onChange={(e) => setDraft({ ...draft, supportsTerminal: e.target.checked })}
-                />
-                Also allow switching to interactive Native Terminal mode
-              </label>
+              <Checkbox checked={draft.supportsTerminal} onChange={(checked) => setDraft({ ...draft, supportsTerminal: checked })}  label={<>Also allow switching to interactive Native Terminal mode
+              </>} />
               {draft.supportsTerminal && (
                 <div className="grid grid-cols-2 gap-2.5">
                   <label className="flex flex-col gap-1">
@@ -526,7 +507,7 @@ export function CustomAgentsSettings() {
           </label>
 
           {draftError && (
-            <p className="text-[11.5px] text-[var(--danger,#e5484d)]">{draftError}</p>
+            <p className="text-[11.5px] text-[var(--status-err-ink)]">{draftError}</p>
           )}
 
           <div className="flex items-center justify-end gap-2">
@@ -579,10 +560,10 @@ export function CustomAgentsSettings() {
           />
 
           {registryError && (
-            <p className="text-[11.5px] text-[var(--danger,#e5484d)]">{registryError}</p>
+            <p className="text-[11.5px] text-[var(--status-err-ink)]">{registryError}</p>
           )}
           {installError && (
-            <p className="text-[11.5px] text-[var(--danger,#e5484d)]">{installError}</p>
+            <p className="text-[11.5px] text-[var(--status-err-ink)]">{installError}</p>
           )}
 
           {registryLoading && !registry ? (

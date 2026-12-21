@@ -474,17 +474,19 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
       data-connect-kind="browser"
       data-connect-id={card.id}
       data-browser-card={card.id}
-      className="absolute isolate rounded-lg border border-[var(--border)] bg-[var(--surface)] flex flex-col overflow-hidden"
+      className="absolute isolate border border-[var(--divider-strong)] bg-[var(--surface-pane)] flex flex-col overflow-hidden"
       style={
         projectedLayout ?? {
           left: card.x,
           top: card.y,
           width: card.w,
           height: card.h,
+          borderRadius: "var(--radius-tile)",
+          cornerShape: "squircle",
           boxShadow: "var(--shadow-elev-1)",
-          outline: isSelected ? "2px solid var(--accent)" : undefined,
+          outline: isSelected ? "2px solid var(--focus-ring)" : undefined,
           outlineOffset: isSelected ? -2 : undefined,
-        }
+        } as React.CSSProperties
       }
       // Bubble phase, not capture: a capture-phase stop here would block
       // the event from ever reaching descendants' own onMouseDown

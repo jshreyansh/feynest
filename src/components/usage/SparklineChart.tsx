@@ -148,7 +148,7 @@ function SparklineTooltip({
   return createPortal(
     <div
       ref={tooltipRef}
-      className="fixed z-[9999] pointer-events-none usage-tooltip-enter"
+      className="fixed z-[var(--z-tooltip)] pointer-events-none usage-tooltip-enter"
       style={{
         bottom: window.innerHeight - containerRect.top + 6,
         left: barCenterX,

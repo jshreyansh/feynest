@@ -82,7 +82,7 @@ export function TagManager({
   return (
     <div
       ref={ref}
-      className="fixed z-[100] w-[260px] rounded-md border border-[var(--border)] bg-[var(--surface)] shadow-xl p-3"
+      className="fixed z-[var(--z-inspector)] w-[260px] rounded-md border border-[var(--divider-strong)] bg-[var(--surface-pane)] shadow-[var(--shadow-elev-2)] p-3"
       style={{ left: clientX, top: clientY }}
     >
       <div className="text-xs font-semibold text-[var(--text-primary)] mb-2">
@@ -151,12 +151,13 @@ export function TagManager({
               submitDraft();
             }
           }}
-          className="flex-1 px-2 py-1 text-[11px] rounded bg-[var(--background)] border border-[var(--border)] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+          className="flex-1 px-2 py-1 text-[11px] rounded bg-[var(--surface-inset)] border border-[var(--control-border)] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
         />
         <button
           type="button"
           onClick={submitDraft}
-          className="px-2 py-1 text-[11px] rounded bg-[var(--button-bg)] hover:bg-[var(--button-bg-hover)] text-[var(--button-text)]"
+          className="tc-btn"
+          data-tone="neutral"
         >
           Add
         </button>

@@ -39,7 +39,7 @@ export function ManagerSetupCard() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-y-0 right-0 z-[60] flex items-center justify-center"
+      className="pointer-events-none fixed inset-y-0 right-0 z-[var(--z-chrome)] flex items-center justify-center"
       style={{ left: LEFT_RAIL_WIDTH + CHROME_INSET * 2 }}
     >
       <div

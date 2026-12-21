@@ -650,7 +650,7 @@ export function ComposerBar() {
   return (
     <div
       ref={wrapperRef}
-      className="fixed bottom-4 z-[90] pointer-events-none flex justify-center px-4"
+      className="fixed bottom-4 z-[calc(var(--z-chrome)+10)] pointer-events-none flex justify-center px-4"
       style={{ left: composerLeft, right: composerRight }}
     >
       <div

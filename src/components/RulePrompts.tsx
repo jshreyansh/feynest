@@ -16,7 +16,7 @@ export function RulePrompts() {
     <div
       role="alertdialog"
       aria-label={t.rule_prompt_title}
-      className="tc-float fixed z-[120] w-[340px] p-3 flex flex-col gap-2"
+      className="tc-float fixed z-[calc(var(--z-chrome)+20)] w-[340px] p-3 flex flex-col gap-2"
       style={{
         right: "max(16px, env(safe-area-inset-right, 0px))",
         bottom: 96,

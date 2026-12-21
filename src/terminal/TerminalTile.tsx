@@ -891,12 +891,15 @@ export function TerminalTile({
       onDragOver={handleTileDragOver}
       onDragLeave={handleTileDragLeave}
       onDrop={handleTileDrop}
-      className="terminal-tile rounded-md border border-[var(--border)] bg-[var(--surface)] overflow-hidden flex flex-col h-full w-full"
+      className="terminal-tile border border-[var(--divider-strong)] bg-[var(--surface-pane)] overflow-hidden flex flex-col h-full w-full"
       style={{
         width: width,
         height: terminal.minimized ? "auto" : height,
+        borderRadius: "var(--radius-tile)",
+        cornerShape: "squircle",
+        boxShadow: "var(--shadow-elev-1)",
         outline: "none",
-      }}
+      } as React.CSSProperties}
       onClick={(e) => {
         e.stopPropagation();
         if (isOverviewMode) {
@@ -925,7 +928,7 @@ export function TerminalTile({
       onWheel={(e) => e.stopPropagation()}
     >
       <div
-        className="tc-tile-header @container relative flex items-center gap-1.5 px-2.5 py-2 select-none shrink-0"
+        className="tc-tile-header @container relative flex h-[var(--tile-header-height)] items-center gap-1.5 px-3 select-none shrink-0"
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();

@@ -106,7 +106,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
       ref={ref}
       role="menu"
       aria-label={t.context_menu_aria_label}
-      className="tc-menu fixed z-[100] w-max min-w-[180px] max-w-[300px] border border-[var(--border)] p-1 shadow-lg"
+      className="tc-menu fixed z-[var(--z-menu)] w-max min-w-[180px] max-w-[300px] border border-[var(--divider-strong)] p-1 shadow-[var(--shadow-elev-2)]"
       // Overlay glass: nearly solid, since it sits over other glass.
       style={{
         left: pos.x,

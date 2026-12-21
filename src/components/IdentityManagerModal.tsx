@@ -7,6 +7,7 @@ import {
   useIdentityStore,
 } from "../stores/identityStore";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
+import { Checkbox } from "./ui/parts";
 import { addConnectedBrowserCardToScene } from "../actions/sceneCardActions";
 import type {
   ConnectedBrowserConnection,
@@ -188,7 +189,7 @@ function ImportResultSummary({ result }: { result?: BrowserProfileImportResult }
   const setAgentAllowed = useIdentityStore((s) => s.setAgentAllowed);
   if (!result) return null;
   if (result.status === "failed") {
-    return <div className="tc-timestamp mt-1" style={{ color: "var(--danger)" }}>{result.error} — retry available</div>;
+    return <div className="tc-timestamp mt-1" style={{ color: "var(--status-err-ink)" }}>{result.error} — retry available</div>;
   }
   const cookies = result.identity.provenance.categories.cookies;
   const registered = identities[result.identity.id];
@@ -504,7 +505,7 @@ export function IdentityManagerModal() {
         role="dialog"
         aria-modal="true"
         aria-label={t["identity.manager.title"]}
-        className="fixed inset-0 z-[1000] flex items-center justify-center bg-[var(--scrim)] tc-enter-fade-up"
+        className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--scrim)] tc-enter-fade-up"
         onClick={() => {
           if (!editingId) closeManager();
         }}
@@ -770,12 +771,17 @@ export function IdentityManagerModal() {
                       className="flex items-center gap-2 rounded-md border border-[var(--border)] px-2.5 py-2"
                       style={{ background: "var(--bg)" }}
                     >
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${profile.name}`}
+                      <Checkbox
                         checked={selectedProfileIds.includes(profile.profileId)}
                         disabled={importing}
-                        onChange={(event) => setSelectedProfileIds((current) => event.target.checked ? [...current, profile.profileId] : current.filter((id) => id !== profile.profileId))}
+                        onChange={(checked) =>
+                          setSelectedProfileIds((current) =>
+                            checked
+                              ? [...current, profile.profileId]
+                              : current.filter((id) => id !== profile.profileId),
+                          )
+                        }
+                        label={<span className="sr-only">{`Select ${profile.name}`}</span>}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="tc-ui truncate" style={{ color: "var(--text-primary)" }}>

@@ -1,3 +1,4 @@
+import { Dropdown } from "./ui/parts";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Eye, Folder, GitBranch, Monitor, Search, User, X } from "lucide-react";
 import type { CuratorReviews, CuratorSetupStatus } from "../../shared/curator";
@@ -636,17 +637,11 @@ export function MemoryView({ target, initialHistory = false }: { target: MemoryV
           {view === "notes" && !searching && (
             <label className="mp-seen" data-on={!!picked || undefined}>
               <Eye size={14} strokeWidth={1.7} aria-hidden="true" />
-              <select value={focus.agentId ?? ""} onChange={(e) => pickAgent(e.target.value || null)} aria-label={w.seen}>
-                <option value="">{w.seen}</option>
-                {agents.map((a) => {
+              <Dropdown value={focus.agentId ?? ""} onChange={(value) => pickAgent(value || null)} label={w.seen}
+                options={[{ value: "", label: w.seen }, ...agents.map((a) => {
                   const b = briefs[a.id];
-                  return (
-                    <option key={a.id} value={a.id}>
-                      {b ? w.agentOption(`${a.name} (${cliName(a.type)})`, when(b.at)) : w.agentNoBrief(`${a.name} (${cliName(a.type)})`)}
-                    </option>
-                  );
-                })}
-              </select>
+                  return { value: a.id, label: b ? w.agentOption(`${a.name} (${cliName(a.type)})`, when(b.at)) : w.agentNoBrief(`${a.name} (${cliName(a.type)})`) };
+                })]} />
               {picked && (
                 <button type="button" className="mp-seen-x" aria-label={w.stopShowing} title={w.stopShowing} onClick={() => focus.setAgent(null)}>
                   <X size={12} strokeWidth={1.8} />

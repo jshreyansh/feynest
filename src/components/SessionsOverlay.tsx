@@ -70,7 +70,7 @@ export function SessionsOverlay() {
 
   return (
     <div
-      className="tc-float fixed z-[55] flex flex-col overflow-hidden usage-overlay-enter"
+      className="tc-pane fixed z-[var(--z-pane)] flex flex-col overflow-hidden usage-overlay-enter"
       style={{
         top: CHROME_TOP,
         left: leftInset,

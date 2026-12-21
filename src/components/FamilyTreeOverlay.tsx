@@ -275,7 +275,7 @@ export function FamilyTreeOverlay() {
       style={{
         left: clampedX,
         top: clampedY,
-        zIndex: 120,
+        zIndex: "calc(var(--z-chrome) + 20)",
         minWidth: 180,
         maxWidth: 260,
         maxHeight: `calc(100vh - ${TITLE_STRIP_CSS} - ${OVERLAY_MARGIN * 2}px)`,

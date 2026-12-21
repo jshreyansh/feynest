@@ -138,7 +138,7 @@ export function ChatPlacementMenu({
             ref={menuRef}
             role="menu"
             aria-label={t.chat_more}
-            className="tc-float tc-enter-fade-down fixed z-[1000] w-[252px] p-1.5"
+            className="tc-float tc-enter-fade-down fixed z-[var(--z-menu)] w-[252px] p-1.5"
             style={{ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.right - 252, window.innerWidth - 260)), borderRadius: 12 }}
           >
             {mode && <div className="tc-eyebrow px-2.5 pb-1 pt-0.5">{t.workdesk_view_as}</div>}

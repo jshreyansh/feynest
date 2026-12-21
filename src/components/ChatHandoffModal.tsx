@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Checkbox } from "./ui/parts";
 import { ArrowRight, ArrowRightLeft, Check, ChevronDown, RotateCcw, Search, Sparkles, Terminal, X } from "lucide-react";
 import {
   buildHandoffBrief,
@@ -236,7 +237,7 @@ function ChatHandoffModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center p-4"
       style={{ backgroundColor: "var(--scrim)", backdropFilter: "blur(3px)" }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -246,7 +247,7 @@ function ChatHandoffModal({
         role="dialog"
         aria-modal="true"
         aria-label="Continue in another harness"
-        className="tc-float tc-enter-fade-up flex max-h-[86vh] w-full max-w-[568px] flex-col overflow-hidden"
+        className="tc-pane tc-enter-fade-up flex max-h-[86vh] w-full max-w-[568px] flex-col overflow-hidden"
         style={{
           borderRadius: 18,
           background: "color-mix(in srgb, var(--surface) 97%, var(--bg))",
@@ -474,15 +475,13 @@ function ChatHandoffModal({
 
           {/* Manager Seat Toggle */}
           {isManager && (
-            <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_65%,transparent)] px-3 py-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-hover)]">
-              <input
-                type="checkbox"
+            <div className="rounded-xl border border-[var(--divider-strong)] bg-[var(--surface-inset)] px-3 py-1.5">
+              <Checkbox
                 checked={takeOverManager}
-                onChange={(e) => setTakeOverManager(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                onChange={setTakeOverManager}
+                label="Take over the workdesk Manager seat"
               />
-              <span>Take over the workdesk Manager seat</span>
-            </label>
+            </div>
           )}
         </div>
 

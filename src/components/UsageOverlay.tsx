@@ -1,3 +1,4 @@
+import { Button } from "./ui/parts";
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useUsageStore } from "../stores/usageStore";
 import { Segmented } from "./ui/parts";
@@ -185,10 +186,10 @@ function SectionCard({
 }) {
   return (
     <div
-      className={`rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden ${className}`}
+      className={`rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden ${className}`}
     >
       {title && (
-        <div className="px-4 py-2.5 border-b border-[var(--border)] text-[13px] font-semibold text-[var(--text-primary)]">
+        <div className="px-4 py-2.5 border-b border-[var(--divider)] text-[13px] font-semibold text-[var(--text-primary)]">
           {title}
         </div>
       )}
@@ -242,7 +243,7 @@ function OverviewCard({
   children?: React.ReactNode;
 }) {
   return (
-    <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-4 py-4">
+    <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] px-4 py-4">
       <div className="text-[13px] font-semibold text-[var(--text-primary)]">{label}</div>
       <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-3">
         <div>
@@ -262,7 +263,7 @@ function OverviewCard({
         </div>
       </div>
       {children && (
-        <div className="mt-4 grid gap-x-5 gap-y-2 grid-cols-2 @[760px]:grid-cols-4 border-t border-[var(--border)] pt-3">
+        <div className="mt-4 grid gap-x-5 gap-y-2 grid-cols-2 @[760px]:grid-cols-4 border-t border-[var(--divider)] pt-3">
           {children}
         </div>
       )}
@@ -319,7 +320,7 @@ function UsageRangeDashboard({
       </OverviewCard>
 
       {!hasUsage ? (
-        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-8 text-center tc-caption tc-color-secondary font-medium">
+        <div className="rounded-lg border border-[var(--divider)] bg-[var(--surface-card)] px-4 py-8 text-center tc-caption tc-color-secondary font-medium">
           {t.usage_no_data}
         </div>
       ) : (
@@ -581,7 +582,7 @@ export function UsageView() {
   return (
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
       {/* Unified 48px Secondary Toolbar Strip — aligned with Tasks & Memory */}
-      <div className="flex min-h-[48px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2">
+      <div className="flex min-h-[48px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--divider)] px-4 py-2">
         <Segmented
           label="Usage views"
           value={activeTab}
@@ -623,26 +624,26 @@ export function UsageView() {
         <span className="flex-1" />
         <LoginButton />
         {activeTab !== "history" && <InsightsButton toolbar />}
-        <button
+        <Button
           type="button"
           onClick={() => {
             setExportInitialFormat("markdown");
             setExportOpen(true);
           }}
-          className="tc-tk-btn cursor-pointer"
+          className=""
         >
           Export
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           onClick={() => {
             useSettingsModalStore.getState().openSettings("agent");
           }}
-          className="tc-tk-btn cursor-pointer"
+          className=""
           data-strong="true"
         >
           Manage sign-ins
-        </button>
+        </Button>
       </div>
 
       {/* Scrollable Body */}
@@ -740,7 +741,7 @@ export function UsageView() {
               spark.
             */
             <div key={animKey} className="flex flex-col gap-5">
-              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-4">
+              <div className="rounded-lg border border-[var(--divider)] bg-[var(--surface-card)] px-4 py-4">
                 <div className="tc-eyebrow tc-mono tc-color-secondary">{labelToday}</div>
                 <div className="mt-2 tc-stat-xl">
                   {fmtCost(activeSummary.totalCost)}

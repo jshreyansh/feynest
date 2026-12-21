@@ -85,7 +85,7 @@ export function PaneFrame({
     return (
       <button
         type="button"
-        className="tc-pane-enter tc-float fixed z-50 flex flex-col items-center gap-3 pt-3 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        className="tc-pane-enter tc-float fixed z-[var(--z-pane)] flex flex-col items-center gap-3 pt-3 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
         style={{ top: CHROME_TOP, left, height: CHROME_HEIGHT, width: PANE_ASIDE_WIDTH, borderRadius: 14, transition: transitions.join(", ") || undefined }}
         onClick={() => usePaneStore.getState().setAside(false)}
         title={t.pane_bring_back(title)}
@@ -105,7 +105,7 @@ export function PaneFrame({
     <div
       role="dialog"
       aria-label={label}
-      className="tc-pane-enter tc-float fixed z-50 flex flex-col overflow-hidden"
+      className="tc-pane-enter tc-pane fixed z-[var(--z-pane)] flex flex-col overflow-hidden"
       style={{ top: CHROME_TOP, left, height: CHROME_HEIGHT, width: layout.width, transition: transitions.join(", ") || undefined }}
     >
       {children}

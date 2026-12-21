@@ -181,7 +181,7 @@ function BriefPopover({ brief, anchor, terminalId, onClose }: { brief: LaunchBri
       ref={box}
       role="dialog"
       aria-label={t.mem_started_heading}
-      className="fixed z-[200] flex max-h-[min(520px,70vh)] w-[340px] flex-col overflow-hidden tc-sq-card border border-[var(--border)] bg-[var(--surface)]"
+      className="fixed z-[calc(var(--z-chrome)+20)] flex max-h-[min(520px,70vh)] w-[340px] flex-col overflow-hidden tc-sq-card border border-[var(--divider-strong)] bg-[var(--surface-pane)]"
       style={{ left: at.left, top: at.top, boxShadow: "var(--shadow-elev-2)" }}
       onMouseDown={(e) => e.stopPropagation()}
     >

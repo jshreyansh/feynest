@@ -1,6 +1,7 @@
 import { totalChatUsage } from "../../../shared/chat-usage";
 import { suggestCompaction } from "../../../shared/chat-context";
 import { useEffect, useRef, useState } from "react";
+import { Dropdown } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
 import type { ChatAttachmentInfo, PlanStep } from "../../../shared/chat-events";
@@ -248,17 +249,22 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
         <span className="tc-eyebrow">{t.chat_context_policy}</span>
         <button type="button" className="tc-rail-btn h-7 px-1.5 text-[12px] text-[var(--text-primary)]" disabled={requesting || blocked || compacting}
           title={compacting ? t.chat_compacting : blocked ? t.chat_compact_wait : t.chat_compact_hint} aria-label={t.chat_compact} onClick={() => void compact()}>{compacting ? t.chat_compacting : t.chat_compact}</button>
-        <select aria-label={t.chat_context_policy} title={t.chat_context_policy_hint} className="h-7 w-full bg-[var(--bg)] text-[12px] text-[var(--text-secondary)]" value={transcript.contextPolicy.mode === "suggest" ? "suggest" : String(transcript.contextPolicy.threshold)}
-          onChange={async (e) => {
-            const value = e.currentTarget.value;
+        <Dropdown
+          label={t.chat_context_policy}
+          value={transcript.contextPolicy.mode === "suggest" ? "suggest" : String(transcript.contextPolicy.threshold)}
+          options={[
+            { value: "suggest", label: t.chat_context_suggest_only },
+            ...[...new Set([150000, 200000, 300000, 500000, transcript.contextPolicy.threshold])]
+              .sort((a, b) => a - b)
+              .map((n) => ({ value: String(n), label: `${t.chat_context_auto} · ${n / 1000}k` })),
+          ]}
+          onChange={async (value) => {
             try {
               const result = await window.feynest.chat.configureContext(terminalId, { mode: value === "suggest" ? "suggest" : "auto", threshold: value === "suggest" ? transcript.contextPolicy.threshold : Number(value) });
               if (!result.ok) useNotificationStore.getState().notify("warn", result.reason ?? t.chat_compact_failed);
             } catch (error) { useNotificationStore.getState().notify("warn", String(error)); }
-          }}>
-          <option value="suggest">{t.chat_context_suggest_only}</option>
-          {[...new Set([150000, 200000, 300000, 500000, transcript.contextPolicy.threshold])].sort((a, b) => a - b).map((n) => <option key={n} value={String(n)}>{t.chat_context_auto} · {n / 1000}k</option>)}
-        </select>
+          }}
+        />
         <span className="text-[11px] leading-snug text-[var(--text-muted)]">{t.chat_context_policy_hint}</span>
         {transcript.compaction?.status === "failed" && <span className="text-[11px] text-[var(--amber)]" role="status">{transcript.compaction.error ?? t.chat_compact_failed}</span>}
       </div>}

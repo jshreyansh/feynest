@@ -67,10 +67,10 @@ export const XTERM_THEMES: Record<Theme, ITheme> = {
     brightWhite: "#f0eeeb",
   },
   light: {
-    background: "#eae8e4",
+    background: "#f5f4f0",
     foreground: "#1c1917",
     cursor: "#1c1917",
-    cursorAccent: "#eae8e4",
+    cursorAccent: "#f5f4f0",
     selectionBackground: "rgba(68, 64, 60, 0.18)",
     black: "#44403c",
     red: "#b91c1c",

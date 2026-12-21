@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Dropdown } from "../components/ui/parts";
+import { createPortal } from "react-dom";
+import { ArrowLeftRight, ArrowRight, ArrowUpRight, Check, Plus, X } from "lucide-react";
+import { Dropdown, Segmented } from "../components/ui/parts";
+import { useDismissLayer } from "../components/ui/dismissStack";
 import {
   defaultConnectionType,
   isTwoWay,
@@ -64,7 +67,7 @@ interface Props {
 const VIEWPORT_MARGIN = 8;
 
 const ROW =
-  "w-full px-3 py-1.5 text-left text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] disabled:opacity-40 disabled:hover:bg-transparent transition-colors duration-quick";
+  "w-full px-3 py-1.5 text-left text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--fill-hover)] disabled:opacity-45 disabled:hover:bg-transparent transition-colors duration-quick rounded-[var(--radius-ctrl)]";
 
 export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, onClose }: Props) {
   const t = useT();
@@ -110,27 +113,16 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
     setPos({ x: nx, y: ny });
   }, [x, y]);
 
-  // Capture phase, for the same reason ContextMenu does it: React Flow's pane
-  // handlers call stopPropagation, which would leave this stuck open.
-  useEffect(() => {
-    const handler = (event: MouseEvent) => {
-      const target = event.target;
-      if (ref.current && !(target instanceof Node && ref.current.contains(target))) onClose();
-    };
-    window.addEventListener("mousedown", handler, true);
-    return () => window.removeEventListener("mousedown", handler, true);
-  }, [onClose]);
-
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
-  }, [onClose]);
+  // Shared dismissStack registration: Escape closes only the topmost layer
+  // and clicking inside a portaled Dropdown opened from WirePanel will never
+  // dismiss WirePanel.
+  useDismissLayer({
+    open: true,
+    onDismiss: onClose,
+    containerRef: ref,
+    dismissOnOutsideClick: true,
+    dismissOnEscape: true,
+  });
 
   // Typed purpose is saved when the panel goes away by any route, so
   // clicking off it never loses what was written.
@@ -205,24 +197,34 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
   const backwardLine =
     plain || !twoWay ? null : describe(toName, fromName, backward, toRole, sends.some((s) => s.from === connection.to));
 
-  return (
+  return createPortal(
     <div
       ref={ref}
       data-scene-box-select-block
       role="dialog"
       aria-label={t.connection_panel_aria}
-      className="fixed z-[100] py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] shadow-lg"
-      style={{ left: pos.x, top: pos.y, width: 290, fontFamily: '"Geist Mono", monospace' }}
+      className="tc-float fixed z-[var(--z-inspector)] max-h-[min(560px,80vh)] overflow-y-auto py-1.5"
+      style={{
+        left: pos.x,
+        top: pos.y,
+        width: 304,
+        borderRadius: 18,
+        fontFamily: "var(--font-sans)",
+      }}
       onMouseDown={(event) => event.stopPropagation()}
     >
       <div
-        className="px-3 pt-1 pb-1.5 border-b border-[var(--border)] text-[11px] text-[var(--text-muted)] truncate"
+        className="flex items-center gap-1.5 px-3.5 pb-2 pt-1 border-b border-[var(--divider)] text-[12px] font-medium text-[var(--text-primary)]"
         title={`${fromName} ${twoWay ? "⇄" : "→"} ${toName}`}
       >
-        {fromName} <span className="text-[var(--accent)]">{twoWay ? "⇄" : "→"}</span> {toName}
+        <span className="min-w-0 truncate">{fromName}</span>
+        <span className="shrink-0 text-[var(--text-muted)]" aria-hidden="true">
+          {twoWay ? <ArrowLeftRight size={13} strokeWidth={1.8} /> : <ArrowRight size={13} strokeWidth={1.8} />}
+        </span>
+        <span className="min-w-0 truncate">{toName}</span>
       </div>
 
-      <div className="px-3 py-2 text-[11px] leading-snug text-[var(--text-secondary)] flex flex-col gap-1" data-testid="wire-does">
+      <div className="px-3.5 py-2 text-[12px] leading-snug text-[var(--text-secondary)] flex flex-col gap-1" data-testid="wire-does">
         {plain ? (
           <span className="text-[var(--text-muted)]">{t.connection_plain_note}</span>
         ) : (
@@ -233,8 +235,8 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
         )}
       </div>
 
-      <label className="block px-3 pb-2">
-        <span className="tc-eyebrow block mb-1">
+      <label className="block px-3.5 pb-2.5">
+        <span className="tc-eyebrow block mb-1.5">
           {t.connection_purpose_label}
         </span>
         <input
@@ -242,8 +244,8 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
           maxLength={MAX_WIRE_PURPOSE_LENGTH}
           placeholder={t.connection_purpose_placeholder}
           aria-label={t.connection_purpose_label}
-          className="w-full bg-transparent border-b border-[var(--accent)]/40 outline-none text-[12px] py-1"
-          style={{ color: "var(--text-primary)" }}
+          className="tc-input"
+          data-size="sm"
           onChange={(event) => setPurpose(event.target.value.slice(0, MAX_WIRE_PURPOSE_LENGTH))}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -254,32 +256,53 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
         />
       </label>
 
-      <Segmented
-        options={[
-          { key: "live", label: t.connection_live, active: !plain, onPick: () => setConnectionPlainInScene(connection.id, false) },
-          { key: "plain", label: t.connection_plain, active: plain, onPick: () => setConnectionPlainInScene(connection.id, true) },
-        ]}
-      />
+      <div className="px-3.5 pb-2">
+        <Segmented
+          as="radio"
+          fill
+          label={t.connection_panel_aria}
+          value={plain ? "plain" : "live"}
+          options={[
+            { value: "live", label: t.connection_live },
+            { value: "plain", label: t.connection_plain },
+          ]}
+          onChange={(next) => setConnectionPlainInScene(connection.id, next === "plain")}
+        />
+      </div>
 
       {!plain && browserHead && (
-        <Segmented
-          options={[
-            { key: "drive", label: t.connection_access_drive, active: !readOnly, onPick: () => setConnectionBrowserAccessInScene(connection.id, "drive") },
-            { key: "read", label: t.connection_access_read, active: readOnly, onPick: () => setConnectionBrowserAccessInScene(connection.id, "read") },
-          ]}
-        />
+        <div className="px-3.5 pb-2">
+          <Segmented
+            as="radio"
+            fill
+            label="Browser access"
+            value={readOnly ? "read" : "drive"}
+            options={[
+              { value: "drive", label: t.connection_access_drive },
+              { value: "read", label: t.connection_access_read },
+            ]}
+            onChange={(next) => setConnectionBrowserAccessInScene(connection.id, next)}
+          />
+        </div>
       )}
 
       {!plain && noteIntoAgent && (
         <>
-          <Segmented
-            options={[
-              { key: "send", label: t.connection_note_send, active: !reread, onPick: () => setConnectionNoteModeInScene(connection.id, "send") },
-              { key: "reread", label: t.connection_note_reread, active: reread, onPick: () => setConnectionNoteModeInScene(connection.id, "reread") },
-            ]}
-          />
+          <div className="px-3.5 pb-2">
+            <Segmented
+              as="radio"
+              fill
+              label="Note mode"
+              value={reread ? "reread" : "send"}
+              options={[
+                { value: "send", label: t.connection_note_send },
+                { value: "reread", label: t.connection_note_reread },
+              ]}
+              onChange={(next) => setConnectionNoteModeInScene(connection.id, next)}
+            />
+          </div>
           {reread && (
-            <div className="px-3 pb-2 -mt-1 text-[10px] leading-snug text-[var(--text-muted)]">
+            <div className="px-3.5 pb-2 -mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
               {t.connection_note_reread_hint}
             </div>
           )}
@@ -287,8 +310,8 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
       )}
 
       {!plain && agentToAgent && (
-        <div className="px-3 pb-2 flex flex-col gap-1.5">
-          <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+        <div className="px-3.5 pb-2 flex flex-col gap-1.5">
+          <label className="flex items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
             <span>{t.connection_role_label.replace("{other}", toName)}</span>
             <Dropdown
               label={t.connection_role_label.replace("{other}", toName)}
@@ -302,15 +325,21 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
       )}
       {!plain && agentToAgent && (
         <>
-          <Segmented
-            options={(["off", "auto", "always"] as const).map((mode) => ({
-              key: mode,
-              label: mode === "off" ? t.connection_track_off : mode === "auto" ? t.connection_track_auto : t.connection_track_always,
-              active: tracking === mode,
-              onPick: () => setConnectionTrackingInScene(connection.id, mode),
-            }))}
-          />
-          <div className="px-3 pb-2 -mt-1 text-[10px] leading-snug text-[var(--text-muted)]">
+          <div className="px-3.5 pb-2">
+            <Segmented
+              as="radio"
+              fill
+              label={t.connection_track_label}
+              value={tracking}
+              options={[
+                { value: "off", label: t.connection_track_off },
+                { value: "auto", label: t.connection_track_auto },
+                { value: "always", label: t.connection_track_always },
+              ]}
+              onChange={(mode) => setConnectionTrackingInScene(connection.id, mode)}
+            />
+          </div>
+          <div className="px-3.5 pb-2 -mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
             {(tracking === "auto"
               ? t.connection_track_hint_auto
               : tracking === "always"
@@ -322,39 +351,41 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
       )}
 
       {!plain && replyRule && (
-        <button
-          type="button"
-          role="menuitemcheckbox"
-          aria-checked={type === replyRule}
-          className={ROW}
-          onClick={() =>
-            setConnectionTypeInScene(
-              connection.id,
-              type === replyRule
-                ? defaultConnectionType(connection.from.kind, connection.to.kind)
-                : replyRule,
-            )
-          }
-        >
-          <span className="flex items-center justify-between gap-3">
-            <span>{replyRule === "sends-replies-to" ? t.connection_reply_rule_browser : t.connection_reply_rule_note}</span>
-            <span className={type === replyRule ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}>
-              {type === replyRule ? "●" : "○"}
+        <div className="px-1.5">
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={type === replyRule}
+            className={ROW}
+            onClick={() =>
+              setConnectionTypeInScene(
+                connection.id,
+                type === replyRule
+                  ? defaultConnectionType(connection.from.kind, connection.to.kind)
+                  : replyRule,
+              )
+            }
+          >
+            <span className="flex items-center justify-between gap-3">
+              <span>{replyRule === "sends-replies-to" ? t.connection_reply_rule_browser : t.connection_reply_rule_note}</span>
+              <span className={type === replyRule ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}>
+                {type === replyRule ? <Check size={13} strokeWidth={2.2} aria-hidden="true" /> : null}
+              </span>
             </span>
-          </span>
-        </button>
+          </button>
+        </div>
       )}
 
       {(rules.length > 0 || offered.length > 0) && (
-        <div className="mt-1 pt-1 border-t border-[var(--border)]" data-testid="wire-rules">
-          <div className="tc-eyebrow px-3 pt-1">
+        <div className="mt-1 pt-1.5 border-t border-[var(--divider)]" data-testid="wire-rules">
+          <div className="tc-eyebrow px-3.5 pb-1">
             {t.connection_rules_heading}
           </div>
           {rules.map((rule) => (
-            <div key={rule.id} className="px-3 py-1.5 flex items-start justify-between gap-2 text-[12px]">
+            <div key={rule.id} className="px-3.5 py-1.5 flex items-start justify-between gap-2 text-[12px]">
               <span className="text-[var(--text-secondary)] leading-snug">
                 {ruleSentence(rule.when, rule.at)}
-                <span className="block text-[10px] text-[var(--text-muted)]">
+                <span className="block text-[11px] text-[var(--text-muted)]">
                   {rule.consent === "always" ? t.connection_rule_always : t.connection_rule_asks}
                 </span>
               </span>
@@ -362,50 +393,54 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
                 type="button"
                 aria-label={t.connection_rule_remove}
                 title={t.connection_rule_remove}
-                className="text-[var(--text-muted)] hover:text-[var(--red)] px-1"
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-ctrl)] text-[var(--text-muted)] hover:bg-[var(--status-err-soft)] hover:text-[var(--status-err-ink)]"
                 onClick={() => removeRuleInScene(connection.id, rule.id)}
               >
-                ×
+                <X size={12} strokeWidth={1.8} aria-hidden="true" />
               </button>
             </div>
           ))}
           {offered.map((o) => (
-            <button
-              key={`${o.when}:${o.at}`}
-              type="button"
-              className={ROW}
-              onClick={() => addRuleInScene(connection.id, o.when, o.at)}
-            >
-              + {ruleSentence(o.when, o.at)}
-            </button>
+            <div key={`${o.when}:${o.at}`} className="px-1.5">
+              <button
+                type="button"
+                className={`${ROW} flex items-center gap-1.5`}
+                onClick={() => addRuleInScene(connection.id, o.when, o.at)}
+              >
+                <Plus size={12} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                <span className="min-w-0 truncate">{ruleSentence(o.when, o.at)}</span>
+              </button>
+            </div>
           ))}
         </div>
       )}
 
       {sends.length > 0 && (
-        <div className="mt-1 pt-1 border-t border-[var(--border)]">
-          <div className="tc-eyebrow px-3 pt-1">
+        <div className="mt-1 pt-1.5 border-t border-[var(--divider)]">
+          <div className="tc-eyebrow px-3.5 pb-1">
             {t.connection_send_heading}
           </div>
           {sends.map(({ from, other, payload }) => {
             const toBrowser = (from === connection.from ? toRole : fromRole) === "browser";
             return (
-              <button
-                key={`${from.kind}:${from.id}:${payload}`}
-                type="button"
-                className={ROW}
-                disabled={sending}
-                onClick={() => void send(from, other, payload)}
-              >
-                ↗ {sendLabel(payload, other, toBrowser)}
-              </button>
+              <div key={`${from.kind}:${from.id}:${payload}`} className="px-1.5">
+                <button
+                  type="button"
+                  className={`${ROW} flex items-center gap-1.5`}
+                  disabled={sending}
+                  onClick={() => void send(from, other, payload)}
+                >
+                  <ArrowUpRight size={12} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{sendLabel(payload, other, toBrowser)}</span>
+                </button>
+              </div>
             );
           })}
           {sendStatus && (
             <div
               role="status"
-              className={`px-3 pb-1.5 text-[11px] leading-snug ${
-                sendStatus.tone === "error" ? "text-[var(--red)]" : "text-[var(--text-muted)]"
+              className={`px-3.5 pb-1.5 pt-1 text-[11px] leading-snug ${
+                sendStatus.tone === "error" ? "text-[var(--status-err-ink)]" : "text-[var(--status-ok-ink)]"
               }`}
             >
               {sendStatus.text}
@@ -414,17 +449,18 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
         </div>
       )}
 
-      <div className="mt-1 pt-1 border-t border-[var(--border)]">
+      <div className="mt-1 pt-1.5 border-t border-[var(--divider)] px-1.5">
         <button
           type="button"
-          className={ROW}
+          className={`${ROW} flex items-center gap-1.5`}
           disabled={twoWay}
           onClick={() => {
             flipConnectionInScene(connection.id);
             onClose();
           }}
         >
-          ⇆ {t.connection_flip}
+          <ArrowLeftRight size={12} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+          <span>{t.connection_flip}</span>
         </button>
         {bothStart && (
           <button
@@ -435,9 +471,12 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
             onClick={() => setConnectionTwoWayInScene(connection.id, !twoWay)}
           >
             <span className="flex items-center justify-between gap-3">
-              <span>⇄ {t.connection_two_way}</span>
-              <span className={twoWay ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}>
-                {twoWay ? "●" : "○"}
+              <span className="flex items-center gap-1.5">
+                <ArrowLeftRight size={12} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                <span>{t.connection_two_way}</span>
+              </span>
+              <span className={twoWay ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}>
+                {twoWay ? <Check size={13} strokeWidth={2.2} aria-hidden="true" /> : null}
               </span>
             </span>
           </button>
@@ -445,7 +484,7 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
       </div>
 
       {recent.length > 0 && (
-        <div className="mt-1 pt-1 border-t border-[var(--border)] px-3 py-1">
+        <div className="mt-1 pt-1.5 border-t border-[var(--divider)] px-3.5 py-1">
           <div className="tc-eyebrow mb-1">
             {t.connection_recent_heading}
           </div>
@@ -454,7 +493,7 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
               <span className="text-[var(--text-muted)]">
                 {nameOf(message.source)} → {nameOf(message.target)}:
               </span>{" "}
-              <span className={message.status === "failed" ? "text-[var(--red)]" : "text-[var(--text-secondary)]"}>
+              <span className={message.status === "failed" ? "text-[var(--status-err-ink)]" : "text-[var(--text-secondary)]"}>
                 {message.preview ?? "—"}
                 {message.status === "failed" ? ` · ${t.connection_message_failed}` : ""}
               </span>
@@ -462,33 +501,7 @@ export function WirePanel({ x, y, connection, fromName, toName, recent, nameOf, 
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-function Segmented({
-  options,
-}: {
-  options: Array<{ key: string; label: string; active: boolean; onPick: () => void }>;
-}) {
-  return (
-    <div className="px-3 pb-2 flex gap-1" role="radiogroup">
-      {options.map((option) => (
-        <button
-          key={option.key}
-          type="button"
-          role="radio"
-          aria-checked={option.active}
-          className={`flex-1 px-2 py-1 rounded text-[11px] border transition-colors duration-quick ${
-            option.active
-              ? "border-[var(--accent)]/60 text-[var(--accent)] bg-[var(--accent)]/10"
-              : "border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
-          onClick={option.onPick}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
+    </div>,
+    document.body,
   );
 }

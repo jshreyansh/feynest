@@ -89,12 +89,17 @@ function PlainFileTile({ data }: NodeProps<FileFlowNode>) {
       </>
     )}
     <div
-      className="flex h-full w-full flex-col overflow-hidden rounded-lg border bg-[var(--surface)]"
-      style={{ borderColor: "var(--border)", boxShadow: "var(--shadow-elev-1)" }}
+      className="flex h-full w-full flex-col overflow-hidden border bg-[var(--surface-pane)]"
+      style={{
+        borderColor: "var(--divider-strong)",
+        borderRadius: "var(--radius-tile)",
+        cornerShape: "squircle",
+        boxShadow: "var(--shadow-elev-1)",
+      } as React.CSSProperties}
       data-record-node={`file:${tile.id}`}
     >
       <div
-        className="@container flex h-[30px] flex-none items-center gap-2 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_35%,var(--surface))] pl-2.5 pr-1"
+        className="@container flex h-[var(--tile-header-height)] flex-none items-center gap-2 border-b border-[var(--divider)] bg-[var(--surface-card)] pl-3 pr-1.5"
         data-scene-box-select-block
         onDoubleClick={(e) => {
           e.stopPropagation();

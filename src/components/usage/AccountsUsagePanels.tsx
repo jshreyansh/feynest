@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { Dropdown, Checkbox } from "../ui/parts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -47,8 +49,8 @@ function formatMinutes(mins: number | null): string {
 }
 
 function barColor(pct: number): string {
-  if (pct >= 95) return "var(--red)";
-  if (pct >= 80) return "var(--amber)";
+  if (pct >= 95) return "var(--status-err-ink)";
+  if (pct >= 80) return "var(--status-warn-ink)";
   return "var(--accent)";
 }
 
@@ -62,7 +64,7 @@ function statusDotColor(status: AccountView["status"]): string {
     case "expired":
       return "var(--red, #e87272)";
     case "api_key_mode":
-      return "var(--usage-secondary, var(--cyan))";
+      return "var(--usage-secondary, var(--status-info-ink))";
     default:
       return "var(--text-muted)";
   }
@@ -144,8 +146,8 @@ export function AccountsHeadroomStrip({
   }
 
   return (
-    <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-[var(--border)]">
+    <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden">
+      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-[var(--divider)]">
         <span className="text-[13px] font-semibold text-[var(--text-primary)]">
           Connected sign-ins
         </span>
@@ -161,7 +163,7 @@ export function AccountsHeadroomStrip({
             void fetchAntigravityQuota();
           }}
           disabled={refreshing}
-          className="inline-flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
           title="Refresh sign-in status and quotas"
         >
           <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} />
@@ -183,7 +185,7 @@ export function AccountsHeadroomStrip({
               className={`rounded-[10px] border px-3 py-2.5 transition-colors ${
                 isSelected
                   ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_6%,var(--bg))]"
-                  : "border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-hover)]"
+                  : "border-[var(--divider)] bg-[var(--bg)] hover:border-[var(--divider-strong)]"
               }`}
             >
               <div className="flex items-start gap-2">
@@ -214,7 +216,7 @@ export function AccountsHeadroomStrip({
                       {harnessLabel(acct.harness)} · {acct.label}
                     </button>
                     {acct.planTier && (
-                      <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] border border-[var(--border)]">
+                      <span className="rounded bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] border border-[var(--divider)]">
                         {acct.planTier}
                       </span>
                     )}
@@ -250,7 +252,7 @@ export function AccountsHeadroomStrip({
                   <button
                     type="button"
                     onClick={() => void handleUseNext(acct)}
-                    className="shrink-0 rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                    className="shrink-0 rounded border border-[var(--divider)] bg-[var(--surface-card)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--divider-strong)] hover:text-[var(--text-primary)] cursor-pointer"
                     title="Set as default for new launches (running sessions stay bound)"
                   >
                     Use next
@@ -274,7 +276,7 @@ export function AccountsHeadroomStrip({
                           : ""}
                       </span>
                     </div>
-                    <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                    <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-card)]">
                       <div
                         className="h-full rounded-full transition-all"
                         style={{
@@ -294,7 +296,7 @@ export function AccountsHeadroomStrip({
                           : ""}
                       </span>
                     </div>
-                    <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                    <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-card)]">
                       <div
                         className="h-full rounded-full transition-all"
                         style={{
@@ -309,7 +311,7 @@ export function AccountsHeadroomStrip({
                       {acct.quota.groups.map((g) => (
                         <span
                           key={g.name}
-                          className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[9.5px] tc-mono text-[var(--text-muted)]"
+                          className="rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] tc-mono text-[var(--text-muted)]"
                           title={`${g.name}: 5h ${Math.round(g.fiveHour.utilization * 100)}% · 7d ${Math.round(g.sevenDay.utilization * 100)}%`}
                         >
                           {g.name.replace(/\s+models?$/i, "")}: {Math.round(g.fiveHour.utilization * 100)}% / {Math.round(g.sevenDay.utilization * 100)}%
@@ -334,7 +336,7 @@ export function AccountsHeadroomStrip({
           return (
             <div
               key={`ro:${ro.harness}`}
-              className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5"
+              className="rounded-[10px] border border-[var(--divider)] bg-[var(--bg)] px-3 py-2.5"
             >
               <div className="flex items-center gap-2">
                 {icon && (
@@ -348,7 +350,7 @@ export function AccountsHeadroomStrip({
                 <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
                   {ro.title}
                 </span>
-                <span className="ml-auto rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-muted)]">
+                <span className="ml-auto rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-muted)]">
                   {ro.badge}
                 </span>
               </div>
@@ -369,7 +371,7 @@ export function AccountsHeadroomStrip({
               className={`rounded-[10px] border px-3 py-2.5 transition-colors ${
                 isSelected
                   ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_6%,var(--bg))]"
-                  : "border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-hover)]"
+                  : "border-[var(--divider)] bg-[var(--bg)] hover:border-[var(--divider-strong)]"
               }`}
             >
               <div className="flex items-center gap-1.5">
@@ -380,7 +382,7 @@ export function AccountsHeadroomStrip({
                 >
                   {conn.name}
                 </button>
-                <span className="ml-auto rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-secondary)]">
+                <span className="ml-auto rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-secondary)]">
                   API · {conn.kind}
                 </span>
               </div>
@@ -473,7 +475,7 @@ export function AccountsAnalyticsView({
 
   if (loading && !analytics) {
     return (
-      <div className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-4 py-10 text-center text-[12.5px] text-[var(--text-secondary)]">
+      <div className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] px-4 py-10 text-center text-[12.5px] text-[var(--text-secondary)]">
         Analyzing multi-account usage…
       </div>
     );
@@ -481,7 +483,7 @@ export function AccountsAnalyticsView({
 
   if (!analytics) {
     return (
-      <div className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-4 py-10 text-center text-[12.5px] text-[var(--text-secondary)]">
+      <div className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] px-4 py-10 text-center text-[12.5px] text-[var(--text-secondary)]">
         {error ? `Analytics unavailable: ${error}` : "Analytics unavailable."}
       </div>
     );
@@ -492,7 +494,7 @@ export function AccountsAnalyticsView({
   return (
     <div className="flex flex-col gap-5">
       {/* Filters & KPI strip */}
-      <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-4 py-4">
+      <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] px-4 py-4">
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <span className="text-[13px] font-semibold text-[var(--text-primary)]">
             Analytics
@@ -512,19 +514,8 @@ export function AccountsAnalyticsView({
               <X size={11} />
             </button>
           )}
-          <select
-            value={selectedProjectPath ?? ""}
-            onChange={(e) => onSelectProjectPath(e.target.value || null)}
-            aria-label="Filter by project"
-            className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text-primary)]"
-          >
-            <option value="">All projects</option>
-            {projectOptions.map(([p, name]) => (
-              <option key={p} value={p}>
-                {name}
-              </option>
-            ))}
-          </select>
+          <Dropdown value={selectedProjectPath ?? ""} onChange={(value) => onSelectProjectPath(value || null)} label="Filter by project"
+            options={[{ value: "", label: "All projects" }, ...projectOptions.map(([p, name]) => ({ value: p, label: name }))]} />
         </div>
 
         <div className="grid grid-cols-2 @[640px]:grid-cols-3 @[960px]:grid-cols-6 gap-4">
@@ -596,8 +587,8 @@ export function AccountsAnalyticsView({
 
       {/* Time-to-Limit Forecasts */}
       {analytics.forecasts.length > 0 && (
-        <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-[var(--border)] text-[13px] font-semibold text-[var(--text-primary)]">
+        <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-[var(--divider)] text-[13px] font-semibold text-[var(--text-primary)]">
             Time-to-limit forecast
             <span className="ml-2 text-[12px] font-normal text-[var(--text-metadata)]">
               5h rolling pace
@@ -607,7 +598,7 @@ export function AccountsAnalyticsView({
             {analytics.forecasts.map((f: TimeToLimitForecast) => (
               <div
                 key={f.accountId}
-                className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5"
+                className="rounded-[10px] border border-[var(--divider)] bg-[var(--bg)] px-3 py-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
@@ -622,7 +613,7 @@ export function AccountsAnalyticsView({
                 </div>
                 <div className="mt-1.5 text-[11px] text-[var(--text-secondary)]">
                   {f.willExhaustBeforeReset ? (
-                    <span className="inline-flex items-center gap-1 text-[var(--amber)] font-medium">
+                    <span className="inline-flex items-center gap-1 text-[var(--status-warn-ink)] font-medium">
                       <AlertTriangle size={12} />
                       <span>
                         Limit in {formatMinutes(f.estimatedMinutesToLimit)} (resets in{" "}
@@ -648,20 +639,12 @@ export function AccountsAnalyticsView({
       )}
 
       {/* Breakdown by Sign-in / Connection */}
-      <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-[var(--border)]">
+      <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-[var(--divider)]">
           <span className="text-[13px] font-semibold text-[var(--text-primary)]">
             Usage by sign-in &amp; connection
           </span>
-          <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showRoi}
-              onChange={(e) => setShowRoi(e.target.checked)}
-              className="rounded border-[var(--border)]"
-            />
-            <span>Compare against my plan cost (optional)</span>
-          </label>
+          <Checkbox checked={showRoi} onChange={setShowRoi} label="Compare against my plan cost (optional)" />
         </div>
 
         {analytics.accounts.length === 0 ? (
@@ -669,7 +652,7 @@ export function AccountsAnalyticsView({
             No usage recorded in this date range.
           </div>
         ) : (
-          <div className="divide-y divide-[var(--border)]">
+          <div className="divide-y divide-[var(--divider)]">
             {analytics.accounts.map((a) => {
               const barPct = Math.max(2, Math.round((a.cost / maxAccountCost) * 100));
               const customPrice = Number(planPrices[a.accountId]);
@@ -689,7 +672,7 @@ export function AccountsAnalyticsView({
                         ? `${harnessLabel(a.harness)} · ${a.label}`
                         : a.label}
                     </button>
-                    <span className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[10px] tc-mono text-[var(--text-secondary)]">
+                    <span className="rounded border border-[var(--divider)] bg-[var(--bg)] px-1.5 py-0.5 text-[10px] tc-mono text-[var(--text-secondary)]">
                       {a.harness}
                     </span>
                     <span className="text-[10.5px] text-[var(--text-muted)]">
@@ -731,7 +714,7 @@ export function AccountsAnalyticsView({
                         onChange={(e) =>
                           setPlanPrices((prev) => ({ ...prev, [a.accountId]: e.target.value }))
                         }
-                        className="w-20 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] tc-mono text-[var(--text-primary)]"
+                        className="w-20 rounded border border-[var(--divider)] bg-[var(--bg)] px-2 py-0.5 text-[11px] tc-mono text-[var(--text-primary)]"
                       />
                       {hasPrice && (
                         <span className="tc-mono text-[var(--text-primary)]">
@@ -749,14 +732,14 @@ export function AccountsAnalyticsView({
 
       {/* Account x Project & Account x Model side by side */}
       <div className="grid grid-cols-1 @[900px]:grid-cols-2 gap-4">
-        <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-[var(--border)] text-[13px] font-semibold text-[var(--text-primary)]">
+        <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-[var(--divider)] text-[13px] font-semibold text-[var(--text-primary)]">
             Account × Project
           </div>
           {analytics.accountProjects.length === 0 ? (
             <div className="px-4 py-6 text-center tc-caption tc-color-secondary">No project data.</div>
           ) : (
-            <div className="divide-y divide-[var(--border)] max-h-[320px] overflow-y-auto">
+            <div className="divide-y divide-[var(--divider)] max-h-[320px] overflow-y-auto">
               {analytics.accountProjects.slice(0, 25).map((cell) => (
                 <div
                   key={`${cell.accountId}:${cell.projectPath}`}
@@ -784,14 +767,14 @@ export function AccountsAnalyticsView({
           )}
         </section>
 
-        <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-[var(--border)] text-[13px] font-semibold text-[var(--text-primary)]">
+        <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-[var(--divider)] text-[13px] font-semibold text-[var(--text-primary)]">
             Account × Model
           </div>
           {analytics.accountModels.length === 0 ? (
             <div className="px-4 py-6 text-center tc-caption tc-color-secondary">No model data.</div>
           ) : (
-            <div className="divide-y divide-[var(--border)] max-h-[320px] overflow-y-auto">
+            <div className="divide-y divide-[var(--divider)] max-h-[320px] overflow-y-auto">
               {analytics.accountModels.slice(0, 25).map((cell) => (
                 <div
                   key={`${cell.accountId}:${cell.model}`}
@@ -821,8 +804,8 @@ export function AccountsAnalyticsView({
       </div>
 
       {/* 429 / Throttle Timeline */}
-      <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-[var(--border)] text-[13px] font-semibold text-[var(--text-primary)]">
+      <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-[var(--divider)] text-[13px] font-semibold text-[var(--text-primary)]">
           429 &amp; Quota Threshold Timeline
         </div>
         {analytics.throttleEvents.length === 0 ? (
@@ -831,7 +814,7 @@ export function AccountsAnalyticsView({
             <span>No rate-limit or quota threshold hits logged yet.</span>
           </div>
         ) : (
-          <div className="divide-y divide-[var(--border)] max-h-[240px] overflow-y-auto">
+          <div className="divide-y divide-[var(--divider)] max-h-[240px] overflow-y-auto">
             {analytics.throttleEvents.slice(0, 30).map((ev, i) => (
               <div key={`${ev.ts}:${i}`} className="flex items-start gap-3 px-4 py-2 text-[11.5px]">
                 <span className="shrink-0 tc-mono text-[10.5px] text-[var(--text-muted)]">
@@ -842,12 +825,12 @@ export function AccountsAnalyticsView({
                   style={{
                     color:
                       ev.type === "quota.rate_limited" || ev.type === "auth.expired"
-                        ? "var(--red)"
-                        : "var(--amber)",
+                        ? "var(--status-err-ink)"
+                        : "var(--status-warn-ink)",
                     background:
                       ev.type === "quota.rate_limited" || ev.type === "auth.expired"
-                        ? "color-mix(in srgb, var(--red) 12%, transparent)"
-                        : "color-mix(in srgb, var(--amber) 12%, transparent)",
+                        ? "color-mix(in srgb, var(--status-err-ink) 12%, transparent)"
+                        : "color-mix(in srgb, var(--status-warn-ink) 12%, transparent)",
                   }}
                 >
                   {ev.type}
@@ -900,15 +883,15 @@ export function AccountsHistoryView({
   }, [loadEvents]);
 
   return (
-    <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-[var(--border)]">
+    <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-2.5 border-b border-[var(--divider)]">
         <span className="text-[13px] font-semibold text-[var(--text-primary)]">
           Account &amp; Quota Activity Log
         </span>
         <button
           type="button"
           onClick={() => void loadEvents()}
-          className="inline-flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
           <span>Refresh</span>
@@ -922,13 +905,13 @@ export function AccountsHistoryView({
           No account switches, sign-ins, or rate-limit events recorded yet.
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border)] max-h-[540px] overflow-y-auto">
+        <div className="divide-y divide-[var(--divider)] max-h-[540px] overflow-y-auto">
           {events.map((ev, idx) => (
             <div key={`${ev.ts}:${idx}`} className="flex flex-wrap items-baseline gap-2.5 px-4 py-2.5 text-[11.5px]">
               <span className="shrink-0 tc-mono text-[10.5px] text-[var(--text-muted)]">
                 {new Date(ev.ts).toLocaleString()}
               </span>
-              <span className="shrink-0 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[10px] tc-mono text-[var(--text-secondary)]">
+              <span className="shrink-0 rounded border border-[var(--divider)] bg-[var(--bg)] px-1.5 py-0.5 text-[10px] tc-mono text-[var(--text-secondary)]">
                 {ev.type}
               </span>
               <span className="font-semibold text-[var(--text-primary)]">
@@ -1030,10 +1013,10 @@ export function ExportUsageReportModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4"
-      style={{ backgroundColor: "var(--scrim)", backdropFilter: "blur(3px)" }}
+      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center p-4"
+      style={{ backgroundColor: "var(--scrim)",  }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -1042,7 +1025,7 @@ export function ExportUsageReportModal({
         role="dialog"
         aria-modal="true"
         aria-label="Export usage report"
-        className={`tc-float w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl transition-[max-width] duration-150 ${
+        className={`tc-pane w-full rounded-xl border border-[var(--divider)] bg-[var(--surface-card)] p-5 shadow-xl transition-[max-width] duration-150 ${
           format === "week-card" ? "max-w-[580px]" : "max-w-[460px]"
         }`}
         onMouseDown={(e) => e.stopPropagation()}
@@ -1054,7 +1037,7 @@ export function ExportUsageReportModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X size={14} />
           </button>
@@ -1083,7 +1066,7 @@ export function ExportUsageReportModal({
                 className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
                   format === id
                     ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_10%,var(--bg))]"
-                    : "border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-hover)]"
+                    : "border-[var(--divider)] bg-[var(--bg)] hover:border-[var(--divider-strong)]"
                 }`}
               >
                 <div className="text-[12px] font-semibold text-[var(--text-primary)]">{label}</div>
@@ -1108,26 +1091,12 @@ export function ExportUsageReportModal({
               {projectPath ? " · Filtered to 1 project" : ""}
             </p>
 
-            <label className="mb-4 flex items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={redact}
-                onChange={(e) => setRedact(e.target.checked)}
-                className="mt-0.5 rounded border-[var(--border)]"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)]">
-                  <ShieldCheck size={13} className="text-[var(--green, #22c55e)]" />
-                  <span>Redact emails, org names &amp; local paths</span>
-                </div>
-                <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
-                  Recommended ON when sharing with teammates or clients.
-                </div>
-              </div>
-            </label>
+            <Checkbox className="mb-4" checked={redact} onChange={setRedact}
+              label={<span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} />Redact emails, org names &amp; local paths</span>}
+              description="Recommended ON when sharing with teammates or clients." />
 
             {error && (
-              <div className="mb-3 rounded border border-[var(--red)] bg-[color-mix(in_srgb,var(--red)_10%,transparent)] px-3 py-2 text-[11px] text-[var(--red)]">
+              <div className="mb-3 rounded border border-[var(--status-err-ink)] bg-[color-mix(in_srgb,var(--status-err-ink)_10%,transparent)] px-3 py-2 text-[11px] text-[var(--status-err-ink)]">
                 {error}
               </div>
             )}
@@ -1137,7 +1106,7 @@ export function ExportUsageReportModal({
                 type="button"
                 disabled={exporting}
                 onClick={() => void runExport("copy")}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--divider)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--divider-strong)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
               >
                 {copied ? <Check size={13} /> : <Copy size={13} />}
                 <span>{copied ? "Copied" : "Copy"}</span>
@@ -1156,5 +1125,6 @@ export function ExportUsageReportModal({
         )}
       </div>
     </div>
+    , document.body
   );
 }

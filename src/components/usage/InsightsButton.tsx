@@ -1,3 +1,4 @@
+import { Button } from "../ui/parts";
 import { useState, useEffect, useRef } from "react";
 import { useT } from "../../i18n/useT";
 import type {
@@ -101,14 +102,14 @@ export function InsightsButton({
   if (compact || toolbar) {
     return (
       <div ref={containerRef} className="relative inline-flex">
-        <button
+        <Button
           type="button"
           disabled={running || !insightsApi}
           onClick={() => setShowPicker((v) => !v)}
           className={
             toolbar
-              ? "tc-tk-btn cursor-pointer"
-              : "w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50 cursor-pointer"
+              ? ""
+              : "w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--surface-card-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50 cursor-pointer"
           }
           title={t.insights_generate}
         >
@@ -124,7 +125,7 @@ export function InsightsButton({
                 reportPath && !error
                   ? "text-[var(--usage-secondary)]"
                   : error
-                    ? "text-[var(--red)]"
+                    ? "text-[var(--status-err-ink)]"
                     : ""
               }
             >
@@ -137,15 +138,15 @@ export function InsightsButton({
             </svg>
           )}
           {toolbar && <span>{running ? "Running…" : "Insights"}</span>}
-        </button>
+        </Button>
         {showPicker && (
           <div
-            className={`absolute top-full ${toolbar ? "right-0" : "left-0"} mt-1.5 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] shadow-lg overflow-hidden z-50 min-w-[168px] py-1`}
+            className={`absolute top-full ${toolbar ? "right-0" : "left-0"} mt-1.5 rounded-[10px] border border-[var(--divider)] bg-[var(--surface-card)] shadow-lg overflow-hidden z-50 min-w-[168px] py-1`}
           >
             {reportPath && !running && (
               <button
                 type="button"
-                className="w-full px-3 py-1.5 text-[12px] text-left text-[var(--usage-secondary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer border-b border-[var(--border)]"
+                className="w-full px-3 py-1.5 text-[12px] text-left text-[var(--usage-secondary)] hover:bg-[var(--surface-card-hover)] transition-colors cursor-pointer border-b border-[var(--divider)]"
                 onClick={() => {
                   setShowPicker(false);
                   openReport();
@@ -158,7 +159,7 @@ export function InsightsButton({
               <button
                 type="button"
                 key={tool}
-                className="w-full px-3 py-1.5 text-[12px] text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                className="w-full px-3 py-1.5 text-[12px] text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-card-hover)] transition-colors cursor-pointer"
                 onClick={() => handleSelect(tool)}
               >
                 {t.insights_select_cli}{" "}
@@ -175,23 +176,23 @@ export function InsightsButton({
     <div className="px-3 py-2.5">
       {/* Error banner */}
       {error && (
-        <div className="mb-2 p-2 rounded-md bg-[var(--red-soft)] border border-[var(--red)]/20">
+        <div className="mb-2 p-2 rounded-md bg-[var(--status-err-soft)] border border-[var(--status-err-ink)]/20">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-[11px] font-medium text-[var(--red)]">
+              <div className="text-[11px] font-medium text-[var(--status-err-ink)]">
                 {t.insights_error}
               </div>
-              <div className="text-[10px] text-[var(--red)]/80 mt-0.5">
+              <div className="text-[10px] text-[var(--status-err-ink)]/80 mt-0.5">
                 {error.message}
               </div>
               {error.detail && (
-                <pre className="text-[10px] text-[var(--red)]/60 mt-1 whitespace-pre-wrap break-all">
+                <pre className="text-[10px] text-[var(--status-err-ink)]/60 mt-1 whitespace-pre-wrap break-all">
                   {error.detail}
                 </pre>
               )}
             </div>
             <button
-              className="shrink-0 text-[10px] text-[var(--red)]/60 hover:text-[var(--red)] cursor-pointer"
+              className="shrink-0 text-[10px] text-[var(--status-err-ink)]/60 hover:text-[var(--status-err-ink)] cursor-pointer"
               onClick={() => setError(null)}
             >
               ✕
@@ -232,7 +233,7 @@ export function InsightsButton({
       )}
 
       {running && progress && progress.total > 0 && (
-        <div className="mb-2 h-1 rounded-full bg-[var(--border)] overflow-hidden">
+        <div className="mb-2 h-1 rounded-full bg-[var(--divider)] overflow-hidden">
           <div
             className="h-full rounded-full bg-[var(--usage-primary)] transition-all duration-deliberate"
             style={{
@@ -244,11 +245,11 @@ export function InsightsButton({
 
       <div className="relative">
         {showPicker && (
-          <div className="absolute bottom-full left-0 right-0 mb-1 rounded-md border border-[var(--border)] bg-[var(--surface)] shadow-lg overflow-hidden z-10">
+          <div className="absolute bottom-full left-0 right-0 mb-1 rounded-md border border-[var(--divider)] bg-[var(--surface-card)] shadow-lg overflow-hidden z-10">
             {(["claude", "codex"] as const).map((tool) => (
               <button
                 key={tool}
-                className="w-full px-3 py-1.5 text-[11px] text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]/20 transition-colors duration-quick cursor-pointer"
+                className="w-full px-3 py-1.5 text-[11px] text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--divider)]/20 transition-colors duration-quick cursor-pointer"
                 onClick={() => handleSelect(tool)}
               >
                 {t.insights_select_cli}{" "}
@@ -259,7 +260,7 @@ export function InsightsButton({
         )}
         <button
           disabled={running || !insightsApi}
-          className="w-full py-1.5 px-3 rounded-md text-[11px] font-medium border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--usage-primary)] transition-colors duration-quick cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full py-1.5 px-3 rounded-md text-[11px] font-medium border border-[var(--divider)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--usage-primary)] transition-colors duration-quick cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           onClick={() => setShowPicker((v) => !v)}
         >
           {t.insights_generate}

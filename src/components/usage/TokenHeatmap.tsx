@@ -169,7 +169,7 @@ function HeatmapTooltip({ cell, triggerRect }: TooltipProps) {
   return createPortal(
     <div
       ref={tooltipRef}
-      className="fixed z-[9999] pointer-events-none usage-tooltip-enter"
+      className="fixed z-[var(--z-tooltip)] pointer-events-none usage-tooltip-enter"
       style={{
         top: flipUp ? undefined : triggerRect.bottom + 4,
         bottom: flipUp ? window.innerHeight - triggerRect.top + 4 : undefined,

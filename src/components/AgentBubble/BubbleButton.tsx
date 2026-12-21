@@ -9,7 +9,7 @@ export function BubbleButton({ activeTaskCount, onExpand, style }: BubbleButtonP
 
   return (
     <button
-      className="fixed z-[95] flex items-center justify-center w-11 h-11 rounded-full"
+      className="fixed z-[calc(var(--z-chrome)+10)] flex items-center justify-center w-11 h-11 rounded-full"
       style={{
         bottom: 128,
         right: 16,

@@ -163,7 +163,7 @@ function CloseSessionDialog({ running, onTerminal, onEnd, onCancel, t }: { runni
   }, [onCancel]);
   const choice = "tc-rail-btn flex w-full flex-col items-start gap-0.5 border border-[var(--border)] px-3 py-2.5 text-left hover:border-[var(--border-hover)]";
   return createPortal(
-    <div ref={ref} role="dialog" aria-modal="true" aria-label={t.reader_close_title} className="fixed inset-0 z-[1000] flex items-center justify-center bg-[var(--scrim)]" onClick={onCancel}>
+    <div ref={ref} role="dialog" aria-modal="true" aria-label={t.reader_close_title} className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--scrim)]" onClick={onCancel}>
       <div className="tc-float flex w-[400px] max-w-[90vw] flex-col gap-3 p-4" style={{ borderRadius: 14 }} onClick={(e) => e.stopPropagation()}>
         <div className="text-[14px] font-semibold text-[var(--text-primary)]">{t.reader_close_title}</div>
         {running && <div className="text-[12px] text-[var(--amber)]">{t.reader_close_running}</div>}

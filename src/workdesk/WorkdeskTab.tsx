@@ -126,7 +126,7 @@ function TabFolderActionsMenu({ card }: { card: TerminalCard }) {
             ref={menuRef}
             role="menu"
             aria-label="Folder actions"
-            className="tc-float tc-enter-fade-down fixed z-[1000] w-[264px] p-1.5"
+            className="tc-float tc-enter-fade-down fixed z-[var(--z-menu)] w-[264px] p-1.5"
             style={{
               top: rect.bottom + 6,
               left: Math.max(8, Math.min(rect.right - 264, window.innerWidth - 272)),
@@ -262,7 +262,7 @@ function TerminalTabMoreMenu({ card, t }: { card: TerminalCard; t: Dict }) {
             ref={menuRef}
             role="menu"
             aria-label={t.chat_more}
-            className="tc-float tc-enter-fade-down fixed z-[1000] w-[252px] p-1.5"
+            className="tc-float tc-enter-fade-down fixed z-[var(--z-menu)] w-[252px] p-1.5"
             style={{ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.right - 252, window.innerWidth - 260)), borderRadius: 12 }}
           >
             {showTextSize && (
@@ -503,8 +503,10 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
             </button>
           </div>
         ) : (
-          <div className="mx-auto flex min-h-0 w-full max-w-[780px] flex-1 flex-col">
-            <SessionChatBody terminalId={card.id} agent={card.type} />
+          <div className="flex min-h-0 w-full flex-1 flex-col bg-[var(--surface-pane)]">
+            <div className="mx-auto flex min-h-0 w-full max-w-[780px] flex-1 flex-col">
+              <SessionChatBody terminalId={card.id} agent={card.type} />
+            </div>
           </div>
         )
       ) : (
@@ -562,7 +564,7 @@ function BrowserTab({ card, t }: { card: BrowserCard; t: Dict }) {
     const publish = () => {
       const box = hole.getBoundingClientRect();
       // The panel's inside, and its corner less its border, for the corners the tile sits in.
-      const pane = hole.closest<HTMLElement>(".tc-float") ?? document.querySelector<HTMLElement>("[data-wd-main]");
+      const pane = hole.closest<HTMLElement>(".tc-pane, .tc-float") ?? document.querySelector<HTMLElement>("[data-wd-main]");
       const place = [box.left, box.top, box.width, box.height].join();
       if (place === shown || !box.width || !box.height) return;
       shown = place;
@@ -604,7 +606,7 @@ function TabHeading({ card, showCanvasBack = false }: { card: TabCard; showCanva
   const t = useT();
   const title = card.title;
   return (
-    <header className="tc-tab-heading flex items-center justify-between gap-2">
+    <header className="tc-tab-heading flex min-h-[var(--pane-header-height)] items-center justify-between gap-2 border-b border-[var(--divider)]">
       {/* The page's own icon, as in the rail and the folder strip, a size up. */}
       {/* Its own hover/click host, so it moves like the rail's icons. */}
       <span data-pb-host="" className="tc-tab-heading-icon">

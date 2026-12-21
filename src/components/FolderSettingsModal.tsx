@@ -1,5 +1,5 @@
+import { Dropdown, Checkbox, Segmented, Modal } from "./ui/parts";
 import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   Check,
   FolderGit2,
@@ -31,7 +31,6 @@ import { useCustomAgentsStore, selectEnabledCustomAgents } from "../stores/custo
 import { useAccountsStore } from "../stores/accountsStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useNotificationStore } from "../stores/notificationStore";
-import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import {
   confirmAndTrustRepoScripts,
   formatRepoConfigLabel,
@@ -74,18 +73,18 @@ function kindPillStyle(kind: FolderScriptKind): { bg: string; color: string } {
   switch (kind) {
     case "setup":
       return {
-        bg: "color-mix(in srgb, var(--amber) 14%, transparent)",
-        color: "var(--amber)",
+        bg: "color-mix(in srgb, var(--status-warn-ink) 14%, transparent)",
+        color: "var(--text-primary)",
       };
     case "dev":
       return {
-        bg: "color-mix(in srgb, var(--green) 14%, transparent)",
-        color: "var(--green)",
+        bg: "color-mix(in srgb, var(--status-ok-ink) 14%, transparent)",
+        color: "var(--status-ok-ink)",
       };
     case "archive":
       return {
-        bg: "color-mix(in srgb, var(--red) 14%, transparent)",
-        color: "var(--red)",
+        bg: "color-mix(in srgb, var(--status-err-ink) 14%, transparent)",
+        color: "var(--status-err-ink)",
       };
     default:
       return {
@@ -150,7 +149,6 @@ function FolderSettingsModal({
   initialTab: FolderSettingsTab;
   onClose: () => void;
 }) {
-  useBodyScrollLock(true);
   const load = useFolderConfigStore((s) => s.load);
   const save = useFolderConfigStore((s) => s.save);
   const reset = useFolderConfigStore((s) => s.reset);
@@ -270,20 +268,6 @@ function FolderSettingsModal({
       active = false;
     };
   }, [folderPath, isGit, load]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (editingScript) {
-          setEditingScript(null);
-          return;
-        }
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [editingScript, onClose]);
 
   const claudeAccounts = useMemo(
     () => accounts.filter((a) => a.harness === "claude"),
@@ -537,29 +521,18 @@ function FolderSettingsModal({
     return parts.join(" · ");
   }, [config]);
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[1200] flex items-center justify-center p-4"
-      style={{ background: "rgba(10, 9, 8, 0.72)", backdropFilter: "blur(6px)" }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Folder Settings — ${projectName}`}
-        className="flex max-h-[86vh] w-full max-w-[680px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] shadow-2xl"
-        style={{ background: "var(--surface)" }}
-      >
+  return (
+    <Modal open onClose={() => editingScript ? setEditingScript(null) : onClose()}
+      title={`Folder Settings — ${projectName}`} hideHeader width="min(680px, 92vw)"
+      bodyClassName="!p-0 flex min-h-0 flex-col" className="max-h-[86vh]">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--divider)] px-6 py-4">
           <div className="flex min-w-0 items-center gap-3">
             <span
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)]"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--divider-strong)]"
               style={{
-                background: "color-mix(in srgb, var(--amber) 10%, transparent)",
-                color: "var(--amber)",
+                background: "var(--surface-card)",
+                color: "var(--text-primary)",
               }}
             >
               {isGit ? <FolderGit2 size={18} /> : <FolderOpen size={18} />}
@@ -577,34 +550,19 @@ function FolderSettingsModal({
             type="button"
             onClick={onClose}
             aria-label="Close folder settings"
-            className="tc-sq-sm inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            className="tc-btn tc-sq-sm inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)]"
           >
             <X size={15} />
           </button>
         </div>
 
         {/* Tabs + Provenance bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-6 py-2.5">
-          <div className="tc-seg">
-            <button
-              type="button"
-              aria-pressed={tab === "defaults"}
-              onClick={() => setTab("defaults")}
-            >
-              Defaults
-            </button>
-            <button
-              type="button"
-              aria-pressed={tab === "scripts"}
-              onClick={() => setTab("scripts")}
-            >
-              Actions &amp; Worktrees
-              {scripts.length > 0 && (
-                <span className="ml-1.5 text-[11px] opacity-70">{scripts.length}</span>
-              )}
-            </button>
-          </div>
-          <span className="tc-mono rounded-full border border-[var(--border)] px-2.5 py-0.5 text-[11px] text-[var(--text-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--divider)] px-6 py-2.5">
+          <Segmented value={tab} onChange={setTab} label="Folder settings sections" options={[
+            {value: "defaults", label: "Defaults"},
+            {value: "scripts", label: <>Actions &amp; Worktrees{scripts.length > 0 && <span className="ml-1.5 text-[11px] opacity-70">{scripts.length}</span>}</>},
+          ]} />
+          <span className="tc-mono rounded-full border border-[var(--divider)] px-2.5 py-0.5 text-[11px] text-[var(--text-muted)]">
             {provenanceLabel}
           </span>
         </div>
@@ -618,40 +576,10 @@ function FolderSettingsModal({
                 <label className="text-[12.5px] font-medium text-[var(--text-primary)]">
                   Default Agent or Profile
                 </label>
-                <select
-                  value={defaultAgentValue}
-                  onChange={(e) => {
-                    setDefaultAgentValue(e.target.value);
+                <Dropdown label={"FolderSettingsModal defaultAgentValue"} value={defaultAgentValue} onChange={(next) => {
+                    setDefaultAgentValue(next);
                     setDefaultAgentTouched(true);
-                  }}
-                  className="tc-sq-ctl h-9 w-full border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--amber)]"
-                >
-                  <option value="">Use global default (no folder override)</option>
-                  <optgroup label="Built-in Agents">
-                    <option value="harness:claude">Claude Code</option>
-                    <option value="harness:codex">Codex</option>
-                    <option value="harness:antigravity">Antigravity</option>
-                    <option value="harness:opencode">OpenCode</option>
-                  </optgroup>
-                  {enabledProfiles.length > 0 && (
-                    <optgroup label="Named Harness Profiles">
-                      {enabledProfiles.map((p) => (
-                        <option key={p.id} value={`profile:${p.id}`}>
-                          {p.label} ({p.harnessId})
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {enabledCustomAgents.length > 0 && (
-                    <optgroup label="ACP & Custom CLIs">
-                      {enabledCustomAgents.map((a) => (
-                        <option key={a.id} value={`custom:${a.id}`}>
-                          {a.name} ({a.protocol.toUpperCase()})
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
+                  }} options={[{value:"",label:"Use global default (no folder override)"}, ...["claude","codex","antigravity","opencode"].map((id)=>({value: "harness:"+id,label: ({claude:"Claude Code",codex:"Codex",antigravity:"Antigravity",opencode:"OpenCode"})[id]!,detail:"Built-in Agents"})), ...enabledProfiles.map(p=>({value: "profile:"+p.id,label:p.label+" ("+p.harnessId+")",detail:"Named Harness Profiles"})), ...enabledCustomAgents.map(a=>({value:"custom:"+a.id,label:a.name+" ("+a.protocol.toUpperCase()+")",detail:"ACP & Custom CLIs"}))]}  />
                 <p className="text-[11.5px] text-[var(--text-muted)]">
                   Highlighted at the top of this folder&apos;s + menu and auto-launched in new worktrees.
                 </p>
@@ -659,7 +587,7 @@ function FolderSettingsModal({
 
               {/* Per-Folder Sign-in Accounts (Unified with T-105) */}
               {(claudeAccounts.length > 1 || codexAccounts.length > 1) && (
-                <div className="rounded-xl border border-[var(--border)] p-4">
+                <div className="rounded-xl border border-[var(--divider)] p-4">
                   <div className="mb-2.5 text-[12.5px] font-medium text-[var(--text-primary)]">
                     Default Sign-in Accounts for This Folder
                   </div>
@@ -667,47 +595,31 @@ function FolderSettingsModal({
                     {claudeAccounts.length > 1 && (
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-[12px] text-[var(--text-secondary)]">Claude Code</span>
-                        <select
-                          value={currentFolderAccounts.claude ?? ""}
-                          onChange={(e) => {
+                        <Dropdown label={"FolderSettingsModal currentFolderAccounts claude      "} value={currentFolderAccounts.claude ?? ""} onChange={(next) => {
                             void setFolderAccountDefault(
                               folderPath,
                               "claude",
-                              e.target.value || null,
+                              next || null,
                             );
-                          }}
-                          className="tc-sq-ctl h-8 min-w-[200px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] text-[var(--text-primary)]"
-                        >
-                          <option value="">Use global Claude default</option>
-                          {claudeAccounts.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.label} {a.email ? `(${a.email})` : ""}
-                            </option>
-                          ))}
-                        </select>
+                          }} options={[{value: "", label: ["Use global Claude default"].join(" ").trim()},
+...(claudeAccounts.map((a) => (
+                            ({value: a.id, label: [(a.label),(a.email ? `(${a.email})` : "")].join(" ").trim()})
+                          )))]}  />
                       </div>
                     )}
                     {codexAccounts.length > 1 && (
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-[12px] text-[var(--text-secondary)]">Codex</span>
-                        <select
-                          value={currentFolderAccounts.codex ?? ""}
-                          onChange={(e) => {
+                        <Dropdown label={"FolderSettingsModal currentFolderAccounts codex      "} value={currentFolderAccounts.codex ?? ""} onChange={(next) => {
                             void setFolderAccountDefault(
                               folderPath,
                               "codex",
-                              e.target.value || null,
+                              next || null,
                             );
-                          }}
-                          className="tc-sq-ctl h-8 min-w-[200px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] text-[var(--text-primary)]"
-                        >
-                          <option value="">Use global Codex default</option>
-                          {codexAccounts.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.label} {a.email ? `(${a.email})` : ""}
-                            </option>
-                          ))}
-                        </select>
+                          }} options={[{value: "", label: ["Use global Codex default"].join(" ").trim()},
+...(codexAccounts.map((a) => (
+                            ({value: a.id, label: [(a.label),(a.email ? `(${a.email})` : "")].join(" ").trim()})
+                          )))]}  />
                       </div>
                     )}
                   </div>
@@ -731,10 +643,10 @@ function FolderSettingsModal({
                         className="flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors"
                         style={{
                           borderColor:
-                            workspaceMode === "local" ? "var(--amber)" : "var(--border)",
+                            workspaceMode === "local" ? "var(--divider-strong)" : "var(--divider)",
                           background:
                             workspaceMode === "local"
-                              ? "color-mix(in srgb, var(--amber) 8%, transparent)"
+                              ? "var(--surface-card)"
                               : "transparent",
                         }}
                       >
@@ -754,10 +666,10 @@ function FolderSettingsModal({
                         className="flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors"
                         style={{
                           borderColor:
-                            workspaceMode === "worktree" ? "var(--amber)" : "var(--border)",
+                            workspaceMode === "worktree" ? "var(--divider-strong)" : "var(--divider)",
                           background:
                             workspaceMode === "worktree"
-                              ? "color-mix(in srgb, var(--amber) 8%, transparent)"
+                              ? "var(--surface-card)"
                               : "transparent",
                         }}
                       >
@@ -775,67 +687,34 @@ function FolderSettingsModal({
                     <label className="text-[12.5px] font-medium text-[var(--text-primary)]">
                       Default Base Branch (for new worktrees)
                     </label>
-                    <select
-                      value={baseBranch}
-                      onChange={(e) => {
-                        setBaseBranch(e.target.value);
+                    <Dropdown label={"FolderSettingsModal baseBranch"} value={baseBranch} onChange={(next) => {
+                        setBaseBranch(next);
                         setBaseBranchTouched(true);
-                      }}
-                      className="tc-sq-ctl h-9 w-full border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--amber)]"
-                    >
-                      <option value="">Current HEAD branch</option>
-                      {branches.map((b) => (
-                        <option key={b} value={b}>
-                          {b}
-                        </option>
-                      ))}
-                    </select>
+                      }} options={[{value: "", label: ["Current HEAD branch"].join(" ").trim()},
+...(branches.map((b) => (
+                        ({value: b, label: [(b)].join(" ").trim()})
+                      )))]}  />
                   </div>
 
                   {/* Worktree automation checkboxes */}
-                  <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--border)] p-4">
+                  <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--divider)] p-4">
                     <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
                       Worktree Lifecycle
                     </div>
-                    <label className="flex cursor-pointer items-start gap-2.5 text-[12.5px] text-[var(--text-secondary)]">
-                      <input
-                        type="checkbox"
-                        checked={autoSetupWorktrees}
-                        onChange={(e) => {
-                          setAutoSetupWorktrees(e.target.checked);
+                    <Checkbox checked={autoSetupWorktrees} onChange={(checked) => {
+                          setAutoSetupWorktrees(checked);
                           setAutoSetupTouched(true);
-                        }}
-                        className="mt-0.5 accent-[var(--amber)]"
-                      />
-                      <span>Automatically run Setup scripts when creating a new worktree</span>
-                    </label>
-                    <label className="flex cursor-pointer items-start gap-2.5 text-[12.5px] text-[var(--text-secondary)]">
-                      <input
-                        type="checkbox"
-                        checked={waitForSetupBeforeAgent}
-                        onChange={(e) => {
-                          setWaitForSetupBeforeAgent(e.target.checked);
+                        }}  label={<><span>Automatically run Setup scripts when creating a new worktree</span></>} />
+                    <Checkbox checked={waitForSetupBeforeAgent} onChange={(checked) => {
+                          setWaitForSetupBeforeAgent(checked);
                           setWaitForSetupTouched(true);
-                        }}
-                        disabled={!autoSetupWorktrees}
-                        className="mt-0.5 accent-[var(--amber)] disabled:opacity-40"
-                      />
-                      <span>
+                        }} disabled={!autoSetupWorktrees} label={<><span>
                         Wait for Setup to finish before launching the agent (prevents missing dependency errors)
-                      </span>
-                    </label>
-                    <label className="flex cursor-pointer items-start gap-2.5 text-[12.5px] text-[var(--text-secondary)]">
-                      <input
-                        type="checkbox"
-                        checked={openDefaultAgentOnWorktree}
-                        onChange={(e) => {
-                          setOpenDefaultAgentOnWorktree(e.target.checked);
+                      </span></>} />
+                    <Checkbox checked={openDefaultAgentOnWorktree} onChange={(checked) => {
+                          setOpenDefaultAgentOnWorktree(checked);
                           setOpenDefaultAgentTouched(true);
-                        }}
-                        className="mt-0.5 accent-[var(--amber)]"
-                      />
-                      <span>Open a chat with this folder&apos;s default agent after creating a worktree</span>
-                    </label>
+                        }}  label={<><span>Open a chat with this folder&apos;s default agent after creating a worktree</span></>} />
                   </div>
                 </>
               )}
@@ -847,8 +726,8 @@ function FolderSettingsModal({
                 <div
                   className="flex items-center justify-between gap-3 rounded-xl border px-4 py-3"
                   style={{
-                    borderColor: "color-mix(in srgb, var(--amber) 40%, transparent)",
-                    background: "color-mix(in srgb, var(--amber) 8%, transparent)",
+                    borderColor: "color-mix(in srgb, var(--status-warn-ink) 40%, transparent)",
+                    background: "var(--surface-card)",
                   }}
                 >
                   <div className="min-w-0 text-[12px] text-[var(--text-primary)]">
@@ -869,8 +748,8 @@ function FolderSettingsModal({
                         },
                       );
                     }}
-                    className="tc-sq-ctl inline-flex h-7 shrink-0 items-center gap-1.5 px-2.5 text-[12px] font-medium"
-                    style={{ background: "var(--amber)", color: "var(--bg)" }}
+                    className="tc-btn tc-sq-ctl inline-flex h-7 shrink-0 items-center gap-1.5 px-2.5 text-[12px] font-medium"
+                    style={{ background: "var(--status-warn-ink)", color: "var(--bg)" }}
                   >
                     <ShieldCheck size={13} /> Review &amp; Trust
                   </button>
@@ -879,7 +758,7 @@ function FolderSettingsModal({
 
               {/* Declarative untracked file copy (.env*, .worktreeinclude) */}
               {isGit && (
-                <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--border)] p-4">
+                <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--divider)] p-4">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
@@ -894,14 +773,14 @@ function FolderSettingsModal({
                     {copyFiles.map((pattern) => (
                       <span
                         key={pattern}
-                        className="tc-mono inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11.5px] text-[var(--text-primary)]"
+                        className="tc-mono inline-flex items-center gap-1.5 rounded-md border border-[var(--divider)] bg-[var(--bg)] px-2 py-0.5 text-[11.5px] text-[var(--text-primary)]"
                       >
                         {pattern}
                         <button
                           type="button"
                           onClick={() => removeCopyPattern(pattern)}
                           aria-label={`Remove ${pattern}`}
-                          className="text-[var(--text-muted)] hover:text-[var(--red)]"
+                          className="text-[var(--text-muted)] hover:text-[var(--status-err-ink)]"
                         >
                           <X size={11} />
                         </button>
@@ -921,7 +800,7 @@ function FolderSettingsModal({
                           key={f}
                           type="button"
                           onClick={() => addCopyPattern(f)}
-                          className="tc-mono rounded-md border border-dashed border-[var(--border-hover)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--amber)] hover:text-[var(--text-primary)]"
+                          className="tc-mono rounded-md border border-dashed border-[var(--border-hover)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--status-warn-ink)] hover:text-[var(--text-primary)]"
                         >
                           + {f}
                         </button>
@@ -939,13 +818,13 @@ function FolderSettingsModal({
                         }
                       }}
                       placeholder=".env.local, config/*.secret.json…"
-                      className="tc-mono tc-sq-ctl h-8 flex-1 border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--amber)]"
+                      className="tc-mono tc-sq-ctl h-8 flex-1 border border-[var(--divider)] bg-[var(--bg)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
                     />
                     <button
                       type="button"
                       onClick={() => addCopyPattern(newCopyPattern)}
                       disabled={!newCopyPattern.trim()}
-                      className="tc-sq-ctl inline-flex h-8 items-center gap-1 border border-[var(--border)] px-2.5 text-[12px] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
+                      className="tc-btn tc-sq-ctl inline-flex h-8 items-center gap-1 border border-[var(--divider)] px-2.5 text-[12px] text-[var(--text-primary)] hover:bg-[var(--surface-card-hover)] disabled:opacity-40"
                     >
                       <Plus size={12} /> Add
                     </button>
@@ -979,7 +858,7 @@ function FolderSettingsModal({
                         if (ok) setEditingScript(emptyScriptDraft());
                       });
                     }}
-                    className="tc-sq-ctl inline-flex h-7 shrink-0 items-center gap-1 border border-[var(--border)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                    className="tc-btn tc-sq-ctl inline-flex h-7 shrink-0 items-center gap-1 border border-[var(--divider)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-card-hover)]"
                   >
                     <Plus size={12} /> Add Action
                   </button>
@@ -990,7 +869,7 @@ function FolderSettingsModal({
                   <div
                     className="flex flex-col gap-3 rounded-xl border p-4"
                     style={{
-                      borderColor: "color-mix(in srgb, var(--amber) 45%, transparent)",
+                      borderColor: "color-mix(in srgb, var(--status-warn-ink) 45%, transparent)",
                       background: "var(--bg)",
                     }}
                   >
@@ -1013,12 +892,10 @@ function FolderSettingsModal({
                           );
                         }}
                         placeholder="Action name (e.g. Dev, Setup, Test)"
-                        className="tc-sq-ctl h-8 border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--amber)]"
+                        className="tc-btn tc-sq-ctl h-8 border border-[var(--divider)] bg-[var(--surface-card)] px-2.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
                       />
-                      <select
-                        value={editingScript.kind}
-                        onChange={(e) => {
-                          const kind = e.target.value as FolderScriptKind;
+                      <Dropdown label={"FolderSettingsModal editingScript kind"} value={editingScript.kind} onChange={(next) => {
+                          const kind = next as FolderScriptKind;
                           setEditingScript((prev) =>
                             prev
                               ? {
@@ -1033,15 +910,9 @@ function FolderSettingsModal({
                                 }
                               : null,
                           );
-                        }}
-                        className="tc-sq-ctl h-8 border border-[var(--border)] bg-[var(--surface)] px-2 text-[12px] text-[var(--text-primary)]"
-                      >
-                        {SCRIPT_KIND_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                        }} options={[...(SCRIPT_KIND_OPTIONS.map((opt) => (
+                          ({value: opt.value, label: [(opt.label)].join(" ").trim()})
+                        )))]}  />
                     </div>
                     <input
                       value={editingScript.command}
@@ -1051,7 +922,7 @@ function FolderSettingsModal({
                         )
                       }
                       placeholder="Command (e.g. pnpm dev --port $FEYNEST_PORT)"
-                      className="tc-mono tc-sq-ctl h-8 border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--amber)]"
+                      className="tc-mono tc-sq-ctl h-8 border border-[var(--divider)] bg-[var(--surface-card)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
                     />
                     <input
                       value={editingScript.openBrowserUrl}
@@ -1061,71 +932,47 @@ function FolderSettingsModal({
                         )
                       }
                       placeholder="Optional Preview URL (e.g. http://localhost:$FEYNEST_PORT)"
-                      className="tc-mono tc-sq-ctl h-8 border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--amber)]"
+                      className="tc-mono tc-sq-ctl h-8 border border-[var(--divider)] bg-[var(--surface-card)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
                     />
                     <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[12px] text-[var(--text-secondary)]">
-                      <label className="flex cursor-pointer items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={editingScript.runOnWorktreeCreate}
-                          onChange={(e) =>
+                      <Checkbox checked={editingScript.runOnWorktreeCreate} onChange={(checked) =>
                             setEditingScript((prev) =>
                               prev
                                 ? {
                                     ...prev,
-                                    runOnWorktreeCreate: e.target.checked,
-                                    waitBeforeAgent: e.target.checked
+                                    runOnWorktreeCreate: checked,
+                                    waitBeforeAgent: checked
                                       ? true
                                       : prev.waitBeforeAgent,
                                   }
                                 : null,
-                            )
-                          }
-                          className="accent-[var(--amber)]"
-                        />
-                        Auto on new worktree
-                      </label>
+                            )}  label={<>Auto on new worktree
+                      </>} />
                       {editingScript.runOnWorktreeCreate && (
-                        <label className="flex cursor-pointer items-center gap-1.5">
-                          <input
-                            type="checkbox"
-                            checked={editingScript.waitBeforeAgent}
-                            onChange={(e) =>
+                        <Checkbox checked={editingScript.waitBeforeAgent} onChange={(checked) =>
                               setEditingScript((prev) =>
-                                prev ? { ...prev, waitBeforeAgent: e.target.checked } : null,
-                              )
-                            }
-                            className="accent-[var(--amber)]"
-                          />
-                          Wait before agent starts
-                        </label>
+                                prev ? { ...prev, waitBeforeAgent: checked } : null,
+                              )}  label={<>Wait before agent starts
+                        </>} />
                       )}
-                      <label className="flex cursor-pointer items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={editingScript.runOnWorktreeArchive}
-                          onChange={(e) =>
+                      <Checkbox checked={editingScript.runOnWorktreeArchive} onChange={(checked) =>
                             setEditingScript((prev) =>
-                              prev ? { ...prev, runOnWorktreeArchive: e.target.checked } : null,
-                            )
-                          }
-                          className="accent-[var(--amber)]"
-                        />
-                        Run on worktree archive
-                      </label>
+                              prev ? { ...prev, runOnWorktreeArchive: checked } : null,
+                            )}  label={<>Run on worktree archive
+                      </>} />
                     </div>
                     <div className="flex items-center justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => setEditingScript(null)}
-                        className="tc-sq-ctl h-7 px-2.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        className="tc-btn tc-sq-ctl h-7 px-2.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       >
                         Cancel
                       </button>
                       <button
                         type="button"
                         onClick={commitScriptDraft}
-                        className="tc-sq-ctl inline-flex h-7 items-center gap-1 px-3 text-[12px] font-medium"
+                        className="tc-btn tc-sq-ctl inline-flex h-7 items-center gap-1 px-3 text-[12px] font-medium"
                         style={{ background: "var(--text-primary)", color: "var(--bg)" }}
                       >
                         <Check size={12} /> {editingScript.isNew ? "Add Action" : "Update"}
@@ -1135,7 +982,7 @@ function FolderSettingsModal({
                 )}
 
                 {/* Script List */}
-                <div className="flex flex-col divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-[var(--border)]">
+                <div className="flex flex-col divide-y divide-[var(--divider)] overflow-hidden rounded-xl border border-[var(--divider)]">
                   {scripts.length === 0 ? (
                     <div className="px-4 py-6 text-center text-[12.5px] text-[var(--text-muted)]">
                       No actions configured for this folder yet. Add one above or import a detected preset below.
@@ -1146,7 +993,7 @@ function FolderSettingsModal({
                       return (
                         <div
                           key={script.id}
-                          className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[color-mix(in_srgb,var(--surface-hover)_50%,transparent)]"
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[color-mix(in_srgb,var(--surface-card-hover)_50%,transparent)]"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1160,12 +1007,12 @@ function FolderSettingsModal({
                                 {script.kind}
                               </span>
                               {script.runOnWorktreeCreate && (
-                                <span className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                                <span className="rounded border border-[var(--divider)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
                                   Auto on worktree
                                 </span>
                               )}
                               {script.runOnWorktreeArchive && (
-                                <span className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                                <span className="rounded border border-[var(--divider)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
                                   Archive hook
                                 </span>
                               )}
@@ -1188,7 +1035,7 @@ function FolderSettingsModal({
                                 type="button"
                                 title={`Run ${script.name}`}
                                 onClick={() => void runScriptPreview(script)}
-                                className="tc-sq-sm inline-flex h-7 w-7 items-center justify-center text-[var(--green)] hover:bg-[var(--surface-hover)]"
+                                className="tc-btn tc-sq-sm inline-flex h-7 w-7 items-center justify-center text-[var(--status-ok-ink)] hover:bg-[var(--surface-card-hover)]"
                               >
                                 <Play size={12} />
                               </button>
@@ -1211,7 +1058,7 @@ function FolderSettingsModal({
                                   });
                                 });
                               }}
-                              className="tc-sq-sm h-7 px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                              className="tc-btn tc-sq-sm h-7 px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)]"
                             >
                               Edit
                             </button>
@@ -1223,7 +1070,7 @@ function FolderSettingsModal({
                                   if (ok) deleteScript(script.id);
                                 });
                               }}
-                              className="tc-sq-sm inline-flex h-7 w-7 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--red-soft)] hover:text-[var(--red)]"
+                              className="tc-btn tc-sq-sm inline-flex h-7 w-7 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--red-soft)] hover:text-[var(--status-err-ink)]"
                             >
                               <Trash2 size={12} />
                             </button>
@@ -1243,7 +1090,7 @@ function FolderSettingsModal({
                         key={d.id}
                         type="button"
                         onClick={() => importDetectedScript(d)}
-                        className="tc-mono rounded-md border border-dashed border-[var(--border-hover)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--amber)] hover:text-[var(--text-primary)]"
+                        className="tc-mono rounded-md border border-dashed border-[var(--border-hover)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--status-warn-ink)] hover:text-[var(--text-primary)]"
                       >
                         + {d.name} ({d.command})
                       </button>
@@ -1256,13 +1103,13 @@ function FolderSettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-6 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--divider)] px-6 py-3.5">
           <div className="flex items-center gap-2">
             {config?.hasLocalOverride && (
               <button
                 type="button"
                 onClick={() => void handleReset()}
-                className="tc-sq-ctl inline-flex h-8 items-center gap-1.5 px-2.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                className="tc-btn tc-sq-ctl inline-flex h-8 items-center gap-1.5 px-2.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)]"
               >
                 <RotateCcw size={12} /> Reset overrides
               </button>
@@ -1271,7 +1118,7 @@ function FolderSettingsModal({
               type="button"
               disabled={!hydrated || exporting || hasUntrustedScripts}
               onClick={() => void handleExportRepo()}
-              className="tc-sq-ctl inline-flex h-8 items-center gap-1.5 border border-[var(--border)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              className="tc-btn tc-sq-ctl inline-flex h-8 items-center gap-1.5 border border-[var(--divider)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
               title={
                 hasUntrustedScripts
                   ? "Review & trust scripts before exporting to .feynest.json"
@@ -1285,7 +1132,7 @@ function FolderSettingsModal({
             <button
               type="button"
               onClick={onClose}
-              className="tc-sq-ctl h-8 px-3 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              className="tc-btn tc-sq-ctl h-8 px-3 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
               Cancel
             </button>
@@ -1293,15 +1140,13 @@ function FolderSettingsModal({
               type="button"
               disabled={!hydrated || saving}
               onClick={() => void handleSave()}
-              className="tc-sq-ctl h-8 px-4 text-[12.5px] font-medium disabled:opacity-50"
+              className="tc-btn tc-sq-ctl h-8 px-4 text-[12.5px] font-medium disabled:opacity-50"
               style={{ background: "var(--text-primary)", color: "var(--bg)" }}
             >
               {saving ? "Saving…" : "Save"}
             </button>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body,
+    </Modal>
   );
 }

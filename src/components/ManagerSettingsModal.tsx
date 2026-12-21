@@ -161,7 +161,7 @@ export function ManagerSettingsModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -170,7 +170,7 @@ export function ManagerSettingsModal({
         role="dialog"
         aria-modal="true"
         aria-label="Manager settings"
-        className="tc-float tc-enter-pop flex max-h-[min(660px,calc(100vh-48px))] w-full max-w-[500px] flex-col overflow-hidden"
+        className="tc-pane tc-enter-pop flex max-h-[min(660px,calc(100vh-48px))] w-full max-w-[500px] flex-col overflow-hidden"
         style={{
           borderRadius: 20,
           background: "var(--bg)",

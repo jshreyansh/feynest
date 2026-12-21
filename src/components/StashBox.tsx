@@ -164,7 +164,7 @@ export function StashBox() {
   return (
     <div
       ref={panelRef}
-      className="fixed bottom-4 right-4 z-[90]"
+      className="fixed bottom-4 right-4 z-[calc(var(--z-chrome)+10)]"
       data-stash-drop-target
     >
       {expanded ? (

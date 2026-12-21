@@ -105,7 +105,7 @@ import { openNewAgentAsSet } from "../actions/managerChatMode";
 import { createSwipeDetector } from "./swipeDetector";
 import { resolveCollisions } from "./collisionResolver";
 import { WorktreeLabelLayer } from "./WorktreeLabelLayer";
-import { ConnectionLayer } from "./ConnectionLayer";
+import { ConnectionLayer, RestingWiresLayer } from "./ConnectionLayer";
 import { SpatialWaypointsLayer } from "./SpatialWaypointsLayer";
 import { ContextMenu } from "../components/ContextMenu";
 import { createTerminalInScene } from "../actions/terminalSceneActions";
@@ -437,10 +437,40 @@ function XyFlowCanvasInner() {
     if (contextMenu) placeSticky({ x: contextMenu.flowX, y: contextMenu.flowY });
   }, [contextMenu]);
 
-  const projectedNodes = useMemo(
-    () => [...buildCanvasFlowNodes(projects), ...buildTaskFlowNodes(onCanvas), ...buildFileFlowNodes(Object.values(fileTiles))],
-    [layoutKey, taskLayoutKey, fileTiles],
+  // Bounded click-to-front tile stacking (Design System v1.0: 20..399).
+  const [tileStack, setTileStack] = useState<string[]>([]);
+  const raiseTile = useCallback((id: string) => {
+    setTileStack((prev) =>
+      prev[prev.length - 1] === id ? prev : [...prev.filter((x) => x !== id), id],
+    );
+  }, []);
+  const selectedIdsKey = useSelectionStore((s) =>
+    s.selectedItems
+      .map((item) =>
+        item.type === "terminal" ? item.terminalId : item.type === "task" ? item.taskId : "",
+      )
+      .filter(Boolean)
+      .join(","),
   );
+  useEffect(() => {
+    if (!selectedIdsKey) return;
+    const ids = selectedIdsKey.split(",");
+    if (ids.length === 1 && ids[0]) raiseTile(ids[0]);
+  }, [selectedIdsKey, raiseTile]);
+
+  const projectedNodes = useMemo(() => {
+    const raw = [
+      ...buildCanvasFlowNodes(projects),
+      ...buildTaskFlowNodes(onCanvas),
+      ...buildFileFlowNodes(Object.values(fileTiles)),
+    ];
+    const maxSpan = 379; // 20..399
+    return raw.map((node) => {
+      const idx = tileStack.indexOf(node.id);
+      const zIndex = idx >= 0 ? 20 + Math.min(idx + 1, maxSpan) : 20;
+      return { ...node, zIndex };
+    });
+  }, [layoutKey, taskLayoutKey, fileTiles, tileStack]);
   const [nodes, setNodes, onNodesChange] =
     useNodesState<CanvasFlowNode>(projectedNodes);
 
@@ -1266,6 +1296,11 @@ function XyFlowCanvasInner() {
       >
         {(!canvasBackgroundImage || wallpaperLook.showGrid) && <Background gap={20} size={2} color="var(--border)" />}
         <AlignmentGuides guides={guides} />
+        {!gridMode && (
+          <LayerErrorBoundary name="Resting wires">
+            <RestingWiresLayer />
+          </LayerErrorBoundary>
+        )}
         <LayerErrorBoundary name="Board">
           <BoardLayer />
         </LayerErrorBoundary>

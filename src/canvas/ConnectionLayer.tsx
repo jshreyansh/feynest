@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useNodes } from "@xyflow/react";
+import { useNodes, ViewportPortal } from "@xyflow/react";
 import { useCanvasStore } from "../stores/canvasStore";
 import {
   useBrowserCardStore,
@@ -42,13 +42,13 @@ import {
 } from "../../shared/connection-types";
 import {
   anchorToward,
-  arrowHead,
-  curvePath,
-  curvePoint,
+  distributeSideAnchors,
   facingAnchors,
-  trimmed,
-  wireCurve,
-  type WireCurve,
+  orthogonalArrowHead,
+  orthogonalMidpoint,
+  orthogonalPath,
+  orthogonalWire,
+  trimOrthogonal,
 } from "./wireGeometry";
 import { connectionStrokeStyle, wireLabel, wireRoleLabel } from "./connectionTypeStyle";
 import { connectionLabelLayout } from "./connectionLabelScale";
@@ -136,12 +136,10 @@ const OVERVIEW_FADE_BAND = 0.1;
 const FAMILY_OUTLINE_PADDING = 4;
 const FAMILY_OUTLINE_RADIUS = 6;
 
-// Lineage keeps the accent (a warm off-white in the default theme); hand-drawn
-// wires get teal. Cool-vs-warm separates faster than two hues at the same
-// temperature would, and the canvas wallpaper is the one thing neither colour
-// can be tuned against — so the pair is chosen to survive an arbitrary one.
+// Warm Monochrome DNA (Design System v1.0): lineage uses primary monochrome
+// accent; hand-drawn wires use secondary stone ink — zero decorative teal/cyan.
 const LINEAGE_COLOR = "var(--accent)";
-const ATTACHED_COLOR = "var(--cyan)";
+const ATTACHED_COLOR = "var(--text-secondary)";
 
 /**
  * Terminal positions come from React Flow's own live node state (`useNodes`,
@@ -217,9 +215,163 @@ function handlePoints(rect: EndpointRect): Point[] {
   ];
 }
 
-/** A curve with its arrow ends pulled back, so the stroke stops at the arrowhead. */
-function strokeCurve(curve: WireCurve, arrowAtStart: boolean, arrowAtEnd: boolean, arrow: number): WireCurve {
-  return trimmed(curve, arrowAtStart ? arrow * 0.7 : 0, arrowAtEnd ? arrow * 0.7 : 0);
+/** Orthogonal route with its arrow ends pulled back, so the stroke stops at the arrowhead. */
+function strokeOrthogonal(
+  route: ReturnType<typeof orthogonalWire>,
+  arrowAtStart: boolean,
+  arrowAtEnd: boolean,
+  arrow: number,
+) {
+  return trimOrthogonal(route, arrowAtStart ? arrow * 0.7 : 0, arrowAtEnd ? arrow * 0.7 : 0);
+}
+
+/**
+ * Resting orthogonal wires rendered INSIDE React Flow's `<ViewportPortal>` at
+ * `z-index: -1` so every resting connector passes cleanly BEHIND terminals,
+ * files, tasks, artifacts, and browser tiles (Design System v1.0).
+ * Exposed segments remain hoverable/clickable and delegate interaction to the
+ * upper `ConnectionLayer`.
+ */
+export function RestingWiresLayer() {
+  const allNodes = useNodes<CanvasFlowNode>();
+  const terminalNodes = useMemo(
+    () => allNodes.filter((node): node is TerminalFlowNode => node.type === "terminal"),
+    [allNodes],
+  );
+  const taskNodes = useMemo(
+    () => allNodes.filter((node): node is TaskFlowNode => node.type === "task"),
+    [allNodes],
+  );
+  const notes = useNotes();
+  const viewport = useCanvasStore((s) => s.viewport);
+  const browserCardMap = useBrowserCardStore((s) => s.cards);
+  const connections = useConnectionStore((s) => s.connections);
+
+  const rects = useMemo(
+    () => collectEndpointRects(terminalNodes, taskNodes, browserCardMap, notes),
+    [terminalNodes, taskNodes, browserCardMap, notes],
+  );
+  const rectByKey = useMemo(() => {
+    const map = new Map<string, EndpointRect>();
+    for (const rect of rects) map.set(`${rect.kind}:${rect.id}`, rect);
+    return map;
+  }, [rects]);
+
+  const distributedAnchors = useMemo(() => {
+    const edges = Object.values(connections).map((c) => ({
+      id: c.id,
+      fromKey: endpointKey(c.from),
+      toKey: endpointKey(c.to),
+    }));
+    return distributeSideAnchors(edges, rectByKey);
+  }, [connections, rectByKey]);
+
+  const overviewOpacity =
+    viewport.scale >= OVERVIEW_ZOOM_THRESHOLD
+      ? 0
+      : viewport.scale <= OVERVIEW_ZOOM_THRESHOLD - OVERVIEW_FADE_BAND
+        ? 1
+        : (OVERVIEW_ZOOM_THRESHOLD - viewport.scale) / OVERVIEW_FADE_BAND;
+
+  if (overviewOpacity >= 1 || Object.keys(connections).length === 0) return null;
+
+  const arrow = ARROW_PX / viewport.scale;
+  const cornerRadius = 14 / Math.max(0.5, Math.min(1.5, viewport.scale));
+
+  return (
+    <ViewportPortal>
+      <svg
+        width="1"
+        height="1"
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          overflow: "visible",
+          pointerEvents: "none",
+          zIndex: -1,
+        }}
+        aria-hidden="true"
+      >
+        {Object.values(connections).map((connection) => {
+          const pair = distributedAnchors.get(connection.id);
+          if (!pair) return null;
+          const [a1, a2] = pair;
+          const route = orthogonalWire(a1, a2, cornerRadius);
+          const family = connectionFamily(connection);
+          const workingStroke = connectionStrokeStyle(family, "working");
+          const directed = family !== "structural";
+          const arrowAtEnd = directed;
+          const arrowAtStart = directed && isTwoWay(connection);
+          const wireColor = connection.origin === "spawn" ? LINEAGE_COLOR : ATTACHED_COLOR;
+          const wireOpacity = workingStroke.opacity * 0.85 * (1 - overviewOpacity);
+
+          return (
+            <g key={`resting:${connection.id}`}>
+              <path
+                d={orthogonalPath(route)}
+                fill="none"
+                stroke="transparent"
+                strokeWidth={14}
+                vectorEffect="non-scaling-stroke"
+                style={{ pointerEvents: "stroke", cursor: "pointer" }}
+                onMouseEnter={() =>
+                  window.dispatchEvent(new CustomEvent("feynest:wire-hover", { detail: connection.id }))
+                }
+                onMouseLeave={() =>
+                  window.dispatchEvent(new CustomEvent("feynest:wire-hover", { detail: null }))
+                }
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  window.dispatchEvent(
+                    new CustomEvent("feynest:wire-context", {
+                      detail: { x: event.clientX, y: event.clientY, connectionId: connection.id },
+                    }),
+                  );
+                }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  window.dispatchEvent(
+                    new CustomEvent("feynest:wire-click", {
+                      detail: { x: event.clientX, y: event.clientY, connectionId: connection.id },
+                    }),
+                  );
+                }}
+              />
+              <path
+                d={orthogonalPath(strokeOrthogonal(route, arrowAtStart, arrowAtEnd, arrow))}
+                fill="none"
+                stroke={wireColor}
+                strokeWidth={workingStroke.width}
+                strokeDasharray={workingStroke.dash ?? undefined}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+                style={{ opacity: wireOpacity, pointerEvents: "none" }}
+              />
+              {arrowAtEnd && (
+                <path
+                  d={orthogonalArrowHead(route, "end", arrow)}
+                  fill={wireColor}
+                  stroke="none"
+                  style={{ opacity: wireOpacity, pointerEvents: "none" }}
+                />
+              )}
+              {arrowAtStart && (
+                <path
+                  d={orthogonalArrowHead(route, "start", arrow)}
+                  fill={wireColor}
+                  stroke="none"
+                  style={{ opacity: wireOpacity, pointerEvents: "none" }}
+                />
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </ViewportPortal>
+  );
 }
 
 /** The same point on the map view's quadratic curve (t = 0.5). */
@@ -271,6 +423,7 @@ export function ConnectionLayer() {
   // just as well as a terminal — otherwise a hand-drawn wire only lights from
   // the terminal end, and hovering the browser you wired up does nothing.
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [hoveredWireId, setHoveredWireId] = useState<string | null>(null);
   // Right-clicking a wire used to delete it outright, with no menu and no
   // confirmation — one stray click on a 14px-wide hit area silently destroyed
   // a link the user may have spent a task setting up. Now it opens a menu,
@@ -310,11 +463,28 @@ export function ConnectionLayer() {
       const endpoint = (event as CustomEvent<ConnectionEndpoint | null>).detail;
       setHoveredKey(endpoint ? endpointKey(endpoint) : null);
     };
+    const handleWireHover = (event: Event) => {
+      setHoveredWireId((event as CustomEvent<string | null>).detail ?? null);
+    };
+    const handleWireClick = (event: Event) => {
+      const detail = (event as CustomEvent<{ x: number; y: number; connectionId: string }>).detail;
+      if (detail) setTypeMenu(detail);
+    };
+    const handleWireContext = (event: Event) => {
+      const detail = (event as CustomEvent<{ x: number; y: number; connectionId: string }>).detail;
+      if (detail) setMenu(detail);
+    };
     window.addEventListener("feynest:terminal-hover", handleTerminal);
     window.addEventListener("feynest:node-hover", handleNode);
+    window.addEventListener("feynest:wire-hover", handleWireHover);
+    window.addEventListener("feynest:wire-click", handleWireClick);
+    window.addEventListener("feynest:wire-context", handleWireContext);
     return () => {
       window.removeEventListener("feynest:terminal-hover", handleTerminal);
       window.removeEventListener("feynest:node-hover", handleNode);
+      window.removeEventListener("feynest:wire-hover", handleWireHover);
+      window.removeEventListener("feynest:wire-click", handleWireClick);
+      window.removeEventListener("feynest:wire-context", handleWireContext);
     };
   }, []);
 
@@ -329,6 +499,14 @@ export function ConnectionLayer() {
     for (const rect of rects) map.set(`${rect.kind}:${rect.id}`, rect);
     return map;
   }, [rects]);
+  const distributedAnchors = useMemo(() => {
+    const edges = Object.values(connections).map((c) => ({
+      id: c.id,
+      fromKey: endpointKey(c.from),
+      toKey: endpointKey(c.to),
+    }));
+    return distributeSideAnchors(edges, rectByKey);
+  }, [connections, rectByKey]);
 
   // Which rects (terminal AND browser sides) are currently part of an
   // in-flight browser-bridge call, so both the wire and both endpoints'
@@ -569,8 +747,10 @@ export function ConnectionLayer() {
             const from = rectByKey.get(`${connection.from.kind}:${connection.from.id}`);
             const to = rectByKey.get(`${connection.to.kind}:${connection.to.id}`);
             if (!from || !to) return null;
-            const [a1, a2] = facingAnchors(from, to);
-            const curve = wireCurve(a1, a2);
+            const pair = distributedAnchors.get(connection.id);
+            const [a1, a2] = pair ?? facingAnchors(from, to);
+            const cornerRadius = 14 / Math.max(0.5, Math.min(1.5, viewport.scale));
+            const route = orthogonalWire(a1, a2, cornerRadius);
 
             const browserEndpoint =
               connection.from.kind === "browser" ? connection.from : connection.to;
@@ -579,30 +759,27 @@ export function ConnectionLayer() {
                 ? activeCalls[browserEndpoint.id]
                 : undefined;
 
-            // An emitted event or a message (canvas-bridge:event) carries its
-            // own source and target, so it lights the wire whichever way it
-            // travelled.
             const eventPairKey = connectionEventPairKey(connection.from, connection.to);
             const activeEvent = activeConnectionEvents[eventPairKey];
 
             const isActive = !!activeCall || !!activeEvent;
             const isError =
               activeCall?.status === "error" || activeEvent?.status === "error";
-            const pulseColor = isError ? "var(--red)" : "var(--accent)";
+            const pulseColor = isError ? "var(--status-err)" : "var(--accent)";
 
-            // At map zoom, hovering promotes the edges around the hovered node
-            // out of the faint resting hairline, so one hover answers "what is
-            // this working with?". Which colour it promotes to says how the
-            // two ends came to be connected.
             const fromKey = endpointKey(connection.from);
             const toKey = endpointKey(connection.to);
+            const isElevatedWorking =
+              isActive ||
+              hoveredWireId === connection.id ||
+              hoveredKey === fromKey ||
+              hoveredKey === toKey ||
+              typeMenu?.connectionId === connection.id;
             const isLineageEdge =
               hasFamily &&
               connection.origin === "spawn" &&
               spawnKeys.has(fromKey) &&
               spawnKeys.has(toKey);
-            // One end in the lineage, the other hanging off it by hand. Both
-            // orderings, since connections are undirected for lookup.
             const isAttachedEdge =
               hasFamily &&
               !isLineageEdge &&
@@ -613,83 +790,77 @@ export function ConnectionLayer() {
               ? ATTACHED_COLOR
               : LINEAGE_COLOR;
 
-            // What the wire means, drawn into the stroke so it survives all the
-            // way out to map zoom where the label is gone. Read through
-            // resolveConnectionType, so an untyped wire shows its inferred
-            // meaning rather than nothing.
             const family = connectionFamily(connection);
             const workingStroke = connectionStrokeStyle(family, "working");
             const overviewStroke = connectionStrokeStyle(family, "overview");
 
-            // The arrow is where things arrive: at the end it was dropped on,
-            // and at both ends of a two-way wire. A bare relationship carries
-            // nothing, so it has no arrow.
             const arrow = ARROW_PX / viewport.scale;
             const directed = family !== "structural";
             const arrowAtEnd = directed;
             const arrowAtStart = directed && isTwoWay(connection);
-            const wireColor = isActive ? pulseColor : "var(--accent)";
-            const wireOpacity = (isActive ? 1 : workingStroke.opacity) * (1 - overviewOpacity);
+            const wireColor = isActive ? pulseColor : "var(--text-primary)";
+            const wireOpacity = (isActive ? 1 : Math.min(1, workingStroke.opacity + 0.15)) * (1 - overviewOpacity);
 
             return (
               <g key={connection.id}>
-                <path
-                  d={curvePath(curve)}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth={14}
-                  vectorEffect="non-scaling-stroke"
-                  style={{
-                    pointerEvents: isOverview ? "none" : "stroke",
-                    cursor: "pointer",
-                  }}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setMenu({
-                      x: event.clientX,
-                      y: event.clientY,
-                      connectionId: connection.id,
-                    });
-                  }}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setTypeMenu({
-                      x: event.clientX,
-                      y: event.clientY,
-                      connectionId: connection.id,
-                    });
-                  }}
-                />
-                {overviewOpacity < 1 && (
+                {overviewOpacity < 1 && isElevatedWorking && (
                   <>
                     <path
-                      d={curvePath(strokeCurve(curve, arrowAtStart, arrowAtEnd, arrow))}
+                      d={orthogonalPath(route)}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={14}
+                      vectorEffect="non-scaling-stroke"
+                      style={{ pointerEvents: "stroke", cursor: "pointer" }}
+                      onMouseEnter={() => setHoveredWireId(connection.id)}
+                      onMouseLeave={() => setHoveredWireId((cur) => (cur === connection.id ? null : cur))}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setMenu({
+                          x: event.clientX,
+                          y: event.clientY,
+                          connectionId: connection.id,
+                        });
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setTypeMenu({
+                          x: event.clientX,
+                          y: event.clientY,
+                          connectionId: connection.id,
+                        });
+                      }}
+                    />
+                    <path
+                      d={orthogonalPath(strokeOrthogonal(route, arrowAtStart, arrowAtEnd, arrow))}
                       fill="none"
                       stroke={wireColor}
-                      strokeWidth={isActive ? 2.25 : workingStroke.width}
+                      strokeWidth={isActive ? 2.25 : workingStroke.width + 0.35}
                       strokeDasharray={workingStroke.dash ?? undefined}
                       strokeLinecap="round"
+                      strokeLinejoin="round"
                       vectorEffect="non-scaling-stroke"
                       style={{
                         opacity: wireOpacity,
+                        pointerEvents: "none",
                         transition: "stroke 0.15s ease, opacity 0.15s ease",
                       }}
                     />
                     {arrowAtEnd && (
                       <path
-                        d={arrowHead(curve, "end", arrow)}
+                        d={orthogonalArrowHead(route, "end", arrow)}
                         fill={wireColor}
                         stroke="none"
-                        style={{ opacity: wireOpacity, transition: "fill 0.15s ease, opacity 0.15s ease" }}
+                        style={{ opacity: wireOpacity, pointerEvents: "none", transition: "fill 0.15s ease, opacity 0.15s ease" }}
                       />
                     )}
                     {arrowAtStart && (
                       <path
-                        d={arrowHead(curve, "start", arrow)}
+                        d={orthogonalArrowHead(route, "start", arrow)}
                         fill={wireColor}
                         stroke="none"
-                        style={{ opacity: wireOpacity, transition: "fill 0.15s ease, opacity 0.15s ease" }}
+                        style={{ opacity: wireOpacity, pointerEvents: "none", transition: "fill 0.15s ease, opacity 0.15s ease" }}
                       />
                     )}
                   </>
@@ -704,10 +875,6 @@ export function ConnectionLayer() {
                         : "var(--text-faint)"
                     }
                     strokeWidth={overviewStroke.width}
-                    // Family, not highlight state, decides the dash out here:
-                    // colour and opacity already carry "is this in the hovered
-                    // set", and losing the dash on hover would make a knowledge
-                    // wire momentarily claim to be an action.
                     strokeDasharray={overviewStroke.dash ?? undefined}
                     vectorEffect="non-scaling-stroke"
                     style={{
@@ -719,22 +886,19 @@ export function ConnectionLayer() {
                     }}
                   />
                 )}
-                {/* A browser-bridge call has no message to show, only that the
-                    agent is driving the page, so it keeps a looping pulse for
-                    as long as the call runs. */}
                 {activeCall && !activeEvent && (
                   <circle
                     r={FLIGHT_DOT_PX / viewport.scale}
                     fill={pulseColor}
-                    stroke="var(--surface)"
+                    stroke="var(--surface-pane)"
                     strokeWidth={1}
                     vectorEffect="non-scaling-stroke"
                   >
                     <animateMotion
                       dur={isError ? "0.6s" : "1.2s"}
                       repeatCount="indefinite"
-                      path={curvePath(
-                        from.kind === "terminal" ? curve : wireCurve(a2, a1),
+                      path={orthogonalPath(
+                        from.kind === "terminal" ? route : orthogonalWire(a2, a1, cornerRadius),
                       )}
                     />
                   </circle>
@@ -750,20 +914,19 @@ export function ConnectionLayer() {
               const target = rectByKey.get(endpointKey(flight.target));
               if (!source || !target) return null;
               const [s1, s2] = facingAnchors(source, target);
+              const flightRoute = orthogonalWire(s1, s2, 14 / Math.max(0.5, Math.min(1.5, viewport.scale)));
               const failed = flight.status === "failed";
               return (
                 <circle
                   key={`flight:${flight.requestId}`}
                   r={FLIGHT_DOT_PX / viewport.scale}
-                  fill={failed ? "var(--red)" : "var(--accent)"}
-                  stroke="var(--surface)"
+                  fill={failed ? "var(--status-err)" : "var(--accent)"}
+                  stroke="var(--surface-pane)"
                   strokeWidth={1}
                   vectorEffect="non-scaling-stroke"
                   style={{ opacity: 1 - overviewOpacity }}
                 >
                   <animateMotion
-                    // Started when it mounts: an SVG animation with a fixed
-                    // begin would count from page load and be long over.
                     ref={(el) => (el as SVGAnimationElement | null)?.beginElement()}
                     begin="indefinite"
                     dur="0.9s"
@@ -771,7 +934,7 @@ export function ConnectionLayer() {
                     calcMode="spline"
                     keyTimes="0;1"
                     keySplines="0.4 0 0.2 1"
-                    path={curvePath(wireCurve(s1, s2))}
+                    path={orthogonalPath(flightRoute)}
                   />
                 </circle>
               );
@@ -781,9 +944,6 @@ export function ConnectionLayer() {
             (() => {
               const from = rectByKey.get(`${pending.from.kind}:${pending.from.id}`);
               if (!from) return null;
-              // Over a node it could connect to, the wire snaps to the side it
-              // would arrive at, so you see the wire you'll get (including
-              // auto-orientation when dragging Browser -> Agent).
               const target = dropTargetKey ? rectByKey.get(dropTargetKey) : undefined;
               const reoriented = target
                 ? orientManualEndpoints(pending.from, { kind: target.kind, id: target.id }).reoriented
@@ -791,21 +951,22 @@ export function ConnectionLayer() {
               const [s1, s2] = target
                 ? (reoriented ? facingAnchors(target, from) : facingAnchors(from, target))
                 : anchorToward(from, pending.cursor);
-              const curve = wireCurve(s1, s2);
+              const pendingRoute = orthogonalWire(s1, s2, 14 / Math.max(0.5, Math.min(1.5, viewport.scale)));
               const arrow = ARROW_PX / viewport.scale;
               return (
                 <>
                   <path
-                    d={curvePath(strokeCurve(curve, false, true, arrow))}
+                    d={orthogonalPath(strokeOrthogonal(pendingRoute, false, true, arrow))}
                     fill="none"
                     stroke="var(--accent)"
                     strokeWidth={1.75}
                     strokeLinecap="round"
+                    strokeLinejoin="round"
                     strokeDasharray={target ? undefined : "5 4"}
                     vectorEffect="non-scaling-stroke"
                     style={{ opacity: target ? 0.95 : 0.6 }}
                   />
-                  <path d={arrowHead(curve, "end", arrow)} fill="var(--accent)" style={{ opacity: target ? 0.95 : 0.6 }} />
+                  <path d={orthogonalArrowHead(pendingRoute, "end", arrow)} fill="var(--accent)" style={{ opacity: target ? 0.95 : 0.6 }} />
                 </>
               );
             })()}
@@ -973,12 +1134,9 @@ export function ConnectionLayer() {
             const from = rectByKey.get(endpointKey(connection.from));
             const to = rectByKey.get(endpointKey(connection.to));
             if (!from || !to) return null;
-            const [a1, a2] = facingAnchors(from, to);
-            // Labels outlive the start of the map-view crossfade by a little,
-            // and the two renderings have different midpoints, so the anchor
-            // travels between them rather than letting the label detach from
-            // whichever line is currently the prominent one.
-            const wireMid = curvePoint(wireCurve(a1, a2), 0.5);
+            const pair = distributedAnchors.get(connection.id);
+            const [a1, a2] = pair ?? facingAnchors(from, to);
+            const wireMid = orthogonalMidpoint(orthogonalWire(a1, a2, 14 / Math.max(0.5, Math.min(1.5, viewport.scale))));
             const curveMid = curveMidpoint(from, to);
             const mid = {
               x: wireMid.x + (curveMid.x - wireMid.x) * overviewOpacity,

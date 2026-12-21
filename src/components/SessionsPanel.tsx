@@ -410,7 +410,7 @@ function StashedTerminalPreview({
 
   return (
     <div
-      className="fixed z-[80] flex flex-col overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface)] shadow-[0_18px_50px_-18px_color-mix(in_srgb,var(--shadow-color)_70%,transparent)]"
+      className="fixed z-[calc(var(--z-chrome)+10)] flex flex-col overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface)] shadow-[0_18px_50px_-18px_color-mix(in_srgb,var(--shadow-color)_70%,transparent)]"
       style={style}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

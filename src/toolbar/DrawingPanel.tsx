@@ -106,7 +106,7 @@ export function DrawingPanel() {
   return (
     <div
       ref={panelRef}
-      className="fixed z-[95] bg-[var(--bg)] border border-[var(--border)] rounded-lg shadow-lg"
+      className="fixed z-[calc(var(--z-chrome)+10)] bg-[var(--bg)] border border-[var(--border)] rounded-lg shadow-lg"
       style={{ left: pos.x, top: pos.y }}
     >
       <div

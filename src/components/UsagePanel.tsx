@@ -195,7 +195,7 @@ function HoverDetail({
         createPortal(
           <div
             ref={tooltipRef}
-            className="fixed z-[9999] pointer-events-none usage-tooltip-enter"
+            className="fixed z-[var(--z-tooltip)] pointer-events-none usage-tooltip-enter"
             style={{
               top: pos.flipUp ? undefined : pos.top,
               bottom: pos.flipUp ? window.innerHeight - pos.top + 2 : undefined,

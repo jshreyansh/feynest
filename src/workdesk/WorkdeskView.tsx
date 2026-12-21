@@ -12,7 +12,7 @@ import { useProjectStore } from "../stores/projectStore";
 import { CanvasEmptyState } from "../components/CanvasEmptyState";
 import { JobCount } from "../toolbar/chat/JobBar";
 import { FolderBar } from "./FolderBar";
-import { StatusChip } from "../components/ui/parts";
+import { Dropdown, StatusChip } from "../components/ui/parts";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import { useBrowserTabState } from "../stores/browserTabStateStore";
@@ -550,12 +550,8 @@ export function WorkdeskView() {
               <span>{result.starredCount}</span>
             </button>
             <div className="tc-overview-options">
-              <label><span>{t.nav_state}</span><select aria-label={t.nav_state} value={state} onChange={e => setState(e.target.value as OverviewState)}>
-                <option value="all">{t.nav_all_states}</option><option value="attention">{t.workdesk_state_needs_you}</option><option value="running">{t.nav_running}</option><option value="done">{t.workdesk_state_done}</option><option value="idle">{t.workdesk_state_idle}</option>
-              </select></label>
-              <label><span>{t.nav_sort}</span><select aria-label={t.nav_sort} value={sort} onChange={e => setSort(e.target.value as OverviewSort)}>
-                <option value="attention">{t.nav_attention}</option><option value="name">{t.nav_name}</option><option value="type">{t.nav_type}</option>
-              </select></label>
+              <label><span>{t.nav_state}</span><Dropdown label={t.nav_state} value={state} onChange={(value) => setState(value as OverviewState)} options={[{ value: "all", label: t.nav_all_states }, { value: "attention", label: t.workdesk_state_needs_you }, { value: "running", label: t.nav_running }, { value: "done", label: t.workdesk_state_done }, { value: "idle", label: t.workdesk_state_idle }]} /></label>
+              <label><span>{t.nav_sort}</span><Dropdown label={t.nav_sort} value={sort} onChange={(value) => setSort(value as OverviewSort)} options={[{ value: "attention", label: t.nav_attention }, { value: "name", label: t.nav_name }, { value: "type", label: t.nav_type }]} /></label>
               <div className="tc-overview-view-controls" role="group" aria-label={t.workdesk_view_as}>
                 <button type="button" aria-label={t.nav_grid} title={t.nav_grid} aria-pressed={!list} onClick={() => setList(false)}><LayoutGrid size={15} /></button>
                 <button type="button" aria-label={t.nav_list} title={t.nav_list} aria-pressed={list} onClick={() => setList(true)}><List size={15} /></button>

@@ -126,7 +126,7 @@ export function AlignmentGuides({ guides }: { guides: AlignGuide[] }) {
             width: g.axis === "x" ? px : g.to - g.from,
             height: g.axis === "x" ? g.to - g.from : px,
             background: "var(--tc-guide, #ff3d7f)",
-            zIndex: 1000,
+            zIndex: "var(--z-tooltip)",
           }}
         />
       ))}
