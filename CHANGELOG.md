@@ -4,6 +4,17 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.59.1] - 2026-12-21
+
+### Added
+- **Mobile Bridge Manager, Worker & Task Lifecycle**: Upgraded the local-first E2EE phone bridge with automatic wake-on-open and wake-on-send for dormant workdesk managers (even on inactive workdesks without disturbing the open Mac canvas), `assign_manager` and `remove_manager` commands, 1-tap PTY-to-Chat worker conversion (`start_chat`), live workdesk syncing whenever managers spawn workers or change state, and sealed `create_task`, `start_task`, and `reply_task` actions.
+- **Desktop Worker Card `Show as tile`**: Added a **Show as tile** button beside **Show on canvas** on manager worker cards in chat so you can jump straight into Grid mode with that worker's tab opened.
+- **Mobile Chat Redesign & Swipeable Tasks Deck**: Updated the iPhone companion with borderless editorial assistant replies, smooth bottom-fade truncation (`Show more`), inline **Started worker** cards with 1-tap **Show agent**, a grouped Tasks Board (`Important`, `Queued`, `Resolved`) + Swipeable Task Deck, and a **Workdesk Manager** management sheet.
+
+### Fixed
+- **Deterministic Chat Transcript IDs & Streaming Dedup**: Replaced mutable module-global assistant sequence IDs in `shared/chat-transcript.ts` with pure deterministic transcript IDs and added in-place live message merging on mobile so streaming turns and step counts never duplicate or collapse on refresh.
+- **Spawned Worker Visibility & Mobile Spawn Mode**: Included all non-stashed coding agent terminals (with live PTY status) in `mobileWorkdesks` so manager-spawned Claude/Codex workers appear immediately in the mobile sidebar, and fixed mobile-spawned agents to always launch directly in Chat mode.
+
 ## [0.59.0] - 2026-12-21
 
 ### Changed
