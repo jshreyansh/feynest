@@ -67,8 +67,6 @@ export interface PendingSend {
   state: "sending" | "sent" | "waiting" | "failed";
   /** Last server message id present when sent, so incoming replies stay below it even if the Mac skips echoing user_message. */
   afterMessageId?: string | null;
-  /** True when this bubble was created from answering a question card. */
-  answerLabel?: boolean;
   error?: string;
 }
 
@@ -746,24 +744,12 @@ export class MacLink {
 
   answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via): void {
     this.dismissAskOptimistic(ask);
-    const summary = formatAnswerSummary(ask, answers);
-    const localId = this.newId();
-    const existing = this.chat(ask.terminalId);
-    const pending: PendingSend = {
-      localId,
-      text: summary,
-      at: new Date(this.now()).toISOString(),
-      pictures: [],
-      state: "sending",
-      afterMessageId: existing.messages.at(-1)?.id ?? null,
-      answerLabel: true,
-    };
-    this.patchChat(ask.terminalId, (c) => ({ ...c, running: true, pending: [...c.pending, pending] }));
+    this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
     const seq = this.send({ type: "answer_question", terminalId: ask.terminalId, requestId: ask.requestId, answers, via });
-    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: ask.terminalId, localId, askDismissed: true });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: ask.terminalId, askDismissed: true });
     else {
       this.restoreAskOnFailure(ask);
-      this.markFailed(ask.terminalId, localId, "Your Mac isn't connected.");
+      this.notify("Your Mac isn't connected.");
     }
   }
 
@@ -1076,25 +1062,9 @@ function sameAsk(a: MobileAsk, b: MobileAsk): boolean {
   return a.terminalId === b.terminalId && a.requestId === b.requestId;
 }
 
-function formatAnswerSummary(ask: MobileQuestionAsk, answers: Record<string, string[]> | null): string {
-  if (!answers) return "Skipped question";
-  const parts: string[] = [];
-  for (const q of ask.questions) {
-    const picks = answers[q.id];
-    if (picks?.length) parts.push(picks.join(", "));
-  }
-  if (!parts.length) {
-    for (const picks of Object.values(answers)) {
-      if (picks.length) parts.push(picks.join(", "));
-    }
-  }
-  return parts.join("\n") || "Answered";
-}
-
 /**
  * Drops a pending message once the thread has it: a user message with the
- * same words (or an answered-ask user message for a local answer), sent no
- * earlier than a minute before it.
+ * same words, sent no earlier than a minute before it.
  */
 function settle(c: ChatView): ChatView {
   if (c.pending.length === 0) return c;
@@ -1103,13 +1073,12 @@ function settle(c: ChatView): ChatView {
   const pending = c.pending.filter((p) => {
     if (p.state === "failed") return true;
     const sentAt = Date.parse(p.at);
-    const since = p.answerLabel ? sentAt - 2_000 : sentAt - 60_000;
+    const since = sentAt - 60_000;
     const match = users.find((u) => {
       if (used.has(u.id)) return false;
       const uAt = Date.parse(u.at) || 0;
       if (uAt < since) return false;
       if (u.text.trim() === p.text) return true;
-      if (p.answerLabel && (u.answersAsk || /^Task T-\d+\./.test(u.text.trim())) && uAt >= sentAt - 2_000) return true;
       return false;
     });
     if (!match) return true;

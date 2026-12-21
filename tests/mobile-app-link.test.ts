@@ -371,9 +371,29 @@ test("a risky allow goes with a Face ID signature the Mac accepts", async () => 
   assert.match(p.link.getState().notice ?? "", /Face ID/);
 });
 
-test("answering a question dismisses the card immediately and keeps the answer visible in chat", async () => {
+test("answering a question dismisses the card immediately, never leaves a stray user bubble, and renders inline in the assistant turn", async () => {
   const p = await pairedPhone();
-  p.setTranscript(transcriptOf([{ role: "assistant", id: "a0", done: true, outcome: "success", parts: [{ type: "text", key: "t0", text: "Pick one.", done: true }] }]));
+  p.setTranscript(
+    transcriptOf([
+      {
+        role: "assistant",
+        id: "a0",
+        done: false,
+        parts: [
+          { type: "text", key: "t0", text: "Pick one.", done: true },
+          {
+            type: "tool",
+            key: "tc1",
+            name: "ask_question",
+            status: "running",
+            inputJson: "",
+            input: { questions: [{ question: "How does it feel?", options: ["Smooth", "Laggy"] }] },
+            subagentSteps: 0,
+          },
+        ],
+      },
+    ]),
+  );
   p.asks.push({
     key: "q1",
     terminalId: "m1",
@@ -383,35 +403,55 @@ test("answering a question dismisses the card immediately and keeps the answer v
     kind: "question",
     question: {
       requestId: "q1",
-      questions: [{ id: "q-1", question: "How does it feel?", options: [{ label: "Smooth" }], multiSelect: false, allowOther: false }],
+      questions: [{ id: "q1", question: "How does it feel?", options: [{ label: "Smooth" }], multiSelect: false, allowOther: false }],
     },
   });
   p.link.setActiveChat("m1");
   await settle();
   const ask = p.link.chat("m1").asks[0] as MobileQuestionAsk;
   assert.ok(ask);
-  p.link.answer(ask, { "q-1": ["Smooth"] }, "tap");
-  // Card is gone immediately and the user's answer is visible in the thread right away.
+  p.link.answer(ask, { q1: ["Smooth"] }, "tap");
+  // Card is gone immediately and no fake user pending bubble is added (Antigravity/Claude resolve via tool_result, not user_message).
   assert.equal(p.link.chat("m1").asks.length, 0);
-  let view = phoneMessages(p.link.chat("m1"));
-  assert.equal(view.at(-1)?.role, "user");
-  assert.deepEqual(view.at(-1)?.content, [{ type: "text", text: "Smooth" }]);
-  assert.equal(view.at(-1)?.metadata?.custom.answered, true);
+  assert.equal(p.link.chat("m1").pending.length, 0);
   await settle();
-  assert.equal(p.link.chat("m1").pending[0]?.state, "sent");
-  // When the canonical thread arrives with answersAsk, it replaces the local pending bubble with no duplicate.
+  // Even after the turn completes and the user sends a later message, no stale Answered bubble sits at the bottom,
+  // any answersAsk echo is stripped like Desktop, and the answered question renders inline inside a0.
   p.setTranscript(
     transcriptOf([
-      { role: "assistant", id: "a0", done: true, outcome: "success", parts: [{ type: "text", key: "t0", text: "Pick one.", done: true }] },
-      { role: "user", id: "u-ans", text: "Smooth", at: new Date().toISOString(), answersAsk: true },
+      {
+        role: "assistant",
+        id: "a0",
+        done: true,
+        outcome: "success",
+        parts: [
+          { type: "text", key: "t0", text: "Pick one.", done: true },
+          {
+            type: "tool",
+            key: "tc1",
+            name: "ask_question",
+            status: "done",
+            inputJson: "",
+            input: { questions: [{ question: "How does it feel?", options: ["Smooth", "Laggy"] }] },
+            output: JSON.stringify({ answers: { q1: { answers: ["Smooth"] } } }),
+            subagentSteps: 0,
+          },
+          { type: "text", key: "t1", text: "Great, moving on.", done: true },
+        ],
+      },
+      { role: "user", id: "u-ans", text: "Smooth", at: new Date().toISOString(), answersAsk: "q1" },
+      { role: "user", id: "u-next", text: "Next message", at: new Date().toISOString() },
     ]),
   );
   p.link.openChat("m1");
   await settle();
-  assert.equal(p.link.chat("m1").pending.length, 0);
-  view = phoneMessages(p.link.chat("m1"));
-  assert.equal(view.filter((m) => m.role === "user").length, 1);
-  assert.deepEqual(view.at(-1)?.content, [{ type: "text", text: "Smooth" }]);
+  const view = phoneMessages(p.link.chat("m1"));
+  assert.deepEqual(view.map((m) => m.role), ["assistant", "user"]);
+  assert.deepEqual(view.at(-1)?.content, [{ type: "text", text: "Next message" }]);
+  const askedPart = view[0]?.content.find((part) => part.type === "data-asked");
+  assert.ok(askedPart && askedPart.type === "data-asked");
+  assert.equal(askedPart.data.view.settled, true);
+  assert.deepEqual(askedPart.data.view.questions[0]?.answer, ["Smooth"]);
 });
 
 test("a sent message stays above a fast incoming reply even if user_message was not echoed via thread_live", async () => {

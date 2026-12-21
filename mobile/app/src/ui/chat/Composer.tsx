@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { ArrowUp, AudioLines, ImagePlus, Mic, Plus, Square, X } from "lucide-react-native";
+import { ArrowUp, ImagePlus, Mic, Plus, Square, X } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { MOBILE_LIMITS } from "../../../../../shared/mobile-protocol";
@@ -16,7 +16,7 @@ const MAX_LINES = 5;
 
 /**
  * Sleek single-row Apple Liquid Glass composer inspired by Claude Duet iOS:
- * - Compact 50px pill at rest (`+` · `Message <name>` · `Mic` · Voice/Send orb).
+ * - Compact 50px pill at rest (`+` · `Message <name>` · Mic / Send / Stop orb).
  * - Smoothly grows up to 5 lines for multiline input.
  * - Expands into an unmistakable Voice Mode bar (`● Listening · × Cancel` + `■ Stop voice`)
  *   when dictating so exiting voice never requires guessing.
@@ -253,15 +253,17 @@ export function Composer({
           accessibilityLabel="Message"
         />
 
-        <Pressable
-          onPress={startVoice}
-          disabled={disabled}
-          hitSlop={8}
-          style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.accentSoft : "transparent" }]}
-          accessibilityLabel="Dictate"
-        >
-          <Mic size={19} color={c.textSecondary} />
-        </Pressable>
+        {(canSend || running) && (
+          <Pressable
+            onPress={startVoice}
+            disabled={disabled}
+            hitSlop={8}
+            style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.accentSoft : "transparent" }]}
+            accessibilityLabel="Dictate"
+          >
+            <Mic size={19} color={c.textSecondary} />
+          </Pressable>
+        )}
 
         {canSend ? (
           <Pressable
@@ -287,9 +289,9 @@ export function Composer({
             disabled={disabled}
             hitSlop={8}
             style={({ pressed }) => [styles.primaryOrb, { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
-            accessibilityLabel="Start voice"
+            accessibilityLabel="Dictate"
           >
-            <AudioLines size={18} color={c.accentForeground} strokeWidth={2.2} />
+            <Mic size={18} color={c.accentForeground} strokeWidth={2.2} />
           </Pressable>
         )}
       </View>

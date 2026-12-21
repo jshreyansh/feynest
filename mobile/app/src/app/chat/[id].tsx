@@ -768,6 +768,36 @@ const AssistantRow = memo(function AssistantRow({ message, terminalId }: { messa
             switch (part.type) {
               case "text":
                 return <Markdown key={`md-${idx}`} text={part.text} />;
+              case "data-asked": {
+                const { view } = part.data;
+                const total = view.questions.length;
+                const statusLabel =
+                  view.answered === 0
+                    ? "Skipped"
+                    : total > 1
+                      ? `${view.answered} of ${total} answered`
+                      : "Answered";
+                return (
+                  <View
+                    key={`ask-${part.data.key}-${idx}`}
+                    style={[styles.askedCard, squircle(14), { backgroundColor: c.surfaceElevated, borderColor: c.borderSubtle }]}
+                  >
+                    <View style={styles.askedHead}>
+                      <Text style={[styles.askedTitle, { color: c.text }]}>Asked</Text>
+                      <Text style={[styles.askedState, { color: c.textMuted }]}>· {statusLabel}</Text>
+                      {view.answered > 0 && <Check size={13} color={c.green} strokeWidth={2.5} style={styles.askedCheck} />}
+                    </View>
+                    {view.questions.map((q) => (
+                      <View key={q.id} style={styles.askedItem}>
+                        <Text style={[styles.askedQ, { color: c.textSecondary }]}>{q.question}</Text>
+                        <Text style={[styles.askedA, { color: q.answer.length > 0 ? c.text : c.textMuted }]}>
+                          {q.answer.length > 0 ? `→ ${q.secret ? "••••••" : q.answer.join(", ")}` : "Skipped"}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                );
+              }
               case "data-picture":
                 return <Picture key={`pic-${part.data.ref}-${idx}`} terminalId={terminalId} refName={part.data.ref} />;
               case "data-note":
@@ -844,6 +874,39 @@ const styles = StyleSheet.create({
     paddingHorizontal: 15,
     paddingVertical: 13,
     gap: 8,
+  },
+  askedCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 7,
+  },
+  askedHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  askedTitle: {
+    fontSize: type.caption,
+    fontWeight: "600",
+  },
+  askedState: {
+    fontSize: type.caption,
+  },
+  askedCheck: {
+    marginLeft: "auto",
+  },
+  askedItem: {
+    gap: 2,
+  },
+  askedQ: {
+    fontSize: type.small,
+    lineHeight: 18,
+  },
+  askedA: {
+    fontSize: type.small,
+    fontWeight: "500",
+    lineHeight: 18,
   },
   copyAction: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", paddingLeft: 6, paddingTop: 1, opacity: 0.72 },
   copyLabel: { fontSize: type.micro, fontWeight: "500" },

@@ -1,5 +1,6 @@
 import type { ChatMessage, ChatPart } from "../../../../shared/chat-transcript";
 import type { MobileAsk } from "../../../../shared/mobile-protocol";
+import { askedView, isAskedTool, withoutAnswerEchoes, type AskedView } from "../../../../src/toolbar/chat/askedModel";
 import { currentPhase, toolPhase, type Phase } from "../../../../src/toolbar/chat/workingPhase";
 import { turnStartedAt } from "../../../../src/toolbar/chat/workingModel";
 import type { ChatView, PendingSend } from "../link/macLink";
@@ -44,6 +45,8 @@ export interface WorkSummary {
 export type PhonePart =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "data-work"; readonly data: WorkSummary }
+  /** Answered interactive question tool call, rendered inline inside the turn just like Desktop. */
+  | { readonly type: "data-asked"; readonly data: { readonly key: string; readonly view: AskedView } }
   /** A picture the Mac names by ref; the screen fetches it. */
   | { readonly type: "data-picture"; readonly data: { readonly ref: string } }
   /** A picture on this phone that's on its way (a file:// uri, which assistant-ui's own image part won't take). */
@@ -207,7 +210,7 @@ function workLabel(steps: Step[], running: boolean): string {
 function assistantParts(parts: readonly AnyPart[], running: boolean): PhonePart[] {
   let lastWork = -1;
   parts.forEach((p, i) => {
-    if (p.type === "tool" || p.type === "thinking") lastWork = i;
+    if ((p.type === "tool" && !isAskedTool(p.name)) || p.type === "thinking") lastWork = i;
   });
   // A thought still being had while words stream after it: the words are the reply.
   const steps: Step[] = [];
@@ -218,7 +221,14 @@ function assistantParts(parts: readonly AnyPart[], running: boolean): PhonePart[
       if (i < lastWork) steps.push({ kind: "picture", key: p.key, ref: p.ref });
       return;
     }
-    if (p.type === "tool") return void steps.push(toolStep(p));
+    if (p.type === "tool") {
+      if (isAskedTool(p.name)) {
+        const asked = askedView(p.name, inputOf(p), p.output);
+        if (asked?.settled) reply.push({ type: "data-asked", data: { key: p.key, view: asked } });
+        return;
+      }
+      return void steps.push(toolStep(p));
+    }
     if (p.type === "thinking") {
       if (p.done && !p.text.trim()) return; // Codex's encrypted thoughts: nothing to show
       return void steps.push({ kind: "thought", key: p.key, text: p.text, live: !p.done });
@@ -227,7 +237,7 @@ function assistantParts(parts: readonly AnyPart[], running: boolean): PhonePart[
     if (i < lastWork) steps.push({ kind: "said", key: p.key, text: p.text });
     else reply.push({ type: "text", text: p.text });
   });
-  const workRunning = running && !reply.some((r) => r.type === "text");
+  const workRunning = running && !reply.some((r) => r.type === "text" || r.type === "data-asked");
   return steps.length ? [{ type: "data-work", data: { steps, running: workRunning, label: workLabel(steps, workRunning) } }, ...reply] : reply;
 }
 
@@ -255,7 +265,6 @@ function pendingToPhone(p: PendingSend): PhoneMessage {
       custom: {
         pending: p.state,
         localId: p.localId,
-        ...(p.answerLabel ? { answered: true } : {}),
         ...(p.error ? { error: p.error } : {}),
       },
     },
@@ -265,7 +274,8 @@ function pendingToPhone(p: PendingSend): PhoneMessage {
 /** The chat as the phone lists it, oldest first. */
 export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "running">): PhoneMessage[] {
   const out: PhoneMessage[] = [];
-  const last = chat.messages.length - 1;
+  const visible = withoutAnswerEchoes(chat.messages);
+  const last = visible.length - 1;
   const placedPending = new Set<string>();
 
   // Pending messages anchored before any server message existed go at the start.
@@ -276,7 +286,7 @@ export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "run
     }
   }
 
-  chat.messages.forEach((m, i) => {
+  visible.forEach((m, i) => {
     if (m.role === "user") {
       const pictures: PhonePart[] = (m.attachments ?? []).filter((a) => a.kind === "image" && a.id).map((a) => ({ type: "data-picture", data: { ref: a.id! } }));
       if (pictures.length > 0 || m.text.trim()) {
@@ -285,9 +295,7 @@ export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "run
           role: "user",
           content: [...pictures, ...(m.text ? [{ type: "text" as const, text: m.text }] : [])],
           createdAt: m.at ? new Date(m.at) : undefined,
-          ...(m.steered || m.answersAsk
-            ? { metadata: { custom: { ...(m.steered ? { steered: true } : {}), ...(m.answersAsk ? { answered: true } : {}) } } }
-            : {}),
+          ...(m.steered ? { metadata: { custom: { steered: true } } } : {}),
         });
       }
     } else if (m.role === "note") {
@@ -322,8 +330,15 @@ export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "run
     }
   });
 
+  // Any remaining pending send whose anchor message aged out: place chronologically by timestamp
+  // so an older unsynced item can never jump below newer turns.
   for (const p of chat.pending) {
-    if (!placedPending.has(p.localId)) out.push(pendingToPhone(p));
+    if (placedPending.has(p.localId)) continue;
+    const pAt = Date.parse(p.at) || 0;
+    const msg = pendingToPhone(p);
+    const newerIdx = pAt > 0 ? out.findIndex((existing) => existing.createdAt && existing.createdAt.getTime() > pAt) : -1;
+    if (newerIdx >= 0) out.splice(newerIdx, 0, msg);
+    else out.push(msg);
   }
   return out;
 }
