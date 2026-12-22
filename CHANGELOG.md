@@ -4,6 +4,19 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-22
+
+### Added
+- **Artifact Craft Engine, Design Boards & Type-Aware Exports**: Added a new `board` artifact kind with a Figma-style multi-artboard infinite canvas (fit, pan, zoom toward cursor, arrow-key navigation, live Tweaks panel that updates per design, and pinned comments routed back to the artifact's creator thread), bundled real Feynest design tokens and `Geist Sans` fonts in `src/artifact-kit/`, added `artifact_craft` and `check_artifact` MCP tools with tolerant `kind` alias normalization, and shipped type-aware exports (`DOCX` for docs, `PPTX` for slides, `PNG`/`SVG`/`HTML` for boards and pages, and `ZIP`).
+- **Linked Workdesks & Cross-Workdesk Task `Then` Follow-Ups**: Managers on different workdesks can now link symmetrically in **Manager Settings** with consent, hold/wake rules for asleep partners, `@Workdesk` handoffs in chat, and a live cross-workdesk activity strip. Tasks now support **Then** follow-up clauses that automatically queue or ask to create linked follow-up tasks (`Made from` / `Led to`) in partner workdesks once verified done.
+- **Hybrid Scheduled Tasks**: Added **Tasks -> Scheduled** with a schedule detail view (run history, expandable logs, **Run now**, Pause/Resume), a redesigned **New schedule** modal (hero composer with agent logos, visual cadence pills, folder auto-default, and collapsible guardrails), and local executors for Claude Code, Codex, Antigravity, and the Workdesk Manager.
+- **Memory Curator Nightly Tidy & Second-Vendor Proof**: Added a collapsible **Curator Tidy Bar** inside the **Memory** pane with scheduled nightly tidying, 7-day reversible undo for kept cleanups, and second-vendor verifier proof on completed tasks (kept strictly separate from **Tasks -> Scheduled**).
+- **Mobile Bridge Telemetry, Linked Workdesks, Schedules & Concierge (TestFlight `0.2.0 (19)` + `0.2.0-ota.28`)**: Forwarded live worker `terminalActivity`, `terminalTool`, and `origin` telemetry from Mac to iPhone, added full Linked Workdesks and Scheduled Tasks bridge support, redesigned the mobile **Macs & Workdesks** and 2-tab **Workdesk Manager** (`Manager | Linked`) sheets, fixed mobile `@Workdesk` message sending and dark-mode notice pills, and bundled the iPhone Concierge voice suite (`FeynestVoice`, Siri-style Liquid Glass orb, live scrollable transcript, multi-device commands, and free on-device Auto-announce asks).
+
+### Fixed
+- **Background Workdesk Manager `start_task` / `end_task` Auth**: Authorized background workdesk managers via `requireAnyWorkdeskManager` without breaking active-workdesk role reassignment checks, eliminating `403 not_workspace_manager` errors when switching workdesks mid-turn.
+- **Composer Popover & Antigravity Read-Only Schedules**: Dismissed the composer `+` popover cleanly when opening modals such as **Manager Settings**, and switched Antigravity read-only schedules from `--mode plan` to `--output-format text --sandbox`.
+
 ## [0.60.0] - 2026-12-22
 
 ### Added
