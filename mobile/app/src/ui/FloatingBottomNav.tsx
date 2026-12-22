@@ -1,36 +1,76 @@
 import * as Haptics from "expo-haptics";
-import { Laptop, Layers, ListChecks, MessageSquare } from "lucide-react-native";
+import { Laptop, Layers, ListChecks, MessageCircle } from "lucide-react-native";
 import { useEffect } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  type SharedValue,
+} from "react-native-reanimated";
 import { useLink } from "../link/app";
 import { GlassSurface } from "./Glass";
 import { useTheme } from "./theme";
 
 export type BottomNavTab = "chat" | "tasks" | "artifacts";
 
-const NAV_SPRING = { damping: 24, stiffness: 280, mass: 0.85 };
+/**
+ * One set of measurements for everything on the bottom edge. The nav capsule,
+ * the Devices circle, the collapsed Chat circle and a one-line composer are
+ * all `BAR_HEIGHT` tall, so they line up in one row and in two.
+ */
+export const BAR_HEIGHT = 54;
+export const BAR_GAP = 10;
+export const BAR_EDGE = 14;
+/** How far the composer moves right to make room for the collapsed Chat circle. */
+export const COLLAPSED_INSET = BAR_HEIGHT + BAR_GAP;
+
+/** Critically damped: quick to settle, with no wobble while text is moving. */
+export const BAR_SPRING = { damping: 32, stiffness: 270, mass: 0.9 } as const;
+
+/** Distance from the screen's bottom edge to the bar, tucked close to the home indicator. */
+export function barBottom(safeBottom: number): number {
+  return Math.max(safeBottom - 8, 12);
+}
+
+const PAD = 5;
+const RADIUS = BAR_HEIGHT / 2;
+const TAB_HEIGHT = BAR_HEIGHT - PAD * 2;
+
+const TABS: ReadonlyArray<{ id: BottomNavTab; label: string; icon: typeof MessageCircle }> = [
+  { id: "chat", label: "Chat", icon: MessageCircle },
+  { id: "tasks", label: "Tasks", icon: ListChecks },
+  { id: "artifacts", label: "Artifacts", icon: Layers },
+];
 
 /**
- * Claude Duet-inspired floating Liquid Glass bottom navigation:
- * - Left capsule: icon-only [Chat | Tasks | Artifacts]
- * - Right circle: [Devices] laptop button with live status dot & cross-device waiting badge
- * - Smoothly glides away while scrolling in chat (`visible={false}`) and returns at bottom
+ * Floating Liquid Glass bottom navigation:
+ * - A full-width capsule [Chat | Tasks | Artifacts] with a sliding active pill
+ * - A matching Devices circle with the live dot and the cross-device waiting badge
+ * - In chat, `collapse` (0 → 1) morphs the capsule into a single Chat circle at
+ *   the left edge so the composer can sit in the same row
  */
 export function FloatingBottomNav({
   activeTab,
-  visible = true,
   onSelectTab,
   onOpenDevices,
-  bottomOffset = 0,
+  collapse,
+  collapsed = false,
+  onExpand,
 }: {
   activeTab: BottomNavTab;
-  visible?: boolean;
   onSelectTab: (tab: BottomNavTab) => void;
   onOpenDevices: () => void;
-  bottomOffset?: number;
+  /** 0 = full bar, 1 = single Chat circle. Leave out where the bar never collapses. */
+  collapse?: SharedValue<number>;
+  /** The state `collapse` is heading to, for taps and VoiceOver. */
+  collapsed?: boolean;
+  onExpand?: () => void;
 }) {
   const { c, dark } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
   const macOnline = useLink((s) => s.macOnline);
   const connection = useLink((s) => s.connection);
   const workdesks = useLink((s) => s.workdesks);
@@ -39,162 +79,196 @@ export function FloatingBottomNav({
   const tasksNeedYou = workdesks.reduce((sum, w) => sum + w.taskCounts.needs, 0);
   const isLive = connection.kind === "live" && macOnline;
 
-  const progress = useSharedValue(visible ? 1 : 0);
-  useEffect(() => {
-    progress.value = visible
-      ? withSpring(1, NAV_SPRING)
-      : withTiming(0, { duration: 170 });
-  }, [visible, progress]);
+  const fullWidth = windowWidth - BAR_EDGE * 2 - BAR_HEIGHT - BAR_GAP;
+  const tabWidth = (fullWidth - PAD * 2) / TABS.length;
 
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: progress.value,
-    transform: [{ translateY: (1 - progress.value) * 34 }, { scale: 0.96 + progress.value * 0.04 }],
+  const still = useSharedValue(0);
+  const k = collapse ?? still;
+
+  const activeIndex = TABS.findIndex((t) => t.id === activeTab);
+  const slide = useSharedValue(activeIndex);
+  useEffect(() => {
+    slide.value = withSpring(activeIndex, BAR_SPRING);
+  }, [activeIndex, slide]);
+
+  // The capsule closes ahead of the composer coming down, so they barely cross.
+  const capsuleStyle = useAnimatedStyle(() => ({
+    width: interpolate(k.value, [0, 0.72], [fullWidth, BAR_HEIGHT], Extrapolation.CLAMP),
+  }));
+  const chatStyle = useAnimatedStyle(() => ({
+    width: interpolate(k.value, [0, 0.72], [tabWidth, TAB_HEIGHT], Extrapolation.CLAMP),
+  }));
+  const restStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(k.value, [0, 0.34], [1, 0], Extrapolation.CLAMP),
+  }));
+  const indicatorStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(k.value, [0.2, 0.7], [1, 0], Extrapolation.CLAMP),
+    width: interpolate(k.value, [0, 0.72], [tabWidth, TAB_HEIGHT], Extrapolation.CLAMP),
+    transform: [{ translateX: slide.value * tabWidth }],
+  }));
+  const devicesStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(k.value, [0, 0.45], [1, 0], Extrapolation.CLAMP),
+    transform: [{ scale: interpolate(k.value, [0, 0.6], [1, 0.78], Extrapolation.CLAMP) }],
   }));
 
-  const items: Array<{ id: BottomNavTab; label: string; icon: typeof MessageSquare; dot?: boolean }> = [
-    { id: "chat", label: "Chat", icon: MessageSquare },
-    { id: "tasks", label: "Tasks", icon: ListChecks, dot: tasksNeedYou > 0 },
-    { id: "artifacts", label: "Artifacts", icon: Layers },
-  ];
+  const markEdge = dark ? "#1b1b1f" : "#ffffff";
 
-  const activePillBg = dark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.09)";
-
-  return (
-    <Animated.View
-      pointerEvents={visible ? "box-none" : "none"}
-      style={[styles.wrap, { paddingBottom: bottomOffset }, animStyle]}
-    >
-      {/* Left 3-icon Liquid Glass Pill */}
-      <GlassSurface radius={26} interactive style={styles.pill}>
-        {items.map((item) => {
-          const active = activeTab === item.id;
-          const Icon = item.icon;
-          return (
-            <Pressable
-              key={item.id}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                onSelectTab(item.id);
-              }}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={item.label}
-              style={({ pressed }) => [
-                styles.tabBtn,
-                active && { backgroundColor: activePillBg },
-                pressed && { opacity: 0.72 },
-              ]}
-            >
-              <Icon
-                size={19}
-                color={active ? c.text : c.textMuted}
-                strokeWidth={active ? 2.15 : 1.85}
-              />
-              {item.dot && !active && (
-                <View style={[styles.tabDot, { backgroundColor: c.amber, borderColor: c.bg }]} />
-              )}
-            </Pressable>
-          );
-        })}
-      </GlassSurface>
-
-      {/* Right Circular Liquid Glass Devices Button */}
+  const tab = (item: (typeof TABS)[number]) => {
+    const active = activeTab === item.id;
+    const Icon = item.icon;
+    const needs = item.id === "tasks" && tasksNeedYou > 0;
+    const expands = item.id === "chat" && collapsed;
+    return (
       <Pressable
         onPress={() => {
           void Haptics.selectionAsync();
-          onOpenDevices();
+          if (expands) onExpand?.();
+          else onSelectTab(item.id);
         }}
-        accessibilityRole="button"
-        accessibilityLabel="Devices"
-        style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
+        hitSlop={{ top: PAD, bottom: PAD }}
+        accessibilityRole={expands ? "button" : "tab"}
+        accessibilityState={expands ? undefined : { selected: active }}
+        accessibilityLabel={expands ? "Show navigation" : needs ? `${item.label}, ${tasksNeedYou} need you` : item.label}
+        style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
       >
-        <GlassSurface radius={25} interactive style={styles.deviceBtn}>
-          <Laptop size={19} color={c.text} strokeWidth={1.95} />
-          <View
+        <View>
+          <Icon size={22} color={active ? c.text : c.textSecondary} strokeWidth={active ? 2.1 : 1.8} />
+          {needs && <View style={[styles.tabDot, { backgroundColor: c.amber, borderColor: markEdge }]} />}
+        </View>
+      </Pressable>
+    );
+  };
+
+  return (
+    <View style={styles.row} pointerEvents="box-none">
+      <Animated.View style={[styles.capsule, capsuleStyle]}>
+        <GlassSurface radius={RADIUS} interactive style={StyleSheet.absoluteFill}>
+          <Animated.View
+            pointerEvents="none"
             style={[
-              styles.liveDot,
+              styles.indicator,
               {
-                backgroundColor: isLive ? c.green : connection.kind === "connecting" ? c.amber : c.textMuted,
-                borderColor: dark ? "#141417" : "#ffffff",
+                backgroundColor: dark ? "rgba(255,255,255,0.13)" : "rgba(255,255,255,0.92)",
+                borderColor: dark ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.07)",
               },
+              !dark && styles.indicatorLift,
+              indicatorStyle,
             ]}
           />
+          <Animated.View style={[styles.slot, { left: PAD }, chatStyle]}>{tab(TABS[0])}</Animated.View>
+          <Animated.View
+            style={[styles.slot, { left: PAD + tabWidth, width: tabWidth * 2, flexDirection: "row" }, restStyle]}
+            pointerEvents={collapsed ? "none" : "auto"}
+            accessibilityElementsHidden={collapsed}
+            importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
+          >
+            <View style={styles.cell}>{tab(TABS[1])}</View>
+            <View style={styles.cell}>{tab(TABS[2])}</View>
+          </Animated.View>
+        </GlassSurface>
+      </Animated.View>
+
+      <Animated.View
+        style={devicesStyle}
+        pointerEvents={collapsed ? "none" : "auto"}
+        accessibilityElementsHidden={collapsed}
+        importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
+      >
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            onOpenDevices();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={otherDevicesWaiting > 0 ? `Devices, ${otherDevicesWaiting} waiting` : "Devices"}
+          style={({ pressed }) => pressed && styles.pressed}
+        >
+          <GlassSurface radius={RADIUS} shape="circle" interactive style={styles.devices}>
+            <View>
+              <Laptop size={22} color={c.text} strokeWidth={1.8} />
+              <View
+                style={[
+                  styles.liveDot,
+                  {
+                    backgroundColor: isLive ? c.green : connection.kind === "connecting" ? c.amber : c.textMuted,
+                    borderColor: markEdge,
+                  },
+                ]}
+              />
+            </View>
+          </GlassSurface>
+          {/* Sits on the rim, outside the glass, so the circle never clips it */}
           {otherDevicesWaiting > 0 && (
-            <View style={[styles.badge, { backgroundColor: c.amber, borderColor: dark ? "#141417" : "#ffffff" }]}>
-              <Text style={styles.badgeText}>{otherDevicesWaiting > 9 ? "9+" : otherDevicesWaiting}</Text>
+            <View style={[styles.badge, { backgroundColor: c.accent, borderColor: c.bg }]}>
+              <Text style={[styles.badgeText, { color: c.accentForeground }]}>
+                {otherDevicesWaiting > 9 ? "9+" : otherDevicesWaiting}
+              </Text>
             </View>
           )}
-        </GlassSurface>
-      </Pressable>
-    </Animated.View>
+        </Pressable>
+      </Animated.View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: {
+  row: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingTop: 4,
-    gap: 12,
+    height: BAR_HEIGHT,
+    paddingHorizontal: BAR_EDGE,
   },
-  pill: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 4,
-    gap: 3,
-    height: 50,
+  capsule: { height: BAR_HEIGHT },
+  indicator: {
+    position: "absolute",
+    top: PAD,
+    left: PAD,
+    height: TAB_HEIGHT,
+    borderRadius: TAB_HEIGHT / 2,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  tabBtn: {
-    width: 52,
-    height: 42,
-    borderRadius: 21,
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
+  indicatorLift: {
+    shadowColor: "#000",
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
   },
+  slot: { position: "absolute", top: PAD, height: TAB_HEIGHT },
+  cell: { flex: 1 },
+  tab: { flex: 1, alignItems: "center", justifyContent: "center" },
+  pressed: { opacity: 0.62 },
   tabDot: {
     position: "absolute",
-    top: 9,
-    right: 12,
-    width: 6.5,
-    height: 6.5,
-    borderRadius: 3.5,
-    borderWidth: 1,
+    top: -3,
+    right: -5,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    borderWidth: 1.5,
   },
-  deviceBtn: {
-    width: 50,
-    height: 50,
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-  },
+  devices: { width: BAR_HEIGHT, height: BAR_HEIGHT, alignItems: "center", justifyContent: "center" },
   liveDot: {
     position: "absolute",
-    bottom: 10,
-    right: 10,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: 1.5,
+    bottom: -1,
+    right: -3,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 2,
   },
   badge: {
     position: "absolute",
-    top: 4,
-    right: 4,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
+    top: -3,
+    right: -3,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1.5,
+    borderWidth: 2,
   },
-  badgeText: {
-    color: "#111111",
-    fontSize: 9.5,
-    fontWeight: "800",
-    lineHeight: 11,
-  },
+  badgeText: { fontSize: 10.5, fontWeight: "800", lineHeight: 13 },
 });

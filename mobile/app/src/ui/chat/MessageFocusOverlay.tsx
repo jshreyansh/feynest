@@ -2,9 +2,11 @@ import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { Check, Copy, CornerUpLeft, Share2, X } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { plainRich, richText, type RichRun } from "../../chat/richText";
 import { GlassSurface, squircle } from "../Glass";
 import { type, useTheme } from "../theme";
 
@@ -18,8 +20,13 @@ export interface FocusedMessage {
  * - Blurs the chat backdrop and elevates the held message card
  * - Renders the text inside a read-only multiline `<TextInput editable={false} />`
  *   so iOS provides native draggable blue handles for partial word/sentence selection
- *   right via JS OTA (zero native rebuild)
- * - Monochrome action menu: Reply / Quote · Copy · Share (zero emoji reactions)
+ *   right via JS OTA (zero native rebuild). A reply's markdown is shown as nested
+ *   styled `Text` runs (headings, bold, italic, code, link labels) with no symbols,
+ *   and every action reads the same clean `plainText` the runs spell, so a selection's
+ *   offsets slice exactly what's on screen
+ * - Selecting something swaps the card's hint for a `Copy | Quote` pill that acts on
+ *   just that part. It takes the place of the system callout, which can't offer Quote
+ * - Monochrome action menu: Reply · Copy full message · Share (zero emoji reactions)
  */
 export function MessageFocusOverlay({
   message,
@@ -32,34 +39,50 @@ export function MessageFocusOverlay({
 }) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"part" | "all" | null>(null);
+  const [range, setRange] = useState({ start: 0, end: 0 });
 
   useEffect(() => {
-    setCopied(false);
+    setCopied(null);
+    setRange({ start: 0, end: 0 });
   }, [message]);
 
-  if (!message) return null;
+  // Leaves "Copied" up long enough to read, and never closes a message opened since.
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(onClose, 420);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [copied]);
 
-  const handleCopy = () => {
-    void Clipboard.setStringAsync(message.text);
+  // What the person typed stays as typed; an agent's markdown is shown clean.
+  const rich = useMemo(
+    () => (!message ? null : message.role === "user" ? plainRich(message.text) : richText(message.text)),
+    [message],
+  );
+
+  if (!message || !rich) return null;
+
+  const plain = rich.plainText;
+  const selected = range.end > range.start ? plain.slice(range.start, range.end).trim() : "";
+  const mine = message.role === "user";
+  const cardText = mine ? c.userBubbleText : c.text;
+
+  const handleCopy = (what: "part" | "all") => {
+    void Clipboard.setStringAsync(what === "part" ? selected : plain);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setCopied(true);
-    setTimeout(() => {
-      setCopied(false);
-      onClose();
-    }, 340);
+    setCopied(what);
   };
 
   const handleQuote = () => {
     void Haptics.selectionAsync();
-    const firstLines = message.text.trim().split("\n").slice(0, 3).join("\n").slice(0, 220);
-    onQuote(firstLines);
+    onQuote(selected || plain.trim());
     onClose();
   };
 
   const handleShare = () => {
     void Haptics.selectionAsync();
-    void Share.share({ message: message.text }).catch(() => {});
+    void Share.share({ message: plain }).catch(() => {});
   };
 
   return (
@@ -82,22 +105,17 @@ export function MessageFocusOverlay({
           ]}
           pointerEvents="box-none"
         >
-          {/* Hint + Close pill */}
-          <View style={styles.topRow}>
-            <Text style={[styles.hint, { color: dark ? "rgba(255,255,255,0.72)" : "rgba(0,0,0,0.68)" }]}>
-              Drag to select part of the message
-            </Text>
-            <Pressable
-              onPress={onClose}
-              hitSlop={10}
-              style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
-              accessibilityLabel="Close"
-            >
-              <GlassSurface radius={17} style={styles.closeBtn}>
-                <X size={16} color={c.text} />
-              </GlassSurface>
-            </Pressable>
-          </View>
+          <Pressable
+            onPress={onClose}
+            hitSlop={10}
+            style={({ pressed }) => [styles.close, { opacity: pressed ? 0.72 : 1 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
+            <GlassSurface radius={19} shape="circle" effect="clear" interactive style={styles.closeBtn}>
+              <X size={17} color={c.text} strokeWidth={2.1} />
+            </GlassSurface>
+          </Pressable>
 
           {/* Elevated message card with true iOS UITextView partial selection */}
           <View
@@ -106,7 +124,7 @@ export function MessageFocusOverlay({
               squircle(22),
               {
                 backgroundColor:
-                  message.role === "user"
+                  mine
                     ? c.userBubble
                     : dark
                       ? "#17171b"
@@ -117,17 +135,67 @@ export function MessageFocusOverlay({
           >
             <ScrollView style={styles.cardScroll} showsVerticalScrollIndicator>
               <TextInput
-                value={message.text}
                 editable={false}
                 multiline
                 scrollEnabled={false}
-                selectTextOnFocus={false}
-                style={[
-                  styles.selectableText,
-                  { color: message.role === "user" ? c.userBubbleText : c.text },
-                ]}
-              />
+                contextMenuHidden
+                onSelectionChange={(e) => setRange(e.nativeEvent.selection)}
+                style={[styles.selectableText, { color: cardText }]}
+                accessibilityHint="Select part of the text to quote or copy only that"
+              >
+                {rich.runs.map((run, i) => (
+                  <Text key={i} style={runStyle(run, c, mine, cardText)}>
+                    {run.text}
+                  </Text>
+                ))}
+              </TextInput>
             </ScrollView>
+
+            {/* One fixed-height strip: the hint, or the actions for what's selected. The card never jumps. */}
+            <View style={[styles.cardFoot, { borderTopColor: mine ? "rgba(255,255,255,0.12)" : c.borderSubtle }]}>
+              {selected ? (
+                <Animated.View
+                  key="actions"
+                  entering={FadeIn.duration(130)}
+                  exiting={FadeOut.duration(90)}
+                  style={[
+                    styles.selPill,
+                    squircle(17),
+                    { backgroundColor: mine ? "#ffffff" : c.accent },
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => handleCopy("part")}
+                    hitSlop={{ top: 8, bottom: 8, left: 8 }}
+                    style={({ pressed }) => [styles.selBtn, { opacity: pressed ? 0.6 : 1 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Copy selection"
+                  >
+                    <Text style={[styles.selText, { color: mine ? "#09090b" : c.accentForeground }]}>
+                      {copied === "part" ? "Copied" : "Copy"}
+                    </Text>
+                  </Pressable>
+                  <View style={[styles.selSep, { backgroundColor: mine ? "#09090b" : c.accentForeground }]} />
+                  <Pressable
+                    onPress={handleQuote}
+                    hitSlop={{ top: 8, bottom: 8, right: 8 }}
+                    style={({ pressed }) => [styles.selBtn, { opacity: pressed ? 0.6 : 1 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Quote selection"
+                  >
+                    <Text style={[styles.selText, { color: mine ? "#09090b" : c.accentForeground }]}>Quote</Text>
+                  </Pressable>
+                </Animated.View>
+              ) : (
+                <Animated.Text
+                  key="hint"
+                  entering={FadeIn.duration(130)}
+                  style={[styles.hint, { color: mine ? "rgba(255,255,255,0.58)" : c.textMuted }]}
+                >
+                  Hold a word to select part of it
+                </Animated.Text>
+              )}
+            </View>
           </View>
 
           {/* Crisp Monochrome Action Menu (zero emoji reactions) */}
@@ -138,19 +206,25 @@ export function MessageFocusOverlay({
               accessibilityRole="button"
             >
               <CornerUpLeft size={16} color={c.text} strokeWidth={2} />
-              <Text style={[styles.menuLabel, { color: c.text }]}>Reply / Quote</Text>
+              <Text style={[styles.menuLabel, { color: c.text }]}>
+                {selected ? "Reply to selection" : "Reply"}
+              </Text>
             </Pressable>
 
             <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
 
             <Pressable
-              onPress={handleCopy}
+              onPress={() => handleCopy("all")}
               style={({ pressed }) => [styles.menuRow, { opacity: pressed ? 0.68 : 1 }]}
               accessibilityRole="button"
             >
-              {copied ? <Check size={16} color={c.green} strokeWidth={2.4} /> : <Copy size={16} color={c.text} strokeWidth={2} />}
-              <Text style={[styles.menuLabel, { color: copied ? c.green : c.text }]}>
-                {copied ? "Copied" : "Copy"}
+              {copied === "all" ? (
+                <Check size={16} color={c.text} strokeWidth={2.4} />
+              ) : (
+                <Copy size={16} color={c.text} strokeWidth={2} />
+              )}
+              <Text style={[styles.menuLabel, { color: c.text }]}>
+                {copied === "all" ? "Copied" : "Copy full message"}
               </Text>
             </Pressable>
 
@@ -171,6 +245,30 @@ export function MessageFocusOverlay({
   );
 }
 
+const HEADING_SIZE = { 1: 21, 2: 19, 3: 17.5 } as const;
+
+function runStyle(run: RichRun, c: ReturnType<typeof useTheme>["c"], mine: boolean, cardText: string) {
+  const s = run.style;
+  const decoration =
+    s.strike && s.link
+      ? ("underline line-through" as const)
+      : s.strike
+        ? ("line-through" as const)
+        : s.link
+          ? ("underline" as const)
+          : undefined;
+  return {
+    color: s.quote && !mine ? c.textSecondary : cardText,
+    ...(s.heading ? { fontSize: HEADING_SIZE[s.heading], letterSpacing: -0.3 } : null),
+    ...(s.bold ? { fontWeight: "700" as const } : null),
+    ...(s.italic ? { fontStyle: "italic" as const } : null),
+    ...(decoration ? { textDecorationLine: decoration } : null),
+    ...(s.code
+      ? { fontFamily: type.mono, fontSize: s.block ? 13.5 : 14.5, ...(mine ? null : { backgroundColor: c.codeBg }) }
+      : null),
+  };
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: {
@@ -179,25 +277,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     gap: 12,
   },
-  topRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 4,
-  },
-  hint: { fontSize: 12.5, fontWeight: "600" },
-  closeBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+  close: { alignSelf: "flex-end" },
+  closeBtn: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
   card: {
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 16,
-    paddingVertical: 14,
-    maxHeight: "56%",
+    paddingTop: 15,
+    maxHeight: "60%",
     shadowColor: "#000",
     shadowOpacity: 0.3,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 10 },
   },
-  cardScroll: { maxHeight: 360 },
+  cardScroll: { flexGrow: 0, flexShrink: 1 },
+  cardFoot: {
+    height: 50,
+    marginTop: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  hint: { fontSize: type.caption, fontWeight: "500" },
+  selPill: { flexDirection: "row", alignItems: "center", height: 34 },
+  selBtn: { height: 34, paddingHorizontal: 17, justifyContent: "center" },
+  selText: { fontSize: 13.5, fontWeight: "600", letterSpacing: -0.1 },
+  selSep: { width: StyleSheet.hairlineWidth, height: 16, opacity: 0.35 },
   selectableText: {
     fontSize: type.body,
     lineHeight: 23,
@@ -205,7 +309,7 @@ const styles = StyleSheet.create({
   },
   menu: {
     alignSelf: "flex-start",
-    minWidth: 204,
+    minWidth: 216,
     paddingVertical: 4,
     borderWidth: StyleSheet.hairlineWidth,
   },

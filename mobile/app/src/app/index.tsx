@@ -5,9 +5,10 @@ import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { macLink, useLink } from "../link/app";
-import { FloatingBottomNav } from "../ui/FloatingBottomNav";
+import { barBottom, FloatingBottomNav } from "../ui/FloatingBottomNav";
 import { GlassSurface, squircle } from "../ui/Glass";
 import { Notice } from "../ui/Notice";
+import { SettingsButton } from "../ui/SettingsButton";
 import { ChatSkeleton, ShimmerBox } from "../ui/Skeleton";
 import { type, useTheme } from "../ui/theme";
 import { ManageManagerSheet } from "../ui/workdesk/ManageManagerSheet";
@@ -71,8 +72,6 @@ export default function EntryScreen() {
       onSelectThread={(nextId) => router.replace({ pathname: "/chat/[id]", params: { id: nextId } })}
       onOpenSpawn={(wdId) => setSpawnWorkdeskId(wdId)}
       onManageManager={(wdId) => setManageManagerWorkdeskId(wdId)}
-      onOpenHub={(wdId, tab) => setHubState({ workdeskId: wdId, tab })}
-      onOpenSettings={() => router.push("/settings")}
     >
       <View style={[styles.screen, { backgroundColor: c.bg }]}>
         {/* Floating top chrome */}
@@ -85,7 +84,7 @@ export default function EntryScreen() {
             hitSlop={10}
             accessibilityLabel="Open workdesk sidebar"
           >
-            <GlassSurface radius={16} interactive style={styles.iconBtn}>
+            <GlassSurface radius={22} shape="circle" effect="clear" interactive style={styles.iconBtn}>
               <PanelLeft size={19} color={c.text} />
             </GlassSurface>
           </Pressable>
@@ -101,7 +100,7 @@ export default function EntryScreen() {
             </GlassSurface>
           )}
 
-          <View style={{ width: 44 }} />
+          <SettingsButton />
         </View>
 
       {isConnecting ? (
@@ -154,10 +153,9 @@ export default function EntryScreen() {
 
       <Notice />
 
-      <View style={[styles.bottomNavWrap, { paddingBottom: Math.max(insets.bottom, 10) }]} pointerEvents="box-none">
+      <View style={[styles.bottomNavWrap, { paddingBottom: barBottom(insets.bottom) }]} pointerEvents="box-none">
         <FloatingBottomNav
           activeTab="chat"
-          visible
           onSelectTab={(next) => {
             const wdId = activeWorkdeskId ?? workdesks[0]?.workdeskId;
             if (next === "tasks" && wdId) setHubState({ workdeskId: wdId, tab: "tasks" });
@@ -191,6 +189,10 @@ export default function EntryScreen() {
         visible={!!hubState}
         workdeskId={hubState?.workdeskId ?? null}
         initialTab={hubState?.tab ?? "tasks"}
+        onSelectThread={(terminalId) => {
+          setHubState(null);
+          router.replace({ pathname: "/chat/[id]", params: { id: terminalId } });
+        }}
         onClose={() => setHubState(null)}
       />
       </View>

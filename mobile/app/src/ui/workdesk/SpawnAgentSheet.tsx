@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { Check, Folder, GitBranch, Sparkles, X } from "lucide-react-native";
+import { Check, Folder, GitBranch, X } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -117,15 +117,21 @@ export function SpawnAgentSheet({
               <Text style={[styles.title, { color: c.text }]}>New Agent</Text>
               <Text style={[styles.sub, { color: c.textMuted }]}>in {workdesk.name}</Text>
             </View>
-            <Pressable onPress={onClose} style={[styles.closeBtn, squircle(13), { backgroundColor: c.accentSoft }]}>
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              style={[styles.closeBtn, squircle(13), { backgroundColor: c.accentSoft }]}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
               <X size={16} color={c.textSecondary} />
             </Pressable>
           </View>
 
           <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ gap: 14, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
             {!macSupportsV2 && (
-              <View style={[styles.banner, squircle(16), { backgroundColor: c.amberSoft, borderColor: c.amber }]}>
-                <Text style={[styles.bannerText, { color: c.amber }]}>
+              <View style={[styles.banner, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+                <Text style={[styles.bannerText, { color: c.textSecondary }]}>
                   Update Feynest on your Mac to start new agents directly from iPhone.
                 </Text>
               </View>
@@ -253,12 +259,9 @@ export function SpawnAgentSheet({
             {busy ? (
               <ActivityIndicator color={c.accentForeground} size="small" />
             ) : (
-              <>
-                <Sparkles size={16} color={canSpawn ? c.accentForeground : c.textMuted} />
-                <Text style={[styles.submitText, { color: canSpawn ? c.accentForeground : c.textMuted }]}>
-                  Start {AGENTS.find((a) => a.id === agent)?.label}
-                </Text>
-              </>
+              <Text style={[styles.submitText, { color: canSpawn ? c.accentForeground : c.textMuted }]}>
+                Start {AGENTS.find((a) => a.id === agent)?.label}
+              </Text>
             )}
           </Pressable>
         </View>

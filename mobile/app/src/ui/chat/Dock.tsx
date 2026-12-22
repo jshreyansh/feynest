@@ -394,7 +394,8 @@ function UnifiedLipAndActivity({
         </Animated.View>
       </Pressable>
 
-      {activity && bodyMounted && (
+      {/* `expanded` too: a close that finishes late must not empty a tray that has reopened. */}
+      {activity && (expanded || bodyMounted) && (
         <Animated.View style={[{ overflow: "hidden" }, bodyStyle]}>
           <ScrollView
             style={{ maxHeight: maxListHeight }}
@@ -408,19 +409,24 @@ function UnifiedLipAndActivity({
             {plan.length > 0 && (
               <View style={{ gap: 4 }}>
                 {plan.map((s, n) => (
-                  <Text
-                    key={n}
-                    style={[
-                      styles.planStep,
-                      {
-                        color: s.status === "done" ? c.textMuted : c.text,
-                        textDecorationLine: s.status === "done" ? "line-through" : "none",
-                        fontWeight: s.status === "active" ? "600" : "400",
-                      },
-                    ]}
-                  >
-                    {s.status === "done" ? "✓" : s.status === "active" ? "●" : "○"}  {s.text}
-                  </Text>
+                  <View key={n} style={styles.planRow}>
+                    <Text style={[styles.planStep, styles.planMark, { color: s.status === "active" ? c.text : c.textMuted }]}>
+                      {s.status === "done" ? "✓" : s.status === "active" ? "●" : "○"}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.planStep,
+                        {
+                          flex: 1,
+                          color: s.status === "done" ? c.textMuted : c.text,
+                          textDecorationLine: s.status === "done" ? "line-through" : "none",
+                          fontWeight: s.status === "active" ? "600" : "400",
+                        },
+                      ]}
+                    >
+                      {s.text}
+                    </Text>
+                  </View>
                 ))}
               </View>
             )}
@@ -456,13 +462,19 @@ function UnifiedLipAndActivity({
                 disabled={!onOpenTask}
                 style={({ pressed }) => [styles.job, { opacity: pressed ? 0.68 : 1, alignItems: "center" }]}
               >
-                <ListChecks size={14} color={t.column === "needs" ? c.amber : c.textMuted} />
+                {t.column === "needs" ? (
+                  <View style={styles.jobDotSlot}>
+                    <View style={[styles.askDot, { backgroundColor: c.amber }]} />
+                  </View>
+                ) : (
+                  <ListChecks size={14} color={c.textMuted} />
+                )}
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.jobName, { color: c.text }]} numberOfLines={1}>
                     #{t.n} {t.title}
                   </Text>
-                  <Text style={[styles.caption, { color: t.column === "needs" ? c.amber : c.textMuted }]}>
-                    {t.column === "needs" ? "Needs you" : t.column}
+                  <Text style={[styles.caption, { color: t.column === "needs" ? c.textSecondary : c.textMuted }]}>
+                    {t.column === "needs" ? "Needs you" : t.column.charAt(0).toUpperCase() + t.column.slice(1)}
                     {t.partsTotal ? ` · ${t.partsDone} of ${t.partsTotal} parts` : ""}
                   </Text>
                 </View>
@@ -522,30 +534,14 @@ function Pager({ label, onPrev, onNext }: { label: string; onPrev?: () => void; 
 
 function Card({
   children,
-  tone,
   attached = false,
 }: {
   children: React.ReactNode;
-  tone?: "risk";
   attached?: boolean;
 }) {
   const { dark } = useTheme();
-  const bg =
-    tone === "risk"
-      ? dark
-        ? "#191713"
-        : "#f7f4ec"
-      : dark
-        ? "#141417"
-        : "#f1f1f5";
-  const borderColor =
-    tone === "risk"
-      ? dark
-        ? "rgba(255, 214, 10, 0.24)"
-        : "rgba(217, 119, 6, 0.26)"
-      : dark
-        ? "rgba(255, 255, 255, 0.11)"
-        : "rgba(0, 0, 0, 0.09)";
+  const bg = dark ? "#141417" : "#f1f1f5";
+  const borderColor = dark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.09)";
 
   if (attached) {
     return (
@@ -583,6 +579,7 @@ function Card({
 function CardHeader({
   kicker,
   kickerColor,
+  dot,
   asksCount,
   askIndex,
   onPrev,
@@ -591,6 +588,8 @@ function CardHeader({
 }: {
   kicker: string;
   kickerColor: string;
+  /** Status dot before the kicker, for approvals that carry a risk. */
+  dot?: string;
   asksCount: number;
   askIndex: number;
   onPrev?: () => void;
@@ -602,6 +601,7 @@ function CardHeader({
     <View style={styles.cardHeadWrap}>
       <Grabber color={dark ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.18)"} />
       <View style={styles.cardHeadRow}>
+        {dot && <View style={[styles.askDot, { backgroundColor: dot }]} />}
         <Text style={[styles.kicker, { color: kickerColor, flex: 1 }]} numberOfLines={1}>
           {kicker}
         </Text>
@@ -692,10 +692,11 @@ function ApprovalCard({
     }
   };
   return (
-    <Card tone={ask.risk ? "risk" : undefined} attached={attached}>
+    <Card attached={attached}>
       <CardHeader
         kicker={ask.risk ? RISK_LABEL[ask.risk] : `Wants to use ${ask.toolName}`}
-        kickerColor={ask.risk ? c.amber : c.textMuted}
+        kickerColor={ask.risk ? c.textSecondary : c.textMuted}
+        dot={ask.risk ? c.amber : undefined}
         asksCount={asksCount}
         askIndex={askIndex}
         onPrev={onPrev}
@@ -1157,9 +1158,10 @@ function jobState(s: MobileActivity["jobs"][number]["state"]): string {
 }
 
 const styles = StyleSheet.create({
-  dock: { gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
+  dock: { gap: 8, paddingHorizontal: 14, paddingBottom: 8 },
   dockAttached: { paddingBottom: 0 },
   dockCompactBottom: { paddingBottom: 8 },
+  jobDotSlot: { width: 14, alignItems: "center" },
   grabberWrap: { alignItems: "center", paddingTop: 1, paddingBottom: 5 },
   animatedGrabberWrap: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
   grabber: { width: 34, height: 4, borderRadius: 2 },
@@ -1303,6 +1305,8 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   lipChipText: { fontSize: 11, fontWeight: "600" },
+  planRow: { flexDirection: "row", gap: 10 },
+  planMark: { width: 14, textAlign: "center" },
   planStep: { fontSize: type.small, lineHeight: 20 },
   job: { flexDirection: "row", gap: 8 },
   jobName: { fontSize: type.small, fontWeight: "500" },

@@ -16,7 +16,6 @@ export function StatusPill({ status, onPress }: { status: LiveStatus; onPress?: 
   const { c } = useTheme();
   const now = useNow(status.startedAt !== null);
   const time = status.startedAt !== null ? elapsed(now - status.startedAt) : null;
-  const tint = status.waiting ? c.amber : c.textSecondary;
   return (
     <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(180)} style={styles.wrap}>
       <Pressable
@@ -29,15 +28,14 @@ export function StatusPill({ status, onPress }: { status: LiveStatus; onPress?: 
         <GlassSurface
           radius={999}
           interactive={!!onPress}
-          tintColor={status.waiting ? c.glassTintAmber : undefined}
           style={styles.pill}
         >
           {status.waiting ? <View style={[styles.dot, { backgroundColor: c.amber }]} /> : <WorkingMark color={c.green} size={4.5} />}
-          <Text style={[styles.label, { color: status.waiting ? c.amber : c.text }]} numberOfLines={1}>
+          <Text style={[styles.label, { color: c.text }]} numberOfLines={1}>
             {status.label}
           </Text>
-          {time && <Text style={[styles.meta, { color: tint }]}>{time}</Text>}
-          {onPress && <ChevronRight size={14} color={status.waiting ? c.amber : c.textMuted} />}
+          {time && <Text style={[styles.meta, { color: c.textSecondary }]}>{time}</Text>}
+          {onPress && <ChevronRight size={14} color={c.textMuted} />}
         </GlassSurface>
       </Pressable>
       {status.step && (

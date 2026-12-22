@@ -182,8 +182,8 @@ export function ScopeBottomSheet({
                         {dev.displayName}
                       </Text>
                       {dev.channel === "dev" && (
-                        <View style={[styles.devBadge, squircle(5), { backgroundColor: c.amberSoft }]}>
-                          <Text style={[styles.devBadgeText, { color: c.amber }]}>DEV</Text>
+                        <View style={[styles.devBadge, squircle(5), { backgroundColor: c.accentSoft }]}>
+                          <Text style={[styles.devBadgeText, { color: c.textSecondary }]}>DEV</Text>
                         </View>
                       )}
                     </View>

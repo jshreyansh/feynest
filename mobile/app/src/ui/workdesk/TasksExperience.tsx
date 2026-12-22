@@ -1,6 +1,5 @@
 import * as Haptics from "expo-haptics";
 import {
-  AlertCircle,
   ArrowUp,
   Check,
   CheckCircle2,
@@ -13,10 +12,8 @@ import {
   MessageCircle,
   MoreHorizontal,
   Play,
-  Plus,
   RefreshCw,
   Search,
-  ShieldAlert,
   X,
 } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -43,10 +40,14 @@ import type {
 } from "../../../../../shared/mobile-protocol";
 import { macLink, useLink } from "../../link/app";
 import { ExpandableContent } from "../ChatMotion";
+import { EdgeFade } from "../EdgeFade";
+import { BAR_EDGE, BAR_HEIGHT, barBottom } from "../FloatingBottomNav";
 import { GlassSurface, squircle } from "../Glass";
 import { Markdown } from "../Markdown";
 import { TaskDetailSkeleton, TasksSkeleton } from "../Skeleton";
-import { type, useTheme } from "../theme";
+import { alpha, type, useTheme } from "../theme";
+import { useOnWallpaper } from "../wallpaper";
+import { useKeyboardOpen } from "../useKeyboardOpen";
 
 export type TaskCategory = "all" | "needs" | "working" | "next" | "later" | "done" | "dropped";
 
@@ -127,8 +128,12 @@ export function TasksBoardView({
   onSelectTask: (task: MobileTaskSummary, category: TaskCategory) => void;
   onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
 }) {
-  const { c, dark } = useTheme();
+  const { c } = useTheme();
+  const onWallpaper = useOnWallpaper();
   const insets = useSafeAreaInsets();
+  const keyboardOpen = useKeyboardOpen();
+  // The add bar sits above the floating nav, or right on the keyboard while typing.
+  const addBarBottom = keyboardOpen ? 8 : barBottom(insets.bottom) + bottomNavReserve;
   const workdesks = useLink((s) => s.workdesks);
   const devices = useLink((s) => s.devices);
   const hubScope = useLink((s) => s.hubScope);
@@ -252,7 +257,13 @@ export function TasksBoardView({
       {/* Filter & Search sub-header (when unified bottom-tray Scope is in the header, keep only compact Search + Refresh) */}
       <View style={styles.boardToolbar}>
         {hideScopeToolbar ? (
-          <View style={[styles.inlineSearchBox, squircle(12), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+          <View
+            style={[
+              styles.inlineSearchBox,
+              squircle(12),
+              { backgroundColor: onWallpaper ? alpha(c.bg, 0.72) : c.surface, borderColor: c.borderSubtle },
+            ]}
+          >
             <Search size={14} color={c.textMuted} />
             <TextInput
               value={query}
@@ -305,7 +316,15 @@ export function TasksBoardView({
               else macLink().loadTasks(scope);
             }}
             hitSlop={8}
-            style={[styles.toolIconBtn, squircle(12)]}
+            style={[
+              styles.toolIconBtn,
+              squircle(12),
+              onWallpaper && {
+                backgroundColor: alpha(c.bg, 0.72),
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: c.borderSubtle,
+              },
+            ]}
           >
             <RefreshCw size={16} color={c.textSecondary} />
           </Pressable>
@@ -373,7 +392,7 @@ export function TasksBoardView({
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 92, gap: 18 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: addBarBottom + BAR_HEIGHT + 24, gap: 18 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -515,20 +534,17 @@ export function TasksBoardView({
 
       {/* Sticky bottom "Add a task..." Liquid Glass bar */}
       <View
-        style={[
-          styles.boardComposerWrap,
-          {
-            paddingBottom: Math.max(insets.bottom, 12) + bottomNavReserve,
-            backgroundColor: dark ? "rgba(9,9,11,0.92)" : "rgba(245,245,247,0.92)",
-            borderTopColor: c.borderSubtle,
-          },
-        ]}
+        style={[styles.boardComposerWrap, { paddingBottom: addBarBottom }]}
+        pointerEvents="box-none"
       >
-        <GlassSurface radius={22} effect="regular" style={[styles.addTaskPill, { borderColor: c.border }]}>
+        <View style={styles.boardFade} pointerEvents="none">
+          <EdgeFade color={c.bg} direction="bottom" strength={onWallpaper ? 0.6 : 1} />
+        </View>
+        <GlassSurface radius={BAR_HEIGHT / 2} effect="regular" style={[styles.addTaskPill, { borderColor: c.border }]}>
           <TextInput
             value={newTaskTitle}
             onChangeText={setNewTaskTitle}
-            placeholder={`Add a task to ${activeWorkdesk?.name ?? "workdesk"}...`}
+            placeholder={`Add a task to ${activeWorkdesk?.name ?? "workdesk"}`}
             placeholderTextColor={c.textMuted}
             style={[styles.addTaskInput, { color: c.text }]}
             returnKeyType="send"
@@ -568,8 +584,19 @@ function TaskSection({
   children: React.ReactNode;
 }) {
   const { c } = useTheme();
+  // Over the chat wallpaper each section sits on a translucent panel so its rows stay readable.
+  const onWallpaper = useOnWallpaper();
   return (
-    <View style={{ gap: 2 }}>
+    <View
+      style={[
+        { gap: 2 },
+        onWallpaper && [
+          styles.sectionPanel,
+          squircle(20),
+          { backgroundColor: alpha(c.bg, 0.74), borderColor: c.borderSubtle },
+        ],
+      ]}
+    >
       <Pressable
         onPress={() => {
           void Haptics.selectionAsync();
@@ -673,7 +700,7 @@ const TaskBoardRow = memo(function TaskBoardRow({
         <Text
           style={[
             styles.boardRowSub,
-            { color: meta.tone === "amber" ? c.amber : c.textMuted },
+            { color: meta.tone === "amber" ? c.textSecondary : c.textMuted },
           ]}
           numberOfLines={1}
         >
@@ -735,8 +762,9 @@ export function TaskDeckView({
   onSelectThread?: (terminalId: string) => void;
   onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
 }) {
-  const { c, dark } = useTheme();
+  const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboardOpen = useKeyboardOpen();
   const { width: windowWidth } = useWindowDimensions();
   const workdesks = useLink((s) => s.workdesks);
   const tasksByWorkdesk = useLink((s) => s.tasksByWorkdesk);
@@ -1016,18 +1044,19 @@ export function TaskDeckView({
           style={[
             styles.deckBottomBar,
             {
-              paddingBottom: Math.max(insets.bottom, 12),
-              backgroundColor: dark ? "rgba(9,9,11,0.92)" : "rgba(245,245,247,0.92)",
-              borderTopColor: c.borderSubtle,
+              paddingBottom: keyboardOpen ? 8 : barBottom(insets.bottom),
             },
           ]}
         >
+          <View style={styles.deckFade} pointerEvents="none">
+            <EdgeFade color={c.bg} direction="bottom" />
+          </View>
           {isQueuedTask ? (
             <Pressable
               onPress={handleStartActive}
               style={({ pressed }) => [
                 styles.startTaskCta,
-                squircle(22),
+                squircle(BAR_HEIGHT / 2),
                 { backgroundColor: c.accent, opacity: pressed ? 0.85 : 1 },
               ]}
               accessibilityRole="button"
@@ -1048,14 +1077,13 @@ export function TaskDeckView({
                   style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
                   accessibilityLabel="Jump to agent chat"
                 >
-                  <GlassSurface radius={22} interactive style={styles.deckChatBtn}>
+                  <GlassSurface radius={BAR_HEIGHT / 2} interactive style={styles.deckChatBtn}>
                     <MessageCircle size={19} color={c.text} />
                   </GlassSurface>
                 </Pressable>
               )}
 
-              <GlassSurface radius={22} effect="regular" style={[styles.deckReplyPill, { borderColor: c.border }]}>
-                <Plus size={17} color={c.textMuted} />
+              <GlassSurface radius={BAR_HEIGHT / 2} effect="regular" style={[styles.deckReplyPill, { borderColor: c.border }]}>
                 <TextInput
                   value={replyText}
                   onChangeText={setReplyText}
@@ -1142,8 +1170,8 @@ const TaskDeckPage = memo(function TaskDeckPage({
 
   const task: MobileTaskDetail | null = detailBucket?.task ?? null;
   const meta = statusMeta(task ?? summary);
-  const statusColor =
-    meta.tone === "amber" ? c.amber : meta.tone === "green" ? c.green : meta.tone === "active" ? c.textSecondary : c.textMuted;
+  const statusDot =
+    meta.tone === "amber" ? c.amber : meta.tone === "green" ? c.green : meta.tone === "active" ? c.text : c.textMuted;
 
   // Build unified timeline steps (completed earlier steps vs active step)
   const { earlierSteps, activeStep } = useMemo(() => {
@@ -1190,7 +1218,7 @@ const TaskDeckPage = memo(function TaskDeckPage({
   return (
     <ScrollView
       style={{ flex: 1 }}
-      contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: 32, gap: 16 }}
+      contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: 44, gap: 16 }}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
     >
@@ -1205,7 +1233,8 @@ const TaskDeckPage = memo(function TaskDeckPage({
         )}
 
         <View style={styles.deckMetaRow}>
-          <Text style={[styles.deckStatusText, { color: statusColor }]}>{meta.label}</Text>
+          <View style={[styles.deckStatusDot, { backgroundColor: statusDot }]} />
+          <Text style={[styles.deckStatusText, { color: c.textSecondary }]}>{meta.label}</Text>
           <Text style={[styles.deckStatusSep, { color: c.textMuted }]}>·</Text>
           <Text style={[styles.deckStatusTime, { color: c.textMuted }]}>{updatedAgo((task ?? summary).updatedAt)}</Text>
           <Text style={[styles.deckStatusSep, { color: c.textMuted }]}>·</Text>
@@ -1423,10 +1452,10 @@ function DeckRequestCard({
   };
 
   return (
-    <View style={[styles.requestCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.amber }]}>
+    <View style={[styles.requestCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.border }]}>
       <View style={styles.rowGap}>
-        {isApproval ? <ShieldAlert size={14} color={c.amber} /> : <AlertCircle size={14} color={c.amber} />}
-        <Text style={[styles.reqBy, { color: c.amber }]}>
+        <View style={[styles.deckStatusDot, { backgroundColor: c.amber }]} />
+        <Text style={[styles.reqBy, { color: c.textSecondary }]}>
           {req.byName} · {isApproval ? "Approval needed" : "Question"}
         </Text>
       </View>
@@ -1524,8 +1553,15 @@ function DeckRequestCard({
 
 function BoardEmpty({ title, body }: { title: string; body: string }) {
   const { c } = useTheme();
+  const onWallpaper = useOnWallpaper();
   return (
-    <View style={[styles.emptyCard, squircle(22), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+    <View
+      style={[
+        styles.emptyCard,
+        squircle(22),
+        { backgroundColor: onWallpaper ? alpha(c.bg, 0.74) : c.surface, borderColor: c.borderSubtle },
+      ]}
+    >
       <Text style={[styles.emptyTitle, { color: c.text }]}>{title}</Text>
       <Text style={[styles.emptyBody, { color: c.textMuted }]}>{body}</Text>
     </View>
@@ -1596,6 +1632,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   sectionTitle: { fontSize: 13.5, fontWeight: "600", letterSpacing: -0.1 },
+  sectionPanel: { paddingHorizontal: 4, paddingVertical: 6, borderWidth: StyleSheet.hairlineWidth },
   boardRow: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -1629,21 +1666,20 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    paddingHorizontal: 14,
-    paddingTop: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: BAR_EDGE,
   },
+  boardFade: { position: "absolute", left: 0, right: 0, bottom: 0, top: -36 },
   addTaskPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingLeft: 16,
+    height: BAR_HEIGHT,
+    paddingLeft: 18,
     paddingRight: 7,
-    paddingVertical: 7,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  addTaskInput: { flex: 1, fontSize: 15, paddingVertical: 5 },
-  addTaskSend: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  addTaskInput: { flex: 1, fontSize: 16, paddingVertical: 8 },
+  addTaskSend: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
 
   // Swipeable Deck
   deckScreen: { flex: 1 },
@@ -1663,6 +1699,7 @@ const styles = StyleSheet.create({
   deckTitle: { fontSize: 26, fontWeight: "700", lineHeight: 31, letterSpacing: -0.55 },
   deckSummary: { fontSize: 15.5, lineHeight: 22 },
   deckMetaRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", paddingTop: 2 },
+  deckStatusDot: { width: 7, height: 7, borderRadius: 3.5 },
   deckStatusText: { fontSize: 13.5, fontWeight: "600" },
   deckStatusSep: { fontSize: 13 },
   deckStatusTime: { fontSize: 13.5, fontWeight: "500" },
@@ -1713,7 +1750,7 @@ const styles = StyleSheet.create({
   fileChipText: { fontFamily: type.mono, fontSize: 11.5 },
   deckSectionKicker: { fontSize: 11, fontWeight: "700", letterSpacing: 0.7 },
   checkRow: { flexDirection: "row", alignItems: "flex-start", gap: 9 },
-  requestCard: { padding: 14, gap: 9, borderWidth: 1 },
+  requestCard: { padding: 14, gap: 9, borderWidth: StyleSheet.hairlineWidth },
   reqBy: { fontSize: 12.5, fontWeight: "700" },
   reqQuestion: { fontSize: 15, fontWeight: "600", lineHeight: 21, letterSpacing: -0.15 },
   reqOption: {
@@ -1743,32 +1780,33 @@ const styles = StyleSheet.create({
   },
   reqInput: { flex: 1, fontSize: 14, paddingVertical: 6 },
   reqSendBtn: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" },
+  /** Ends the page softly above the bar. */
+  deckFade: { position: "absolute", left: 0, right: 0, top: -36, height: 36 },
   deckBottomBar: {
-    paddingHorizontal: 14,
+    paddingHorizontal: BAR_EDGE,
     paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   startTaskCta: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    paddingVertical: 14,
+    height: BAR_HEIGHT,
   },
   startTaskCtaText: { fontSize: 16, fontWeight: "700", letterSpacing: -0.2 },
   deckReplyRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  deckChatBtn: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
+  deckChatBtn: { width: BAR_HEIGHT, height: BAR_HEIGHT, alignItems: "center", justifyContent: "center" },
   deckReplyPill: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingLeft: 14,
+    height: BAR_HEIGHT,
+    paddingLeft: 18,
     paddingRight: 7,
-    paddingVertical: 7,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  deckReplyInput: { flex: 1, fontSize: 15, paddingVertical: 5 },
+  deckReplyInput: { flex: 1, fontSize: 16, paddingVertical: 8 },
   emptyCard: {
     padding: 28,
     alignItems: "center",

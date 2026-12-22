@@ -15,16 +15,156 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleShee
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MobileArtifactSummary } from "../../../../../shared/mobile-protocol";
 import { macLink, useLink } from "../../link/app";
-import { FloatingBottomNav } from "../FloatingBottomNav";
-import { squircle } from "../Glass";
+import { EdgeFade } from "../EdgeFade";
+import { BAR_GAP, BAR_HEIGHT, barBottom, FloatingBottomNav } from "../FloatingBottomNav";
+import { GlassSurface, squircle } from "../Glass";
 import { Markdown } from "../Markdown";
 import { ArtifactsSkeleton, ShimmerBox } from "../Skeleton";
 import { type, useTheme } from "../theme";
+import { useKeyboardOpen } from "../useKeyboardOpen";
 import { formatScopeSummary, ScopeBottomSheet } from "./ScopeBottomSheet";
 import { TaskDeckView, TasksBoardView, type TaskCategory } from "./TasksExperience";
 import type { WorkdeskHubTab } from "./WorkdeskDrawer";
 
-type ScopedArtifact = MobileArtifactSummary & { macId: string; deviceName: string; workdeskName: string };
+export type ScopedArtifact = MobileArtifactSummary & { macId: string; deviceName: string; workdeskName: string };
+
+/** A task opened from the board, with where it lives. */
+export interface HubSelectedTask {
+  id: string;
+  workdeskId: string;
+  macId?: string;
+  category: TaskCategory;
+}
+
+/** An artifact a task or the board pointed at, placed on the Mac this phone is talking to. */
+export function scopedArtifactOf(art: MobileArtifactSummary, macId?: string): ScopedArtifact {
+  const state = macLink().getState();
+  return {
+    ...art,
+    macId: macId ?? state.activeDeviceId ?? "",
+    deviceName: state.activeDevice?.displayName ?? "Mac",
+    workdeskName: art.placeLabel,
+  };
+}
+
+/** Loads what the Tasks or Artifacts page shows, again whenever the scope changes. */
+export function useHubLoader(active: boolean, tab: WorkdeskHubTab) {
+  const hubScope = useLink((s) => s.hubScope);
+  useEffect(() => {
+    if (!active) return;
+    if (tab === "tasks") {
+      macLink().loadScopeTasks();
+      macLink().loadScopeArtifacts();
+    } else {
+      macLink().loadScopeArtifacts();
+    }
+  }, [active, tab, hubScope]);
+}
+
+/** "All · Mac · Workdesk ▾": the scope filter, opening the Device → Workdesk tray. */
+export function HubScopePill({ onPress }: { onPress: () => void }) {
+  const { c } = useTheme();
+  const devices = useLink((s) => s.devices);
+  const hubScope = useLink((s) => s.hubScope);
+  const summary = useMemo(() => formatScopeSummary(devices, hubScope), [devices, hubScope]);
+  return (
+    <Pressable
+      onPress={() => {
+        void Haptics.selectionAsync();
+        onPress();
+      }}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={`Scope: ${summary.label}. Filter by device and workdesk`}
+      style={({ pressed }) => ({ opacity: pressed ? 0.74 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] })}
+    >
+      <GlassSurface radius={15} shape="circle" effect="clear" interactive style={styles.scopePill}>
+        <Text style={[styles.scopeTriggerText, { color: c.text }]} numberOfLines={1}>
+          {summary.label}
+        </Text>
+        <ChevronDown size={13} color={c.textSecondary} />
+      </GlassSurface>
+    </Pressable>
+  );
+}
+
+/**
+ * Task and artifact drill-downs over the Tasks and Artifacts pages: one sheet, so
+ * opening an artifact from a task and going back keeps the task deck where it was.
+ */
+export function HubDetailLayer({
+  task,
+  artifact,
+  fallbackWorkdeskId,
+  onCloseTask,
+  onCloseArtifact,
+  onSelectArtifact,
+  onSelectThread,
+}: {
+  task: HubSelectedTask | null;
+  artifact: ScopedArtifact | null;
+  fallbackWorkdeskId: string;
+  onCloseTask: () => void;
+  onCloseArtifact: () => void;
+  onSelectArtifact: (artifact: ScopedArtifact) => void;
+  onSelectThread?: (terminalId: string) => void;
+}) {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
+  if (!task && !artifact) return null;
+  const back = () => {
+    void Haptics.selectionAsync();
+    if (artifact) onCloseArtifact();
+    else onCloseTask();
+  };
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={back}>
+      {task && (
+        <TaskDeckView
+          workdeskId={task.workdeskId}
+          initialTaskId={task.id}
+          initialCategory={task.category}
+          onBack={onCloseTask}
+          onSelectThread={onSelectThread}
+          onSelectArtifact={(art) => onSelectArtifact(scopedArtifactOf(art, task.macId))}
+        />
+      )}
+      {artifact && (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, paddingTop: insets.top + 8 }]}>
+          <View style={styles.navBar}>
+            <Pressable
+              onPress={back}
+              hitSlop={8}
+              style={[styles.navBtn, squircle(14), { backgroundColor: c.accentSoft }]}
+              accessibilityRole="button"
+              accessibilityLabel={task ? "Back to the task" : "Back to Artifacts"}
+            >
+              <ChevronLeft size={19} color={c.text} />
+            </Pressable>
+            <View style={styles.navCenter}>
+              <Text style={[styles.navTitle, { color: c.text }]} numberOfLines={1}>
+                {artifact.title}
+              </Text>
+            </View>
+            <View style={{ width: 38 }} />
+          </View>
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 24) + 16 }}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <ArtifactDetailView
+              macId={artifact.macId}
+              workdeskId={artifact.workdeskId || fallbackWorkdeskId}
+              artifact={artifact}
+            />
+          </ScrollView>
+        </View>
+      )}
+    </Modal>
+  );
+}
 
 /**
  * Full-height Tasks & Artifacts workspace:
@@ -50,6 +190,7 @@ export function WorkdeskHubSheet({
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboardOpen = useKeyboardOpen();
   const macSupportsV2 = useLink((s) => s.macSupportsV2);
   const devices = useLink((s) => s.devices);
   const hubScope = useLink((s) => s.hubScope);
@@ -172,17 +313,11 @@ export function WorkdeskHubSheet({
         {/* Body */}
         {!selectedArtifact && tab === "tasks" ? (
           <View style={{ flex: 1, paddingTop: 2 }}>
-            {!macSupportsV2 && (
-              <View style={[styles.noticeCard, squircle(18), { backgroundColor: c.amberSoft, borderColor: c.amber, marginHorizontal: 16, marginBottom: 8 }]}>
-                <Text style={[styles.noticeText, { color: c.amber }]}>
-                  Update Feynest on your Mac to stream live Tasks and Artifacts over your encrypted relay.
-                </Text>
-              </View>
-            )}
+            {!macSupportsV2 && <UpdateMacCard />}
             <TasksBoardView
               workdeskId={workdeskId}
               hideScopeToolbar
-              bottomNavReserve={76}
+              bottomNavReserve={BAR_HEIGHT + BAR_GAP}
               onSelectTask={(task, category) =>
                 setSelectedTask({
                   id: task.id,
@@ -203,13 +338,7 @@ export function WorkdeskHubSheet({
           </View>
         ) : !selectedArtifact ? (
           <View style={{ flex: 1, paddingTop: 2 }}>
-            {!macSupportsV2 && (
-              <View style={[styles.noticeCard, squircle(18), { backgroundColor: c.amberSoft, borderColor: c.amber, marginHorizontal: 16, marginBottom: 8 }]}>
-                <Text style={[styles.noticeText, { color: c.amber }]}>
-                  Update Feynest on your Mac to stream live Tasks and Artifacts over your encrypted relay.
-                </Text>
-              </View>
-            )}
+            {!macSupportsV2 && <UpdateMacCard />}
             <ArtifactsGalleryView
               multiDevice={scopeSummary.selectedDeviceCount > 1}
               onSelect={(a) => setSelectedArtifact(a)}
@@ -231,11 +360,15 @@ export function WorkdeskHubSheet({
         )}
 
         {/* Unified Floating Liquid Glass Bottom Nav (switches cleanly between Chat, Tasks, Artifacts & Devices) */}
-        {!isDetail && (
-          <View style={[styles.bottomNavOverlay, { paddingBottom: Math.max(insets.bottom, 10) }]} pointerEvents="box-none">
+        {!isDetail && !keyboardOpen && (
+          <View style={[styles.bottomNavOverlay, { paddingBottom: barBottom(insets.bottom) }]} pointerEvents="box-none">
+            {tab === "artifacts" && (
+              <View style={styles.bottomFade} pointerEvents="none">
+                <EdgeFade color={c.bg} direction="bottom" />
+              </View>
+            )}
             <FloatingBottomNav
               activeTab={tab}
-              visible
               onSelectTab={(next) => {
                 if (next === "chat") onClose();
                 else setTab(next);
@@ -261,12 +394,15 @@ export function WorkdeskHubSheet({
 
 // ── Multi-Device Scoped Artifacts Gallery + Preview ──────────────────────────
 
-function ArtifactsGalleryView({
+export function ArtifactsGalleryView({
   multiDevice,
   onSelect,
+  topInset = 0,
 }: {
   multiDevice: boolean;
   onSelect: (a: ScopedArtifact) => void;
+  /** Room for a floating header the grid scrolls under. */
+  topInset?: number;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -286,8 +422,8 @@ function ArtifactsGalleryView({
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingHorizontal: 16,
-          paddingTop: 6,
-          paddingBottom: Math.max(insets.bottom, 24) + 84,
+          paddingTop: 6 + topInset,
+          paddingBottom: barBottom(insets.bottom) + BAR_HEIGHT + 28,
         }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -343,7 +479,7 @@ function ArtifactsGalleryView({
   );
 }
 
-function ArtifactDetailView({
+export function ArtifactDetailView({
   macId,
   workdeskId,
   artifact,
@@ -429,6 +565,18 @@ function ArtifactDetailView({
   );
 }
 
+export function UpdateMacCard() {
+  const { c } = useTheme();
+  return (
+    <View style={[styles.noticeCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+      <View style={[styles.noticeDot, { backgroundColor: c.amber }]} />
+      <Text style={[styles.noticeText, { color: c.textSecondary }]}>
+        Update Feynest on your Mac to see its live Tasks and Artifacts here.
+      </Text>
+    </View>
+  );
+}
+
 function EmptyState({ title, body }: { title: string; body: string }) {
   const { c } = useTheme();
   return (
@@ -462,8 +610,25 @@ const styles = StyleSheet.create({
     maxWidth: 180,
   },
   scopeTriggerText: { fontSize: 12.5, fontWeight: "600", flexShrink: 1 },
-  noticeCard: { padding: 12, borderWidth: StyleSheet.hairlineWidth },
-  noticeText: { fontSize: 12.5, lineHeight: 17, fontWeight: "600" },
+  scopePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 13,
+    maxWidth: 260,
+  },
+  noticeCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 13,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  noticeDot: { width: 7, height: 7, borderRadius: 3.5 },
+  noticeText: { flex: 1, fontSize: 12.5, lineHeight: 17, fontWeight: "600" },
   card: { padding: 15, gap: 8, borderWidth: StyleSheet.hairlineWidth },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   cardTitle: { fontSize: 15.5, fontWeight: "700", letterSpacing: -0.2 },
@@ -480,6 +645,7 @@ const styles = StyleSheet.create({
   publishBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingVertical: 11, borderWidth: 1 },
   publishText: { fontSize: 13.5, fontWeight: "700" },
   previewFrame: { overflow: "hidden", borderWidth: StyleSheet.hairlineWidth },
+  bottomFade: { position: "absolute", left: 0, right: 0, bottom: 0, top: -36 },
   bottomNavOverlay: {
     position: "absolute",
     left: 0,

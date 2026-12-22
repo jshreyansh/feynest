@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { Check, Crown, Folder, GitBranch, Play, Sparkles, UserMinus, X } from "lucide-react-native";
+import { Check, Crown, Folder, GitBranch, Play, UserMinus, X } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -15,6 +15,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MobileSpawnableAgent, MobileThread } from "../../../../../shared/mobile-protocol";
+import { isWorking } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
 import { AgentLogo, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
@@ -174,7 +175,13 @@ export function ManageManagerSheet({
                 {workdesk.name}
               </Text>
             </View>
-            <Pressable onPress={onClose} style={[styles.closeBtn, squircle(13), { backgroundColor: c.accentSoft }]}>
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              style={[styles.closeBtn, squircle(13), { backgroundColor: c.accentSoft }]}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
               <X size={16} color={c.textSecondary} />
             </Pressable>
           </View>
@@ -201,7 +208,7 @@ export function ManageManagerSheet({
                     <Text style={[styles.currentMeta, { color: c.textMuted }]} numberOfLines={1}>
                       {agentLabel(currentManager.agent)}
                       {currentManager.running
-                        ? currentManager.busy
+                        ? isWorking(currentManager)
                           ? " · Working"
                           : " · Running"
                         : " · Not started yet"}
@@ -243,8 +250,8 @@ export function ManageManagerSheet({
                       styles.smallBtn,
                       squircle(13),
                       {
-                        backgroundColor: c.redSoft,
-                        borderColor: c.red,
+                        backgroundColor: c.surfaceHover,
+                        borderColor: c.border,
                         borderWidth: StyleSheet.hairlineWidth,
                         opacity: pressed ? 0.8 : !macOnline ? 0.5 : 1,
                       },
@@ -255,7 +262,7 @@ export function ManageManagerSheet({
                     ) : (
                       <>
                         <UserMinus size={14} color={c.red} />
-                        <Text style={[styles.smallBtnText, { color: c.red }]}>Remove role</Text>
+                        <Text style={[styles.smallBtnText, { color: c.text }]}>Remove role</Text>
                       </>
                     )}
                   </Pressable>
@@ -294,7 +301,7 @@ export function ManageManagerSheet({
                           </Text>
                           <Text style={[styles.candSub, { color: c.textMuted }]} numberOfLines={1}>
                             {cand.folderName || agentLabel(cand.agent)}
-                            {cand.busy ? " · Working" : cand.running ? " · Running" : ""}
+                            {isWorking(cand) ? " · Working" : cand.running ? " · Running" : ""}
                           </Text>
                         </View>
                         {isThisBusy ? (
@@ -424,10 +431,6 @@ export function ManageManagerSheet({
               <ActivityIndicator color={c.accentForeground} size="small" />
             ) : (
               <>
-                <Sparkles
-                  size={16}
-                  color={macOnline && workdesk.folders.length > 0 ? c.accentForeground : c.textMuted}
-                />
                 <Text
                   style={[
                     styles.submitText,

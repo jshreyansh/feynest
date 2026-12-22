@@ -33,6 +33,10 @@ export type Step =
       status: "running" | "done" | "error";
       /** Steps a helper agent took inside this one. */
       subagentSteps: number;
+      /** What sort of action it was ("reading", "command"), for grouping steps into chapters. */
+      family?: Phase["kind"];
+      /** A helper's own steps, when a Mac that knows them sends them (older Macs never do). */
+      children?: Step[];
     }
   | { kind: "picture"; key: string; ref: string };
 
@@ -41,6 +45,14 @@ export interface WorkSummary {
   running: boolean;
   /** "Ran 12 steps", "Thought for a moment". */
   label: string;
+  /**
+   * The newest thing the agent said between steps ("Found it, now running the tests").
+   * While a turn runs it stays on screen as a quiet checkpoint under the live line,
+   * instead of vanishing into the steps the moment the next tool starts.
+   */
+  checkpoint: string | null;
+  /** How long the turn took, when the Mac says so (newer Macs only). */
+  durationMs?: number;
 }
 
 export interface WorkerCardData {
@@ -189,17 +201,28 @@ export function doneWords(p: Phase): string {
   }
 }
 
-function toolStep(part: ToolPart): Step {
+function isToolPart(v: unknown): v is ToolPart {
+  if (!v || typeof v !== "object") return false;
+  const p = v as Partial<ToolPart>;
+  return p.type === "tool" && typeof p.key === "string" && typeof p.name === "string";
+}
+
+function toolStep(part: ToolPart, depth = 0): Step {
   const input = inputOf(part);
   const phase = toolPhase(part.name, input);
+  // Tolerant: today's wire has no nested steps; a future Mac may send a helper's own tool calls.
+  const nested = (part as { children?: unknown }).children;
+  const children = depth < 2 && Array.isArray(nested) ? nested.filter(isToolPart).map((c) => toolStep(c, depth + 1)) : [];
   return {
     kind: "tool",
     key: part.key,
     title: part.status === "running" ? phaseWords(phase) : doneWords(phase),
     detail: detailOf(part.name, input),
     output: part.output ? part.output : null,
-    status: part.status,
-    subagentSteps: part.subagentSteps,
+    status: part.status === "running" || part.status === "error" ? part.status : "done",
+    family: phase.kind,
+    subagentSteps: typeof part.subagentSteps === "number" ? part.subagentSteps : children.length,
+    ...(children.length ? { children } : {}),
   };
 }
 
@@ -219,7 +242,7 @@ function workLabel(steps: Step[], running: boolean): string {
  * text after its last step; text before that is the agent talking to itself
  * along the way and goes with the work. Pictures stay with the reply.
  */
-function assistantParts(parts: readonly AnyPart[], running: boolean): PhonePart[] {
+function assistantParts(parts: readonly AnyPart[], running: boolean, durationMs?: number): PhonePart[] {
   const isInlineCardTool = (p: AnyPart) => {
     if (p.type !== "tool") return false;
     return isAskedTool(p.name) || !!workerSpawn(p.name, inputOf(p));
@@ -272,7 +295,22 @@ function assistantParts(parts: readonly AnyPart[], running: boolean): PhonePart[
   });
   // Only consider work settled when final reply text begins (not merely because an Asked or Worker card appeared mid-turn).
   const workRunning = running && !reply.some((r) => r.type === "text");
-  return steps.length ? [{ type: "data-work", data: { steps, running: workRunning, label: workLabel(steps, workRunning) } }, ...reply] : reply;
+  let checkpoint: string | null = null;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i];
+    if (s.kind === "said" && s.text.trim()) {
+      checkpoint = s.text.trim();
+      break;
+    }
+  }
+  const work: WorkSummary = {
+    steps,
+    running: workRunning,
+    label: workLabel(steps, workRunning),
+    checkpoint,
+    ...(typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0 ? { durationMs } : {}),
+  };
+  return steps.length ? [{ type: "data-work", data: work }, ...reply] : reply;
 }
 
 function noteText(m: Extract<ChatMessage, { role: "note" }>): string | null {
@@ -337,7 +375,7 @@ export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "run
       if (text) out.push({ id: m.id, role: "assistant", content: [{ type: "data-note", data: { text } }], status: { type: "complete", reason: "stop" }, metadata: { custom: { note: true } } });
     } else {
       const live = !m.done && chat.running && i === last;
-      const content = assistantParts(m.parts as readonly AnyPart[], live);
+      const content = assistantParts(m.parts as readonly AnyPart[], live, m.durationMs);
       if (m.done && m.outcome === "interrupted") content.push({ type: "data-turn-note", data: { kind: "interrupted" } });
       if (m.done && m.outcome === "error") content.push({ type: "data-turn-note", data: { kind: "error", ...(m.error ? { error: m.error } : {}) } });
       if (content.length || live) {

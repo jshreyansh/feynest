@@ -8,10 +8,10 @@ import { AppState } from "react-native";
  * Bump `number`, `tag`, `date`, and `summary` on every EAS OTA publish.
  */
 export const OTA_RELEASE = {
-  number: 2,
-  tag: "0.2.0-ota.2",
-  date: "21 Dec 2026",
-  summary: "Multi-device Devices hub, floating Liquid Glass bottom nav, hierarchical Scope bottom tray & chat polish",
+  number: 8,
+  tag: "0.2.0-ota.8",
+  date: "22 Dec 2026",
+  summary: "Horizontal-gliding Chat/Tasks/Artifacts over global wallpaper, crystal-clear Liquid Glass circular top controls, rich formatted selection in focus view, hug-content live status pill, and honest terminal-mode threads",
 } as const;
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error" | "dev";

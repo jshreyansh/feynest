@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { Check, Circle, Crown, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
+import { Activity, Check, ChevronRight, Circle, Crown, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MobileActivity, MobileAgent } from "../../../../../shared/mobile-protocol";
@@ -30,6 +30,7 @@ export function AgentContextSheet({
   onOpenDrawer,
   onOpenTasks,
   onManageManager,
+  onOpenSteps,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -48,6 +49,8 @@ export function AgentContextSheet({
   onOpenDrawer: () => void;
   onOpenTasks?: () => void;
   onManageManager?: () => void;
+  /** Opens the steps sheet; while it runs, straight into the live steps. */
+  onOpenSteps?: () => void;
 }) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -118,7 +121,13 @@ export function AgentContextSheet({
                 </Text>
               )}
             </View>
-            <Pressable onPress={onClose} style={[styles.closeBtn, squircle(13), { backgroundColor: c.accentSoft }]}>
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              style={[styles.closeBtn, squircle(13), { backgroundColor: c.accentSoft }]}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
               <X size={16} color={c.textSecondary} />
             </Pressable>
           </View>
@@ -133,7 +142,7 @@ export function AgentContextSheet({
               style={[styles.actionBtn, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
             >
               <Layers size={15} color={c.text} />
-              <Text style={[styles.actionLabel, { color: c.text }]}>Workdesk</Text>
+              <Text style={[styles.actionLabel, { color: c.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>Workdesk</Text>
             </Pressable>
             {onOpenTasks && (
               <Pressable
@@ -144,7 +153,7 @@ export function AgentContextSheet({
                 style={[styles.actionBtn, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
               >
                 <ListChecks size={15} color={c.text} />
-                <Text style={[styles.actionLabel, { color: c.text }]}>Tasks</Text>
+                <Text style={[styles.actionLabel, { color: c.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>Tasks</Text>
               </Pressable>
             )}
             {onManageManager && (
@@ -156,7 +165,7 @@ export function AgentContextSheet({
                 style={[styles.actionBtn, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
               >
                 <Crown size={15} color={c.text} />
-                <Text style={[styles.actionLabel, { color: c.text }]}>{isManager ? "Manager" : "Seat"}</Text>
+                <Text style={[styles.actionLabel, { color: c.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>{isManager ? "Manager" : "Seat"}</Text>
               </Pressable>
             )}
             {running && (
@@ -166,13 +175,36 @@ export function AgentContextSheet({
                   onStop();
                   onClose();
                 }}
-                style={[styles.actionBtn, squircle(15), { backgroundColor: c.redSoft, borderColor: c.red }]}
+                style={[styles.actionBtn, squircle(15), { backgroundColor: c.surfaceHover, borderColor: c.border }]}
               >
                 <Square size={12} color={c.red} fill={c.red} />
-                <Text style={[styles.actionLabel, { color: c.red }]}>Stop</Text>
+                <Text style={[styles.actionLabel, { color: c.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>Stop</Text>
               </Pressable>
             )}
           </View>
+
+          {/* While it runs, the one thing most people want from here: the live steps, one tap away. */}
+          {running && onOpenSteps && work && work.steps.length > 0 && (
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onOpenSteps();
+              }}
+              style={({ pressed }) => [
+                styles.liveJump,
+                squircle(15),
+                { backgroundColor: c.surface, borderColor: c.border, opacity: pressed ? 0.75 : 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Watch the live steps"
+            >
+              <View style={[styles.dot, { backgroundColor: waiting ? c.amber : c.green }]} />
+              <Text style={[styles.liveJumpText, { color: c.text }]} numberOfLines={1}>
+                Watch live steps
+              </Text>
+              <ChevronRight size={15} color={c.textMuted} />
+            </Pressable>
+          )}
 
           <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ gap: 12, paddingTop: 4 }} showsVerticalScrollIndicator={false}>
             {/* Plan steps */}
@@ -184,7 +216,7 @@ export function AgentContextSheet({
                     {step.status === "done" ? (
                       <Check size={14} color={c.green} strokeWidth={2.5} style={{ marginTop: 2 }} />
                     ) : (
-                      <Circle size={13} color={step.status === "active" ? c.warmAccent : c.textMuted} style={{ marginTop: 2 }} />
+                      <Circle size={14} color={step.status === "active" ? c.warmAccent : c.textMuted} style={{ marginTop: 2 }} />
                     )}
                     <Text style={[styles.stepText, { color: step.status === "done" ? c.textMuted : c.text }]}>
                       {step.text}
@@ -218,7 +250,25 @@ export function AgentContextSheet({
             {/* Recent Tool Steps */}
             {work && work.steps.length > 0 && (
               <View style={[styles.sectionCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
-                <Text style={[styles.sectionTitle, { color: c.textMuted }]}>LATEST STEPS ({work.steps.length})</Text>
+                <View style={styles.sectionHead}>
+                  <Text style={[styles.sectionTitle, { color: c.textMuted }]}>LATEST STEPS ({work.steps.length})</Text>
+                  {onOpenSteps && (
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        onOpenSteps();
+                      }}
+                      hitSlop={10}
+                      style={({ pressed }) => [styles.sectionLink, { opacity: pressed ? 0.6 : 1 }]}
+                      accessibilityRole="button"
+                      accessibilityLabel={work.running ? "Open the live steps" : "Open all steps"}
+                    >
+                      {work.running && <Activity size={12} color={c.textSecondary} />}
+                      <Text style={[styles.sectionLinkText, { color: c.textSecondary }]}>{work.running ? "Live steps" : "All steps"}</Text>
+                      <ChevronRight size={12} color={c.textSecondary} />
+                    </Pressable>
+                  )}
+                </View>
                 {work.steps.slice(-8).map((s) => {
                   const title =
                     s.kind === "tool"
@@ -276,18 +326,34 @@ const styles = StyleSheet.create({
   folderLine: { fontSize: 11.5 },
   closeBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
   actionsRow: { flexDirection: "row", gap: 8 },
+  // Sized by its label first, so "Workdesk" keeps its breathing room beside three others.
   actionBtn: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    paddingHorizontal: 6,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
+    gap: 5,
     paddingVertical: 11,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  actionLabel: { fontSize: 13.5, fontWeight: "600" },
+  actionLabel: { flexShrink: 1, fontSize: 13.5, fontWeight: "600" },
   sectionCard: { padding: 14, gap: 9, borderWidth: StyleSheet.hairlineWidth },
   sectionTitle: { fontSize: 11, fontWeight: "700", letterSpacing: 0.7 },
+  sectionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  sectionLink: { flexDirection: "row", alignItems: "center", gap: 4 },
+  sectionLinkText: { fontSize: 12, fontWeight: "600" },
+  liveJump: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginBottom: 12,
+  },
+  liveJumpText: { flex: 1, fontSize: 14, fontWeight: "600", letterSpacing: -0.15 },
   stepRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   stepText: { flex: 1, fontSize: type.small, lineHeight: 19 },
   meta: { fontSize: 11.5, lineHeight: 16 },

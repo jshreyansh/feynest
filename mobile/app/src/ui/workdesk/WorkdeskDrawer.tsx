@@ -4,12 +4,9 @@ import {
   ChevronDown,
   ChevronRight,
   Crown,
-  Layers,
-  ListChecks,
   MoreHorizontal,
   Plus,
   Search,
-  Settings,
 } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -35,12 +32,15 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MobileThread, MobileWorkdesk } from "../../../../../shared/mobile-protocol";
+import { reconcileThreads, useThreadInbox } from "../../chat/threadInbox";
+import { isSettled, isWorking, sortThreads, threadAge, threadStatus, type ThreadStatus } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
 import { AgentLogo, AgentOrbit, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { DrawerSkeleton } from "../Skeleton";
 import { agentLabel, cleanManagerName, stripMarkdown, useTheme } from "../theme";
-import { useUpdatesState } from "../../updates";
+import { ThreadActionsSheet, type ThreadActionsTarget } from "./ThreadActionsSheet";
+import { Pill, ThreadPill, ThreadRow } from "./ThreadRow";
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
 const DRAWER_WIDTH = Math.min(324, Math.round(SCREEN_WIDTH * 0.82));
@@ -50,8 +50,8 @@ export type WorkdeskHubTab = "tasks" | "artifacts";
 
 /**
  * Native push-over drawer shell (Claude Duet / X style):
- * - Zero React Native <Modal>, so tapping Tasks / Artifacts / Notes / New Agent / Settings
- *   presents sheets immediately with zero iOS modal-dismissal collisions.
+ * - The drawer itself is no React Native <Modal>, so New agent and the manager sheet
+ *   present immediately with zero iOS modal-dismissal collisions.
  * - Main chat screen pushes smoothly to the right, gains continuous rounded corners and a subtle
  *   hairline edge, and responds to interactive swipe gestures from the left edge (open) or
  *   anywhere (close) as well as tapping the exposed chat edge.
@@ -63,8 +63,6 @@ export function WorkdeskPushDrawer({
   onSelectThread,
   onOpenSpawn,
   onManageManager,
-  onOpenHub,
-  onOpenSettings,
   children,
 }: {
   open: boolean;
@@ -73,8 +71,6 @@ export function WorkdeskPushDrawer({
   onSelectThread: (terminalId: string) => void;
   onOpenSpawn: (workdeskId: string) => void;
   onManageManager?: (workdeskId: string) => void;
-  onOpenHub: (workdeskId: string, tab: WorkdeskHubTab) => void;
-  onOpenSettings: () => void;
   children: React.ReactNode;
 }) {
   const { c, dark } = useTheme();
@@ -188,14 +184,6 @@ export function WorkdeskPushDrawer({
                   }
                 : undefined
             }
-            onOpenHub={(wdId, tab) => {
-              onOpenChange(false);
-              onOpenHub(wdId, tab);
-            }}
-            onOpenSettings={() => {
-              onOpenChange(false);
-              onOpenSettings();
-            }}
           />
         </Animated.View>
 
@@ -239,8 +227,6 @@ function WorkdeskSidebar({
   onSelectThread,
   onOpenSpawn,
   onManageManager,
-  onOpenHub,
-  onOpenSettings,
 }: {
   visible: boolean;
   currentTerminalId: string | null;
@@ -248,8 +234,6 @@ function WorkdeskSidebar({
   onSelectThread: (terminalId: string) => void;
   onOpenSpawn: (workdeskId: string) => void;
   onManageManager?: (workdeskId: string) => void;
-  onOpenHub: (workdeskId: string, tab: WorkdeskHubTab) => void;
-  onOpenSettings: () => void;
 }) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -258,14 +242,17 @@ function WorkdeskSidebar({
   const activeWorkdeskId = useLink((s) => s.activeWorkdeskId);
   const macOnline = useLink((s) => s.macOnline);
   const paired = useLink((s) => s.paired);
-  const devices = useLink((s) => s.devices);
-  const connection = useLink((s) => s.connection);
-  const updateReady = useUpdatesState().ready;
+  const inbox = useThreadInbox();
+  const now = useNow(visible);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [needsExpanded, setNeedsExpanded] = useState(false);
   const [settledExpanded, setSettledExpanded] = useState(false);
+  const [actions, setActions] = useState<ThreadActionsTarget | null>(null);
+
+  // A settled thread that woke up is no longer settled, even once it's quiet again.
+  useEffect(() => reconcileThreads(workdesks.flatMap((w) => w.threads)), [workdesks]);
 
   // Collapse inline workdesk switcher cleanly whenever the sidebar closes.
   useEffect(() => {
@@ -319,19 +306,30 @@ function WorkdeskSidebar({
     const workers = activeWorkdesk.threads.filter((t) => t.terminalId !== mgr?.terminalId);
     const active: MobileThread[] = [];
     const settled: MobileThread[] = [];
-    for (const t of workers) {
-      if (t.busy || t.running || t.openAsks > 0 || t.terminalId === currentTerminalId) active.push(t);
-      else settled.push(t);
-    }
-    active.sort((a, b) => Number(b.openAsks > 0) - Number(a.openAsks > 0) || Number(b.busy) - Number(a.busy));
-    return { managerThread: mgr, activeThreads: active, settledThreads: settled, allWaitingThreads: waitingAll };
-  }, [workdesks, activeWorkdesk, currentTerminalId]);
+    for (const t of workers) (isSettled(t, inbox, now, t.terminalId === currentTerminalId) ? settled : active).push(t);
+    return {
+      managerThread: mgr,
+      activeThreads: sortThreads(active, inbox),
+      settledThreads: sortThreads(settled, inbox),
+      allWaitingThreads: waitingAll,
+    };
+  }, [workdesks, activeWorkdesk, currentTerminalId, inbox, now]);
 
-  const isLive = connection.kind === "live" && macOnline;
+  const openThread = (terminalId: string) => {
+    void Haptics.selectionAsync();
+    onSelectThread(terminalId);
+    onClose();
+  };
+  const openActions = (thread: MobileThread, settled: boolean) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setActions({ thread, settled, managerName: managerThread ? cleanManagerName(managerThread.name) : null });
+  };
+
   const macLabel = paired?.macName ?? "Mac";
   const folderCount = activeWorkdesk?.folders.length || 1;
-  const subtitle =
-    workdesks.length > 1
+  const subtitle = !macOnline
+    ? `${macLabel} is away`
+    : workdesks.length > 1
       ? `${folderCount} ${folderCount === 1 ? "folder" : "folders"} · ${workdesks.length} workdesks${otherWorkdeskNeeds > 0 ? ` · ${otherWorkdeskNeeds} waiting` : ""}`
       : `${folderCount} ${folderCount === 1 ? "folder" : "folders"}`;
 
@@ -341,7 +339,6 @@ function WorkdeskSidebar({
         styles.sidebarInner,
         {
           paddingTop: insets.top + 14,
-          paddingBottom: Math.max(insets.bottom, 14),
         },
       ]}
     >
@@ -404,14 +401,14 @@ function WorkdeskSidebar({
 
           <ScrollView
             style={{ flex: 1 }}
-            contentContainerStyle={styles.switcherBody}
+            contentContainerStyle={[styles.switcherBody, { paddingBottom: insets.bottom + 24 }]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
             {filteredWorkdesks.map((wd) => {
               const selected = wd.workdeskId === activeWorkdesk?.workdeskId;
               const waiting = wd.openAsks + wd.taskCounts.needs;
-              const busyCount = wd.threads.filter((t) => t.busy).length;
+              const busyCount = wd.threads.filter((t) => isWorking(t)).length;
               const wdFolders = wd.folders.length || 1;
               return (
                 <Pressable
@@ -441,7 +438,7 @@ function WorkdeskSidebar({
                     </Text>
                     <Text style={[styles.switcherMeta, { color: c.textMuted }]} numberOfLines={1}>
                       {wdFolders} {wdFolders === 1 ? "folder" : "folders"} · {wd.threads.length}{" "}
-                      {wd.threads.length === 1 ? "agent" : "agents"}
+                      {wd.threads.length === 1 ? "thread" : "threads"}
                       {busyCount > 0 ? ` · ${busyCount} active` : ""}
                     </Text>
                   </View>
@@ -467,7 +464,7 @@ function WorkdeskSidebar({
       ) : (
         <ScrollView
           style={{ flex: 1 }}
-          contentContainerStyle={styles.scrollBody}
+          contentContainerStyle={[styles.scrollBody, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
         >
           {!workdesksLoaded ? (
@@ -495,6 +492,9 @@ function WorkdeskSidebar({
               {managerThread ? (
                 <ManagerCard
                   thread={managerThread}
+                  status={threadStatus(managerThread, inbox)}
+                  now={now}
+                  animate={visible}
                   selected={managerThread.terminalId === currentTerminalId}
                   onPress={() => {
                     void Haptics.selectionAsync();
@@ -655,46 +655,22 @@ function WorkdeskSidebar({
                 </View>
               )}
 
-              {/* ── #3 CLEAN MONOCHROME HUB (Tasks · Artifacts) ── */}
-              <View style={styles.hubRow}>
-                <HubTile
-                  icon={<ListChecks size={16} color={c.text} strokeWidth={1.9} />}
-                  label="Tasks"
-                  count={activeWorkdesk.taskCounts.total}
-                  highlight={activeWorkdesk.taskCounts.needs > 0}
-                  badge={activeWorkdesk.taskCounts.needs > 0 ? activeWorkdesk.taskCounts.needs : undefined}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onOpenHub(activeWorkdesk.workdeskId, "tasks");
-                  }}
-                />
-                <HubTile
-                  icon={<Layers size={16} color={c.text} strokeWidth={1.9} />}
-                  label="Artifacts"
-                  count={activeWorkdesk.artifactCount}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onOpenHub(activeWorkdesk.workdeskId, "artifacts");
-                  }}
-                />
-              </View>
-
-              {/* ── #4 AGENTS SECTION + CLAUDE-DUET STYLE "+ NEW AGENT" ROW ── */}
+              {/* ── #3 THREADS, SETTLED FOLD, AND "+ NEW AGENT" ── */}
               <View style={styles.agentsBlock}>
-                <Text style={[styles.sectionLabel, { color: c.textMuted }]}>AGENTS</Text>
+                <Text style={[styles.sectionLabel, { color: c.textMuted }]}>THREADS</Text>
 
                 {activeThreads.length > 0 && (
-                  <View style={{ gap: 4 }}>
+                  <View style={{ gap: 2 }}>
                     {activeThreads.map((t) => (
                       <ThreadRow
                         key={t.terminalId}
                         thread={t}
+                        status={threadStatus(t, inbox)}
+                        now={now}
+                        animate={visible}
                         selected={t.terminalId === currentTerminalId}
-                        onPress={() => {
-                          void Haptics.selectionAsync();
-                          onSelectThread(t.terminalId);
-                          onClose();
-                        }}
+                        onPress={() => openThread(t.terminalId)}
+                        onLongPress={() => openActions(t, false)}
                       />
                     ))}
                   </View>
@@ -707,38 +683,43 @@ function WorkdeskSidebar({
                         void Haptics.selectionAsync();
                         setSettledExpanded((v) => !v);
                       }}
+                      hitSlop={4}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: settledExpanded }}
                       style={({ pressed }) => [styles.settledToggle, { opacity: pressed ? 0.7 : 1 }]}
                     >
-                      <ChevronRight
-                        size={13}
-                        color={c.textMuted}
-                        style={{ transform: [{ rotate: settledExpanded ? "90deg" : "0deg" }] }}
-                      />
+                      <View style={styles.settledChevron}>
+                        <ChevronRight
+                          size={13}
+                          color={c.textMuted}
+                          style={{ transform: [{ rotate: settledExpanded ? "90deg" : "0deg" }] }}
+                        />
+                      </View>
                       <Text style={[styles.settledLabel, { color: c.textMuted }]}>
                         Settled ({settledThreads.length})
                       </Text>
                     </Pressable>
                     {settledExpanded && (
-                      <View style={{ gap: 4, marginTop: 4 }}>
+                      <Animated.View entering={FadeIn.duration(150)} style={{ gap: 2, marginTop: 2 }}>
                         {settledThreads.map((t) => (
                           <ThreadRow
                             key={t.terminalId}
                             thread={t}
+                            status={threadStatus(t, inbox)}
+                            now={now}
+                            animate={visible}
                             selected={t.terminalId === currentTerminalId}
                             dim
-                            onPress={() => {
-                              void Haptics.selectionAsync();
-                              onSelectThread(t.terminalId);
-                              onClose();
-                            }}
+                            onPress={() => openThread(t.terminalId)}
+                            onLongPress={() => openActions(t, true)}
                           />
                         ))}
-                      </View>
+                      </Animated.View>
                     )}
                   </View>
                 )}
 
-                {/* Clean native "+ New agent" row (Claude Duet / X elegance, zero orange pill) */}
+                {/* Clean native "+ New agent" row (Claude Duet / X elegance) */}
                 <Pressable
                   onPress={() => {
                     void Haptics.selectionAsync();
@@ -785,113 +766,51 @@ function WorkdeskSidebar({
         </ScrollView>
       )}
 
-      {/* ── Minimal Aligned Footer: Switchable Devices Row + Single Settings Icon ── */}
-      <View style={styles.footer}>
-        <Pressable
-          onPress={() => {
-            void Haptics.selectionAsync();
-            onClose();
-            macLink().openDevicesSheet();
-          }}
-          hitSlop={6}
-          accessibilityRole="button"
-          accessibilityLabel="Switch device"
-          style={({ pressed }) => [styles.macRow, { opacity: pressed ? 0.68 : 1 }]}
-        >
-          <View
-            style={[
-              styles.statusDot,
-              {
-                backgroundColor: isLive
-                  ? c.green
-                  : connection.kind === "connecting"
-                    ? c.amber
-                    : "transparent",
-                borderColor: isLive
-                  ? c.green
-                  : connection.kind === "connecting"
-                    ? c.amber
-                    : c.textMuted,
-                borderWidth: isLive || connection.kind === "connecting" ? 0 : 1.5,
-              },
-            ]}
-          />
-          <Text style={[styles.macText, { color: isLive ? c.textSecondary : c.textMuted }]} numberOfLines={1}>
-            {isLive ? macLabel : `${macLabel} · ${connection.kind === "connecting" ? "Connecting" : "Away"}`}
-          </Text>
-          {devices.length > 1 && (
-            <Text style={[styles.macText, { color: c.textMuted, flexShrink: 0 }]}>({devices.length})</Text>
-          )}
-          <ChevronDown size={13} color={c.textMuted} style={{ marginLeft: -2 }} />
-        </Pressable>
-
-        <Pressable
-          onPress={() => {
-            void Haptics.selectionAsync();
-            onOpenSettings();
-          }}
-          hitSlop={10}
-          accessibilityLabel="Settings"
-          style={({ pressed }) => [
-            styles.settingsBtn,
-            squircle(12),
-            {
-              backgroundColor: pressed
-                ? dark
-                  ? "rgba(255,255,255,0.09)"
-                  : "rgba(0,0,0,0.07)"
-                : "transparent",
-            },
-          ]}
-        >
-          <Settings size={18} color={c.textSecondary} strokeWidth={1.85} />
-          {updateReady && (
-            <View
-              style={{
-                position: "absolute",
-                top: 6,
-                right: 6,
-                width: 7,
-                height: 7,
-                borderRadius: 3.5,
-                backgroundColor: c.green,
-              }}
-            />
-          )}
-        </Pressable>
-      </View>
+      <ThreadActionsSheet target={actions} onClose={() => setActions(null)} onOpen={openThread} />
     </View>
   );
 }
 
+/** The time, ticking once a minute while the sidebar is open, so ages stay true. */
+function useNow(ticking: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!ticking) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [ticking]);
+  return now;
+}
+
 /**
- * Signature monochrome Manager Card — whisper-clean elevation (inspired by Claude Duet's
- * main channel card), zero orange tints, zero stacked badge clutter.
+ * The workdesk's manager: the same anatomy as a thread row (name · age, then
+ * agent · state, then what it last said), given a card, its mark and a second
+ * line of preview because it's the one you talk to most.
  */
 function ManagerCard({
   thread,
+  status,
+  now,
+  animate,
   selected,
   onPress,
   onManage,
 }: {
   thread: MobileThread;
+  status: ThreadStatus;
+  now: number;
+  animate: boolean;
   selected: boolean;
   onPress: () => void;
   onManage?: () => void;
 }) {
   const { c, dark } = useTheme();
-  const title = cleanManagerName(thread.name);
-  const snippet = thread.lastReply
-    ? stripMarkdown(thread.lastReply)
-    : !thread.running
-      ? "Tap to start this workdesk manager"
-      : "Workdesk command & coordination";
-  const needs = thread.openAsks > 0;
-  const subLabel = thread.busy
-    ? `${agentLabel(thread.agent)} · Working…`
-    : !thread.running
-      ? `${agentLabel(thread.agent)} · Tap to start`
-      : agentLabel(thread.agent);
+  const surface = dark ? (selected ? "#1a1a1e" : "#121215") : selected ? "#ffffff" : "rgba(255,255,255,0.74)";
+  const age = threadAge(thread.lastAt, now);
+  const reply = thread.lastReply ? stripMarkdown(thread.lastReply) : "";
+  const preview =
+    reply || (status === "need" ? "Waiting for your reply" : thread.running ? "Ready when you are" : "Tap to start this workdesk's manager");
 
   return (
     <Pressable
@@ -901,204 +820,64 @@ function ManagerCard({
         styles.managerCard,
         squircle(20),
         {
-          backgroundColor: selected
-            ? dark
-              ? "#19191d"
-              : "#ffffff"
-            : dark
-              ? "#121215"
-              : "rgba(255,255,255,0.74)",
+          backgroundColor: surface,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: selected ? c.border : c.borderSubtle,
           opacity: pressed ? 0.84 : 1,
           transform: [{ scale: pressed ? 0.985 : 1 }],
         },
-        !dark && selected && styles.lightCardShadow,
+        !dark && styles.lightCardShadow,
       ]}
     >
       <View style={styles.managerTop}>
         <View style={styles.managerMarkWrap}>
-          {thread.busy ? (
-            <AgentOrbit agent={thread.agent} size={34} still={needs} tileColor={c.text} />
+          {isWorking(thread) ? (
+            <AgentOrbit agent={thread.agent} size={36} active={animate} still={status === "need"} tileColor={c.text} />
           ) : (
-            <ManagerMark
-              agent={thread.agent}
-              size={30}
-              ringColor={selected ? (dark ? "#18181c" : "#ffffff") : dark ? "#111114" : "#f5f5f7"}
-            />
+            <ManagerMark agent={thread.agent} size={32} ringColor={dark ? surface : "#ffffff"} />
           )}
         </View>
 
-        <View style={{ flex: 1, gap: 2 }}>
+        <View style={{ flex: 1, gap: 3 }}>
           <View style={styles.managerTitleRow}>
             <Text style={[styles.managerTitle, { color: c.text }]} numberOfLines={1}>
-              {title}
+              {cleanManagerName(thread.name)}
             </Text>
-            <View
-              style={[
-                styles.managerPill,
-                squircle(7),
-                {
-                  backgroundColor: needs
-                    ? c.accent
-                    : dark
-                      ? "rgba(255,255,255,0.08)"
-                      : "rgba(0,0,0,0.06)",
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.managerPillText,
-                  { color: needs ? c.accentForeground : c.textSecondary },
-                ]}
-              >
-                {needs ? "Needs you" : "Manager"}
-              </Text>
-            </View>
-            {onManage && (
-              <Pressable
-                onPress={(e) => {
-                  e.stopPropagation();
-                  onManage();
-                }}
-                hitSlop={8}
-                accessibilityLabel="Manage workdesk manager"
-                style={({ pressed }) => [
-                  styles.manageMoreBtn,
-                  squircle(8),
-                  { opacity: pressed ? 0.55 : 0.78 },
-                ]}
-              >
-                <MoreHorizontal size={15} color={c.textSecondary} />
-              </Pressable>
-            )}
+            {status === "unread" && <View style={[styles.unreadDot, { backgroundColor: c.blue }]} />}
+            {!!age && <Text style={[styles.managerAge, { color: c.textMuted }]}>{age}</Text>}
           </View>
-          <Text style={[styles.managerSub, { color: thread.busy ? c.text : c.textMuted }]} numberOfLines={1}>
-            {subLabel}
-          </Text>
+          <View style={styles.managerMetaRow}>
+            <Text style={[styles.managerSub, { color: c.textSecondary }]} numberOfLines={1}>
+              {agentLabel(thread.agent)}
+            </Text>
+            <Text style={[styles.managerSub, { color: c.textMuted }]}>·</Text>
+            <ThreadPill
+              thread={thread}
+              status={status}
+              idle={<Pill label="Manager" color={c.textSecondary} background={c.accentSoft} />}
+            />
+          </View>
         </View>
+
+        {onManage && (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              onManage();
+            }}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Manage workdesk manager"
+            style={({ pressed }) => [styles.manageMoreBtn, { opacity: pressed ? 0.5 : 1 }]}
+          >
+            <MoreHorizontal size={16} color={c.textMuted} />
+          </Pressable>
+        )}
       </View>
 
       <Text style={[styles.managerSnippet, { color: c.textSecondary }]} numberOfLines={2}>
-        {needs ? "Waiting for your reply…" : snippet}
+        {preview}
       </Text>
-    </Pressable>
-  );
-}
-
-function HubTile({
-  icon,
-  label,
-  count,
-  badge,
-  highlight = false,
-  onPress,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  count: number;
-  badge?: number;
-  highlight?: boolean;
-  onPress: () => void;
-}) {
-  const { c, dark } = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.hubTile,
-        squircle(16),
-        {
-          backgroundColor: dark ? (highlight ? "#18181c" : "#121215") : "#ffffff",
-          opacity: pressed ? 0.72 : 1,
-          transform: [{ scale: pressed ? 0.97 : 1 }],
-        },
-        !dark && styles.lightCardShadow,
-      ]}
-      accessibilityRole="button"
-    >
-      <View style={styles.hubTileTop}>
-        {icon}
-        {badge ? (
-          <View style={[styles.hubBadge, squircle(7), { backgroundColor: c.accent }]}>
-            <Text style={[styles.hubBadgeText, { color: c.accentForeground }]}>{badge}</Text>
-          </View>
-        ) : (
-          <Text style={[styles.hubCount, { color: count > 0 ? c.textSecondary : c.textMuted }]}>
-            {count}
-          </Text>
-        )}
-      </View>
-      <Text style={[styles.hubLabel, { color: c.text }]} numberOfLines={1}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function ThreadRow({
-  thread,
-  selected,
-  dim = false,
-  onPress,
-}: {
-  thread: MobileThread;
-  selected: boolean;
-  dim?: boolean;
-  onPress: () => void;
-}) {
-  const { c, dark } = useTheme();
-  const needs = thread.openAsks > 0;
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.threadRow,
-        squircle(15),
-        {
-          backgroundColor: selected
-            ? dark
-              ? "rgba(255,255,255,0.09)"
-              : "rgba(0,0,0,0.065)"
-            : pressed
-              ? dark
-                ? "rgba(255,255,255,0.05)"
-                : "rgba(0,0,0,0.04)"
-              : "transparent",
-          opacity: dim && !selected ? 0.68 : 1,
-        },
-      ]}
-      accessibilityRole="button"
-    >
-      <View style={styles.threadIcon}>
-        {thread.busy ? (
-          <AgentOrbit agent={thread.agent} size={24} still={needs} tileColor={c.text} />
-        ) : (
-          <AgentLogo agent={thread.agent} size={21} />
-        )}
-      </View>
-      <View style={{ flex: 1, gap: 1.5 }}>
-        <Text style={[styles.threadName, { color: c.text }]} numberOfLines={1}>
-          {cleanManagerName(thread.name)}
-        </Text>
-        <Text
-          style={[
-            styles.threadMeta,
-            { color: needs || thread.busy ? c.textSecondary : c.textMuted },
-          ]}
-          numberOfLines={1}
-        >
-          {needs
-            ? "Needs your reply"
-            : thread.busy
-              ? thread.chat
-                ? "Working…"
-                : "Working in terminal"
-              : !thread.chat && thread.running
-                ? "Running in terminal"
-                : thread.folderName || agentLabel(thread.agent)}
-        </Text>
-      </View>
-      {needs && <View style={[styles.needsDot, { backgroundColor: c.text }]} />}
     </Pressable>
   );
 }
@@ -1153,13 +932,11 @@ const styles = StyleSheet.create({
   scrollBody: {
     paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 24,
     gap: 14,
   },
   switcherBody: {
     paddingHorizontal: 14,
     paddingTop: 12,
-    paddingBottom: 24,
     gap: 4,
   },
   searchBox: {
@@ -1191,10 +968,7 @@ const styles = StyleSheet.create({
   emptyBox: { padding: 18, gap: 6, borderWidth: StyleSheet.hairlineWidth },
   emptyTitle: { fontSize: 15, fontWeight: "600" },
   emptySub: { fontSize: 13, lineHeight: 18.5 },
-  managerCard: {
-    padding: 15,
-    gap: 11,
-  },
+  managerCard: { padding: 14, gap: 10 },
   lightCardShadow: {
     shadowColor: "#000",
     shadowOpacity: 0.06,
@@ -1203,11 +977,12 @@ const styles = StyleSheet.create({
   },
   managerTop: { flexDirection: "row", alignItems: "center", gap: 12 },
   managerMarkWrap: { width: 38, height: 36, alignItems: "center", justifyContent: "center" },
-  managerTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  managerTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   managerTitle: { flex: 1, fontSize: 16, fontWeight: "600", letterSpacing: -0.3 },
-  managerPill: { paddingHorizontal: 7, paddingVertical: 2.5 },
-  managerPillText: { fontSize: 10.5, fontWeight: "600", letterSpacing: 0.1 },
-  manageMoreBtn: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
+  managerAge: { fontSize: 12, fontVariant: ["tabular-nums"] },
+  managerMetaRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  unreadDot: { width: 7, height: 7, borderRadius: 3.5 },
+  manageMoreBtn: { width: 22, height: 36, alignItems: "center", justifyContent: "center" },
   assignMark: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
   managerSub: { fontSize: 12.5, fontWeight: "500" },
   managerSnippet: { fontSize: 13, lineHeight: 18.5 },
@@ -1238,18 +1013,6 @@ const styles = StyleSheet.create({
   },
   needsRowName: { fontSize: 13.5, fontWeight: "600" },
   needsRowSub: { fontSize: 11.5 },
-  hubRow: { flexDirection: "row", gap: 8 },
-  hubTile: {
-    flex: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    gap: 9,
-  },
-  hubTileTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  hubCount: { fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  hubBadge: { minWidth: 18, height: 18, paddingHorizontal: 5, alignItems: "center", justifyContent: "center" },
-  hubBadgeText: { fontSize: 10.5, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  hubLabel: { fontSize: 12.5, fontWeight: "600", letterSpacing: -0.1 },
   agentsBlock: { gap: 6, marginTop: 2 },
   sectionLabel: {
     fontSize: 11,
@@ -1258,24 +1021,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     marginBottom: 2,
   },
-  threadRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  threadIcon: { width: 26, height: 26, alignItems: "center", justifyContent: "center" },
-  threadName: { fontSize: 14.5, fontWeight: "600", letterSpacing: -0.2 },
-  threadMeta: { fontSize: 12 },
-  needsDot: { width: 6.5, height: 6.5, borderRadius: 3.5 },
-  settledToggle: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-  },
+  settledToggle: { flexDirection: "row", alignItems: "center", paddingLeft: 8, paddingVertical: 8 },
+  settledChevron: { width: 16, marginRight: 9, alignItems: "center" },
   settledLabel: { fontSize: 12, fontWeight: "600" },
   newAgentRow: {
     flexDirection: "row",
@@ -1288,15 +1035,4 @@ const styles = StyleSheet.create({
   newAgentPlus: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
   newAgentTitle: { fontSize: 14.5, fontWeight: "600", letterSpacing: -0.2 },
   newAgentSub: { fontSize: 12, marginTop: 1 },
-  footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingTop: 10,
-  },
-  macRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, paddingRight: 10 },
-  statusDot: { width: 7, height: 7, borderRadius: 3.5 },
-  macText: { fontSize: 13, fontWeight: "500" },
-  settingsBtn: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
 });

@@ -27,9 +27,12 @@ export const palettes = {
     red: "#dc2626",
     redSoft: "rgba(220, 38, 38, 0.10)",
     amber: "#d97706",
+    amberInk: "#92400e",
     amberSoft: "rgba(217, 119, 6, 0.11)",
     green: "#16a34a",
+    greenInk: "#166534",
     greenSoft: "rgba(22, 163, 74, 0.12)",
+    blue: "#3f7fe0",
     userBubble: "#18181b",
     userBubbleBorder: "rgba(0, 0, 0, 0.14)",
     userBubbleText: "#ffffff",
@@ -37,6 +40,10 @@ export const palettes = {
     codeBg: "#f2f2f5",
     codeHeader: "#e7e7ec",
     glassFallback: "rgba(255, 255, 255, 0.84)",
+    /** Clear glass before iOS 26: a whisper of tint, a bright rim and a top sheen, not a frosted slab. */
+    glassClearFallback: "rgba(255, 255, 255, 0.18)",
+    glassClearRim: "rgba(255, 255, 255, 0.72)",
+    glassClearSheen: "#ffffff",
     glassCard: "rgba(255, 255, 255, 0.76)",
     glassBorder: "rgba(0, 0, 0, 0.08)",
     glassTint: "rgba(255, 255, 255, 0.45)",
@@ -64,9 +71,12 @@ export const palettes = {
     red: "#f87171",
     redSoft: "rgba(248, 113, 113, 0.14)",
     amber: "#ffd60a",
+    amberInk: "#ffd60a",
     amberSoft: "rgba(255, 214, 10, 0.14)",
     green: "#30d158",
+    greenInk: "#30d158",
     greenSoft: "rgba(48, 209, 88, 0.14)",
+    blue: "#8ab4f8",
     userBubble: "#232327",
     userBubbleBorder: "rgba(255, 255, 255, 0.11)",
     userBubbleText: "#fafafa",
@@ -74,6 +84,9 @@ export const palettes = {
     codeBg: "#121214",
     codeHeader: "#1b1b1f",
     glassFallback: "rgba(22, 22, 25, 0.84)",
+    glassClearFallback: "rgba(30, 30, 34, 0.22)",
+    glassClearRim: "rgba(255, 255, 255, 0.20)",
+    glassClearSheen: "#ffffff",
     glassCard: "rgba(28, 28, 31, 0.78)",
     glassBorder: "rgba(255, 255, 255, 0.13)",
     glassTint: "rgba(24, 24, 27, 0.42)",
@@ -97,6 +110,12 @@ export const type = {
   title: 17,
   mono: "Menlo",
 } as const;
+
+/** A `#rrggbb` palette color at `opacity` (0–1). */
+export function alpha(hex: string, opacity: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${opacity})`;
+}
 
 /** Strips raw markdown markers so list previews read as crisp plain text. */
 export function stripMarkdown(raw: string): string {

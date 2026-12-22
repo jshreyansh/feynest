@@ -30,7 +30,7 @@ function formatAsOf(iso?: string): string {
 
 /**
  * Single Devices hub sheet — opened from the bottom-right Devices button,
- * the Sidebar footer, or the compact "Paired Devices ›" row in Settings.
+ * or the compact "Paired Devices ›" row in Settings.
  *
  * - 1-tap switch active Mac
  * - Per-device inline controls: Rename, Push alerts toggle (Dev defaults Off), two-sided Disconnect
@@ -214,8 +214,8 @@ export function DevicesSheet() {
                               {dev.displayName}
                             </Text>
                             {dev.channel === "dev" && (
-                              <View style={[styles.devBadge, squircle(6), { backgroundColor: c.amberSoft }]}>
-                                <Text style={[styles.devBadgeText, { color: c.amber }]}>DEV</Text>
+                              <View style={[styles.devBadge, squircle(6), { backgroundColor: c.accentSoft }]}>
+                                <Text style={[styles.devBadgeText, { color: c.textSecondary }]}>DEV</Text>
                               </View>
                             )}
                           </View>
@@ -240,8 +240,8 @@ export function DevicesSheet() {
 
                         <View style={styles.rowRight}>
                           {dev.waitingCount > 0 && (
-                            <View style={[styles.waitBadge, { backgroundColor: c.amber }]}>
-                              <Text style={styles.waitBadgeText}>{dev.waitingCount}</Text>
+                            <View style={[styles.waitBadge, { backgroundColor: c.accent }]}>
+                              <Text style={[styles.waitBadgeText, { color: c.accentForeground }]}>{dev.waitingCount}</Text>
                             </View>
                           )}
                           {selected && <Check size={16} color={c.text} strokeWidth={2.4} />}
@@ -448,7 +448,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  waitBadgeText: { color: "#111111", fontSize: 11, fontWeight: "800" },
+  waitBadgeText: { fontSize: 11, fontWeight: "800" },
   moreBtn: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
   manageArea: {
     borderTopWidth: StyleSheet.hairlineWidth,

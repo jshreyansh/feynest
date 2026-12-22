@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { macLink, useLink } from "../link/app";
 import { GlassSurface, squircle } from "../ui/Glass";
 import { type, useTheme } from "../ui/theme";
+import { WallpaperSettings } from "../ui/WallpaperSettings";
 import { checkForUpdateNow, restartToApplyUpdate, runningUpdate, useUpdatesState } from "../updates";
 
 export default function SettingsScreen() {
@@ -107,6 +108,8 @@ export default function SettingsScreen() {
             </GlassSurface>
           </Pressable>
         </View>
+
+        <WallpaperSettings />
 
         <View style={{ gap: 6 }}>
           <Text style={[styles.section, { color: c.textMuted }]}>App & Updates</Text>

@@ -1,28 +1,45 @@
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { ArrowUp, Bot, Camera, Image as ImageIcon, ImagePlus, ListChecks, Mic, Plus, Square, X } from "lucide-react-native";
+import { ArrowUp, Bot, Camera, CornerUpLeft, Image as ImageIcon, ImagePlus, ListChecks, Mic, Plus, Square, X } from "lucide-react-native";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import Animated, { FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MOBILE_LIMITS } from "../../../../../shared/mobile-protocol";
 import { pickPhotos } from "../../chat/photos";
+import { withQuote } from "../../chat/quote";
 import type { OutPicture } from "../../link/macLink";
-import { GlassSurface } from "../Glass";
+import { BAR_HEIGHT } from "../FloatingBottomNav";
+import { GlassSurface, squircle } from "../Glass";
 import { Pulse } from "../Pulse";
-import { type, useTheme } from "../theme";
+import { stripMarkdown, type, useTheme } from "../theme";
 import { useDictation } from "../useDictation";
 
 const LINE = 21;
 const MAX_LINES = 5;
+/** Inset of the controls inside the pill, so their circles sit concentric with its corners. */
+const PAD = 7;
+const CONTROL = BAR_HEIGHT - PAD * 2;
+
+interface Draft {
+  text: string;
+  pictures: OutPicture[];
+  quote: string | null;
+}
+
+/** Unsent words stay with the agent they were written for while you look at another one. */
+const drafts = new Map<string, Draft>();
 
 /**
  * Sleek single-row Apple Liquid Glass composer inspired by Claude Duet iOS:
- * - Compact 50px pill at rest (`+` · `Message <name>` · Mic / Send / Stop orb).
+ * - One-line pill at rest (`+` · `Message <name>` · Mic / Send / Stop orb).
  * - Smoothly grows up to 5 lines for multiline input.
+ * - A reply shows as a one-line chip above the text; it joins the message only on Send.
  * - Expands into an unmistakable Voice Mode bar (`● Listening · × Cancel` + `■ Stop voice`)
  *   when dictating so exiting voice never requires guessing.
  */
 export function Composer({
+  draftKey,
   running,
   disabled,
   placeholder,
@@ -36,9 +53,12 @@ export function Composer({
   draftQuote,
   devPreviewListening = false,
 }: {
+  /** The thread this composer writes to. Give the component the same `key`. */
+  draftKey: string;
   running: boolean;
   disabled?: boolean;
   placeholder: string;
+  /** Sharing its row with the collapsed nav circle: shorter placeholder. */
   compact?: boolean;
   onSend: (text: string, pictures: OutPicture[]) => boolean;
   onStop: () => void;
@@ -46,18 +66,26 @@ export function Composer({
   onFocusChange?: (focused: boolean) => void;
   onNewTask?: () => void;
   onNewAgent?: () => void;
-  draftQuote?: { id: number; text: string } | null;
+  draftQuote?: { id: number; text: string; immediate?: boolean } | null;
   /** __DEV__-only preview flag for Simulator visual QA of active voice mode. */
   devPreviewListening?: boolean;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const [text, setText] = useState(__DEV__ && devPreviewListening ? "Can you check the latest TestFlight build and push the OTA" : "");
-  const [pictures, setPictures] = useState<OutPicture[]>([]);
+  const { height: windowHeight } = useWindowDimensions();
+  const [text, setText] = useState(
+    __DEV__ && devPreviewListening
+      ? "Can you check the latest TestFlight build and push the OTA"
+      : (drafts.get(draftKey)?.text ?? ""),
+  );
+  const [pictures, setPictures] = useState<OutPicture[]>(() => drafts.get(draftKey)?.pictures ?? []);
+  const [quote, setQuote] = useState<string | null>(() => drafts.get(draftKey)?.quote ?? null);
   const [busy, setBusy] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [menuAt, setMenuAt] = useState({ left: 16, bottom: 0 });
   const [previewListening, setPreviewListening] = useState(__DEV__ && devPreviewListening);
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const attachRef = useRef<ComponentRef<typeof View> | null>(null);
   const before = useRef("");
   const lastQuoteId = useRef<number | null>(null);
   const dictation = useDictation((heard) => {
@@ -66,14 +94,17 @@ export function Composer({
   });
 
   useEffect(() => {
+    if (text || pictures.length || quote) drafts.set(draftKey, { text, pictures, quote });
+    else drafts.delete(draftKey);
+  }, [draftKey, text, pictures, quote]);
+
+  useEffect(() => {
     if (!draftQuote || draftQuote.id === lastQuoteId.current) return;
     lastQuoteId.current = draftQuote.id;
-    const quoted = draftQuote.text
-      .split("\n")
-      .map((line) => `> ${line}`)
-      .join("\n");
-    setText((prev) => (prev.trim() ? `${quoted}\n\n${prev}` : `${quoted}\n\n`));
-    requestAnimationFrame(() => inputRef.current?.focus());
+    setQuote(draftQuote.text);
+    // Swipe-to-quote has no modal to dismiss, so focus immediately; focus overlay waits for modal exit.
+    const t = setTimeout(() => inputRef.current?.focus(), draftQuote.immediate ? 40 : 320);
+    return () => clearTimeout(t);
   }, [draftQuote]);
 
   useEffect(() => {
@@ -95,9 +126,10 @@ export function Composer({
     if (dictation.listening) dictation.stop();
     if (__DEV__ && previewListening) setPreviewListening(false);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    if (onSend(text, pictures)) {
+    if (onSend(withQuote(quote, text, MOBILE_LIMITS.maxTextChars), pictures)) {
       setText("");
       setPictures([]);
+      setQuote(null);
     }
   };
 
@@ -119,8 +151,21 @@ export function Composer({
 
   const attach = () => {
     void Haptics.selectionAsync();
-    Keyboard.dismiss();
-    setAttachMenuOpen(true);
+    const open = () => {
+      const show = (left: number, y: number) => {
+        setMenuAt({ left: Math.max(12, left), bottom: windowHeight - y + 12 });
+        setAttachMenuOpen(true);
+      };
+      if (attachRef.current) attachRef.current.measureInWindow((x, y) => show(x - PAD, y));
+      else show(16, windowHeight - insets.bottom - BAR_HEIGHT * 2);
+    };
+    // With the keyboard up, let the composer settle first so the menu opens where the button ends up.
+    if (Keyboard.isVisible()) {
+      Keyboard.dismiss();
+      setTimeout(open, 290);
+    } else {
+      open();
+    }
   };
 
   const runPhotoPick = (from: "library" | "camera") => {
@@ -155,15 +200,37 @@ export function Composer({
     await dictation.start();
   };
 
+  const quoteChip = quote ? (
+    <Animated.View entering={FadeIn.duration(160)} style={[styles.quote, squircle(CONTROL / 2 - 4), { backgroundColor: c.accentSoft }]}>
+      <CornerUpLeft size={13} color={c.textSecondary} strokeWidth={2.2} />
+      <Text style={[styles.quoteText, { color: c.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
+        {stripMarkdown(quote) || quote.trim()}
+      </Text>
+      <Pressable
+        onPress={() => {
+          void Haptics.selectionAsync();
+          setQuote(null);
+        }}
+        hitSlop={{ top: 8, bottom: 6, left: 6, right: 8 }}
+        style={({ pressed }) => [styles.quoteClose, { opacity: pressed ? 0.5 : 1 }]}
+        accessibilityRole="button"
+        accessibilityLabel="Remove quote"
+      >
+        <X size={14} color={c.textSecondary} strokeWidth={2.4} />
+      </Pressable>
+    </Animated.View>
+  ) : null;
+
   if (listening) {
     return (
-      <GlassSurface radius={26} tintColor={c.glassTintRed} style={styles.voiceWrap}>
-        <View style={[styles.voiceStrip, { backgroundColor: c.redSoft, borderColor: c.borderSubtle }]}>
+      <GlassSurface radius={BAR_HEIGHT / 2} style={styles.voiceWrap}>
+        {quoteChip}
+        <View style={[styles.voiceStrip, { backgroundColor: c.surfaceHover, borderColor: c.borderSubtle }]}>
           <View style={styles.voiceLeft}>
             <Pulse on>
               <View style={[styles.voiceDot, { backgroundColor: c.red }]} />
             </Pulse>
-            <Text style={[styles.voiceLabel, { color: c.red }]}>Listening</Text>
+            <Text style={[styles.voiceLabel, { color: c.text }]}>Listening</Text>
             <Text style={[styles.voiceHint, { color: c.textSecondary }]} numberOfLines={1}>
               Speak now
             </Text>
@@ -185,7 +252,7 @@ export function Composer({
           value={text}
           onChangeText={setText}
           placeholder="Listening… tap Stop voice when done"
-          placeholderTextColor={c.red}
+          placeholderTextColor={c.textMuted}
           multiline
           editable={!disabled}
           onFocus={() => onFocusChange?.(true)}
@@ -200,7 +267,7 @@ export function Composer({
             disabled={disabled || busy}
             hitSlop={8}
             style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.surfaceHover : "transparent" }]}
-            accessibilityLabel="Add a photo"
+            accessibilityLabel="Add a photo, task or agent"
           >
             {busy ? <ImagePlus size={18} color={c.textMuted} /> : <Plus size={20} color={c.textSecondary} />}
           </Pressable>
@@ -211,13 +278,13 @@ export function Composer({
             hitSlop={8}
             style={({ pressed }) => [
               styles.stopVoicePill,
-              { backgroundColor: c.redSoft, borderColor: c.red, opacity: pressed ? 0.78 : 1 },
+              { backgroundColor: c.surfaceHover, borderColor: c.border, opacity: pressed ? 0.78 : 1 },
             ]}
             accessibilityRole="button"
             accessibilityLabel="Stop voice"
           >
-            <Square size={10} color={c.red} fill={c.red} />
-            <Text style={[styles.stopVoiceText, { color: c.red }]}>Stop voice</Text>
+            <Square size={10} color={c.text} fill={c.text} />
+            <Text style={[styles.stopVoiceText, { color: c.text }]}>Stop voice</Text>
           </Pressable>
           <Pressable
             onPress={send}
@@ -237,7 +304,8 @@ export function Composer({
   }
 
   return (
-    <GlassSurface radius={26} interactive style={styles.pillWrap}>
+    <GlassSurface radius={BAR_HEIGHT / 2} interactive style={styles.pillWrap}>
+      {quoteChip}
       {pictures.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbs}>
           {pictures.map((p, i) => (
@@ -258,28 +326,41 @@ export function Composer({
 
       <View style={styles.singleRow}>
         <Pressable
+          ref={attachRef}
           onPress={attach}
           disabled={disabled || busy}
           hitSlop={8}
           style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.accentSoft : "transparent" }]}
-          accessibilityLabel="Add a photo"
+          accessibilityLabel="Add a photo, task or agent"
         >
-          {busy ? <ImagePlus size={18} color={c.textMuted} /> : <Plus size={20} color={c.textSecondary} />}
+          {busy ? <ImagePlus size={18} color={c.textMuted} /> : <Plus size={22} color={c.textSecondary} />}
         </Pressable>
 
-        <TextInput
-          ref={inputRef}
-          value={text}
-          onChangeText={setText}
-          placeholder={compact ? "Message" : placeholder}
-          placeholderTextColor={c.textMuted}
-          multiline
-          editable={!disabled}
-          onFocus={() => onFocusChange?.(true)}
-          onBlur={() => onFocusChange?.(false)}
-          style={[styles.rowInput, { color: c.text }]}
-          accessibilityLabel="Message"
-        />
+        <View style={styles.inputWrap}>
+          {text.length === 0 && (
+            <Text
+              pointerEvents="none"
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[styles.placeholderOverlay, { color: c.textMuted }]}
+            >
+              {compact ? "Message" : quote ? "Reply" : placeholder}
+            </Text>
+          )}
+          <TextInput
+            ref={inputRef}
+            value={text}
+            onChangeText={setText}
+            placeholder=""
+            multiline
+            scrollEnabled={text.length > 0}
+            editable={!disabled}
+            onFocus={() => onFocusChange?.(true)}
+            onBlur={() => onFocusChange?.(false)}
+            style={[styles.rowInput, text.length === 0 && styles.rowInputEmpty, { color: c.text }]}
+            accessibilityLabel="Message"
+          />
+        </View>
 
         {(canSend || running) && (
           <Pressable
@@ -335,7 +416,7 @@ export function Composer({
       >
         <View style={styles.popoverBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setAttachMenuOpen(false)} />
-          <View style={[styles.popoverAnchor, { bottom: Math.max(insets.bottom, 16) + 124 }]}>
+          <View style={[styles.popoverAnchor, menuAt]}>
             <GlassSurface radius={20} style={[styles.popoverCard, { borderColor: c.border }]}>
               <Pressable
                 onPress={() => runPhotoPick("camera")}
@@ -399,39 +480,64 @@ export function Composer({
 const styles = StyleSheet.create({
   pillWrap: {
     flex: 1,
-    paddingHorizontal: 7,
-    paddingVertical: 6,
-    gap: 8,
+    padding: PAD,
+    gap: 6,
   },
+  quote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    height: 32,
+    paddingLeft: 12,
+    paddingRight: 4,
+  },
+  quoteText: { flex: 1, fontSize: 13, lineHeight: 17, letterSpacing: -0.05 },
+  quoteClose: { width: 26, height: 26, alignItems: "center", justifyContent: "center" },
   singleRow: {
     flexDirection: "row",
     alignItems: "flex-end",
     gap: 4,
-    minHeight: 38,
+    minHeight: CONTROL,
   },
   iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: CONTROL,
+    height: CONTROL,
+    borderRadius: CONTROL / 2,
     borderCurve: "continuous",
     alignItems: "center",
     justifyContent: "center",
   },
-  rowInput: {
+  inputWrap: {
     flex: 1,
-    fontSize: type.body,
+    minHeight: CONTROL,
+    justifyContent: "center",
+  },
+  placeholderOverlay: {
+    position: "absolute",
+    left: 2,
+    right: 2,
+    fontSize: 16,
     lineHeight: LINE,
-    minHeight: 36,
-    maxHeight: LINE * MAX_LINES + 12,
-    paddingTop: 7,
-    paddingBottom: 7,
-    paddingHorizontal: 4,
+  },
+  rowInput: {
+    width: "100%",
+    fontSize: 16,
+    lineHeight: LINE,
+    minHeight: CONTROL,
+    maxHeight: LINE * MAX_LINES + 19,
+    paddingTop: 9,
+    paddingBottom: 10,
+    paddingHorizontal: 2,
     textAlignVertical: "center",
   },
+  rowInputEmpty: {
+    height: CONTROL,
+    maxHeight: CONTROL,
+  },
   primaryOrb: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: CONTROL,
+    height: CONTROL,
+    borderRadius: CONTROL / 2,
     borderCurve: "continuous",
     alignItems: "center",
     justifyContent: "center",
@@ -493,7 +599,7 @@ const styles = StyleSheet.create({
   remove: { position: "absolute", top: -5, right: -5, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   caption: { fontSize: type.caption, paddingHorizontal: 8, paddingBottom: 2 },
   popoverBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.22)" },
-  popoverAnchor: { position: "absolute", left: 16 },
+  popoverAnchor: { position: "absolute" },
   popoverCard: {
     minWidth: 196,
     paddingVertical: 5,
