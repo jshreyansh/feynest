@@ -383,10 +383,29 @@ export default defineConfig({
               process.env.VITE_SUPABASE_ANON_KEY ?? "",
             ),
           },
+          plugins: [
+            {
+              name: "stub-optional-canvas",
+              resolveId(id) {
+                if (id === "canvas") return "\0virtual:optional-canvas";
+                return null;
+              },
+              load(id) {
+                if (id === "\0virtual:optional-canvas") return "export default undefined;";
+                return null;
+              },
+            },
+          ],
+          resolve: {
+            alias: {
+              // Bundle pptxgenjs's Node entry into dist-electron so PPTX export works in packaged apps.
+              pptxgenjs: path.resolve(__dirname, "node_modules/pptxgenjs/dist/pptxgen.cjs.js"),
+            },
+          },
           build: {
             outDir: "dist-electron",
             rollupOptions: {
-              external: ["node-pty", "adm-zip", "@anthropic-ai/sdk", "ws", "docx", "pptxgenjs", "canvas"],
+              external: ["node-pty", "adm-zip", "@anthropic-ai/sdk", "ws"],
             },
           },
         },

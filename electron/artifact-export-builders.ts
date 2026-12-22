@@ -1,10 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, BorderStyle, ExternalHyperlink } from "docx";
-import { createRequire } from "node:module";
 import type PptxGenJS from "pptxgenjs";
-// Select the package's Node entry explicitly (its import entry is browser-oriented).
-const PptxConstructor: typeof PptxGenJS = createRequire(import.meta.url)("pptxgenjs");
 import AdmZip from "adm-zip";
 import { marked, type Token, type Tokens } from "marked";
 import { resolveArtifactFile } from "./artifact-store";
@@ -16,17 +12,18 @@ export async function readExportFile(dir: string, rel: string): Promise<Buffer> 
   if (!file) throw new Error(`Unsafe or missing artifact file: ${rel}`);
   return fs.readFile(file);
 }
-function runs(tokens: Token[], style: { bold?: boolean; italics?: boolean } = {}): (TextRun | ExternalHyperlink)[] {
-  return tokens.flatMap((t): (TextRun | ExternalHyperlink)[] => {
-    if (t.type === 'strong' || t.type === 'em') return runs(t.tokens ?? [], { ...style, [t.type === 'strong' ? 'bold' : 'italics']: true });
-    if (t.type === 'link') return /^https?:|^mailto:/i.test(t.href) ? [new ExternalHyperlink({ link: t.href, children: runs(t.tokens ?? [], style) })] : runs(t.tokens ?? [], style);
-    if (t.type === 'br') return [new TextRun({ break: 1 })];
-    return [new TextRun({ text: 'text' in t ? String(t.text) : t.raw, ...style, ...(t.type === 'codespan' ? { font: 'Courier New' } : {}) })];
-  });
-}
 export async function buildDocxFromMarkdown(markdown: string, title: string): Promise<Buffer> {
+  const { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, BorderStyle, ExternalHyperlink } = await import("docx");
+  type RunItem = InstanceType<typeof TextRun> | InstanceType<typeof ExternalHyperlink>;
+  const runs = (tokens: Token[], style: { bold?: boolean; italics?: boolean } = {}): RunItem[] =>
+    tokens.flatMap((t): RunItem[] => {
+      if (t.type === 'strong' || t.type === 'em') return runs(t.tokens ?? [], { ...style, [t.type === 'strong' ? 'bold' : 'italics']: true });
+      if (t.type === 'link') return /^https?:|^mailto:/i.test(t.href) ? [new ExternalHyperlink({ link: t.href, children: runs(t.tokens ?? [], style) })] : runs(t.tokens ?? [], style);
+      if (t.type === 'br') return [new TextRun({ break: 1 })];
+      return [new TextRun({ text: 'text' in t ? String(t.text) : t.raw, ...style, ...(t.type === 'codespan' ? { font: 'Courier New' } : {}) })];
+    });
   const numbering: Array<import('docx').INumberingOptions['config'][number]> = [];
-  const blocks = (tokens: Token[]): (Paragraph | Table)[] => tokens.flatMap((t): (Paragraph | Table)[] => {
+  const blocks = (tokens: Token[]): (InstanceType<typeof Paragraph> | InstanceType<typeof Table>)[] => tokens.flatMap((t): (InstanceType<typeof Paragraph> | InstanceType<typeof Table>)[] => {
     if (t.type === 'space' || t.type === 'html') return [];
     if (t.type === 'heading') return [new Paragraph({ heading: [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4][Math.min(t.depth, 4)-1], children: runs(t.tokens ?? []) })];
     if (t.type === 'list') {
@@ -49,6 +46,8 @@ export async function buildDocxFromMarkdown(markdown: string, title: string): Pr
 }
 export const splitExportSlides = (markdown: string): string[] => markdown.split(/\n-{3,}\s*\n/);
 export async function buildPptxFromSlidesMarkdown(markdown: string, title: string): Promise<Buffer> {
+  const pptxMod = await import("pptxgenjs");
+  const PptxConstructor = (pptxMod.default ?? pptxMod) as unknown as typeof PptxGenJS;
   const pptx = new PptxConstructor(); pptx.layout = 'LAYOUT_WIDE'; pptx.title = title;
   for (const source of splitExportSlides(markdown)) {
     const slide = pptx.addSlide(); slide.background = { color: 'F5F4F0' };
