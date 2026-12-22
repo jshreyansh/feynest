@@ -525,13 +525,17 @@ export function LeftRail() {
           the tabs, one page at a time: the one showing sits on a highlight
           that slides to the next you pick, and clicking it again puts it
           away. Always in view, however short the window. */}
-      <div className="relative flex shrink-0 flex-col items-center pb-2 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-[color-mix(in_srgb,var(--border)_70%,transparent)]">
+      <div
+        className="relative flex shrink-0 flex-col items-center pb-2 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-[color-mix(in_srgb,var(--border)_70%,transparent)]"
+        data-tour="outputs"
+      >
         <div className="flex flex-col items-center gap-0.5">
           {/* The navigator: chats, folders and files. Folded into the rail on
               a narrow window, where this opens it over the rest. */}
           <button
             className={`${buttonCls} text-[var(--text-muted)]`}
             data-nav-toggle=""
+            data-tour="nav"
             data-lit={navShown ? "" : undefined}
             title={t.rail_navigator}
             aria-label={t.rail_navigator}
@@ -608,6 +612,7 @@ export function LeftRail() {
         <button
           className={buttonCls}
           data-open={trayOpen ? "" : undefined}
+          data-tour="allnodes"
           onClick={toggleTray}
           title={t.dock_all_nodes}
           aria-label={t.dock_all_nodes}
@@ -636,7 +641,10 @@ export function LeftRail() {
           Settings in the corner. Zoom, Fit and Focus sit with the board's
           tools at the bottom right. */}
       <div className="relative flex shrink-0 flex-col items-center gap-0.5 pt-2 before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-[color-mix(in_srgb,var(--border)_70%,transparent)]">
-        <ViewControls />
+        <div data-tour="view" className="flex flex-col items-center">
+          <ViewControls />
+        </div>
+        <div data-tour="hub" className="flex flex-col items-center gap-0.5">
         <button
           className={`${buttonCls} text-[var(--text-muted)]`}
           // The Hub's outside-click handler exempts this attribute so a click
@@ -665,6 +673,7 @@ export function LeftRail() {
         >
           <SettingsIcon />
         </button>
+        </div>
       </div>
     </div>
     {/* Outside the rail: its backdrop blur would trap a fixed modal inside it. */}

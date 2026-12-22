@@ -23,6 +23,7 @@ import { useNow } from "./useNow";
 import { useTaskText } from "./useTaskText";
 import { FilesSection, takesFiles } from "./TaskFiles";
 import { useAttachments } from "../toolbar/chat/Composer";
+import { useChatDraftStore, useChatDraftText } from "../stores/chatDraftStore";
 import { AttachmentTray, PaperclipIcon } from "../toolbar/chat/Attachments";
 import { TaskHistory } from "../components/memory/TaskHistory";
 import "./tasks.css";
@@ -692,14 +693,15 @@ function Decisions({ task }: { task: Task }) {
 /** Saying something on it: to whoever has it, or a note for the next one. The chat's own box. */
 function TaskComposer({ task }: { task: Task }) {
   const t = useT();
-  const [text, setText] = useState("");
+  const draftKey = `task:${task.id}`;
+  const [text, setText] = useChatDraftText(draftKey);
   const ref = useRef<HTMLTextAreaElement>(null);
   useAutoGrow(ref, text);
   const on = activeTries(task).filter((x) => isLive(x.state));
   const [to, setTo] = useState<string | null>(null);
   const target = on.find((x) => x.id === to) ?? on[0] ?? null;
   // Files go with the message, chat-style: the paperclip, a drop, or a pasted picture.
-  const attachments = useAttachments(null);
+  const attachments = useAttachments(null, draftKey);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
   const ready = (text.trim() !== "" || attachments.items.length > 0) && !attachments.busy && !sending;
@@ -707,10 +709,14 @@ function TaskComposer({ task }: { task: Task }) {
     const words = text.trim();
     const ids = attachments.items.map((a) => a.id);
     if (!ready) return;
-    setText("");
+    const sentKey = draftKey;
+    useChatDraftStore.getState().setText(sentKey, "");
     setSending(true);
     void sayOnTask(task, words, target?.id, ids)
-      .then((ok) => (ok ? attachments.clear() : setText(words)))
+      .then((ok) => {
+        if (ok) useChatDraftStore.getState().clearAttachments(sentKey);
+        else useChatDraftStore.getState().setText(sentKey, (prev) => prev || words);
+      })
       .finally(() => setSending(false));
   };
   return (

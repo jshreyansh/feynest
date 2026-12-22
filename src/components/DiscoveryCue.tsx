@@ -10,6 +10,8 @@ import {
 } from "../canvas/viewportBounds";
 import { useProjectStore } from "../stores/projectStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
+import { MULTI_FOLDER_CUE_HINT_ID, useOnboardingStore } from "../stores/onboardingStore";
+import { promptAndAddProjectToScene } from "../canvas/sceneCommands";
 import { openAllTasks } from "../actions/openSession";
 import { useTasks } from "../tasks/taskStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
@@ -108,6 +110,32 @@ const PRIORITY_HUB = 60;
 const PRIORITY_PALETTE = 50;
 const PRIORITY_SEARCH = 45;
 const PRIORITY_SNAPSHOT = 40;
+const PRIORITY_MULTI_FOLDER = 35;
+
+function useMultiFolderDiscoveryCue(): CueViewModel | null {
+  const t = useT();
+  const projectCount = useProjectStore((s) => s.projects.length);
+  const firstPromptSent = useOnboardingStore((s) => s.firstPromptSent);
+  const tourOpen = useOnboardingStore((s) => s.tourOpen);
+  const seen = usePreferencesStore(
+    (s) => s.seenHints[MULTI_FOLDER_CUE_HINT_ID] === true,
+  );
+  const markSeen = usePreferencesStore((s) => s.markHintSeen);
+
+  if (seen || tourOpen || !firstPromptSent || projectCount !== 1) return null;
+  return {
+    id: MULTI_FOLDER_CUE_HINT_ID,
+    priority: PRIORITY_MULTI_FOLDER,
+    message: "Working on more than one project? Add another folder to this canvas.",
+    action: {
+      label: "Add folder",
+      onClick: () => {
+        markSeen(MULTI_FOLDER_CUE_HINT_ID);
+        void promptAndAddProjectToScene(t, { notifyAdded: true });
+      },
+    },
+  };
+}
 
 function useSearchDiscoveryCue(): CueViewModel | null {
   const t = useT();
@@ -373,6 +401,7 @@ export function DiscoveryCue() {
     usePaletteDiscoveryCue(),
     useSearchDiscoveryCue(),
     useSnapshotHistoryDiscoveryCue(),
+    useMultiFolderDiscoveryCue(),
   ];
 
   let topCue: CueViewModel | null = null;

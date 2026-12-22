@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MessagePrimitive } from "@assistant-ui/react";
 import { useT } from "../../i18n/useT";
@@ -70,7 +70,7 @@ function ViewerBody({ kind, url, name }: { kind: PreviewKind; url: string; name:
     case "image":
       return <img src={url} alt={name} className="max-h-full max-w-full rounded-[10px] object-contain" />;
     case "video":
-      return <video src={url} controls autoPlay className="max-h-full max-w-full rounded-[10px] bg-black" />;
+      return <video src={url} controls autoPlay playsInline preload="auto" className="max-h-full max-w-full rounded-[10px] bg-black" />;
     case "audio":
       return <audio src={url} controls autoPlay className="w-[min(480px,80vw)]" />;
     case "markdown":
@@ -94,6 +94,7 @@ function ViewerBody({ kind, url, name }: { kind: PreviewKind; url: string; name:
 /** The file larger, over everything; Escape, the close button or a click outside closes it. */
 export function AttachmentViewer({ source, name, kind, onClose }: { source: AttachmentSource; name: string; kind: PreviewKind; onClose: () => void }) {
   const t = useT();
+  const backdropDownRef = useRef(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -105,15 +106,21 @@ export function AttachmentViewer({ source, name, kind, onClose }: { source: Atta
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
   const boxed = kind === "markdown" || kind === "text";
+  const onBackdropPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    backdropDownRef.current = e.target === e.currentTarget;
+  };
+  const onBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.target === e.currentTarget && backdropDownRef.current) onClose();
+    backdropDownRef.current = false;
+  };
   return createPortal(
     <div
       role="dialog"
       aria-label={name}
       className="fixed inset-0 z-[var(--z-modal)] flex flex-col items-center gap-3 px-8 pb-8 pt-5"
       style={{ background: "color-mix(in srgb, black 76%, transparent)" }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onPointerDown={onBackdropPointerDown}
+      onClick={onBackdropClick}
     >
       <div className="flex w-full max-w-[1100px] shrink-0 items-center gap-3 text-white/80" onClick={(e) => e.stopPropagation()}>
         <span className="min-w-0 flex-1 truncate text-[13px]">{name}</span>
@@ -138,9 +145,8 @@ export function AttachmentViewer({ source, name, kind, onClose }: { source: Atta
       </div>
       <div
         className={`flex min-h-0 w-full flex-1 items-center justify-center ${boxed ? "max-w-[900px]" : ""}`}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) onClose();
-        }}
+        onPointerDown={onBackdropPointerDown}
+        onClick={onBackdropClick}
       >
         <ViewerBody kind={kind} url={source.url} name={name} />
       </div>

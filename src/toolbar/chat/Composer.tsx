@@ -1,9 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useT } from "../../i18n/useT";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import type { ChatAttachResult, ChatAttachmentInfo } from "../../../shared/chat-events";
 import { attachChatFiles, attachChatScreenshot, pickChatAttachments } from "../../actions/managerChatMode";
 import { useNotificationStore } from "../../stores/notificationStore";
+import { useChatDraftAttachBusy, useChatDraftAttachments, useChatDraftStore } from "../../stores/chatDraftStore";
 import { useAutoGrow } from "../../hooks/useAutoGrow";
 import { AttachmentTray } from "./Attachments";
 import { AddMenu, SuggestList, useWorkdeskRefs } from "./ComposerAssist";
@@ -33,34 +34,71 @@ export interface Attachments {
   clear: () => void;
 }
 
-export function useAttachments(terminalId: string | null): Attachments {
-  const [items, setItems] = useState<ChatAttachmentInfo[]>([]);
-  const [busy, setBusy] = useState(false);
-  const run = useCallback((pending: Promise<ChatAttachResult>) => {
-    setBusy(true);
-    pending
-      .then((result) => {
-        setItems((prev) => [...prev, ...result.attachments].slice(0, MAX_ATTACHMENTS));
-        if (result.errors.length) useNotificationStore.getState().notify("warn", result.errors.join("\n"));
-      })
-      .catch((error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)))
-      .finally(() => setBusy(false));
-  }, []);
-  return {
-    items,
-    busy,
-    // Without a chat (a task's box), the dialog opens where it last was.
-    pick: () => run(pickChatAttachments(terminalId ?? "")),
-    addFiles: (files) => {
-      if (files.length) run(attachChatFiles(files));
+export function useAttachments(terminalId: string | null, draftKey?: string | null): Attachments {
+  const key = draftKey !== undefined ? draftKey : terminalId;
+  const storedItems = useChatDraftAttachments(key);
+  const storedBusy = useChatDraftAttachBusy(key);
+  const [localItems, setLocalItems] = useState<ChatAttachmentInfo[]>([]);
+  const [localBusy, setLocalBusy] = useState(false);
+
+  const items = key ? storedItems : localItems;
+  const busy = key ? storedBusy : localBusy;
+
+  const run = useCallback(
+    (pending: Promise<ChatAttachResult>) => {
+      const targetKey = key;
+      if (targetKey) {
+        useChatDraftStore.getState().beginAttach(targetKey);
+      } else {
+        setLocalBusy(true);
+      }
+      pending
+        .then((result) => {
+          if (result.attachments.length > 0) {
+            if (targetKey) {
+              useChatDraftStore.getState().appendAttachments(targetKey, result.attachments, MAX_ATTACHMENTS);
+            } else {
+              setLocalItems((prev) => [...prev, ...result.attachments].slice(0, MAX_ATTACHMENTS));
+            }
+          }
+          if (result.errors.length) useNotificationStore.getState().notify("warn", result.errors.join("\n"));
+        })
+        .catch((error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)))
+        .finally(() => {
+          if (targetKey) {
+            useChatDraftStore.getState().endAttach(targetKey);
+          } else {
+            setLocalBusy(false);
+          }
+        });
     },
-    addPaths: (paths) => {
-      if (paths.length) run(attachChatFiles({ paths }));
-    },
-    addScreenshot: (rect) => run(attachChatScreenshot(rect)),
-    remove: (id) => setItems((prev) => prev.filter((a) => a.id !== id)),
-    clear: () => setItems([]),
-  };
+    [key],
+  );
+
+  return useMemo<Attachments>(
+    () => ({
+      items,
+      busy,
+      // Without a chat (a task's box), the dialog opens where it last was.
+      pick: () => run(pickChatAttachments(terminalId ?? "")),
+      addFiles: (files) => {
+        if (files.length) run(attachChatFiles(files));
+      },
+      addPaths: (paths) => {
+        if (paths.length) run(attachChatFiles({ paths }));
+      },
+      addScreenshot: (rect) => run(attachChatScreenshot(rect)),
+      remove: (id) => {
+        if (key) useChatDraftStore.getState().removeAttachment(key, id);
+        else setLocalItems((prev) => prev.filter((a) => a.id !== id));
+      },
+      clear: () => {
+        if (key) useChatDraftStore.getState().clearAttachments(key);
+        else setLocalItems([]);
+      },
+    }),
+    [items, busy, run, terminalId, key],
+  );
 }
 
 /** ↓ in an empty box, sent to what sits behind it (the job bar); handled when it's cancelled. */

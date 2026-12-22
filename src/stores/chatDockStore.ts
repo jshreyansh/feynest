@@ -40,7 +40,15 @@ const LIST_KEY = "feynest.chatDock.list.v1";
 
 function loadListOpen(): boolean {
   try {
-    return storage()?.getItem(LIST_KEY) !== "0";
+    const saved = storage()?.getItem(LIST_KEY);
+    if (saved === "0") return false;
+    if (saved === "1") return true;
+    // Calm minute-1 default for brand-new users before onboarding completes:
+    // keep the Navigator folded into the rail until they open it or finish setup.
+    const rawPrefs = storage()?.getItem("feynest-preferences");
+    if (!rawPrefs) return false;
+    const parsed = JSON.parse(rawPrefs) as { onboardingDismissed?: unknown };
+    return parsed.onboardingDismissed === true;
   } catch {
     return true;
   }

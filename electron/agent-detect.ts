@@ -6,7 +6,7 @@ import {
   type AgentAdapter,
   type AgentDetection,
 } from "../shared/agent-adapters";
-import { buildLaunchSpec, PtyLaunchError } from "./pty-launch";
+import { buildLaunchSpec, invalidateLoginShellEnvCache, PtyLaunchError } from "./pty-launch";
 
 /**
  * Which agent CLIs are installed, found the same way a launch would find
@@ -148,6 +148,9 @@ export function detectAgents(
 ): Promise<AgentDetection[]> {
   const key = JSON.stringify([commandOverrides, extraPathEntries]);
   if (cached && !refresh && key === cachedKey) return cached;
+  if (refresh) {
+    invalidateLoginShellEnvCache();
+  }
   cachedKey = key;
   const deps: DetectDeps = {
     locate: (command) => locateCommand(command, extraPathEntries),

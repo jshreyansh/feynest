@@ -159,7 +159,10 @@ test("sanitizeLoginShellSeedEnv strips host session noise before login shell cap
   );
 
   assert.equal(env.HOME, "/Users/test");
-  assert.equal(env.PATH, "/custom/bin:/usr/bin:/opt/homebrew/bin:/usr/local/bin:/bin:/usr/sbin:/sbin");
+  assert.equal(
+    env.PATH,
+    "/custom/bin:/usr/bin:/opt/homebrew/bin:/usr/local/bin:/bin:/usr/sbin:/sbin:/Users/test/.local/bin:/Users/test/.bun/bin:/Users/test/.volta/bin:/Users/test/.npm-global/bin:/Users/test/.local/share/mise/shims:/Users/test/.asdf/shims:/Users/test/.nvm/current/bin",
+  );
   assert.ok(!("NO_COLOR" in env));
   assert.ok(!("TERM_PROGRAM" in env));
   assert.ok(!("TERM_PROGRAM_VERSION" in env));

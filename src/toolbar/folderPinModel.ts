@@ -52,10 +52,34 @@ export function loadPinnedFolders(): string[] {
   }
 }
 
+export const PINNED_FOLDERS_EVENT = "feynest:pinned-folders-changed";
+
 export function savePinnedFolders(pinned: readonly string[]): void {
   try {
     storage()?.setItem(STORAGE_KEY, JSON.stringify(pinned));
   } catch {
     // Storage full or blocked: pins stay active for this session.
   }
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent(PINNED_FOLDERS_EVENT, { detail: [...pinned] }));
+  }
+}
+
+export function subscribePinnedFolders(onChange: (pinned: string[]) => void): () => void {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+    return () => {};
+  }
+  const onCustom = (event: Event) => {
+    const detail = (event as CustomEvent<unknown>).detail;
+    onChange(Array.isArray(detail) ? normalizePinnedFolders(detail) : loadPinnedFolders());
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY) onChange(loadPinnedFolders());
+  };
+  window.addEventListener(PINNED_FOLDERS_EVENT, onCustom);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(PINNED_FOLDERS_EVENT, onCustom);
+    window.removeEventListener("storage", onStorage);
+  };
 }

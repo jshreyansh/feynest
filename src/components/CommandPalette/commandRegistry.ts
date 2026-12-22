@@ -38,6 +38,7 @@ import { panToTerminal } from "../../utils/panToTerminal";
 import { panToWorktree } from "../../utils/panToWorktree";
 import { useCanvasStore } from "../../stores/canvasStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
+import { useOnboardingStore } from "../../stores/onboardingStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSearchStore } from "../../stores/searchStore";
 import { useSettingsModalStore } from "../../stores/settingsModalStore";
@@ -170,6 +171,30 @@ function actionCommands(ctx: CommandContext): PaletteCommand[] {
       perform: () => {
         void promptAndAddProjectToScene(ctx.t, { notifyAdded: true });
       },
+    },
+    {
+      id: "take-workspace-tour",
+      section: "action",
+      title: "Take 9-stop workspace tour",
+      subtitle: "Interactive walkthrough of Feynest's rail, canvas tools, wiring, and Grid",
+      keywords: ["onboarding", "tour", "guide", "help", "spotlight", "wire", "learn"],
+      perform: () => useOnboardingStore.getState().startTour(0),
+    },
+    {
+      id: "watch-walkthrough-video",
+      section: "action",
+      title: "Watch 60s walkthrough video",
+      subtitle: "Streamed overview of Feynest's core workflow",
+      keywords: ["onboarding", "video", "walkthrough", "demo", "help", "learn"],
+      perform: () => useOnboardingStore.getState().openWalkthrough(),
+    },
+    {
+      id: "reopen-onboarding-setup",
+      section: "action",
+      title: "Run first-time setup assistant",
+      subtitle: "Detect installed agents, sign in, or create Feynest Starter",
+      keywords: ["onboarding", "setup", "starter", "agents", "install", "acp"],
+      perform: () => useOnboardingStore.getState().openModalReplay(),
     },
     {
       id: "toggle-theme",

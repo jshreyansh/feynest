@@ -42,6 +42,7 @@ import { terminalName } from "../actions/terminalLookup";
 import { withMentions } from "../../shared/chat-attachments";
 import type { ChatAttachmentInfo } from "../../shared/chat-events";
 import { useManagerChatStore } from "../stores/managerChatStore";
+import { useChatDraftStore, useChatDraftText } from "../stores/chatDraftStore";
 import { useCanvasGuideStore } from "../board/canvasGuide";
 import { ChatThread } from "./chat/ChatThread";
 import { ComposerSettings } from "./chat/ComposerSettings";
@@ -61,6 +62,7 @@ import {
 import { pickAgentMode, PendingSwitchLine } from "../components/AgentModeSwitch";
 import { borrowTerminalView, fitTerminalRuntime, useTerminalViewHolder } from "../terminal/terminalRuntimeStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
+import { starterPromptsForKind, useOnboardingStore } from "../stores/onboardingStore";
 import { useCanvasStore } from "../stores/canvasStore";
 import { WallpaperLayers } from "../canvas/WallpaperLayers";
 import { ManagerMark } from "./ManagerMark";
@@ -134,6 +136,7 @@ export function WorkspaceManagerPill() {
   const managerBackgroundImage = usePreferencesStore((s) => s.managerBackgroundImage);
   const managerWallpaperLook = usePreferencesStore((s) => s.managerWallpaperLook);
   const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
+  const starterContext = useOnboardingStore((s) => s.starterContext);
   // Context recording's controls are in Activity; what others do to it is said here.
   useContextNotices();
   const bottomOffset = useComposerBottomOffset();
@@ -192,19 +195,20 @@ export function WorkspaceManagerPill() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dismissedReply, setDismissedReply] = useState<string | null>(null);
   const [minimizedAtReply, setMinimizedAtReply] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const managerDraftKey = managerTerminal?.id ?? null;
+  const [draft, setDraft] = useChatDraftText(managerDraftKey);
   // The note left after undoing the manager's turn in chat mode.
   useTakeChatNote(managerTerminal?.chatMode ? managerTerminal.id : null, setDraft);
-  const attachments = useAttachments(managerTerminal?.id ?? null);
+  const attachments = useAttachments(managerDraftKey);
   // Text sent here from elsewhere (a past session to ask about) joins the draft.
   const draftInsert = useChatDockStore((s) => s.draftInsert);
   useEffect(() => {
-    if (draftInsert === null) return;
+    if (draftInsert === null || !managerDraftKey) return;
     const text = useChatDockStore.getState().takeDraftInsert();
     if (!text) return;
-    setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text));
+    useChatDraftStore.getState().setText(managerDraftKey, (prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text));
     requestAnimationFrame(() => inputRef.current?.focus());
-  }, [draftInsert]);
+  }, [draftInsert, managerDraftKey]);
   const [sending, setSending] = useState(false);
   const [history, setHistory] = useState<ManagerSessionRow[]>([]);
 
@@ -360,26 +364,27 @@ export function WorkspaceManagerPill() {
     const text = draft.trim();
     const files = attachments.items;
     if ((!text && files.length === 0) || attachments.busy || sending || !managerTerminal) return;
+    const sentTerminalId = managerTerminal.id;
     // Never while reading an archive. The composer is replaced in that state,
     // but the guard belongs here too: `send` targets whoever holds the seat
     // now, so a stray Enter would deliver your message to an agent that has
     // never seen the conversation on screen — and put its reply in a thread you
     // are not looking at.
     if (viewing) return;
+    // Any user prompt sent to the Manager permanently ends any active first-run tour.
+    useOnboardingStore.getState().markFirstPromptSent();
     if (managerTerminal.chatMode) {
       // Written while it works: queued, to go when the turn ends.
-      const busy = useManagerChatStore.getState().transcripts[managerTerminal.id]?.running ?? false;
-      if (busy || (useManagerChatStore.getState().queues[managerTerminal.id]?.length ?? 0) > 0) {
-        useManagerChatStore.getState().enqueue(managerTerminal.id, text, files);
-        setDraft("");
-        attachments.clear();
+      const busy = useManagerChatStore.getState().transcripts[sentTerminalId]?.running ?? false;
+      if (busy || (useManagerChatStore.getState().queues[sentTerminalId]?.length ?? 0) > 0) {
+        useManagerChatStore.getState().enqueue(sentTerminalId, text, files);
+        useChatDraftStore.getState().clearDraft(sentTerminalId);
         return;
       }
       setSending(true);
       try {
-        if (await sendToManagerChat(managerTerminal.id, text, files)) {
-          setDraft("");
-          attachments.clear();
+        if (await sendToManagerChat(sentTerminalId, text, files)) {
+          useChatDraftStore.getState().clearDraft(sentTerminalId);
         } else useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
       } catch (error) {
         useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
@@ -388,8 +393,8 @@ export function WorkspaceManagerPill() {
       }
       return;
     }
-    const ptyId = getLivePtyId(managerTerminal.id);
-    const found = await waitForTerminalReady(managerTerminal.id);
+    const ptyId = getLivePtyId(sentTerminalId);
+    const found = await waitForTerminalReady(sentTerminalId);
     if (!found || ptyId == null) {
       useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
       return;
@@ -398,7 +403,7 @@ export function WorkspaceManagerPill() {
     try {
       const result = await window.feynest.managerChat.send(
         {
-          terminalId: managerTerminal.id,
+          terminalId: sentTerminalId,
           ptyId,
           terminalType: found.terminal.type,
           worktreePath: found.worktree.path,
@@ -407,8 +412,7 @@ export function WorkspaceManagerPill() {
         withMentions(text, files.map((f) => f.path)),
       );
       if (result.ok) {
-        setDraft("");
-        attachments.clear();
+        useChatDraftStore.getState().clearDraft(sentTerminalId);
       }
       else {
         useNotificationStore
@@ -627,7 +631,7 @@ export function WorkspaceManagerPill() {
     },
     [chatTerminalId, t],
   );
-  const hasComposerDraft = chatMode && draft.trim().length > 0;
+  const hasComposerDraft = chatMode && (draft.trim().length > 0 || attachments.items.length > 0);
   useEffect(() => {
     if (!chatTerminalId) return;
     void setChatDraftState(chatTerminalId, hasComposerDraft).catch(() => {});
@@ -641,14 +645,15 @@ export function WorkspaceManagerPill() {
   const interruptsOnSendNow = chatMode && !agentSupportsMidTurnSteer(managerTerminal?.type);
   const sendTypedNow = useCallback(async () => {
     if (!chatTerminalId || sending) return;
+    const sentTerminalId = chatTerminalId;
     const text = draft.trim();
-    if (!text && attachments.items.length === 0) return;
+    const files = attachments.items;
+    if (!text && files.length === 0) return;
     setSending(true);
     try {
-      const ok = await sendNowToManagerChat(chatTerminalId, text, attachments.items);
+      const ok = await sendNowToManagerChat(sentTerminalId, text, files);
       if (ok) {
-        setDraft("");
-        attachments.clear();
+        useChatDraftStore.getState().clearDraft(sentTerminalId);
       } else {
         useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
       }
@@ -1444,7 +1449,35 @@ export function WorkspaceManagerPill() {
       )}
 
       {view === "chat" && !viewing && managerTerminal && !showsTerminal && (
-        <div className="tc-manager-composer shrink-0 px-3 pb-3">
+        <div className="tc-manager-composer shrink-0 px-3 pb-3" data-manager-composer="">
+          {/* Folder-aware Magic First Prompts after onboarding (clears automatically on first send). */}
+          {starterContext && !running && !chatMessages.some((m) => m.role === "user") && (
+            <div className="tc-starter-prompts" aria-label="Suggested first prompts">
+              <div className="tc-starter-prompts-head">
+                Try a first prompt for {starterContext.folderName}
+              </div>
+              <div className="tc-starter-prompts-list">
+                {starterPromptsForKind(starterContext.kind, starterContext.folderName).map((promptText, idx) => (
+                  <button
+                    key={promptText}
+                    type="button"
+                    className="tc-starter-prompt-btn"
+                    onClick={() => {
+                      useOnboardingStore.getState().markFirstPromptSent();
+                      if (managerTerminal.chatMode) {
+                        void sendToManagerChat(managerTerminal.id, promptText);
+                      } else {
+                        setDraft(promptText);
+                      }
+                    }}
+                  >
+                    <span className="tc-starter-prompt-num">0{idx + 1}</span>
+                    <span className="tc-starter-prompt-text">{promptText}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {/* Folded away, the list still says when a chat needs you. */}
           {!listShown && needsYouItem && (
             <button

@@ -1,15 +1,19 @@
-import { Dropdown, Checkbox, Segmented, Modal } from "./ui/parts";
+import { Dropdown, Checkbox, Segmented, Switch, Modal } from "./ui/parts";
 import { useEffect, useMemo, useState } from "react";
 import {
   Check,
+  Copy,
+  ExternalLink,
   FolderGit2,
   FolderOpen,
   GitBranch,
+  Pin,
   Play,
   Plus,
   RotateCcw,
   Share2,
   ShieldCheck,
+  Terminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -37,6 +41,15 @@ import {
   runFolderScript,
 } from "../actions/folderLifecycle";
 import { confirmAsync } from "./ui/confirmAsync";
+import { useT } from "../i18n/useT";
+import { useEditorItems } from "../editors/useEditorItems";
+import { createTerminalInScene } from "../actions/terminalSceneActions";
+import {
+  loadPinnedFolders,
+  savePinnedFolders,
+  subscribePinnedFolders,
+  togglePinnedFolder,
+} from "../toolbar/folderPinModel";
 
 const SCRIPT_KIND_OPTIONS: Array<{ value: FolderScriptKind; label: string }> = [
   { value: "setup", label: "Setup" },
@@ -167,6 +180,19 @@ function FolderSettingsModal({
     () => projects.find((p) => p.path === folderPath) ?? null,
     [projects, folderPath],
   );
+  const t = useT();
+  const editorItems = useEditorItems();
+  const openInEditors = useMemo(() => editorItems({ path: folderPath }), [editorItems, folderPath]);
+  const [pinnedFolders, setPinnedFolders] = useState<string[]>(() => loadPinnedFolders());
+  useEffect(() => subscribePinnedFolders(setPinnedFolders), []);
+  const isPinned = pinnedFolders.includes(folderPath);
+  const [copiedPath, setCopiedPath] = useState(false);
+
+  const [effectiveIsGit, setEffectiveIsGit] = useState<boolean>(isGit);
+  const [settingUpGit, setSettingUpGit] = useState(false);
+  useEffect(() => {
+    setEffectiveIsGit(isGit);
+  }, [isGit]);
 
   const [tab, setTab] = useState<FolderSettingsTab>(initialTab);
   const [config, setConfig] = useState<EffectiveFolderConfig | null>(cached ?? null);
@@ -254,7 +280,7 @@ function FolderSettingsModal({
     void load(folderPath, true).then((cfg) => {
       if (active && cfg) hydrateDraft(cfg);
     });
-    if (isGit && window.feynest?.git?.branches) {
+    if (effectiveIsGit && window.feynest?.git?.branches) {
       void window.feynest.git
         .branches(folderPath)
         .then((list) => {
@@ -267,7 +293,69 @@ function FolderSettingsModal({
     return () => {
       active = false;
     };
-  }, [folderPath, isGit, load]);
+  }, [folderPath, effectiveIsGit, load]);
+
+  const handleTogglePin = () => {
+    const next = togglePinnedFolder(pinnedFolders, folderPath);
+    setPinnedFolders(next);
+    savePinnedFolders(next);
+  };
+
+  const handleCopyPath = () => {
+    void navigator.clipboard?.writeText(folderPath);
+    useNotificationStore.getState().notify("info", `Copied ${folderPath}`);
+    setCopiedPath(true);
+    window.setTimeout(() => setCopiedPath(false), 1600);
+  };
+
+  const handleNewTerminal = () => {
+    if (!project) return;
+    const worktree = project.worktrees.find((w) => w.isPrimary) ?? project.worktrees[0];
+    if (!worktree) return;
+    createTerminalInScene({ projectId: project.id, worktreeId: worktree.id, type: "shell" });
+    onClose();
+  };
+
+  const handleInitGit = () => {
+    if (settingUpGit || effectiveIsGit) return;
+    const targetPath =
+      project?.worktrees.find((w) => w.isPrimary)?.path ??
+      project?.worktrees[0]?.path ??
+      folderPath;
+    setSettingUpGit(true);
+    void window.feynest.git
+      .init(targetPath)
+      .then(() => {
+        setEffectiveIsGit(true);
+        window.dispatchEvent(new CustomEvent("feynest:git-changed", { detail: { path: folderPath } }));
+        useNotificationStore.getState().notify("info", `Initialized git in ${projectName}`);
+      })
+      .catch((error: unknown) => {
+        useNotificationStore
+          .getState()
+          .notify("warn", error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => setSettingUpGit(false));
+  };
+
+  const handleRemoveFolder = async () => {
+    if (!project) return;
+    const terminals = project.worktrees.reduce((n, w) => n + w.terminals.length, 0);
+    const ok = await confirmAsync({
+      title: t.folder_remove_title(project.name),
+      body:
+        terminals > 0
+          ? t.panel_project_remove_confirm_with_terminals(project.name, terminals)
+          : t.panel_project_remove_confirm(project.name),
+      confirmLabel: t.folder_remove_action,
+      confirmTone: "danger",
+      focusCancel: true,
+    });
+    if (!ok) return;
+    useProjectStore.getState().removeProject(project.id);
+    useNotificationStore.getState().notify("info", t.panel_project_removed(project.name));
+    onClose();
+  };
 
   const claudeAccounts = useMemo(
     () => accounts.filter((a) => a.harness === "claude"),
@@ -535,7 +623,7 @@ function FolderSettingsModal({
                 color: "var(--text-primary)",
               }}
             >
-              {isGit ? <FolderGit2 size={18} /> : <FolderOpen size={18} />}
+              {effectiveIsGit ? <FolderGit2 size={18} /> : <FolderOpen size={18} />}
             </span>
             <div className="min-w-0">
               <h2 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
@@ -571,6 +659,60 @@ function FolderSettingsModal({
         <div className="flex-1 overflow-y-auto px-6 py-5">
           {tab === "defaults" ? (
             <div className="flex flex-col gap-5">
+              {/* Folder shortcuts & sidebar pinning (merged from folder row options) */}
+              <div className="flex flex-col gap-3 rounded-xl border border-[var(--divider)] p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Pin size={14} className="shrink-0 text-[var(--text-muted)]" />
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                        Pin folder to top
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]">
+                        Keep {projectName} pinned at the top of the sidebar folder list.
+                      </div>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={isPinned}
+                    onChange={handleTogglePin}
+                    label={isPinned ? `Unpin ${projectName}` : `Pin ${projectName} to top`}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--divider)] pt-3">
+                  {project && (
+                    <button
+                      type="button"
+                      data-tone="neutral"
+                      onClick={handleNewTerminal}
+                      className="tc-btn !h-7 !px-2.5 !text-[12px]"
+                    >
+                      <Terminal size={12} /> {t.panel_new_terminal}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-tone="neutral"
+                    onClick={handleCopyPath}
+                    className="tc-btn !h-7 !px-2.5 !text-[12px]"
+                  >
+                    {copiedPath ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedPath ? "Copied" : "Copy path"}
+                  </button>
+                  {openInEditors.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      data-tone="neutral"
+                      onClick={item.onClick}
+                      className="tc-btn !h-7 !px-2.5 !text-[12px]"
+                    >
+                      <ExternalLink size={12} /> {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Default Agent / Profile */}
               <div className="flex flex-col gap-1.5">
                 <label className="text-[12.5px] font-medium text-[var(--text-primary)]">
@@ -626,8 +768,33 @@ function FolderSettingsModal({
                 </div>
               )}
 
-              {/* Workspace Mode & Base Branch (Git repos) */}
-              {isGit && (
+              {/* Git Tracking / Workspace Mode & Base Branch */}
+              {!effectiveIsGit ? (
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--divider)] p-4">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <FolderGit2 size={16} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                        {t.nav_not_git}
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
+                        Initialize git in this folder to unlock Changes, History, and isolated worktrees.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-tone="neutral"
+                    disabled={settingUpGit}
+                    onClick={handleInitGit}
+                    title={t.nav_git_setup_hint}
+                    className="tc-btn shrink-0"
+                  >
+                    <GitBranch size={13} />
+                    {settingUpGit ? "Setting up…" : `${t.nav_git_setup} git`}
+                  </button>
+                </div>
+              ) : (
                 <>
                   <div className="flex flex-col gap-2">
                     <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
@@ -718,6 +885,33 @@ function FolderSettingsModal({
                   </div>
                 </>
               )}
+
+              {/* Remove folder from workdesk */}
+              {project && (
+                <div
+                  className="flex items-center justify-between gap-4 rounded-xl border p-4"
+                  style={{
+                    borderColor: "color-mix(in srgb, var(--status-err-ink) 25%, transparent)",
+                  }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                      Remove from workdesk
+                    </div>
+                    <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
+                      Removes {projectName} from this workdesk. Your files on disk stay untouched.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-tone="danger"
+                    onClick={() => void handleRemoveFolder()}
+                    className="tc-btn shrink-0"
+                  >
+                    <Trash2 size={13} /> {t.folder_remove_action}
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex flex-col gap-5">
@@ -757,7 +951,7 @@ function FolderSettingsModal({
               )}
 
               {/* Declarative untracked file copy (.env*, .worktreeinclude) */}
-              {isGit && (
+              {effectiveIsGit && (
                 <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--divider)] p-4">
                   <div className="flex items-center justify-between gap-2">
                     <div>

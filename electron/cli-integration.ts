@@ -12,9 +12,34 @@ interface CliIntegrationState {
 interface SyncCliIntegrationOnStartupOptions {
   autoRegisterEnabled: boolean;
   cliRegistered: boolean;
+  /** False when running from a read-only DMG mount or macOS App Translocation path. */
+  safeAppLocation?: boolean;
   registerCli: () => boolean;
   ensureSkills: () => boolean;
   persistAutoRegisterEnabled: (enabled: boolean) => void;
+}
+
+/**
+ * Prevents auto-registering CLI PATH entries into ~/.zprofile when the user
+ * launches a packaged macOS app directly from a mounted DMG (/Volumes/…) or
+ * Gatekeeper AppTranslocation folder before moving Feynest to /Applications.
+ */
+export function isAppLocationSafeForCliRegistration(input: {
+  platform: NodeJS.Platform;
+  isPackaged: boolean;
+  exePath: string;
+  isInApplicationsFolder?: boolean;
+}): boolean {
+  if (!input.isPackaged) return true;
+  if (input.platform !== "darwin") return true;
+  const normalized = input.exePath.replace(/\\/g, "/");
+  if (normalized.includes("/AppTranslocation/") || normalized.startsWith("/Volumes/")) {
+    return false;
+  }
+  if (typeof input.isInApplicationsFolder === "boolean") {
+    return input.isInApplicationsFolder;
+  }
+  return true;
 }
 
 export function readCliIntegrationState(
@@ -44,13 +69,14 @@ export function writeCliIntegrationState(
 export function syncCliIntegrationOnStartup({
   autoRegisterEnabled,
   cliRegistered,
+  safeAppLocation = true,
   registerCli,
   ensureSkills,
   persistAutoRegisterEnabled,
 }: SyncCliIntegrationOnStartupOptions): void {
   ensureSkills();
 
-  if (!autoRegisterEnabled) {
+  if (!autoRegisterEnabled || !safeAppLocation) {
     return;
   }
 

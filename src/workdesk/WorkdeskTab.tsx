@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { StartedWithMemory } from "../components/StartedWithMemory";
 import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
 import { NotePage } from "../tasks/NotePage";
-import { Archive, ArrowRightLeft, Globe, Minimize2, Play, Settings2, Undo2, X } from "lucide-react";
+import { Archive, ArrowRightLeft, Check, Globe, MessageSquare, Minimize2, Play, Settings2, Terminal as TerminalGlyphIcon, Undo2, X } from "lucide-react";
 import {
   allocateWorktreePort,
   normalizeFolderKey,
@@ -23,7 +23,11 @@ import { parseFolderToolId } from "../actions/folderTools";
 import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
 import { tabPebble } from "./TabIcon";
 import { borrowTerminalView, fitTerminalRuntime, useTerminalRuntimeStore, useTerminalViewHolder, wakeTerminalRuntime } from "../terminal/terminalRuntimeStore";
-import { AgentModeSwitch, PendingSwitchLine, usePendingSwitch } from "../components/AgentModeSwitch";
+import { AgentModeSwitch, PendingSwitchLine, pickAgentMode, usePendingSwitch } from "../components/AgentModeSwitch";
+import { agentIcon } from "../toolbar/agentIcons";
+import { ManagerMark } from "../toolbar/ManagerMark";
+import { useCustomAgentsStore } from "../stores/customAgentsStore";
+import { useBypassFlags } from "../terminal/useBypassFlags";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { fitToPanel, useWorkdeskViewStore } from "../stores/workdeskViewStore";
@@ -39,9 +43,8 @@ import { FileEditorDrawer } from "../components/FileEditorDrawer";
 import { SessionChatBody } from "../toolbar/chat/SessionChat";
 import { useManagerTranscript, usePendingManagerMove } from "../stores/managerChatStore";
 import { useTurnUndo } from "../terminal/useTurnUndo";
-import { BypassBadge } from "../terminal/BypassBadge";
 import { TerminalNameBox } from "../terminal/TerminalNameBox";
-import { findTerminalById, useProjectStore } from "../stores/projectStore";
+import { useProjectStore } from "../stores/projectStore";
 import { useAgentName } from "../tasks/useAgents";
 
 /**
@@ -208,10 +211,23 @@ function TabFolderActionsMenu({ card }: { card: TerminalCard }) {
 }
 
 /** Compact ⋮ menu on agent & terminal tabs in Grid mode (secondary actions off the bar). */
-function TerminalTabMoreMenu({ card, t }: { card: TerminalCard; t: Dict }) {
+function TerminalTabMoreMenu({
+  card,
+  t,
+  switchable = false,
+  busy = false,
+  pending = null,
+}: {
+  card: TerminalCard;
+  t: Dict;
+  switchable?: boolean;
+  busy?: boolean;
+  pending?: ReturnType<typeof usePendingManagerMove>;
+}) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const openChat = useChatDockStore((s) => s.setOpen);
   const showTextSize = card.chatMode && !card.isManager;
   const showHandoff = isAgentTerminalType(card.type);
   useEffect(() => {
@@ -233,6 +249,13 @@ function TerminalTabMoreMenu({ card, t }: { card: TerminalCard; t: Dict }) {
       window.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
+
+  const pickMode = (to: "terminal" | "chat") => {
+    setOpen(false);
+    if (pickAgentMode(card.id, to, card.chatMode, busy, pending)) {
+      if (to === "chat" && card.isManager) openChat(true);
+    }
+  };
 
   const rect = open ? buttonRef.current?.getBoundingClientRect() : undefined;
   return (
@@ -265,12 +288,57 @@ function TerminalTabMoreMenu({ card, t }: { card: TerminalCard; t: Dict }) {
             className="tc-float tc-enter-fade-down fixed z-[var(--z-menu)] w-[252px] p-1.5"
             style={{ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.right - 252, window.innerWidth - 260)), borderRadius: 12 }}
           >
+            {switchable && (
+              <>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={card.chatMode}
+                  className="tc-rail-btn flex h-8 w-full items-center gap-2.5 px-2.5 text-left text-[13px] text-[var(--text-primary)]"
+                  onClick={() => pickMode("chat")}
+                >
+                  <span className="flex w-4 shrink-0 justify-center text-[var(--text-muted)]">
+                    <MessageSquare size={14} strokeWidth={1.6} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{t.workdesk_view_chat}</span>
+                  {card.chatMode && <Check size={13} strokeWidth={2} className="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />}
+                </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={!card.chatMode}
+                  className="tc-rail-btn flex h-8 w-full items-center gap-2.5 px-2.5 text-left text-[13px] text-[var(--text-primary)]"
+                  onClick={() => pickMode("terminal")}
+                >
+                  <span className="flex w-4 shrink-0 justify-center text-[var(--text-muted)]">
+                    <TerminalGlyphIcon size={14} strokeWidth={1.6} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{t.workdesk_view_terminal}</span>
+                  {!card.chatMode && <Check size={13} strokeWidth={2} className="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />}
+                </button>
+                <div className="mx-2 my-1 h-px bg-[var(--divider)]" />
+              </>
+            )}
             {showTextSize && (
               <>
                 <ChatTextSizeControl />
-                <div className="mx-2 my-1 h-px bg-[var(--border)]" />
+                <div className="mx-2 my-1 h-px bg-[var(--divider)]" />
               </>
             )}
+            <button
+              type="button"
+              role="menuitem"
+              className="tc-rail-btn flex h-8 w-full items-center gap-2.5 px-2.5 text-left text-[13px] text-[var(--text-primary)]"
+              onClick={() => {
+                setOpen(false);
+                void showOpenNodeOnCanvas();
+              }}
+            >
+              <span className="flex w-4 shrink-0 justify-center text-[var(--text-muted)]">
+                <Minimize2 size={14} strokeWidth={1.6} aria-hidden="true" />
+              </span>
+              <span className="truncate whitespace-nowrap">{t.grid_back_to_canvas}</span>
+            </button>
             {showHandoff && (
               <button
                 type="button"
@@ -308,6 +376,51 @@ function TerminalTabMoreMenu({ card, t }: { card: TerminalCard; t: Dict }) {
   );
 }
 
+/** Leading squircle badge for an agent or terminal Grid pane, echoing ManagerMark. */
+function AgentHeaderBadge({ card, busy }: { card: TerminalCard; busy: boolean }) {
+  const customAgents = useCustomAgentsStore((s) => s.agents);
+  if (card.isManager) {
+    return <ManagerMark agent={card.type} size={30} ring="var(--surface-pane)" working={busy} />;
+  }
+  const customAgent = card.launch.customAgentId
+    ? customAgents.find((a) => a.id === card.launch.customAgentId)
+    : undefined;
+  const builtInIcon = card.isAgent ? agentIcon(card.type) : undefined;
+  return (
+    <span
+      className="relative inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center"
+      style={{
+        borderRadius: 10,
+        cornerShape: "squircle",
+        background: "color-mix(in srgb, var(--text-primary) 7%, transparent)",
+        border: "1px solid var(--divider)",
+      } as React.CSSProperties}
+      aria-hidden="true"
+    >
+      {builtInIcon ? (
+        <img src={builtInIcon} alt="" className="h-[18px] w-[18px] object-contain" draggable={false} />
+      ) : customAgent?.iconUrl ? (
+        <img src={customAgent.iconUrl} alt="" className="h-[18px] w-[18px] rounded-[4px] bg-white/90 object-contain p-[1px]" draggable={false} />
+      ) : customAgent ? (
+        <span className="text-[12px] font-semibold text-[var(--text-secondary)]">
+          {(customAgent.name.trim()[0] ?? "A").toUpperCase()}
+        </span>
+      ) : (
+        <PebbleIcon name="terminal" size={18} still />
+      )}
+      {busy && (
+        <span
+          className="tc-live-pip absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full"
+          style={{
+            background: "var(--status-ok)",
+            boxShadow: "0 0 0 2px var(--surface-pane)",
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
 /**
  * The tab's top line: the agent's Terminal | Chat (its own, the same as on
  * its canvas tile), and a switch waiting for the turn to end.
@@ -316,80 +429,138 @@ function ViewSwitch({ card, busy, extra, onClose }: { card: TerminalCard; busy: 
   const pending = usePendingManagerMove(card.id);
   const openChat = useChatDockStore((s) => s.setOpen);
   return (
-    <TabNameRow card={card} pending={pending} onClose={onClose}>
-      <BypassBadge terminal={card.launch} />
-      <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} responsive="tile" />
+    <TabNameRow card={card} busy={busy} switchable pending={pending} onClose={onClose}>
+      <span className="shrink-0 @max-[580px]:hidden">
+        <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} responsive="tile" />
+      </span>
       {extra}
-      <AgentModeSwitch
-        terminalId={card.id}
-        type={card.type}
-        customAgentId={card.launch.customAgentId}
-        chatMode={card.chatMode}
-        busy={busy}
-        // The manager's chat lives in the panel.
-        onPicked={(to) => {
-          if (to === "chat" && card.isManager) openChat(true);
-        }}
-      />
+      <span className="shrink-0 @max-[460px]:hidden">
+        <AgentModeSwitch
+          terminalId={card.id}
+          type={card.type}
+          customAgentId={card.launch.customAgentId}
+          chatMode={card.chatMode}
+          busy={busy}
+          // The manager's chat lives in the panel.
+          onPicked={(to) => {
+            if (to === "chat" && card.isManager) openChat(true);
+          }}
+        />
+      </span>
     </TabNameRow>
   );
 }
 
 /**
- * The tab's top line: its name box, as on its canvas tile (star, name,
- * rename; T-87), then what it's working on, then the tab's own controls
- * synced with Browser's trailing rhythm: [primary] [↙] [⋮] [×].
+ * The tab's top line: leading harness icon, two-line name + harness/folder/branch
+ * metadata (mirroring Manager's header), and responsive trailing controls that
+ * never clip ⋮ / — / × when a panel is narrowed.
  */
-function TabNameRow({ card, pending = null, onClose, children }: { card: TerminalCard; pending?: ReturnType<typeof usePendingManagerMove>; onClose?: () => void; children?: React.ReactNode }) {
+function TabNameRow({
+  card,
+  busy = false,
+  switchable = false,
+  pending = null,
+  onClose,
+  children,
+}: {
+  card: TerminalCard;
+  busy?: boolean;
+  switchable?: boolean;
+  pending?: ReturnType<typeof usePendingManagerMove>;
+  onClose?: () => void;
+  children?: React.ReactNode;
+}) {
   const t = useT();
-  const terminal = useProjectStore((s) => findTerminalById(s.projects, card.id)?.terminal ?? null);
+  const project = useProjectStore((s) => s.projects.find((p) => p.id === card.projectId) ?? null);
+  const worktree = project?.worktrees.find((w) => w.id === card.worktreeId) ?? null;
+  const terminal = worktree?.terminals.find((tm) => tm.id === card.id) ?? null;
+  const customAgents = useCustomAgentsStore((s) => s.agents);
   const name = useAgentName(card.id);
+  const bypassFlags = useBypassFlags(card.launch);
+
+  const customAgent = card.launch.customAgentId
+    ? customAgents.find((a) => a.id === card.launch.customAgentId)
+    : undefined;
+  const harnessLabel = card.isAgent
+    ? (customAgent?.name ?? findAgentAdapter(card.type)?.displayName ?? card.type)
+    : t.overview_kind.terminals;
+  const whereParts = [
+    harnessLabel,
+    project?.name,
+    worktree?.name && worktree.name !== project?.name ? worktree.name : null,
+  ].filter(Boolean);
+  const metaLine = whereParts.join(" · ");
+  const showBypassMeta = !card.chatMode && bypassFlags.length > 0;
+
   return (
-    <div className="tc-grid-name-row @container flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-1.5">
-      {terminal && (
-        <TerminalNameBox
-          terminal={terminal}
-          projectId={card.projectId}
-          worktreeId={card.worktreeId}
-          name={name ?? card.label}
-          listenForRename
-          className="min-w-[96px] max-w-[280px] shrink"
-        />
-      )}
-      {pending ? (
-        <PendingSwitchLine terminalId={card.id} className="min-w-0 flex-1" />
-      ) : (
-        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-muted)] @max-[720px]:hidden">{card.subtitle !== card.label ? card.subtitle : ""}</span>
-      )}
-      <div className="ml-auto flex shrink-0 items-center gap-1">
-        {children}
-        <TabFolderActionsMenu card={card} />
-        <button
-          type="button"
-          className="tc-rail-btn inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          data-grid-back-canvas=""
-          title={t.grid_back_to_canvas_hint}
-          aria-label={t.grid_back_to_canvas_hint}
-          onClick={() => void showOpenNodeOnCanvas()}
-        >
-          <Minimize2 size={14} strokeWidth={1.7} aria-hidden="true" />
-        </button>
-        <TerminalTabMoreMenu card={card} t={t} />
-        <PanelMinimise />
-        {onClose && (
+    <>
+      <div className="tc-grid-name-row @container flex min-h-[54px] shrink-0 items-center gap-2.5 border-b border-[var(--divider)] bg-[var(--surface-pane)] px-3.5 py-2">
+        <AgentHeaderBadge card={card} busy={busy} />
+        <div className="flex min-w-0 flex-1 flex-col justify-center">
+          {terminal ? (
+            <TerminalNameBox
+              terminal={terminal}
+              projectId={card.projectId}
+              worktreeId={card.worktreeId}
+              name={name ?? card.label}
+              listenForRename
+              variant="header"
+            />
+          ) : (
+            <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+              {name ?? card.label}
+            </span>
+          )}
+          <div className="flex min-w-0 items-center gap-1 text-[11px] leading-[1.3] text-[var(--text-muted)]">
+            <span className="min-w-0 truncate" title={metaLine}>{metaLine}</span>
+            {showBypassMeta && (
+              <span
+                className="shrink-0 whitespace-nowrap text-[var(--status-warn-ink)] @max-[320px]:hidden"
+                title={t["agentApproval.badgeHint"](bypassFlags.join(" "))}
+              >
+                · {t["agentApproval.badge"]}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {children}
+          <span className="shrink-0 @max-[390px]:hidden">
+            <TabFolderActionsMenu card={card} />
+          </span>
           <button
             type="button"
-            className="tc-rail-btn inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--red)]"
-            data-tab-close=""
-            title={t.close}
-            aria-label={t.workdesk_close_title(name ?? card.label)}
-            onClick={onClose}
+            className="tc-rail-btn inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] @max-[340px]:hidden"
+            data-grid-back-canvas=""
+            title={t.grid_back_to_canvas_hint}
+            aria-label={t.grid_back_to_canvas_hint}
+            onClick={() => void showOpenNodeOnCanvas()}
           >
-            <X size={15} strokeWidth={1.7} aria-hidden="true" />
+            <Minimize2 size={14} strokeWidth={1.7} aria-hidden="true" />
           </button>
-        )}
+          <TerminalTabMoreMenu card={card} t={t} switchable={switchable} busy={busy} pending={pending} />
+          <PanelMinimise />
+          {onClose && (
+            <button
+              type="button"
+              className="tc-rail-btn inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--red)]"
+              data-tab-close=""
+              title={t.close}
+              aria-label={t.workdesk_close_title(name ?? card.label)}
+              onClick={onClose}
+            >
+              <X size={15} strokeWidth={1.7} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
-    </div>
+      {pending && (
+        <div className="shrink-0 border-b border-[var(--divider)] bg-[var(--surface-inset)] px-3.5 py-1.5">
+          <PendingSwitchLine terminalId={card.id} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -471,22 +642,28 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
           onClose={onClose}
           extra={
             <>
-              {!card.chatMode && <StartedWithMemory terminalId={card.id} variant="tile" />}
-              {undoButton}
+              {!card.chatMode && (
+                <span className="shrink-0 @max-[620px]:hidden">
+                  <StartedWithMemory terminalId={card.id} variant="tile" />
+                </span>
+              )}
+              {undoButton && <span className="shrink-0 @max-[520px]:hidden">{undoButton}</span>}
             </>
           }
         />
       ) : (
-        <TabNameRow card={card} onClose={onClose}>
+        <TabNameRow card={card} busy={busy} onClose={onClose}>
           {(findAgentAdapter(card.type) || largeContext) && (
-            <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} responsive="tile" />
+            <span className="shrink-0 @max-[580px]:hidden">
+              <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} responsive="tile" />
+            </span>
           )}
           {findAgentAdapter(card.type) && (
             <span className="shrink-0 @max-[600px]:hidden">
               <StartedWithMemory terminalId={card.id} variant="tile" />
             </span>
           )}
-          {undoButton}
+          {undoButton && <span className="shrink-0 @max-[520px]:hidden">{undoButton}</span>}
         </TabNameRow>
       )}
       {turnUndo.dialog}

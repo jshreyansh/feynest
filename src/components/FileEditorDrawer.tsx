@@ -1,4 +1,7 @@
 import { PanelMinimise } from "../workdesk/panels/PanelMinimise";
+import { PebbleIcon, finderIconName } from "../icons/pebbles/PebbleIcon";
+import { useProjectStore } from "../stores/projectStore";
+import { Minimize2, X } from "lucide-react";
 import { CodeEditor, guessLanguage, type CodeEditorHandle } from "../files/codeEditorLazy";
 import { AudioPreview, CantPreview, HoverVideo, PdfPreview } from "../files/FilePreview";
 import { showFileOnCanvasFromAnywhere } from "../files/fileTileActions";
@@ -75,12 +78,48 @@ function ArtifactPane({ path, embedded }: { path: string; embedded?: { path: str
   return <ArtifactFullView path={path} embedded={!!embedded} onClose={handleClose} />;
 }
 
+function formatFileSubpath(
+  fullPath: string,
+  projects: Array<{ name: string; path: string; worktrees: Array<{ name: string; path: string; isPrimary?: boolean }> }>,
+): string {
+  const normalized = fullPath.replace(/\\/g, "/");
+  const lastSlash = normalized.lastIndexOf("/");
+  const parentDir = lastSlash > 0 ? normalized.slice(0, lastSlash) : "";
+  if (!parentDir) return "";
+
+  let bestLabel: string | null = null;
+  let bestLen = -1;
+  for (const project of projects) {
+    const candidates: Array<{ root: string; prefix: string }> = [
+      { root: project.path.replace(/\\/g, "/").replace(/\/+$/, ""), prefix: project.name },
+      ...project.worktrees.map((w) => ({
+        root: w.path.replace(/\\/g, "/").replace(/\/+$/, ""),
+        prefix: w.isPrimary || !w.name || w.name === project.name ? project.name : `${project.name} · ${w.name}`,
+      })),
+    ];
+    for (const c of candidates) {
+      if (!c.root || c.root.length <= bestLen) continue;
+      if (parentDir === c.root) {
+        bestLen = c.root.length;
+        bestLabel = c.prefix;
+      } else if (parentDir.startsWith(`${c.root}/`)) {
+        bestLen = c.root.length;
+        const relDir = parentDir.slice(c.root.length + 1);
+        bestLabel = `${c.prefix} / ${relDir}`;
+      }
+    }
+  }
+  if (bestLabel) return bestLabel;
+  return parentDir.replace(/^\/(?:Users|home)\/[^/]+/, "~");
+}
+
 function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () => void } }) {
   const t = useT();
   const drawerPath = useCanvasStore((s) => s.fileEditorPath);
   const path = embedded ? embedded.path : drawerPath;
   const closeDrawer = useCanvasStore((s) => s.closeFileEditor);
   const close = embedded ? embedded.onClose : closeDrawer;
+  const projects = useProjectStore((s) => s.projects);
   // The pane holds one thing: All tasks or a finished chat opening replaces the file.
   const page = useCanvasPageStore((s) => s.page);
   const returnToolId = useCanvasPageStore((s) => (!embedded ? s.returnToolId : null));
@@ -254,94 +293,102 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
   if (!open || !path) return null;
 
   const fileName = path.split("/").pop() ?? path;
-  const relPath = path;
+  const subPath = formatFileSubpath(path, projects);
 
   const inner = (
     <>
       {/* Header */}
-      <div data-panel-bar="" className="shrink-0 flex h-[var(--pane-header-height)] items-center gap-2 px-3 border-b border-[var(--divider)] bg-[var(--surface-pane)]">
+      <div data-panel-bar="" className="@container shrink-0 flex min-h-[54px] items-center gap-2.5 px-3.5 py-2 border-b border-[var(--divider)] bg-[var(--surface-pane)]">
         {returnToolId && (
           <button
             type="button"
-            className="tc-meta flex shrink-0 items-center gap-1 rounded-md px-2 h-6 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+            className="tc-rail-btn flex shrink-0 items-center gap-1 h-7 px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             onClick={() => void handleClose()}
             title={`${t.nav_files} (Esc)`}
           >
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M10.5 3.5L6 8l4.5 4.5" />
             </svg>
-            {t.nav_files}
+            <span className="@max-[360px]:hidden">{t.nav_files}</span>
           </button>
         )}
-        <div className="min-w-0 flex-1 flex items-center gap-2">
-          <span
-            className="tc-ui tc-mono text-[var(--text-primary)] truncate"
-            title={relPath}
-          >
-            {fileName}
-          </span>
-          {dirty && (
+        <span
+          className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center"
+          style={{
+            borderRadius: 10,
+            cornerShape: "squircle",
+            background: "color-mix(in srgb, var(--text-primary) 7%, transparent)",
+            border: "1px solid var(--divider)",
+          } as React.CSSProperties}
+          aria-hidden="true"
+        >
+          <PebbleIcon name={finderIconName(fileName, false)} size={18} still />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col justify-center">
+          <div className="flex min-w-0 items-center gap-1.5">
             <span
-              className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0"
-              title={t.file_editor_dirty ?? "Unsaved changes"}
-            />
+              className="truncate text-[13.5px] font-semibold leading-[20px] tracking-[-0.01em] text-[var(--text-primary)]"
+              title={fileName}
+            >
+              {fileName}
+            </span>
+            {dirty && (
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warn)]"
+                title={t.file_editor_dirty ?? "Unsaved changes"}
+              />
+            )}
+          </div>
+          {subPath && (
+            <span className="tc-mono truncate text-[11px] leading-[1.3] text-[var(--text-muted)]" title={path}>
+              {subPath}
+            </span>
           )}
-          <span className="tc-caption tc-mono truncate" title={relPath}>
-            {relPath}
-          </span>
         </div>
 
-        <button
-          className="tc-meta tc-mono flex items-center gap-1 px-2 h-6 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50"
-          onClick={() => void handleSave()}
-          // Save is only meaningful for text — image / binary modes
-          // have no editable buffer, so we hide the button outright
-          // instead of leaving it as a disabled stub that suggests
-          // "save would do something if only…".
-          disabled={!dirty || saving || fileKind !== "text"}
-          style={{
-            display: fileKind === "text" ? undefined : "none",
-          }}
-          title={t.file_editor_save ?? "Save (⌘S)"}
-        >
-          {saving
-            ? (t.file_editor_saving ?? "saving…")
-            : (t.file_editor_save ?? "Save")}
-        </button>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {fileKind === "text" && (dirty || saving) && (
+            <button
+              type="button"
+              className="tc-rail-btn inline-flex h-7 shrink-0 items-center gap-1 border border-[var(--control-border)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] disabled:opacity-50"
+              onClick={() => void handleSave()}
+              disabled={!dirty || saving}
+              title={t.file_editor_save ?? "Save (⌘S)"}
+            >
+              {saving
+                ? (t.file_editor_saving ?? "saving…")
+                : (t.file_editor_save ?? "Save")}
+            </button>
+          )}
 
-        <button
-          className="tc-meta flex items-center gap-1 px-2 h-6 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
-          data-grid-back-canvas={embedded ? "" : undefined}
-          onClick={() => {
-            useCanvasPageStore.getState().clearReturnTool();
-            showFileOnCanvasFromAnywhere(path);
-          }}
-          title={t.file_tile_show_on_canvas_hint}
-        >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-            <rect x="2" y="2" width="12" height="12" rx="2" />
-            <path d="M8 5.5v5M5.5 8h5" />
-          </svg>
-          {t.file_tile_canvas}
-        </button>
+          <button
+            type="button"
+            className="tc-rail-btn inline-flex h-7 shrink-0 items-center justify-center gap-1.5 px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)] @max-[440px]:w-7 @max-[440px]:px-0"
+            data-grid-back-canvas={embedded ? "" : undefined}
+            onClick={() => {
+              useCanvasPageStore.getState().clearReturnTool();
+              showFileOnCanvasFromAnywhere(path);
+            }}
+            title={t.file_tile_show_on_canvas_hint}
+            aria-label={t.file_tile_show_on_canvas_hint}
+          >
+            <Minimize2 size={14} strokeWidth={1.7} aria-hidden="true" />
+            <span className="@max-[440px]:hidden">{t.file_tile_canvas}</span>
+          </button>
 
-        {!embedded && <PaneAsideButton />}
-        <PanelMinimise />
+          {!embedded && <PaneAsideButton />}
+          <PanelMinimise />
 
-        <button
-          className="flex items-center justify-center w-6 h-6 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
-          onClick={handleClose}
-          title={t.file_editor_close ?? "Close (Esc)"}
-        >
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-            <path
-              d="M2.5 2.5L7.5 7.5M7.5 2.5L2.5 7.5"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
+          <button
+            type="button"
+            className="tc-rail-btn inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--red)]"
+            onClick={handleClose}
+            title={t.file_editor_close ?? "Close (Esc)"}
+            aria-label={t.file_editor_close ?? "Close (Esc)"}
+          >
+            <X size={15} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       {/* Body */}

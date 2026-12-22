@@ -12,6 +12,9 @@ import { useSettingsModalStore } from "./stores/settingsModalStore";
 import { NodeTray } from "./toolbar/NodeTray";
 import { LeftRail } from "./toolbar/LeftRail";
 import { OnboardingModal } from "./components/OnboardingModal";
+import { SpotlightTour } from "./components/SpotlightTour";
+import { WalkthroughVideoModal } from "./components/WalkthroughVideoModal";
+import { useOnboardingStore } from "./stores/onboardingStore";
 import { ManagerSetupCard } from "./components/ManagerSetupCard";
 import { Navigator } from "./toolbar/Navigator";
 import { WorkspaceManagerPill } from "./toolbar/WorkspaceManagerPill";
@@ -2067,6 +2070,15 @@ export function App() {
       // Keeps a driven tile drawn while it's off screen or behind the grid, then lets it go.
       wakeBrowserTile,
       sleepBrowserTile,
+      // Onboarding & Spotlight Tour helpers (Command Palette + live QA verification).
+      openOnboardingReplay: () => useOnboardingStore.getState().openModalReplay(),
+      closeOnboardingReplay: () => useOnboardingStore.getState().closeModalReplay(),
+      startSpotlightTour: (step = 0) => useOnboardingStore.getState().startTour(step),
+      setSpotlightTourStep: (step: number) => useOnboardingStore.getState().setTourStep(step),
+      closeSpotlightTour: (markSeen = false) =>
+        useOnboardingStore.getState().closeTour({ markSeen }),
+      openWalkthroughModal: () => useOnboardingStore.getState().openWalkthrough(),
+      closeWalkthroughModal: () => useOnboardingStore.getState().closeWalkthrough(),
     };
 
     (window as any).__tcApi = api;
@@ -2091,6 +2103,8 @@ export function App() {
       <NodeTray />
       <CanvasRoot />
       <OnboardingModal />
+      <SpotlightTour />
+      <WalkthroughVideoModal />
       <Navigator />
       <WorkspaceManagerPill />
       <ManagerSetupCard />

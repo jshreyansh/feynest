@@ -13,6 +13,7 @@ import type { BoardElement, BoardTextSize } from "../types/board";
 import { BOARD_COLORS, BOARD_COLOR_NAMES, SIZE_STEPS, cssColor } from "./boardModel";
 import { BoardIcon, type BoardIconName } from "./BoardIcons";
 import { PebbleIcon, type PebbleName } from "../icons/pebbles/PebbleIcon";
+import { FocusGlyph } from "./FocusGlyph";
 import { duplicate, pickTool, setStyleProp } from "./boardActions";
 import { openNote } from "./notes";
 import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
@@ -465,16 +466,6 @@ export const BoardChrome = memo(function BoardChrome() {
     </>
   );
 });
-
-/** Focus view's mark: one card at full strength between two set aside. */
-function FocusGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-      <rect x="5.5" y="2.5" width="5" height="11" rx="1.4" />
-      <path d="M2.6 5.4v5.2M13.4 5.4v5.2" opacity="0.42" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 /**
  * How you're looking at the canvas, bottom right: Focus | − 100% + | Fit

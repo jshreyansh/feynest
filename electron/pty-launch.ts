@@ -150,6 +150,7 @@ function defaultPathEntriesForPlatform(
         : "",
     ].filter(Boolean);
   }
+  const home = env.HOME || os.homedir();
   return [
     "/opt/homebrew/bin",
     "/usr/local/bin",
@@ -157,6 +158,17 @@ function defaultPathEntriesForPlatform(
     "/bin",
     "/usr/sbin",
     "/sbin",
+    ...(home
+      ? [
+          path.posix.join(home, ".local", "bin"),
+          path.posix.join(home, ".bun", "bin"),
+          path.posix.join(home, ".volta", "bin"),
+          path.posix.join(home, ".npm-global", "bin"),
+          path.posix.join(home, ".local", "share", "mise", "shims"),
+          path.posix.join(home, ".asdf", "shims"),
+          path.posix.join(home, ".nvm", "current", "bin"),
+        ]
+      : []),
   ];
 }
 
@@ -391,6 +403,14 @@ async function captureLoginShellEnv(
 }
 
 let cachedShellEnvPromise: Promise<Record<string, string>> | null = null;
+
+/**
+ * Drops the cached login-shell environment so a live Re-scan after installing
+ * a CLI picks up newly-added PATH entries without restarting Feynest.
+ */
+export function invalidateLoginShellEnvCache(): void {
+  cachedShellEnvPromise = null;
+}
 
 const defaultDeps: LaunchResolverDeps = {
   platform: process.platform,

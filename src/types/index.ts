@@ -1428,6 +1428,55 @@ export interface FeynestAPI {
       refresh?: boolean;
     }) => Promise<AgentDetection[]>;
   };
+  onboarding: {
+    /** Pre-flight system-default auth readiness for installed built-in CLIs. */
+    checkAuth: (options?: {
+      agents?: string[];
+      commandOverrides?: Record<string, string>;
+    }) => Promise<
+      Record<
+        string,
+        {
+          status: "ready" | "needs_signin" | "unknown";
+          email?: string;
+          detail?: string;
+        }
+      >
+    >;
+    /** Inline guided OAuth sign-in for a built-in CLI during first-run setup. */
+    signIn: (input: {
+      harness: "claude" | "codex" | "antigravity";
+      commandOverrides?: Record<string, string>;
+    }) => Promise<{
+      ok: boolean;
+      email?: string;
+      error?: string;
+    }>;
+    /** Creates or reuses ~/Feynest Starter with sample brief, notes, and script. */
+    createStarter: () => Promise<{
+      path: string;
+      name: string;
+      created: boolean;
+    }>;
+    /** Classifies a chosen folder to tailor Magic First Prompts automatically. */
+    inspectFolder: (dirPath: string) => Promise<{
+      kind: "starter" | "code" | "general";
+      hasGit: boolean;
+      hasPackageJson: boolean;
+      fileCount: number;
+    }>;
+    /** Explicitly pre-trusts a folder for Claude/Codex when the user opts in. */
+    trustFolder: (input: {
+      folder: string;
+      agents: Array<"claude" | "codex">;
+    }) => Promise<
+      Array<{
+        agent: "claude" | "codex";
+        status: "trusted" | "already" | "left_alone" | "failed";
+        detail?: string;
+      }>
+    >;
+  };
   record: {
     /**
      * Newest-first slice of the decision record — the same append-only log

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import type { ChatAttachmentInfo, ChatEvent } from "../../shared/chat-events";
 import { EMPTY_TRANSCRIPT, reduceChat, replayChat, type ChatTranscript, type OpenAsk } from "../../shared/chat-transcript";
+import { useChatDraftStore } from "./chatDraftStore";
 
 /**
  * The conversation with each manager that runs in chat mode (T6), keyed by
@@ -151,6 +152,7 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
  */
 export function forgetManagerChat(terminalId: string): void {
   useManagerChatStore.getState().drop(terminalId);
+  useChatDraftStore.getState().drop(terminalId);
   if (typeof window === "undefined" || !window.feynest) return;
   void window.feynest.chat.forget(terminalId);
 }

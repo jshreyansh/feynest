@@ -6,6 +6,7 @@ import { waitForTerminalReady } from "../actions/sceneConnectionActions";
 import { useT } from "../i18n/useT";
 import { useAutoGrow } from "../hooks/useAutoGrow";
 import { useChatDockStore } from "../stores/chatDockStore";
+import { useChatDraftStore, useChatDraftText } from "../stores/chatDraftStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
@@ -25,7 +26,7 @@ export function TerminalConversation({ terminalId }: { terminalId: string }) {
   const found = findTerminal(terminalId);
   const sessionFile = useTerminalRuntimeStore((s) => s.terminals[terminalId]?.telemetry?.session_file ?? null);
   const conversation = useManagerConversation(terminalId, sessionFile, true);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useChatDraftText(terminalId);
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useAutoGrow(inputRef, draft);
@@ -50,19 +51,20 @@ export function TerminalConversation({ terminalId }: { terminalId: string }) {
   const send = async () => {
     const text = draft.trim();
     if (!text || sending) return;
+    const sentTerminalId = terminalId;
     setSending(true);
     try {
-      const ready = await waitForTerminalReady(terminalId);
-      const ptyId = getLivePtyId(terminalId);
+      const ready = await waitForTerminalReady(sentTerminalId);
+      const ptyId = getLivePtyId(sentTerminalId);
       if (!ready || ptyId == null) {
         useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
         return;
       }
       const result = await window.feynest.managerChat.send(
-        { terminalId, ptyId, terminalType: ready.terminal.type, worktreePath: ready.worktree.path },
+        { terminalId: sentTerminalId, ptyId, terminalType: ready.terminal.type, worktreePath: ready.worktree.path },
         text,
       );
-      if (result.ok) setDraft("");
+      if (result.ok) useChatDraftStore.getState().clearDraft(sentTerminalId);
       else useNotificationStore.getState().notify("warn", result.detail ?? result.error ?? t.project_chat_send_failed);
     } finally {
       setSending(false);

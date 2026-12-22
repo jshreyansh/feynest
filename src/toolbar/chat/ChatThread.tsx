@@ -152,38 +152,42 @@ function WorkerCard({ props, spawn, t }: { props: ToolCardProps; spawn: { agent:
   const id = spawnedTerminalId(typeof props.result === "string" ? props.result : undefined);
   const agentName = spawn.agent ? (findAgentAdapter(spawn.agent)?.displayName ?? spawn.agent) : t.chat_worker;
   return (
-    <div className="my-1 flex items-center gap-2.5 tc-sq-card border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_55%,transparent)] px-3 py-2.5">
-      <span className="tc-icon-shell shrink-0" style={{ width: 26, height: 26 }}>
-        {icon && <img src={icon} alt="" className="h-[18px] w-[18px] object-contain" draggable={false} />}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[13px] text-[var(--text-primary)]">
-          {t.chat_started_worker} · <span className="tc-mono text-[var(--text-secondary)]">{agentName}</span>
+    <div className="my-1 flex flex-wrap items-center gap-x-2.5 gap-y-2 tc-sq-card border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_55%,transparent)] px-3 py-2.5">
+      <div className="flex min-w-[150px] flex-1 items-center gap-2.5">
+        <span className="tc-icon-shell shrink-0" style={{ width: 26, height: 26 }}>
+          {icon && <img src={icon} alt="" className="h-[18px] w-[18px] object-contain" draggable={false} />}
         </span>
-        {spawn.title && <span className="mt-0.5 block truncate text-[12px] text-[var(--text-muted)]">“{spawn.title}”</span>}
-        {status === "error" && typeof props.result === "string" && (
-          <span className="mt-0.5 block truncate text-[12px]" style={{ color: "var(--red)" }}>{props.result}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] text-[var(--text-primary)]">
+            {t.chat_started_worker} · <span className="tc-mono text-[var(--text-secondary)]">{agentName}</span>
+          </span>
+          {spawn.title && <span className="mt-0.5 block truncate text-[12px] text-[var(--text-muted)]">“{spawn.title}”</span>}
+          {status === "error" && typeof props.result === "string" && (
+            <span className="mt-0.5 block truncate text-[12px]" style={{ color: "var(--red)" }}>{props.result}</span>
+          )}
+        </span>
+      </div>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <StatusMark status={status} />
+        {id && (
+          <>
+            <button
+              type="button"
+              className="tc-rail-btn shrink-0 border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              onClick={() => showTerminalInGrid(id)}
+            >
+              {t.chat_show_as_tile}
+            </button>
+            <button
+              type="button"
+              className="tc-rail-btn shrink-0 border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              onClick={() => showTerminalOnCanvas(id)}
+            >
+              {t.chat_show_on_canvas}
+            </button>
+          </>
         )}
-      </span>
-      <StatusMark status={status} />
-      {id && (
-        <span className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            className="tc-rail-btn shrink-0 border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            onClick={() => showTerminalInGrid(id)}
-          >
-            {t.chat_show_as_tile}
-          </button>
-          <button
-            type="button"
-            className="tc-rail-btn shrink-0 border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            onClick={() => showTerminalOnCanvas(id)}
-          >
-            {t.chat_show_on_canvas}
-          </button>
-        </span>
-      )}
+      </div>
     </div>
   );
 }

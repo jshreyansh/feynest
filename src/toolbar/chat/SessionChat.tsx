@@ -21,6 +21,7 @@ import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 
 const notifyFailure = (error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
 import { useManagerChatStore, useTakeChatNote } from "../../stores/managerChatStore";
+import { useChatDraftStore, useChatDraftText } from "../../stores/chatDraftStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { chatFontStyle } from "./ChatTextSize";
 import { FailureCard } from "./FailureCard";
@@ -68,11 +69,11 @@ export function ChatComposer({
   /** Reports whether the person has unsent text in the box. */
   onTypingChange?: (typing: boolean) => void;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useChatDraftText(terminalId);
   useTakeChatNote(terminalId, setDraft);
   const [sending, setSending] = useState(false);
   const attachments = useAttachments(terminalId);
-  const hasDraft = draft.trim().length > 0;
+  const hasDraft = draft.trim().length > 0 || attachments.items.length > 0;
   useEffect(() => {
     onTypingChange?.(hasDraft);
     void setChatDraftState(terminalId, hasDraft).catch(() => {});
@@ -85,11 +86,13 @@ export function ChatComposer({
   const ready = (draft.trim() || attachments.items.length > 0) && !attachments.busy;
   const dispatch = async (fn: (text: string, files: ChatAttachmentInfo[]) => Promise<boolean>) => {
     if (!ready || sending) return;
+    const sentTerminalId = terminalId;
+    const text = draft.trim();
+    const files = attachments.items;
     setSending(true);
     try {
-      if (await fn(draft.trim(), attachments.items)) {
-        setDraft("");
-        attachments.clear();
+      if (await fn(text, files)) {
+        useChatDraftStore.getState().clearDraft(sentTerminalId);
       }
     } catch (error) {
       useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));

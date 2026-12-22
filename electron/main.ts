@@ -31,6 +31,7 @@ import https from "https";
 import path from "path";
 import fs from "fs";
 import { createHash, randomUUID } from "node:crypto";
+import { serveLocalFile } from "./local-media-response";
 import { saveWorkdeskMedia } from "./workdesk-media";
 import AdmZip from "adm-zip";
 import os from "os";
@@ -188,10 +189,21 @@ import {
   provisionIsolatedAccountHooks,
 } from "./skill-manager";
 import {
+  isAppLocationSafeForCliRegistration,
   readCliIntegrationState,
   syncCliIntegrationOnStartup,
   writeCliIntegrationState,
 } from "./cli-integration";
+import {
+  ensureStarterFolder,
+  inspectOnboardingFolder,
+  trustOnboardingFolder,
+} from "./onboarding-starter";
+import {
+  inspectAccountIdentity,
+  inspectReadOnlyHarnessSummaries,
+  runGuidedAccountLogin,
+} from "./accounts/account-inspector";
 import {
   checkProjectInstructions,
   setUpProjectInstructions,
@@ -5633,6 +5645,148 @@ function setupIpc() {
     },
   );
 
+  // Scoped first-run onboarding IPCs (auth readiness, guided sign-in, starter
+  // folder creation, folder classification, explicit opt-in folder trust).
+  ipcMain.handle(
+    "onboarding:check-auth",
+    async (
+      event,
+      options: {
+        agents?: string[];
+        commandOverrides?: Record<string, string>;
+      } = {},
+    ) => {
+      if (!isMainWindowSender(event)) return {};
+      const requested = Array.isArray(options.agents)
+        ? options.agents.filter((id): id is string => typeof id === "string")
+        : ["claude", "codex", "antigravity", "opencode"];
+      const baseEnv = await getLoginShellEnv().catch(() => ({}));
+      const overrides = options.commandOverrides ?? {};
+      const cliOptions = {
+        baseEnv,
+        claudeBinary: overrides.claude,
+        codexBinary: overrides.codex,
+        antigravityBinary: overrides.antigravity,
+      };
+      const out: Record<
+        string,
+        {
+          status: "ready" | "needs_signin" | "unknown";
+          email?: string;
+          detail?: string;
+        }
+      > = {};
+
+      await Promise.all(
+        requested.map(async (agentId) => {
+          if (agentId === "claude" || agentId === "codex" || agentId === "antigravity") {
+            try {
+              const info = await inspectAccountIdentity(agentId, undefined, cliOptions);
+              if (info.loggedIn || info.status === "connected") {
+                out[agentId] = {
+                  status: "ready",
+                  ...(info.email ? { email: info.email } : {}),
+                  ...(info.planTier ? { detail: info.planTier } : {}),
+                };
+              } else if (info.status === "signed_out" || info.status === "expired") {
+                out[agentId] = {
+                  status: "needs_signin",
+                  detail: info.status === "expired" ? "Session expired" : "Not signed in",
+                };
+              } else {
+                out[agentId] = { status: "unknown" };
+              }
+            } catch {
+              out[agentId] = { status: "unknown" };
+            }
+          } else if (agentId === "opencode") {
+            try {
+              const summaries = await inspectReadOnlyHarnessSummaries();
+              const oc = summaries.find((s) => s.harness === "opencode");
+              out[agentId] = oc?.connected
+                ? { status: "ready", detail: oc.detail }
+                : { status: "needs_signin", detail: oc?.detail ?? "Not configured yet" };
+            } catch {
+              out[agentId] = { status: "unknown" };
+            }
+          }
+        }),
+      );
+      return out;
+    },
+  );
+
+  ipcMain.handle(
+    "onboarding:sign-in",
+    async (
+      event,
+      input: {
+        harness?: unknown;
+        commandOverrides?: Record<string, string>;
+      } = {},
+    ) => {
+      if (!isMainWindowSender(event)) {
+        return { ok: false, error: "onboarding:sign-in requires the app window" };
+      }
+      const harness = input.harness;
+      if (harness !== "claude" && harness !== "codex" && harness !== "antigravity") {
+        return { ok: false, error: "Unsupported agent harness for guided sign-in." };
+      }
+      const baseEnv = await getLoginShellEnv().catch(() => ({}));
+      const overrides = input.commandOverrides ?? {};
+      const result = await runGuidedAccountLogin({
+        harness,
+        isSystemDefault: true,
+        cliOptions: {
+          baseEnv,
+          claudeBinary: overrides.claude,
+          codexBinary: overrides.codex,
+          antigravityBinary: overrides.antigravity,
+        },
+      });
+      return {
+        ok: result.ok,
+        ...(result.identity?.email ? { email: result.identity.email } : {}),
+        ...(result.error ? { error: result.error } : {}),
+      };
+    },
+  );
+
+  ipcMain.handle("onboarding:create-starter", async (event) => {
+    if (!isMainWindowSender(event)) {
+      throw new Error("onboarding:create-starter requires the app window");
+    }
+    return ensureStarterFolder();
+  });
+
+  ipcMain.handle("onboarding:inspect-folder", async (event, dirPath: unknown) => {
+    if (!isMainWindowSender(event) || typeof dirPath !== "string" || !dirPath.trim()) {
+      return { kind: "general" as const, hasGit: false, hasPackageJson: false, fileCount: 0 };
+    }
+    if (!fs.existsSync(dirPath)) {
+      return { kind: "general" as const, hasGit: false, hasPackageJson: false, fileCount: 0 };
+    }
+    return inspectOnboardingFolder(dirPath);
+  });
+
+  ipcMain.handle(
+    "onboarding:trust-folder",
+    async (
+      event,
+      input: { folder?: unknown; agents?: unknown } = {},
+    ) => {
+      if (!isMainWindowSender(event) || typeof input.folder !== "string" || !input.folder.trim()) {
+        return [];
+      }
+      if (!fs.existsSync(input.folder)) return [];
+      const agents = Array.isArray(input.agents)
+        ? input.agents.filter((a): a is "claude" | "codex" => a === "claude" || a === "codex")
+        : [];
+      if (agents.length === 0) return [];
+      return trustOnboardingFolder({ folder: input.folder, agents });
+    },
+  );
+
   ipcMain.handle(
     "record:list",
     async (
@@ -7506,18 +7660,18 @@ app.whenReady().then(async () => {
       if (url.host === "file") {
         const held = fileTiles.pathFor(decodeURIComponent(url.pathname.slice(1)));
         if (!held) return new Response("not found", { status: 404 });
-        return await net.fetch(pathToFileURL(held).toString(), { headers: request.headers });
+        return await serveLocalFile(held, request);
       }
       // A picture an agent looked at, by the id chat:viewed-image gave it (T-80).
       if (url.host === "viewed") {
         const held = viewedImages.pathFor(decodeURIComponent(url.pathname.slice(1)));
         if (!held) return new Response("not found", { status: 404 });
-        return await net.fetch(pathToFileURL(held).toString(), { headers: request.headers });
+        return await serveLocalFile(held, request);
       }
       if (url.host === "chat") {
         const held = chatAttachments.get(decodeURIComponent(url.pathname.slice(1)));
         if (!held) return new Response("not found", { status: 404 });
-        return await net.fetch(pathToFileURL(held.path).toString(), { headers: request.headers });
+        return await serveLocalFile(held.path, request);
       }
       // A task's file, by the ids of its workdesk, task and file:
       // tc-attachment://task/<workdesk>/<task>/<file>[/preview].
@@ -7526,7 +7680,7 @@ app.whenReady().then(async () => {
         if (!workdesk || !taskId || !fileId || (which !== undefined && which !== "preview")) return new Response("not found", { status: 404 });
         const found = taskFiles.pathOf(workdesk, taskId, fileId, which === "preview" ? "preview" : "file");
         if (!found) return new Response("not found", { status: 404 });
-        return await net.fetch(pathToFileURL(found.served).toString(), { headers: request.headers });
+        return await serveLocalFile(found.served, request);
       }
       const requestedPath = decodeURIComponent(url.pathname);
       const resolved = path.resolve(requestedPath);
@@ -7536,7 +7690,7 @@ app.whenReady().then(async () => {
       if (!allowed) {
         return new Response("forbidden", { status: 403 });
       }
-      return await net.fetch(pathToFileURL(resolved).toString());
+      return await serveLocalFile(resolved, request);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return new Response(message, { status: 500 });
@@ -7740,6 +7894,15 @@ app.whenReady().then(async () => {
   syncCliIntegrationOnStartup({
     autoRegisterEnabled: readCliIntegrationState().autoRegister,
     cliRegistered: isCliRegistered(getCliDir()),
+    safeAppLocation: isAppLocationSafeForCliRegistration({
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+      exePath: app.getPath("exe"),
+      isInApplicationsFolder:
+        process.platform === "darwin" && typeof app.isInApplicationsFolder === "function"
+          ? app.isInApplicationsFolder()
+          : undefined,
+    }),
     registerCli: () => registerCli(getCliDir()),
     ensureSkills: ensureSkillInstalled,
     persistAutoRegisterEnabled: (enabled) => {
