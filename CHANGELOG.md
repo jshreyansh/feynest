@@ -4,6 +4,21 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-22
+
+### Added
+- **First-Time Onboarding Overhaul & Live Spotlight Tour**: Rebuilt first-run setup into a spacious two-step flow that auto-detects installed Claude Code, Codex, Antigravity, and OpenCode CLIs (with guided zero-agent install and custom ACP CLI setup directly on step 1) and lets you start from either any local folder or a pre-built `~/Feynest Starter` workspace, followed by a 9-stop interactive **Spotlight Tour** with live canvas shortcut support (`V`, `H`, `Space`, `T`, `N`, `P`, `F`) and inline wire walkthrough previews.
+- **Multi-Device Phone Bridge, Rich Push Notifications & Custom Mac Name**: Added an editable **This Mac's name** field in **Settings → Phone** (embedded in QR pairing and broadcast live via `broadcastHello`), structured APNs push notifications (`<Mac Name> · <Workdesk Name>` titles, contextual previews for approvals, questions, replies, and tasks, thread grouping, and tap-to-jump routing), automatic dev-only channel tagging, two-sided clean unpair (`leave` + APNs mute), and explicit `too_old` clock-skew refusal.
+- **Mobile Companion Upgrades (OTA #1–#8)**: Multi-device hub with unified device/workdesk scope filters, floating bottom navigation, redesigned **Threads** sidebar with settle and manager actions, custom chat wallpapers (blur, dim, bottom fade), swipe-to-quote chips, long-reply Reader sheet, collapsible code blocks, chaptered live Steps tray, and 3-state delivery receipts.
+
+### Changed
+- **Unified Folder Settings & Inline Git Setup**: Consolidated folder actions (**Pin folder to top**, **New Terminal**, **Copy path**, **Open in editor**, **Set up git**, and **Remove from workdesk**) into **Folder Settings**, removing the duplicate `...` folder menu and inline `Not tracked by git` sidebar row.
+- **Grid Agent & File Pane Headers**: Unified standalone and tabbed Grid headers for agent and file panes with consistent agent icons, clean truncation in narrow splits, and improved `WorkerCard` wrapping.
+
+### Fixed
+- **Chat Draft Text & Attachment Persistence**: Moved composer draft text and attachments into a shared persisted store (`chatDraftStore`) so in-progress messages and files survive switching Grid tabs, toggling Canvas ↔ Grid, detaching or minimizing panels, switching workdesks, and reloads.
+- **Video Attachment Scrubbing, Composer Focus & Board Tool-Rail Polish**: Added HTTP `206 Partial Content` byte-range streaming for local media previews so video scrubbing works reliably, fixed the spurious focus highlight box when clicking inside the chat composer, and aligned the right-side canvas tool-rail concentric corner radii.
+
 ## [0.59.1] - 2026-12-21
 
 ### Added
