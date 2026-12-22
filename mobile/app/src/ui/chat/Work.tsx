@@ -296,11 +296,14 @@ export const WorkRow = memo(function WorkRow({
   work,
   terminalId,
   durationMs,
+  animate = false,
 }: {
   work: WorkSummary;
   terminalId: string;
   /** How long the turn took, when this phone watched it happen. */
   durationMs?: number | null;
+  /** Only fade in when appearing live during an active turn; historical rows render instantly with zero scroll pop. */
+  animate?: boolean;
 }) {
   const { c } = useTheme();
   const backing = useTextBacking();
@@ -309,7 +312,7 @@ export const WorkRow = memo(function WorkRow({
   const label = workSummaryLabel(work, durationMs);
   return (
     <>
-      <Animated.View entering={FadeIn.duration(260)}>
+      <Animated.View entering={animate ? FadeIn.duration(180) : undefined}>
         <Pressable
           onPress={() => {
             void Haptics.selectionAsync();

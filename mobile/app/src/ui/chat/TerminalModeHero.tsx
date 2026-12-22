@@ -21,6 +21,8 @@ export function TerminalModeHero({
   workdeskName,
   running,
   working,
+  waiting = false,
+  currentTool,
   canChat,
   macOnline,
   switching,
@@ -35,6 +37,10 @@ export function TerminalModeHero({
   running: boolean;
   /** Only true when the Mac reports the turn honestly. */
   working: boolean;
+  /** True when the terminal is awaiting human input on the Mac. */
+  waiting?: boolean;
+  /** Active foreground tool name when `working` is true. */
+  currentTool?: string;
   canChat: boolean;
   macOnline: boolean;
   switching: boolean;
@@ -50,9 +56,13 @@ export function TerminalModeHero({
     ? "Your Mac is away"
     : !running
       ? "Terminal closed on your Mac"
-      : working
-        ? "Working in the terminal on your Mac"
-        : "Open in the terminal on your Mac";
+      : waiting
+        ? "Waiting for input in terminal on your Mac"
+        : working
+          ? currentTool
+            ? `Running ${currentTool} in terminal`
+            : "Working in the terminal on your Mac"
+          : "Open in the terminal on your Mac";
 
   return (
     <View style={styles.wrap} accessibilityRole="summary">
@@ -71,9 +81,39 @@ export function TerminalModeHero({
           )}
         </View>
 
-        <View style={[styles.statusRow, squircle(12), { backgroundColor: c.accentSoft }]}>
-          <SquareTerminal size={13} color={c.textSecondary} strokeWidth={2} />
-          <Text style={[styles.statusText, { color: c.textSecondary }]} numberOfLines={1}>
+        <View
+          style={[
+            styles.statusRow,
+            squircle(12),
+            {
+              backgroundColor:
+                macOnline && running && waiting
+                  ? c.amberSoft
+                  : macOnline && running && working
+                    ? c.greenSoft
+                    : c.accentSoft,
+            },
+          ]}
+        >
+          {macOnline && running && (waiting || working) ? (
+            <View style={[styles.liveDot, { backgroundColor: waiting ? c.amber : c.green }]} />
+          ) : (
+            <SquareTerminal size={13} color={c.textSecondary} strokeWidth={2} />
+          )}
+          <Text
+            style={[
+              styles.statusText,
+              {
+                color:
+                  macOnline && running && waiting
+                    ? c.amberInk
+                    : macOnline && running && working
+                      ? c.greenInk
+                      : c.textSecondary,
+              },
+            ]}
+            numberOfLines={1}
+          >
             {statusLine}
           </Text>
         </View>
@@ -138,6 +178,7 @@ const styles = StyleSheet.create({
   name: { fontSize: 19, fontWeight: "700", letterSpacing: -0.4 },
   where: { fontSize: 13.5, fontWeight: "500" },
   statusRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 5 },
+  liveDot: { width: 7, height: 7, borderRadius: 3.5 },
   statusText: { fontSize: 12.5, fontWeight: "600" },
   screen: {
     alignSelf: "stretch",

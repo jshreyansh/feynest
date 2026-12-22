@@ -8,6 +8,7 @@ import path from "path";
 import { build as esbuild, context as esbuildCtx, type Plugin as EsbuildPlugin } from "esbuild";
 import { ensureCliLauncher } from "./electron/cli-launchers";
 import { buildConnector } from "./feynest-bridge/native/build.mjs";
+import { copyKitFonts, generateKitTokensCss } from "./src/artifact-kit/generate-tokens";
 
 /**
  * `entry` is the app's own preload; `guest` is the observer injected into pages
@@ -274,7 +275,7 @@ function buildAgentShims(): Plugin {
 function buildArtifactViewers(): Plugin {
   const dir = "src/artifact-viewers";
   const opts = {
-    entryPoints: ["markdown", "slides", "chart", "mermaid", "model", "gallery", "video"].map((v) => `${dir}/${v}.ts`).concat(`${dir}/viewer.css`),
+    entryPoints: ["markdown", "slides", "chart", "mermaid", "model", "gallery", "video", "board"].map((v) => `${dir}/${v}.ts`).concat(`${dir}/viewer.css`),
     outdir: "dist-electron/artifact-viewers",
     format: "esm" as const,
     platform: "browser" as const,
@@ -287,14 +288,52 @@ function buildArtifactViewers(): Plugin {
     define: { "process.env.NODE_ENV": '"production"' },
     logLevel: "warning" as const,
   };
+  const kitOutDir = "dist-electron/artifact-kit/v1";
+  const kitBootOpts = {
+    entryPoints: ["src/artifact-kit/boot.ts"],
+    outfile: `${kitOutDir}/boot.js`,
+    format: "iife" as const,
+    platform: "browser" as const,
+    target: "chrome130",
+    bundle: true,
+    minify: true,
+    legalComments: "linked" as const,
+    logLevel: "warning" as const,
+  };
+  const kitEsmOpts = {
+    entryPoints: ["preact", "icons", "charts", "mermaid", "feynest-ui"].map((m) => `src/artifact-kit/${m}.ts`),
+    outdir: kitOutDir,
+    format: "esm" as const,
+    platform: "browser" as const,
+    target: "chrome130",
+    bundle: true,
+    splitting: true,
+    minify: true,
+    legalComments: "linked" as const,
+    chunkNames: "chunks/[name]-[hash]",
+    define: { "process.env.NODE_ENV": '"production"' },
+    logLevel: "warning" as const,
+  };
+  const emitStaticKitAssets = () => {
+    fs.mkdirSync(kitOutDir, { recursive: true });
+    const tokensCss = generateKitTokensCss(path.resolve("docs/design-system/tokens.json"));
+    fs.writeFileSync(path.join(kitOutDir, "tokens.css"), tokensCss, "utf8");
+    fs.copyFileSync(path.resolve("src/artifact-kit/base.css"), path.join(kitOutDir, "base.css"));
+    copyKitFonts(path.resolve("."), path.join(kitOutDir, "fonts"));
+  };
   return {
     name: "build-artifact-viewers",
     async buildStart() {
+      emitStaticKitAssets();
       if (this.meta.watchMode) {
-        const ctx = await esbuildCtx(opts);
-        await ctx.watch();
+        const [ctx, bootCtx, esmCtx] = await Promise.all([
+          esbuildCtx(opts),
+          esbuildCtx(kitBootOpts),
+          esbuildCtx(kitEsmOpts),
+        ]);
+        await Promise.all([ctx.watch(), bootCtx.watch(), esmCtx.watch()]);
       } else {
-        await esbuild(opts);
+        await Promise.all([esbuild(opts), esbuild(kitBootOpts), esbuild(kitEsmOpts)]);
       }
     },
   };
@@ -347,7 +386,7 @@ export default defineConfig({
           build: {
             outDir: "dist-electron",
             rollupOptions: {
-              external: ["node-pty", "adm-zip", "@anthropic-ai/sdk", "ws"],
+              external: ["node-pty", "adm-zip", "@anthropic-ai/sdk", "ws", "docx", "pptxgenjs", "canvas"],
             },
           },
         },

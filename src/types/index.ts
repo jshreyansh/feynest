@@ -1504,6 +1504,12 @@ export interface FeynestAPI {
     trash: (key: string) => Promise<boolean>;
     /** Draws its thumbnail now; its address, or null. */
     thumbnail: (key: string) => Promise<string | null>;
+    /** Returns the last saved check report from `.versions/check.json`, if any. */
+    lastCheck: (key: string) => Promise<import("../../shared/artifact-check").ArtifactCheckReport | null>;
+    /** Runs honest multi-viewport verification across dark, light, phone, tile, and declared states. */
+    check: (key: string, opts?: import("../../shared/artifact-check").ArtifactCheckOptions) => Promise<import("../../shared/artifact-check").ArtifactCheckReport>;
+    /** Exports the artifact in a type-appropriate format via a native Save dialog. */
+    export: (key: string, format: import("../../shared/artifact-export").ArtifactExportFormat) => Promise<import("../../shared/artifact-export").ArtifactExportResult>;
     onChanged: (callback: (change: import("../../shared/artifacts").ArtifactsChanged) => void) => () => void;
   };
   memory: {
@@ -1534,6 +1540,10 @@ export interface FeynestAPI {
     cancelDownload: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
     removeModel: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
     cancelRun: () => Promise<import("../../shared/curator").CuratorSetupStatus | null>;
+    nightlyStatus?: (workdeskId?: string | null) => Promise<import("../../shared/curator").CuratorNightlyState | null>;
+    setNightlyConfig?: (patch: { enabled?: boolean; hour?: number }) => Promise<{ ok: boolean; config?: import("../../shared/curator").CuratorNightlyConfig; reason?: string }>;
+    runNightlyTidyNow?: (workdeskId?: string | null) => Promise<{ ok: boolean; created: number; summary: string; diffs: import("../../shared/curator").CuratorTidyDiff[]; reason?: string }>;
+    resolveTidyDiff?: (id: string, act: "keep" | "undo") => Promise<{ ok: boolean; reason?: string }>;
     onChanged: (callback: () => void) => () => void;
   };
   fonts: {
@@ -2037,6 +2047,161 @@ export interface FeynestAPI {
     ) => () => void;
     onJump: (
       callback: (target: import("../../shared/notch-island").NotchJumpTarget) => void,
+    ) => () => void;
+  };
+  workdeskLinks?: {
+    list: (
+      workdeskId: string,
+    ) => Promise<
+      import("../../shared/workdesk-links").WorkdeskLinksResult<
+        import("../../shared/workdesk-links").WorkdeskLinkView[]
+      >
+    >;
+    targets: (
+      workdeskId: string,
+    ) => Promise<
+      import("../../shared/workdesk-links").WorkdeskLinksResult<
+        import("../../shared/workdesk-links").WorkdeskLinkTarget[]
+      >
+    >;
+    create: (
+      input: import("../../shared/workdesk-links").CreateWorkdeskLinkInput,
+    ) => Promise<
+      import("../../shared/workdesk-links").WorkdeskLinksResult<
+        import("../../shared/workdesk-links").WorkdeskLinkView
+      >
+    >;
+    update: (
+      input: import("../../shared/workdesk-links").UpdateWorkdeskLinkInput,
+    ) => Promise<
+      import("../../shared/workdesk-links").WorkdeskLinksResult<
+        import("../../shared/workdesk-links").WorkdeskLinkView
+      >
+    >;
+    remove: (
+      linkId: string,
+      viewerWorkdeskId: string,
+    ) => Promise<
+      import("../../shared/workdesk-links").WorkdeskLinksResult<{ removed: boolean }>
+    >;
+    messages: (
+      workdeskId: string,
+    ) => Promise<
+      import("../../shared/workdesk-links").WorkdeskLinksResult<
+        import("../../shared/workdesk-links").WorkdeskMessageCard[]
+      >
+    >;
+    send: (
+      input: import("../../shared/workdesk-links").SendWorkdeskMessageInput,
+    ) => Promise<
+      import("../../shared/workdesk-links").WorkdeskLinksResult<
+        import("../../shared/workdesk-links").WorkdeskMessageCard
+      >
+    >;
+    resolveAsleep: (
+      messageId: string,
+      action: "wake" | "hold",
+    ) => Promise<
+      import("../../shared/workdesk-links").WorkdeskLinksResult<
+        import("../../shared/workdesk-links").WorkdeskMessageCard
+      >
+    >;
+    resolveThenClause: (
+      workdeskId: string,
+      taskId: string,
+      clauseId: string,
+      action: "approve" | "dismiss",
+    ) => Promise<
+      import("../../shared/workdesk-links").WorkdeskLinksResult<{ action: string; taskId?: string }>
+    >;
+    onChanged: (callback: () => void) => () => void;
+    onMessageChanged: (
+      callback: (card: import("../../shared/workdesk-links").WorkdeskMessageCard) => void,
+    ) => () => void;
+  };
+  schedules?: {
+    list: (
+      workdeskId: string,
+    ) => Promise<
+      import("../../shared/schedules").SchedulesResult<
+        import("../../shared/schedules").ScheduleDefinition[]
+      >
+    >;
+    get: (
+      workdeskId: string,
+      scheduleId: string,
+    ) => Promise<
+      import("../../shared/schedules").SchedulesResult<
+        import("../../shared/schedules").ScheduleDefinition | null
+      >
+    >;
+    create: (
+      input: import("../../shared/schedules").CreateScheduleInput,
+    ) => Promise<
+      import("../../shared/schedules").SchedulesResult<
+        import("../../shared/schedules").ScheduleDefinition
+      >
+    >;
+    update: (
+      workdeskId: string,
+      scheduleId: string,
+      patch: import("../../shared/schedules").UpdateScheduleInput,
+    ) => Promise<
+      import("../../shared/schedules").SchedulesResult<
+        import("../../shared/schedules").ScheduleDefinition
+      >
+    >;
+    remove: (
+      workdeskId: string,
+      scheduleId: string,
+    ) => Promise<
+      import("../../shared/schedules").SchedulesResult<{ removed: boolean }>
+    >;
+    runs: (
+      workdeskId: string,
+      scheduleId: string,
+      limit?: number,
+    ) => Promise<
+      import("../../shared/schedules").SchedulesResult<
+        import("../../shared/schedules").ScheduleRun[]
+      >
+    >;
+    readLog: (
+      workdeskId: string,
+      scheduleId: string,
+      runId: string,
+    ) => Promise<
+      import("../../shared/schedules").SchedulesResult<{
+        runId: string;
+        log: string;
+        truncated: boolean;
+      }>
+    >;
+    runNow: (
+      workdeskId: string,
+      scheduleId: string,
+    ) => Promise<
+      import("../../shared/schedules").SchedulesResult<
+        import("../../shared/schedules").ScheduleRun
+      >
+    >;
+    discoverNative: () => Promise<
+      import("../../shared/schedules").SchedulesResult<
+        import("../../shared/schedules").DiscoveredNativeSchedule[]
+      >
+    >;
+    moveNative: (
+      workdeskId: string,
+      nativeId: string,
+    ) => Promise<
+      import("../../shared/schedules").SchedulesResult<{
+        schedule: import("../../shared/schedules").ScheduleDefinition;
+        disableHint: string;
+      }>
+    >;
+    onChanged: (callback: () => void) => () => void;
+    onRunChanged: (
+      callback: (run: import("../../shared/schedules").ScheduleRun) => void,
     ) => () => void;
   };
 }

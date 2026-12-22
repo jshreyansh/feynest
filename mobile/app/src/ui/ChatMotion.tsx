@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronUp, Layers, Square, SlidersHorizontal } from "lucide-react-native";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, {
@@ -370,7 +370,7 @@ export function TypingDots() {
     <Animated.View
       entering={FadeIn.duration(180)}
       exiting={FadeOut.duration(120)}
-      style={[styles.typingInline, backing && { ...backing, paddingVertical: 9 }]}
+      style={[styles.typingInline, backing && { ...backing, paddingTop: 9, paddingBottom: 9 }]}
       accessibilityLabel="Writing reply"
     >
       <CascadeDot delay={0} color={c.textSecondary} size={6} />
@@ -395,6 +395,7 @@ function CascadeDot({ delay, color, size = 6 }: { delay: number; color: string; 
         false,
       ),
     );
+    return () => cancelAnimation(progress);
   }, [delay, progress]);
 
   const anim = useAnimatedStyle(() => ({
@@ -414,13 +415,22 @@ export type ReceiptState = "sending" | "waiting" | "delivered" | "working" | "se
  */
 export function DeliveryReceipt({ state }: { state: ReceiptState }) {
   const { c } = useTheme();
-  const backing = useTextBacking();
+  const onWallpaper = useOnWallpaper();
   const s = state === "sent" || state === "seen" ? "delivered" : state;
   const label = s === "sending" ? "Sending" : s === "waiting" ? "Waiting for Mac" : s === "working" ? "Working" : "Delivered";
-  const tone = s === "waiting" || backing ? c.textSecondary : c.textMuted;
+  const tone = s === "waiting" || onWallpaper ? c.textSecondary : c.textMuted;
 
+  // Its own capsule on a wallpaper (symmetric, hairline rim); off it, a bare centred line
+  // whose right edge sits flush with the bubble above.
   return (
-    <Animated.View entering={FadeIn.duration(180)} style={[styles.receiptRow, backing]} accessibilityLabel={label}>
+    <Animated.View
+      entering={FadeIn.duration(180)}
+      style={[
+        styles.receiptRow,
+        onWallpaper ? [styles.receiptPill, { backgroundColor: alpha(c.bg, 0.62), borderColor: c.borderSubtle }] : styles.receiptBare,
+      ]}
+      accessibilityLabel={label}
+    >
       <Animated.View key={s} entering={FadeIn.duration(220)} exiting={FadeOut.duration(120)} style={styles.receiptMark}>
         {s === "delivered" ? (
           <Check size={11} color={tone} strokeWidth={2.6} />
@@ -461,7 +471,7 @@ export function LiveTurnRow({
 }) {
   const { c } = useTheme();
   const onWallpaper = useOnWallpaper();
-  const time = useElapsed(startedAt, true);
+  const time = useElapsed(startedAt, !waiting);
   const shimmer = useSharedValue(0.5);
 
   useEffect(() => {
@@ -486,10 +496,26 @@ export function LiveTurnRow({
   const quiet = onWallpaper ? c.textSecondary : c.textMuted;
   const cleanCheckpoint = checkpoint ? stripMarkdown(checkpoint).replace(/\s+/g, " ").trim() : "";
 
+  // Hold the last tool detail briefly (~380ms) across rapid tool-to-tool gaps so the live
+  // pill doesn't collapse and re-expand by 18px on every step and jitter the chat list.
+  const [shownDetail, setShownDetail] = useState<string | null>(detail ?? null);
+  useEffect(() => {
+    if (detail) {
+      setShownDetail(detail);
+      return;
+    }
+    if (waiting) {
+      setShownDetail(null);
+      return;
+    }
+    const timer = setTimeout(() => setShownDetail(null), 380);
+    return () => clearTimeout(timer);
+  }, [detail, waiting]);
+
   return (
     <Animated.View
-      entering={FadeIn.duration(220)}
-      exiting={FadeOut.duration(160)}
+      entering={FadeIn.duration(200)}
+      exiting={FadeOut.duration(150)}
       style={[
         styles.liveStrip,
         onWallpaper && [styles.liveStripPanel, squircle(14), { backgroundColor: alpha(c.bg, 0.6), borderColor: c.borderSubtle }],
@@ -507,7 +533,7 @@ export function LiveTurnRow({
         disabled={!onPress}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel={`${label}${time ? `, ${time}` : ""}. Show the live steps.`}
+        accessibilityLabel={`${label}${!waiting && time ? `, ${time}` : ""}. Show the live steps.`}
         style={({ pressed }) => [styles.liveTop, { opacity: pressed ? 0.62 : 1 }]}
       >
         <View style={styles.thinkingDots}>
@@ -527,7 +553,7 @@ export function LiveTurnRow({
         >
           {label}
         </Animated.Text>
-        {!!time && (
+        {!waiting && !!time && (
           <>
             <Text style={[styles.liveSep, { color: quiet }]}>·</Text>
             <Text style={[styles.liveTimer, { color: quiet }]}>{time}</Text>
@@ -535,13 +561,17 @@ export function LiveTurnRow({
         )}
         {!!onPress && <ChevronRight size={13} color={quiet} style={styles.liveChev} />}
       </Pressable>
-      {!!detail && (
-        <Animated.Text key={detail} entering={FadeIn.duration(160)} style={[styles.liveSub, { color: quiet }]} numberOfLines={1} ellipsizeMode="middle">
-          {detail}
-        </Animated.Text>
+      {!!shownDetail && (
+        <Text
+          style={[styles.liveSub, { color: quiet, opacity: detail ? 1 : 0.55 }]}
+          numberOfLines={1}
+          ellipsizeMode="middle"
+        >
+          {shownDetail}
+        </Text>
       )}
       {!!cleanCheckpoint && (
-        <Animated.View entering={FadeIn.duration(240)} style={[styles.checkpoint, { borderLeftColor: c.border }]}>
+        <Animated.View entering={FadeIn.duration(200)} style={[styles.checkpoint, { borderLeftColor: c.border }]}>
           <Text style={[styles.checkpointText, { color: onWallpaper ? c.textSecondary : c.textMuted }]} numberOfLines={3}>
             {cleanCheckpoint}
           </Text>
@@ -635,10 +665,10 @@ export function ExpandableContent({
     if (measured) setKnownHeight(measured);
   }, [measured]);
 
-  const gradId = `exp-fade-${fadeColor.replace(/[^a-zA-Z0-9]/g, "")}`;
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const gradId = `exp-fade-${uid}`;
   const hiddenLines = Math.max(1, Math.round((height - collapsedHeight) / 23.5));
   const showReader = !!onOpenReader && height > readerAbove;
-  const veil = onWallpaper ? 0.46 : 1;
 
   const toggle = () => {
     void Haptics.selectionAsync();
@@ -655,8 +685,9 @@ export function ExpandableContent({
               <Defs>
                 <LinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
                   <Stop offset="0%" stopColor={fadeColor} stopOpacity={0} />
-                  <Stop offset="45%" stopColor={fadeColor} stopOpacity={0.62} />
-                  <Stop offset="80%" stopColor={fadeColor} stopOpacity={0.94} />
+                  <Stop offset="38%" stopColor={fadeColor} stopOpacity={0.55} />
+                  <Stop offset="72%" stopColor={fadeColor} stopOpacity={0.93} />
+                  <Stop offset="90%" stopColor={fadeColor} stopOpacity={1} />
                   <Stop offset="100%" stopColor={fadeColor} stopOpacity={1} />
                 </LinearGradient>
               </Defs>
@@ -665,16 +696,17 @@ export function ExpandableContent({
           </Animated.View>
         )}
       </Animated.View>
-      {/* On a wallpaper: a soft veil that peaks at the cut and lets go under the toggle. */}
+      {/* On a wallpaper: dissolve the last ~2 lines to ~96% right at the clip edge so no half-sliced letters show, then taper softly behind the footer. */}
       {overflow && onWallpaper && (
-        <Animated.View pointerEvents="none" style={[styles.expandVeil, { top: collapsedHeight - 46 }, fadeStyle]}>
+        <Animated.View pointerEvents="none" style={[styles.expandVeil, { top: collapsedHeight - 68 }, fadeStyle]}>
           <Svg width="100%" height="100%" preserveAspectRatio="none">
             <Defs>
               <LinearGradient id={`${gradId}-veil`} x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0%" stopColor={fadeColor} stopOpacity={0} />
-                <Stop offset="35%" stopColor={fadeColor} stopOpacity={veil * 0.45} />
-                <Stop offset="54%" stopColor={fadeColor} stopOpacity={veil} />
-                <Stop offset="72%" stopColor={fadeColor} stopOpacity={veil * 0.55} />
+                <Stop offset="34%" stopColor={fadeColor} stopOpacity={0.44} />
+                <Stop offset="60%" stopColor={fadeColor} stopOpacity={0.88} />
+                <Stop offset="72%" stopColor={fadeColor} stopOpacity={0.96} />
+                <Stop offset="85%" stopColor={fadeColor} stopOpacity={0.48} />
                 <Stop offset="100%" stopColor={fadeColor} stopOpacity={0} />
               </LinearGradient>
             </Defs>
@@ -821,12 +853,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 8,
   },
-  receiptRow: { flexDirection: "row", alignItems: "center", gap: 5, paddingRight: 6, paddingTop: 1 },
+  receiptRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, alignSelf: "flex-end" },
+  receiptPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  receiptBare: { paddingHorizontal: 2, paddingVertical: 2 },
   receiptMark: { width: 11, height: 11, alignItems: "center", justifyContent: "center" },
   receiptDot: { width: 5.5, height: 5.5, borderRadius: 3 },
-  receiptText: { fontSize: 11.5, fontWeight: "500", letterSpacing: -0.05 },
+  receiptText: { fontSize: 11.5, lineHeight: 14, fontWeight: "500", letterSpacing: -0.05, includeFontPadding: false },
   liveStrip: { alignSelf: "flex-start", maxWidth: "100%", gap: 4, paddingHorizontal: 6, paddingVertical: 4 },
-  liveStripPanel: { paddingHorizontal: 11, paddingVertical: 8, borderWidth: StyleSheet.hairlineWidth },
+  liveStripPanel: { minWidth: 132, paddingHorizontal: 11, paddingVertical: 8, borderWidth: StyleSheet.hairlineWidth },
   liveTop: { flexDirection: "row", alignItems: "center", gap: 8, alignSelf: "flex-start", maxWidth: "100%" },
   liveAction: { fontSize: 13.5, fontWeight: "500", letterSpacing: -0.1, flexShrink: 1 },
   liveSep: { fontSize: 13, marginHorizontal: -2, opacity: 0.7 },
@@ -842,10 +882,10 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    height: 62,
+    height: 76,
   },
-  /** Peaks at the cut (54% down) and reaches across the reply panel's padding. */
-  expandVeil: { position: "absolute", left: -REPLY_PANEL_PAD, right: -REPLY_PANEL_PAD, height: 86 },
-  expandFooter: { flexDirection: "row", alignItems: "center", gap: 18, paddingTop: 6, paddingBottom: 2 },
+  /** Peaks at the cut (72% down = collapsedHeight) to dissolve sliced lines, then clears behind the footer. */
+  expandVeil: { position: "absolute", left: -REPLY_PANEL_PAD, right: -REPLY_PANEL_PAD, height: 94 },
+  expandFooter: { flexDirection: "row", alignItems: "center", gap: 18, paddingTop: 10, paddingBottom: 3 },
   expandToggle: { flexDirection: "row", alignItems: "center", gap: 4 },
 });

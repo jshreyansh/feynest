@@ -20,6 +20,8 @@ import {
   writeManifest,
   type FileSpec,
 } from "./artifact-store";
+import type { ArtifactCheckOptions, ArtifactCheckReport } from "../shared/artifact-check";
+import { buildCraftBrief, type CraftBrief } from "./artifact-craft-brief";
 import type { ArtifactService } from "./artifacts";
 
 /**
@@ -49,6 +51,7 @@ export interface ArtifactToolsDeps {
   /** Every folder of every workdesk, for the files a copy may come from. */
   workdeskFolders: () => string[];
   capture: (key: string, opts: { width?: number; height?: number; theme?: "dark" | "light"; version?: number }) => Promise<Buffer>;
+  check?: (key: string, opts: ArtifactCheckOptions) => Promise<{ report: ArtifactCheckReport; contactSheetPng: Buffer }>;
   thumbnail: (key: string) => Promise<boolean>;
 }
 
@@ -182,6 +185,7 @@ export class ArtifactTools {
       title,
       kind: kind as ArtifactKind | undefined,
       entry,
+      intent: typeof body.intent === "string" ? body.intent : undefined,
       files,
       by: author(caller),
       note: typeof body.note === "string" ? body.note : "Created",
@@ -214,6 +218,12 @@ export class ArtifactTools {
     if (typeof body.kind === "string") {
       if (!(ARTIFACT_KINDS as readonly string[]).includes(body.kind)) throw refuse(`kind must be one of ${ARTIFACT_KINDS.join(", ")}`);
       manifest.kind = body.kind as ArtifactKind;
+      changed = true;
+    }
+    if (typeof body.intent === "string") {
+      const trimmed = body.intent.trim().slice(0, 300);
+      if (trimmed) manifest.intent = trimmed;
+      else delete manifest.intent;
       changed = true;
     }
     if (changed) await writeManifest(found.dir, manifest);
@@ -268,6 +278,32 @@ export class ArtifactTools {
     const version = num(body.version);
     const png = await this.deps.capture(a.key, { width, height, theme, version });
     return { png, artifact: a, width, height };
+  }
+
+  async check(
+    caller: ToolCaller,
+    body: Record<string, unknown>,
+  ): Promise<{ report: ArtifactCheckReport; contactSheetPng: Buffer; artifact: ArtifactSummary }> {
+    if (!this.deps.check) throw refuse("Artifact checks aren't available in this Feynest", 503);
+    const a = await this.find(caller, body.artifact);
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    const states = Array.isArray(body.states)
+      ? body.states.filter((s): s is string => typeof s === "string" && s.trim().length > 0).slice(0, 8)
+      : undefined;
+    const opts: ArtifactCheckOptions = {
+      version: num(body.version),
+      checkLight: typeof body.check_light === "boolean" ? body.check_light : undefined,
+      checkPhone: typeof body.check_phone === "boolean" ? body.check_phone : undefined,
+      checkTile: typeof body.check_tile === "boolean" ? body.check_tile : undefined,
+      states,
+      settleMs: num(body.settle_ms),
+    };
+    const result = await this.deps.check(a.key, opts);
+    return { ...result, artifact: a };
+  }
+
+  craft(body: Record<string, unknown>): CraftBrief {
+    return buildCraftBrief(body.kind);
   }
 }
 

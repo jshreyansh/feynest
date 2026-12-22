@@ -1,3 +1,4 @@
+import { validateMessageAttachments } from "./workdesk-bridge/bridge-service.js";
 import { APPROVED_WORKERS, CODING_WORKERS, delegationDenied, launchPolicy, requireActor, requireOwnedNode, requireRealFolderScope } from "./delegation-policy";
 import { reportProcedureApplied } from "./procedure-feedback";
 import { getProcedure, observeProcedureEnvironment, recheckProcedureDrift } from "./procedure-serving";
@@ -77,6 +78,8 @@ import type { WebReadTracker } from "./web-read-tracker";
 import { journalWriteEvent, type JournalProvenance } from "./memory-notes";
 import type { MemoryPlace, MemoryStore } from "./memory-store";
 import type { ArtifactTools } from "./artifact-tools";
+import type { WorkdeskBridgeService } from "./workdesk-bridge/bridge-service";
+import type { WorkdeskMessageArtifactRef, WorkdeskMessageCard } from "../shared/workdesk-links";
 import {
   BRIEF_BUDGET_WITH_NATIVE,
   MEMORY_SCOPES,
@@ -191,6 +194,17 @@ interface ApiServerDeps {
    * publish route: sending an artifact off the Mac is only ever the person's.
    */
   artifactTools?: ArtifactTools;
+  /** Cross-workdesk Manager links & messaging (electron/workdesk-bridge/bridge-service.ts). */
+  workdeskBridge?: WorkdeskBridgeService;
+  /** Fallback resolver for which workdesk a terminal is Manager of (including background workdesks). */
+  resolveManagerWorkdeskId?: (terminalId: string) => string | null;
+  /** If a receiving Manager explicitly sends a message back to its pending requester, resolve that card in place. */
+  tryCompleteLinkedReply?: (
+    fromWorkdeskId: string,
+    toWorkdeskId: string,
+    reply: string,
+    attachments?: WorkdeskMessageArtifactRef[],
+  ) => Promise<WorkdeskMessageCard | null>;
   /**
    * The engine behind recall and query_memory (electron/memory-engine.ts).
    * Absent means the default engine: today's search.
@@ -594,7 +608,7 @@ export class ApiServer {
   ): Promise<any> {
     // Agent mutation routes never take their actor from an unverified URL.
     const actorRoute = /^\/terminal\/([^/]+)\/(?!custom-title$)/.exec(pathname);
-    if (method !== "GET" && actorRoute) requireActor(caller, actorRoute[1]);
+    if ((method !== "GET" || pathname.endsWith("/workdesk-links")) && actorRoute) requireActor(caller, actorRoute[1]);
     if (caller && method !== "GET" && /^\/(?:project|worktree|board)(?:\/|$)/.test(pathname)) {
       await this.requireWorkspaceManager(caller);
     }
@@ -777,6 +791,12 @@ export class ApiServer {
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/unwatch$/)) {
       return this.unwatchNodeFor(pathname.split("/")[2], body);
     }
+    if (method === "GET" && pathname.match(/^\/terminal\/[^/]+\/workdesk-links$/)) {
+      return this.terminalListLinkedWorkdesks(pathname.split("/")[2]);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/workdesk-links\/message$/)) {
+      return this.terminalMessageLinkedWorkdesk(pathname.split("/")[2], body);
+    }
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/report-background$/)) {
       return this.reportBackgroundFor(pathname.split("/")[2], body);
     }
@@ -827,8 +847,8 @@ export class ApiServer {
       return this.listBrowserProfiles(id);
     }
     {
-      const art = method === "POST" ? pathname.match(/^\/terminal\/([^/]+)\/artifact\/(create|update|get|screenshot)$/) : null;
-      if (art) return this.artifactTool(decodeURIComponent(art[1]), art[2] as "create" | "update" | "get" | "screenshot", body, caller);
+      const art = method === "POST" ? pathname.match(/^\/terminal\/([^/]+)\/artifact\/(create|update|get|screenshot|check|craft)$/) : null;
+      if (art) return this.artifactTool(decodeURIComponent(art[1]), art[2] as "create" | "update" | "get" | "screenshot" | "check" | "craft", body, caller);
     }
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/spawn-note$/)) {
       const id = pathname.split("/")[2];
@@ -2549,6 +2569,74 @@ export class ApiServer {
     return { results };
   }
 
+  /** Resolves the workdesk a Manager belongs to, whether open or in the background. */
+  private async requireAnyWorkdeskManager(terminalId: string): Promise<string> {
+    const isActiveManager = Boolean(
+      await this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`),
+    );
+    if (isActiveManager) {
+      const activeId = await this.execRenderer("window.__tcApi.getActiveCanvasId()");
+      if (typeof activeId === "string" && activeId.trim()) return activeId.trim();
+    }
+    const { here, manager } = (await this.execRenderer(
+      `window.__tcApi.workdeskManager(${JSON.stringify(terminalId)})`,
+    )) as { here: boolean; manager: string | null };
+    if (!here) {
+      const liveWorkdeskId = (await this.execRenderer(
+        `window.__tcApi.workdeskOfManager?.(${JSON.stringify(terminalId)}) ?? null`,
+      )) as string | null;
+      if (typeof liveWorkdeskId === "string" && liveWorkdeskId.trim()) {
+        return liveWorkdeskId.trim();
+      }
+      const fallback = this.deps.resolveManagerWorkdeskId?.(terminalId) ?? null;
+      if (fallback) return fallback;
+    }
+    throw Object.assign(new Error(notManagerText(here, manager)), {
+      status: 403,
+      code: "not_workspace_manager",
+    });
+  }
+
+  private async terminalListLinkedWorkdesks(terminalId: string): Promise<unknown> {
+    const workdeskId = await this.requireAnyWorkdeskManager(terminalId);
+    if (!this.deps.workdeskBridge) {
+      throw Object.assign(new Error("Workdesk links are not available."), { status: 503 });
+    }
+    return {
+      workdeskId,
+      links: this.deps.workdeskBridge.listLinkedForAgent(workdeskId),
+    };
+  }
+
+  private async terminalMessageLinkedWorkdesk(terminalId: string, body: any): Promise<unknown> {
+    const fromWorkdeskId = await this.requireAnyWorkdeskManager(terminalId);
+    if (!this.deps.workdeskBridge) {
+      throw Object.assign(new Error("Workdesk links are not available."), { status: 503 });
+    }
+    const targetWorkdeskId = typeof body?.workdeskId === "string" ? body.workdeskId.trim() : "";
+    const targetHostId = typeof body?.hostId === "string" && body.hostId.trim() ? body.hostId.trim() : "self";
+    const message = typeof body?.message === "string" ? body.message : "";
+    const attachments = validateMessageAttachments(body?.attachments);
+    if (!targetWorkdeskId) {
+      throw Object.assign(new Error("workdeskId is required."), { status: 400 });
+    }
+    if (targetHostId === "self" && message.trim() && this.deps.tryCompleteLinkedReply) {
+      const resolved = await this.deps.tryCompleteLinkedReply(
+        fromWorkdeskId,
+        targetWorkdeskId,
+        message.trim(),
+        attachments,
+      );
+      if (resolved) return resolved;
+    }
+    return this.deps.workdeskBridge.sendMessage({
+      fromWorkdeskId,
+      to: { hostId: targetHostId, workdeskId: targetWorkdeskId },
+      body: message,
+      attachments,
+    });
+  }
+
   /** Shared gate for every PM-only mutating route below — live per-call
    * check against the active canvas's workspaceManagerTerminalId (renderer-
    * side state), not a session-time capability, so a role reassignment
@@ -3050,13 +3138,13 @@ export class ApiServer {
 
   /** Backs the start_task MCP tool. */
   private async startRunFor(terminalId: string, body: any) {
-    await this.requireWorkspaceManager(terminalId);
+    await this.requireAnyWorkdeskManager(terminalId);
     return managerStartRun(this.deps.runs, `terminal:${terminalId}`, body?.goal);
   }
 
   /** Backs the end_task MCP tool. */
   private async endRunFor(terminalId: string) {
-    await this.requireWorkspaceManager(terminalId);
+    await this.requireAnyWorkdeskManager(terminalId);
     return managerEndRun(this.deps.runs, `terminal:${terminalId}`);
   }
 
@@ -3363,7 +3451,7 @@ export class ApiServer {
    * is itself, on its own workdesk. A new artifact's tile goes next to its
    * agent when the workdesk is open; the files are made either way.
    */
-  private async artifactTool(terminalId: string, what: "create" | "update" | "get" | "screenshot", body: any, caller: string | null) {
+  private async artifactTool(terminalId: string, what: "create" | "update" | "get" | "screenshot" | "check" | "craft", body: any, caller: string | null) {
     const refuse = (message: string, status = 400) => Object.assign(new Error(message), { status });
     if (!caller || caller !== terminalId) throw refuse("Artifact tools need the calling terminal's own credentials", 403);
     const tools = this.deps.artifactTools;
@@ -3376,9 +3464,18 @@ export class ApiServer {
       id: a.manifest.id, title: a.manifest.title, kind: a.manifest.kind, entry: a.manifest.entry, version: a.manifest.version, size: a.manifest.size, dir: a.dir,
     });
     if (what === "get") return tools.get(who, input);
+    if (what === "craft") return tools.craft(input);
     if (what === "screenshot") {
       const shot = await tools.screenshot(who, input);
       return { png: shot.png.toString("base64"), width: shot.width, height: shot.height, artifact: brief(shot.artifact) };
+    }
+    if (what === "check") {
+      const checked = await tools.check(who, input);
+      return {
+        report: checked.report,
+        png: checked.contactSheetPng.toString("base64"),
+        artifact: brief(checked.artifact),
+      };
     }
     if (what === "update") {
       const done = await tools.update(who, input);

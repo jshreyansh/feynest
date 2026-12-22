@@ -3,15 +3,16 @@ import { filterSlashCommands, type SlashCommand } from "../../terminal/slashComm
 
 /**
  * What a message can point at, from the workdesk: a chat or terminal, a
- * page open in a browser, a file on the canvas, a task. Picked from the
- * input's + menu ("From the workdesk") or by typing @.
+ * page open in a browser, a file on the canvas, a task, or another workdesk's
+ * Manager. Picked from the input's + menu ("From the workdesk", "Managers")
+ * or by typing @.
  *
  * A file goes with the message as an attachment; everything else is
  * written into the text in words the agent can act on (an agent's chat by
  * its name, a page by its address, a task by its title), since the manager
  * can look any of them up by those.
  */
-export type WorkdeskRefKind = "chat" | "terminal" | "page" | "file" | "task";
+export type WorkdeskRefKind = "chat" | "terminal" | "page" | "file" | "task" | "manager";
 
 export interface WorkdeskRef {
   key: string;
@@ -28,7 +29,12 @@ export interface WorkdeskRefSources {
   pages: { id: string; title: string; url: string }[];
   files: { id: string; path: string }[];
   tasks: { id: string; title: string; folder: string }[];
+  /** Other workdesks' Managers, linked to this one or not. */
+  managers?: { id: string; workdeskId: string; hostId: string; name: string; hostName: string; linked: boolean; status: string }[];
 }
+
+const THIS_MAC = "This Mac";
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 const quoteName = (name: string) => (/[\s"]/.test(name) ? `@"${name.replace(/"/g, '\\"')}"` : `@${name}`);
 
@@ -61,6 +67,13 @@ export function workdeskRefs(sources: WorkdeskRefSources): WorkdeskRef[] {
       label: task.title,
       detail: task.folder,
       insert: { text: `the task "${task.title}"` },
+    })),
+    ...(sources.managers ?? []).map((m): WorkdeskRef => ({
+      key: `manager:${m.hostId}:${m.workdeskId}`,
+      kind: "manager",
+      label: m.name,
+      detail: [m.linked ? "Linked" : "Unlinked", capital(m.status), ...(m.hostId !== "self" && m.hostName && m.hostName !== THIS_MAC ? [m.hostName] : [])].join(" · "),
+      insert: { text: quoteName(m.name) },
     })),
   ];
 }

@@ -76,3 +76,34 @@ export interface CuratorReviews {
 }
 
 export type CuratorReviewAct = { batch: string; item: string; act: "approve" | "reject" | "undo"; taintedReviewed?: boolean };
+
+export interface CuratorNightlyConfig {
+  enabled: boolean;
+  /** Local hour (0-23) when nightly consolidation runs. Default 3 (3:00 AM). */
+  hour: number;
+  /** ISO timestamp of the last completed consolidation pass, or null. */
+  lastRunAt: string | null;
+  /** Short plain-language summary of the last run. */
+  lastSummary: string | null;
+}
+
+export interface CuratorTidyDiff {
+  id: string;
+  createdAt: string;
+  workdeskId: string | null;
+  scope: "you" | "workdesk" | "folder" | "worktree";
+  kind: "merge_duplicates" | "supersede_stale";
+  title: string;
+  why: string;
+  targetFilePath: string;
+  secondaryFilePath?: string | null;
+  before: string;
+  after: string;
+  status: "pending" | "kept" | "undone";
+  resolvedAt?: string | null;
+}
+
+export interface CuratorNightlyState {
+  config: CuratorNightlyConfig;
+  diffs: CuratorTidyDiff[];
+}

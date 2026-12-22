@@ -1,4 +1,4 @@
-import { Dropdown } from "../ui/parts";
+import { Button, Dropdown, Switch } from "../ui/parts";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, TerminalSquare } from "lucide-react";
 import type { AgentCuratorCli, CuratorSetupStatus } from "../../../shared/curator";
@@ -7,6 +7,7 @@ import { showTerminalOnCanvas } from "../../utils/panToTerminal";
 import { curatorPill, heldCount } from "./memoryModel";
 import { usePanel } from "./panelContext";
 import { Btn, runnerName } from "./parts";
+import { errorText, useNightlyTidy } from "./useNightlyTidy";
 
 const CURATOR_CLIS: readonly AgentCuratorCli[] = ["claude", "codex", "opencode"];
 const KINDS = ["decision", "preference", "fact", "procedure"] as const;
@@ -179,9 +180,75 @@ export function CuratorControl({ open, setOpen, agents, onChosen }: { open: bool
               <ChangeAgent agents={agents} current={agentTerminal} onChosen={onChosen} />
             </>
           )}
+          <NightlyTidy />
         </div>
       )}
     </div>
+  );
+}
+
+const HOURS = Array.from({ length: 24 }, (_, h) => h);
+
+/** The nightly tidy's settings. It works without an agent assigned, so it shows either way. */
+function NightlyTidy() {
+  const { w, when, place } = usePanel();
+  const { state, failed, reload } = useNightlyTidy(place.workdeskId);
+  const [busy, setBusy] = useState<"config" | "run" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const config = state?.config;
+  if (!config && !failed) return null;
+
+  const attempt = async (kind: "config" | "run", call: () => Promise<{ ok: boolean; reason?: string } | undefined>) => {
+    if (busy) return;
+    setBusy(kind);
+    setError(null);
+    try {
+      const r = await call();
+      if (!r?.ok) setError(w.tidy.failed(r?.reason ?? w.tidy.unknown));
+    } catch (e) {
+      setError(w.tidy.failed(errorText(e)));
+    }
+    await reload();
+    setBusy(null);
+  };
+  const save = (patch: { enabled?: boolean; hour?: number }) => void attempt("config", async () => window.feynest?.curator?.setNightlyConfig?.(patch));
+
+  return (
+    <section className="mp-pop-sec mp-nightly" aria-label={w.tidy.nightly}>
+      <div className="mp-nightly-row">
+        <h5>{w.tidy.nightly}</h5>
+        {config && <Switch checked={config.enabled} disabled={!!busy} onChange={(enabled) => save({ enabled })} label={w.tidy.nightly} />}
+      </div>
+      {config ? (
+        <>
+          {config.enabled && (
+            <div className="mp-nightly-row">
+              <span>{w.tidy.runHour}</span>
+              <Dropdown
+                value={String(config.hour)}
+                disabled={!!busy}
+                onChange={(hour) => save({ hour: Number(hour) })}
+                label={w.tidy.runHour}
+                options={HOURS.map((h) => ({ value: String(h), label: w.tidy.hour(h) }))}
+              />
+            </div>
+          )}
+          <div className="mp-nightly-row">
+            <span className="mp-hint">{[config.lastSummary, when(config.lastRunAt)].filter(Boolean).join(" · ")}</span>
+            <Button tone="quiet" busy={busy === "run"} disabled={!!busy} onClick={() => void attempt("run", async () => window.feynest?.curator?.runNightlyTidyNow?.(place.workdeskId))}>
+              {busy === "run" ? w.tidy.running : w.tidy.runNow}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <p className="mp-hint">{w.tidy.unavailable}</p>
+      )}
+      {error && (
+        <p className="mp-tidy-err" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

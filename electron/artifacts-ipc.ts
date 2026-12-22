@@ -1,6 +1,9 @@
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import type { ArtifactSummary, ArtifactVersion } from "../shared/artifacts";
+import type { ArtifactCheckOptions, ArtifactCheckReport } from "../shared/artifact-check";
+import { exportOptionsFor, type ArtifactExportFormat, type ArtifactExportResult } from "../shared/artifact-export";
 import { listVersions, restoreVersion, saveVersion, setAllowInternet } from "./artifact-store";
+import { readLastCheckReport } from "./artifact-check";
 import type { ArtifactService } from "./artifacts";
 
 /**
@@ -20,6 +23,10 @@ export interface ArtifactsIpcOptions {
   trash: (dir: string) => Promise<void>;
   /** Draws the artifact's thumbnail now (piece 12); resolves when written. */
   captureThumbnail: (key: string) => Promise<boolean>;
+  /** Runs honest multi-viewport verification and writes `.versions/check.json`. */
+  checkArtifact?: (key: string, opts: ArtifactCheckOptions) => Promise<ArtifactCheckReport>;
+  /** Exports an artifact via native save/open dialog into a format suited to its kind. */
+  exportArtifact?: (key: string, format: ArtifactExportFormat) => Promise<ArtifactExportResult>;
 }
 
 const isKey = (k: unknown): k is string => typeof k === "string" && /^[0-9a-f]{24}$/.test(k);
@@ -95,5 +102,36 @@ export function registerArtifactsIpc(opts: ArtifactsIpcOptions): void {
     const a = known(event, key);
     await opts.captureThumbnail(a.key);
     return service.summary(a.key)?.thumbnail ?? null;
+  });
+
+  ipcMain.handle("artifacts:last-check", async (event, key: unknown): Promise<ArtifactCheckReport | null> => {
+    const a = known(event, key);
+    return readLastCheckReport(a.dir);
+  });
+
+  ipcMain.handle("artifacts:check", async (event, key: unknown, rawOpts?: unknown): Promise<ArtifactCheckReport> => {
+    const a = known(event, key);
+    if (!opts.checkArtifact) throw new Error("Artifact checks aren't available");
+    const input = rawOpts && typeof rawOpts === "object" ? (rawOpts as Record<string, unknown>) : {};
+    const parsed: ArtifactCheckOptions = {
+      version: typeof input.version === "number" && Number.isSafeInteger(input.version) && input.version >= 1 ? input.version : undefined,
+      checkLight: typeof input.checkLight === "boolean" ? input.checkLight : undefined,
+      checkPhone: typeof input.checkPhone === "boolean" ? input.checkPhone : undefined,
+      checkTile: typeof input.checkTile === "boolean" ? input.checkTile : undefined,
+      states: Array.isArray(input.states) ? input.states.filter((s): s is string => typeof s === "string").slice(0, 8) : undefined,
+      settleMs: typeof input.settleMs === "number" && Number.isFinite(input.settleMs) ? input.settleMs : undefined,
+    };
+    return opts.checkArtifact(a.key, parsed);
+  });
+
+  ipcMain.handle("artifacts:export", async (event, key: unknown, format: unknown): Promise<ArtifactExportResult> => {
+    const a = known(event, key);
+    if (!opts.exportArtifact) throw new Error("Artifact export isn't available");
+    if (typeof format !== "string") throw new Error("Unsupported export format");
+    const allowed = exportOptionsFor(a.manifest.kind, a.manifest.entry);
+    if (!allowed.some((opt) => opt.format === format)) {
+      throw new Error(`Export format "${format}" isn't supported for this artifact`);
+    }
+    return opts.exportArtifact(a.key, format as ArtifactExportFormat);
   });
 }

@@ -12,15 +12,23 @@ import {
   type MobileChatMessage,
   type MobileCommand,
   type MobileEvent,
+  type MobileLinkCanSend,
+  type MobileLinkWhenAsleep,
+  type MobileLinkWhoCanStart,
   type MobileManager,
   type MobileNoteSummary,
   type MobileQuestionAsk,
+  type MobileScheduleDetail,
+  type MobileScheduleSummary,
   type MobileSpawnableAgent,
   type MobileTaskDetail,
   type MobileTaskSummary,
   type MobileThread,
   type MobileWire,
   type MobileWorkdesk,
+  type MobileWorkdeskLink,
+  type MobileWorkdeskLinkMessage,
+  type MobileWorkdeskLinkTarget,
   type PairInvite,
   type Via,
 } from "../../../../shared/mobile-protocol";
@@ -122,6 +130,24 @@ export interface LinkState {
   artifactPreviews: Readonly<Record<string, ArtifactPreviewState>>;
   /** Notes per workdeskId. */
   notesByWorkdesk: Readonly<Record<string, { loaded: boolean; items: readonly MobileNoteSummary[] }>>;
+  /** Linked workdesks, targets, and messages per workdeskId. */
+  linksByWorkdesk: Readonly<
+    Record<
+      string,
+      {
+        loaded: boolean;
+        links: readonly MobileWorkdeskLink[];
+        targets: readonly MobileWorkdeskLinkTarget[];
+        messages: readonly MobileWorkdeskLinkMessage[];
+      }
+    >
+  >;
+  /** Scheduled tasks per workdeskId. */
+  schedulesByWorkdesk: Readonly<Record<string, { loaded: boolean; items: readonly MobileScheduleSummary[] }>>;
+  /** Full schedule detail (with run history) by `${workdeskId}|${scheduleId}`. */
+  scheduleDetails: Readonly<Record<string, { loading: boolean; schedule: MobileScheduleDetail | null }>>;
+  /** Schedule run logs by `${workdeskId}|${scheduleId}|${runId}`. */
+  scheduleLogs: Readonly<Record<string, { loading: boolean; log: string | null; truncated?: boolean }>>;
   /** Pictures by `${terminalId}|${ref}`. */
   images: Readonly<Record<string, ImageState>>;
   /** A short line for the person when something went wrong, cleared once seen. */
@@ -233,6 +259,10 @@ export class MacLink {
       artifactsByWorkdesk: {},
       artifactPreviews: {},
       notesByWorkdesk: {},
+      linksByWorkdesk: {},
+      schedulesByWorkdesk: {},
+      scheduleDetails: {},
+      scheduleLogs: {},
       images: {},
       notice: null,
     };
@@ -427,6 +457,10 @@ export class MacLink {
       artifactsByWorkdesk: {},
       artifactPreviews: {},
       notesByWorkdesk: {},
+      linksByWorkdesk: {},
+      schedulesByWorkdesk: {},
+      scheduleDetails: {},
+      scheduleLogs: {},
       images: {},
     });
     if (!alertsEnabled) this.relay?.setPushToken(null, this.pushToken?.sandbox ?? this.deps.pushSandbox);
@@ -477,6 +511,10 @@ export class MacLink {
       artifactsByWorkdesk: {},
       artifactPreviews: {},
       notesByWorkdesk: {},
+      linksByWorkdesk: {},
+      schedulesByWorkdesk: {},
+      scheduleDetails: {},
+      scheduleLogs: {},
       images: {},
     });
     this.deps.onPairedChange?.(null);
@@ -677,6 +715,116 @@ export class MacLink {
   loadNotes(workdeskId: string): void {
     const seq = this.send({ type: "list_notes", workdeskId });
     if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  completeTask(workdeskId: string, taskId: string, done: boolean): boolean {
+    const seq = this.send({ type: "complete_task", workdeskId, taskId, done });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  resolveThenClause(workdeskId: string, taskId: string, clauseId: string, action: "approve" | "dismiss"): boolean {
+    const seq = this.send({ type: "resolve_then_clause", workdeskId, taskId, clauseId, action });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  loadWorkdeskLinks(workdeskId: string): void {
+    const seq = this.send({ type: "list_workdesk_links", workdeskId });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  createWorkdeskLink(opts: {
+    workdeskId: string;
+    partnerHostId: string;
+    partnerWorkdeskId: string;
+    whoCanStart?: MobileLinkWhoCanStart;
+    canSend?: MobileLinkCanSend;
+    whenAsleep?: MobileLinkWhenAsleep;
+  }): boolean {
+    const seq = this.send({ type: "create_workdesk_link", userApproved: true, ...opts });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  updateWorkdeskLink(opts: {
+    workdeskId: string;
+    linkId: string;
+    whoCanStart?: MobileLinkWhoCanStart;
+    canSend?: MobileLinkCanSend;
+    whenAsleep?: MobileLinkWhenAsleep;
+  }): boolean {
+    const seq = this.send({ type: "update_workdesk_link", ...opts });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  removeWorkdeskLink(workdeskId: string, linkId: string): boolean {
+    const seq = this.send({ type: "remove_workdesk_link", workdeskId, linkId });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  sendToLinkedWorkdesk(workdeskId: string, toHostId: string, toWorkdeskId: string, body: string): boolean {
+    const trimmed = body.trim();
+    if (!trimmed) return false;
+    const seq = this.send({ type: "send_to_linked_workdesk", workdeskId, toHostId, toWorkdeskId, body: trimmed.slice(0, 16_000) });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  resolveAsleepLinkMessage(workdeskId: string, messageId: string, action: "wake" | "hold"): boolean {
+    const seq = this.send({ type: "resolve_asleep_link_message", workdeskId, messageId, action });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  loadSchedules(workdeskId: string): void {
+    const seq = this.send({ type: "list_schedules", workdeskId });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  loadAllSchedules(): void {
+    for (const wd of this.state.workdesks) {
+      this.loadSchedules(wd.workdeskId);
+    }
+  }
+
+  loadScheduleDetail(workdeskId: string, scheduleId: string): void {
+    const key = `${workdeskId}|${scheduleId}`;
+    const existing = this.state.scheduleDetails[key];
+    this.set({ scheduleDetails: { ...this.state.scheduleDetails, [key]: { loading: true, schedule: existing?.schedule ?? null } } });
+    const seq = this.send({ type: "get_schedule", workdeskId, scheduleId });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  loadScheduleLog(workdeskId: string, scheduleId: string, runId: string): void {
+    const key = `${workdeskId}|${scheduleId}|${runId}`;
+    const existing = this.state.scheduleLogs[key];
+    this.set({ scheduleLogs: { ...this.state.scheduleLogs, [key]: { loading: true, log: existing?.log ?? null, truncated: existing?.truncated } } });
+    const seq = this.send({ type: "get_schedule_log", workdeskId, scheduleId, runId });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  runScheduleNow(workdeskId: string, scheduleId: string): boolean {
+    const seq = this.send({ type: "run_schedule_now", workdeskId, scheduleId });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
+  }
+
+  toggleSchedule(workdeskId: string, scheduleId: string, enabled: boolean): boolean {
+    const seq = this.send({ type: "toggle_schedule", workdeskId, scheduleId, enabled });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "" });
+    return true;
   }
 
   spawnAgent(opts: { workdeskId: string; folderId: string; agent: MobileSpawnableAgent; name?: string; prompt?: string }): Promise<MobileThread> {
@@ -1022,6 +1170,10 @@ export class MacLink {
         cmd.type !== "list_artifacts" &&
         cmd.type !== "get_artifact_preview" &&
         cmd.type !== "list_notes" &&
+        cmd.type !== "list_workdesk_links" &&
+        cmd.type !== "list_schedules" &&
+        cmd.type !== "get_schedule" &&
+        cmd.type !== "get_schedule_log" &&
         cmd.type !== "list_asks" &&
         cmd.type !== "open_chat" &&
         cmd.type !== "get_image"
@@ -1180,6 +1332,49 @@ export class MacLink {
           notesByWorkdesk: {
             ...this.state.notesByWorkdesk,
             [event.workdeskId]: { loaded: true, items: event.notes },
+          },
+        });
+        break;
+      }
+      case "workdesk_links": {
+        this.set({
+          linksByWorkdesk: {
+            ...this.state.linksByWorkdesk,
+            [event.workdeskId]: {
+              loaded: true,
+              links: event.links,
+              targets: event.targets,
+              messages: event.messages,
+            },
+          },
+        });
+        break;
+      }
+      case "schedules": {
+        this.set({
+          schedulesByWorkdesk: {
+            ...this.state.schedulesByWorkdesk,
+            [event.workdeskId]: { loaded: true, items: event.schedules },
+          },
+        });
+        break;
+      }
+      case "schedule": {
+        const key = `${event.workdeskId}|${event.schedule.id}`;
+        this.set({
+          scheduleDetails: {
+            ...this.state.scheduleDetails,
+            [key]: { loading: false, schedule: event.schedule },
+          },
+        });
+        break;
+      }
+      case "schedule_log": {
+        const key = `${event.workdeskId}|${event.scheduleId}|${event.runId}`;
+        this.set({
+          scheduleLogs: {
+            ...this.state.scheduleLogs,
+            [key]: { loading: false, log: event.log, ...(event.truncated ? { truncated: true } : {}) },
           },
         });
         break;

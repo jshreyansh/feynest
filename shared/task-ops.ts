@@ -19,7 +19,24 @@ export type TaskOp =
   | { op: "drop" }
   | { op: "reopen" }
   | { op: "suggestion"; take: boolean }
-  | { op: "seen" };
+  | { op: "seen" }
+  | {
+      op: "then-add";
+      target: T.TaskThenTarget;
+      title: string;
+      body?: string;
+      doneWhen?: string[];
+      policy?: T.TaskThenPolicy;
+    }
+  | {
+      op: "then-update";
+      id: string;
+      title?: string;
+      body?: string;
+      doneWhen?: string[];
+      policy?: T.TaskThenPolicy;
+    }
+  | { op: "then-remove"; id: string };
 
 /** What a new task may start with. Only the name is needed. */
 export interface NewTask {
@@ -29,6 +46,13 @@ export interface NewTask {
   priority?: T.Priority;
   folder?: string | null;
   doneWhen?: string[];
+  then?: Array<{
+    target: T.TaskThenTarget;
+    title: string;
+    body?: string;
+    doneWhen?: string[];
+    policy?: T.TaskThenPolicy;
+  }>;
   leaveAlone?: string;
   startFrom?: Array<Omit<Ref, "id">>;
   allowed?: string;
@@ -91,6 +115,14 @@ function settings(v: unknown): Settings {
   };
 }
 
+function thenTarget(v: unknown): T.TaskThenTarget {
+  if (!isObject(v)) throw new T.TaskError("A follow-up needs a target workdesk");
+  const workdeskId = id(v.workdeskId);
+  const hostId = v.hostId === undefined ? "self" : id(v.hostId);
+  const workdeskName = v.workdeskName === undefined ? undefined : text(v.workdeskName, 120, "Target name").trim() || undefined;
+  return { hostId, workdeskId, ...(workdeskName ? { workdeskName } : {}) };
+}
+
 export function parseTaskOp(v: unknown): TaskOp {
   if (!isObject(v)) throw new T.TaskError("That isn't a change");
   switch (v.op) {
@@ -111,6 +143,26 @@ export function parseTaskOp(v: unknown): TaskOp {
       return { op: "dismiss", request: id(v.request) };
     case "suggestion":
       return { op: "suggestion", take: v.take === true };
+    case "then-add":
+      return {
+        op: "then-add",
+        target: thenTarget(v.target),
+        title: text(v.title, 300, "Follow-up title").trim(),
+        ...(v.body === undefined ? {} : { body: text(v.body, 10_000, "Follow-up details") }),
+        ...(v.doneWhen === undefined ? {} : { doneWhen: lines(v.doneWhen, "Done when") }),
+        ...(v.policy === undefined ? {} : { policy: one(v.policy, T.TASK_THEN_POLICIES, "Follow-up policy") }),
+      };
+    case "then-update":
+      return {
+        op: "then-update",
+        id: id(v.id),
+        ...(v.title === undefined ? {} : { title: text(v.title, 300, "Follow-up title").trim() }),
+        ...(v.body === undefined ? {} : { body: text(v.body, 10_000, "Follow-up details") }),
+        ...(v.doneWhen === undefined ? {} : { doneWhen: lines(v.doneWhen, "Done when") }),
+        ...(v.policy === undefined ? {} : { policy: one(v.policy, T.TASK_THEN_POLICIES, "Follow-up policy") }),
+      };
+    case "then-remove":
+      return { op: "then-remove", id: id(v.id) };
     case "accept":
     case "drop":
     case "reopen":
@@ -148,6 +200,23 @@ export function applyTaskOp(task: Task, ctx: Ctx, op: TaskOp): Task {
       return T.settleSuggestion(task, ctx, op.take);
     case "seen":
       return T.markSeen(task);
+    case "then-add":
+      return T.addThenClause(task, ctx, {
+        target: op.target,
+        title: op.title,
+        body: op.body,
+        doneWhen: op.doneWhen,
+        policy: op.policy ?? "auto",
+      });
+    case "then-update":
+      return T.updateThenClause(task, ctx, op.id, {
+        title: op.title,
+        body: op.body,
+        doneWhen: op.doneWhen,
+        policy: op.policy,
+      });
+    case "then-remove":
+      return T.removeThenClause(task, ctx, op.id);
   }
 }
 
@@ -170,10 +239,36 @@ export function parseNewTask(v: unknown): NewTask {
     ...(v.allowed === undefined ? {} : { allowed: text(v.allowed, 2000, "Allowed") }),
     ...settings(v),
     doneWhen: lines(v.doneWhen, "Done when"),
+    ...(Array.isArray(v.then)
+      ? {
+          then: v.then.slice(0, 20).map((item) => {
+            if (!isObject(item)) throw new T.TaskError("Invalid follow-up item");
+            return {
+              target: thenTarget(item.target),
+              title: text(item.title, 300, "Follow-up title").trim(),
+              ...(item.body === undefined ? {} : { body: text(item.body, 10_000, "Follow-up details") }),
+              ...(item.doneWhen === undefined ? {} : { doneWhen: lines(item.doneWhen, "Done when") }),
+              ...(item.policy === undefined ? {} : { policy: one(item.policy, T.TASK_THEN_POLICIES, "Follow-up policy") }),
+            };
+          }),
+        }
+      : {}),
     parts: lines(v.parts, "Parts"),
     startFrom: ((v.startFrom as unknown[] | undefined) ?? []).map(ref),
     ...(v.wait === undefined ? {} : { wait: one(v.wait, ["later", "next"] as const, "It") }),
-    ...(isObject(v.madeFrom) ? { madeFrom: { kind: one(v.madeFrom.kind, MADE_FROM, "Made from"), label: text(v.madeFrom.label, 300, "Made from"), ...(v.madeFrom.target === undefined ? {} : { target: text(v.madeFrom.target, 4096, "Made from") }) } } : {}),
+    ...(isObject(v.madeFrom)
+      ? {
+          madeFrom: {
+            kind: one(v.madeFrom.kind, MADE_FROM, "Made from"),
+            label: text(v.madeFrom.label, 300, "Made from"),
+            ...(v.madeFrom.target === undefined ? {} : { target: text(v.madeFrom.target, 4096, "Made from") }),
+            ...(typeof v.madeFrom.hostId === "string" ? { hostId: id(v.madeFrom.hostId) } : {}),
+            ...(typeof v.madeFrom.workdeskId === "string" ? { workdeskId: id(v.madeFrom.workdeskId) } : {}),
+            ...(typeof v.madeFrom.workdeskName === "string" ? { workdeskName: text(v.madeFrom.workdeskName, 120, "Made from") } : {}),
+            ...(typeof v.madeFrom.taskId === "string" ? { taskId: id(v.madeFrom.taskId) } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -186,6 +281,15 @@ export function makeTask(input: NewTask, at: { id: string; n: number; workdesk: 
     priority: input.priority ?? "none",
     folder: input.folder ?? null,
     doneWhen: (input.doneWhen ?? []).map((t) => ({ id: ctx.newId(), text: t })),
+    then: (input.then ?? []).map((item) => ({
+      id: ctx.newId(),
+      target: item.target,
+      title: item.title,
+      ...(item.body ? { body: item.body } : {}),
+      ...(item.doneWhen?.length ? { doneWhen: item.doneWhen } : {}),
+      trigger: "on_done" as const,
+      policy: item.policy ?? "auto",
+    })),
     leaveAlone: input.leaveAlone ?? "",
     startFrom: (input.startFrom ?? []).map((r) => ({ ...r, id: ctx.newId() })),
     allowed: input.allowed ?? "",
@@ -239,6 +343,7 @@ export function readTask(raw: unknown): Task | null {
     folder: typeof v.folder === "string" ? v.folder : null,
     wait: v.wait === "later" ? "later" : "next",
     doneWhen: list(v.doneWhen) as unknown as Task["doneWhen"],
+    then: list(v.then) as unknown as Task["then"],
     startFrom: list(v.startFrom) as unknown as Task["startFrom"],
     parts: list(v.parts) as unknown as Task["parts"],
     tries: list(v.tries) as unknown as Task["tries"],

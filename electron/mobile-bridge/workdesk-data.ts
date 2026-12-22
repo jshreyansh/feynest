@@ -3,9 +3,23 @@
  * summaries and details safe to travel inside the phone's E2EE relay box.
  */
 
+import path from "node:path";
 import type { ArtifactSummary } from "../../shared/artifacts";
-import type { MobileArtifactSummary, MobileQuestionAsk, MobileTaskDetail, MobileTaskSummary } from "../../shared/mobile-protocol";
+import type {
+  MobileArtifactSummary,
+  MobileQuestionAsk,
+  MobileScheduleDetail,
+  MobileScheduleRun,
+  MobileScheduleSummary,
+  MobileTaskDetail,
+  MobileTaskSummary,
+  MobileWorkdeskLink,
+  MobileWorkdeskLinkMessage,
+  MobileWorkdeskLinkTarget,
+} from "../../shared/mobile-protocol";
+import { describeCronExpression, type ScheduleDefinition, type ScheduleRun } from "../../shared/schedules";
 import { columnOf, currentTries, isActive, type Task } from "../../shared/task";
+import type { WorkdeskLinkTarget, WorkdeskLinkView, WorkdeskMessageCard } from "../../shared/workdesk-links";
 
 function clip(text: string, max: number): string {
   const s = text.trim();
@@ -106,6 +120,17 @@ export function toMobileTaskDetail(task: Task): MobileTaskDetail {
           byName: clip(task.report.byName || "Agent", 80),
           reasons: task.report.reasons.slice(0, 8).map((r) => clip(r, 240)),
           files: task.report.files.slice(0, 40).map((f) => ({ path: clip(f.path, 240), kind: f.kind })),
+          ...(task.report.verifier
+            ? {
+                verifier: {
+                  label: clip(task.report.verifier.label || task.report.verifier.cli, 60),
+                  summary: clip(task.report.verifier.summary, 280),
+                  passed: task.report.verifier.passed === true,
+                  at: task.report.verifier.at,
+                  crossVendor: task.report.verifier.crossVendor === true,
+                },
+              }
+            : {}),
         }
       : null,
     messages: task.messages.slice(-20).map((m) => ({
@@ -114,6 +139,40 @@ export function toMobileTaskDetail(task: Task): MobileTaskDetail {
       byName: clip(m.byName || "Agent", 80),
       text: clip(m.text, 1_200),
     })),
+    ...(task.then?.length
+      ? {
+          then: task.then.slice(0, 20).map((c) => {
+            const extra = c as { outcome?: string; outcomeReason?: string };
+            return {
+              id: c.id,
+              targetHostId: c.target.hostId,
+              targetWorkdeskId: c.target.workdeskId,
+              targetWorkdeskName: clip(c.target.workdeskName || c.target.workdeskId, 80),
+              title: clip(c.title, 200),
+              policy: c.policy,
+              ...(c.createdTaskRef
+                ? {
+                    createdTaskId: c.createdTaskRef.taskId,
+                    ...(typeof c.createdTaskRef.taskN === "number" ? { createdTaskN: c.createdTaskRef.taskN } : {}),
+                    createdTaskStatus: c.createdTaskRef.status,
+                  }
+                : {}),
+              ...(extra.outcome ? { outcome: clip(extra.outcome, 48) } : {}),
+              ...(extra.outcomeReason ? { outcomeReason: clip(extra.outcomeReason, 240) } : {}),
+            };
+          }),
+        }
+      : {}),
+    ...(task.madeFrom?.kind === "task" && task.madeFrom.workdeskId && task.madeFrom.taskId
+      ? {
+          madeFrom: {
+            workdeskId: task.madeFrom.workdeskId,
+            workdeskName: clip(task.madeFrom.workdeskName || task.madeFrom.workdeskId, 80),
+            taskId: task.madeFrom.taskId,
+            label: clip(task.madeFrom.label || task.madeFrom.taskId, 160),
+          },
+        }
+      : {}),
   };
 }
 
@@ -230,4 +289,107 @@ export function taskAsksForTerminal(tasks: readonly Task[], terminalId: string):
   }
 
   return out;
+}
+
+export function toMobileWorkdeskLink(view: WorkdeskLinkView): MobileWorkdeskLink {
+  return {
+    id: view.id,
+    partnerHostId: view.partner.hostId,
+    partnerWorkdeskId: view.partner.workdeskId,
+    partnerName: clip(view.partnerName || view.partner.workdeskId, 80),
+    partnerHostName: clip(view.partnerHostName || "This Mac", 80),
+    partnerStatus: view.partnerStatus,
+    whoCanStart: view.whoCanStart,
+    canSend: view.canSend,
+    whenAsleep: view.whenAsleep,
+    canStartFromHere: view.canStartFromHere,
+    canSendFollowupsFromHere: view.canSendFollowupsFromHere,
+    createdAt: view.createdAt,
+  };
+}
+
+export function toMobileWorkdeskLinkTarget(target: WorkdeskLinkTarget): MobileWorkdeskLinkTarget {
+  return {
+    hostId: target.address.hostId,
+    workdeskId: target.address.workdeskId,
+    name: clip(target.name || target.address.workdeskId, 80),
+    hostName: clip(target.hostName || "This Mac", 80),
+    status: target.status,
+    linked: target.linked,
+    ...(target.linkId ? { linkId: target.linkId } : {}),
+  };
+}
+
+export function toMobileWorkdeskLinkMessage(card: WorkdeskMessageCard): MobileWorkdeskLinkMessage {
+  return {
+    id: card.id,
+    linkId: card.linkId,
+    fromWorkdeskId: card.from.workdeskId,
+    fromLabel: clip(card.fromLabel || card.from.workdeskId, 80),
+    toHostId: card.to.hostId,
+    toWorkdeskId: card.to.workdeskId,
+    toLabel: clip(card.toLabel || card.to.workdeskId, 80),
+    body: clip(card.body, 4_000),
+    status: card.status,
+    ...(card.reply ? { reply: clip(card.reply, 4_000) } : {}),
+    ...(card.error ? { error: clip(card.error, 300) } : {}),
+    createdAt: card.createdAt,
+    updatedAt: card.updatedAt,
+  };
+}
+
+export function toMobileScheduleRun(run: ScheduleRun): MobileScheduleRun {
+  return {
+    id: run.id,
+    scheduleId: run.scheduleId,
+    trigger: run.trigger,
+    status: run.status,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    durationMs: run.durationMs,
+    ...(run.report?.summary ? { summary: clip(run.report.summary, 1_500) } : {}),
+    ...(run.report?.findings?.length
+      ? { findings: run.report.findings.slice(0, 12).map((f) => clip(f, 300)) }
+      : {}),
+    ...(run.report?.diffRef ? { diffRef: clip(run.report.diffRef, 120) } : {}),
+    ...(run.linkedTaskId ? { linkedTaskId: run.linkedTaskId } : {}),
+    ...(run.preflightReason ? { preflightReason: clip(run.preflightReason, 300) } : {}),
+    ...(typeof run.ranLateFrom === "number" ? { ranLateFrom: run.ranLateFrom } : {}),
+    hasLog: typeof run.logPath === "string" && run.logPath.length > 0,
+  };
+}
+
+export function toMobileScheduleSummary(def: ScheduleDefinition): MobileScheduleSummary {
+  const folderName = def.folder ? clip(path.basename(def.folder), 80) : undefined;
+  return {
+    id: def.id,
+    workdeskId: def.workdeskId,
+    title: clip(def.title, 160),
+    cron: def.cron,
+    cadenceLabel: clip(describeCronExpression(def.cron), 120),
+    timezone: def.timezone,
+    ...(folderName ? { folderName } : {}),
+    agentCli: clip(def.agent.cli, 40),
+    ...(def.agent.model ? { agentModel: clip(def.agent.model, 80) } : {}),
+    enabled: def.enabled,
+    ...(def.pausedReason ? { pausedReason: clip(def.pausedReason, 240) } : {}),
+    workspaceMode: def.workspaceMode,
+    permissionProfile: def.permissionProfile,
+    nextRunAt: def.nextRunAt,
+    lastRunAt: def.lastRunAt,
+    ...(def.lastRunStatus ? { lastRunStatus: def.lastRunStatus } : {}),
+    consecutiveFailures: def.consecutiveFailures,
+  };
+}
+
+export function toMobileScheduleDetail(def: ScheduleDefinition, runs: ScheduleRun[]): MobileScheduleDetail {
+  return {
+    ...toMobileScheduleSummary(def),
+    prompt: clip(def.prompt, 8_000),
+    timeoutMs: def.timeoutMs,
+    overlapPolicy: def.overlapPolicy,
+    maxConsecutiveFailures: def.maxConsecutiveFailures,
+    boardRule: def.boardRule,
+    runs: runs.slice(0, 25).map(toMobileScheduleRun),
+  };
 }

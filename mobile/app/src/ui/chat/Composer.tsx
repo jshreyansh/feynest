@@ -1,12 +1,12 @@
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { ArrowUp, Bot, Camera, CornerUpLeft, Image as ImageIcon, ImagePlus, ListChecks, Mic, Plus, Square, X } from "lucide-react-native";
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { ArrowUp, Camera, CornerUpLeft, Image as ImageIcon, ImagePlus, ListChecks, MessageSquarePlus, Mic, Plus, Square, X } from "lucide-react-native";
+import { useEffect, useImperativeHandle, useRef, useState, type ComponentRef, type Ref } from "react";
 import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { MOBILE_LIMITS } from "../../../../../shared/mobile-protocol";
-import { pickPhotos } from "../../chat/photos";
+import { MOBILE_LIMITS, type MobileLinkPartnerStatus } from "../../../../../shared/mobile-protocol";
+import { pickPhotos, shrinkPhoto } from "../../chat/photos";
 import { withQuote } from "../../chat/quote";
 import type { OutPicture } from "../../link/macLink";
 import { BAR_HEIGHT } from "../FloatingBottomNav";
@@ -14,17 +14,76 @@ import { GlassSurface, squircle } from "../Glass";
 import { Pulse } from "../Pulse";
 import { stripMarkdown, type, useTheme } from "../theme";
 import { useDictation } from "../useDictation";
+import { AttachmentStage } from "./AttachmentStage";
+import type { CameraShot, ShotResult } from "./CameraDrawer";
 
 const LINE = 21;
 const MAX_LINES = 5;
 /** Inset of the controls inside the pill, so their circles sit concentric with its corners. */
 const PAD = 7;
 const CONTROL = BAR_HEIGHT - PAD * 2;
+/** Space between the photo preview and the composer pill. */
+const STAGE_GAP = 8;
+
+/** A workdesk whose manager this one can write to, or could once it is linked. */
+export interface ComposerManager {
+  hostId: string;
+  workdeskId: string;
+  name: string;
+  /** The Mac it lives on, when that is another one. */
+  hostName?: string;
+  status: MobileLinkPartnerStatus;
+  linked: boolean;
+  /** Linked, but the rules only let the partner start. */
+  canStart: boolean;
+}
+
+const STATUS_WORDS: Record<MobileLinkPartnerStatus, string> = { online: "Online", asleep: "Asleep", offline: "Offline" };
+const EMPTY_MANAGERS: readonly ComposerManager[] = [];
+const MENTION_END = /^(?:$|[\s,:;.!?])/;
+
+/** `@Website`, or `@Website (Mac mini)` when two linked workdesks share the name. */
+function mentionOf(manager: ComposerManager, managers: readonly ComposerManager[]): string {
+  const same = managers.filter((m) => m.linked && m.name.toLowerCase() === manager.name.toLowerCase());
+  return same.length > 1 ? `@${manager.name} (${manager.hostName ?? "This Mac"})` : `@${manager.name}`;
+}
+
+/** The linked manager a message opens by addressing, and the words meant for it. */
+export function addressedManager(
+  text: string,
+  managers: readonly ComposerManager[],
+): { manager: ComposerManager; body: string } | null {
+  const words = text.trimStart();
+  if (!words.startsWith("@")) return null;
+  let best: { manager: ComposerManager; mention: string } | null = null;
+  for (const manager of managers) {
+    if (!manager.linked) continue;
+    const mention = mentionOf(manager, managers);
+    if (words.slice(0, mention.length).toLowerCase() !== mention.toLowerCase()) continue;
+    if (!MENTION_END.test(words.slice(mention.length))) continue;
+    // "Website Admin" wins over "Website".
+    if (!best || mention.length > best.mention.length) best = { manager, mention };
+  }
+  if (!best) return null;
+  return { manager: best.manager, body: words.slice(best.mention.length).replace(/^[\s,:;]+/, "").trimEnd() };
+}
 
 interface Draft {
   text: string;
   pictures: OutPicture[];
   quote: string | null;
+}
+
+/** What the chat screen can ask of the composer: the camera drawer adds its shots here. */
+export interface ComposerHandle {
+  /** Photos the message can still take. */
+  room: () => number;
+  /** Shrink a photo from the in-app camera into the shared budget and attach it. */
+  addPhoto: (shot: CameraShot) => Promise<ShotResult>;
+  /** Open the native Photos picker (Search, Recents, Albums, multi-select). */
+  openLibrary: () => void;
+  /** Collapse the expanded attachment preview stage, if open. */
+  closePreview: () => void;
 }
 
 /** Unsent words stay with the agent they were written for while you look at another one. */
@@ -50,8 +109,14 @@ export function Composer({
   onFocusChange,
   onNewTask,
   onNewAgent,
+  managers = EMPTY_MANAGERS,
+  onLinkManager,
   draftQuote,
   devPreviewListening = false,
+  onOpenCamera,
+  previewRoom,
+  onPreviewChange,
+  ref,
 }: {
   /** The thread this composer writes to. Give the component the same `key`. */
   draftKey: string;
@@ -66,9 +131,19 @@ export function Composer({
   onFocusChange?: (focused: boolean) => void;
   onNewTask?: () => void;
   onNewAgent?: () => void;
+  /** Linked workdesks first, then the ones not linked yet. */
+  managers?: readonly ComposerManager[];
+  /** Tapping one that is not linked: open where it can be. */
+  onLinkManager?: (manager: ComposerManager) => void;
   draftQuote?: { id: number; text: string; immediate?: boolean } | null;
   /** __DEV__-only preview flag for Simulator visual QA of active voice mode. */
   devPreviewListening?: boolean;
+  /** Opens the in-app camera drawer; without it, Camera uses the system camera. */
+  onOpenCamera?: () => void;
+  /** Height between the header and the composer's bottom, for the photo preview. */
+  previewRoom?: number;
+  onPreviewChange?: (open: boolean) => void;
+  ref?: Ref<ComposerHandle>;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -84,6 +159,10 @@ export function Composer({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [menuAt, setMenuAt] = useState({ left: 16, bottom: 0 });
   const [previewListening, setPreviewListening] = useState(__DEV__ && devPreviewListening);
+  /** The attached photo opened large above the composer, if any. */
+  const [viewing, setViewing] = useState<number | null>(null);
+  const [pillHeight, setPillHeight] = useState(BAR_HEIGHT);
+  const picturesRef = useRef(pictures);
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const attachRef = useRef<ComponentRef<typeof View> | null>(null);
   const before = useRef("");
@@ -108,6 +187,17 @@ export function Composer({
   }, [draftQuote]);
 
   useEffect(() => {
+    picturesRef.current = pictures;
+    // A photo removed from under the preview: show its neighbour, or close.
+    setViewing((v) => (v === null ? null : pictures.length === 0 ? null : Math.min(v, pictures.length - 1)));
+  }, [pictures]);
+
+  const previewOpen = viewing !== null;
+  useEffect(() => {
+    onPreviewChange?.(previewOpen);
+  }, [previewOpen, onPreviewChange]);
+
+  useEffect(() => {
     if (dictation.error) onNotice(dictation.error);
   }, [dictation.error, onNotice]);
 
@@ -130,14 +220,31 @@ export function Composer({
       setText("");
       setPictures([]);
       setQuote(null);
+      setViewing(null);
     }
+  };
+
+  const addressed = addressedManager(text, managers);
+
+  const pickManager = (manager: ComposerManager) => {
+    void Haptics.selectionAsync();
+    setAttachMenuOpen(false);
+    if (!manager.linked) {
+      // One Modal has to be gone before iOS will show the next.
+      setTimeout(() => onLinkManager?.(manager), 320);
+      return;
+    }
+    // Swap the name when one is already there, and keep the words after it.
+    setText((now) => `${mentionOf(manager, managers)} ${addressedManager(now, managers)?.body ?? now.trimStart()}`);
+    setTimeout(() => inputRef.current?.focus(), 320);
   };
 
   const add = async (from: "library" | "camera") => {
     setBusy(true);
     try {
-      const used = pictures.reduce((n, p) => n + p.attachment.data.length, 0);
-      const got = await pickPhotos(from, MOBILE_LIMITS.attachmentsPerMessage - pictures.length, MOBILE_LIMITS.attachmentChars - used);
+      const current = picturesRef.current;
+      const used = current.reduce((n, p) => n + p.attachment.data.length, 0);
+      const got = await pickPhotos(from, MOBILE_LIMITS.attachmentsPerMessage - current.length, MOBILE_LIMITS.attachmentChars - used);
       if ("denied" in got) {
         onNotice("Feynest needs the camera for that. You can turn it on in Settings.");
         return;
@@ -170,11 +277,112 @@ export function Composer({
 
   const runPhotoPick = (from: "library" | "camera") => {
     setAttachMenuOpen(false);
-    if (pictures.length >= MOBILE_LIMITS.attachmentsPerMessage) {
+    if (picturesRef.current.length >= MOBILE_LIMITS.attachmentsPerMessage) {
       onNotice(`You can send up to ${MOBILE_LIMITS.attachmentsPerMessage} photos with one message.`);
       return;
     }
+    if (from === "camera" && onOpenCamera) {
+      setTimeout(onOpenCamera, 120);
+      return;
+    }
     setTimeout(() => void add(from), 120);
+  };
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      room: () => MOBILE_LIMITS.attachmentsPerMessage - picturesRef.current.length,
+      addPhoto: async (shot) => {
+        const now = picturesRef.current;
+        if (now.length >= MOBILE_LIMITS.attachmentsPerMessage) return "full";
+        const used = now.reduce((n, p) => n + p.attachment.data.length, 0);
+        setBusy(true);
+        try {
+          const picture = await shrinkPhoto(shot.uri, shot.width, shot.height, MOBILE_LIMITS.attachmentChars - used);
+          if (!picture) return "too-big";
+          if (picturesRef.current.length >= MOBILE_LIMITS.attachmentsPerMessage) return "full";
+          const next = [...picturesRef.current, picture];
+          picturesRef.current = next;
+          setPictures(next);
+          return "added";
+        } catch {
+          return "failed";
+        } finally {
+          setBusy(false);
+        }
+      },
+      openLibrary: () => runPhotoPick("library"),
+      closePreview: () => setViewing(null),
+    }),
+  );
+
+  const removePicture = (i: number) => {
+    void Haptics.selectionAsync();
+    setPictures((list) => list.filter((_, j) => j !== i));
+    // Keep the preview on the photo you were looking at when an earlier one goes.
+    setViewing((v) => (v !== null && i < v ? v - 1 : v));
+  };
+
+  const thumbStrip =
+    pictures.length > 0 ? (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="always"
+        contentContainerStyle={styles.thumbs}
+      >
+        {pictures.map((p, i) => {
+          const active = viewing === i;
+          return (
+            <View key={p.uri}>
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setViewing(active ? null : i);
+                }}
+                style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}
+                accessibilityRole="button"
+                accessibilityLabel={active ? "Collapse photo" : `View photo ${i + 1}`}
+                accessibilityState={{ expanded: active }}
+              >
+                <Image
+                  source={{ uri: p.uri }}
+                  style={[styles.thumb, { backgroundColor: c.code, borderColor: active ? c.accent : "transparent" }]}
+                  contentFit="cover"
+                />
+              </Pressable>
+              <Pressable
+                onPress={() => removePicture(i)}
+                style={[styles.remove, { backgroundColor: c.text }]}
+                hitSlop={8}
+                accessibilityLabel="Remove photo"
+              >
+                <X size={11} color={c.bg} strokeWidth={3} />
+              </Pressable>
+            </View>
+          );
+        })}
+      </ScrollView>
+    ) : null;
+
+  const stage =
+    viewing !== null && pictures[viewing] ? (
+      <AttachmentStage
+        pictures={pictures}
+        index={viewing}
+        maxHeight={(previewRoom ?? windowHeight * 0.5) - pillHeight - STAGE_GAP}
+        onIndexChange={setViewing}
+        onRemove={removePicture}
+        onClose={() => {
+          void Haptics.selectionAsync();
+          setViewing(null);
+        }}
+      />
+    ) : null;
+
+  const measurePill = (h: number) => {
+    const next = Math.round(h);
+    if (Math.abs(next - pillHeight) >= 1) setPillHeight(next);
   };
 
   const stopVoice = () => {
@@ -221,265 +429,321 @@ export function Composer({
     </Animated.View>
   ) : null;
 
+  // Anchored Liquid Glass popover menu (replaces the disconnected ActionSheetIOS), shared by both modes.
+  const attachMenu = (
+    <Modal
+      visible={attachMenuOpen}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setAttachMenuOpen(false)}
+    >
+      <View style={styles.popoverBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setAttachMenuOpen(false)} />
+        <View style={[styles.popoverAnchor, menuAt]}>
+          <GlassSurface radius={20} style={[styles.popoverCard, { borderColor: c.border }]}>
+            <Pressable
+              onPress={() => runPhotoPick("camera")}
+              style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
+              accessibilityRole="button"
+            >
+              <Camera size={16} color={c.text} strokeWidth={1.95} />
+              <Text style={[styles.popoverLabel, { color: c.text }]}>Camera</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => runPhotoPick("library")}
+              style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
+              accessibilityRole="button"
+            >
+              <ImageIcon size={16} color={c.text} strokeWidth={1.95} />
+              <Text style={[styles.popoverLabel, { color: c.text }]}>Photos</Text>
+            </Pressable>
+
+            {(onNewTask || onNewAgent) && (
+              <>
+                <View style={[styles.popoverSep, { backgroundColor: c.borderSubtle }]} />
+                {onNewTask && (
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setAttachMenuOpen(false);
+                      setTimeout(() => onNewTask(), 120);
+                    }}
+                    style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
+                    accessibilityRole="button"
+                  >
+                    <ListChecks size={16} color={c.text} strokeWidth={1.95} />
+                    <Text style={[styles.popoverLabel, { color: c.text }]}>New task</Text>
+                  </Pressable>
+                )}
+                {onNewAgent && (
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setAttachMenuOpen(false);
+                      setTimeout(() => onNewAgent(), 120);
+                    }}
+                    style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
+                    accessibilityRole="button"
+                  >
+                    <MessageSquarePlus size={16} color={c.text} strokeWidth={1.95} />
+                    <Text style={[styles.popoverLabel, { color: c.text }]}>New thread</Text>
+                  </Pressable>
+                )}
+              </>
+            )}
+
+            {managers.length > 0 && (
+              <>
+                <View style={[styles.popoverSep, { backgroundColor: c.borderSubtle }]} />
+                <Text style={[styles.popoverKicker, { color: c.textSecondary }]}>Managers</Text>
+                <ScrollView
+                  style={{ maxHeight: Math.min(236, windowHeight * 0.3) }}
+                  bounces={managers.length > 4}
+                  showsVerticalScrollIndicator={managers.length > 4}
+                >
+                  {managers.map((m) => (
+                    <Pressable
+                      key={`${m.hostId}|${m.workdeskId}`}
+                      onPress={() => pickManager(m)}
+                      style={({ pressed }) => [styles.managerRow, { opacity: pressed ? 0.68 : 1 }]}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        m.linked ? `Write to ${m.name}, ${STATUS_WORDS[m.status]}` : `Link ${m.name}, not linked`
+                      }
+                    >
+                      <View
+                        style={[
+                          styles.managerDot,
+                          m.linked
+                            ? { backgroundColor: m.status === "online" ? c.green : m.status === "asleep" ? c.amber : c.textMuted }
+                            : { borderWidth: 1.5, borderColor: c.textMuted },
+                        ]}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.managerName, { color: m.linked ? c.text : c.textSecondary }]} numberOfLines={1}>
+                          {m.name}
+                        </Text>
+                        {!!m.hostName && (
+                          <Text style={[styles.managerMeta, { color: c.textSecondary }]} numberOfLines={1}>
+                            {m.hostName}
+                          </Text>
+                        )}
+                      </View>
+                      <Text style={[styles.managerMeta, { color: c.textSecondary }]}>
+                        {m.linked ? STATUS_WORDS[m.status] : "Not linked"}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </>
+            )}
+          </GlassSurface>
+        </View>
+      </View>
+    </Modal>
+  );
+
+  // Say plainly that this one leaves the chat, before it is sent.
+  const addressedHint = addressed ? (
+    <Text style={[styles.caption, { color: c.textSecondary, paddingTop: 2 }]} numberOfLines={1}>
+      Goes to {addressed.manager.name}'s manager · {STATUS_WORDS[addressed.manager.status]}
+    </Text>
+  ) : null;
+
   if (listening) {
     return (
-      <GlassSurface radius={BAR_HEIGHT / 2} style={styles.voiceWrap}>
-        {quoteChip}
-        <View style={[styles.voiceStrip, { backgroundColor: c.surfaceHover, borderColor: c.borderSubtle }]}>
-          <View style={styles.voiceLeft}>
-            <Pulse on>
-              <View style={[styles.voiceDot, { backgroundColor: c.red }]} />
-            </Pulse>
-            <Text style={[styles.voiceLabel, { color: c.text }]}>Listening</Text>
-            <Text style={[styles.voiceHint, { color: c.textSecondary }]} numberOfLines={1}>
-              Speak now
-            </Text>
-          </View>
-          <Pressable
-            onPress={cancelVoice}
-            hitSlop={8}
-            style={({ pressed }) => [styles.cancelVoice, { backgroundColor: pressed ? c.surfaceHover : c.surfaceElevated }]}
-            accessibilityRole="button"
-            accessibilityLabel="Cancel voice"
-          >
-            <X size={13} color={c.textSecondary} strokeWidth={2.4} />
-            <Text style={[styles.cancelVoiceText, { color: c.textSecondary }]}>Cancel</Text>
-          </Pressable>
-        </View>
+      <View style={styles.root}>
+        {stage}
+        <View onLayout={(e) => measurePill(e.nativeEvent.layout.height)}>
+          <GlassSurface radius={BAR_HEIGHT / 2} style={styles.voiceWrap}>
+            {quoteChip}
+            {addressedHint}
+            {thumbStrip}
+            <View style={[styles.voiceStrip, { backgroundColor: c.surfaceHover, borderColor: c.borderSubtle }]}>
+              <View style={styles.voiceLeft}>
+                <Pulse on>
+                  <View style={[styles.voiceDot, { backgroundColor: c.red }]} />
+                </Pulse>
+                <Text style={[styles.voiceLabel, { color: c.text }]}>Listening</Text>
+                <Text style={[styles.voiceHint, { color: c.textSecondary }]} numberOfLines={1}>
+                  Speak now
+                </Text>
+              </View>
+              <Pressable
+                onPress={cancelVoice}
+                hitSlop={8}
+                style={({ pressed }) => [styles.cancelVoice, { backgroundColor: pressed ? c.surfaceHover : c.surfaceElevated }]}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel voice"
+              >
+                <X size={13} color={c.textSecondary} strokeWidth={2.4} />
+                <Text style={[styles.cancelVoiceText, { color: c.textSecondary }]}>Cancel</Text>
+              </Pressable>
+            </View>
 
-        <TextInput
-          ref={inputRef}
-          value={text}
-          onChangeText={setText}
-          placeholder="Listening… tap Stop voice when done"
-          placeholderTextColor={c.textMuted}
-          multiline
-          editable={!disabled}
-          onFocus={() => onFocusChange?.(true)}
-          onBlur={() => onFocusChange?.(false)}
-          style={[styles.voiceInput, { color: c.text }]}
-          accessibilityLabel="Message"
-        />
+            <TextInput
+              ref={inputRef}
+              value={text}
+              onChangeText={setText}
+              placeholder="Listening… tap Stop voice when done"
+              placeholderTextColor={c.textMuted}
+              multiline
+              editable={!disabled}
+              onFocus={() => onFocusChange?.(true)}
+              onBlur={() => onFocusChange?.(false)}
+              style={[styles.voiceInput, { color: c.text }]}
+              accessibilityLabel="Message"
+            />
 
-        <View style={styles.voiceBar}>
-          <Pressable
-            onPress={attach}
-            disabled={disabled || busy}
-            hitSlop={8}
-            style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.surfaceHover : "transparent" }]}
-            accessibilityLabel="Add a photo, task or agent"
-          >
-            {busy ? <ImagePlus size={18} color={c.textMuted} /> : <Plus size={20} color={c.textSecondary} />}
-          </Pressable>
-          <View style={{ flex: 1 }} />
-          <Pressable
-            onPress={stopVoice}
-            disabled={disabled}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.stopVoicePill,
-              { backgroundColor: c.surfaceHover, borderColor: c.border, opacity: pressed ? 0.78 : 1 },
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Stop voice"
-          >
-            <Square size={10} color={c.text} fill={c.text} />
-            <Text style={[styles.stopVoiceText, { color: c.text }]}>Stop voice</Text>
-          </Pressable>
-          <Pressable
-            onPress={send}
-            disabled={!canSend}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.primaryOrb,
-              { backgroundColor: canSend ? c.accent : c.surfaceHover, opacity: pressed ? 0.8 : 1 },
-            ]}
-            accessibilityLabel="Send"
-          >
-            <ArrowUp size={18} color={canSend ? c.accentForeground : c.textMuted} strokeWidth={2.4} />
-          </Pressable>
+            <View style={styles.voiceBar}>
+              <Pressable
+                ref={attachRef}
+                onPress={attach}
+                disabled={disabled || busy}
+                hitSlop={8}
+                style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.surfaceHover : "transparent" }]}
+                accessibilityLabel="Add a photo, task, agent or manager"
+              >
+                {busy ? <ImagePlus size={18} color={c.textMuted} /> : <Plus size={20} color={c.textSecondary} />}
+              </Pressable>
+              <View style={{ flex: 1 }} />
+              <Pressable
+                onPress={stopVoice}
+                disabled={disabled}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.stopVoicePill,
+                  { backgroundColor: c.surfaceHover, borderColor: c.border, opacity: pressed ? 0.78 : 1 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Stop voice"
+              >
+                <Square size={10} color={c.text} fill={c.text} />
+                <Text style={[styles.stopVoiceText, { color: c.text }]}>Stop voice</Text>
+              </Pressable>
+              <Pressable
+                onPress={send}
+                disabled={!canSend}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.primaryOrb,
+                  { backgroundColor: canSend ? c.accent : c.surfaceHover, opacity: pressed ? 0.8 : 1 },
+                ]}
+                accessibilityLabel="Send"
+              >
+                <ArrowUp size={18} color={canSend ? c.accentForeground : c.textMuted} strokeWidth={2.4} />
+              </Pressable>
+            </View>
+            {busy && <Text style={[styles.caption, { color: c.textMuted }]}>Getting the photo ready…</Text>}
+          </GlassSurface>
         </View>
-      </GlassSurface>
+        {attachMenu}
+      </View>
     );
   }
 
   return (
-    <GlassSurface radius={BAR_HEIGHT / 2} interactive style={styles.pillWrap}>
-      {quoteChip}
-      {pictures.length > 0 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbs}>
-          {pictures.map((p, i) => (
-            <View key={p.uri}>
-              <Image source={{ uri: p.uri }} style={[styles.thumb, { backgroundColor: c.code }]} contentFit="cover" />
-              <Pressable
-                onPress={() => setPictures((list) => list.filter((_, j) => j !== i))}
-                style={[styles.remove, { backgroundColor: c.text }]}
-                hitSlop={8}
-                accessibilityLabel="Remove photo"
-              >
-                <X size={11} color={c.bg} strokeWidth={3} />
-              </Pressable>
-            </View>
-          ))}
-        </ScrollView>
-      )}
+    <View style={styles.root}>
+      {stage}
+      <View onLayout={(e) => measurePill(e.nativeEvent.layout.height)}>
+        <GlassSurface radius={BAR_HEIGHT / 2} interactive style={styles.pillWrap}>
+          {quoteChip}
+          {addressedHint}
+          {thumbStrip}
 
-      <View style={styles.singleRow}>
-        <Pressable
-          ref={attachRef}
-          onPress={attach}
-          disabled={disabled || busy}
-          hitSlop={8}
-          style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.accentSoft : "transparent" }]}
-          accessibilityLabel="Add a photo, task or agent"
-        >
-          {busy ? <ImagePlus size={18} color={c.textMuted} /> : <Plus size={22} color={c.textSecondary} />}
-        </Pressable>
-
-        <View style={styles.inputWrap}>
-          {text.length === 0 && (
-            <Text
-              pointerEvents="none"
-              numberOfLines={1}
-              ellipsizeMode="tail"
-              style={[styles.placeholderOverlay, { color: c.textMuted }]}
+          <View style={styles.singleRow}>
+            <Pressable
+              ref={attachRef}
+              onPress={attach}
+              disabled={disabled || busy}
+              hitSlop={8}
+              style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.accentSoft : "transparent" }]}
+              accessibilityLabel="Add a photo, task, agent or manager"
             >
-              {compact ? "Message" : quote ? "Reply" : placeholder}
-            </Text>
-          )}
-          <TextInput
-            ref={inputRef}
-            value={text}
-            onChangeText={setText}
-            placeholder=""
-            multiline
-            scrollEnabled={text.length > 0}
-            editable={!disabled}
-            onFocus={() => onFocusChange?.(true)}
-            onBlur={() => onFocusChange?.(false)}
-            style={[styles.rowInput, text.length === 0 && styles.rowInputEmpty, { color: c.text }]}
-            accessibilityLabel="Message"
-          />
-        </View>
+              {busy ? <ImagePlus size={18} color={c.textMuted} /> : <Plus size={22} color={c.textSecondary} />}
+            </Pressable>
 
-        {(canSend || running) && (
-          <Pressable
-            onPress={startVoice}
-            disabled={disabled}
-            hitSlop={8}
-            style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.accentSoft : "transparent" }]}
-            accessibilityLabel="Dictate"
-          >
-            <Mic size={19} color={c.textSecondary} />
-          </Pressable>
-        )}
-
-        {canSend ? (
-          <Pressable
-            onPress={send}
-            hitSlop={8}
-            style={({ pressed }) => [styles.primaryOrb, { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
-            accessibilityLabel="Send"
-          >
-            <ArrowUp size={18} color={c.accentForeground} strokeWidth={2.5} />
-          </Pressable>
-        ) : running ? (
-          <Pressable
-            onPress={onStop}
-            hitSlop={8}
-            style={({ pressed }) => [styles.primaryOrb, { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
-            accessibilityLabel="Stop"
-          >
-            <Square size={12} color={c.accentForeground} fill={c.accentForeground} />
-          </Pressable>
-        ) : (
-          <Pressable
-            onPress={startVoice}
-            disabled={disabled}
-            hitSlop={8}
-            style={({ pressed }) => [styles.primaryOrb, { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
-            accessibilityLabel="Dictate"
-          >
-            <Mic size={18} color={c.accentForeground} strokeWidth={2.2} />
-          </Pressable>
-        )}
-      </View>
-
-      {busy && <Text style={[styles.caption, { color: c.textMuted }]}>Getting the photo ready…</Text>}
-
-      {/* Anchored Liquid Glass + Popover Menu (replaces disconnected ActionSheetIOS) */}
-      <Modal
-        visible={attachMenuOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setAttachMenuOpen(false)}
-      >
-        <View style={styles.popoverBackdrop}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setAttachMenuOpen(false)} />
-          <View style={[styles.popoverAnchor, menuAt]}>
-            <GlassSurface radius={20} style={[styles.popoverCard, { borderColor: c.border }]}>
-              <Pressable
-                onPress={() => runPhotoPick("camera")}
-                style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
-                accessibilityRole="button"
-              >
-                <Camera size={16} color={c.text} strokeWidth={1.95} />
-                <Text style={[styles.popoverLabel, { color: c.text }]}>Camera</Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => runPhotoPick("library")}
-                style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
-                accessibilityRole="button"
-              >
-                <ImageIcon size={16} color={c.text} strokeWidth={1.95} />
-                <Text style={[styles.popoverLabel, { color: c.text }]}>Photos</Text>
-              </Pressable>
-
-              {(onNewTask || onNewAgent) && (
-                <>
-                  <View style={[styles.popoverSep, { backgroundColor: c.borderSubtle }]} />
-                  {onNewTask && (
-                    <Pressable
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        setAttachMenuOpen(false);
-                        setTimeout(() => onNewTask(), 120);
-                      }}
-                      style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
-                      accessibilityRole="button"
-                    >
-                      <ListChecks size={16} color={c.text} strokeWidth={1.95} />
-                      <Text style={[styles.popoverLabel, { color: c.text }]}>New task</Text>
-                    </Pressable>
-                  )}
-                  {onNewAgent && (
-                    <Pressable
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        setAttachMenuOpen(false);
-                        setTimeout(() => onNewAgent(), 120);
-                      }}
-                      style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
-                      accessibilityRole="button"
-                    >
-                      <Bot size={16} color={c.text} strokeWidth={1.95} />
-                      <Text style={[styles.popoverLabel, { color: c.text }]}>New agent</Text>
-                    </Pressable>
-                  )}
-                </>
+            <View style={styles.inputWrap}>
+              {text.length === 0 && (
+                <Text
+                  pointerEvents="none"
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={[styles.placeholderOverlay, { color: c.textMuted }]}
+                >
+                  {compact ? "Message" : quote ? "Reply" : placeholder}
+                </Text>
               )}
-            </GlassSurface>
+              <TextInput
+                ref={inputRef}
+                value={text}
+                onChangeText={setText}
+                placeholder=""
+                multiline
+                scrollEnabled={text.length > 0}
+                editable={!disabled}
+                onFocus={() => onFocusChange?.(true)}
+                onBlur={() => onFocusChange?.(false)}
+                style={[styles.rowInput, text.length === 0 && styles.rowInputEmpty, { color: c.text }]}
+                accessibilityLabel="Message"
+              />
+            </View>
+
+            {(canSend || running) && (
+              <Pressable
+                onPress={startVoice}
+                disabled={disabled}
+                hitSlop={8}
+                style={({ pressed }) => [styles.iconBtn, { backgroundColor: pressed ? c.accentSoft : "transparent" }]}
+                accessibilityLabel="Dictate"
+              >
+                <Mic size={19} color={c.textSecondary} />
+              </Pressable>
+            )}
+
+            {canSend ? (
+              <Pressable
+                onPress={send}
+                hitSlop={8}
+                style={({ pressed }) => [styles.primaryOrb, { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
+                accessibilityLabel="Send"
+              >
+                <ArrowUp size={18} color={c.accentForeground} strokeWidth={2.5} />
+              </Pressable>
+            ) : running ? (
+              <Pressable
+                onPress={onStop}
+                hitSlop={8}
+                style={({ pressed }) => [styles.primaryOrb, { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
+                accessibilityLabel="Stop"
+              >
+                <Square size={12} color={c.accentForeground} fill={c.accentForeground} />
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={startVoice}
+                disabled={disabled}
+                hitSlop={8}
+                style={({ pressed }) => [styles.primaryOrb, { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
+                accessibilityLabel="Dictate"
+              >
+                <Mic size={18} color={c.accentForeground} strokeWidth={2.2} />
+              </Pressable>
+            )}
           </View>
-        </View>
-      </Modal>
-    </GlassSurface>
+
+          {busy && <Text style={[styles.caption, { color: c.textMuted }]}>Getting the photo ready…</Text>}
+        </GlassSurface>
+      </View>
+      {attachMenu}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1, gap: STAGE_GAP },
   pillWrap: {
-    flex: 1,
     padding: PAD,
     gap: 6,
   },
@@ -543,7 +807,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   voiceWrap: {
-    flex: 1,
     paddingTop: 10,
     paddingHorizontal: 12,
     paddingBottom: 9,
@@ -595,7 +858,7 @@ const styles = StyleSheet.create({
   },
   stopVoiceText: { fontSize: type.caption, fontWeight: "700" },
   thumbs: { gap: 8, paddingHorizontal: 6, paddingTop: 4, paddingBottom: 2 },
-  thumb: { width: 60, height: 60, borderRadius: 13, borderCurve: "continuous" },
+  thumb: { width: 60, height: 60, borderRadius: 13, borderCurve: "continuous", borderWidth: 2 },
   remove: { position: "absolute", top: -5, right: -5, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   caption: { fontSize: type.caption, paddingHorizontal: 8, paddingBottom: 2 },
   popoverBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.22)" },
@@ -617,5 +880,17 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
   },
   popoverLabel: { fontSize: 15, fontWeight: "600", letterSpacing: -0.15 },
+  popoverKicker: { fontSize: 12, fontWeight: "600", paddingHorizontal: 15, paddingTop: 6, paddingBottom: 3 },
+  managerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    width: 262,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+  },
+  managerDot: { width: 8, height: 8, borderRadius: 4, marginHorizontal: 4 },
+  managerName: { fontSize: 15, fontWeight: "600", letterSpacing: -0.15 },
+  managerMeta: { fontSize: 12, fontWeight: "500" },
   popoverSep: { height: StyleSheet.hairlineWidth, marginHorizontal: 12, marginVertical: 3 },
 });

@@ -11,6 +11,7 @@ import { macLink, pushSandbox } from "../link/app";
 import { buildDevPreviewState } from "../link/devPreview";
 import { UpdateToast } from "../ui/UpdateToast";
 import { DevicesSheet } from "../ui/workdesk/DevicesSheet";
+import { GlassesHost } from "../ui/voice/GlassesHost";
 import { useTheme } from "../ui/theme";
 import { startUpdatesAutoCheck } from "../updates";
 
@@ -119,10 +120,12 @@ export default function Root() {
             <Stack.Screen name="index" />
             <Stack.Screen name="pair" options={{ presentation: "modal" }} />
             <Stack.Screen name="settings" options={{ presentation: "modal" }} />
+            <Stack.Screen name="concierge" options={{ presentation: "modal" }} />
             <Stack.Screen name="chat/[id]" />
           </Stack>
           <UpdateToast />
           <DevicesSheet />
+          <GlassesHost />
         </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

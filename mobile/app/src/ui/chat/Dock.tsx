@@ -2,6 +2,7 @@ import * as Haptics from "expo-haptics";
 import * as Speech from "expo-speech";
 import {
   ArrowUp,
+  ArrowUpRight,
   Bot,
   Check,
   ChevronDown,
@@ -23,7 +24,6 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   Easing,
   Extrapolation,
-  FadeIn,
   interpolate,
   runOnJS,
   useAnimatedStyle,
@@ -31,11 +31,13 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
-import type { MobileActivity, MobileApprovalAsk, MobileAsk, MobileQuestionAsk } from "../../../../../shared/mobile-protocol";
+import type { MobileActivity, MobileAgent, MobileApprovalAsk, MobileAsk, MobileQuestionAsk, MobileThread } from "../../../../../shared/mobile-protocol";
+import { isFinished, isTerminalThread, isWaiting, isWorking, terminalActivityOf } from "../../chat/threadInboxModel";
 import { macLink } from "../../link/app";
 import { RISK_LABEL } from "../../link/words";
+import { AgentLogo, AgentOrbit } from "../AgentLogo";
 import { GlassSurface, squircle } from "../Glass";
-import { type, useTheme } from "../theme";
+import { cleanManagerName, type, useTheme } from "../theme";
 import { useDictation } from "../useDictation";
 
 export type TrayMode = "closed" | "activity" | "ask";
@@ -57,23 +59,29 @@ const TRAY_CLOSE_EASE = { duration: 185, easing: Easing.out(Easing.cubic) };
 export function Dock({
   asks,
   activity,
+  workers = [],
   attached = false,
   trayMode,
   onTrayModeChange,
   onAskInputFocusChange,
   onOpenTask,
+  onOpenWorker,
   maxTrayHeight = 320,
   keyboardOpen = false,
 }: {
   asks: readonly MobileAsk[];
   activity: MobileActivity | null;
+  /** Spawned worker threads belonging to this chat (direct or nested via parentTerminalId). */
+  workers?: readonly MobileThread[];
   /** When true, the collapsed lip and expanded trays attach flush onto the top edge of the composer pill. */
   attached?: boolean;
   trayMode: TrayMode;
   onTrayModeChange: (next: TrayMode) => void;
   onAskInputFocusChange?: (focused: boolean) => void;
   /** Opens a task row directly in the Workdesk Task Detail sheet. */
-  onOpenTask?: (taskId: string) => void;
+  onOpenTask?: (taskId: string, column?: MobileActivity["tasks"][number]["column"]) => void;
+  /** Jumps straight to a spawned worker's thread. */
+  onOpenWorker?: (terminalId: string) => void;
   /** Dynamic height budget computed from windowHeight - keyboardHeight - headerClearance. */
   maxTrayHeight?: number;
   keyboardOpen?: boolean;
@@ -81,7 +89,9 @@ export function Dock({
   const [index, setIndex] = useState(0);
   const i = Math.min(index, Math.max(0, asks.length - 1));
   const ask = asks[i];
-  const hasActivity = !!activity && (activity.jobs.length > 0 || (activity.plan?.length ?? 0) > 0 || activity.tasks.length > 0);
+  const hasActivity =
+    workers.length > 0 ||
+    (!!activity && (activity.jobs.length > 0 || (activity.plan?.length ?? 0) > 0 || activity.tasks.length > 0));
 
   if (!ask && !hasActivity) return null;
 
@@ -92,21 +102,12 @@ export function Dock({
     onTrayModeChange("closed");
   };
 
-  // Expanded Question or Approval card (attached flush to composer at rest; floating card above keyboard when typing in "Other").
+  // Expanded Question or Approval card: floats cleanly as frosted Liquid Glass over the chat above the composer.
   if (showExpandedAsk && ask) {
-    const askAttached = attached && !keyboardOpen;
     return (
-      <View
-        style={[
-          styles.dock,
-          askAttached ? styles.dockAttached : keyboardOpen ? styles.dockCompactBottom : undefined,
-        ]}
-      >
+      <View style={styles.dock}>
         <SwipeToCollapse onCollapse={collapse}>
-          <Animated.View
-            key={`${ask.terminalId}:${ask.requestId}`}
-            entering={FadeIn.duration(140)}
-          >
+          <View key={`${ask.terminalId}:${ask.requestId}`}>
             {ask.kind === "approval" ? (
               <ApprovalCard
                 ask={ask}
@@ -115,7 +116,6 @@ export function Dock({
                 onPrev={i > 0 ? () => setIndex(i - 1) : undefined}
                 onNext={i < asks.length - 1 ? () => setIndex(i + 1) : undefined}
                 onCollapse={collapse}
-                attached={askAttached}
               />
             ) : (
               <QuestionCard
@@ -128,22 +128,22 @@ export function Dock({
                 onInputFocusChange={onAskInputFocusChange}
                 maxBodyHeight={Math.max(120, maxTrayHeight - 104)}
                 keyboardOpen={keyboardOpen}
-                attached={askAttached}
               />
             )}
-          </Animated.View>
+          </View>
         </SwipeToCollapse>
       </View>
     );
   }
 
-  // Unified lip + expandable Activity tray (one mounted surface — rigidly locked to Composer during keyboard motion).
+  // Unified Liquid Glass lip + expandable Activity/Workers tray floating over the chat above the composer.
   return (
-    <View style={[styles.dock, attached && styles.dockAttached]}>
+    <View style={styles.dock}>
       <UnifiedLipAndActivity
         ask={ask ?? null}
         asksCount={asks.length}
         activity={hasActivity ? activity : null}
+        workers={workers}
         attached={attached}
         expanded={trayMode === "activity" && hasActivity}
         maxListHeight={Math.max(116, Math.min(268, maxTrayHeight - 52))}
@@ -162,6 +162,7 @@ export function Dock({
           }
         }}
         onOpenTask={onOpenTask}
+        onOpenWorker={onOpenWorker}
         onCollapse={collapse}
       />
     </View>
@@ -233,23 +234,27 @@ function UnifiedLipAndActivity({
   ask,
   asksCount,
   activity,
+  workers,
   attached,
   expanded,
   maxListHeight,
   onOpenAsk,
   onToggleActivity,
   onOpenTask,
+  onOpenWorker,
   onCollapse,
 }: {
   ask: MobileAsk | null;
   asksCount: number;
   activity: MobileActivity | null;
+  workers: readonly MobileThread[];
   attached: boolean;
   expanded: boolean;
   maxListHeight: number;
   onOpenAsk: () => void;
   onToggleActivity: () => void;
-  onOpenTask?: (taskId: string) => void;
+  onOpenTask?: (taskId: string, column?: MobileActivity["tasks"][number]["column"]) => void;
+  onOpenWorker?: (terminalId: string) => void;
   onCollapse: () => void;
 }) {
   const { c, dark } = useTheme();
@@ -271,12 +276,41 @@ function UnifiedLipAndActivity({
   const running = activity ? activity.jobs.filter((j) => j.state === "running") : [];
   const plan = activity?.plan ?? [];
   const done = plan.filter((s) => s.status === "done").length;
+  const waitingWorkers = workers.filter((w) => w.openAsks > 0 || isWaiting(w));
+  const workingWorkers = workers.filter((w) => isWorking(w));
+  const activeWorkers = waitingWorkers.length > 0 ? waitingWorkers : workingWorkers;
+  const activeWorkerTypes = [...new Set(activeWorkers.map((w) => w.agent))].slice(0, 3);
+  const allWorkerTypes = [...new Set(workers.map((w) => w.agent))].slice(0, 3);
+
+  const singleRunningWorkerOnly =
+    workingWorkers.length === 1 &&
+    workers.length === 1 &&
+    waitingWorkers.length === 0 &&
+    plan.length === 0 &&
+    running.length === 0 &&
+    (activity?.tasks.length ?? 0) === 0;
+
+  const workerBit =
+    waitingWorkers.length > 0
+      ? `${waitingWorkers.length} ${waitingWorkers.length === 1 ? "needs you" : "need you"}`
+      : singleRunningWorkerOnly
+        ? `${cleanManagerName(workingWorkers[0].name)} · working`
+        : workingWorkers.length > 0
+          ? `${workingWorkers.length} working`
+          : workers.length > 0
+            ? `${workers.length} ${workers.length === 1 ? "worker" : "workers"}`
+            : null;
 
   const activityBits = [
     plan.length ? `Plan ${done} of ${plan.length}` : null,
+    workerBit,
     running.length ? `${running.length} running` : activity && activity.jobs.length ? `${activity.jobs.length} finished` : null,
     activity && activity.tasks.length ? `${activity.tasks.length} ${activity.tasks.length === 1 ? "task" : "tasks"}` : null,
   ].filter(Boolean);
+
+  const hasLiveWork = running.length > 0 || workingWorkers.length > 0;
+  const hasWaitingWorker = waitingWorkers.length > 0;
+  const hasBodyContent = !!activity || workers.length > 0;
 
   const showingAskHeader = !!ask && !expanded;
   const askLabel = ask
@@ -289,15 +323,18 @@ function UnifiedLipAndActivity({
         : "Question waiting · Tap to answer"
     : "";
 
-  const attachedBoxStyle = useAnimatedStyle(() => {
+  const glassOuterStyle = useAnimatedStyle(() => {
     const p = openProgress.value;
-    const radius = interpolate(p, [0, 1], [14, 20], Extrapolation.CLAMP);
     return {
-      marginHorizontal: interpolate(p, [0, 1], [20, 14], Extrapolation.CLAMP),
-      borderTopLeftRadius: radius,
-      borderTopRightRadius: radius,
-      paddingTop: interpolate(p, [0, 1], [7.5, 6], Extrapolation.CLAMP),
-      paddingBottom: interpolate(p, [0, 1], [7.5, 10], Extrapolation.CLAMP),
+      marginHorizontal: attached ? interpolate(p, [0, 1], [10, 0], Extrapolation.CLAMP) : 0,
+    };
+  });
+
+  const glassInnerPadStyle = useAnimatedStyle(() => {
+    const p = openProgress.value;
+    return {
+      paddingTop: interpolate(p, [0, 1], [8, 6], Extrapolation.CLAMP),
+      paddingBottom: interpolate(p, [0, 1], [8, 10], Extrapolation.CLAMP),
     };
   });
 
@@ -340,15 +377,45 @@ function UnifiedLipAndActivity({
       >
         {showingAskHeader ? (
           <View style={[styles.askDot, { backgroundColor: c.amber }]} />
-        ) : running.length ? (
+        ) : hasWaitingWorker ? (
+          activeWorkerTypes.length === 1 ? (
+            <AgentOrbit agent={activeWorkerTypes[0]} size={20} still tileColor={c.amber} />
+          ) : (
+            <View style={styles.lipLogos}>
+              <View style={[styles.askDot, { backgroundColor: c.amber }]} />
+              {activeWorkerTypes.map((agent) => (
+                <AgentLogo key={agent} agent={agent} size={13.5} />
+              ))}
+            </View>
+          )
+        ) : workingWorkers.length > 0 ? (
+          activeWorkerTypes.length === 1 ? (
+            <AgentOrbit agent={activeWorkerTypes[0]} size={20} active />
+          ) : (
+            <View style={styles.lipLogos}>
+              {activeWorkerTypes.map((agent) => (
+                <AgentLogo key={agent} agent={agent} size={13.5} />
+              ))}
+            </View>
+          )
+        ) : running.length > 0 ? (
           <Waves size={13.5} color={c.green} />
+        ) : allWorkerTypes.length > 0 ? (
+          <View style={[styles.lipLogos, { opacity: 0.72 }]}>
+            {allWorkerTypes.map((agent) => (
+              <AgentLogo key={agent} agent={agent} size={13.5} />
+            ))}
+          </View>
         ) : (
           <ListChecks size={13.5} color={c.textSecondary} />
         )}
         <Text
           style={[
             styles.activityText,
-            { color: showingAskHeader ? c.text : c.textSecondary, fontWeight: showingAskHeader ? "600" : "500" },
+            {
+              color: showingAskHeader || hasWaitingWorker || hasLiveWork ? c.text : c.textSecondary,
+              fontWeight: showingAskHeader || hasWaitingWorker ? "600" : "500",
+            },
           ]}
           numberOfLines={1}
         >
@@ -370,7 +437,9 @@ function UnifiedLipAndActivity({
             accessibilityLabel="Open activity details"
           >
             <Text style={[styles.lipChipText, { color: c.textMuted }]} numberOfLines={1}>
-              {plan.length ? `${done}/${plan.length}` : `${running.length || activity?.jobs.length || activity?.tasks.length}`}
+              {plan.length
+                ? `${done}/${plan.length}`
+                : `${workingWorkers.length || running.length || workers.length || activity?.jobs.length || activity?.tasks.length}`}
             </Text>
           </Pressable>
         )}
@@ -395,11 +464,21 @@ function UnifiedLipAndActivity({
       </Pressable>
 
       {/* `expanded` too: a close that finishes late must not empty a tray that has reopened. */}
-      {activity && (expanded || bodyMounted) && (
-        <Animated.View style={[{ overflow: "hidden" }, bodyStyle]}>
+      {hasBodyContent && (expanded || bodyMounted) && (
+        <Animated.View
+          style={[
+            {
+              overflow: "hidden",
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: dark ? "rgba(255,255,255,0.09)" : "rgba(0,0,0,0.07)",
+              marginTop: 8,
+            },
+            bodyStyle,
+          ]}
+        >
           <ScrollView
             style={{ maxHeight: maxListHeight }}
-            contentContainerStyle={{ gap: 10, paddingTop: 10, paddingBottom: 10 }}
+            contentContainerStyle={{ gap: 10, paddingTop: 9, paddingBottom: 8 }}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             onContentSizeChange={(_w, h) => {
@@ -430,7 +509,82 @@ function UnifiedLipAndActivity({
                 ))}
               </View>
             )}
-            {activity.jobs.map((j) => {
+            {workers.length > 0 && (
+              <View style={styles.sectionGroup}>
+                <View style={styles.groupHead}>
+                  <Text style={[styles.groupHeadTitle, { color: c.textMuted }]}>WORKERS</Text>
+                  <Text style={[styles.groupHeadCount, { color: c.textFaint }]}>{workers.length}</Text>
+                </View>
+                {workers.map((w) => {
+                  const wWaiting = w.openAsks > 0 || isWaiting(w);
+                  const wWorking = isWorking(w);
+                  const wActive = wWaiting || wWorking;
+                  const wActivity = terminalActivityOf(w);
+                  const wDone = isFinished(w);
+                  const statusWord = wWaiting
+                    ? "needs you"
+                    : wWorking
+                      ? w.terminalTool
+                        ? `working · ${w.terminalTool}`
+                        : "working"
+                      : wDone
+                        ? "finished"
+                        : wActivity === "idle" || !isTerminalThread(w)
+                          ? "idle"
+                          : "terminal";
+                  const statusColor = wWaiting ? c.amberInk : wWorking ? c.greenInk : c.textMuted;
+                  return (
+                    <Pressable
+                      key={`worker:${w.terminalId}`}
+                      onPress={() => {
+                        if (!onOpenWorker) return;
+                        void Haptics.selectionAsync();
+                        onCollapse();
+                        onOpenWorker(w.terminalId);
+                      }}
+                      disabled={!onOpenWorker}
+                      style={({ pressed }) => [
+                        styles.workerRow,
+                        { opacity: pressed ? 0.45 : wActive ? 1 : 0.56 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${cleanManagerName(w.name)}, ${workerProviderName(w.agent)}, ${statusWord}`}
+                    >
+                      <View style={styles.workerOrbitSlot}>
+                        {wWorking ? (
+                          <AgentOrbit agent={w.agent} size={28} active />
+                        ) : wWaiting ? (
+                          <AgentOrbit agent={w.agent} size={28} still tileColor={c.amber} />
+                        ) : (
+                          <AgentLogo agent={w.agent} size={17} />
+                        )}
+                      </View>
+                      <View style={{ flex: 1, gap: 1 }}>
+                        <Text style={[styles.workerName, { color: c.text }]} numberOfLines={1}>
+                          {cleanManagerName(w.name)}
+                        </Text>
+                        <Text style={styles.workerMeta} numberOfLines={1}>
+                          <Text style={[styles.caption, { color: c.textMuted }]}>
+                            {workerProviderName(w.agent)}
+                          </Text>
+                          <Text style={[styles.caption, { color: c.textFaint }]}>{" · "}</Text>
+                          <Text
+                            style={[
+                              styles.caption,
+                              { color: statusColor, fontWeight: wActive ? "600" : "400" },
+                            ]}
+                          >
+                            {statusWord}
+                          </Text>
+                        </Text>
+                      </View>
+                      {onOpenWorker && <ArrowUpRight size={15} color={c.textMuted} />}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+            {(activity?.jobs ?? []).map((j) => {
               const Icon = j.kind === "agent" || j.kind === "workflow" ? Bot : Terminal;
               return (
                 <View key={j.id} style={styles.job}>
@@ -450,14 +604,14 @@ function UnifiedLipAndActivity({
                 </View>
               );
             })}
-            {activity.tasks.map((t) => (
+            {(activity?.tasks ?? []).map((t) => (
               <Pressable
                 key={t.id}
                 onPress={() => {
                   if (!onOpenTask) return;
                   void Haptics.selectionAsync();
                   onCollapse();
-                  onOpenTask(t.id);
+                  onOpenTask(t.id, t.column);
                 }}
                 disabled={!onOpenTask}
                 style={({ pressed }) => [styles.job, { opacity: pressed ? 0.68 : 1, alignItems: "center" }]}
@@ -487,30 +641,21 @@ function UnifiedLipAndActivity({
     </>
   );
 
-  if (attached) {
-    return (
-      <SwipeToCollapse enabled={expanded} onCollapse={onCollapse}>
-        <Animated.View
-          style={[
-            styles.activityAttachedBase,
-            {
-              backgroundColor: dark ? "#141417" : "#ebebf0",
-              borderColor: dark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.09)",
-            },
-            attachedBoxStyle,
-          ]}
-        >
-          {inner}
-        </Animated.View>
-      </SwipeToCollapse>
-    );
-  }
+  const trayTint = expanded
+    ? dark
+      ? "rgba(14, 14, 18, 0.42)"
+      : "rgba(255, 255, 255, 0.52)"
+    : undefined;
 
   return (
     <SwipeToCollapse enabled={expanded} onCollapse={onCollapse}>
-      <GlassSurface radius={16} style={styles.activity}>
-        {inner}
-      </GlassSurface>
+      <Animated.View style={glassOuterStyle}>
+        <GlassSurface radius={20} effect="regular" tintColor={trayTint} style={styles.activityGlass}>
+          <Animated.View style={[styles.activityInner, glassInnerPadStyle]}>
+            {inner}
+          </Animated.View>
+        </GlassSurface>
+      </Animated.View>
     </SwipeToCollapse>
   );
 }
@@ -534,45 +679,21 @@ function Pager({ label, onPrev, onNext }: { label: string; onPrev?: () => void; 
 
 function Card({
   children,
-  attached = false,
 }: {
   children: React.ReactNode;
-  attached?: boolean;
 }) {
   const { dark } = useTheme();
-  const bg = dark ? "#141417" : "#f1f1f5";
-  const borderColor = dark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.09)";
-
-  if (attached) {
-    return (
-      <View
-        style={[
-          styles.cardAttached,
-          {
-            backgroundColor: bg,
-            borderColor,
-          },
-        ]}
-      >
-        {children}
-      </View>
-    );
-  }
-
+  // Never wrap native iOS 26 GlassView in an opacity FadeIn: animating parent opacity
+  // drops UIGlassEffect's backdrop. Subtle native tint keeps options crisp over chat text.
   return (
-    <View
-      style={[
-        styles.cardFloating,
-        squircle(22),
-        {
-          backgroundColor: bg,
-          borderColor,
-        },
-        !dark && { shadowColor: "#000", shadowOpacity: 0.08, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
-      ]}
+    <GlassSurface
+      radius={24}
+      effect="regular"
+      tintColor={dark ? "rgba(14, 14, 18, 0.50)" : "rgba(252, 252, 255, 0.62)"}
+      style={styles.cardGlass}
     >
       {children}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -639,14 +760,15 @@ function Button({
   icon?: React.ReactNode;
   disabled?: boolean;
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const secondaryBg = dark ? "rgba(255,255,255,0.11)" : "rgba(0,0,0,0.065)";
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: primary ? c.accent : c.surfaceHover, opacity: disabled ? 0.45 : pressed ? 0.8 : 1 },
+        { backgroundColor: primary ? c.accent : secondaryBg, opacity: disabled ? 0.45 : pressed ? 0.8 : 1 },
       ]}
       accessibilityRole="button"
     >
@@ -665,7 +787,6 @@ function ApprovalCard({
   onPrev,
   onNext,
   onCollapse,
-  attached = false,
 }: {
   ask: MobileApprovalAsk;
   asksCount: number;
@@ -673,9 +794,8 @@ function ApprovalCard({
   onPrev?: () => void;
   onNext?: () => void;
   onCollapse: () => void;
-  attached?: boolean;
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const link = macLink();
   const [showDetail, setShowDetail] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -692,7 +812,7 @@ function ApprovalCard({
     }
   };
   return (
-    <Card attached={attached}>
+    <Card>
       <CardHeader
         kicker={ask.risk ? RISK_LABEL[ask.risk] : `Wants to use ${ask.toolName}`}
         kickerColor={ask.risk ? c.textSecondary : c.textMuted}
@@ -706,7 +826,13 @@ function ApprovalCard({
       <Text style={[styles.title, { color: c.text }]}>{ask.readBack}</Text>
       {!!ask.detail && (
         <Pressable onPress={() => setShowDetail(!showDetail)} hitSlop={4}>
-          <Text style={[styles.detail, { backgroundColor: c.code, color: c.textSecondary }]} numberOfLines={showDetail ? 12 : 2}>
+          <Text
+            style={[
+              styles.detail,
+              { backgroundColor: dark ? "rgba(0,0,0,0.28)" : "rgba(0,0,0,0.055)", color: c.textSecondary },
+            ]}
+            numberOfLines={showDetail ? 12 : 2}
+          >
             {ask.detail}
           </Text>
         </Pressable>
@@ -824,7 +950,6 @@ function QuestionCard({
   onInputFocusChange,
   maxBodyHeight,
   keyboardOpen,
-  attached = false,
 }: {
   ask: MobileQuestionAsk;
   asksCount: number;
@@ -835,7 +960,6 @@ function QuestionCard({
   onInputFocusChange?: (focused: boolean) => void;
   maxBodyHeight: number;
   keyboardOpen: boolean;
-  attached?: boolean;
 }) {
   const { c, dark } = useTheme();
   const link = macLink();
@@ -857,7 +981,7 @@ function QuestionCard({
 
   if (ask.secret) {
     return (
-      <Card attached={attached}>
+      <Card>
         <CardHeader
           kicker="Question"
           kickerColor={c.textMuted}
@@ -950,7 +1074,7 @@ function QuestionCard({
   const canSendInline = isSingle && stepReady;
 
   return (
-    <Card attached={attached}>
+    <Card>
       <CardHeader
         kicker={total > 1 ? `Question ${safeStep + 1} of ${total}` : q.header || "Question"}
         kickerColor={c.textMuted}
@@ -1027,11 +1151,11 @@ function QuestionCard({
                     borderColor: on ? c.accent : c.borderSubtle,
                     backgroundColor: on
                       ? dark
-                        ? "rgba(255,255,255,0.12)"
-                        : "rgba(0,0,0,0.07)"
+                        ? "rgba(255,255,255,0.16)"
+                        : "rgba(0,0,0,0.08)"
                       : dark
-                        ? "rgba(255,255,255,0.045)"
-                        : "#ffffff",
+                        ? "rgba(255,255,255,0.06)"
+                        : "rgba(255,255,255,0.52)",
                     opacity: pressed ? 0.78 : 1,
                   },
                 ]}
@@ -1061,7 +1185,7 @@ function QuestionCard({
             styles.otherBar,
             squircle(15),
             {
-              backgroundColor: dark ? "#1c1c20" : "#ffffff",
+              backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.58)",
               borderColor: otherFocused || curOther.trim().length > 0 ? c.accent : c.borderSubtle,
             },
           ]}
@@ -1157,37 +1281,38 @@ function jobState(s: MobileActivity["jobs"][number]["state"]): string {
   return s === "running" ? "Running" : s === "done" ? "Done" : s === "failed" ? "Failed" : "Stopped";
 }
 
+function workerProviderName(agent: MobileAgent | string): string {
+  switch (agent) {
+    case "claude":
+      return "Claude Code";
+    case "codex":
+      return "Codex";
+    case "antigravity":
+      return "Antigravity";
+    case "opencode":
+      return "OpenCode";
+    case "terminal":
+      return "Terminal";
+    default:
+      return "Agent";
+  }
+}
+
 const styles = StyleSheet.create({
   dock: { gap: 8, paddingHorizontal: 14, paddingBottom: 8 },
-  dockAttached: { paddingBottom: 0 },
-  dockCompactBottom: { paddingBottom: 8 },
   jobDotSlot: { width: 14, alignItems: "center" },
   grabberWrap: { alignItems: "center", paddingTop: 1, paddingBottom: 5 },
   animatedGrabberWrap: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
   grabber: { width: 34, height: 4, borderRadius: 2 },
-  cardAttached: {
-    marginHorizontal: 14,
+  cardGlass: {
     paddingHorizontal: 14,
-    paddingTop: 6,
-    paddingBottom: 13,
+    paddingTop: 7,
+    paddingBottom: 14,
     gap: 9,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-    borderCurve: "continuous",
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderRightWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: 0,
-    marginBottom: -StyleSheet.hairlineWidth,
   },
-  cardFloating: {
+  activityGlass: {},
+  activityInner: {
     paddingHorizontal: 14,
-    paddingTop: 6,
-    paddingBottom: 13,
-    gap: 9,
-    borderWidth: StyleSheet.hairlineWidth,
   },
   cardHeadWrap: { gap: 2 },
   cardHeadRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -1280,18 +1405,6 @@ const styles = StyleSheet.create({
   },
   pagerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   pagerArrow: { fontSize: 20, lineHeight: 20 },
-  activity: { paddingHorizontal: 12, paddingVertical: 9 },
-  activityAttachedBase: {
-    paddingHorizontal: 13,
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-    borderCurve: "continuous",
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderRightWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: 0,
-    marginBottom: -StyleSheet.hairlineWidth,
-  },
   activityHead: { flexDirection: "row", alignItems: "center", gap: 8 },
   activityText: { flex: 1, fontSize: type.caption, fontWeight: "500" },
   askDot: { width: 7.5, height: 7.5, borderRadius: 4 },
@@ -1310,4 +1423,13 @@ const styles = StyleSheet.create({
   planStep: { fontSize: type.small, lineHeight: 20 },
   job: { flexDirection: "row", gap: 8 },
   jobName: { fontSize: type.small, fontWeight: "500" },
+  lipLogos: { flexDirection: "row", alignItems: "center", gap: 4 },
+  sectionGroup: { gap: 8 },
+  groupHead: { flexDirection: "row", alignItems: "center", gap: 6, paddingBottom: 1 },
+  groupHeadTitle: { fontSize: 10.5, fontWeight: "600", letterSpacing: 0.6, textTransform: "uppercase" },
+  groupHeadCount: { fontSize: 10.5, fontWeight: "500", fontVariant: ["tabular-nums"] },
+  workerRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 2 },
+  workerOrbitSlot: { width: 28, height: 28, alignItems: "center", justifyContent: "center", overflow: "visible" },
+  workerName: { fontSize: type.small, fontWeight: "500", lineHeight: 19 },
+  workerMeta: { fontSize: type.caption, lineHeight: 16 },
 });

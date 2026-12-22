@@ -1,12 +1,14 @@
 import * as Application from "expo-application";
 import * as Haptics from "expo-haptics";
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
 import { Check, ChevronRight, Laptop, RefreshCw, RotateCw, ShieldCheck, X } from "lucide-react-native";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { macLink, useLink } from "../link/app";
 import { GlassSurface, squircle } from "../ui/Glass";
-import { type, useTheme } from "../ui/theme";
+import { palettes, type, useTheme } from "../ui/theme";
+import { useConciergeStatus } from "../ui/voice/GlassesSettings";
+import { VoiceOrb } from "../ui/voice/VoiceOrb";
 import { WallpaperSettings } from "../ui/WallpaperSettings";
 import { checkForUpdateNow, restartToApplyUpdate, runningUpdate, useUpdatesState } from "../updates";
 
@@ -18,6 +20,7 @@ export default function SettingsScreen() {
   const macOnline = useLink((s) => s.macOnline);
   const update = runningUpdate();
   const updatesState = useUpdatesState();
+  const conciergeStatus = useConciergeStatus();
 
   const openDevices = () => {
     void Haptics.selectionAsync();
@@ -102,6 +105,34 @@ export default function SettingsScreen() {
                         : `${activeDevice.displayName} · ${macOnline ? "Online" : "Away"}`}
                     </Text>
                   </View>
+                </View>
+                <ChevronRight size={17} color={c.textMuted} />
+              </View>
+            </GlassSurface>
+          </Pressable>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.section, { color: c.textMuted }]}>Concierge</Text>
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              router.push("/concierge" as Href);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Concierge settings. ${conciergeStatus}`}
+            style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
+          >
+            <GlassSurface radius={20} style={styles.group}>
+              <View style={styles.macRow}>
+                <View style={[styles.macIcon, squircle(11), { backgroundColor: c.surface }]}>
+                  <VoiceOrb state="idle" size={26} c={palettes.dark} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.value, { color: c.text, fontWeight: "600" }]}>Concierge</Text>
+                  <Text style={[styles.meta, { color: c.textMuted, marginTop: 2 }]} numberOfLines={1}>
+                    {conciergeStatus}
+                  </Text>
                 </View>
                 <ChevronRight size={17} color={c.textMuted} />
               </View>

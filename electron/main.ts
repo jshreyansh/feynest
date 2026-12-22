@@ -117,6 +117,18 @@ import { NodeWatches } from "./node-watches";
 import { TaskEvidence } from "./task-evidence";
 import { landedState } from "./task-landed";
 import { registerTaskIpc } from "./task-ipc";
+import { WorkdeskLinkStore } from "./workdesk-bridge/link-store";
+import { WorkdeskBridgeService } from "./workdesk-bridge/bridge-service";
+import { WorkdeskReplyTracker, type PendingWorkdeskReply } from "./workdesk-bridge/reply-tracker";
+import { registerWorkdeskLinksIpc } from "./workdesk-bridge/links-ipc";
+import type { WorkdeskMessageArtifactRef } from "../shared/workdesk-links";
+import { ScheduleStore } from "./schedules/store";
+import { ScheduleRunner } from "./schedules/scheduler";
+import { registerSchedulesIpc } from "./schedules/schedules-ipc";
+import { pruneOrphanedScheduleWorktrees } from "./schedules/worktree";
+import { checkScheduleCli, executeScheduleSession } from "./schedules/session-executor";
+import { MemoryNightlyTidyService } from "./memory-nightly-tidy";
+import { verifyTaskFinish } from "./task-verifier";
 import { snapshotSaysBusy } from "./wire-mailbox";
 import { sendToWindow } from "./window-events";
 import { detectCli, isCliRunningUnder } from "./process-detector";
@@ -275,7 +287,19 @@ import {
 } from "./auth";
 import { MobileService, type MobileStatus } from "./mobile-bridge/service";
 import { chatTasks } from "./mobile-bridge/thread";
-import { sortMobileTasks, taskAsksForTerminal, toMobileArtifactSummary, toMobileTaskDetail, toMobileTaskSummary } from "./mobile-bridge/workdesk-data";
+import {
+  sortMobileTasks,
+  taskAsksForTerminal,
+  toMobileArtifactSummary,
+  toMobileScheduleDetail,
+  toMobileScheduleSummary,
+  toMobileTaskDetail,
+  toMobileTaskSummary,
+  toMobileWorkdeskLink,
+  toMobileWorkdeskLinkMessage,
+  toMobileWorkdeskLinkTarget,
+} from "./mobile-bridge/workdesk-data";
+import { reopen as reopenTask } from "../shared/task";
 import { resolveArtifactFile, thumbnailPath } from "./artifact-store";
 import { MOBILE_LIMITS } from "../shared/mobile-protocol";
 import { toFileUrl } from "./file-url";
@@ -441,6 +465,8 @@ import {
   prepareArtifactWebview,
 } from "./artifact-sandbox";
 import { captureArtifact, captureThumbnail } from "./artifact-capture";
+import { checkArtifact } from "./artifact-check";
+import { exportArtifact } from "./artifact-export";
 import { ArtifactTools } from "./artifact-tools";
 import { registerArtifactsIpc } from "./artifacts-ipc";
 import { ARTIFACT_PARTITION } from "../shared/artifacts";
@@ -604,6 +630,7 @@ const artifactService = new ArtifactService({
 });
 statePersistence.onPlacesChanged = () => artifactService.syncWatches();
 const artifactViewersDir = path.join(__dirname, "artifact-viewers");
+const artifactKitDir = path.join(__dirname, "artifact-kit");
 let artifactSandboxSession: Electron.Session | null = null;
 const artifactThumbnail = async (key: string): Promise<boolean> => {
   const found = artifactService.lookup(key);
@@ -629,6 +656,11 @@ const artifactTools = new ArtifactTools({
     const found = artifactService.lookup(key);
     if (!found || !artifactSandboxSession) throw Object.assign(new Error("Artifacts aren't ready yet"), { status: 503 });
     return captureArtifact(artifactSandboxSession, key, found.manifest, opts);
+  },
+  check: async (key, opts) => {
+    const found = artifactService.lookup(key);
+    if (!found || !artifactSandboxSession) throw Object.assign(new Error("Artifacts aren't ready yet"), { status: 503 });
+    return checkArtifact(artifactSandboxSession, key, found.dir, found.manifest, opts);
   },
   thumbnail: artifactThumbnailSoon,
 });
@@ -1276,8 +1308,31 @@ const chatEngine = new ChatEngine({
       if (!chatEngine.isBusy(terminalId)) pokeWakeSubscriber?.(terminalId);
     } else if (event.kind === "exited" || (event.kind === "turn_ended" && !event.housekeeping && !chatEngine.hasOpenAsk(terminalId))) {
       taskRunner.chatSettled(terminalId, null);
+      if (event.kind === "turn_ended" && workdeskReplyTracker?.hasPending(terminalId)) {
+        void workdeskReplyTracker
+          .onChatTurnEnded(
+            terminalId,
+            (cardId) => chatEngine.assistantReplyAfter(terminalId, `id ${cardId}`),
+            { failed: event.outcome !== "success", error: event.error },
+          )
+          .catch((err) => console.warn("[workdesk-links] reply capture failed", err));
+      }
     }
-    if (event.kind === "exited") taskRunner.chatExited(terminalId);
+    if (event.kind === "exited") {
+      taskRunner.chatExited(terminalId);
+      workdeskReplyTracker?.onTargetExited(terminalId);
+    }
+    if (event.kind === "started") {
+      const woken = readSnapshotCanvases().find((c) => c.managerId === terminalId);
+      if (woken) {
+        void workdeskBridgeService.deliverHeldForWorkdesk(woken.id).catch(() => {});
+        for (const heldReply of workdeskReplyTracker?.drainHeldReplies(woken.id) ?? []) {
+          chatEngine.send(terminalId, heldReply, [], { fromHost: true });
+        }
+        sendToWindow(mainWindow, "workdesk-links:changed", null);
+        mobileService?.onWorkdeskLinksChanged();
+      }
+    }
     const urgentChatEvent =
       event.kind === "approval_request" ||
       event.kind === "approval_settled" ||
@@ -1603,8 +1658,334 @@ const hookReceiver = new HookReceiver((event) => {
 });
 /** Tasks (electron/task-store.ts), and what connects them to agents (electron/task-runner.ts). */
 const taskStore = new TaskStore(path.join(FEYNEST_DIR, "tasks"));
+
+function readSavedCanvasObjects(): Array<Record<string, unknown>> {
+  const raw = statePersistence.load() as Record<string, unknown> | null;
+  if (!raw || typeof raw !== "object") return [];
+  const workspace =
+    raw.workspace && typeof raw.workspace === "object"
+      ? (raw.workspace as Record<string, unknown>)
+      : raw;
+  const canvases = Array.isArray(workspace.canvases) ? workspace.canvases : [];
+  return canvases.filter((c): c is Record<string, unknown> => !!c && typeof c === "object");
+}
+
+function readCanvasProjects(canvas: Record<string, unknown>): Array<Record<string, unknown>> {
+  const scene =
+    canvas.scene && typeof canvas.scene === "object"
+      ? (canvas.scene as Record<string, unknown>)
+      : null;
+  const list = Array.isArray(scene?.projects)
+    ? scene.projects
+    : Array.isArray(canvas.projects)
+      ? canvas.projects
+      : [];
+  return list.filter((p): p is Record<string, unknown> => !!p && typeof p === "object");
+}
+
+function readSnapshotCanvases(): Array<{ id: string; name: string; managerId: string | null }> {
+  const out: Array<{ id: string; name: string; managerId: string | null }> = [];
+  for (const c of readSavedCanvasObjects()) {
+    if (typeof c.id !== "string" || !c.id) continue;
+    const scene = c.scene && typeof c.scene === "object" ? (c.scene as Record<string, unknown>) : null;
+    const managerId =
+      typeof c.workspaceManagerTerminalId === "string" && c.workspaceManagerTerminalId
+        ? c.workspaceManagerTerminalId
+        : typeof scene?.workspaceManagerTerminalId === "string" && scene.workspaceManagerTerminalId
+          ? scene.workspaceManagerTerminalId
+          : null;
+    out.push({
+      id: c.id,
+      name: typeof c.name === "string" && c.name.trim() ? c.name.trim() : c.id,
+      managerId,
+    });
+  }
+  return out;
+}
+
+function stripControlChars(input: string, allowNewlines = false): string {
+  return allowNewlines
+    ? input.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
+    : input.replace(/[\x00-\x1f\x7f]/g, " ");
+}
+
+let workdeskReplyTracker: WorkdeskReplyTracker | null = null;
+
+async function resolveWorkdeskManagerId(workdeskId: string): Promise<string | null> {
+  const fromSnapshot = readSnapshotCanvases().find((c) => c.id === workdeskId)?.managerId ?? null;
+  if (fromSnapshot) return fromSnapshot;
+  const win = mainWindow;
+  if (!win || win.isDestroyed() || win.webContents.isCrashed()) return null;
+  try {
+    const live = (await win.webContents.executeJavaScript(
+      `window.__tcApi?.workdeskManagerOf?.(${JSON.stringify(workdeskId)}) ?? null`,
+    )) as string | null;
+    return typeof live === "string" && live.trim() ? live.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeBracketedToPty(terminalId: string, ptyId: number, text: string): void {
+  const ptySafe = text.replace(/\x1b/g, "");
+  ptyManager.write(ptyId, `\x1b[200~${ptySafe}\x1b[201~`);
+  setTimeout(() => {
+    if (ptyManager.findByTerminal(terminalId) === ptyId) {
+      ptyManager.write(ptyId, "\r");
+    }
+  }, 60);
+}
+
+function formatAttachmentLines(attachments?: readonly WorkdeskMessageArtifactRef[]): string {
+  return (attachments ?? [])
+    .slice(0, 10)
+    .map((a) => {
+      const safeTitle = stripControlChars(String(a.title ?? "")).trim().slice(0, 200);
+      const safeKind = a.kind ? stripControlChars(String(a.kind)).trim().slice(0, 40) : "";
+      return safeTitle ? `- ${safeTitle}${safeKind ? ` [${safeKind}]` : ""}` : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+async function deliverReplyToSender(
+  entry: PendingWorkdeskReply,
+  replyText: string,
+  replyArtifacts?: WorkdeskMessageArtifactRef[],
+) {
+  const safeReply = stripControlChars(replyText, true).trim();
+  const updated = workdeskBridgeService.recordReply(entry.cardId, safeReply, replyArtifacts);
+  const safeToLabel = stripControlChars(entry.toLabel).trim().slice(0, 120);
+  const attachLines = formatAttachmentLines(replyArtifacts);
+  const replyPrompt = [
+    `[Reply from linked workdesk "${safeToLabel}" (${entry.toWorkdeskId}) to your message (id ${entry.cardId})]`,
+    safeReply,
+    attachLines ? `Attached references:\n${attachLines}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const senderManagerId = await resolveWorkdeskManagerId(entry.fromWorkdeskId);
+  if (senderManagerId && chatEngine.isRunning(senderManagerId)) {
+    const ok = chatEngine.send(senderManagerId, replyPrompt, [], { fromHost: true });
+    if (!ok) workdeskReplyTracker?.queueHeldReply(entry.fromWorkdeskId, replyPrompt);
+    return updated;
+  }
+  if (senderManagerId) {
+    const ptyId = ptyManager.findByTerminal(senderManagerId);
+    if (ptyId != null) {
+      writeBracketedToPty(senderManagerId, ptyId, replyPrompt);
+      return updated;
+    }
+  }
+  workdeskReplyTracker?.queueHeldReply(entry.fromWorkdeskId, replyPrompt);
+  return updated;
+}
+
+const workdeskLinkStore = new WorkdeskLinkStore(path.join(FEYNEST_DIR, "workdesk-links.json"));
+const workdeskBridgeService = new WorkdeskBridgeService({
+  linkStore: workdeskLinkStore,
+  taskStore,
+  messagesFile: path.join(FEYNEST_DIR, "workdesk-link-messages.json"),
+  listLocalWorkdesks: () =>
+    readSnapshotCanvases().map((c) => {
+      const online =
+        !!c.managerId &&
+        (chatEngine.isRunning(c.managerId) || ptyManager.findByTerminal(c.managerId) != null);
+      return { id: c.id, name: c.name, status: online ? "online" : "asleep" };
+    }),
+  deliverToManager: async (to, card) => {
+    if (to.hostId !== "self") {
+      return { status: "failed", error: "Remote Mac delivery is not connected yet." };
+    }
+    const targetManagerId = await resolveWorkdeskManagerId(to.workdeskId);
+    if (!targetManagerId) {
+      return {
+        status: "asleep",
+        error: "This workdesk does not have a Manager yet. Open that workdesk and start a Manager first.",
+      };
+    }
+    const attachLines = formatAttachmentLines(card.attachments);
+    const safeFromLabel = stripControlChars(card.fromLabel).trim().slice(0, 120);
+    const safeBody = stripControlChars(card.body, true).trim();
+    const promptText = [
+      `[Linked workdesk message from "${safeFromLabel}" (${card.from.workdeskId}), id ${card.id}. Your final reply this turn will be sent back to "${safeFromLabel}" automatically. Reply normally; do not call message_workdesk_manager just to answer this message.]`,
+      safeBody,
+      attachLines ? `Attached references:\n${attachLines}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    if (chatEngine.isRunning(targetManagerId)) {
+      workdeskReplyTracker?.track({
+        cardId: card.id,
+        fromWorkdeskId: card.from.workdeskId,
+        fromLabel: card.fromLabel,
+        toWorkdeskId: to.workdeskId,
+        toLabel: card.toLabel,
+        targetManagerId,
+        cwd: chatEngine.cwdOf(targetManagerId) ?? undefined,
+        sentAt: Date.now(),
+      });
+      const ok = chatEngine.send(targetManagerId, promptText, [], { fromHost: true });
+      if (!ok) {
+        workdeskReplyTracker?.untrack(targetManagerId, card.id);
+        return { status: "failed", error: "Manager chat is not running." };
+      }
+      return { status: "working" };
+    }
+    const ptyId = ptyManager.findByTerminal(targetManagerId);
+    if (ptyId != null) {
+      const snap = telemetryService.getTerminalSnapshot(targetManagerId);
+      const cwd =
+        (typeof snap?.worktree_path === "string" && snap.worktree_path) ||
+        taskTerminalFromSnapshot(statePersistence.load(), targetManagerId, ptyId)?.worktree ||
+        "";
+      const before = readFinalAssistantReply({
+        sessionId: snap?.session_id ?? "",
+        provider: snap?.provider ?? "unknown",
+        cwd,
+      });
+      workdeskReplyTracker?.track({
+        cardId: card.id,
+        fromWorkdeskId: card.from.workdeskId,
+        fromLabel: card.fromLabel,
+        toWorkdeskId: to.workdeskId,
+        toLabel: card.toLabel,
+        targetManagerId,
+        beforeText: before.status === "ready" ? before.text : undefined,
+        cwd,
+        sentAt: Date.now(),
+      });
+      writeBracketedToPty(targetManagerId, ptyId, promptText);
+      return { status: "working" };
+    }
+    return { status: "asleep" };
+  },
+  wakeWorkdesk: async (to) => {
+    if (to.hostId !== "self") return false;
+    const targetManagerId = await resolveWorkdeskManagerId(to.workdeskId);
+    if (!targetManagerId) return false;
+    if (chatEngine.isRunning(targetManagerId) || ptyManager.findByTerminal(targetManagerId) != null) {
+      return true;
+    }
+    const win = mainWindow;
+    if (!win || win.isDestroyed() || win.webContents.isCrashed()) return false;
+    try {
+      const res = (await win.webContents.executeJavaScript(
+        `window.__tcApi?.mobileStartChat?.(${JSON.stringify(targetManagerId)}) ?? { ok: false }`,
+      )) as { ok?: boolean } | null;
+      if (res?.ok === true) {
+        void workdeskBridgeService.deliverHeldForWorkdesk(to.workdeskId).catch(() => {});
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  },
+  emitChanged: () => {
+    sendToWindow(mainWindow, "workdesk-links:changed", null);
+    mobileService?.onWorkdeskLinksChanged();
+  },
+  emitMessageChanged: (card) => {
+    sendToWindow(mainWindow, "workdesk-links:message-changed", card);
+    mobileService?.onWorkdeskLinksChanged(card.from.workdeskId);
+    if (card.to.hostId === "self") mobileService?.onWorkdeskLinksChanged(card.to.workdeskId);
+  },
+});
+
+workdeskReplyTracker = new WorkdeskReplyTracker({
+  onReply: async (entry, reply, attachments) => {
+    await deliverReplyToSender(entry, reply, attachments);
+  },
+  onFailure: (entry, error) => {
+    workdeskBridgeService.recordFailure(entry.cardId, error);
+  },
+});
+
+function readSnapshotProjectDirs(): string[] {
+  const dirs = new Set<string>();
+  for (const dir of statePersistence.workdeskFolders()) {
+    if (path.isAbsolute(dir) && fs.existsSync(dir)) dirs.add(dir);
+  }
+  for (const c of readSavedCanvasObjects()) {
+    for (const p of readCanvasProjects(c)) {
+      if (typeof p.path === "string" && path.isAbsolute(p.path) && fs.existsSync(p.path)) {
+        dirs.add(p.path);
+      }
+    }
+  }
+  return [...dirs];
+}
+
+function resolveWorkdeskManagerCli(workdeskId: string): string | null {
+  for (const c of readSavedCanvasObjects()) {
+    if (c.id !== workdeskId) continue;
+    const scene = c.scene && typeof c.scene === "object" ? (c.scene as Record<string, unknown>) : null;
+    const managerId =
+      typeof c.workspaceManagerTerminalId === "string" && c.workspaceManagerTerminalId
+        ? c.workspaceManagerTerminalId
+        : typeof scene?.workspaceManagerTerminalId === "string" && scene.workspaceManagerTerminalId
+          ? scene.workspaceManagerTerminalId
+          : null;
+    if (!managerId) return null;
+    for (const p of readCanvasProjects(c)) {
+      const worktrees = Array.isArray(p.worktrees) ? p.worktrees : [];
+      for (const wt of worktrees) {
+        const terminals =
+          wt && typeof wt === "object" && Array.isArray((wt as Record<string, unknown>).terminals)
+            ? ((wt as Record<string, unknown>).terminals as unknown[])
+            : [];
+        for (const term of terminals) {
+          if (term && typeof term === "object" && (term as Record<string, unknown>).id === managerId) {
+            const type = (term as Record<string, unknown>).type;
+            if (typeof type === "string" && type.trim()) return type.trim();
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+const scheduleStore = new ScheduleStore(path.join(FEYNEST_DIR, "schedules"));
+const scheduleRunner = new ScheduleRunner({
+  store: scheduleStore,
+  hostId: "self",
+  taskStore,
+  checkCli: (cli) => checkScheduleCli(cli, resolveWorkdeskManagerCli),
+  executeFreshSession: (ctx) =>
+    executeScheduleSession({ ...ctx, resolveManagerCli: resolveWorkdeskManagerCli }),
+  onChanged: () => {
+    sendToWindow(mainWindow, "schedules:changed", null);
+    mobileService?.onSchedulesChanged();
+  },
+  onRunChanged: (run) => {
+    sendToWindow(mainWindow, "schedules:run-changed", run);
+    mobileService?.onSchedulesChanged(run.workdeskId, run.scheduleId);
+  },
+});
+scheduleStore.subscribe(() => {
+  sendToWindow(mainWindow, "schedules:changed", null);
+  mobileService?.onSchedulesChanged();
+});
+
 const pendingEpisodeTasks = new Set<string>();
 taskStore.on("changed", ({ task }) => {
+  if (task.closed?.as === "done" && (task.then?.length ?? 0) > 0) {
+    try {
+      workdeskBridgeService.evaluateTaskThenClauses(task);
+    } catch (error) {
+      console.warn("[workdesk-links] evaluateTaskThenClauses failed", error);
+    }
+  }
+  if (task.madeFrom?.kind === "task" && task.madeFrom.workdeskId && task.madeFrom.taskId) {
+    try {
+      workdeskBridgeService.syncDownstreamTaskStatus(task);
+    } catch (error) {
+      console.warn("[workdesk-links] syncDownstreamTaskStatus failed", error);
+    }
+  }
   if (!task.tries.length) return;
   const key = `${task.workdesk}/${task.id}`;
   if (pendingEpisodeTasks.has(key)) return;
@@ -1638,6 +2019,7 @@ const canvasRequests = new CanvasRequests(path.join(FEYNEST_DIR, "canvas-request
 const taskRunner: TaskRunner = new TaskRunner({
   store: taskStore,
   curateFinish: (task, tryId, terminal, lessons) => curatorService.atFinish(task, tryId, terminal, lessons),
+  verifyFinish: (task, authorCli, cwd) => verifyTaskFinish({ task, authorCli, cwd }),
   terminal: async (id): Promise<TaskTerminal | null> => {
     const found = await apiServer.taskTerminal(id);
     if (!found) return null;
@@ -1886,6 +2268,48 @@ const curatorSetup: CuratorSetup = new CuratorSetup({
   onChange: () => sendToWindow(mainWindow, "curator:changed", null),
 });
 
+function readSnapshotMemoryPlaces(): Array<{ workdeskId: string | null; folder: string | null; worktree: string | null }> {
+  const seen = new Set<string>();
+  const out: Array<{ workdeskId: string | null; folder: string | null; worktree: string | null }> = [];
+  const push = (place: { workdeskId: string | null; folder: string | null; worktree: string | null }) => {
+    const key = `${place.workdeskId ?? ""}|${place.folder ?? ""}|${place.worktree ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(place);
+  };
+  for (const c of readSavedCanvasObjects()) {
+    const workdeskId = typeof c.id === "string" && c.id ? c.id : null;
+    if (!workdeskId) continue;
+    push({ workdeskId, folder: null, worktree: null });
+    for (const p of readCanvasProjects(c)) {
+      const folderPath = typeof p.path === "string" ? p.path : null;
+      if (!folderPath) continue;
+      const resolvedFolder = memoryStore.placeOf(folderPath).folder;
+      push({ workdeskId, folder: resolvedFolder, worktree: null });
+      const worktrees = Array.isArray(p.worktrees) ? p.worktrees : [];
+      for (const wt of worktrees) {
+        if (!wt || typeof wt !== "object") continue;
+        const wtPath = typeof (wt as Record<string, unknown>).path === "string" ? ((wt as Record<string, unknown>).path as string) : null;
+        if (!wtPath) continue;
+        const placed = memoryStore.placeOf(wtPath);
+        if (placed.worktree) push({ workdeskId, folder: placed.folder, worktree: placed.worktree });
+      }
+    }
+  }
+  return out;
+}
+
+const memoryNightlyTidy = new MemoryNightlyTidyService({
+  file: path.join(CURATOR_DIR, "nightly-tidy.json"),
+  store: memoryStore,
+  places: readSnapshotMemoryPlaces,
+  idle: () => !telemetryService.anyTerminalRunning(),
+  onChange: () => {
+    sendToWindow(mainWindow, "curator:changed", null);
+    sendToWindow(mainWindow, "memory:store-changed", null);
+  },
+});
+
 // Reconcile only durable task evidence. The ledger makes restart/retry idempotent.
 for (const task of taskStore.all()) {
   try { reconcileProcedureOutcomes(memoryStore, task); }
@@ -1982,6 +2406,14 @@ const apiServer: ApiServer = new ApiServer({
   curatorAgent: (): AgentCuratorRunner | null => curatorSetup.agent(),
   memoryStore,
   artifactTools,
+  workdeskBridge: workdeskBridgeService,
+  resolveManagerWorkdeskId: (terminalId) =>
+    readSnapshotCanvases().find((c) => c.managerId === terminalId)?.id ?? null,
+  tryCompleteLinkedReply: async (fromWorkdeskId, toWorkdeskId, reply, attachments) => {
+    const pending = workdeskReplyTracker?.consumeExplicitReply(fromWorkdeskId, toWorkdeskId);
+    if (!pending) return null;
+    return deliverReplyToSender(pending, reply, attachments);
+  },
   memoryEngine,
   wireStatePath: path.join(FEYNEST_DIR, "wire-state.json"),
   getWindow: () => mainWindow,
@@ -2077,7 +2509,25 @@ const apiServer: ApiServer = new ApiServer({
   },
   onBrowserDriverChange: () => pokeNotch?.(true),
 });
-pokeWireMailbox = (terminalId, snapshot) => apiServer.onTerminalSnapshot(terminalId, snapshot);
+pokeWireMailbox = (terminalId, snapshot) => {
+  apiServer.onTerminalSnapshot(terminalId, snapshot);
+  if (
+    snapshot.turn_state === "turn_complete" &&
+    !chatEngine.isRunning(terminalId) &&
+    workdeskReplyTracker?.hasPending(terminalId)
+  ) {
+    void workdeskReplyTracker
+      .onPtyTurnEnded(terminalId, (entry) => {
+        const snap = telemetryService.getTerminalSnapshot(terminalId);
+        return readFinalAssistantReply({
+          sessionId: snap?.session_id ?? "",
+          provider: snap?.provider ?? "unknown",
+          cwd: entry.cwd ?? "",
+        });
+      })
+      .catch((err) => console.warn("[workdesk-links] PTY reply capture failed", err));
+  }
+};
 pokeTasks = (terminalId, snapshot) => taskRunner.onSnapshot(terminalId, snapshot);
 pokeWatches = (terminalId, changes) => {
   const act = agentActivity.activity(terminalId);
@@ -5548,6 +5998,25 @@ function setupIpc() {
     reveal: (dir) => shell.showItemInFolder(dir),
     trash: (dir) => shell.trashItem(dir),
     captureThumbnail: artifactThumbnail,
+    checkArtifact: async (key, opts) => {
+      const found = artifactService.lookup(key);
+      if (!found || !artifactSandboxSession) throw new Error("Artifacts aren't ready yet");
+      const { report } = await checkArtifact(artifactSandboxSession, key, found.dir, found.manifest, opts);
+      return report;
+    },
+    exportArtifact: async (key, format) => {
+      const found = artifactService.lookup(key);
+      if (!found || !artifactSandboxSession) throw new Error("Artifacts aren't ready yet");
+      return exportArtifact({
+        ses: artifactSandboxSession,
+        key,
+        dir: found.dir,
+        manifest: found.manifest,
+        format,
+        parentWindow: mainWindow,
+        kitDir: path.join(artifactKitDir, "v1"),
+      });
+    },
   });
 
   registerMemoryIpc({
@@ -5606,6 +6075,49 @@ function setupIpc() {
   ipcMain.handle("curator:cancel-download", (event) => isMainWindowSender(event) ? curatorSetup.cancelDownload() : null);
   ipcMain.handle("curator:remove-model", (event) => isMainWindowSender(event) ? curatorSetup.removeModel() : null);
   ipcMain.handle("curator:cancel-run", (event) => isMainWindowSender(event) ? (curatorService.cancel(), curatorSetup.status()) : null);
+  ipcMain.handle("curator:nightly-status", (event, workdeskId: unknown) => {
+    if (!isMainWindowSender(event)) return null;
+    const id = typeof workdeskId === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(workdeskId) ? workdeskId : undefined;
+    try { return memoryNightlyTidy.status(id); }
+    catch (error) { console.warn("[curator] reading nightly tidy status failed", error); return null; }
+  });
+  ipcMain.handle("curator:nightly-config", (event, raw: unknown) => {
+    if (!isMainWindowSender(event)) return { ok: false, reason: "Not allowed" };
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, reason: "Invalid configuration." };
+    const r = raw as Record<string, unknown>;
+    const patch: { enabled?: boolean; hour?: number } = {};
+    if (r.enabled !== undefined) {
+      if (typeof r.enabled !== "boolean") return { ok: false, reason: "Invalid enabled flag." };
+      patch.enabled = r.enabled;
+    }
+    if (r.hour !== undefined) {
+      if (typeof r.hour !== "number") return { ok: false, reason: "Invalid hour." };
+      patch.hour = r.hour;
+    }
+    try { return { ok: true, config: memoryNightlyTidy.setConfig(patch) }; }
+    catch (error) { return { ok: false, reason: error instanceof Error ? error.message : "Could not update nightly tidy." }; }
+  });
+  ipcMain.handle("curator:nightly-run", (event, workdeskId: unknown) => {
+    if (!isMainWindowSender(event)) return { ok: false, created: 0, summary: "", diffs: [], reason: "Not allowed" };
+    const id = typeof workdeskId === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(workdeskId) ? workdeskId : undefined;
+    try { return { ok: true, ...memoryNightlyTidy.runNow(id) }; }
+    catch (error) { return { ok: false, created: 0, summary: "", diffs: [], reason: error instanceof Error ? error.message : "Nightly tidy failed." }; }
+  });
+  ipcMain.handle("curator:nightly-resolve", (event, raw: unknown) => {
+    if (!isMainWindowSender(event)) return { ok: false, reason: "Not allowed" };
+    const r = raw as { id?: unknown; act?: unknown } | null;
+    if (!r || typeof r.id !== "string" || !r.id || (r.act !== "keep" && r.act !== "undo")) {
+      return { ok: false, reason: "Invalid action." };
+    }
+    try { return memoryNightlyTidy.resolve(r.id, r.act); }
+    catch (error) { return { ok: false, reason: error instanceof Error ? error.message : "Could not resolve cleanup." }; }
+  });
+  try {
+    memoryNightlyTidy.load();
+    memoryNightlyTidy.start();
+  } catch (error) {
+    console.warn("[curator] loading nightly tidy state failed", error);
+  }
   void curatorSetup.load().catch((error) => console.warn("[curator] restoring the chosen runner failed", error));
 
   // What an agent was told at launch: its "Started with memory" chip.
@@ -7379,6 +7891,51 @@ function setupIpc() {
     },
   });
 
+  registerWorkdeskLinksIpc({
+    handle: (channel, fn) => ipcMain.handle(channel, fn),
+    allowed: isMainWindowSender,
+    service: workdeskBridgeService,
+  });
+
+  ipcMain.handle(
+    "workdesk-links:resolve-then",
+    async (event, workdeskId: unknown, taskId: unknown, clauseId: unknown, action: unknown) => {
+      if (!isMainWindowSender(event)) {
+        return { ok: false, error: "workdesk-links:resolve-then is only for the app's window" };
+      }
+      if (
+        typeof workdeskId !== "string" ||
+        !workdeskId ||
+        typeof taskId !== "string" ||
+        !taskId ||
+        typeof clauseId !== "string" ||
+        !clauseId ||
+        (action !== "approve" && action !== "dismiss")
+      ) {
+        return { ok: false, error: "Invalid follow-up resolution input." };
+      }
+      try {
+        const res = workdeskBridgeService.resolveThenClause(workdeskId, taskId, clauseId, action);
+        const value =
+          action === "dismiss"
+            ? { action: "dismissed" }
+            : res && typeof res === "object" && "action" in res
+              ? { action: String(res.action), ...("taskId" in res && typeof res.taskId === "string" ? { taskId: res.taskId } : {}) }
+              : { action: "approved" };
+        return { ok: true, value };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+  );
+
+  registerSchedulesIpc({
+    handle: (channel, fn) => ipcMain.handle(channel, fn),
+    allowed: isMainWindowSender,
+    store: scheduleStore,
+    runner: scheduleRunner,
+  });
+
   // Notifies a terminal that a browser tile has just been wired to it (see
   // src/canvas/ConnectionLayer.tsx's drag-to-connect +
   // src/actions/sceneConnectionActions.ts). Reuses the exact same
@@ -7640,14 +8197,26 @@ app.whenReady().then(async () => {
   // roots. Renderer constructs URLs as tc-attachment://local/<abs-path>;
   // handler decodes pathname back to a real path and streams the file via
   // Electron's net.fetch.
-  artifactSandboxSession = installArtifactSandbox({ lookup: (key) => artifactService.lookup(key), viewersDir: artifactViewersDir });
-  installArtifactThumbnails(session.defaultSession, { lookup: (key) => artifactService.lookup(key), viewersDir: artifactViewersDir });
+  artifactSandboxSession = installArtifactSandbox({
+    lookup: (key) => artifactService.lookup(key),
+    viewersDir: artifactViewersDir,
+    kitDir: artifactKitDir,
+  });
+  installArtifactThumbnails(session.defaultSession, {
+    lookup: (key) => artifactService.lookup(key),
+    viewersDir: artifactViewersDir,
+    kitDir: artifactKitDir,
+  });
   // Every workdesk's artifacts, read once, so their folders are watched from the start.
   void (async () => {
     for (const id of statePersistence.workdeskIds()) {
       await artifactService.list(id).catch((err) => console.warn("[artifacts] first read failed:", err));
     }
   })();
+  scheduleRunner.start();
+  void pruneOrphanedScheduleWorktrees(readSnapshotProjectDirs()).catch((err) =>
+    console.warn("[schedules] orphan worktree prune failed:", err),
+  );
   const ATTACHMENT_ROOTS = [path.join(FEYNEST_DIR, "tasks")];
   const CANVAS_BACKGROUNDS_ROOT = path.join(FEYNEST_DIR, "canvas-backgrounds");
   const LOCAL_MEDIA_ROOTS = [...ATTACHMENT_ROOTS, CANVAS_BACKGROUNDS_ROOT];
@@ -8054,6 +8623,135 @@ app.whenReady().then(async () => {
           return { ok: false, refusal: "failed", detail };
         }
       },
+      completeTask: async ({ workdeskId, taskId, done }) => {
+        try {
+          const saved = done
+            ? await taskRunner.close(workdeskId, taskId, "done", "user")
+            : taskStore.change(workdeskId, taskId, "user", (t, ctx) => reopenTask(t, ctx));
+          return { ok: true, task: toMobileTaskDetail(saved) };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't update task status.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      resolveThenClause: async ({ workdeskId, taskId, clauseId, action }) => {
+        try {
+          workdeskBridgeService.resolveThenClause(workdeskId, taskId, clauseId, action);
+          const updated = taskStore.get(workdeskId, taskId);
+          return { ok: true, ...(updated ? { task: toMobileTaskDetail(updated) } : {}) };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't resolve follow-up.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      workdeskLinks: (workdeskId) => ({
+        links: workdeskBridgeService.listLinks(workdeskId).map(toMobileWorkdeskLink),
+        targets: workdeskBridgeService.listTargets(workdeskId).map(toMobileWorkdeskLinkTarget),
+        messages: workdeskBridgeService.listMessages(workdeskId).map(toMobileWorkdeskLinkMessage),
+      }),
+      createWorkdeskLink: async (req) => {
+        try {
+          workdeskBridgeService.createLink({
+            fromWorkdeskId: req.workdeskId,
+            partner: { hostId: req.partnerHostId, workdeskId: req.partnerWorkdeskId },
+            userApproved: req.userApproved,
+            ...(req.whoCanStart ? { whoCanStart: req.whoCanStart } : {}),
+            ...(req.canSend ? { canSend: req.canSend } : {}),
+            ...(req.whenAsleep ? { whenAsleep: req.whenAsleep } : {}),
+          });
+          return { ok: true };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't link workdesks.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      updateWorkdeskLink: async (req) => {
+        try {
+          workdeskBridgeService.updateLink({
+            linkId: req.linkId,
+            viewerWorkdeskId: req.workdeskId,
+            ...(req.whoCanStart ? { whoCanStart: req.whoCanStart } : {}),
+            ...(req.canSend ? { canSend: req.canSend } : {}),
+            ...(req.whenAsleep ? { whenAsleep: req.whenAsleep } : {}),
+          });
+          return { ok: true };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't update link rules.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      removeWorkdeskLink: async ({ workdeskId, linkId }) => {
+        try {
+          const res = workdeskBridgeService.removeLink(linkId, workdeskId);
+          return res.removed ? { ok: true } : { ok: false, refusal: "unknown_link" };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't unlink workdesks.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      sendToLinkedWorkdesk: async ({ workdeskId, toHostId, toWorkdeskId, body }) => {
+        try {
+          await workdeskBridgeService.sendMessage({
+            fromWorkdeskId: workdeskId,
+            to: { hostId: toHostId, workdeskId: toWorkdeskId },
+            body,
+          });
+          return { ok: true };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't send message to linked workdesk.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      resolveAsleepLinkMessage: async ({ messageId, action }) => {
+        try {
+          await workdeskBridgeService.resolveAsleepMessage(messageId, action);
+          return { ok: true };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't update held message.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      workdeskSchedules: (workdeskId) => scheduleStore.list(workdeskId).map(toMobileScheduleSummary),
+      scheduleDetail: (workdeskId, scheduleId) => {
+        const def = scheduleStore.get(workdeskId, scheduleId);
+        if (!def) return null;
+        return toMobileScheduleDetail(def, scheduleStore.listRuns(workdeskId, scheduleId));
+      },
+      scheduleLog: (workdeskId, scheduleId, runId) => {
+        const def = scheduleStore.get(workdeskId, scheduleId);
+        if (!def) return null;
+        const entry = scheduleStore.readLog(workdeskId, scheduleId, runId);
+        if (entry === null) return null;
+        return { log: entry.log, truncated: entry.truncated };
+      },
+      runScheduleNow: async ({ workdeskId, scheduleId }) => {
+        try {
+          const def = scheduleStore.get(workdeskId, scheduleId);
+          if (!def) return { ok: false, refusal: "unknown_schedule" };
+          // Start immediately without blocking the mobile RPC waiting for a long agent run.
+          void scheduleRunner.runNow(workdeskId, scheduleId).catch((err) => {
+            console.warn("[schedules] mobile runNow failed", err);
+          });
+          const refreshed = scheduleStore.get(workdeskId, scheduleId) ?? def;
+          return { ok: true, schedule: toMobileScheduleDetail(refreshed, scheduleStore.listRuns(workdeskId, scheduleId)) };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't run schedule.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
+      toggleSchedule: async ({ workdeskId, scheduleId, enabled }) => {
+        try {
+          const updated = scheduleStore.update(workdeskId, scheduleId, {
+            enabled,
+            ...(enabled ? { pausedReason: undefined, consecutiveFailures: 0 } : { pausedReason: "Paused from iPhone" }),
+          });
+          if (!updated) return { ok: false, refusal: "unknown_schedule" };
+          return { ok: true, schedule: toMobileScheduleDetail(updated, scheduleStore.listRuns(workdeskId, scheduleId)) };
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "Couldn't update schedule.";
+          return { ok: false, refusal: "failed", detail };
+        }
+      },
       chat: {
         running: (id) => chatEngine.isRunning(id),
         busy: (id) => chatEngine.isBusy(id),
@@ -8208,6 +8906,8 @@ app.on("will-quit", (event) => {
   agentActivity.dispose();
   nodeWatches.dispose();
   wakeOutbox.stop();
+  scheduleRunner.stop();
+  memoryNightlyTidy.stop();
   void mobileService?.shutdown().catch(() => {});
   // Chat-mode managers are child processes; they end with the app.
   chatEngine.stopAll("restart");

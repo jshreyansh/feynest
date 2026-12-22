@@ -365,6 +365,8 @@ export function ReportFacts({ task, reasons = true }: { task: Task; reasons?: bo
   const t = useT();
   const report = task.report;
   if (!report) return null;
+  const verifier = report.verifier;
+  const verdict = verifier?.passed ? "verifier-pass" : "verifier-warn";
   // On the page its lines are with Done when, so not twice.
   const lines = [...(reasons ? task.doneWhen : []).flatMap((l) => (l.proof ? [{ src: l.proof.src, text: `${l.text}: ${l.proof.text}` }] : [])), ...report.facts];
   return (
@@ -379,7 +381,19 @@ export function ReportFacts({ task, reasons = true }: { task: Task; reasons?: bo
           <span>{l.text}</span>
         </p>
       ))}
-      {lines.length === 0 && reasons && <p className="text-[12.5px] text-[var(--text-metadata)]">{t.tb.nothingToSee}</p>}
+      {/* Another agent's blind check: its own line, never counted as what Feynest saw. */}
+      {verifier && (
+        <p className="tc-tk-fact" data-src={verdict}>
+          <span className="tc-tk-src" data-src={verdict}>
+            {t.tb.verifierChecked(verifier.label)}
+          </span>
+          <span>
+            {verifier.summary}
+            {!verifier.crossVendor && ` ${t.tb.cleanSession}`}
+          </span>
+        </p>
+      )}
+      {lines.length === 0 && !verifier && reasons && <p className="text-[12.5px] text-[var(--text-metadata)]">{t.tb.nothingToSee}</p>}
     </div>
   );
 }

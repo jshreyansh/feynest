@@ -11,7 +11,8 @@ run(async (cfg) => {
   if (!res.ok) throw new Error("The artifact's files couldn't be listed");
   const prefix = cfg.entry.replace(/\/?$/, "/");
   const all = (await res.json()) as Array<{ path: string; size: number }>;
-  const items = all.filter((f) => (prefix === "/" || f.path.startsWith(prefix)) && (isImagePath(f.path) || isVideoPath(f.path)));
+  // The entry may be one picture or video rather than a folder of them.
+  const items = all.filter((f) => (prefix === "/" || f.path === cfg.entry || f.path.startsWith(prefix)) && (isImagePath(f.path) || isVideoPath(f.path)));
   if (!items.length) throw new Error(`No pictures or videos in ${cfg.entry}`);
 
   const grid = el("main", "fv-gallery");

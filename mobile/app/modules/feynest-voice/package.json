@@ -1,0 +1,9 @@
+{
+  "name": "feynest-voice",
+  "version": "1.0.0",
+  "description": "Full-duplex 24 kHz voice with hardware echo cancellation, for Feynest's live calls.",
+  "type": "module",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "private": true
+}

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { Image as ImageIcon, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { WallpaperLayers } from "../canvas/WallpaperLayers";
@@ -8,6 +8,8 @@ import { useChatDockStore, type ChatPlacement } from "../stores/chatDockStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { ChatTextSizeControl } from "../toolbar/chat/ChatTextSize";
+import { LinkedWorkdesksSection } from "./LinkedWorkdesksSection";
+import { useDismissLayer } from "./ui/dismissStack";
 
 const isMac = (typeof window !== "undefined" ? window.feynest?.app.platform ?? "darwin" : "darwin") === "darwin";
 const MOD = isMac ? "⌘" : "Ctrl+";
@@ -126,18 +128,9 @@ export function ManagerSettingsModal({
   const pillHidden = useChatDockStore((s) => s.pillHidden);
   const setPillHidden = useChatDockStore((s) => s.setPillHidden);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, onClose]);
+  // On the shared stack, so Escape on a confirmation above this closes only that.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDismissLayer({ open, onDismiss: onClose, containerRef: panelRef });
 
   if (!open) return null;
 
@@ -167,6 +160,7 @@ export function ManagerSettingsModal({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="Manager settings"
@@ -187,7 +181,7 @@ export function ManagerSettingsModal({
                 Manager settings
               </h2>
               <p className="text-[11.5px] text-[var(--text-muted)]">
-                Wallpaper, reading size, and canvas layout
+                Linked workdesks, wallpaper, reading size, and layout
               </p>
             </div>
           </div>
@@ -203,6 +197,10 @@ export function ManagerSettingsModal({
 
         {/* Scrollable body */}
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
+          <LinkedWorkdesksSection />
+
+          <div className="h-px shrink-0 bg-[var(--border)]" />
+
           {/* Wallpaper section */}
           <section className="flex flex-col gap-3.5">
             <div className="flex items-center justify-between gap-3">

@@ -144,7 +144,7 @@ export function ReaderSheet({
             accessibilityLabel="Close reader"
             style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
           >
-            <GlassSurface radius={18} interactive style={styles.close}>
+            <GlassSurface radius={18} shape="circle" effect="clear" interactive style={styles.close}>
               <X size={17} color={c.text} />
             </GlassSurface>
           </Pressable>
@@ -169,9 +169,8 @@ export function ReaderSheet({
                   onPress={() => jumpTo(sections.indexOf(s))}
                   style={({ pressed }) => [
                     styles.chip,
-                    squircle(11),
                     {
-                      backgroundColor: on ? c.accent : alpha(c.text, dark ? 0.08 : 0.055),
+                      backgroundColor: on ? c.accent : alpha(c.text, dark ? 0.09 : 0.06),
                       opacity: pressed ? 0.72 : 1,
                     },
                   ]}
@@ -179,7 +178,6 @@ export function ReaderSheet({
                   accessibilityState={{ selected: on }}
                   accessibilityLabel={`Jump to ${s.heading}`}
                 >
-                  <Text style={[styles.chipNum, { color: on ? c.accentForeground : c.textMuted }]}>§{i + 1}</Text>
                   <Text style={[styles.chipText, { color: on ? c.accentForeground : c.textSecondary }]} numberOfLines={1}>
                     {s.heading}
                   </Text>
@@ -220,11 +218,19 @@ const styles = StyleSheet.create({
   copy: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 7 },
   copyText: { fontSize: 12.5, fontWeight: "600" },
   close: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-  chipsBar: { flexGrow: 0 },
-  chips: { flexDirection: "row", gap: 6, paddingHorizontal: 18, paddingBottom: 10 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 6, maxWidth: 220 },
-  chipNum: { fontSize: 11, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  chipText: { fontSize: 12.5, fontWeight: "600", flexShrink: 1 },
+  chipsBar: { flexGrow: 0, flexShrink: 0 },
+  chips: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 18, paddingTop: 2, paddingBottom: 12 },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    height: 32,
+    paddingHorizontal: 13,
+    borderRadius: 16,
+    borderCurve: "circular",
+    maxWidth: 230,
+  },
+  chipText: { fontSize: 13, lineHeight: 17, fontWeight: "600", includeFontPadding: false },
   track: { height: StyleSheet.hairlineWidth * 2, marginHorizontal: 0, overflow: "hidden" },
   bar: { height: "100%" },
   body: { paddingHorizontal: 22, paddingTop: 18, maxWidth: 720, alignSelf: "center", width: "100%" },

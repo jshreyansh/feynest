@@ -6,13 +6,16 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CalendarClock,
   Circle,
+  CornerDownRight,
   ExternalLink,
   FileCode2,
   MessageCircle,
   MoreHorizontal,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   X,
 } from "lucide-react-native";
@@ -34,8 +37,10 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type {
   MobileArtifactSummary,
+  MobileScheduleSummary,
   MobileTaskDetail,
   MobileTaskSummary,
+  MobileTaskThenClause,
   MobileWorkdesk,
 } from "../../../../../shared/mobile-protocol";
 import { macLink, useLink } from "../../link/app";
@@ -48,8 +53,14 @@ import { TaskDetailSkeleton, TasksSkeleton } from "../Skeleton";
 import { alpha, type, useTheme } from "../theme";
 import { useOnWallpaper } from "../wallpaper";
 import { useKeyboardOpen } from "../useKeyboardOpen";
+import { agoFromEpoch, nextRunLabel, ProofIcon, scheduleState, TonePill } from "./ScheduleDetailSheet";
 
 export type TaskCategory = "all" | "needs" | "working" | "next" | "later" | "done" | "dropped";
+
+/** A schedule on the board; the scoped ones also say which Mac and workdesk they live on. */
+export type BoardSchedule = MobileScheduleSummary & { macId?: string; deviceName?: string; workdeskName?: string };
+
+const EMPTY_ARTIFACTS: readonly MobileArtifactSummary[] = [];
 
 const CATEGORY_LABELS: Record<TaskCategory, string> = {
   all: "All tasks",
@@ -119,6 +130,7 @@ export function TasksBoardView({
   bottomNavReserve = 0,
   onSelectTask,
   onSelectArtifact,
+  onSelectSchedule,
 }: {
   workdeskId: string;
   scope?: string;
@@ -127,6 +139,7 @@ export function TasksBoardView({
   bottomNavReserve?: number;
   onSelectTask: (task: MobileTaskSummary, category: TaskCategory) => void;
   onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
+  onSelectSchedule?: (schedule: BoardSchedule) => void;
 }) {
   const { c } = useTheme();
   const onWallpaper = useOnWallpaper();
@@ -139,6 +152,7 @@ export function TasksBoardView({
   const hubScope = useLink((s) => s.hubScope);
   const tasksByWorkdesk = useLink((s) => s.tasksByWorkdesk);
   const artifactsByWorkdesk = useLink((s) => s.artifactsByWorkdesk);
+  const schedulesByWorkdesk = useLink((s) => s.schedulesByWorkdesk);
   const macOnline = useLink((s) => s.macOnline);
 
   const [localScope, setLocalScope] = useState<string>(workdeskId);
@@ -157,6 +171,7 @@ export function TasksBoardView({
   const [workingOpen, setWorkingOpen] = useState(true);
   const [nextOpen, setNextOpen] = useState(true);
   const [laterOpen, setLaterOpen] = useState(true);
+  const [scheduledOpen, setScheduledOpen] = useState(true);
   const [doneOpen, setDoneOpen] = useState(false);
   const [droppedOpen, setDroppedOpen] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
@@ -165,18 +180,23 @@ export function TasksBoardView({
     if (!onScopeChange) setLocalScope(workdeskId);
   }, [workdeskId, onScopeChange]);
 
-  useEffect(() => {
+  const loadBoard = useCallback(() => {
     if (hideScopeToolbar) {
       macLink().loadScopeTasks();
-      return;
-    }
-    if (scope === "all") {
+      macLink().loadScopeSchedules();
+    } else if (scope === "all") {
       macLink().loadAllTasks();
+      macLink().loadAllSchedules();
     } else {
       macLink().loadTasks(scope);
-      macLink().loadArtifacts(scope);
+      macLink().loadSchedules(scope);
     }
-  }, [hideScopeToolbar, scope, hubScope]);
+  }, [hideScopeToolbar, scope]);
+
+  useEffect(() => {
+    loadBoard();
+    if (!hideScopeToolbar && scope !== "all") macLink().loadArtifacts(scope);
+  }, [loadBoard, hideScopeToolbar, scope, hubScope]);
 
   const activeWorkdesk = useMemo(
     () => workdesks.find((w) => w.workdeskId === (scope === "all" ? workdeskId : scope)) ?? workdesks[0] ?? null,
@@ -201,6 +221,49 @@ export function TasksBoardView({
     return { items: bucket?.items ?? [], loaded: !!bucket?.loaded };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hideScopeToolbar, scope, workdesks, tasksByWorkdesk, devices, hubScope]);
+
+  const schedules = useMemo<{ items: BoardSchedule[]; loaded: boolean }>(() => {
+    if (hideScopeToolbar) return macLink().scopedSchedules();
+    if (scope !== "all") {
+      const bucket = schedulesByWorkdesk[scope];
+      return { items: bucket ? [...bucket.items] : [], loaded: !!bucket?.loaded };
+    }
+    const all: BoardSchedule[] = [];
+    let anyLoaded = false;
+    for (const wd of workdesks) {
+      const bucket = schedulesByWorkdesk[wd.workdeskId];
+      if (bucket?.loaded) anyLoaded = true;
+      for (const it of bucket?.items ?? []) all.push({ ...it, workdeskName: wd.name });
+    }
+    return { items: all, loaded: anyLoaded };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hideScopeToolbar, scope, workdesks, schedulesByWorkdesk, devices, hubScope]);
+
+  // What needs a look first, then whatever runs soonest; paused ones last.
+  const shownSchedules = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rank = (s: BoardSchedule) =>
+      s.lastRunStatus === "needs_review" ? 0 : s.lastRunStatus === "running" ? 1 : s.enabled ? 2 : 3;
+    return schedules.items
+      .filter(
+        (s) =>
+          !q ||
+          s.title.toLowerCase().includes(q) ||
+          s.cadenceLabel.toLowerCase().includes(q) ||
+          (s.folderName?.toLowerCase().includes(q) ?? false),
+      )
+      .sort((a, b) => rank(a) - rank(b) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity) || a.title.localeCompare(b.title));
+  }, [schedules, query]);
+
+  // Say where a schedule lives only when the board shows more than one place.
+  const { manyMacs, manyWorkdesks } = useMemo(() => {
+    if (!hideScopeToolbar) return { manyMacs: false, manyWorkdesks: scope === "all" && workdesks.length > 1 };
+    const pairs = Object.keys(hubScope).filter((k) => hubScope[k]);
+    return {
+      manyMacs: new Set(schedules.items.map((s) => s.macId)).size > 1,
+      manyWorkdesks: pairs.length > 1,
+    };
+  }, [hideScopeToolbar, scope, workdesks, hubScope, schedules]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -251,6 +314,27 @@ export function TasksBoardView({
     scope === "all"
       ? "All workdesks"
       : workdesks.find((w) => w.workdeskId === scope)?.name ?? "This workdesk";
+
+  const scheduledSection =
+    shownSchedules.length > 0 ? (
+      <TaskSection
+        title="Scheduled"
+        count={shownSchedules.length}
+        open={scheduledOpen}
+        onToggle={() => setScheduledOpen((v) => !v)}
+      >
+        {shownSchedules.map((s) => (
+          <ScheduleBoardRow
+            key={`${s.macId ?? ""}|${s.workdeskId}|${s.id}`}
+            schedule={s}
+            place={[manyMacs ? s.deviceName : undefined, manyWorkdesks ? s.workdeskName : undefined]
+              .filter(Boolean)
+              .join(" · ")}
+            onPress={() => onSelectSchedule?.(s)}
+          />
+        ))}
+      </TaskSection>
+    ) : null;
 
   return (
     <View style={{ flex: 1 }}>
@@ -311,9 +395,7 @@ export function TasksBoardView({
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync();
-              if (hideScopeToolbar) macLink().loadScopeTasks();
-              else if (scope === "all") macLink().loadAllTasks();
-              else macLink().loadTasks(scope);
+              loadBoard();
             }}
             hitSlop={8}
             style={[
@@ -402,7 +484,7 @@ export function TasksBoardView({
           ) : (
             <BoardEmpty title="Mac is away" body="Connect your Mac to load this workdesk's task board." />
           )
-        ) : filtered.length === 0 ? (
+        ) : filtered.length === 0 && shownSchedules.length > 0 ? null : filtered.length === 0 ? (
           <BoardEmpty
             title={query ? "No matching tasks" : "No tasks yet"}
             body={query ? "Try a different search term." : "Add a task below to start directing your agents."}
@@ -493,6 +575,8 @@ export function TasksBoardView({
               </TaskSection>
             )}
 
+            {scheduledSection}
+
             {/* Done (collapsed by default) */}
             {groups.done.length > 0 && (
               <TaskSection
@@ -530,6 +614,9 @@ export function TasksBoardView({
             )}
           </>
         )}
+
+        {/* A board with no tasks to show still shows what is scheduled. */}
+        {(!loaded || filtered.length === 0) && scheduledSection}
       </ScrollView>
 
       {/* Sticky bottom "Add a task..." Liquid Glass bar */}
@@ -612,6 +699,68 @@ function TaskSection({
       </Pressable>
       {open && <View style={{ gap: 2 }}>{children}</View>}
     </View>
+  );
+}
+
+function ScheduleBoardRow({
+  schedule,
+  place,
+  onPress,
+}: {
+  schedule: BoardSchedule;
+  /** "Mac mini · Website", or empty when everything shown lives in one place. */
+  place: string;
+  onPress: () => void;
+}) {
+  const { c } = useTheme();
+  const state = scheduleState(schedule);
+  const when =
+    schedule.lastRunStatus === "running"
+      ? "Running now"
+      : schedule.enabled && schedule.nextRunAt
+        ? `Next: ${nextRunLabel(schedule.nextRunAt)}`
+        : schedule.lastRunAt
+          ? `Last run ${agoFromEpoch(schedule.lastRunAt)}`
+          : "Has not run yet";
+  return (
+    <Pressable
+      onPress={() => {
+        void Haptics.selectionAsync();
+        onPress();
+      }}
+      style={({ pressed }) => [
+        styles.boardRow,
+        squircle(18),
+        { backgroundColor: pressed ? c.surfaceHover : "transparent" },
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={`${schedule.title}, ${schedule.cadenceLabel}, ${state.label}, ${when}`}
+    >
+      <View style={styles.boardRowIcon}>
+        <CalendarClock size={17} color={c.textSecondary} />
+      </View>
+      <View style={{ flex: 1, gap: 4 }}>
+        <View style={styles.scheduleTitleRow}>
+          <Text style={[styles.boardRowTitle, { color: c.text, flex: 1 }]} numberOfLines={2}>
+            {schedule.title}
+          </Text>
+          <TonePill label={state.label} tone={state.tone} />
+        </View>
+        <Text style={[styles.boardRowSub, { color: c.textSecondary }]} numberOfLines={1}>
+          {schedule.cadenceLabel}
+        </Text>
+        <View style={styles.schedulePlaceRow}>
+          <Text style={[styles.boardRowTime, { color: c.textMuted }]}>{when}</Text>
+          {!!place && (
+            <View style={[styles.placeBadge, squircle(7), { backgroundColor: c.accentSoft }]}>
+              <Text style={[styles.placeBadgeText, { color: c.textSecondary }]} numberOfLines={1}>
+                {place}
+              </Text>
+            </View>
+          )}
+        </View>
+      </View>
+    </Pressable>
   );
 }
 
@@ -749,6 +898,7 @@ const TaskBoardRow = memo(function TaskBoardRow({
 
 export function TaskDeckView({
   workdeskId,
+  macId,
   initialTaskId,
   initialCategory = "needs",
   onBack,
@@ -756,6 +906,8 @@ export function TaskDeckView({
   onSelectArtifact,
 }: {
   workdeskId: string;
+  /** The Mac the task lives on; left out, the one this phone is talking to. */
+  macId?: string;
   initialTaskId: string;
   initialCategory?: TaskCategory;
   onBack: () => void;
@@ -766,8 +918,10 @@ export function TaskDeckView({
   const insets = useSafeAreaInsets();
   const keyboardOpen = useKeyboardOpen();
   const { width: windowWidth } = useWindowDimensions();
-  const workdesks = useLink((s) => s.workdesks);
-  const tasksByWorkdesk = useLink((s) => s.tasksByWorkdesk);
+  const workdesks = useLink((s) => (macId ? s.devices.find((d) => d.macId === macId)?.workdesks : undefined) ?? s.workdesks);
+  const tasksByWorkdesk = useLink(
+    (s) => (macId ? s.devices.find((d) => d.macId === macId)?.tasksByWorkdesk : undefined) ?? s.tasksByWorkdesk,
+  );
 
   const allTasks = useMemo(() => {
     const wdBucket = tasksByWorkdesk[workdeskId]?.items ?? [];
@@ -817,6 +971,41 @@ export function TaskDeckView({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
   const flatRef = useRef<FlatList<MobileTaskSummary> | null>(null);
+  // The task to bring into view once it is in the deck: the one tapped, or one just marked done or reopened.
+  const followRef = useRef<{ id: string; done?: boolean } | null>(
+    allTasks.some((t) => t.id === initialTaskId) ? null : { id: initialTaskId },
+  );
+  const workdeskLoaded = !!tasksByWorkdesk[workdeskId]?.loaded;
+
+  // Cold-open from the chat composer tray before the Tasks tab has loaded: hydrate tasks,
+  // artifacts, and this task's detail right away so the deck never flashes an empty state.
+  useEffect(() => {
+    if (!workdeskLoaded) {
+      macLink().loadTasks(workdeskId, macId);
+      macLink().loadArtifacts(workdeskId, macId);
+    }
+    macLink().loadTaskDetail(workdeskId, initialTaskId, macId);
+  }, [workdeskId, macId, initialTaskId, workdeskLoaded]);
+
+  // If the tapped task arrived after mount (cold-open), or moved column because it was marked
+  // done or reopened here, jump straight to its real category and card.
+  useEffect(() => {
+    const follow = followRef.current;
+    if (!follow) return;
+    const target = allTasks.find((t) => t.id === follow.id);
+    if (!target) return;
+    if (follow.done !== undefined && (target.column === "done") !== follow.done) return;
+    followRef.current = null;
+    if (follow.done !== undefined && category === "all") return;
+    const targetCat = categoryOfTask(target);
+    const siblings = allTasks.filter((t) => categoryOfTask(t) === targetCat);
+    const idx = Math.max(0, siblings.findIndex((t) => t.id === follow.id));
+    setCategory(targetCat);
+    setActiveIndex(idx);
+    requestAnimationFrame(() => {
+      flatRef.current?.scrollToOffset({ offset: idx * windowWidth, animated: false });
+    });
+  }, [allTasks, category, windowWidth]);
 
   // Clamp index if tasks list changes
   useEffect(() => {
@@ -830,15 +1019,16 @@ export function TaskDeckView({
   // Prefetch active task + immediate neighbors for silky horizontal swiping
   useEffect(() => {
     if (!activeTask) return;
-    macLink().loadTaskDetail(activeTask.workdeskId, activeTask.id);
+    macLink().loadTaskDetail(activeTask.workdeskId, activeTask.id, macId);
     const prev = deckTasks[activeIndex - 1];
     const next = deckTasks[activeIndex + 1];
-    if (prev) macLink().loadTaskDetail(prev.workdeskId, prev.id);
-    if (next) macLink().loadTaskDetail(next.workdeskId, next.id);
-  }, [activeTask, activeIndex, deckTasks]);
+    if (prev) macLink().loadTaskDetail(prev.workdeskId, prev.id, macId);
+    if (next) macLink().loadTaskDetail(next.workdeskId, next.id, macId);
+  }, [activeTask, activeIndex, deckTasks, macId]);
 
   const handleSwitchCategory = (nextCat: TaskCategory) => {
     void Haptics.selectionAsync();
+    followRef.current = null;
     setCategory(nextCat);
     setCatMenuOpen(false);
     setActiveIndex(0);
@@ -871,15 +1061,25 @@ export function TaskDeckView({
   const handleSendReply = () => {
     if (!activeTask || !replyText.trim()) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    if (macLink().replyTask(activeTask.workdeskId, activeTask.id, replyText, "typed")) {
+    if (macLink().replyTask(activeTask.workdeskId, activeTask.id, replyText, "typed", macId)) {
       setReplyText("");
     }
   };
 
+  const handleComplete = useCallback(
+    (taskId: string, taskWorkdeskId: string, done: boolean) => {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      const sent = macLink().completeTask(taskWorkdeskId, taskId, done, macId);
+      if (sent) followRef.current = { id: taskId, done };
+      return sent;
+    },
+    [macId],
+  );
+
   const handleStartActive = () => {
     if (!activeTask) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    macLink().startTask(activeTask.workdeskId, activeTask.id);
+    macLink().startTask(activeTask.workdeskId, activeTask.id, undefined, macId);
   };
 
   return (
@@ -983,7 +1183,7 @@ export function TaskDeckView({
               onPress={() => {
                 void Haptics.selectionAsync();
                 setMoreMenuOpen(false);
-                macLink().loadTaskDetail(activeTask.workdeskId, activeTask.id);
+                macLink().loadTaskDetail(activeTask.workdeskId, activeTask.id, macId);
               }}
               style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.7 : 1 }]}
             >
@@ -1012,9 +1212,15 @@ export function TaskDeckView({
 
       {/* Horizontal Swipeable Deck */}
       {deckTasks.length === 0 ? (
-        <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: 24 }}>
-          <BoardEmpty title={`No ${CATEGORY_LABELS[category].toLowerCase()}`} body="Switch categories above or go back to the tasks board." />
-        </View>
+        !workdeskLoaded ? (
+          <View style={{ flex: 1, paddingHorizontal: 18, paddingTop: 14 }}>
+            <TaskDetailSkeleton />
+          </View>
+        ) : (
+          <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: 24 }}>
+            <BoardEmpty title={`No ${CATEGORY_LABELS[category].toLowerCase()}`} body="Switch categories above or go back to the tasks board." />
+          </View>
+        )
       ) : (
         <FlatList
           ref={flatRef}
@@ -1031,6 +1237,8 @@ export function TaskDeckView({
             <View style={{ width: windowWidth, flex: 1 }}>
               <TaskDeckPage
                 summary={item}
+                macId={macId}
+                onComplete={handleComplete}
                 onSelectArtifact={onSelectArtifact}
               />
             </View>
@@ -1158,18 +1366,41 @@ function DeckDotPager({ count, activeIndex }: { count: number; activeIndex: numb
 
 const TaskDeckPage = memo(function TaskDeckPage({
   summary,
+  macId,
+  onComplete,
   onSelectArtifact,
 }: {
   summary: MobileTaskSummary;
+  macId?: string;
+  /** Marks the task done or open again; false when it could not be sent. */
+  onComplete: (taskId: string, workdeskId: string, done: boolean) => boolean;
   onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
 }) {
   const { c } = useTheme();
-  const detailBucket = useLink((s) => s.taskDetails[`${summary.workdeskId}|${summary.id}`]);
-  const artifacts = useLink((s) => s.artifactsByWorkdesk[summary.workdeskId]?.items ?? []);
+  const detailKey = `${summary.workdeskId}|${summary.id}`;
+  const detailBucket = useLink(
+    (s) => (macId ? s.devices.find((d) => d.macId === macId)?.taskDetails[detailKey] : undefined) ?? s.taskDetails[detailKey],
+  );
+  const artifacts =
+    useLink(
+      (s) =>
+        ((macId ? s.devices.find((d) => d.macId === macId)?.artifactsByWorkdesk[summary.workdeskId] : undefined) ??
+          s.artifactsByWorkdesk[summary.workdeskId])?.items,
+    ) ?? EMPTY_ARTIFACTS;
   const [earlierOpen, setEarlierOpen] = useState(false);
 
   const task: MobileTaskDetail | null = detailBucket?.task ?? null;
   const meta = statusMeta(task ?? summary);
+  const isDone = (task ?? summary).column === "done";
+  const [completing, setCompleting] = useState(false);
+  useEffect(() => {
+    setCompleting(false);
+  }, [isDone]);
+  useEffect(() => {
+    if (!completing) return;
+    const timer = setTimeout(() => setCompleting(false), 6000);
+    return () => clearTimeout(timer);
+  }, [completing]);
   const statusDot =
     meta.tone === "amber" ? c.amber : meta.tone === "green" ? c.green : meta.tone === "active" ? c.text : c.textMuted;
 
@@ -1239,7 +1470,33 @@ const TaskDeckPage = memo(function TaskDeckPage({
           <Text style={[styles.deckStatusTime, { color: c.textMuted }]}>{updatedAgo((task ?? summary).updatedAt)}</Text>
           <Text style={[styles.deckStatusSep, { color: c.textMuted }]}>·</Text>
           <Text style={[styles.deckStatusTime, { color: c.textMuted }]}>T-{summary.n}</Text>
+          <Pressable
+            onPress={() => {
+              if (onComplete(summary.id, summary.workdeskId, !isDone)) setCompleting(true);
+            }}
+            disabled={completing}
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.completeBtn,
+              squircle(12),
+              { backgroundColor: c.surface, borderColor: c.border, opacity: completing ? 0.5 : pressed ? 0.75 : 1 },
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ busy: completing }}
+          >
+            {isDone ? <RotateCcw size={13} color={c.text} /> : <Check size={14} color={c.text} strokeWidth={2.4} />}
+            <Text style={[styles.completeBtnText, { color: c.text }]}>{isDone ? "Reopen" : "Mark done"}</Text>
+          </Pressable>
         </View>
+
+        {task?.madeFrom && (
+          <View style={[styles.madeFrom, squircle(11), { backgroundColor: c.accentSoft }]}>
+            <CornerDownRight size={13} color={c.textMuted} />
+            <Text style={[styles.madeFromText, { color: c.textSecondary }]} numberOfLines={1}>
+              Made from {task.madeFrom.workdeskName} · {task.madeFrom.label}
+            </Text>
+          </View>
+        )}
       </View>
 
       {/* Horizontal Artifact Preview Strip (like Claude Duet's document cards) */}
@@ -1356,7 +1613,7 @@ const TaskDeckPage = memo(function TaskDeckPage({
 
               {/* Open Interactive Needs-You Requests */}
               {task.requests.map((req) => (
-                <DeckRequestCard key={req.id} workdeskId={summary.workdeskId} taskId={task.id} req={req} />
+                <DeckRequestCard key={req.id} workdeskId={summary.workdeskId} macId={macId} taskId={task.id} req={req} />
               ))}
 
               {/* Latest Report Card (truncated with Show more fade!) */}
@@ -1386,6 +1643,8 @@ const TaskDeckPage = memo(function TaskDeckPage({
                       ))}
                     </View>
                   )}
+
+                  {task.report.verifier && <VerifierLine verifier={task.report.verifier} />}
                 </View>
               )}
 
@@ -1421,18 +1680,185 @@ const TaskDeckPage = memo(function TaskDeckPage({
               ))}
             </View>
           )}
+
+          {!!task.then?.length && (
+            <View style={[styles.timelineCard, squircle(20), { backgroundColor: c.surface, borderColor: c.borderSubtle, gap: 12 }]}>
+              <Text style={[styles.deckSectionKicker, { color: c.textMuted }]}>THEN</Text>
+              {task.then.map((clause) => (
+                <ThenClauseRow
+                  key={clause.id}
+                  workdeskId={summary.workdeskId}
+                  macId={macId}
+                  taskId={task.id}
+                  clause={clause}
+                />
+              ))}
+            </View>
+          )}
         </>
       ) : null}
     </ScrollView>
   );
 });
 
+/** What the second look said, set apart from the report by its own rule and mark. */
+function VerifierLine({ verifier }: { verifier: NonNullable<NonNullable<MobileTaskDetail["report"]>["verifier"]> }) {
+  const { c } = useTheme();
+  return (
+    <View style={[styles.verifierRow, { borderTopColor: c.border }]}>
+      <View style={{ paddingTop: 2 }}>
+        <ProofIcon passed={verifier.passed} />
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={[styles.verifierText, { color: verifier.passed ? c.text : c.amberInk }]}>
+          <Text style={{ fontWeight: "700" }}>{verifier.label} checked: </Text>
+          {verifier.summary}
+        </Text>
+        {!verifier.crossVendor && (
+          <Text style={[styles.verifierNote, { color: c.textMuted }]}>Same agent, clean session</Text>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const TASK_COLUMN_WORDS: Record<string, string> = {
+  needs: "Needs you",
+  working: "Working",
+  next: "Next",
+  later: "Later",
+  done: "Done",
+  dropped: "Dropped",
+};
+
+/** Why a follow-up was not made, when the Mac did not say so in its own words. */
+const THEN_SKIPPED: Record<string, string> = {
+  skipped_unproved: "Not every check was proved.",
+  skipped_unlinked: "The workdesks are not linked any more.",
+  skipped_disallowed: "The link does not allow follow-ups.",
+  skipped_off: "This follow-up is off.",
+  skipped_remote_unsupported: "That Mac cannot take follow-ups yet.",
+};
+
+function thenStatus(clause: MobileTaskThenClause): {
+  label: string;
+  tone: "green" | "amber" | "muted";
+  reason?: string;
+} {
+  if (clause.createdTaskId) {
+    const n = clause.createdTaskN !== undefined ? ` T-${clause.createdTaskN}` : "";
+    const status = clause.createdTaskStatus;
+    return {
+      label: `Created${n}${status ? ` · ${TASK_COLUMN_WORDS[status] ?? status}` : ""}`,
+      tone: "green",
+    };
+  }
+  const outcome = clause.outcome;
+  if (outcome === "pending_approval") {
+    return { label: "Waiting for approval", tone: "amber", reason: clause.outcomeReason };
+  }
+  if (outcome === "dismissed") return { label: "Dismissed", tone: "muted" };
+  if (outcome) return { label: "Skipped", tone: "muted", reason: clause.outcomeReason ?? THEN_SKIPPED[outcome] };
+  return {
+    label: clause.policy === "auto" ? "Auto" : clause.policy === "ask" ? "Asks you first" : "Off",
+    tone: "muted",
+  };
+}
+
+function ThenClauseRow({
+  workdeskId,
+  macId,
+  taskId,
+  clause,
+}: {
+  workdeskId: string;
+  macId?: string;
+  taskId: string;
+  clause: MobileTaskThenClause;
+}) {
+  const { c } = useTheme();
+  const status = thenStatus(clause);
+  const pending = clause.outcome === "pending_approval" && !clause.createdTaskId;
+  const [sent, setSent] = useState(false);
+  // Never leave the buttons dead if the Mac does not answer.
+  useEffect(() => {
+    if (!sent) return;
+    const timer = setTimeout(() => setSent(false), 6000);
+    return () => clearTimeout(timer);
+  }, [sent]);
+
+  const resolve = (decision: "approve" | "dismiss") => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (macLink().resolveThenClause(workdeskId, taskId, clause.id, decision, macId)) setSent(true);
+  };
+
+  return (
+    <View style={{ gap: 9 }}>
+      <View style={styles.checkRow}>
+        <View style={{ paddingTop: 2 }}>
+          <CornerDownRight size={15} color={c.textMuted} />
+        </View>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={[styles.timelineStepTitle, { color: c.text }]}>{clause.title}</Text>
+          <Text style={[styles.timelineStepSub, { color: c.textSecondary }]}>In {clause.targetWorkdeskName}</Text>
+          <View style={styles.thenStatusRow}>
+            {status.tone !== "muted" && (
+              <View style={[styles.deckStatusDot, { backgroundColor: status.tone === "green" ? c.green : c.amber, marginTop: 5.5 }]} />
+            )}
+            <Text
+              style={[
+                styles.thenStatusText,
+                { color: status.tone === "green" ? c.greenInk : status.tone === "amber" ? c.amberInk : c.textSecondary },
+              ]}
+            >
+              {status.label}
+            </Text>
+          </View>
+          {!!status.reason && (
+            <Text style={[styles.timelineStepSub, { color: c.textSecondary }]}>{status.reason}</Text>
+          )}
+        </View>
+      </View>
+      {pending && (
+        <View style={[styles.approvalRow, { opacity: sent ? 0.5 : 1 }]}>
+          <Pressable
+            onPress={() => resolve("dismiss")}
+            disabled={sent}
+            style={({ pressed }) => [
+              styles.approvalBtn,
+              squircle(14),
+              { backgroundColor: c.surfaceElevated, borderColor: c.border, borderWidth: StyleSheet.hairlineWidth, opacity: pressed ? 0.75 : 1 },
+            ]}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.approvalBtnText, { color: c.textSecondary }]}>Dismiss</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => resolve("approve")}
+            disabled={sent}
+            style={({ pressed }) => [
+              styles.approvalBtn,
+              squircle(14),
+              { backgroundColor: c.accent, opacity: pressed ? 0.85 : 1 },
+            ]}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.approvalBtnText, { color: c.accentForeground }]}>Create follow-up</Text>
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+}
+
 function DeckRequestCard({
   workdeskId,
+  macId,
   taskId,
   req,
 }: {
   workdeskId: string;
+  macId?: string;
   taskId: string;
   req: MobileTaskDetail["requests"][number];
 }) {
@@ -1447,7 +1873,7 @@ function DeckRequestCard({
     const clean = text.trim();
     if (!clean) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    macLink().answerTaskRequest(workdeskId, taskId, req.id, clean, "tap");
+    macLink().answerTaskRequest(workdeskId, taskId, req.id, clean, "tap", macId);
     setCustom("");
   };
 
@@ -1645,6 +2071,10 @@ const styles = StyleSheet.create({
   boardRowTitle: { fontSize: 15.5, fontWeight: "600", lineHeight: 20, letterSpacing: -0.2 },
   boardRowTime: { fontSize: 12, fontWeight: "500" },
   boardRowSub: { fontSize: 13.5, lineHeight: 18 },
+  scheduleTitleRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  schedulePlaceRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 7 },
+  placeBadge: { paddingHorizontal: 7, paddingVertical: 2.5, maxWidth: "100%" },
+  placeBadgeText: { fontSize: 11.5, fontWeight: "600" },
   inlineStartPill: {
     paddingHorizontal: 12,
     paddingVertical: 5,
@@ -1703,6 +2133,38 @@ const styles = StyleSheet.create({
   deckStatusText: { fontSize: 13.5, fontWeight: "600" },
   deckStatusSep: { fontSize: 13 },
   deckStatusTime: { fontSize: 13.5, fontWeight: "500" },
+  completeBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginLeft: "auto",
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  completeBtnText: { fontSize: 13, fontWeight: "600" },
+  madeFrom: {
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  madeFromText: { fontSize: 12.5, fontWeight: "500", flexShrink: 1 },
+  verifierRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    paddingTop: 10,
+    marginTop: 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  verifierText: { fontSize: 13.5, lineHeight: 19 },
+  verifierNote: { fontSize: 12, lineHeight: 16 },
+  thenStatusRow: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
+  thenStatusText: { fontSize: 13, lineHeight: 18, fontWeight: "600", flexShrink: 1 },
   deckArtifactCard: {
     width: 176,
     padding: 12,

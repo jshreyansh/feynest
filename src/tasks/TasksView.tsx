@@ -20,7 +20,9 @@ import { changeTask, handOver, newTask, openTask } from "./taskActions";
 import { NewTask } from "./NewTask";
 import { Dot, TASK_DRAG, TaskCard, useFolderName } from "./TaskCard";
 import { TaskPage } from "./TaskPage";
-import { useTask, useTasks, useTaskStore } from "./taskStore";
+import { useTask, useTasks, useTaskStore, type BoardView } from "./taskStore";
+import { useSchedulesStore } from "../stores/schedulesStore";
+import { ScheduledView, useOpenSchedule } from "./ScheduledView";
 import { matches, runLines, sortRequests } from "./taskWords";
 import { useAgents, type AgentChoice } from "./useAgents";
 import "./tasks.css";
@@ -33,6 +35,8 @@ const REASONS: readonly RequestKind[] = ["decide", "allow", "approve", "stuck", 
  * you has the most to show.
  */
 const width = (column: Column, empty: boolean) => (empty ? "minmax(132px, 0.6fr)" : column === "needs" ? "minmax(316px, 1.4fr)" : "minmax(236px, 1fr)");
+/** The last request you were brought here to see. */
+let broughtTo: string | null = null;
 /** Done piles up; the newest are what you look at. */
 const DONE_SHOWN = 30;
 
@@ -120,54 +124,74 @@ function Board() {
   // Brought here to see one request: nothing you'd narrowed the board to hides it.
   const showing = useCanvasRequestStore((s) => s.shown);
   useEffect(() => {
-    if (showing) setReason(null);
-  }, [showing]);
+    if (!showing) return;
+    setReason(null);
+    // Once for each: it stays shown until it's answered, and you may go back to Scheduled meanwhile.
+    if (broughtTo === showing) return;
+    broughtTo = showing;
+    if (useTaskStore.getState().view === "scheduled") setView("list");
+  }, [showing, setView]);
   // Its last one was answered: back to all of them, not an empty column.
   useEffect(() => {
     if (reason && !reasons.some((r) => r.kind === reason)) setReason(null);
   });
   const dropped = tasks.some((x) => columnOf(x) === "dropped");
   const columns = showDropped && dropped ? [...COLUMNS, "dropped" as const] : COLUMNS;
+  const loose = useSchedulesStore((s) => s.activeWorkdeskId === workdesk && s.schedules.some((x) => !x.folder));
   const folders = [
     { value: "all", label: t.tb.allFolders },
     ...projects.map((p) => ({ value: p.path, label: p.name, detail: p.path })),
-    ...(tasks.some((x) => x.folder === null) ? [{ value: "none", label: t.tb.noFolder }] : []),
+    ...((view === "scheduled" ? folder === "" || loose : tasks.some((x) => x.folder === null)) ? [{ value: "none", label: t.tb.noFolder }] : []),
   ];
   const give = async (task: Task, agent: AgentChoice) => {
     const result = await handOver(task, agent.id);
     if (result === "busy") setPending({ task, agent });
   };
   const list = view === "list" || narrow;
+  const scheduled = view === "scheduled";
+  // A schedule's page has its own bar, as a task's does.
+  const reading = useOpenSchedule() !== null && scheduled;
+  const [creating, setCreating] = useState(false);
+  // Short of room the board shows as a list: choosing List there keeps the board for when there's room again.
+  const wideView = useRef<"board" | "list">("board");
+  if (view !== "scheduled") wideView.current = view;
+  const chooseView = (next: BoardView) => {
+    setCreating(false);
+    setView(narrow && next === "list" ? wideView.current : next);
+  };
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
-      <div className="tc-tk-head">
-        <label className="contents">
-          <span className="sr-only">{t.tb.search}</span>
-          <input className="tc-tk-input w-[150px] min-w-0 shrink" value={query} placeholder={t.tb.search} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()} />
-        </label>
-        {folders.length > 2 && <Dropdown label={t.tb.folder} value={folder === null ? "all" : folder === "" ? "none" : folder} options={folders} onChange={(v) => setFolder(v === "all" ? null : v === "none" ? "" : v)} />}
-        <span className="flex-1" />
-        {dropped && (
-          <button type="button" className="tc-tk-btn" data-quiet="true" aria-pressed={showDropped} onClick={() => setShowDropped(!showDropped)}>
-            {showDropped ? t.tb.hideDropped : t.tb.showDropped}
-          </button>
-        )}
-        {!narrow && (
-          <Segmented
+      {!reading && (
+        <div className="tc-tk-head">
+          <label className="contents">
+            <span className="sr-only">{scheduled ? t.tb.searchSchedules : t.tb.search}</span>
+            <input className="tc-tk-input w-[150px] min-w-0 shrink" value={query} placeholder={scheduled ? t.tb.searchSchedules : t.tb.search} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()} />
+          </label>
+          {folders.length > 2 && <Dropdown label={t.tb.folder} value={folder === null ? "all" : folder === "" ? "none" : folder} options={folders} onChange={(v) => setFolder(v === "all" ? null : v === "none" ? "" : v)} />}
+          <span className="flex-1" />
+          {dropped && !scheduled && (
+            <button type="button" className="tc-tk-btn" data-quiet="true" aria-pressed={showDropped} onClick={() => setShowDropped(!showDropped)}>
+              {showDropped ? t.tb.hideDropped : t.tb.showDropped}
+            </button>
+          )}
+          <Segmented<BoardView>
             label={t.tb.viewLabel}
-            value={view}
+            value={narrow && !scheduled ? "list" : view}
             options={[
-              { value: "board", label: t.tb.board },
+              ...(narrow ? [] : [{ value: "board" as const, label: t.tb.board }]),
               { value: "list", label: t.tb.list },
+              { value: "scheduled", label: t.tb.scheduled },
             ]}
-            onChange={setView}
+            onChange={chooseView}
           />
-        )}
-        <button type="button" className="tc-tk-btn" data-strong="true" onClick={() => newTask(folder ? { folder } : {})}>
-          {t.tb.add}
-        </button>
-      </div>
-      {loaded && tasks.length === 0 && asks.length === 0 && agents.length === 0 && browserWaiting.length === 0 ? (
+          <button type="button" className="tc-tk-btn" data-strong="true" onClick={() => (scheduled ? setCreating(true) : newTask(folder ? { folder } : {}))}>
+            {scheduled ? t.tb.sched.add : t.tb.add}
+          </button>
+        </div>
+      )}
+      {scheduled ? (
+        <ScheduledView query={query} folder={folder} creating={creating} onCreating={setCreating} />
+      ) : loaded && tasks.length === 0 && asks.length === 0 && agents.length === 0 && browserWaiting.length === 0 ? (
         <p className="tc-tk-empty-board">{t.tb.emptyBoard}</p>
       ) : loaded && shown.length === 0 && requests.length === 0 && agents.length === 0 && browserAsks.length === 0 ? (
         <p className="tc-tk-empty-board">{t.tb.noneMatch}</p>

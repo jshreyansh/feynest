@@ -2,6 +2,20 @@ import type { KindGroup } from "../../shared/artifacts";
 
 const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** What a Design Board comment says when it reaches the chat. */
+export interface BoardNote {
+  title: string;
+  dir: string;
+  /** Set when an older version was on screen. */
+  version?: number;
+  artboard: string;
+  file: string;
+  x: number;
+  y: number;
+  tweaks?: string;
+  comment: string;
+}
+
 /** Artifacts' words: the page, the tile and the full view (docs/architecture/artifacts.md). */
 export const artifactWords = {
   title: "Artifacts",
@@ -18,6 +32,7 @@ export const artifactWords = {
   placesHint: "Each folder keeps its own artifacts/ folder. Anything made outside Feynest (another agent, a git pull) shows up here too.",
   kinds: {
     all: "All kinds",
+    boards: "Design boards",
     pages: "Pages & apps",
     docs: "Docs",
     charts: "Charts & diagrams",
@@ -73,6 +88,31 @@ export const artifactWords = {
   allowInternet: "Allow internet",
   allowInternetHint: "Lets this artifact's page load from and send to the internet. Off by default.",
   internetImported: "Imported artifacts always stay offline.",
+  export: "Export",
+  exporting: "Exporting…",
+  exportHint: "Export what's in the folder now",
+  /** A format's name and hint come from shared/artifact-export.ts, in English. */
+  exportText: (text: string) => text,
+  exported: (name: string, detail?: string) => (detail ? `Exported ${name} (${detail})` : `Exported ${name}`),
+  exportFailed: (reason: string) => (reason ? `Export failed: ${reason}` : "Export failed. Try again."),
+  draft: "Draft",
+  draftHint: "Not verified yet. Click to run check.",
+  checking: "Checking…",
+  checkPassed: (p1: number) => (p1 ? `Check passed, with ${s(p1, "P1 issue", "P1 issues")} to look at` : "Check passed"),
+  checkFoundIssues: (p0: number, p1: number) => `Check found ${s(p0, "P0 issue", "P0 issues")} and ${s(p1, "P1 issue", "P1 issues")}`,
+  checkFailed: (reason: string) => (reason ? `The check couldn't run: ${reason}` : "The check couldn't run. Try again."),
+  boardCommentSent: "Comment sent to chat. It's in the message box, ready for you to send.",
+  boardCommentCopied: "The chat couldn't take the comment, so it's on your clipboard. Paste it into the message box.",
+  boardNote: (n: BoardNote) =>
+    [
+      `Design Board comment on "${n.title}"${n.version ? ` (seen in v${n.version})` : ""}`,
+      `Folder: ${n.dir}`,
+      `Artboard: ${n.artboard} (${n.file})`,
+      `Position: ${n.x}% from the left, ${n.y}% from the top`,
+      ...(n.tweaks ? [`Tweaks in use: ${n.tweaks}`] : []),
+      "",
+      n.comment,
+    ].join("\n"),
   close: "Close",
   person: "you",
   ago: {

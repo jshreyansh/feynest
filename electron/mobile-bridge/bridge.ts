@@ -24,16 +24,25 @@ import {
   type MobileCommandEnvelope,
   type MobileEvent,
   type MobileFolder,
+  type MobileLinkCanSend,
+  type MobileLinkWhenAsleep,
+  type MobileLinkWhoCanStart,
   type MobileManager,
   type MobileNoteSummary,
   type MobileQuestionAsk,
   type MobileRefusal,
+  type MobileScheduleDetail,
+  type MobileScheduleSummary,
   type MobileSpawnableAgent,
   type MobileTaskDetail,
   type MobileTaskSummary,
+  type MobileTerminalActivity,
   type MobileThread,
   type MobileWire,
   type MobileWorkdesk,
+  type MobileWorkdeskLink,
+  type MobileWorkdeskLinkMessage,
+  type MobileWorkdeskLinkTarget,
 } from "../../shared/mobile-protocol";
 import type { PushAlert, PushMeta } from "../../shared/relay-protocol";
 import { approvalAsk, judgeApproval } from "./approval-policy";
@@ -54,9 +63,15 @@ export interface ManagerRef {
   canChat?: boolean;
   /** Parent terminal that spawned this worker, when any. */
   parentTerminalId?: string;
+  /** Who started this terminal on the Mac ("agent" for spawned workers, "user" otherwise). */
+  origin?: "agent" | "user";
   /** Live PTY runtime state for terminal-mode workers (chat === false). */
   ptyRunning?: boolean;
   ptyBusy?: boolean;
+  /** Honest telemetry-backed turn state for terminal-mode workers (chat === false). */
+  terminalActivity?: MobileTerminalActivity;
+  /** Active foreground tool name when a terminal-mode worker is working. */
+  terminalTool?: string;
   isManager?: boolean;
   folderId?: string;
   folderName?: string;
@@ -165,6 +180,69 @@ export interface MobileBridgeDeps {
     taskId: string;
     text: string;
   }) => Promise<{ ok: true; task?: MobileTaskDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  /** Marks a task done or reopens it. */
+  completeTask?: (req: {
+    workdeskId: string;
+    taskId: string;
+    done: boolean;
+  }) => Promise<{ ok: true; task?: MobileTaskDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  /** Approves or dismisses a pending `Then` follow-up clause on a task. */
+  resolveThenClause?: (req: {
+    workdeskId: string;
+    taskId: string;
+    clauseId: string;
+    action: "approve" | "dismiss";
+  }) => Promise<{ ok: true; task?: MobileTaskDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  /** Linked workdesks, linkable targets, and recent cross-workdesk messages for one workdesk. */
+  workdeskLinks?: (workdeskId: string) => {
+    links: MobileWorkdeskLink[];
+    targets: MobileWorkdeskLinkTarget[];
+    messages: MobileWorkdeskLinkMessage[];
+  };
+  createWorkdeskLink?: (req: {
+    workdeskId: string;
+    partnerHostId: string;
+    partnerWorkdeskId: string;
+    userApproved: true;
+    whoCanStart?: MobileLinkWhoCanStart;
+    canSend?: MobileLinkCanSend;
+    whenAsleep?: MobileLinkWhenAsleep;
+  }) => Promise<{ ok: true } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  updateWorkdeskLink?: (req: {
+    workdeskId: string;
+    linkId: string;
+    whoCanStart?: MobileLinkWhoCanStart;
+    canSend?: MobileLinkCanSend;
+    whenAsleep?: MobileLinkWhenAsleep;
+  }) => Promise<{ ok: true } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  removeWorkdeskLink?: (req: {
+    workdeskId: string;
+    linkId: string;
+  }) => Promise<{ ok: true } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  sendToLinkedWorkdesk?: (req: {
+    workdeskId: string;
+    toHostId: string;
+    toWorkdeskId: string;
+    body: string;
+  }) => Promise<{ ok: true } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  resolveAsleepLinkMessage?: (req: {
+    workdeskId: string;
+    messageId: string;
+    action: "wake" | "hold";
+  }) => Promise<{ ok: true } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  /** Hybrid Scheduled Tasks for a workdesk (never includes Memory Curator nightly tidy). */
+  workdeskSchedules?: (workdeskId: string) => MobileScheduleSummary[];
+  scheduleDetail?: (workdeskId: string, scheduleId: string) => MobileScheduleDetail | null;
+  scheduleLog?: (workdeskId: string, scheduleId: string, runId: string) => { log: string; truncated?: boolean } | null;
+  runScheduleNow?: (req: {
+    workdeskId: string;
+    scheduleId: string;
+  }) => Promise<{ ok: true; schedule?: MobileScheduleDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  toggleSchedule?: (req: {
+    workdeskId: string;
+    scheduleId: string;
+    enabled: boolean;
+  }) => Promise<{ ok: true; schedule?: MobileScheduleDetail } | { ok: false; refusal: MobileRefusal; detail?: string }>;
   chat: BridgeChat;
   /** live: live text that isn't worth keeping for a phone that's away. */
   send: (wire: MobileWire, opts?: { live?: boolean }) => void;
@@ -201,6 +279,9 @@ interface Pairing {
 
 const CHAT_HISTORY_MESSAGES = 40;
 const SPAWNABLE_AGENTS: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "antigravity"]);
+const LINK_WHO_CAN_START_SET: ReadonlySet<string> = new Set(["both", "this_only", "partner_only"]);
+const LINK_CAN_SEND_SET: ReadonlySet<string> = new Set(["messages_only", "messages_and_followups"]);
+const LINK_WHEN_ASLEEP_SET: ReadonlySet<string> = new Set(["ask", "wake", "hold"]);
 
 export class MobileBridge {
   private keys = new Map<string, Buffer>();
@@ -393,7 +474,11 @@ export class MobileBridge {
 
   private toMobileThread(m: ManagerRef, asks: readonly OpenAsk[]): MobileThread {
     const running = m.chat ? this.deps.chat.running(m.terminalId) : m.ptyRunning === true;
-    const busy = m.chat ? (running && this.deps.chat.busy(m.terminalId)) : m.ptyBusy === true;
+    const busy = m.chat
+      ? running && this.deps.chat.busy(m.terminalId)
+      : m.terminalActivity !== undefined
+        ? m.terminalActivity === "working"
+        : m.ptyBusy === true;
     const transcript = m.chat ? this.deps.chat.transcript(m.terminalId) : null;
     const last = transcript ? lastAssistantText(transcript) : null;
     const lastAt = transcript ? lastTranscriptAt(transcript) : null;
@@ -406,6 +491,7 @@ export class MobileBridge {
       ...(m.folderId ? { folderId: m.folderId } : {}),
       ...(m.folderName ? { folderName: m.folderName } : {}),
       ...(m.parentTerminalId ? { parentTerminalId: m.parentTerminalId } : {}),
+      ...(m.origin ? { origin: m.origin } : {}),
       name: m.name,
       agent: m.agent,
       isManager: m.isManager === true,
@@ -413,6 +499,8 @@ export class MobileBridge {
       ...(m.canChat !== undefined ? { canChat: m.canChat } : {}),
       running,
       busy,
+      ...(!m.chat && m.terminalActivity ? { terminalActivity: m.terminalActivity } : {}),
+      ...(!m.chat && m.terminalActivity === "working" && m.terminalTool ? { terminalTool: m.terminalTool } : {}),
       openAsks: chatAskCount + taskAskCount,
       ...(last ? { lastReply: clip(last, 160) } : {}),
       ...(lastAt ? { lastAt } : {}),
@@ -711,6 +799,171 @@ export class MobileBridge {
         this.broadcastTaskUpdate(cmd.workdeskId, cmd.taskId, replied.task);
         return this.ok(device, seq);
       }
+      case "complete_task": {
+        if (!this.deps.completeTask) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.taskId !== "string" || !cmd.taskId || cmd.taskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.done !== "boolean") return this.refuse(device, seq, "malformed");
+        const res = await this.deps.completeTask({ workdeskId: cmd.workdeskId, taskId: cmd.taskId, done: cmd.done });
+        if (!res.ok) return this.refuse(device, seq, res.refusal, res.detail);
+        this.broadcastTaskUpdate(cmd.workdeskId, cmd.taskId, res.task);
+        return this.ok(device, seq);
+      }
+      case "resolve_then_clause": {
+        if (!this.deps.resolveThenClause) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.taskId !== "string" || !cmd.taskId || cmd.taskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.clauseId !== "string" || !cmd.clauseId || cmd.clauseId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (cmd.action !== "approve" && cmd.action !== "dismiss") return this.refuse(device, seq, "malformed");
+        const res = await this.deps.resolveThenClause({
+          workdeskId: cmd.workdeskId,
+          taskId: cmd.taskId,
+          clauseId: cmd.clauseId,
+          action: cmd.action,
+        });
+        if (!res.ok) return this.refuse(device, seq, res.refusal, res.detail);
+        this.broadcastTaskUpdate(cmd.workdeskId, cmd.taskId, res.task);
+        return this.ok(device, seq);
+      }
+      case "list_workdesk_links": {
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const data = this.deps.workdeskLinks?.(cmd.workdeskId) ?? { links: [], targets: [], messages: [] };
+        this.tell(device, {
+          type: "workdesk_links",
+          workdeskId: cmd.workdeskId,
+          links: data.links.slice(0, 60),
+          targets: data.targets.slice(0, 120),
+          messages: data.messages.slice(0, 40),
+        });
+        return this.ok(device, seq);
+      }
+      case "create_workdesk_link": {
+        if (!this.deps.createWorkdeskLink) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.partnerHostId !== "string" || !cmd.partnerHostId || cmd.partnerHostId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.partnerWorkdeskId !== "string" || !cmd.partnerWorkdeskId || cmd.partnerWorkdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (cmd.userApproved !== true) return this.refuse(device, seq, "malformed", "Explicit approval is required to link workdesks.");
+        if (cmd.whoCanStart !== undefined && !LINK_WHO_CAN_START_SET.has(cmd.whoCanStart)) return this.refuse(device, seq, "malformed");
+        if (cmd.canSend !== undefined && !LINK_CAN_SEND_SET.has(cmd.canSend)) return this.refuse(device, seq, "malformed");
+        if (cmd.whenAsleep !== undefined && !LINK_WHEN_ASLEEP_SET.has(cmd.whenAsleep)) return this.refuse(device, seq, "malformed");
+        const created = await this.deps.createWorkdeskLink({
+          workdeskId: cmd.workdeskId,
+          partnerHostId: cmd.partnerHostId,
+          partnerWorkdeskId: cmd.partnerWorkdeskId,
+          userApproved: true,
+          ...(cmd.whoCanStart ? { whoCanStart: cmd.whoCanStart } : {}),
+          ...(cmd.canSend ? { canSend: cmd.canSend } : {}),
+          ...(cmd.whenAsleep ? { whenAsleep: cmd.whenAsleep } : {}),
+        });
+        if (!created.ok) return this.refuse(device, seq, created.refusal, created.detail);
+        this.broadcastWorkdeskLinks(cmd.workdeskId);
+        if (cmd.partnerHostId === "self") this.broadcastWorkdeskLinks(cmd.partnerWorkdeskId);
+        return this.ok(device, seq);
+      }
+      case "update_workdesk_link": {
+        if (!this.deps.updateWorkdeskLink) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.linkId !== "string" || !cmd.linkId || cmd.linkId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (cmd.whoCanStart !== undefined && !LINK_WHO_CAN_START_SET.has(cmd.whoCanStart)) return this.refuse(device, seq, "malformed");
+        if (cmd.canSend !== undefined && !LINK_CAN_SEND_SET.has(cmd.canSend)) return this.refuse(device, seq, "malformed");
+        if (cmd.whenAsleep !== undefined && !LINK_WHEN_ASLEEP_SET.has(cmd.whenAsleep)) return this.refuse(device, seq, "malformed");
+        const updated = await this.deps.updateWorkdeskLink({
+          workdeskId: cmd.workdeskId,
+          linkId: cmd.linkId,
+          ...(cmd.whoCanStart ? { whoCanStart: cmd.whoCanStart } : {}),
+          ...(cmd.canSend ? { canSend: cmd.canSend } : {}),
+          ...(cmd.whenAsleep ? { whenAsleep: cmd.whenAsleep } : {}),
+        });
+        if (!updated.ok) return this.refuse(device, seq, updated.refusal, updated.detail);
+        this.broadcastAllWorkdeskLinks(cmd.workdeskId);
+        return this.ok(device, seq);
+      }
+      case "remove_workdesk_link": {
+        if (!this.deps.removeWorkdeskLink) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.linkId !== "string" || !cmd.linkId || cmd.linkId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const removed = await this.deps.removeWorkdeskLink({ workdeskId: cmd.workdeskId, linkId: cmd.linkId });
+        if (!removed.ok) return this.refuse(device, seq, removed.refusal, removed.detail);
+        this.broadcastAllWorkdeskLinks(cmd.workdeskId);
+        return this.ok(device, seq);
+      }
+      case "send_to_linked_workdesk": {
+        if (!this.deps.sendToLinkedWorkdesk) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.toHostId !== "string" || !cmd.toHostId || cmd.toHostId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.toWorkdeskId !== "string" || !cmd.toWorkdeskId || cmd.toWorkdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.body !== "string" || !cmd.body.trim()) return this.refuse(device, seq, "malformed");
+        if (cmd.body.trim().length > 16_000) return this.refuse(device, seq, "too_long");
+        const sent = await this.deps.sendToLinkedWorkdesk({
+          workdeskId: cmd.workdeskId,
+          toHostId: cmd.toHostId,
+          toWorkdeskId: cmd.toWorkdeskId,
+          body: cmd.body.trim(),
+        });
+        if (!sent.ok) return this.refuse(device, seq, sent.refusal, sent.detail);
+        this.broadcastWorkdeskLinks(cmd.workdeskId);
+        if (cmd.toHostId === "self") this.broadcastWorkdeskLinks(cmd.toWorkdeskId);
+        return this.ok(device, seq);
+      }
+      case "resolve_asleep_link_message": {
+        if (!this.deps.resolveAsleepLinkMessage) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.messageId !== "string" || !cmd.messageId || cmd.messageId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (cmd.action !== "wake" && cmd.action !== "hold") return this.refuse(device, seq, "malformed");
+        const resolved = await this.deps.resolveAsleepLinkMessage({
+          workdeskId: cmd.workdeskId,
+          messageId: cmd.messageId,
+          action: cmd.action,
+        });
+        if (!resolved.ok) return this.refuse(device, seq, resolved.refusal, resolved.detail);
+        this.broadcastAllWorkdeskLinks(cmd.workdeskId);
+        return this.ok(device, seq);
+      }
+      case "list_schedules": {
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const schedules = this.deps.workdeskSchedules?.(cmd.workdeskId) ?? [];
+        this.tell(device, { type: "schedules", workdeskId: cmd.workdeskId, schedules: schedules.slice(0, 80) });
+        return this.ok(device, seq);
+      }
+      case "get_schedule": {
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.scheduleId !== "string" || !cmd.scheduleId || cmd.scheduleId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const schedule = this.deps.scheduleDetail?.(cmd.workdeskId, cmd.scheduleId) ?? null;
+        if (!schedule) return this.refuse(device, seq, "unknown_schedule");
+        this.tell(device, { type: "schedule", workdeskId: cmd.workdeskId, schedule });
+        return this.ok(device, seq);
+      }
+      case "get_schedule_log": {
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.scheduleId !== "string" || !cmd.scheduleId || cmd.scheduleId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.runId !== "string" || !cmd.runId || cmd.runId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const res = this.deps.scheduleLog?.(cmd.workdeskId, cmd.scheduleId, cmd.runId) ?? null;
+        if (!res) return this.refuse(device, seq, "unknown_schedule");
+        const MAX_LOG = 64_000;
+        const truncated = res.truncated || res.log.length > MAX_LOG;
+        const log = res.log.length > MAX_LOG ? res.log.slice(-MAX_LOG) : res.log;
+        this.tell(device, { type: "schedule_log", workdeskId: cmd.workdeskId, scheduleId: cmd.scheduleId, runId: cmd.runId, log, ...(truncated ? { truncated: true } : {}) }, true);
+        return this.ok(device, seq);
+      }
+      case "run_schedule_now": {
+        if (!this.deps.runScheduleNow) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.scheduleId !== "string" || !cmd.scheduleId || cmd.scheduleId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        const res = await this.deps.runScheduleNow({ workdeskId: cmd.workdeskId, scheduleId: cmd.scheduleId });
+        if (!res.ok) return this.refuse(device, seq, res.refusal, res.detail);
+        this.broadcastScheduleUpdate(cmd.workdeskId, cmd.scheduleId, res.schedule);
+        return this.ok(device, seq);
+      }
+      case "toggle_schedule": {
+        if (!this.deps.toggleSchedule) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || !cmd.workdeskId || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.scheduleId !== "string" || !cmd.scheduleId || cmd.scheduleId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.enabled !== "boolean") return this.refuse(device, seq, "malformed");
+        const res = await this.deps.toggleSchedule({ workdeskId: cmd.workdeskId, scheduleId: cmd.scheduleId, enabled: cmd.enabled });
+        if (!res.ok) return this.refuse(device, seq, res.refusal, res.detail);
+        this.broadcastScheduleUpdate(cmd.workdeskId, cmd.scheduleId, res.schedule);
+        return this.ok(device, seq);
+      }
       case "list_artifacts": {
         if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
         const artifacts = this.deps.workdeskArtifacts ? await this.deps.workdeskArtifacts(cmd.workdeskId) : [];
@@ -766,7 +1019,7 @@ export class MobileBridge {
             type: "thread",
             terminalId: m.terminalId,
             messages: [],
-            running: m.ptyBusy === true,
+            running: m.terminalActivity !== undefined ? m.terminalActivity === "working" : m.ptyBusy === true,
             asks,
             activity: this.activity(m.terminalId),
           });
@@ -1143,6 +1396,56 @@ export class MobileBridge {
         threadId: (detail?.ownerTerminalId ?? workdeskId).slice(0, 64),
         ...(detail?.ownerTerminalId ? { terminalId: detail.ownerTerminalId } : {}),
       });
+    }
+  }
+
+  /** Push updated links/messages for every known workdesk whenever links change on the Mac. */
+  onWorkdeskLinksChanged(workdeskId?: string): void {
+    if (this.deps.devices.list().length === 0 || !this.deps.workdeskLinks) return;
+    if (workdeskId) this.broadcastWorkdeskLinks(workdeskId);
+    else this.broadcastAllWorkdeskLinks();
+  }
+
+  /** Push updated schedules whenever schedules or runs change on the Mac. */
+  onSchedulesChanged(workdeskId?: string, scheduleId?: string): void {
+    if (this.deps.devices.list().length === 0 || !this.deps.workdeskSchedules) return;
+    if (workdeskId) {
+      this.broadcastScheduleUpdate(workdeskId, scheduleId);
+      return;
+    }
+    for (const wdId of this.workdeskCache.keys()) {
+      this.broadcastScheduleUpdate(wdId);
+    }
+  }
+
+  private broadcastWorkdeskLinks(workdeskId: string): void {
+    if (this.deps.devices.list().length === 0 || !this.deps.workdeskLinks) return;
+    const data = this.deps.workdeskLinks(workdeskId);
+    this.tellAll(
+      {
+        type: "workdesk_links",
+        workdeskId,
+        links: data.links.slice(0, 60),
+        targets: data.targets.slice(0, 120),
+        messages: data.messages.slice(0, 40),
+      },
+      true,
+    );
+  }
+
+  private broadcastAllWorkdeskLinks(ensureWorkdeskId?: string): void {
+    const ids = new Set(this.workdeskCache.keys());
+    if (ensureWorkdeskId) ids.add(ensureWorkdeskId);
+    for (const id of ids) this.broadcastWorkdeskLinks(id);
+  }
+
+  private broadcastScheduleUpdate(workdeskId: string, scheduleId?: string, detail?: MobileScheduleDetail): void {
+    if (this.deps.devices.list().length === 0) return;
+    const schedules = this.deps.workdeskSchedules?.(workdeskId);
+    if (schedules) this.tellAll({ type: "schedules", workdeskId, schedules: schedules.slice(0, 80) }, true);
+    if (scheduleId) {
+      const resolved = detail ?? this.deps.scheduleDetail?.(workdeskId, scheduleId);
+      if (resolved) this.tellAll({ type: "schedule", workdeskId, schedule: resolved }, true);
     }
   }
 

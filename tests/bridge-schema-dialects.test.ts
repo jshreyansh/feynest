@@ -73,6 +73,7 @@ function isObjectSchema(node: Json): boolean {
  * adding it here, deliberately.
  */
 const NO_ARGUMENT_TOOLS = new Set([
+  "list_linked_workdesks",
   "browser_list",
   "curation_job",
   "get_workspace_summary",
@@ -206,7 +207,7 @@ test.before(async () => {
 });
 
 test("the bridge lists its tools in-process, as an agent receives them", () => {
-  assert.equal(bridgeTools.length, 67);
+  assert.equal(bridgeTools.length, 71);
   assert.ok(bridgeTools.some((tool) => tool.name === "get_procedure"));
   assert.ok(bridgeTools.some((tool) => tool.name === "focus_node"));
   assert.ok(bridgeTools.some((tool) => tool.name === "present_tour"));

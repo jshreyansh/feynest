@@ -1,5 +1,39 @@
 import type { artifactWords as en } from "./artifacts.en";
 
+/** 导出格式的名称与说明（英文原文见 shared/artifact-export.ts）。 */
+const EXPORT_TEXT: Record<string, string> = {
+  "PNG per artboard": "每个画板一张 PNG",
+  "2x crisp PNGs": "2 倍清晰度 PNG",
+  "One artboard per page": "每页一个画板",
+  "Clickable prototype": "可点击原型",
+  "One HTML file following flows": "按流程跳转的单个 HTML 文件",
+  "HTML & CSS ZIP": "HTML 与 CSS 压缩包",
+  "Artboards + tokens.css": "画板与 tokens.css",
+  "Feynest bundle": "Feynest 包",
+  ".feynest archive": ".feynest 归档",
+  ".pptx, editable text": ".pptx，文字可编辑",
+  "One slide per page": "每页一张幻灯片",
+  "PNG per slide": "每张幻灯片一张 PNG",
+  "1280x720 PNGs": "1280x720 PNG",
+  "One-file HTML": "单文件 HTML",
+  "Presents in any browser": "可在任意浏览器中演示",
+  ".docx, headings and tables": ".docx，保留标题与表格",
+  "Vector print layout": "矢量打印版式",
+  ".md source": ".md 源文件",
+  "Assets inlined": "资源已内嵌",
+  "Sharp vector at any size": "任意尺寸都清晰的矢量图",
+  "High-DPI raster": "高分辨率位图",
+  "Vector print": "矢量打印",
+  "Source file": "源文件",
+  "JSON, Mermaid, or CSV": "JSON、Mermaid 或 CSV",
+  "Original files": "原始文件",
+  "Copy untouched": "原样复制",
+  "ZIP archive": "ZIP 压缩包",
+  "All files zipped": "打包所有文件",
+  "Assets inlined, size checked": "资源已内嵌，并检查大小",
+  "Full-page capture": "整页截图",
+};
+
 /** 作品（Artifacts）页面、卡片与完整视图的文字。 */
 export const artifactWords: typeof en = {
   title: "作品",
@@ -16,6 +50,7 @@ export const artifactWords: typeof en = {
   placesHint: "每个文件夹都有自己的 artifacts/ 目录。在 Feynest 之外创建的作品（其他智能体、git pull）也会显示在这里。",
   kinds: {
     all: "全部类型",
+    boards: "设计画板",
     pages: "页面与应用",
     docs: "文档",
     charts: "图表与示意图",
@@ -71,6 +106,30 @@ export const artifactWords: typeof en = {
   allowInternet: "允许联网",
   allowInternetHint: "允许此作品的页面从互联网加载内容或向其发送内容。默认关闭。",
   internetImported: "导入的作品始终保持离线。",
+  export: "导出",
+  exporting: "正在导出…",
+  exportHint: "导出文件夹中现在的内容",
+  exportText: (text: string) => EXPORT_TEXT[text] ?? text,
+  exported: (name: string, detail?: string) => (detail ? `已导出 ${name}（${detail}）` : `已导出 ${name}`),
+  exportFailed: (reason: string) => (reason ? `导出失败：${reason}` : "导出失败，请重试。"),
+  draft: "草稿",
+  draftHint: "尚未验证。点击运行检查。",
+  checking: "正在检查…",
+  checkPassed: (p1: number) => (p1 ? `检查通过，另有 ${p1} 个 P1 问题可以看看` : "检查通过"),
+  checkFoundIssues: (p0: number, p1: number) => `检查发现 ${p0} 个 P0 问题和 ${p1} 个 P1 问题`,
+  checkFailed: (reason: string) => (reason ? `无法运行检查：${reason}` : "无法运行检查，请重试。"),
+  boardCommentSent: "评论已发到聊天，就在输入框中，等你发送。",
+  boardCommentCopied: "聊天未能接收评论，已复制到剪贴板。请粘贴到消息框中。",
+  boardNote: (n) =>
+    [
+      `对设计画板“${n.title}”的评论${n.version ? `（查看的是 v${n.version}）` : ""}`,
+      `文件夹：${n.dir}`,
+      `画板：${n.artboard}（${n.file}）`,
+      `位置：距左侧 ${n.x}%，距顶部 ${n.y}%`,
+      ...(n.tweaks ? [`当前调整：${n.tweaks}`] : []),
+      "",
+      n.comment,
+    ].join("\n"),
   close: "关闭",
   person: "你",
   ago: {

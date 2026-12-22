@@ -58,6 +58,7 @@ export interface SnapshotView {
 export interface RunnerDeps {
   store: TaskStore;
   curateFinish?: (task: Task, tryId: string, terminal: string, lessons: unknown) => Promise<unknown>;
+  verifyFinish?: (task: Task, authorCli: string | null, cwd: string | null) => Promise<T.ReportVerifier | null>;
   terminal: (id: string) => Promise<TaskTerminal | null>;
   /** Types it in when the agent's turn is over. `tag` comes back through `mailDelivered` or `mailFailed` if it has to wait. */
   send: (to: TaskTerminal, text: string, tag: string, /** Pictures to go with it as pictures, where its CLI takes them (whole paths). */ images?: readonly string[]) => Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }>;
@@ -920,6 +921,15 @@ export class TaskRunner {
       finishedTry = t.id;
     }
     void this.checkLanded(saved);
+    if (
+      this.deps.verifyFinish &&
+      saved.check !== "never" &&
+      saved.report?.try === finishedTry &&
+      ((saved.report.files?.length ?? 0) > 0 || saved.doneWhen.length > 0)
+    ) {
+      const verifyCwd = saved.folder ?? saved.tries.find((x) => x.id === finishedTry)?.worktree ?? me.worktree ?? null;
+      void this.runSecondVendorVerify(saved, finishedTry, me.type, verifyCwd);
+    }
     const lessons = (raw as { lessons?: unknown } | null)?.lessons;
     let curation: unknown;
     if (lessons !== undefined) {
@@ -935,6 +945,22 @@ export class TaskRunner {
       ...(curation === undefined ? {} : { curation }),
       outcome: column === "done" ? "Done." : column === "needs" ? `The user will check it: ${saved.report?.reasons.join(", ")}. Nothing more to do unless they send it back.` : "Your part is done.",
     };
+  }
+
+  private async runSecondVendorVerify(saved: Task, tryId: string, authorCli: string | null, cwd: string | null): Promise<void> {
+    if (!this.deps.verifyFinish) return;
+    try {
+      const verifier = await this.deps.verifyFinish(saved, authorCli, cwd);
+      if (!verifier) return;
+      const current = this.deps.store.get(saved.workdesk, saved.id);
+      if (!current?.report || current.report.try !== tryId || current.report.stale) return;
+      this.change(current, "feynest", (x) => {
+        if (!x.report || x.report.try !== tryId || x.report.stale) return x;
+        return { ...x, report: { ...x.report, verifier } };
+      });
+    } catch (error) {
+      console.error("Task verifier execution failed:", error);
+    }
   }
 
   async agentAsk(terminal: string, ref: string, raw: unknown, kind: "decide" | "approve"): Promise<unknown> {

@@ -78,6 +78,7 @@ import { clampFloatRect, defaultFloatRect, FLOAT_MIN } from "../stores/chatDockS
 import { ChatFullScreenToggle, ChatPlacementMenu } from "./chat/ChatPlacementMenu";
 import { chatFontStyle } from "./chat/ChatTextSize";
 import { ManagerSettingsModal } from "../components/ManagerSettingsModal";
+import { WorkdeskLinkActivityStrip } from "./chat/WorkdeskLinkCard";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useWindowSize } from "../utils/useWindowSize";
 import { useShortcutStore, formatShortcut } from "../stores/shortcutStore";
@@ -1509,6 +1510,7 @@ export function WorkspaceManagerPill() {
               </button>
             </div>
           )}
+          <WorkdeskLinkActivityStrip className="mb-1.5" />
           <ComposerBox
             agent={managerTerminal?.type}
             inputRef={inputRef}

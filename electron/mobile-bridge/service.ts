@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ChatEvent } from "../../shared/chat-events";
-import { pairInviteLink, type MobileAgent, type MobileStatus, type RelayConfig } from "../../shared/mobile-protocol";
+import { pairInviteLink, type MobileAgent, type MobileStatus, type MobileTerminalActivity, type RelayConfig } from "../../shared/mobile-protocol";
 import { MobileBridge, type BridgeChat, type MobileBridgeDeps, type ManagerRef, type WorkdeskRef } from "./bridge";
 import { newMacKeyPair, type MacKeyPair } from "./device-crypto";
 import { DeviceStore, type MobileState, type MobileStatePersistence } from "./device-store";
@@ -123,6 +123,7 @@ export function macName(): string {
 }
 
 const AGENTS: readonly MobileAgent[] = ["claude", "codex", "opencode", "antigravity", "custom"];
+const TERMINAL_ACTIVITIES: readonly MobileTerminalActivity[] = ["working", "waiting", "done", "idle", "unknown"];
 
 /** The renderer's answer (window.__tcApi.mobileManagers), checked. */
 export function managersFrom(raw: unknown): ManagerRef[] {
@@ -176,6 +177,12 @@ export function workdesksFrom(raw: unknown): WorkdeskRef[] {
         const tr = t as Record<string, unknown>;
         if (typeof tr.terminalId !== "string" || !tr.terminalId) continue;
         const type = typeof tr.type === "string" ? tr.type : "shell";
+        const terminalActivity =
+          typeof tr.terminalActivity === "string" && (TERMINAL_ACTIVITIES as readonly string[]).includes(tr.terminalActivity)
+            ? (tr.terminalActivity as MobileTerminalActivity)
+            : undefined;
+        const terminalTool = typeof tr.terminalTool === "string" && tr.terminalTool.trim() ? tr.terminalTool.trim().slice(0, 60) : undefined;
+        const origin = tr.origin === "agent" || tr.origin === "user" ? tr.origin : undefined;
         threads.push({
           terminalId: tr.terminalId,
           workdeskId: w.workdeskId,
@@ -185,8 +192,11 @@ export function workdesksFrom(raw: unknown): WorkdeskRef[] {
           chat: tr.chat === true,
           ...(typeof tr.canChat === "boolean" ? { canChat: tr.canChat } : {}),
           ...(typeof tr.parentTerminalId === "string" && tr.parentTerminalId ? { parentTerminalId: tr.parentTerminalId } : {}),
+          ...(origin ? { origin } : {}),
           ...(typeof tr.ptyRunning === "boolean" ? { ptyRunning: tr.ptyRunning } : {}),
           ...(typeof tr.ptyBusy === "boolean" ? { ptyBusy: tr.ptyBusy } : {}),
+          ...(terminalActivity ? { terminalActivity } : {}),
+          ...(terminalTool ? { terminalTool } : {}),
           isManager: tr.isManager === true || tr.terminalId === managerId,
           ...(typeof tr.folderId === "string" && tr.folderId ? { folderId: tr.folderId } : {}),
           ...(typeof tr.folderName === "string" && tr.folderName ? { folderName: tr.folderName } : {}),
@@ -231,6 +241,19 @@ export interface MobileServiceDeps {
   createTask?: MobileBridgeDeps["createTask"];
   startTask?: MobileBridgeDeps["startTask"];
   replyTask?: MobileBridgeDeps["replyTask"];
+  completeTask?: MobileBridgeDeps["completeTask"];
+  resolveThenClause?: MobileBridgeDeps["resolveThenClause"];
+  workdeskLinks?: MobileBridgeDeps["workdeskLinks"];
+  createWorkdeskLink?: MobileBridgeDeps["createWorkdeskLink"];
+  updateWorkdeskLink?: MobileBridgeDeps["updateWorkdeskLink"];
+  removeWorkdeskLink?: MobileBridgeDeps["removeWorkdeskLink"];
+  sendToLinkedWorkdesk?: MobileBridgeDeps["sendToLinkedWorkdesk"];
+  resolveAsleepLinkMessage?: MobileBridgeDeps["resolveAsleepLinkMessage"];
+  workdeskSchedules?: MobileBridgeDeps["workdeskSchedules"];
+  scheduleDetail?: MobileBridgeDeps["scheduleDetail"];
+  scheduleLog?: MobileBridgeDeps["scheduleLog"];
+  runScheduleNow?: MobileBridgeDeps["runScheduleNow"];
+  toggleSchedule?: MobileBridgeDeps["toggleSchedule"];
   chat: BridgeChat;
   /** A photo from the phone, saved where the chat's agent can read it. */
   saveAttachment?: MobileBridgeDeps["saveAttachment"];
@@ -289,6 +312,19 @@ export class MobileService {
       ...(deps.createTask ? { createTask: deps.createTask } : {}),
       ...(deps.startTask ? { startTask: deps.startTask } : {}),
       ...(deps.replyTask ? { replyTask: deps.replyTask } : {}),
+      ...(deps.completeTask ? { completeTask: deps.completeTask } : {}),
+      ...(deps.resolveThenClause ? { resolveThenClause: deps.resolveThenClause } : {}),
+      ...(deps.workdeskLinks ? { workdeskLinks: deps.workdeskLinks } : {}),
+      ...(deps.createWorkdeskLink ? { createWorkdeskLink: deps.createWorkdeskLink } : {}),
+      ...(deps.updateWorkdeskLink ? { updateWorkdeskLink: deps.updateWorkdeskLink } : {}),
+      ...(deps.removeWorkdeskLink ? { removeWorkdeskLink: deps.removeWorkdeskLink } : {}),
+      ...(deps.sendToLinkedWorkdesk ? { sendToLinkedWorkdesk: deps.sendToLinkedWorkdesk } : {}),
+      ...(deps.resolveAsleepLinkMessage ? { resolveAsleepLinkMessage: deps.resolveAsleepLinkMessage } : {}),
+      ...(deps.workdeskSchedules ? { workdeskSchedules: deps.workdeskSchedules } : {}),
+      ...(deps.scheduleDetail ? { scheduleDetail: deps.scheduleDetail } : {}),
+      ...(deps.scheduleLog ? { scheduleLog: deps.scheduleLog } : {}),
+      ...(deps.runScheduleNow ? { runScheduleNow: deps.runScheduleNow } : {}),
+      ...(deps.toggleSchedule ? { toggleSchedule: deps.toggleSchedule } : {}),
       chat: deps.chat,
       ...(deps.saveAttachment ? { saveAttachment: deps.saveAttachment } : {}),
       ...(deps.readImage ? { readImage: deps.readImage } : {}),
@@ -411,6 +447,16 @@ export class MobileService {
   /** A board task changed on the Mac (new ask_user/ask_approval, answer, progress). */
   onTaskChanged(workdeskId: string, taskId: string, opts?: { notifyNewAsk?: boolean }): void {
     if (this.persistence.enabled()) this.bridge.onTaskChanged(workdeskId, taskId, opts);
+  }
+
+  /** Linked workdesks or cross-workdesk messages changed on the Mac. */
+  onWorkdeskLinksChanged(workdeskId?: string): void {
+    if (this.persistence.enabled()) this.bridge.onWorkdeskLinksChanged(workdeskId);
+  }
+
+  /** Schedules or schedule runs changed on the Mac. */
+  onSchedulesChanged(workdeskId?: string, scheduleId?: string): void {
+    if (this.persistence.enabled()) this.bridge.onSchedulesChanged(workdeskId, scheduleId);
   }
 
   /** Terminals, spawned workers, or manager seat changed on the Mac: push fresh workdesks to phones. */

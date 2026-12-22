@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { Bell, Check, Laptop, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react-native";
+import { AudioLines, Bell, Check, ChevronDown, Folder, Laptop, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react-native";
 import { useState } from "react";
 import {
   Alert,
@@ -16,10 +16,16 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { MobileWorkdesk } from "../../../../../shared/mobile-protocol";
+import { isWorking } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
 import type { DeviceSummary } from "../../link/multiHostManager";
+import { setGlasses, useGlassesConfig } from "../../voice/glassesConfig";
+import { glassesSession, useGlasses, type GlassesPhase } from "../../voice/glassesSession";
+import { AgentLogo, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { type, useTheme } from "../theme";
+import { formatWorkdeskFolders, pickWorkdeskEntryThread } from "./WorkdeskCard";
 
 function formatAsOf(iso?: string): string {
   if (!iso) return "Away";
@@ -28,14 +34,23 @@ function formatAsOf(iso?: string): string {
   return `As of ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 }
 
+const VOICE_STATUS: Record<GlassesPhase, string> = {
+  off: "Off",
+  ready: "On · Ready",
+  connecting: "On · Connecting",
+  thinking: "On · Thinking",
+  speaking: "On · Speaking",
+  listening: "On · Listening",
+  confirming: "On · Listening",
+  sending: "On · Sending",
+};
+
 /**
- * Single Devices hub sheet — opened from the bottom-right Devices button,
- * or the compact "Paired Devices ›" row in Settings.
- *
- * - 1-tap switch active Mac
- * - Per-device inline controls: Rename, Push alerts toggle (Dev defaults Off), two-sided Disconnect
- * - Crisp Apple HIG 48px "+ Pair another device" CTA (non-destructive QR pairing)
- * - Zero PROD tags (only subtle DEV badge on local dev builds)
+ * Clean Apple-grouped Devices & Workdesks sheet:
+ * - Single-layer grouped workdesk lists under each Mac (no nested boxes inside boxes)
+ * - Compact "+ Pair" action right in the header
+ * - Inline overflow actions (Rename, Push alerts, Disconnect) per Mac
+ * - Quiet compact Voice & Auto-announce card at the bottom
  */
 export function DevicesSheet() {
   const { c, dark } = useTheme();
@@ -43,12 +58,21 @@ export function DevicesSheet() {
   const visible = useLink((s) => s.devicesSheetOpen);
   const devices = useLink((s) => s.devices);
   const activeDeviceId = useLink((s) => s.activeDeviceId);
+  const activeWorkdeskId = useLink((s) => s.activeWorkdeskId);
+  const lastChatId = useLink((s) => s.lastChatId);
+  const voiceLive = useGlasses((v) => v.live);
+  const voicePhase = useGlasses((v) => v.phase);
+  const { ringMe, announceFreeOnly } = useGlassesConfig();
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [openWorkdesksByMac, setOpenWorkdesksByMac] = useState<Record<string, boolean>>({});
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
 
   if (!visible) return null;
+
+  const multiDevice = devices.length > 1;
+  const ringBg = dark ? "#18181c" : "#ffffff";
 
   const close = () => {
     setExpandedId(null);
@@ -56,12 +80,36 @@ export function DevicesSheet() {
     macLink().closeDevicesSheet();
   };
 
-  const handleSwitch = (dev: DeviceSummary) => {
+  const handleToggleMac = (dev: DeviceSummary) => {
     void Haptics.selectionAsync();
     const changed = dev.macId !== activeDeviceId;
+    if (!changed) {
+      close();
+      return;
+    }
+    if (dev.workdesks.length > 0) {
+      setOpenWorkdesksByMac((prev) => ({ ...prev, [dev.macId]: !prev[dev.macId] }));
+      return;
+    }
     macLink().switchDevice(dev.macId);
     close();
-    if (changed) {
+    router.replace("/");
+  };
+
+  const handleSelectWorkdesk = (dev: DeviceSummary, wd: MobileWorkdesk) => {
+    void Haptics.selectionAsync();
+    const switchingMac = dev.macId !== activeDeviceId;
+    if (switchingMac) {
+      macLink().switchDevice(dev.macId);
+    }
+    macLink().selectWorkdesk(wd.workdeskId);
+    const target = pickWorkdeskEntryThread(wd);
+    const alreadyThere = !switchingMac && !!target && target.terminalId === lastChatId;
+    close();
+    if (alreadyThere) return;
+    if (target) {
+      router.replace(`/chat/${target.terminalId}`);
+    } else {
       router.replace("/");
     }
   };
@@ -119,7 +167,7 @@ export function DevicesSheet() {
             styles.sheet,
             squircle(28),
             {
-              backgroundColor: dark ? "#121215" : "#ffffff",
+              backgroundColor: dark ? "#111114" : "#f7f7f9",
               borderColor: c.border,
               paddingBottom: Math.max(insets.bottom, 18),
             },
@@ -127,29 +175,45 @@ export function DevicesSheet() {
         >
           <View style={[styles.grabber, { backgroundColor: c.textFaint }]} />
 
-          {/* Header */}
+          {/* Crisp header with compact + Pair pill beside Close */}
           <View style={styles.head}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: c.text }]}>Devices</Text>
-              <Text style={[styles.subtitle, { color: c.textMuted }]}>
-                Switch which Mac drives your chat &amp; sidebar
-              </Text>
+            <Text style={[styles.title, { color: c.text }]} numberOfLines={1}>
+              {devices.length === 1 ? "Workdesks" : "Macs & Workdesks"}
+            </Text>
+            <View style={styles.headActions}>
+              <Pressable
+                onPress={handlePairAnother}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Pair another Mac"
+                style={({ pressed }) => [
+                  styles.pairPill,
+                  squircle(13),
+                  {
+                    backgroundColor: c.accentSoft,
+                    borderColor: c.borderSubtle,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Plus size={14} color={c.text} strokeWidth={2.3} />
+                <Text style={[styles.pairPillText, { color: c.text }]}>Pair</Text>
+              </Pressable>
+              <Pressable
+                onPress={close}
+                hitSlop={10}
+                accessibilityLabel="Close devices"
+                style={({ pressed }) => [
+                  styles.closeBtn,
+                  squircle(13),
+                  { backgroundColor: c.accentSoft, opacity: pressed ? 0.72 : 1 },
+                ]}
+              >
+                <X size={16} color={c.textSecondary} />
+              </Pressable>
             </View>
-            <Pressable
-              onPress={close}
-              hitSlop={10}
-              accessibilityLabel="Close devices"
-              style={({ pressed }) => [
-                styles.closeBtn,
-                squircle(14),
-                { backgroundColor: c.accentSoft, opacity: pressed ? 0.72 : 1 },
-              ]}
-            >
-              <X size={16} color={c.textSecondary} />
-            </Pressable>
           </View>
 
-          {/* Paired Devices List */}
           <ScrollView
             style={styles.listScroll}
             contentContainerStyle={styles.listContent}
@@ -159,9 +223,9 @@ export function DevicesSheet() {
             {devices.length === 0 ? (
               <View style={[styles.emptyCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
                 <Laptop size={22} color={c.textMuted} />
-                <Text style={[styles.emptyTitle, { color: c.text }]}>No devices paired yet</Text>
+                <Text style={[styles.emptyTitle, { color: c.text }]}>No Macs paired yet</Text>
                 <Text style={[styles.emptySub, { color: c.textMuted }]}>
-                  Scan a QR code from Feynest Settings → Phone on any Mac.
+                  Tap Pair above and scan the QR code in Feynest Settings → Phone on your Mac.
                 </Text>
               </View>
             ) : (
@@ -170,81 +234,72 @@ export function DevicesSheet() {
                 const expanded = expandedId === dev.macId;
                 const isRenaming = renamingId === dev.macId;
                 const wdCount = dev.workdesks.length;
-                const statusText = dev.online
-                  ? `${wdCount} ${wdCount === 1 ? "workdesk" : "workdesks"} · Online`
+                const showWorkdesks = wdCount > 0 && (selected || !!openWorkdesksByMac[dev.macId]);
+                const activeWdForDev = selected
+                  ? dev.workdesks.find((w) => w.workdeskId === activeWorkdeskId) ??
+                    dev.workdesks.find((w) => w.active) ??
+                    dev.workdesks[0] ??
+                    null
+                  : null;
+                const statusWord = dev.online
+                  ? "Online"
                   : dev.connection.kind === "connecting"
-                    ? "Connecting…"
-                    : `Asleep · ${formatAsOf(dev.lastSeenAt)}`;
+                    ? "Connecting..."
+                    : formatAsOf(dev.lastSeenAt);
 
                 return (
-                  <View
-                    key={dev.macId}
-                    style={[
-                      styles.card,
-                      squircle(18),
-                      {
-                        backgroundColor: selected
-                          ? dark
-                            ? "#1b1b20"
-                            : "#f4f4f6"
-                          : c.surface,
-                        borderColor: selected ? c.border : c.borderSubtle,
-                      },
-                    ]}
-                  >
-                    <View style={styles.rowMain}>
+                  <View key={dev.macId} style={styles.macSection}>
+                    {/* Flat section header row for the Mac */}
+                    <View style={styles.macHeaderRow}>
                       <Pressable
-                        onPress={() => handleSwitch(dev)}
-                        style={({ pressed }) => [styles.rowTap, { opacity: pressed ? 0.76 : 1 }]}
+                        onPress={() => handleToggleMac(dev)}
+                        style={({ pressed }) => [styles.macTap, { opacity: pressed ? 0.72 : 1 }]}
                         accessibilityRole="button"
                         accessibilityLabel={`Switch to ${dev.displayName}`}
                       >
+                        <Laptop size={15} color={selected ? c.text : c.textMuted} strokeWidth={1.9} />
+                        <Text
+                          style={[
+                            styles.macName,
+                            { color: selected ? c.text : c.textSecondary },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {dev.displayName}
+                        </Text>
+                        {dev.channel === "dev" && (
+                          <View style={[styles.devBadge, squircle(6), { backgroundColor: c.accentSoft }]}>
+                            <Text style={[styles.devBadgeText, { color: c.textSecondary }]}>DEV</Text>
+                          </View>
+                        )}
                         <View
                           style={[
-                            styles.iconWell,
-                            squircle(12),
-                            { backgroundColor: dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)" },
+                            styles.dot,
+                            {
+                              backgroundColor: dev.online
+                                ? c.green
+                                : dev.connection.kind === "connecting"
+                                  ? c.amber
+                                  : c.textMuted,
+                            },
                           ]}
-                        >
-                          <Laptop size={18} color={c.text} strokeWidth={1.85} />
-                        </View>
-                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                          <View style={styles.nameLine}>
-                            <Text style={[styles.devName, { color: c.text }]} numberOfLines={1}>
-                              {dev.displayName}
-                            </Text>
-                            {dev.channel === "dev" && (
-                              <View style={[styles.devBadge, squircle(6), { backgroundColor: c.accentSoft }]}>
-                                <Text style={[styles.devBadgeText, { color: c.textSecondary }]}>DEV</Text>
-                              </View>
-                            )}
-                          </View>
-                          <View style={styles.statusLine}>
-                            <View
-                              style={[
-                                styles.dot,
-                                {
-                                  backgroundColor: dev.online
-                                    ? c.green
-                                    : dev.connection.kind === "connecting"
-                                      ? c.amber
-                                      : c.textMuted,
-                                },
-                              ]}
-                            />
-                            <Text style={[styles.devMeta, { color: c.textMuted }]} numberOfLines={1}>
-                              {statusText}
-                            </Text>
-                          </View>
-                        </View>
-
-                        <View style={styles.rowRight}>
-                          {dev.waitingCount > 0 && (
+                        />
+                        <Text style={[styles.macStatus, { color: c.textMuted }]} numberOfLines={1}>
+                          {statusWord}
+                        </Text>
+                        <View style={styles.macRight}>
+                          {!selected && dev.waitingCount > 0 && (
                             <View style={[styles.waitBadge, { backgroundColor: c.accent }]}>
                               <Text style={[styles.waitBadgeText, { color: c.accentForeground }]}>{dev.waitingCount}</Text>
                             </View>
                           )}
-                          {selected && <Check size={16} color={c.text} strokeWidth={2.4} />}
+                          {!selected && wdCount > 0 && (
+                            <ChevronDown
+                              size={15}
+                              color={c.textMuted}
+                              style={{ transform: [{ rotate: showWorkdesks ? "180deg" : "0deg" }] }}
+                            />
+                          )}
                         </View>
                       </Pressable>
 
@@ -258,13 +313,9 @@ export function DevicesSheet() {
                         accessibilityLabel={`Manage ${dev.displayName}`}
                         style={({ pressed }) => [
                           styles.moreBtn,
-                          squircle(10),
+                          squircle(9),
                           {
-                            backgroundColor: expanded
-                              ? dark
-                                ? "rgba(255,255,255,0.1)"
-                                : "rgba(0,0,0,0.08)"
-                              : "transparent",
+                            backgroundColor: expanded ? c.accentSoft : "transparent",
                             opacity: pressed ? 0.7 : 1,
                           },
                         ]}
@@ -273,9 +324,15 @@ export function DevicesSheet() {
                       </Pressable>
                     </View>
 
-                    {/* Expanded per-device management: Rename · Alerts · Disconnect */}
+                    {/* Per-Mac management options when ... is toggled */}
                     {expanded && (
-                      <View style={[styles.manageArea, { borderTopColor: c.borderSubtle }]}>
+                      <View
+                        style={[
+                          styles.groupCard,
+                          squircle(16),
+                          { backgroundColor: c.surface, borderColor: c.borderSubtle },
+                        ]}
+                      >
                         {isRenaming ? (
                           <View style={styles.renameRow}>
                             <TextInput
@@ -292,7 +349,7 @@ export function DevicesSheet() {
                                 squircle(11),
                                 {
                                   color: c.text,
-                                  backgroundColor: dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)",
+                                  backgroundColor: dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
                                   borderColor: c.border,
                                 },
                               ]}
@@ -317,6 +374,8 @@ export function DevicesSheet() {
                           </Pressable>
                         )}
 
+                        <View style={[styles.divider, { backgroundColor: c.borderSubtle }]} />
+
                         <View style={styles.manageRow}>
                           <Bell size={14} color={c.textSecondary} />
                           <Text style={[styles.manageLabel, { color: c.text }]}>Push alerts</Text>
@@ -329,6 +388,8 @@ export function DevicesSheet() {
                           />
                         </View>
 
+                        <View style={[styles.divider, { backgroundColor: c.borderSubtle }]} />
+
                         <Pressable
                           onPress={() => confirmDisconnect(dev)}
                           style={({ pressed }) => [styles.manageRow, { opacity: pressed ? 0.72 : 1 }]}
@@ -338,30 +399,175 @@ export function DevicesSheet() {
                         </Pressable>
                       </View>
                     )}
+
+                    {/* Single unified grouped card for this Mac's workdesks */}
+                    {showWorkdesks && (
+                      <View
+                        style={[
+                          styles.groupCard,
+                          squircle(18),
+                          {
+                            backgroundColor: dark ? "#18181c" : "#ffffff",
+                            borderColor: selected ? c.border : c.borderSubtle,
+                          },
+                        ]}
+                      >
+                        {dev.workdesks.map((wd, idx) => {
+                          const isCurrent = selected && wd.workdeskId === activeWdForDev?.workdeskId;
+                          const mgr =
+                            wd.threads.find((t) => t.terminalId === wd.managerId) ??
+                            wd.threads.find((t) => t.isManager) ??
+                            null;
+                          const folderLabel = formatWorkdeskFolders(wd.folders);
+                          const waiting = wd.openAsks + wd.taskCounts.needs;
+                          const busy = wd.threads.some((t) => isWorking(t));
+                          const distinctAgents = [...new Set(wd.threads.map((t) => t.agent))].slice(0, 3);
+
+                          return (
+                            <View key={`${dev.macId}:${wd.workdeskId}`}>
+                              {idx > 0 && <View style={[styles.wdDivider, { backgroundColor: c.borderSubtle }]} />}
+                              <Pressable
+                                onPress={() => handleSelectWorkdesk(dev, wd)}
+                                style={({ pressed }) => [
+                                  styles.wdRow,
+                                  {
+                                    backgroundColor: isCurrent
+                                      ? dark
+                                        ? "rgba(255,255,255,0.05)"
+                                        : "rgba(0,0,0,0.035)"
+                                      : "transparent",
+                                    opacity: pressed ? 0.72 : 1,
+                                  },
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${wd.name}, ${folderLabel}`}
+                              >
+                                {mgr ? (
+                                  <ManagerMark agent={mgr.agent} size={28} ringColor={ringBg} />
+                                ) : (
+                                  <View style={[styles.wdIconFallback, squircle(10), { backgroundColor: c.accentSoft }]}>
+                                    <Folder size={15} color={c.textSecondary} />
+                                  </View>
+                                )}
+
+                                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                                  <View style={styles.wdTopLine}>
+                                    <Text style={[styles.wdName, { color: c.text }]} numberOfLines={1}>
+                                      {wd.name}
+                                    </Text>
+                                    {busy && <View style={[styles.busyDot, { backgroundColor: c.green }]} />}
+                                  </View>
+                                  <Text style={[styles.wdMeta, { color: c.textMuted }]} numberOfLines={1}>
+                                    {folderLabel} · {wd.threads.length} {wd.threads.length === 1 ? "chat" : "chats"}
+                                  </Text>
+                                </View>
+
+                                <View style={styles.wdRight}>
+                                  {waiting > 0 ? (
+                                    <View style={[styles.waitBadge, { backgroundColor: c.amber }]}>
+                                      <Text style={[styles.waitBadgeText, { color: "#111114" }]}>{waiting}</Text>
+                                    </View>
+                                  ) : !isCurrent && distinctAgents.length > 0 ? (
+                                    <View style={styles.agentDots}>
+                                      {distinctAgents.map((a) => (
+                                        <AgentLogo key={a} agent={a} size={14} />
+                                      ))}
+                                    </View>
+                                  ) : null}
+
+                                  {isCurrent && (
+                                    <View style={[styles.checkCircle, { backgroundColor: c.accent }]}>
+                                      <Check size={12} color={c.accentForeground} strokeWidth={2.8} />
+                                    </View>
+                                  )}
+                                </View>
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
+
+                    {/* Collapsed non-active Mac summary row */}
+                    {!showWorkdesks && wdCount > 0 && multiDevice && (
+                      <Pressable
+                        onPress={() => handleToggleMac(dev)}
+                        style={({ pressed }) => [
+                          styles.collapsedBar,
+                          squircle(14),
+                          {
+                            backgroundColor: dark ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.03)",
+                            borderColor: c.borderSubtle,
+                            opacity: pressed ? 0.72 : 1,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.collapsedText, { color: c.textSecondary }]} numberOfLines={1}>
+                          {wdCount} {wdCount === 1 ? "workdesk" : "workdesks"}: {dev.workdesks.map((w) => w.name).join(", ")}
+                        </Text>
+                      </Pressable>
+                    )}
                   </View>
                 );
               })
             )}
+
+            {/* Compact Voice & Auto-announce section */}
+            <View style={styles.phoneSection}>
+              <Text style={[styles.sectionLabel, { color: c.textMuted }]}>VOICE</Text>
+              <View
+                style={[
+                  styles.groupCard,
+                  squircle(18),
+                  { backgroundColor: dark ? "#18181c" : "#ffffff", borderColor: c.borderSubtle },
+                ]}
+              >
+                <View style={styles.phoneCard}>
+                  <AudioLines size={17} color={c.textSecondary} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.phoneTitle, { color: c.text }]}>Concierge</Text>
+                    <Text style={[styles.phoneSub, { color: c.textMuted }]} numberOfLines={1}>
+                      {voiceLive ? VOICE_STATUS[voicePhase] : "Floating orb across all devices & workdesks"}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setExpandedId(null);
+                      setRenamingId(null);
+                      glassesSession().talk();
+                    }}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={voiceLive ? "Open Concierge" : "Talk to Concierge"}
+                    style={({ pressed }) => [styles.talk, squircle(16), { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
+                  >
+                    <Text style={[styles.talkText, { color: c.accentForeground }]}>{voiceLive ? "Open" : "Talk"}</Text>
+                  </Pressable>
+                </View>
+
+                <View style={[styles.divider, { backgroundColor: c.borderSubtle }]} />
+
+                <View style={styles.phoneCard}>
+                  <Bell size={16} color={ringMe ? c.text : c.textMuted} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.phoneToggleTitle, { color: c.text }]}>Auto-announce asks</Text>
+                    <Text style={[styles.phoneSub, { color: c.textMuted }]} numberOfLines={1}>
+                      {!ringMe ? "Only speaks when you tap Talk" : announceFreeOnly ? "Free iPhone voice" : "Speaks incoming questions & permissions"}
+                    </Text>
+                  </View>
+                  <Switch
+                    value={ringMe}
+                    onValueChange={(next) => {
+                      void Haptics.selectionAsync();
+                      setGlasses({ ringMe: next });
+                    }}
+                    accessibilityLabel="Auto-announce asks"
+                  />
+                </View>
+              </View>
+            </View>
           </ScrollView>
-
-          {/* Crisp fixed-height Apple HIG Primary CTA (never flex-stretched) */}
-          <Pressable
-            onPress={handlePairAnother}
-            accessibilityRole="button"
-            accessibilityLabel="Pair another device"
-            style={({ pressed }) => [
-              styles.pairBtn,
-              squircle(15),
-              { backgroundColor: c.accent, opacity: pressed ? 0.84 : 1 },
-            ]}
-          >
-            <Plus size={16} color={c.accentForeground} strokeWidth={2.4} />
-            <Text style={[styles.pairBtnText, { color: c.accentForeground }]}>Pair another device · Scan QR</Text>
-          </Pressable>
-
-          <Text style={[styles.tip, { color: c.textMuted }]}>
-            Name each Mac once in Desktop Settings → Phone. Zero accounts — every device keeps its own end-to-end encrypted relay room.
-          </Text>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -377,28 +583,37 @@ const styles = StyleSheet.create({
   sheet: {
     paddingHorizontal: 18,
     paddingTop: 10,
-    gap: 12,
+    gap: 14,
     borderTopWidth: StyleSheet.hairlineWidth,
-    maxHeight: "82%",
+    maxHeight: "86%",
   },
   grabber: {
     width: 38,
     height: 4.5,
     borderRadius: 2.5,
     alignSelf: "center",
-    opacity: 0.45,
+    opacity: 0.42,
   },
   head: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    gap: 10,
   },
-  title: { fontSize: 20, fontWeight: "700", letterSpacing: -0.35 },
-  subtitle: { fontSize: 12.5, marginTop: 2 },
-  closeBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
-  listScroll: { maxHeight: 340 },
-  listContent: { gap: 8, paddingBottom: 4 },
+  title: { fontSize: 19, fontWeight: "700", letterSpacing: -0.35, flex: 1 },
+  headActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  pairPill: {
+    height: 32,
+    paddingHorizontal: 11,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  pairPillText: { fontSize: 13, fontWeight: "600", letterSpacing: -0.1 },
+  closeBtn: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+  listScroll: { maxHeight: 520 },
+  listContent: { gap: 16, paddingBottom: 6 },
   emptyCard: {
     padding: 22,
     alignItems: "center",
@@ -407,39 +622,66 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { fontSize: 15, fontWeight: "700" },
   emptySub: { fontSize: 12.5, textAlign: "center", lineHeight: 18 },
-  card: {
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-  },
-  rowMain: {
+  macSection: { gap: 7 },
+  macHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 10,
-    paddingLeft: 12,
-    paddingRight: 8,
     gap: 6,
+    paddingHorizontal: 4,
   },
-  rowTap: {
+  macTap: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
+    gap: 7,
     minWidth: 0,
+    paddingVertical: 2,
   },
-  iconWell: {
-    width: 38,
-    height: 38,
+  macName: { fontSize: 13.5, fontWeight: "600", letterSpacing: -0.15, flexShrink: 1 },
+  devBadge: { paddingHorizontal: 5.5, paddingVertical: 1.5 },
+  devBadgeText: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.5 },
+  dot: { width: 6.5, height: 6.5, borderRadius: 3.5 },
+  macStatus: { fontSize: 12, flexShrink: 0 },
+  macRight: { flexDirection: "row", alignItems: "center", gap: 6, marginLeft: "auto" },
+  moreBtn: { width: 30, height: 28, alignItems: "center", justifyContent: "center" },
+  groupCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  divider: { height: StyleSheet.hairlineWidth, marginHorizontal: 14 },
+  wdDivider: { height: StyleSheet.hairlineWidth, marginLeft: 54, marginRight: 14 },
+  wdRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  wdIconFallback: {
+    width: 28,
+    height: 28,
     alignItems: "center",
     justifyContent: "center",
   },
-  nameLine: { flexDirection: "row", alignItems: "center", gap: 6 },
-  devName: { fontSize: 15, fontWeight: "600", letterSpacing: -0.2, flexShrink: 1 },
-  devBadge: { paddingHorizontal: 6, paddingVertical: 1.5 },
-  devBadgeText: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.5 },
-  statusLine: { flexDirection: "row", alignItems: "center", gap: 6 },
-  dot: { width: 7, height: 7, borderRadius: 3.5 },
-  devMeta: { fontSize: 12, flexShrink: 1 },
-  rowRight: { flexDirection: "row", alignItems: "center", gap: 7 },
+  wdTopLine: { flexDirection: "row", alignItems: "center", gap: 6 },
+  wdName: { fontSize: 15, fontWeight: "600", letterSpacing: -0.2, flexShrink: 1 },
+  busyDot: { width: 6.5, height: 6.5, borderRadius: 3.5 },
+  wdMeta: { fontSize: 12.5 },
+  wdRight: { flexDirection: "row", alignItems: "center", gap: 8 },
+  agentDots: { flexDirection: "row", alignItems: "center", gap: 4, opacity: 0.85 },
+  checkCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  collapsedBar: {
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  collapsedText: { fontSize: 12.5, fontWeight: "500" },
   waitBadge: {
     minWidth: 20,
     height: 20,
@@ -449,22 +691,17 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   waitBadgeText: { fontSize: 11, fontWeight: "800" },
-  moreBtn: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
-  manageArea: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 10,
-  },
   manageRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    minHeight: 32,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    minHeight: 44,
   },
   manageLabel: { flex: 1, fontSize: 13.5, fontWeight: "500" },
   manageValue: { fontSize: 12.5, maxWidth: 120 },
-  renameRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  renameRow: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10 },
   renameInput: {
     flex: 1,
     height: 38,
@@ -479,18 +716,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   renameSaveText: { fontSize: 13, fontWeight: "700" },
-  pairBtn: {
-    height: 48,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-  },
-  pairBtnText: { fontSize: 14.5, fontWeight: "700", letterSpacing: -0.15 },
-  tip: {
-    fontSize: type.micro,
-    lineHeight: 16,
-    textAlign: "center",
-    paddingHorizontal: 8,
-  },
+  phoneSection: { gap: 7, marginTop: 2 },
+  sectionLabel: { fontSize: 11, fontWeight: "700", letterSpacing: 0.7, paddingHorizontal: 4 },
+  phoneCard: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 11 },
+  phoneTitle: { fontSize: type.body, fontWeight: "600" },
+  phoneToggleTitle: { fontSize: type.small, fontWeight: "600" },
+  talk: { height: 34, paddingHorizontal: 16, alignItems: "center", justifyContent: "center" },
+  talkText: { fontSize: type.small, fontWeight: "600" },
+  phoneSub: { fontSize: type.caption, marginTop: 1 },
 });

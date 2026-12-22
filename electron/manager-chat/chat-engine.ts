@@ -1428,4 +1428,34 @@ export class ChatEngine {
     }
     return null;
   }
+
+  /**
+   * Assistant reply text that follows the most recent user message containing
+   * `marker` (used to match a cross-workdesk message's card id even when other
+   * turns ran before it).
+   */
+  assistantReplyAfter(terminalId: string, marker: string): { seenPrompt: boolean; text: string | null } {
+    const transcript = this.transcriptOf(terminalId);
+    if (!transcript) return { seenPrompt: false, text: null };
+    let promptIdx = -1;
+    for (let i = transcript.messages.length - 1; i >= 0; i--) {
+      const msg = transcript.messages[i];
+      if (msg.role === "user" && msg.text.includes(marker)) {
+        promptIdx = i;
+        break;
+      }
+    }
+    if (promptIdx < 0) return { seenPrompt: false, text: null };
+    const replies: string[] = [];
+    for (let i = promptIdx + 1; i < transcript.messages.length; i++) {
+      const msg = transcript.messages[i];
+      if (msg.role === "user") break;
+      if (msg.role !== "assistant") continue;
+      const parts = msg.parts
+        .filter((p): p is Extract<typeof p, { type: "text" }> => p.type === "text" && typeof p.text === "string" && p.text.trim().length > 0)
+        .map((p) => p.text.trim());
+      if (parts.length > 0) replies.push(parts.join("\n\n"));
+    }
+    return { seenPrompt: true, text: replies.length > 0 ? replies.join("\n\n") : null };
+  }
 }

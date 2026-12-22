@@ -2,7 +2,7 @@ import { BlurView } from "expo-blur";
 import { GlassView, isLiquidGlassAvailable, type GlassStyle } from "expo-glass-effect";
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { useTheme } from "./theme";
+import { palettes, useTheme } from "./theme";
 
 const LIQUID_GLASS = Platform.OS === "ios" && isLiquidGlassAvailable();
 
@@ -28,6 +28,7 @@ export function circle(size: number): Pick<ViewStyle, "width" | "height" | "bord
  *   iOS 26 it falls back to an ultra-thin blur, a faint tint, a bright rim and a soft
  *   top sheen, never the opaque frosted cover.
  * - `shape="circle"` makes a true circle (`radius` is then half the width).
+ * - `scheme="dark"` keeps it dark on a surface that's always dark (the voice stage).
  */
 export function GlassSurface({
   children,
@@ -37,6 +38,7 @@ export function GlassSurface({
   shape = "squircle",
   interactive = false,
   tintColor,
+  scheme,
 }: {
   children?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -45,8 +47,11 @@ export function GlassSurface({
   shape?: "squircle" | "circle";
   interactive?: boolean;
   tintColor?: string;
+  scheme?: "dark";
 }) {
-  const { c, dark } = useTheme();
+  const theme = useTheme();
+  const dark = scheme === "dark" || theme.dark;
+  const c = scheme === "dark" ? palettes.dark : theme.c;
   const corners: ViewStyle =
     shape === "circle" ? { borderRadius: radius, borderCurve: "circular" } : squircle(radius);
   const clear = effect === "clear";

@@ -1,4 +1,20 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+
+// Shared multiplexers so high-fan-out subscriptions (e.g. one per open chat) never trigger MaxListenersExceededWarning.
+const memoryStoreChangedListeners = new Set<() => void>();
+let memoryStoreChangedAttached = false;
+function onMemoryStoreChanged(callback: () => void): () => void {
+  if (!memoryStoreChangedAttached) {
+    memoryStoreChangedAttached = true;
+    ipcRenderer.on("memory:store-changed", () => {
+      for (const fn of [...memoryStoreChangedListeners]) fn();
+    });
+  }
+  memoryStoreChangedListeners.add(callback);
+  return () => {
+    memoryStoreChangedListeners.delete(callback);
+  };
+}
 import type {
   RenderDiagnosticEventInput,
   RenderDiagnosticsLogInfo,
@@ -81,6 +97,24 @@ import type {
   NotchSnapshot,
   NotchSwitchAccountResult,
 } from "../shared/notch-island";
+
+import type {
+  CreateScheduleInput,
+  DiscoveredNativeSchedule,
+  ScheduleDefinition,
+  ScheduleRun,
+  SchedulesResult,
+  UpdateScheduleInput,
+} from "../shared/schedules";
+import type {
+  CreateWorkdeskLinkInput,
+  SendWorkdeskMessageInput,
+  UpdateWorkdeskLinkInput,
+  WorkdeskLinkTarget,
+  WorkdeskLinkView,
+  WorkdeskLinksResult,
+  WorkdeskMessageCard,
+} from "../shared/workdesk-links";
 
 type SessionTelemetryProvider = Exclude<TelemetryProvider, "unknown">;
 
@@ -1131,11 +1165,7 @@ contextBridge.exposeInMainWorld("feynest", {
       return () => ipcRenderer.removeListener("memory:launch-brief-changed", listener);
     },
     /** Anything in Feynest's memory changed. */
-    onStoreChanged: (callback: () => void) => {
-      const listener = () => callback();
-      ipcRenderer.on("memory:store-changed", listener);
-      return () => ipcRenderer.removeListener("memory:store-changed", listener);
-    },
+    onStoreChanged: (callback: () => void) => onMemoryStoreChanged(callback),
   },
   artifacts: {
     /** A workdesk's artifacts, by folder and worktree (docs/architecture/artifacts.md). */
@@ -1155,6 +1185,12 @@ contextBridge.exposeInMainWorld("feynest", {
     reveal: (key: string) => ipcRenderer.invoke("artifacts:reveal", key) as Promise<void>,
     trash: (key: string) => ipcRenderer.invoke("artifacts:trash", key) as Promise<boolean>,
     thumbnail: (key: string) => ipcRenderer.invoke("artifacts:thumbnail", key) as Promise<string | null>,
+    lastCheck: (key: string) =>
+      ipcRenderer.invoke("artifacts:last-check", key) as Promise<import("../shared/artifact-check").ArtifactCheckReport | null>,
+    check: (key: string, opts?: import("../shared/artifact-check").ArtifactCheckOptions) =>
+      ipcRenderer.invoke("artifacts:check", key, opts) as Promise<import("../shared/artifact-check").ArtifactCheckReport>,
+    export: (key: string, format: import("../shared/artifact-export").ArtifactExportFormat) =>
+      ipcRenderer.invoke("artifacts:export", key, format) as Promise<import("../shared/artifact-export").ArtifactExportResult>,
     onChanged: (callback: (change: import("../shared/artifacts").ArtifactsChanged) => void) => {
       const listener = (_event: unknown, change: import("../shared/artifacts").ArtifactsChanged) => callback(change);
       ipcRenderer.on("artifacts:changed", listener);
@@ -1187,6 +1223,15 @@ contextBridge.exposeInMainWorld("feynest", {
     cancelDownload: () => ipcRenderer.invoke("curator:cancel-download") as Promise<import("../shared/curator").CuratorSetupStatus | null>,
     removeModel: () => ipcRenderer.invoke("curator:remove-model") as Promise<import("../shared/curator").CuratorSetupStatus | null>,
     cancelRun: () => ipcRenderer.invoke("curator:cancel-run") as Promise<import("../shared/curator").CuratorSetupStatus | null>,
+    /** Nightly consolidation settings and pending/recent tidy diffs (inside Memory only). */
+    nightlyStatus: (workdeskId?: string | null) =>
+      ipcRenderer.invoke("curator:nightly-status", workdeskId ?? null) as Promise<import("../shared/curator").CuratorNightlyState | null>,
+    setNightlyConfig: (patch: { enabled?: boolean; hour?: number }) =>
+      ipcRenderer.invoke("curator:nightly-config", patch) as Promise<{ ok: boolean; config?: import("../shared/curator").CuratorNightlyConfig; reason?: string }>,
+    runNightlyTidyNow: (workdeskId?: string | null) =>
+      ipcRenderer.invoke("curator:nightly-run", workdeskId ?? null) as Promise<{ ok: boolean; created: number; summary: string; diffs: import("../shared/curator").CuratorTidyDiff[]; reason?: string }>,
+    resolveTidyDiff: (id: string, act: "keep" | "undo") =>
+      ipcRenderer.invoke("curator:nightly-resolve", { id, act }) as Promise<{ ok: boolean; reason?: string }>,
     onChanged: (callback: () => void) => {
       const listener = () => callback();
       ipcRenderer.on("curator:changed", listener);
@@ -2088,6 +2133,74 @@ contextBridge.exposeInMainWorld("feynest", {
         callback(target);
       ipcRenderer.on("notch:jump", listener);
       return () => ipcRenderer.removeListener("notch:jump", listener);
+    },
+  },
+  workdeskLinks: {
+    list: (workdeskId: string) =>
+      ipcRenderer.invoke("workdesk-links:list", workdeskId) as Promise<WorkdeskLinksResult<WorkdeskLinkView[]>>,
+    targets: (workdeskId: string) =>
+      ipcRenderer.invoke("workdesk-links:targets", workdeskId) as Promise<WorkdeskLinksResult<WorkdeskLinkTarget[]>>,
+    create: (input: CreateWorkdeskLinkInput) =>
+      ipcRenderer.invoke("workdesk-links:create", input) as Promise<WorkdeskLinksResult<WorkdeskLinkView>>,
+    update: (input: UpdateWorkdeskLinkInput) =>
+      ipcRenderer.invoke("workdesk-links:update", input) as Promise<WorkdeskLinksResult<WorkdeskLinkView>>,
+    remove: (linkId: string, viewerWorkdeskId: string) =>
+      ipcRenderer.invoke("workdesk-links:remove", linkId, viewerWorkdeskId) as Promise<WorkdeskLinksResult<{ removed: boolean }>>,
+    messages: (workdeskId: string) =>
+      ipcRenderer.invoke("workdesk-links:messages", workdeskId) as Promise<WorkdeskLinksResult<WorkdeskMessageCard[]>>,
+    send: (input: SendWorkdeskMessageInput) =>
+      ipcRenderer.invoke("workdesk-links:send", input) as Promise<WorkdeskLinksResult<WorkdeskMessageCard>>,
+    resolveAsleep: (messageId: string, action: "wake" | "hold") =>
+      ipcRenderer.invoke("workdesk-links:resolve-asleep", messageId, action) as Promise<WorkdeskLinksResult<WorkdeskMessageCard>>,
+    resolveThenClause: (workdeskId: string, taskId: string, clauseId: string, action: "approve" | "dismiss") =>
+      ipcRenderer.invoke("workdesk-links:resolve-then", workdeskId, taskId, clauseId, action) as Promise<
+        WorkdeskLinksResult<{ action: string; taskId?: string }>
+      >,
+    onChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("workdesk-links:changed", listener);
+      return () => ipcRenderer.removeListener("workdesk-links:changed", listener);
+    },
+    onMessageChanged: (callback: (card: WorkdeskMessageCard) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, card: WorkdeskMessageCard) => callback(card);
+      ipcRenderer.on("workdesk-links:message-changed", listener);
+      return () => ipcRenderer.removeListener("workdesk-links:message-changed", listener);
+    },
+  },
+  schedules: {
+    list: (workdeskId: string) =>
+      ipcRenderer.invoke("schedules:list", workdeskId) as Promise<SchedulesResult<ScheduleDefinition[]>>,
+    get: (workdeskId: string, scheduleId: string) =>
+      ipcRenderer.invoke("schedules:get", workdeskId, scheduleId) as Promise<SchedulesResult<ScheduleDefinition | null>>,
+    create: (input: CreateScheduleInput) =>
+      ipcRenderer.invoke("schedules:create", input) as Promise<SchedulesResult<ScheduleDefinition>>,
+    update: (workdeskId: string, scheduleId: string, patch: UpdateScheduleInput) =>
+      ipcRenderer.invoke("schedules:update", workdeskId, scheduleId, patch) as Promise<SchedulesResult<ScheduleDefinition>>,
+    remove: (workdeskId: string, scheduleId: string) =>
+      ipcRenderer.invoke("schedules:remove", workdeskId, scheduleId) as Promise<SchedulesResult<{ removed: boolean }>>,
+    runs: (workdeskId: string, scheduleId: string, limit?: number) =>
+      ipcRenderer.invoke("schedules:runs", workdeskId, scheduleId, limit) as Promise<SchedulesResult<ScheduleRun[]>>,
+    readLog: (workdeskId: string, scheduleId: string, runId: string) =>
+      ipcRenderer.invoke("schedules:read-log", workdeskId, scheduleId, runId) as Promise<
+        SchedulesResult<{ runId: string; log: string; truncated: boolean }>
+      >,
+    runNow: (workdeskId: string, scheduleId: string) =>
+      ipcRenderer.invoke("schedules:run-now", workdeskId, scheduleId) as Promise<SchedulesResult<ScheduleRun>>,
+    discoverNative: () =>
+      ipcRenderer.invoke("schedules:discover-native") as Promise<SchedulesResult<DiscoveredNativeSchedule[]>>,
+    moveNative: (workdeskId: string, nativeId: string) =>
+      ipcRenderer.invoke("schedules:move-native", workdeskId, nativeId) as Promise<
+        SchedulesResult<{ schedule: ScheduleDefinition; disableHint: string }>
+      >,
+    onChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("schedules:changed", listener);
+      return () => ipcRenderer.removeListener("schedules:changed", listener);
+    },
+    onRunChanged: (callback: (run: ScheduleRun) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, run: ScheduleRun) => callback(run);
+      ipcRenderer.on("schedules:run-changed", listener);
+      return () => ipcRenderer.removeListener("schedules:run-changed", listener);
     },
   },
 });

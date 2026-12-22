@@ -43,6 +43,10 @@ export function refusalWords(code: MobileRefusal | string | undefined, detail?: 
       return "That task isn't on your Mac any more.";
     case "unknown_artifact":
       return "That artifact isn't on your Mac any more.";
+    case "unknown_schedule":
+      return "That schedule isn't on your Mac any more.";
+    case "unknown_link":
+      return "That workdesk link isn't there any more.";
     case "unsupported":
       return "Update Feynest on your Mac to use this feature.";
     case "too_old":

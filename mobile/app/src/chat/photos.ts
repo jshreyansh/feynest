@@ -16,7 +16,16 @@ const STEPS = [
   { side: 720, compress: 0.5 },
 ];
 
-async function shrink(uri: string, width: number, height: number, budget: number, n: number): Promise<OutPicture | null> {
+let named = 0;
+
+/**
+ * Shrink one photo (picked, or taken in the in-app camera) to a JPEG whose base64 fits
+ * `budget` characters, stepping down in size and quality. `null` when even the smallest
+ * step is too big. Shared by `pickPhotos` and the camera drawer so both follow one budget.
+ */
+export async function shrinkPhoto(uri: string, width: number, height: number, budget: number): Promise<OutPicture | null> {
+  if (budget <= 0) return null;
+  const n = named++;
   for (const step of STEPS) {
     const longest = Math.max(width, height);
     const scale = longest > step.side ? step.side / longest : 1;
@@ -51,9 +60,9 @@ export async function pickPhotos(from: "library" | "camera", room: number, chars
   const budget = Math.floor(Math.max(0, charsLeft) / Math.max(1, assets.length));
   const pictures: OutPicture[] = [];
   let skipped = result.assets.length - assets.length;
-  for (const [i, a] of assets.entries()) {
+  for (const a of assets) {
     try {
-      const p = await shrink(a.uri, a.width, a.height, budget, i);
+      const p = await shrinkPhoto(a.uri, a.width, a.height, budget);
       if (p) pictures.push(p);
       else skipped++;
     } catch {

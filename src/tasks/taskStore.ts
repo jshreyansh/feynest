@@ -11,7 +11,7 @@ import { tileGone } from "../board/boardMembership";
  * showing of this one's. Nothing here is the truth: each change goes to the
  * main process and comes back as an event.
  */
-export type BoardView = "board" | "list";
+export type BoardView = "board" | "list" | "scheduled";
 
 interface TaskState {
   /** By id, all workdesks'. */
@@ -42,7 +42,8 @@ interface TaskState {
 const VIEW_KEY = "feynest.tasks.view.v1";
 const savedView = (): BoardView => {
   try {
-    return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "board";
+    const kept = localStorage.getItem(VIEW_KEY);
+    return kept === "list" || kept === "scheduled" ? kept : "board";
   } catch {
     return "board";
   }

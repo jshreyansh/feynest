@@ -13,7 +13,7 @@
     "ios": {
       "bundleIdentifier": "com.feynest.mobile",
       "appleTeamId": "D8AXZ593ZM",
-      "buildNumber": "10",
+      "buildNumber": "11",
       "supportsTablet": false,
       "infoPlist": {
         "CFBundleDisplayName": "Feynest",
@@ -21,12 +21,6 @@
         "NSMicrophoneUsageDescription": "Feynest listens when you talk to your managers.",
         "NSSpeechRecognitionUsageDescription": "Feynest turns what you say into messages for your managers, and checks the word you say to allow a permission.",
         "UIBackgroundModes": [
-          "audio",
-          "remote-notification",
-          "audio",
-          "remote-notification",
-          "audio",
-          "remote-notification",
           "audio",
           "remote-notification"
         ],

@@ -13,6 +13,8 @@ import { MacLink, mergeLiveMessage } from "../mobile/app/src/link/macLink.ts";
 import { readPairLink } from "../mobile/app/src/link/pairLink.ts";
 import { connectUrl, helloSigningString, Relay, type Socket } from "../mobile/app/src/link/relay.ts";
 import { liveStatus, phoneMessages } from "../mobile/app/src/chat/phoneThread.ts";
+import { canSettle, chatWorkers, emptyInbox, isFinished, isWaiting, isWorking, threadStatus } from "../mobile/app/src/chat/threadInboxModel.ts";
+import { workdesksFrom } from "../electron/mobile-bridge/service.ts";
 import { pairInviteLink } from "../shared/mobile-protocol.ts";
 
 // The Expo app's link to the Mac, run against the Mac's real bridge. The
@@ -758,12 +760,129 @@ test("phoneMessages surfaces spawn_terminal as an inline data-worker card and ke
   });
   assert.equal(view.length, 1);
   const parts = view[0].content;
-  const work = parts.find((p) => p.type === "data-work");
-  assert.ok(work && work.type === "data-work");
-  assert.equal(work.data.running, true, "work stays running mid-turn even after Asked and Worker cards appear");
-  const worker = parts.find((p) => p.type === "data-worker");
-  assert.ok(worker && worker.type === "data-worker");
+  // Chronological order: [work before Asked (done), Asked card, Worker card, live work after Worker (running)].
+  assert.deepEqual(
+    parts.map((p) => p.type),
+    ["data-work", "data-asked", "data-worker", "data-work"],
+  );
+  const preWork = parts[0];
+  assert.ok(preWork.type === "data-work");
+  assert.equal(preWork.data.running, false);
+  const liveWork = parts[3];
+  assert.ok(liveWork.type === "data-work");
+  assert.equal(liveWork.data.running, true, "trailing work stays running mid-turn after Asked and Worker cards");
+  const worker = parts[2];
+  assert.ok(worker.type === "data-worker");
   assert.equal(worker.data.agent, "codex");
   assert.equal(worker.data.terminalId, "term-codex-1");
   assert.equal(worker.data.status, "done");
+});
+
+test("terminal-mode threads surface honest working/waiting telemetry and manager chatWorkers tree", async () => {
+  const parsed = workdesksFrom([
+    {
+      workdeskId: "w1",
+      name: "Tacit dev",
+      active: true,
+      managerId: "m1",
+      folders: [{ folderId: "f1", projectName: "tacit", isPrimary: true }],
+      threads: [
+        { terminalId: "m1", name: "Antigravity 11", type: "antigravity", chat: true, isManager: true, origin: "user" },
+        {
+          terminalId: "w-run",
+          name: "Blueprint Design & Artifact Craft",
+          type: "claude",
+          chat: false,
+          canChat: true,
+          parentTerminalId: "m1",
+          origin: "agent",
+          ptyRunning: true,
+          ptyBusy: true,
+          terminalActivity: "working",
+          terminalTool: "Bash",
+        },
+        {
+          terminalId: "w-wait",
+          name: "Permission Worker",
+          type: "claude",
+          chat: false,
+          canChat: true,
+          parentTerminalId: "w-run",
+          origin: "agent",
+          ptyRunning: true,
+          ptyBusy: true,
+          terminalActivity: "waiting",
+        },
+        {
+          terminalId: "w-done",
+          name: "Onboarding Audit",
+          type: "antigravity",
+          chat: false,
+          canChat: true,
+          parentTerminalId: "m1",
+          origin: "agent",
+          ptyRunning: true,
+          ptyBusy: false,
+          terminalActivity: "done",
+        },
+        {
+          terminalId: "w-idle",
+          name: "Codex 16",
+          type: "codex",
+          chat: false,
+          canChat: true,
+          parentTerminalId: "m1",
+          origin: "user",
+          ptyRunning: true,
+          ptyBusy: true,
+          terminalActivity: "idle",
+        },
+      ],
+      noteCount: 0,
+    },
+  ]);
+
+  const p = await pairedPhone({ workdesks: async () => parsed });
+  await settle();
+  const threads = p.link.getState().workdesks[0]?.threads ?? [];
+  const runT = threads.find((t) => t.terminalId === "w-run")!;
+  const waitT = threads.find((t) => t.terminalId === "w-wait")!;
+  const doneT = threads.find((t) => t.terminalId === "w-done")!;
+  const idleT = threads.find((t) => t.terminalId === "w-idle")!;
+
+  assert.equal(runT.terminalActivity, "working");
+  assert.equal(runT.terminalTool, "Bash");
+  assert.equal(runT.busy, true);
+  assert.equal(isWorking(runT), true);
+  assert.equal(isFinished(runT), false);
+  assert.equal(canSettle(runT), false);
+  assert.equal(threadStatus(runT, emptyInbox(Date.now())), "run");
+
+  assert.equal(waitT.terminalActivity, "waiting");
+  assert.equal(isWorking(waitT), false);
+  assert.equal(isWaiting(waitT), true);
+  assert.equal(isFinished(waitT), false);
+  assert.equal(canSettle(waitT), false);
+  assert.equal(threadStatus(waitT, emptyInbox(Date.now())), "need");
+
+  assert.equal(doneT.terminalActivity, "done");
+  assert.equal(doneT.busy, false);
+  assert.equal(isWorking(doneT), false);
+  assert.equal(isFinished(doneT), true);
+  assert.equal(canSettle(doneT), true);
+
+  assert.equal(idleT.terminalActivity, "idle");
+  assert.equal(idleT.busy, false);
+  assert.equal(isWorking(idleT), false);
+  assert.equal(isFinished(idleT), false);
+  assert.equal(canSettle(idleT), true);
+  assert.equal(threadStatus(idleT, emptyInbox(Date.now())), "terminal");
+
+  // Manager's chatWorkers walks direct + nested agent-spawned children, excludes user-started terminals,
+  // and orders needs-input before working before finished.
+  const workers = chatWorkers("m1", threads);
+  assert.deepEqual(
+    workers.map((w) => w.terminalId),
+    ["w-wait", "w-run", "w-done"],
+  );
 });

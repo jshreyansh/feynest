@@ -14,6 +14,7 @@ import { openTask } from "../tasks/taskActions";
 import { taskById } from "../tasks/taskStore";
 import { useAgents } from "../tasks/useAgents";
 import { CuratorControl } from "./memory/CuratorControl";
+import { CuratorTidyBar } from "./memory/CuratorTidyBar";
 import { LayerPage, type PickedAgent } from "./memory/LayerPage";
 import { PlaceHistory, RecentWork, useHistoryList, useYouHistory, type HistorySelection, type Shared } from "./memory/HistoryView";
 import { useMemoryFocus } from "./memory/memoryFocus";
@@ -538,6 +539,7 @@ export function MemoryView({ target, initialHistory = false }: { target: MemoryV
       <>
         <main className="mp-content" aria-label={`${label} · ${w.pl.tabs.notes}`}>
           {head}
+          <CuratorTidyBar key={workdeskId ?? ""} workdeskId={workdeskId} />
           {gets.length > 0 && (
             <div className="mp-gets">
               <span>{w.pl.gets}</span>

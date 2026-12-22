@@ -85,6 +85,8 @@ export const VOICE_CONFIRM_WORD = "confirm";
 
 export type MobileAgent = "claude" | "codex" | "opencode" | "antigravity" | "custom" | "terminal";
 export type MobileSpawnableAgent = "claude" | "codex" | "opencode" | "antigravity";
+/** Honest turn state for terminal-mode agents, derived from desktop telemetry. */
+export type MobileTerminalActivity = "working" | "waiting" | "done" | "idle" | "unknown";
 
 export interface MobileFolder {
   folderId: string;
@@ -109,8 +111,14 @@ export interface MobileThread {
   canChat?: boolean;
   /** Terminal id of the manager/agent that spawned this worker, when applicable. */
   parentTerminalId?: string;
+  /** Who started this terminal on the Mac ("agent" for spawned workers, "user" otherwise). */
+  origin?: "agent" | "user";
   running: boolean;
   busy: boolean;
+  /** Honest turn state for terminal-mode threads (chat === false), when the Mac knows it. */
+  terminalActivity?: MobileTerminalActivity;
+  /** Active foreground tool name for a working terminal-mode thread, when known. */
+  terminalTool?: string;
   /** Questions and permissions it is waiting on. */
   openAsks: number;
   lastReply?: string;
@@ -153,6 +161,20 @@ export interface MobileTaskSummary {
   updatedAt: string;
 }
 
+export interface MobileTaskThenClause {
+  id: string;
+  targetHostId: string;
+  targetWorkdeskId: string;
+  targetWorkdeskName: string;
+  title: string;
+  policy: "auto" | "ask" | "off";
+  createdTaskId?: string;
+  createdTaskN?: number;
+  createdTaskStatus?: string;
+  outcome?: string;
+  outcomeReason?: string;
+}
+
 export interface MobileTaskDetail extends MobileTaskSummary {
   body: string;
   leaveAlone: string;
@@ -176,8 +198,124 @@ export interface MobileTaskDetail extends MobileTaskSummary {
     byName: string;
     reasons: string[];
     files: Array<{ path: string; kind: string }>;
+    verifier?: {
+      label: string;
+      summary: string;
+      passed: boolean;
+      at: string;
+      crossVendor: boolean;
+    };
   } | null;
   messages: Array<{ id: string; at: string; byName: string; text: string }>;
+  then?: MobileTaskThenClause[];
+  madeFrom?: {
+    workdeskId: string;
+    workdeskName: string;
+    taskId: string;
+    label: string;
+  };
+}
+
+export type MobileLinkWhoCanStart = "both" | "this_only" | "partner_only";
+export type MobileLinkCanSend = "messages_only" | "messages_and_followups";
+export type MobileLinkWhenAsleep = "ask" | "wake" | "hold";
+export type MobileLinkPartnerStatus = "online" | "asleep" | "offline";
+
+export interface MobileWorkdeskLink {
+  id: string;
+  partnerHostId: string;
+  partnerWorkdeskId: string;
+  partnerName: string;
+  partnerHostName: string;
+  partnerStatus: MobileLinkPartnerStatus;
+  whoCanStart: MobileLinkWhoCanStart;
+  canSend: MobileLinkCanSend;
+  whenAsleep: MobileLinkWhenAsleep;
+  canStartFromHere: boolean;
+  canSendFollowupsFromHere: boolean;
+  createdAt: number;
+}
+
+export interface MobileWorkdeskLinkTarget {
+  hostId: string;
+  workdeskId: string;
+  name: string;
+  hostName: string;
+  status: MobileLinkPartnerStatus;
+  linked: boolean;
+  linkId?: string;
+}
+
+export interface MobileWorkdeskLinkMessage {
+  id: string;
+  linkId: string;
+  fromWorkdeskId: string;
+  fromLabel: string;
+  toHostId: string;
+  toWorkdeskId: string;
+  toLabel: string;
+  body: string;
+  status: "sent" | "asleep" | "held" | "waking" | "working" | "replied" | "failed";
+  reply?: string;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MobileScheduleRunStatus =
+  | "preflight_skipped"
+  | "running"
+  | "clean"
+  | "needs_review"
+  | "failed"
+  | "timed_out";
+
+export type MobileScheduleRunTrigger = "cron" | "catch_up" | "manual_run_now" | "on_done";
+
+export interface MobileScheduleRun {
+  id: string;
+  scheduleId: string;
+  trigger: MobileScheduleRunTrigger;
+  status: MobileScheduleRunStatus;
+  startedAt: number;
+  finishedAt: number | null;
+  durationMs: number | null;
+  summary?: string;
+  findings?: string[];
+  diffRef?: string;
+  linkedTaskId?: string;
+  preflightReason?: string;
+  ranLateFrom?: number;
+  hasLog: boolean;
+}
+
+export interface MobileScheduleSummary {
+  id: string;
+  workdeskId: string;
+  title: string;
+  cron: string;
+  cadenceLabel: string;
+  timezone: string;
+  folderName?: string;
+  agentCli: string;
+  agentModel?: string;
+  enabled: boolean;
+  pausedReason?: string;
+  workspaceMode: "read_only" | "worktree";
+  permissionProfile: "read_only_report" | "edit_in_worktree" | "full_access";
+  nextRunAt: number | null;
+  lastRunAt: number | null;
+  lastRunStatus?: MobileScheduleRunStatus;
+  consecutiveFailures: number;
+}
+
+export interface MobileScheduleDetail extends MobileScheduleSummary {
+  prompt: string;
+  timeoutMs: number;
+  overlapPolicy: "skip";
+  maxConsecutiveFailures: number;
+  boardRule: "quiet_unless_findings" | "always_post";
+  runs: MobileScheduleRun[];
 }
 
 export interface MobileArtifactSummary {
@@ -337,6 +475,41 @@ export type MobileCommand =
   | { type: "create_task"; workdeskId: string; title: string; body?: string }
   | { type: "start_task"; workdeskId: string; taskId: string; terminalId?: string }
   | { type: "reply_task"; workdeskId: string; taskId: string; text: string; via: Via }
+  | { type: "complete_task"; workdeskId: string; taskId: string; done: boolean }
+  | {
+      type: "resolve_then_clause";
+      workdeskId: string;
+      taskId: string;
+      clauseId: string;
+      action: "approve" | "dismiss";
+    }
+  | { type: "list_workdesk_links"; workdeskId: string }
+  | {
+      type: "create_workdesk_link";
+      workdeskId: string;
+      partnerHostId: string;
+      partnerWorkdeskId: string;
+      userApproved: true;
+      whoCanStart?: MobileLinkWhoCanStart;
+      canSend?: MobileLinkCanSend;
+      whenAsleep?: MobileLinkWhenAsleep;
+    }
+  | {
+      type: "update_workdesk_link";
+      workdeskId: string;
+      linkId: string;
+      whoCanStart?: MobileLinkWhoCanStart;
+      canSend?: MobileLinkCanSend;
+      whenAsleep?: MobileLinkWhenAsleep;
+    }
+  | { type: "remove_workdesk_link"; workdeskId: string; linkId: string }
+  | { type: "send_to_linked_workdesk"; workdeskId: string; toHostId: string; toWorkdeskId: string; body: string }
+  | { type: "resolve_asleep_link_message"; workdeskId: string; messageId: string; action: "wake" | "hold" }
+  | { type: "list_schedules"; workdeskId: string }
+  | { type: "get_schedule"; workdeskId: string; scheduleId: string }
+  | { type: "get_schedule_log"; workdeskId: string; scheduleId: string; runId: string }
+  | { type: "run_schedule_now"; workdeskId: string; scheduleId: string }
+  | { type: "toggle_schedule"; workdeskId: string; scheduleId: string; enabled: boolean }
   | { type: "list_artifacts"; workdeskId: string }
   | { type: "get_artifact_preview"; workdeskId: string; key: string; theme?: "dark" | "light" }
   | { type: "list_notes"; workdeskId: string }
@@ -396,6 +569,8 @@ export type MobileRefusal =
   | "unknown_folder"
   | "unknown_task"
   | "unknown_artifact"
+  | "unknown_schedule"
+  | "unknown_link"
   | "unsupported"
   | "not_a_chat"
   | "not_running"
@@ -433,6 +608,16 @@ export type MobileEvent =
       missing?: boolean;
     }
   | { type: "notes"; workdeskId: string; notes: MobileNoteSummary[] }
+  | {
+      type: "workdesk_links";
+      workdeskId: string;
+      links: MobileWorkdeskLink[];
+      targets: MobileWorkdeskLinkTarget[];
+      messages: MobileWorkdeskLinkMessage[];
+    }
+  | { type: "schedules"; workdeskId: string; schedules: MobileScheduleSummary[] }
+  | { type: "schedule"; workdeskId: string; schedule: MobileScheduleDetail }
+  | { type: "schedule_log"; workdeskId: string; scheduleId: string; runId: string; log: string; truncated?: boolean }
   | { type: "chat"; terminalId: string; messages: MobileChatMessage[]; running: boolean; asks: MobileAsk[] }
   | { type: "delta"; terminalId: string; text: string }
   | { type: "reply_done"; terminalId: string; text: string }

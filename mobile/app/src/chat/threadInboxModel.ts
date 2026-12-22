@@ -24,6 +24,14 @@ export interface InboxThread {
   /** False for an agent running as a plain terminal on the Mac. Missing counts as chat. */
   chat?: boolean;
   running?: boolean;
+  /** Honest turn state for terminal-mode threads (from newer Macs). */
+  terminalActivity?: TerminalActivity;
+  /** Foreground tool name when a terminal-mode thread is working. */
+  terminalTool?: string;
+  /** Parent terminal that spawned this worker, when applicable. */
+  parentTerminalId?: string;
+  /** Who started this terminal on the Mac ("agent" for spawned workers, "user" otherwise). */
+  origin?: "agent" | "user";
 }
 
 /**
@@ -33,12 +41,12 @@ export interface InboxThread {
 export type ThreadStatus = "need" | "run" | "unread" | "terminal" | "done" | "idle";
 
 /** What a newer Mac may say about a terminal agent's turn. Older Macs don't send it. */
-export type TerminalActivity = "working" | "waiting" | "idle" | "unknown";
+export type TerminalActivity = "working" | "waiting" | "done" | "idle" | "unknown";
 
 /** A field from a newer Mac, read without trusting its shape. */
 export function terminalActivityOf(thread: object): TerminalActivity | null {
   const raw = (thread as { terminalActivity?: unknown }).terminalActivity;
-  return raw === "working" || raw === "waiting" || raw === "idle" || raw === "unknown" ? raw : null;
+  return raw === "working" || raw === "waiting" || raw === "done" || raw === "idle" || raw === "unknown" ? raw : null;
 }
 
 /** A terminal-mode thread: the phone shows the screen as read-only, never as a chat. */
@@ -53,6 +61,54 @@ export function isWorking(thread: InboxThread): boolean {
   if (!isTerminalThread(thread)) return thread.busy;
   const activity = terminalActivityOf(thread);
   return activity === null ? false : activity === "working";
+}
+
+/** Whether a terminal-mode thread is actively waiting for human input on the Mac. */
+export function isWaiting(thread: InboxThread): boolean {
+  return isTerminalThread(thread) && terminalActivityOf(thread) === "waiting";
+}
+
+/** Whether a worker thread has finished its last turn (matches Desktop's "finished" worker state). */
+export function isFinished(thread: InboxThread): boolean {
+  if (isWorking(thread) || isWaiting(thread) || thread.openAsks > 0) return false;
+  if (isTerminalThread(thread)) {
+    return terminalActivityOf(thread) === "done" || thread.running === false;
+  }
+  return !!thread.lastReply;
+}
+
+/**
+ * Workers spawned by `chatTerminalId` (direct or nested via `parentTerminalId`),
+ * mirroring desktop's `chatTree`. Excludes user-started terminals when `origin`
+ * is present. Ordered needs-you first, then working, then open, then closed.
+ */
+export function chatWorkers<T extends InboxThread>(chatTerminalId: string, threads: readonly T[]): T[] {
+  const byParent = new Map<string, T[]>();
+  for (const t of threads) {
+    if (!t.parentTerminalId || t.origin === "user") continue;
+    const list = byParent.get(t.parentTerminalId);
+    if (list) list.push(t);
+    else byParent.set(t.parentTerminalId, [t]);
+  }
+  const seen = new Set<string>([chatTerminalId]);
+  const out: T[] = [];
+  const queue = [chatTerminalId];
+  while (queue.length > 0) {
+    const parent = queue.shift()!;
+    for (const child of byParent.get(parent) ?? []) {
+      if (seen.has(child.terminalId)) continue;
+      seen.add(child.terminalId);
+      out.push(child);
+      queue.push(child.terminalId);
+    }
+  }
+  const rank = (t: T) => {
+    if (t.openAsks > 0 || isWaiting(t)) return 0;
+    if (isWorking(t)) return 1;
+    if (t.running !== false) return 2;
+    return 3;
+  };
+  return out.sort((a, b) => rank(a) - rank(b));
 }
 
 /** A thread nobody has touched for this long settles itself, as on the desktop. */
@@ -100,15 +156,15 @@ function activityOf(thread: Pick<InboxThread, "lastAt">): number | null {
 const stampFor = (thread: Pick<InboxThread, "lastAt">, now: number) => Math.max(now, activityOf(thread) ?? 0);
 
 export function threadStatus(thread: InboxThread, inbox: ThreadInbox): ThreadStatus {
-  if (thread.openAsks > 0) return "need";
+  if (thread.openAsks > 0 || isWaiting(thread)) return "need";
   if (isWorking(thread)) return "run";
   const at = activityOf(thread);
-  if (at !== null && at > (inbox.opened[thread.terminalId] ?? inbox.since)) return "unread";
+  if (!isTerminalThread(thread) && at !== null && at > (inbox.opened[thread.terminalId] ?? inbox.since)) return "unread";
   if (isTerminalThread(thread)) return "terminal";
   return thread.lastReply ? "done" : "idle";
 }
 
-export const canSettle = (thread: InboxThread): boolean => !isWorking(thread) && thread.openAsks === 0;
+export const canSettle = (thread: InboxThread): boolean => !isWorking(thread) && !isWaiting(thread) && thread.openAsks === 0;
 
 /** The open thread doesn't settle itself while it's on screen; settling it by hand still counts. */
 export function isSettled(thread: InboxThread, inbox: ThreadInbox, now: number, isOpen = false): boolean {

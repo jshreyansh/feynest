@@ -118,7 +118,7 @@ import {
   wirePopupLikeOpener,
 } from "./actions/sceneConnectionActions";
 import type { ConnectionEndpoint } from "./stores/connectionStore";
-import type { AxiomIdentity, TerminalType } from "./types";
+import type { AxiomIdentity, TerminalStatus, TerminalType } from "./types";
 import { addScannedProjectAndFocus } from "./projects/projectCreation";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { getTranslations, useT } from "./i18n/useT";
@@ -161,7 +161,9 @@ import { AgentProfilePromptModal } from "./components/AgentProfilePromptModal";
 import { updateWindowTitle } from "./titleHelper";
 import { resolveTerminalWithRuntimeState, useTerminalRuntimeStateStore } from "./stores/terminalRuntimeStateStore";
 import { logSlowRendererPath } from "./utils/devPerf";
-import { selectAllTerminalRuntime, sleepLaunchFor } from "./terminal/terminalRuntimeStore";
+import { selectAllTerminalRuntime, sleepLaunchFor, useTerminalRuntimeStore } from "./terminal/terminalRuntimeStore";
+import { deriveTerminalState } from "./components/sessionPanelModel";
+import type { MobileTerminalActivity } from "../shared/mobile-protocol";
 import { performContextualSelectAll } from "./utils/contextualSelectAll";
 import { terminalStartedBy } from "../shared/worker-cap";
 import { notAFolderHere, pickFolder } from "../shared/workdesk-folders";
@@ -571,7 +573,8 @@ export function App() {
   // whole interaction — nothing reads the response back.
   useEffect(() => installReplyDelivery(), []);
   useEffect(() => installWireMailbox(), []);
-  // Keep paired phones in sync whenever agents/workers spawn, exit, switch mode, or manager seat changes.
+  // Keep paired phones in sync whenever agents/workers spawn, exit, switch mode,
+  // change live telemetry (working/waiting/idle), or manager seat changes.
   useEffect(() => {
     const notify = window.feynest?.mobile?.notifyWorkdesksChanged;
     if (!notify) return;
@@ -579,6 +582,8 @@ export function App() {
       const reg = useCanvasRegistryStore.getState();
       const liveProjects = useProjectStore.getState().projects;
       const runtimeMap = useTerminalRuntimeStateStore.getState().terminals;
+      const telemetryMap = useTerminalRuntimeStore.getState().terminals;
+      const chatMap = useManagerChatStore.getState().transcripts;
       return reg.canvases
         .map((c) => {
           const isActive = c.id === reg.activeCanvasId;
@@ -588,10 +593,36 @@ export function App() {
               w.terminals
                 .filter((t) => !t.stashed)
                 .map((t) => {
-                  const patch = runtimeMap[t.id];
+                  const patch = isActive ? runtimeMap[t.id] : undefined;
                   const ptyId = patch && "ptyId" in patch ? patch.ptyId : ("ptyId" in t ? t.ptyId : null);
-                  const status = patch?.status ?? ("status" in t ? t.status : "idle");
-                  return `${t.id}:${t.type}:${t.chatMode ? 1 : 0}:${ptyId != null ? 1 : 0}:${status}:${t.customTitle ?? ""}:${t.agentName ?? ""}`;
+                  let activity: MobileTerminalActivity | "" = "";
+                  let tool = "";
+                  const chatBusy = t.chatMode ? (chatMap[t.id]?.running ? 1 : 0) : 0;
+                  if (!t.chatMode && isActive) {
+                    const ptyRunning = ptyId != null;
+                    if (!ptyRunning) {
+                      activity = "idle";
+                    } else {
+                      const telemetry = telemetryMap[t.id]?.telemetry;
+                      if (!telemetry) {
+                        activity = "unknown";
+                      } else {
+                        const status: TerminalStatus =
+                          patch?.status ?? ("status" in t && typeof t.status === "string" ? (t.status as TerminalStatus) : "idle");
+                        const derived = deriveTerminalState({ status, sessionId: t.sessionId }, telemetry, undefined);
+                        activity =
+                          derived.state === "active"
+                            ? "working"
+                            : derived.state === "attention" && derived.attentionReason === "awaiting_input"
+                              ? "waiting"
+                              : derived.state === "done"
+                                ? "done"
+                                : "idle";
+                        if (activity === "working" && derived.currentTool) tool = derived.currentTool.slice(0, 60);
+                      }
+                    }
+                  }
+                  return `${t.id}:${t.type}:${t.chatMode ? 1 : 0}:${chatBusy}:${ptyId != null ? 1 : 0}:${activity}:${tool}:${t.origin ?? ""}:${t.parentTerminalId ?? ""}:${t.customTitle ?? ""}:${t.agentName ?? ""}`;
                 }),
             ),
           );
@@ -610,10 +641,14 @@ export function App() {
     const u1 = useProjectStore.subscribe(check);
     const u2 = useCanvasRegistryStore.subscribe(check);
     const u3 = useTerminalRuntimeStateStore.subscribe(check);
+    const u4 = useTerminalRuntimeStore.subscribe(check);
+    const u5 = useManagerChatStore.subscribe(check);
     return () => {
       u1();
       u2();
       u3();
+      u4();
+      u5();
     };
   }, []);
   useEffect(() => installRereadNotes(), []);
@@ -1210,6 +1245,10 @@ export function App() {
       // (electron/manager-notices.ts).
       workdeskManagerOf: (canvasId: string) => getWorkspaceManagerTerminalId(canvasId),
 
+      // Which workdesk this terminal is Manager of, open or background (workdesk links).
+      workdeskOfManager: (terminalId: string) =>
+        useCanvasRegistryStore.getState().canvases.find((c) => c.workspaceManagerTerminalId === terminalId)?.id ?? null,
+
       // Feynest on the phone (electron/mobile-bridge): every workdesk's
       // manager, open or not, by the name it has on its workdesk.
       mobileManagers: () => {
@@ -1255,11 +1294,15 @@ export function App() {
             canChat: boolean;
             isManager: boolean;
             parentTerminalId?: string;
+            origin?: "agent" | "user";
             ptyRunning: boolean;
             ptyBusy: boolean;
+            terminalActivity?: MobileTerminalActivity;
+            terminalTool?: string;
             folderId: string;
             folderName: string;
           }> = [];
+          const runtimeTelemetry = isActive ? useTerminalRuntimeStore.getState().terminals : undefined;
           for (const project of projects) {
             for (const worktree of project.worktrees) {
               const folderId = `${project.id}:${worktree.id}`;
@@ -1282,9 +1325,35 @@ export function App() {
                 if (!isAgent) continue;
                 const patch = isActive ? useTerminalRuntimeStateStore.getState().terminals[terminal.id] : undefined;
                 const ptyId = patch && "ptyId" in patch ? patch.ptyId : ("ptyId" in terminal ? (terminal as { ptyId?: number | null }).ptyId : null);
-                const status = patch?.status ?? ("status" in terminal ? (terminal as { status?: string }).status : "idle");
                 const ptyRunning = !terminal.chatMode && isActive && ptyId != null;
-                const ptyBusy = ptyRunning && (status === "running" || status === "active" || status === "waiting");
+                let terminalActivity: MobileTerminalActivity | undefined;
+                let terminalTool: string | undefined;
+                if (!terminal.chatMode) {
+                  if (!ptyRunning) {
+                    terminalActivity = "idle";
+                  } else {
+                    const telemetry = runtimeTelemetry?.[terminal.id]?.telemetry;
+                    if (!telemetry) {
+                      terminalActivity = "unknown";
+                    } else {
+                      const status: TerminalStatus =
+                        patch?.status ?? ("status" in terminal && typeof terminal.status === "string" ? (terminal.status as TerminalStatus) : "idle");
+                      const derived = deriveTerminalState({ status, sessionId: terminal.sessionId }, telemetry, undefined);
+                      terminalActivity =
+                        derived.state === "active"
+                          ? "working"
+                          : derived.state === "attention" && derived.attentionReason === "awaiting_input"
+                            ? "waiting"
+                            : derived.state === "done"
+                              ? "done"
+                              : "idle";
+                      if (terminalActivity === "working" && derived.currentTool) {
+                        terminalTool = derived.currentTool.slice(0, 60);
+                      }
+                    }
+                  }
+                }
+                const ptyBusy = terminalActivity === "working" || terminalActivity === "waiting";
                 threads.push({
                   terminalId: terminal.id,
                   name: terminal.customTitle?.trim() || names.get(terminal.id) || terminal.title,
@@ -1293,8 +1362,11 @@ export function App() {
                   canChat: hasChatMode(terminal.type, terminal.customAgentId),
                   isManager,
                   ...(terminal.parentTerminalId ? { parentTerminalId: terminal.parentTerminalId } : {}),
+                  ...(terminal.origin === "agent" || terminal.origin === "user" ? { origin: terminal.origin } : {}),
                   ptyRunning,
                   ptyBusy,
+                  ...(terminalActivity ? { terminalActivity } : {}),
+                  ...(terminalTool ? { terminalTool } : {}),
                   folderId,
                   folderName,
                 });

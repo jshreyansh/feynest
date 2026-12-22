@@ -64,7 +64,15 @@ export function ChatWallpaper() {
 export function useTextBacking(): ViewStyle | null {
   const { c } = useTheme();
   return useOnWallpaper()
-    ? { backgroundColor: alpha(c.bg, 0.58), borderRadius: 12, borderCurve: "continuous", paddingHorizontal: 9, paddingVertical: 4 }
+    ? {
+        backgroundColor: alpha(c.bg, 0.58),
+        borderRadius: 12,
+        borderCurve: "continuous",
+        paddingTop: 4,
+        paddingBottom: 4,
+        paddingLeft: 9,
+        paddingRight: 9,
+      }
     : null;
 }
 

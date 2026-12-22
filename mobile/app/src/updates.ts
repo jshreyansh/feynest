@@ -8,10 +8,10 @@ import { AppState } from "react-native";
  * Bump `number`, `tag`, `date`, and `summary` on every EAS OTA publish.
  */
 export const OTA_RELEASE = {
-  number: 8,
-  tag: "0.2.0-ota.8",
+  number: 28,
+  tag: "0.2.0-ota.28",
   date: "22 Dec 2026",
-  summary: "Horizontal-gliding Chat/Tasks/Artifacts over global wallpaper, crystal-clear Liquid Glass circular top controls, rich formatted selection in focus view, hug-content live status pill, and honest terminal-mode threads",
+  summary: "Concierge upgrade: feathered Siri-style Liquid Glass orb, 3-state orb/half/full live scrollable transcript with inline tool chips, full multi-device command suite across Production & Dev Macs (devices, workdesks, threads, tasks, schedules, artifacts, start_task, switch_view), dedicated Settings → Concierge page, and free on-device Auto-announce asks by default",
 } as const;
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error" | "dev";

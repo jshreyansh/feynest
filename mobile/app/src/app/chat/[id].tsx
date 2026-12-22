@@ -9,6 +9,7 @@ import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from "react-nati
 import Animated, {
   Easing,
   Extrapolation,
+  FadeIn,
   interpolate,
   runOnJS,
   useReducedMotion,
@@ -22,10 +23,11 @@ import Animated, {
   type EntryAnimationsValues,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { MOBILE_LIMITS } from "../../../../../shared/mobile-protocol";
 import { splitQuote } from "../../chat/quote";
 import { liveStatus, phoneMessages, type PhoneMessage, type WorkSummary } from "../../chat/phoneThread";
 import { markThreadOpened } from "../../chat/threadInbox";
-import { isTerminalThread, isWorking as isThreadWorking } from "../../chat/threadInboxModel";
+import { chatWorkers, isTerminalThread, isWaiting as isThreadWaiting, isWorking as isThreadWorking } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
 import type { ChatView, OutPicture } from "../../link/macLink";
 import { AgentLogo } from "../../ui/AgentLogo";
@@ -48,7 +50,8 @@ import { SettingsButton } from "../../ui/SettingsButton";
 import { ChatSkeleton } from "../../ui/Skeleton";
 import { ChatWallpaper, useTextBacking } from "../../ui/WallpaperLayers";
 import { AgentContextSheet } from "../../ui/chat/AgentContextSheet";
-import { Composer } from "../../ui/chat/Composer";
+import { CameraDrawer, type CameraShot } from "../../ui/chat/CameraDrawer";
+import { addressedManager, Composer, type ComposerHandle, type ComposerManager } from "../../ui/chat/Composer";
 import { Dock, type TrayMode } from "../../ui/chat/Dock";
 import { MessageFocusOverlay, type FocusedMessage } from "../../ui/chat/MessageFocusOverlay";
 import { Picture } from "../../ui/chat/Picture";
@@ -58,7 +61,8 @@ import { TerminalModeHero } from "../../ui/chat/TerminalModeHero";
 import { liveDetail, StepsSheet, WorkRow } from "../../ui/chat/Work";
 import { agentLabel, alpha, cleanManagerName, stripMarkdown, type, useTheme } from "../../ui/theme";
 import { OnWallpaper, useOnWallpaper, useWallpaperShown } from "../../ui/wallpaper";
-import { ManageManagerSheet } from "../../ui/workdesk/ManageManagerSheet";
+import { ManageManagerSheet, type LinkTargetRef } from "../../ui/workdesk/ManageManagerSheet";
+import type { HubSelectedSchedule } from "../../ui/workdesk/ScheduleDetailSheet";
 import { SpawnAgentSheet } from "../../ui/workdesk/SpawnAgentSheet";
 import { WorkdeskPushDrawer, type WorkdeskHubTab } from "../../ui/workdesk/WorkdeskDrawer";
 import { formatScopeSummary, ScopeBottomSheet } from "../../ui/workdesk/ScopeBottomSheet";
@@ -74,6 +78,8 @@ import {
   type ScopedArtifact,
 } from "../../ui/workdesk/WorkdeskHubSheets";
 
+const EMPTY_MANAGERS: readonly ComposerManager[] = [];
+
 /** Scrolling up past AWAY_AT collapses the bottom bar; coming back under BACK_AT opens it. */
 const AWAY_AT = 110;
 const BACK_AT = 44;
@@ -81,6 +87,9 @@ const BACK_AT = 44;
 const NAV_ROW = BAR_HEIGHT + BAR_GAP;
 /** Gap between the composer and the keyboard. */
 const KEYBOARD_GAP = 8;
+/** The camera drawer's gap to the screen's bottom edge, and the composer's gap above it. */
+const CAMERA_BOTTOM = 6;
+const CAMERA_GAP = 8;
 
 const EMPTY: ChatView = { messages: [], running: false, asks: [], activity: null, pending: [], loaded: false };
 
@@ -186,7 +195,12 @@ export default function ChatScreen() {
   // spin or claim it's working unless a newer Mac reports the turn honestly.
   const terminalMode = threadInfo.thread ? isTerminalThread(threadInfo.thread) : false;
   const terminalWorking = !!threadInfo.thread && terminalMode && isThreadWorking(threadInfo.thread);
+  const terminalWaiting = !!threadInfo.thread && terminalMode && isThreadWaiting(threadInfo.thread);
   const chatRunning = terminalMode ? terminalWorking : chat.running;
+  const childWorkers = useMemo(
+    () => (threadInfo.workdesk ? chatWorkers(terminalId, threadInfo.workdesk.threads) : []),
+    [threadInfo.workdesk, terminalId],
+  );
 
   const otherNeedsCount = useMemo(() => {
     let n = 0;
@@ -237,15 +251,23 @@ export default function ChatScreen() {
   const [stepsOpen, setStepsOpen] = useState(false);
   const [spawnWorkdeskId, setSpawnWorkdeskId] = useState<string | null>(null);
   const [manageManagerWorkdeskId, setManageManagerWorkdeskId] = useState<string | null>(null);
+  /** The workdesk picked in the composer to link, so the sheet opens on its consent step. */
+  const [managerLinkTarget, setManagerLinkTarget] = useState<LinkTargetRef | null>(null);
   const [switchingToChat, setSwitchingToChat] = useState(false);
   // Chat, Tasks and Artifacts are pages of this one screen, gliding sideways over one wallpaper.
   const [tab, setTab] = useState<ScreenTab>("chat");
   const [visited, setVisited] = useState<Record<WorkdeskHubTab, boolean>>({ tasks: false, artifacts: false });
   const [hubTask, setHubTask] = useState<HubSelectedTask | null>(null);
   const [hubArtifact, setHubArtifact] = useState<ScopedArtifact | null>(null);
+  const [hubSchedule, setHubSchedule] = useState<HubSelectedSchedule | null>(null);
   const [scopeSheetOpen, setScopeSheetOpen] = useState(false);
   const [trayMode, setTrayMode] = useState<TrayMode>("closed");
   const [composerFocused, setComposerFocused] = useState(false);
+  // The in-app camera: mounted while it is up or animating away, open while it is up.
+  const [cameraMounted, setCameraMounted] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const cameraOpenRef = useRef(false);
+  const composerRef = useRef<ComposerHandle>(null);
   const [askInputFocused, setAskInputFocused] = useState(false);
   const [focusedMessage, setFocusedMessage] = useState<FocusedMessage | null>(null);
   const [draftQuote, setDraftQuote] = useState<{ id: number; text: string; terminalId: string; immediate?: boolean } | null>(null);
@@ -254,8 +276,9 @@ export default function ChatScreen() {
   const prevTerminalIdRef = useRef(terminalId);
 
   const hasActivity =
-    !!chat.activity &&
-    (chat.activity.jobs.length > 0 || (chat.activity.plan?.length ?? 0) > 0 || chat.activity.tasks.length > 0);
+    childWorkers.length > 0 ||
+    (!!chat.activity &&
+      (chat.activity.jobs.length > 0 || (chat.activity.plan?.length ?? 0) > 0 || chat.activity.tasks.length > 0));
   const firstAsk = chat.asks[0];
   const activeAskKey = firstAsk ? `${firstAsk.terminalId}:${firstAsk.requestId}` : null;
 
@@ -269,13 +292,16 @@ export default function ChatScreen() {
       pager.value = 0;
       setHubTask(null);
       setHubArtifact(null);
+      setHubSchedule(null);
       setScopeSheetOpen(false);
       setContextOpen(false);
       setStepsOpen(false);
       setSpawnWorkdeskId(null);
       setManageManagerWorkdeskId(null);
+      setManagerLinkTarget(null);
       setSwitchingToChat(false);
       setTrayMode("closed");
+      setCameraOpen(false);
       setComposerFocused(false);
       setAskInputFocused(false);
       setFocusedMessage(null);
@@ -305,7 +331,8 @@ export default function ChatScreen() {
     if (seenAskKeyRef.current !== activeAskKey) {
       seenAskKeyRef.current = activeAskKey;
       haptic("attention");
-      if (!composerFocused) setTrayMode("ask");
+      // Not over the camera: the ask waits in the dock until the camera closes.
+      if (!composerFocused && !cameraOpenRef.current) setTrayMode("ask");
     }
   }, [activeAskKey, composerFocused]);
 
@@ -506,15 +533,6 @@ export default function ChatScreen() {
     list.current?.scrollToOffset({ offset: 0, animated: true });
   }, [byHand]);
 
-  const send = useCallback(
-    (text: string, pictures: OutPicture[]) => {
-      const ok = link.say(terminalId, text, "typed", pictures);
-      if (ok) requestAnimationFrame(() => list.current?.scrollToOffset({ offset: 0, animated: true }));
-      return ok;
-    },
-    [link, terminalId],
-  );
-
   const onStop = useCallback(() => link.stop(terminalId), [link, terminalId]);
   const onNotice = useCallback((w: string) => link.showNotice(w), [link]);
 
@@ -572,20 +590,54 @@ export default function ChatScreen() {
     else setContextOpen(true);
   }, [liveWork]);
 
-  // ── The live turn, drawn inside its own row ──
-  const runningReply =
-    !!liveId && latestMsgIsRunning(messages) && messages.at(-1)!.content.some((p) => p.type === "text" && p.text.trim().length > 0);
+  // ── The live turn, drawn at the bottom (leading edge) of its own row ──
+  const activeMsg = liveId && latestMsgIsRunning(messages) ? messages.at(-1)! : null;
+  const runningReply = !!activeMsg && activeMsg.content.some((p) => p.type === "text" && p.text.trim().length > 0);
+  const activeAskedCount = activeMsg ? activeMsg.content.filter((p) => p.type === "data-asked").length : 0;
+
+  // Honest active timer: reset the elapsed anchor whenever the turn resumes after a human
+  // Asked/approval pause so `Saving to memory · 14s` reflects active work, not wait time.
+  const [segmentStart, setSegmentStart] = useState<{ id: string; at: number } | null>(null);
+  const prevWaitRef = useRef<{ id: string | null; waiting: boolean; asked: number }>({
+    id: null,
+    waiting: false,
+    asked: 0,
+  });
+  useEffect(() => {
+    const waitingNow = !!status?.waiting;
+    const prev = prevWaitRef.current;
+    if (!liveId) {
+      prevWaitRef.current = { id: null, waiting: false, asked: 0 };
+      setSegmentStart(null);
+      return;
+    }
+    if (prev.id !== liveId) {
+      prevWaitRef.current = { id: liveId, waiting: waitingNow, asked: activeAskedCount };
+      setSegmentStart(null);
+      return;
+    }
+    const resumedFromWait = prev.waiting && !waitingNow;
+    const newAskedSettled = activeAskedCount > prev.asked && !waitingNow;
+    if (resumedFromWait || newAskedSettled) {
+      setSegmentStart({ id: liveId, at: Date.now() });
+    }
+    prevWaitRef.current = { id: liveId, waiting: waitingNow, asked: activeAskedCount };
+  }, [liveId, status?.waiting, activeAskedCount]);
+
+  const effectiveStartedAt =
+    segmentStart && segmentStart.id === liveId ? segmentStart.at : (status?.startedAt ?? null);
+
   const live = useMemo<LiveTurn | null>(() => {
     if (!status) return null;
     const working = !!liveWork?.running;
     return {
       label: !status.waiting && runningReply && !working ? "Writing the reply" : status.label,
-      startedAt: status.startedAt,
+      startedAt: effectiveStartedAt,
       waiting: status.waiting,
       detail: !status.waiting && working && liveWork ? liveDetail(liveWork) : null,
       checkpoint: working ? (liveWork?.checkpoint ?? null) : null,
     };
-  }, [status, liveWork, runningReply]);
+  }, [status, liveWork, runningReply, effectiveStartedAt]);
 
   // The answer starting to arrive gets one soft tap.
   const prevReplyRef = useRef<{ id: string | null; reply: boolean }>({ id: null, reply: false });
@@ -627,8 +679,6 @@ export default function ChatScreen() {
               terminalId={terminalId}
               historical={item.historical}
               durationMs={item.durationMs}
-              live={isLive ? live : null}
-              onOpenLive={isLive ? openLiveSteps : undefined}
               onLiveLayout={isLive ? onLiveLayout : undefined}
               onOpenAgent={onOpenAgent}
               onFocusMessage={onLongPressMessage}
@@ -639,7 +689,7 @@ export default function ChatScreen() {
         </View>
       );
     },
-    [terminalId, onOpenAgent, onLongPressMessage, onSwipeQuote, onOpenReader, liveId, live, openLiveSteps, onLiveLayout],
+    [terminalId, onOpenAgent, onLongPressMessage, onSwipeQuote, onOpenReader, liveId, onLiveLayout],
   );
 
   const thread = threadInfo.thread;
@@ -648,12 +698,78 @@ export default function ChatScreen() {
   const isManager = thread ? thread.isManager : true;
   const canWrite = thread ? thread.chat : true;
   const isWorking = chatRunning || (!!status && !status.waiting);
-  const isWaiting = !!status?.waiting;
+  const isWaiting = !!status?.waiting || terminalWaiting;
   // Terminal mode with nothing to read: one calm card instead of a skeleton that never resolves.
   // A terminal agent that has an earlier chat history still shows it, read-only.
   const terminalHero = terminalMode && entries.length === 0;
 
   const activeWorkdeskId = thread?.workdeskId ?? workdesks.find((w) => w.active)?.workdeskId ?? workdesks[0]?.workdeskId ?? null;
+
+  // The managers of other workdesks this one can write to, for the composer's + menu and `@Name`.
+  const linkBucket = useLink((s) => (activeWorkdeskId ? s.linksByWorkdesk[activeWorkdeskId] : undefined));
+  useEffect(() => {
+    if (activeWorkdeskId && macOnline) link.loadWorkdeskLinks(activeWorkdeskId);
+  }, [link, activeWorkdeskId, macOnline]);
+  const linkedManagers = useMemo<readonly ComposerManager[]>(() => {
+    if (!linkBucket) return EMPTY_MANAGERS;
+    const linked = linkBucket.links.map((l) => ({
+      hostId: l.partnerHostId,
+      workdeskId: l.partnerWorkdeskId,
+      name: l.partnerName,
+      hostName: l.partnerHostId === "self" ? undefined : l.partnerHostName,
+      status: l.partnerStatus,
+      linked: true,
+      canStart: l.canStartFromHere,
+    }));
+    const others = linkBucket.targets
+      .filter((t) => !t.linked)
+      .map((t) => ({
+        hostId: t.hostId,
+        workdeskId: t.workdeskId,
+        name: t.name,
+        hostName: t.hostId === "self" ? undefined : t.hostName,
+        status: t.status,
+        linked: false,
+        canStart: false,
+      }));
+    return [...linked, ...others];
+  }, [linkBucket]);
+
+  const send = useCallback(
+    (text: string, pictures: OutPicture[]) => {
+      const { quote, text: words } = splitQuote(text);
+      const to = addressedManager(words, linkedManagers);
+      if (to && activeWorkdeskId) {
+        if (!to.manager.canStart) {
+          link.showNotice(`Only ${to.manager.name} can start messages on this link. Change that in Workdesk Manager.`);
+          return false;
+        }
+        if (!to.body) {
+          link.showNotice(`Write what you want to tell ${to.manager.name}.`);
+          return false;
+        }
+        // In Manager chat, send through the conversation (matching Mac) so your message appears
+        // immediately in the thread and the Manager relays the linked exchange cleanly.
+        if (isManager) {
+          const ok = link.say(terminalId, text, "typed", pictures);
+          if (ok) requestAnimationFrame(() => list.current?.scrollToOffset({ offset: 0, animated: true }));
+          return ok;
+        }
+        if (pictures.length > 0) {
+          link.showNotice("Messages to another workdesk carry words only. Remove the photos to send this.");
+          return false;
+        }
+        const body = quote ? `${quote.split("\n").map((line) => `> ${line}`).join("\n")}\n\n${to.body}` : to.body;
+        const sent = link.sendToLinkedWorkdesk(activeWorkdeskId, to.manager.hostId, to.manager.workdeskId, body);
+        if (sent) link.showNotice(`Sent to ${to.manager.name}.`);
+        return sent;
+      }
+      const ok = link.say(terminalId, text, "typed", pictures);
+      if (ok) requestAnimationFrame(() => list.current?.scrollToOffset({ offset: 0, animated: true }));
+      return ok;
+    },
+    [link, terminalId, linkedManagers, activeWorkdeskId, isManager],
+  );
 
   // ── Bottom bar ──
   // The composer, the nav and the list each follow the same shared values, driven
@@ -661,12 +777,48 @@ export default function ChatScreen() {
   // Nothing here changes the list's layout: it only slides.
   const { progress: kbProgress } = useReanimatedKeyboardAnimation();
   const navBottom = barBottom(insets.bottom);
-  const navCollapsed = tab === "chat" && away && !navPinned && canWrite && trayMode === "closed";
-  const navHidden = keyboardOpen || (tab === "chat" && trayMode !== "closed");
+  const navCollapsed = tab === "chat" && away && !navPinned && canWrite && trayMode === "closed" && !cameraOpen;
+  const navHidden = keyboardOpen || cameraOpen || (tab === "chat" && trayMode !== "closed");
   const trayHide = useSharedValue(trayMode === "closed" ? 0 : 1);
   useEffect(() => {
-    canCollapseShared.value = tab === "chat" && canWrite && trayMode === "closed";
-  }, [tab, canWrite, trayMode, canCollapseShared]);
+    canCollapseShared.value = tab === "chat" && canWrite && trayMode === "closed" && !cameraOpen;
+  }, [tab, canWrite, trayMode, cameraOpen, canCollapseShared]);
+
+  // ── Camera drawer ──
+  // Half height keeps the chat, the attached photos and the composer in view above it;
+  // full height stops just under the header.
+  const cameraHalf = Math.round(Math.min(400, Math.max(280, windowHeight * 0.4)));
+  const cameraFull = Math.round(windowHeight - (insets.top + 66) - CAMERA_BOTTOM);
+  const cameraLift = cameraHalf + CAMERA_BOTTOM + CAMERA_GAP;
+  const camP = useSharedValue(0);
+  useEffect(() => {
+    cameraOpenRef.current = cameraOpen;
+    camP.value = withTiming(cameraOpen ? 1 : 0, { duration: cameraOpen ? 300 : 220, easing: Easing.out(Easing.cubic) });
+  }, [cameraOpen, camP]);
+  const openCamera = useCallback(() => {
+    Keyboard.dismiss();
+    composerRef.current?.closePreview();
+    setTrayMode("closed");
+    setCameraMounted(true);
+    setCameraOpen(true);
+  }, []);
+  const closeCamera = useCallback(() => setCameraOpen(false), []);
+  const cameraGone = useCallback(() => {
+    if (!cameraOpenRef.current) setCameraMounted(false);
+  }, []);
+  const cameraShot = useCallback(
+    (shot: CameraShot) => composerRef.current?.addPhoto(shot) ?? Promise.resolve("failed" as const),
+    [],
+  );
+  const cameraRoom = useCallback(() => composerRef.current?.room() ?? 0, []);
+  const cameraToPhotos = useCallback(() => {
+    setCameraOpen(false);
+    setTimeout(() => composerRef.current?.openLibrary(), 240);
+  }, []);
+  // Nowhere left to put a photo (read-only, or the terminal took over): close the camera.
+  useEffect(() => {
+    if (!canWrite || terminalHero) setCameraOpen(false);
+  }, [canWrite, terminalHero]);
   useEffect(() => {
     const want = navCollapsed ? 1 : 0;
     if (collapseTarget.value !== want) {
@@ -678,50 +830,76 @@ export default function ChatScreen() {
     trayHide.value = withTiming(trayMode === "closed" ? 0 : 1, { duration: 200 });
   }, [trayMode, trayHide]);
 
-  /** Dock + composer, without the nav row: the clearance the list keeps at its end. */
-  const [blockHeight, setBlockHeight] = useState(BAR_HEIGHT);
-  const blockHeightRef = useRef(BAR_HEIGHT);
-  const prevBlockHeightRef = useRef(BAR_HEIGHT);
-  const blockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (blockTimer.current && clearTimeout(blockTimer.current)), []);
-  // Only react to genuine vertical height changes (ignore horizontal paddingLeft ticks during collapse).
-  const onBlockLayout = useCallback((e: LayoutChangeEvent) => {
+  /** Composer height only (never the expanded Dock tray): the tray floats over the chat. */
+  const [composerHeight, setComposerHeight] = useState(BAR_HEIGHT);
+  const composerHeightRef = useRef(BAR_HEIGHT);
+  const prevComposerHeightRef = useRef(BAR_HEIGHT);
+  const composerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (composerTimer.current && clearTimeout(composerTimer.current)), []);
+  // Only react to genuine vertical composer height changes (multiline typing, quote chip, photo strip).
+  const onComposerLayout = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
-    if (Math.abs(h - blockHeightRef.current) < 2) return;
-    if (blockTimer.current) clearTimeout(blockTimer.current);
-    blockTimer.current = setTimeout(() => {
-      blockHeightRef.current = h;
-      setBlockHeight(h);
+    if (h < 1 || Math.abs(h - composerHeightRef.current) < 2) return;
+    if (composerTimer.current) clearTimeout(composerTimer.current);
+    composerTimer.current = setTimeout(() => {
+      composerHeightRef.current = h;
+      setComposerHeight(h);
     }, 48);
   }, []);
-  // At the latest message, stay there when a tray or quote grows upward so it never covers the latest turn.
+  // At the latest message, stay there when the composer itself grows (multiline/quote/photos).
   useEffect(() => {
-    const grew = blockHeight > prevBlockHeightRef.current;
-    prevBlockHeightRef.current = blockHeight;
+    const grew = composerHeight > prevComposerHeightRef.current;
+    prevComposerHeightRef.current = composerHeight;
     if (grew && !awayShared.value && !byHand.value) {
       list.current?.scrollToOffset({ offset: 0, animated: true });
     }
-  }, [blockHeight, awayShared, byHand]);
+  }, [composerHeight, awayShared, byHand]);
+  // Measure the closed Dock lip height ONLY when closed (and <= 72px so a closing animation
+  // frame never inflates it); expanded trays stay frozen at this height so they float over chat
+  // while the closed lip never overlaps messages or live status at any Dynamic Type size.
+  const hasDock = !terminalHero && (!!firstAsk || hasActivity);
+  const [closedLipHeight, setClosedLipHeight] = useState(0);
+  const closedLipRef = useRef(0);
+  const trayModeRef = useRef(trayMode);
+  trayModeRef.current = trayMode;
+  useEffect(() => {
+    if (!hasDock) {
+      closedLipRef.current = 0;
+      setClosedLipHeight(0);
+    }
+  }, [hasDock]);
+  const onDockLayout = useCallback((e: LayoutChangeEvent) => {
+    if (trayModeRef.current !== "closed") return;
+    const h = Math.round(e.nativeEvent.layout.height);
+    if (h < 1 || h > 72 || Math.abs(h - closedLipRef.current) < 2) return;
+    closedLipRef.current = h;
+    setClosedLipHeight(h);
+  }, []);
+  const lipReserve = hasDock ? Math.max(44, closedLipHeight) : 0;
+  const listBottomClearance = composerHeight + lipReserve;
   const restingBottom = navBottom + NAV_ROW;
   const listLift = restingBottom - KEYBOARD_GAP;
 
   const composerSlideStyle = useAnimatedStyle(() => {
-    const row = NAV_ROW * (1 - collapse.value) * (1 - trayHide.value);
-    const bottom = (navBottom + row) * (1 - kbProgress.value) + KEYBOARD_GAP * kbProgress.value;
+    const hide = Math.max(trayHide.value, camP.value);
+    const row = NAV_ROW * (1 - collapse.value) * (1 - hide);
+    const base = (navBottom + row) * (1 - kbProgress.value) + KEYBOARD_GAP * kbProgress.value;
+    const bottom = base * (1 - camP.value) + cameraLift * camP.value;
     return { transform: [{ translateY: restingBottom - bottom }] };
   });
   const composerInsetStyle = useAnimatedStyle(() => {
     const k = interpolate(collapse.value, [0, 0.8], [0, 1], Extrapolation.CLAMP);
-    return { paddingLeft: COLLAPSED_INSET * k * (1 - trayHide.value) * (1 - kbProgress.value) };
+    return { paddingLeft: COLLAPSED_INSET * k * (1 - Math.max(trayHide.value, camP.value)) * (1 - kbProgress.value) };
   });
-  // Keeps the latest message just above the composer when the nav row goes away.
+  // Lifts the chat with the keyboard and camera, NEVER when a Dock tray opens over it.
   const listSlideStyle = useAnimatedStyle(() => {
-    const bottom =
-      (navBottom + NAV_ROW * (1 - trayHide.value)) * (1 - kbProgress.value) + KEYBOARD_GAP * kbProgress.value;
+    const base =
+      (navBottom + NAV_ROW * (1 - camP.value)) * (1 - kbProgress.value) + KEYBOARD_GAP * kbProgress.value;
+    const bottom = base * (1 - camP.value) + cameraLift * camP.value;
     return { transform: [{ translateY: restingBottom - bottom }] };
   });
   const navStyle = useAnimatedStyle(() => {
-    const gone = Math.max(trayHide.value, interpolate(kbProgress.value, [0, 0.4], [0, 1], Extrapolation.CLAMP));
+    const gone = Math.max(trayHide.value, camP.value, interpolate(kbProgress.value, [0, 0.4], [0, 1], Extrapolation.CLAMP));
     return { opacity: 1 - gone, transform: [{ translateY: gone * 18 }] };
   });
 
@@ -733,7 +911,7 @@ export default function ChatScreen() {
     }
   }, [away, downShown, downTarget]);
   const downOrbStyle = useAnimatedStyle(() => ({
-    opacity: downShown.value,
+    opacity: downShown.value * (1 - trayHide.value),
     transform: [{ translateY: (1 - downShown.value) * 12 }, { scale: 0.84 + downShown.value * 0.16 }],
   }));
 
@@ -772,6 +950,7 @@ export default function ChatScreen() {
       Keyboard.dismiss();
       if (next !== "chat") {
         setTrayMode("closed");
+        setCameraOpen(false);
         setVisited((v) => (v[next] ? v : { ...v, [next]: true }));
       }
       setTab((cur) => {
@@ -825,7 +1004,7 @@ export default function ChatScreen() {
       importantForAccessibility: tab === page ? ("auto" as const) : ("no-hide-descendants" as const),
     });
 
-  const visibleListHeight = Math.max(0, listHeight - headerClearance - restingBottom - blockHeight);
+  const visibleListHeight = Math.max(0, listHeight - headerClearance - restingBottom - listBottomClearance);
   const readingFirst = !!liveId && entries.length >= 2 && visibleListHeight > 0 && liveHeight > visibleListHeight - 96;
   const mvcp = useMemo(
     () => (readingFirst ? { minIndexForVisible: 1 } : { minIndexForVisible: 0, autoscrollToTopThreshold: 80 }),
@@ -837,6 +1016,21 @@ export default function ChatScreen() {
   const composerReserve = composerHidden ? 0 : BAR_HEIGHT;
   const availableAboveDock = windowHeight - bottomReserve - headerClearance - composerReserve;
   const maxTrayHeight = Math.max(156, Math.min(keyboardOpen ? 268 : 360, Math.round(availableAboveDock * 0.78)));
+  // Where the composer's bottom sits right now, so the photo preview above it never runs under the header.
+  const composerBottom = keyboardOpen
+    ? keyboardHeight + KEYBOARD_GAP
+    : cameraOpen
+      ? cameraLift
+      : navCollapsed || trayMode !== "closed"
+        ? navBottom
+        : restingBottom;
+  const previewRoom = windowHeight - headerClearance - composerBottom - 8;
+  const onPreviewChange = useCallback((open: boolean) => {
+    if (open) {
+      setTrayMode("closed");
+      setCameraOpen(false);
+    }
+  }, []);
 
   const handleChatAreaTap = useCallback(() => {
     if (askInputFocused && keyboardOpen) {
@@ -847,27 +1041,33 @@ export default function ChatScreen() {
     if (keyboardOpen) {
       Keyboard.dismiss();
     }
+    if (cameraOpen) {
+      void Haptics.selectionAsync();
+      setCameraOpen(false);
+    }
     if (trayMode !== "closed") {
       void Haptics.selectionAsync();
       setTrayMode("closed");
     }
-  }, [askInputFocused, keyboardOpen, trayMode]);
+  }, [askInputFocused, keyboardOpen, cameraOpen, trayMode]);
 
   // Tap outside on the chat surface dismisses the keyboard / folds an open tray without blocking scrolling.
   const chatOutsideTap = useMemo(
     () =>
       Gesture.Tap()
-        .enabled(trayMode !== "closed" || keyboardOpen)
+        .enabled(trayMode !== "closed" || keyboardOpen || cameraOpen)
         .maxDistance(8)
         .onEnd((_e, success) => {
           if (success) runOnJS(handleChatAreaTap)();
         }),
-    [trayMode, keyboardOpen, handleChatAreaTap],
+    [trayMode, keyboardOpen, cameraOpen, handleChatAreaTap],
   );
 
   const onComposerFocusChange = useCallback(
     (focused: boolean) => {
       setComposerFocused(focused);
+      // Typing brings the keyboard up where the camera was.
+      if (focused) setCameraOpen(false);
       if (focused && trayMode !== "closed") {
         setTrayMode("closed");
       }
@@ -907,6 +1107,8 @@ export default function ChatScreen() {
                   workdeskName={thread?.workdeskName}
                   running={thread?.running !== false}
                   working={terminalWorking}
+                  waiting={terminalWaiting}
+                  currentTool={thread && "terminalTool" in thread ? thread.terminalTool : undefined}
                   canChat={thread?.canChat !== false}
                   macOnline={macOnline}
                   switching={switchingToChat}
@@ -923,7 +1125,7 @@ export default function ChatScreen() {
                 style={{ flex: 1 }}
                 contentContainerStyle={{
                   paddingHorizontal: 16,
-                  paddingTop: restingBottom + blockHeight + 16,
+                  paddingTop: restingBottom + listBottomClearance + 16,
                   paddingBottom: headerClearance + listLift,
                   gap: 16,
                 }}
@@ -937,15 +1139,18 @@ export default function ChatScreen() {
                 maintainVisibleContentPosition={mvcp}
                 onLayout={(e) => setListHeight(Math.round(e.nativeEvent.layout.height))}
                 ListHeaderComponent={
-                  // Before the agent's turn has a row of its own (sending, starting, waiting on
-                  // the Mac), its live line sits where that row will appear.
-                  live && !liveId ? (
+                  // Single persistent mount for the leading-edge live status at the bottom of
+                  // the chat (above the composer). Stays mounted across Send -> tools ->
+                  // Asked/Worker cards -> streaming reply, eliminating double-mount flicker.
+                  live ? (
                     <View style={styles.liveFooter}>
                       <LiveTurnRow
                         label={live.label}
                         startedAt={live.startedAt}
                         waiting={live.waiting}
-                        onPress={() => setContextOpen(true)}
+                        detail={live.detail}
+                        checkpoint={live.checkpoint}
+                        onPress={openLiveSteps}
                       />
                     </View>
                   ) : undefined
@@ -975,8 +1180,8 @@ export default function ChatScreen() {
 
           <Animated.View
             style={[styles.downWrap, downOrbStyle]}
-            pointerEvents={away ? "box-none" : "none"}
-            accessibilityElementsHidden={!away}
+            pointerEvents={away && trayMode === "closed" ? "box-none" : "none"}
+            accessibilityElementsHidden={!away || trayMode !== "closed"}
           >
             <Pressable
               onPress={scrollToLatest}
@@ -1003,28 +1208,35 @@ export default function ChatScreen() {
           <Animated.View
             style={composerInsetStyle}
             pointerEvents="box-none"
-            onLayout={onBlockLayout}
           >
+        <View onLayout={onDockLayout}>
         <Dock
           asks={chat.asks}
           activity={chat.activity}
+          workers={childWorkers}
           attached={canWrite}
           trayMode={trayMode}
           onTrayModeChange={setTrayMode}
           onAskInputFocusChange={setAskInputFocused}
           onOpenTask={
             thread?.workdeskId
-              ? (taskId) => {
+              ? (taskId, column) => {
                   openTab("tasks");
-                  setHubTask({ id: taskId, workdeskId: thread.workdeskId, category: "needs" });
+                  setHubTask({
+                    id: taskId,
+                    workdeskId: thread.workdeskId,
+                    category: column === "needs" || column === "working" || column === "next" || column === "later" || column === "done" || column === "dropped" ? column : "needs",
+                  });
                 }
               : undefined
           }
+          onOpenWorker={onOpenAgent}
           maxTrayHeight={maxTrayHeight}
           keyboardOpen={keyboardOpen}
         />
+        </View>
 
-        <View style={composerHidden ? styles.composerHidden : undefined}>
+        <View style={composerHidden ? styles.composerHidden : undefined} onLayout={onComposerLayout}>
           {terminalHero ? null : canWrite ? (
             <View style={styles.composerRow}>
               <Composer
@@ -1047,15 +1259,28 @@ export default function ChatScreen() {
                     ? () => setSpawnWorkdeskId(activeWorkdeskId)
                     : undefined
                 }
+                managers={linkedManagers}
+                onLinkManager={(m) => {
+                  setManagerLinkTarget({ hostId: m.hostId, workdeskId: m.workdeskId });
+                  setManageManagerWorkdeskId(activeWorkdeskId);
+                }}
                 draftQuote={draftQuote?.terminalId === terminalId ? draftQuote : null}
                 devPreviewListening={__DEV__ && voice === "1"}
+                ref={composerRef}
+                onOpenCamera={openCamera}
+                previewRoom={previewRoom}
+                onPreviewChange={onPreviewChange}
               />
             </View>
           ) : (
             <View style={[styles.terminalModeCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={[styles.terminalModeTitle, { color: c.text }]}>
-                  {terminalWorking ? "Working in terminal on Mac" : "Open in terminal on Mac"}
+                  {terminalWaiting
+                    ? "Waiting for input in terminal"
+                    : terminalWorking
+                      ? "Working in terminal on Mac"
+                      : "Open in terminal on Mac"}
                 </Text>
                 <Text style={[styles.terminalModeSub, { color: c.textMuted }]}>
                   {thread?.canChat !== false
@@ -1118,6 +1343,7 @@ export default function ChatScreen() {
                     })
                   }
                   onSelectArtifact={(art) => setHubArtifact(scopedArtifactOf(art))}
+                  onSelectSchedule={(s) => setHubSchedule({ id: s.id, workdeskId: s.workdeskId, macId: s.macId })}
                 />
               </View>
             </OnWallpaper.Provider>
@@ -1259,6 +1485,23 @@ export default function ChatScreen() {
         />
       </Animated.View>
 
+      {cameraMounted && (
+        <View style={styles.cameraLayer} pointerEvents="box-none">
+          <CameraDrawer
+            open={cameraOpen}
+            halfHeight={cameraHalf}
+            fullHeight={cameraFull}
+            bottom={CAMERA_BOTTOM}
+            maxPhotos={MOBILE_LIMITS.attachmentsPerMessage}
+            room={cameraRoom}
+            onShot={cameraShot}
+            onOpenLibrary={cameraToPhotos}
+            onRequestClose={closeCamera}
+            onGone={cameraGone}
+          />
+        </View>
+      )}
+
       {/* Long-press Message Focus Overlay (native iOS draggable partial selection + Reply/Copy/Share) */}
       <MessageFocusOverlay
         message={focusedMessage}
@@ -1316,9 +1559,14 @@ export default function ChatScreen() {
       <ManageManagerSheet
         visible={!!manageManagerWorkdeskId}
         workdeskId={manageManagerWorkdeskId}
-        onClose={() => setManageManagerWorkdeskId(null)}
+        linkTarget={managerLinkTarget}
+        onClose={() => {
+          setManageManagerWorkdeskId(null);
+          setManagerLinkTarget(null);
+        }}
         onAssigned={(assigned) => {
           setManageManagerWorkdeskId(null);
+          setManagerLinkTarget(null);
           if (assigned.terminalId !== terminalId) {
             router.replace({ pathname: "/chat/[id]", params: { id: assigned.terminalId } });
           } else {
@@ -1347,7 +1595,7 @@ export default function ChatScreen() {
           open
           onClose={() => setStepsOpen(false)}
           terminalId={terminalId}
-          startedAt={liveWork.running ? (status?.startedAt ?? undefined) : undefined}
+          startedAt={liveWork.running ? (effectiveStartedAt ?? undefined) : undefined}
         />
       )}
 
@@ -1363,13 +1611,16 @@ export default function ChatScreen() {
       <HubDetailLayer
         task={hubTask}
         artifact={hubArtifact}
+        schedule={hubSchedule}
         fallbackWorkdeskId={activeWorkdeskId ?? ""}
         onCloseTask={() => setHubTask(null)}
         onCloseArtifact={() => setHubArtifact(null)}
+        onCloseSchedule={() => setHubSchedule(null)}
         onSelectArtifact={setHubArtifact}
         onSelectThread={(nextId) => {
           setHubTask(null);
           setHubArtifact(null);
+          setHubSchedule(null);
           if (nextId !== terminalId) {
             router.replace({ pathname: "/chat/[id]", params: { id: nextId } });
           } else {
@@ -1389,15 +1640,31 @@ export default function ChatScreen() {
   );
 }
 
-/** The work behind the newest reply, for the Agent Context Sheet. */
+/** The work behind the newest reply, combining chronological segments for the Steps sheet & live status. */
 function lastWork(messages: PhoneMessage[]): WorkSummary | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role === "user") return null;
-    for (let j = m.content.length - 1; j >= 0; j--) {
-      const p = m.content[j];
-      if (p.type === "data-work") return p.data;
-    }
+    const works = m.content.filter(
+      (p): p is Extract<PhoneMessage["content"][number], { type: "data-work" }> => p.type === "data-work",
+    );
+    if (works.length === 0) continue;
+    if (works.length === 1) return works[0].data;
+    const newest = works[works.length - 1].data;
+    const allSteps = works.flatMap((w) => w.data.steps);
+    const totalTools = allSteps.filter((s) => s.kind === "tool").length;
+    const label = newest.running
+      ? totalTools
+        ? `Working · ${totalTools} ${totalTools === 1 ? "step" : "steps"} so far`
+        : "Working"
+      : totalTools
+        ? `Ran ${totalTools} ${totalTools === 1 ? "step" : "steps"}`
+        : newest.label;
+    return {
+      ...newest,
+      steps: allSteps,
+      label,
+    };
   }
   return null;
 }
@@ -1465,6 +1732,8 @@ const UserRow = memo(function UserRow({
   onQuote: (text: string) => void;
 }) {
   const { c } = useTheme();
+  const onWallpaper = useOnWallpaper();
+  const backing = useTextBacking();
   const reduceMotion = useReducedMotion();
   const custom = (message.metadata?.custom ?? {}) as Custom;
   const failed = custom.pending === "failed";
@@ -1477,7 +1746,9 @@ const UserRow = memo(function UserRow({
       entering={freshlySent && !reduceMotion ? bubbleEnter : undefined}
       style={[styles.userWrap, { opacity: inFlight ? 0.78 : 1 }]}
     >
-      {custom.answered && <Text style={[styles.answeredTag, { color: c.textMuted }]}>Answered</Text>}
+      {custom.answered && (
+        <Text style={[styles.answeredTag, backing, { color: backing ? c.textSecondary : c.textMuted }]}>Answered</Text>
+      )}
       {message.content.map((part, idx) => {
         if (part.type === "text") {
           const { quote, text } = splitQuote(part.text);
@@ -1522,7 +1793,12 @@ const UserRow = memo(function UserRow({
         return null;
       })}
       {failed && custom.localId ? (
-        <View style={styles.failRow}>
+        <View
+          style={[
+            styles.failRow,
+            onWallpaper && [styles.failRowWallpaper, { backgroundColor: alpha(c.bg, 0.62), borderColor: c.borderSubtle }],
+          ]}
+        >
           <Text style={[styles.meta, { color: c.red }]}>{custom.error ?? "Couldn't send."}</Text>
           <Pressable onPress={() => macLink().retry(terminalId, custom.localId!)} hitSlop={8} style={styles.failBtn}>
             <RotateCw size={12} color={c.textSecondary} />
@@ -1536,9 +1812,16 @@ const UserRow = memo(function UserRow({
       ) : waiting && custom.localId ? (
         <View style={styles.failRow}>
           <DeliveryReceipt state="waiting" />
-          <Pressable onPress={() => macLink().discard(terminalId, custom.localId!)} hitSlop={8} style={styles.failBtn}>
-            <Trash2 size={12} color={c.textMuted} />
-            <Text style={[styles.meta, { color: c.textMuted }]}>Cancel</Text>
+          <Pressable
+            onPress={() => macLink().discard(terminalId, custom.localId!)}
+            hitSlop={8}
+            style={[
+              styles.failBtn,
+              onWallpaper && [styles.failRowWallpaper, { backgroundColor: alpha(c.bg, 0.62), borderColor: c.borderSubtle }],
+            ]}
+          >
+            <Trash2 size={12} color={onWallpaper ? c.textSecondary : c.textMuted} />
+            <Text style={[styles.meta, { color: onWallpaper ? c.textSecondary : c.textMuted }]}>Cancel</Text>
           </Pressable>
         </View>
       ) : receipt ? (
@@ -1553,8 +1836,6 @@ const AssistantRow = memo(function AssistantRow({
   terminalId,
   historical,
   durationMs,
-  live,
-  onOpenLive,
   onLiveLayout,
   onOpenAgent,
   onFocusMessage,
@@ -1565,9 +1846,6 @@ const AssistantRow = memo(function AssistantRow({
   terminalId: string;
   historical: boolean;
   durationMs?: number;
-  /** Only the turn in progress gets this: its live line, at the top of the turn. */
-  live: LiveTurn | null;
-  onOpenLive?: () => void;
   onLiveLayout?: (height: number) => void;
   onOpenAgent: (terminalId: string) => void;
   onFocusMessage: (msg: FocusedMessage) => void;
@@ -1576,21 +1854,64 @@ const AssistantRow = memo(function AssistantRow({
 }) {
   const { c } = useTheme();
   const onWallpaper = useOnWallpaper();
-  const backing = useTextBacking();
+  const reduceMotion = useReducedMotion();
   const { width } = useWindowDimensions();
   const [copied, setCopied] = useState(false);
   const running = message.status?.type === "running";
   // Room the reply text gets: the list's side padding, plus the panel's on a wallpaper.
   const textWidth = width - 32 - (onWallpaper ? REPLY_PANEL_PAD * 2 : 0);
 
-  const workParts = message.content.filter((p) => p.type === "data-work");
   const bodyParts = message.content.filter((p) => p.type !== "data-work");
   const isNoteOnly = bodyParts.length > 0 && bodyParts.every((p) => p.type === "data-note");
-  const hasBody = bodyParts.length > 0 && !isNoteOnly;
+  const isTurnNoteOnly = bodyParts.length > 0 && bodyParts.every((p) => p.type === "data-turn-note");
+  const hasBody = bodyParts.length > 0 && !isNoteOnly && !isTurnNoteOnly;
+  const totalWorkSegments = message.content.filter((p) => p.type === "data-work").length;
 
-  // Never flash "Ran N steps" while this turn is actively running — the single calm ThinkingPill below
-  // handles live status without duplicating step counts mid-turn (even after an inline Asked or Worker card).
-  const visibleWorkParts = running ? [] : workParts.filter((p) => p.type === "data-work" && !p.data.running && hasBody);
+  type TimelineBlock =
+    | { kind: "work"; id: string; work: WorkSummary }
+    | { kind: "asked"; id: string; part: Extract<PhoneMessage["content"][number], { type: "data-asked" }> }
+    | { kind: "worker"; id: string; part: Extract<PhoneMessage["content"][number], { type: "data-worker" }> }
+    | { kind: "prose"; id: string; parts: PhoneMessage["content"][number][] };
+
+  // Build true chronological blocks with stable semantic keys so appending a new card or
+  // segment never shifts earlier keys or causes React to remount/flash existing blocks.
+  const timelineBlocks = useMemo<TimelineBlock[]>(() => {
+    if (isNoteOnly || isTurnNoteOnly) return [];
+    const blocks: TimelineBlock[] = [];
+    let proseBuf: PhoneMessage["content"][number][] = [];
+    let lastAnchor = "start";
+    let proseSeq = 0;
+    const flushProse = () => {
+      if (proseBuf.length > 0) {
+        blocks.push({ kind: "prose", id: `prose-${lastAnchor}-${proseSeq++}`, parts: proseBuf });
+        proseBuf = [];
+      }
+    };
+    for (const part of message.content) {
+      if (part.type === "data-work") {
+        // Active trailing work is rendered by the persistent bottom LiveTurnRow.
+        if (part.data.running) continue;
+        // Skip orphan step pill if a running turn has no milestones or prose yet.
+        if (running && !hasBody) continue;
+        flushProse();
+        const workKey = part.data.steps[0]?.key ?? `seg-${blocks.length}`;
+        lastAnchor = `wk-${workKey}`;
+        blocks.push({ kind: "work", id: lastAnchor, work: part.data });
+      } else if (part.type === "data-asked") {
+        flushProse();
+        lastAnchor = `ask-${part.data.key}`;
+        blocks.push({ kind: "asked", id: lastAnchor, part });
+      } else if (part.type === "data-worker") {
+        flushProse();
+        lastAnchor = `wkcard-${part.data.key}`;
+        blocks.push({ kind: "worker", id: lastAnchor, part });
+      } else {
+        proseBuf.push(part);
+      }
+    }
+    flushProse();
+    return blocks;
+  }, [message.content, isNoteOnly, isTurnNoteOnly, running, hasBody]);
 
   const replyText = useMemo(
     () =>
@@ -1610,190 +1931,282 @@ const AssistantRow = memo(function AssistantRow({
     setTimeout(() => setCopied(false), 1600);
   }, [replyText]);
 
-  const showLive = running && !!live;
-  if (visibleWorkParts.length === 0 && !isNoteOnly && !hasBody && !showLive) {
+  const completedTurnNoteWork =
+    !running && isTurnNoteOnly
+      ? message.content.filter(
+          (p): p is Extract<PhoneMessage["content"][number], { type: "data-work" }> =>
+            p.type === "data-work" && !p.data.running,
+        )
+      : [];
+
+  if (timelineBlocks.length === 0 && !isNoteOnly && !isTurnNoteOnly) {
     return null;
   }
+
+  const liveEnter = running && !reduceMotion ? FadeIn.duration(180) : undefined;
 
   return (
     <View
       style={styles.assistant}
       onLayout={onLiveLayout ? (e) => onLiveLayout(Math.round(e.nativeEvent.layout.height)) : undefined}
     >
-      {/* One spot at the top of the turn: live while it runs, the calm summary once it's done. */}
-      {showLive && live ? (
-        <LiveTurnRow
-          label={live.label}
-          startedAt={live.startedAt}
-          waiting={live.waiting}
-          detail={live.detail}
-          checkpoint={live.checkpoint}
-          onPress={onOpenLive}
+      {completedTurnNoteWork.map((part, idx) => (
+        <WorkRow
+          key={`tnwk-${part.data.steps[0]?.key ?? idx}`}
+          work={part.data}
+          terminalId={terminalId}
+          durationMs={totalWorkSegments === 1 ? (part.data.durationMs ?? durationMs) : part.data.durationMs}
         />
-      ) : (
-        visibleWorkParts.map((part, idx) =>
-          part.type === "data-work" ? (
-            <WorkRow key={`wk-${idx}`} work={part.data} terminalId={terminalId} durationMs={part.data.durationMs ?? durationMs} />
-          ) : null,
-        )
-      )}
+      ))}
 
       {isNoteOnly ? (
         bodyParts.map((part, idx) =>
           part.type === "data-note" ? (
-            <Text key={`n-${idx}`} style={[styles.note, backing, { color: backing ? c.textSecondary : c.textMuted }]}>
-              {part.data.text}
-            </Text>
+            <View
+              key={`n-${idx}`}
+              style={[
+                styles.noteWrap,
+                onWallpaper && [styles.noteWrapWallpaper, { backgroundColor: alpha(c.bg, 0.58), borderColor: c.borderSubtle }],
+              ]}
+            >
+              <Text style={[styles.note, { color: onWallpaper ? c.textSecondary : c.textMuted }]}>
+                {part.data.text}
+              </Text>
+            </View>
           ) : null,
         )
-      ) : hasBody ? (
-        <View
-          style={
-            onWallpaper
-              ? [styles.assistantPanel, squircle(20), { backgroundColor: alpha(c.bg, 0.64), borderColor: c.borderSubtle }]
-              : styles.assistantEditorial
+      ) : isTurnNoteOnly ? (
+        bodyParts.map((part, idx) => {
+          if (part.type !== "data-turn-note") return null;
+          const isError = part.data.kind === "error";
+          const label = isError
+            ? part.data.error
+              ? `It stopped with an error: ${part.data.error}`
+              : "It stopped with an error."
+            : "Stopped";
+          return (
+            <View
+              key={`tn-only-${idx}`}
+              style={[
+                styles.turnNotePill,
+                onWallpaper && [
+                  styles.turnNotePillWallpaper,
+                  {
+                    backgroundColor: alpha(c.bg, 0.62),
+                    borderColor: isError ? alpha(c.red, 0.35) : c.borderSubtle,
+                  },
+                ],
+              ]}
+            >
+              <View style={[styles.turnNoteDot, { backgroundColor: isError ? c.red : c.textMuted }]} />
+              <Text
+                style={[
+                  styles.meta,
+                  { color: isError ? c.red : onWallpaper ? c.textSecondary : c.textMuted, flexShrink: 1 },
+                ]}
+              >
+                {label}
+              </Text>
+            </View>
+          );
+        })
+      ) : (
+        timelineBlocks.map((block) => {
+          if (block.kind === "work") {
+            return (
+              <WorkRow
+                key={block.id}
+                work={block.work}
+                terminalId={terminalId}
+                durationMs={totalWorkSegments === 1 ? (block.work.durationMs ?? durationMs) : block.work.durationMs}
+                animate={running && !reduceMotion}
+              />
+            );
           }
-        >
-          <View style={{ gap: 10 }}>
-            {bodyParts.map((part, idx) => {
-              switch (part.type) {
-                case "text":
-                  return (
-                    <SwipeToQuote key={`md-${idx}`} onQuote={() => onQuote(part.text)} enabled={!running}>
-                      <Pressable
-                        onLongPress={() => onFocusMessage({ role: "assistant", text: part.text })}
-                        delayLongPress={260}
-                      >
-                        {/* The turn in progress, and the one just finished, never fold: only history does. */}
-                        <ExpandableContent
-                          fadeColor={c.bg}
-                          collapsedHeight={FOLD_TO}
-                          collapseAbove={FOLD_ABOVE}
-                          shouldCollapse={historical && !running && part.text.trim().length > 0}
-                          estimatedHeight={historical ? estimateMarkdownHeight(part.text, textWidth) : undefined}
-                          onOpenReader={running ? undefined : () => onOpenReader(part.text)}
-                        >
-                          <Markdown text={part.text} foldCode={historical} />
-                        </ExpandableContent>
-                      </Pressable>
-                    </SwipeToQuote>
-                  );
-                case "data-asked": {
-                    const { view } = part.data;
-                    const total = view.questions.length;
-                    const statusLabel =
-                      view.answered === 0
-                        ? "Skipped"
-                        : total > 1
-                          ? `${view.answered} of ${total} answered`
-                          : "Answered";
-                    return (
-                      <View
-                        key={`ask-${part.data.key}-${idx}`}
-                        style={[styles.askedCard, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
-                      >
-                        <View style={styles.askedHead}>
-                          <Text style={[styles.askedTitle, { color: c.text }]}>Asked</Text>
-                          <Text style={[styles.askedState, { color: c.textMuted }]}>· {statusLabel}</Text>
-                          {view.answered > 0 && <Check size={13} color={c.green} strokeWidth={2.5} style={styles.askedCheck} />}
-                        </View>
-                        {view.questions.map((q) => (
-                          <View key={q.id} style={styles.askedItem}>
-                            <Text style={[styles.askedQ, { color: c.textSecondary }]}>{q.question}</Text>
-                            <Text style={[styles.askedA, { color: q.answer.length > 0 ? c.text : c.textMuted }]}>
-                              {q.answer.length > 0 ? `→ ${q.secret ? "••••••" : q.answer.join(", ")}` : "Skipped"}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                    );
-                  }
-                  case "data-worker": {
-                    const w = part.data;
-                    const displayAgent = w.agent ? agentLabel(w.agent as "claude" | "codex" | "opencode" | "antigravity" | "custom" | "terminal") : "Agent";
-                    return (
-                      <View
-                        key={`wkcard-${w.key}-${idx}`}
-                        style={[styles.workerCard, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
-                      >
-                        <View style={[styles.workerIcon, squircle(10), { backgroundColor: c.accentSoft }]}>
-                          <AgentLogo agent={w.agent ?? "terminal"} size={18} />
-                        </View>
-                        <View style={{ flex: 1, gap: 2 }}>
-                          <View style={styles.workerTitleRow}>
-                            <Text style={[styles.workerTitle, { color: c.text }]} numberOfLines={1}>
-                              Started worker · {displayAgent}
-                            </Text>
-                            {w.status === "done" ? (
-                              <Check size={13} color={c.green} strokeWidth={2.5} />
-                            ) : w.status === "error" ? (
-                              <X size={13} color={c.red} strokeWidth={2.5} />
-                            ) : (
-                              <View style={[styles.workerLiveDot, { backgroundColor: c.text }]} />
-                            )}
-                          </View>
-                          {!!w.title && (
-                            <Text style={[styles.workerSub, { color: c.textMuted }]} numberOfLines={2}>
-                              “{w.title}”
-                            </Text>
-                          )}
-                          {w.status === "error" && !!w.error && (
-                            <Text style={[styles.workerSub, { color: c.red }]} numberOfLines={2}>
-                              {w.error}
-                            </Text>
-                          )}
-                        </View>
-                        {w.terminalId && (
+          if (block.kind === "asked") {
+            const { view } = block.part.data;
+            const total = view.questions.length;
+            const statusLabel =
+              view.answered === 0
+                ? "Skipped"
+                : total > 1
+                  ? `${view.answered} of ${total} answered`
+                  : "Answered";
+            return (
+              <Animated.View
+                key={block.id}
+                entering={liveEnter}
+                style={[
+                  styles.askedCard,
+                  squircle(18),
+                  {
+                    backgroundColor: onWallpaper ? alpha(c.bg, 0.72) : c.surface,
+                    borderColor: c.borderSubtle,
+                  },
+                ]}
+              >
+                <View style={styles.askedHead}>
+                  <Text style={[styles.askedTitle, { color: c.text }]}>Asked</Text>
+                  <Text style={[styles.askedState, { color: c.textMuted }]}>· {statusLabel}</Text>
+                  {view.answered > 0 && <Check size={13} color={c.green} strokeWidth={2.5} style={styles.askedCheck} />}
+                </View>
+                {view.questions.map((q) => (
+                  <View key={q.id} style={styles.askedItem}>
+                    <Text style={[styles.askedQ, { color: c.textSecondary }]}>{q.question}</Text>
+                    <Text style={[styles.askedA, { color: q.answer.length > 0 ? c.text : c.textMuted }]}>
+                      {q.answer.length > 0 ? `→ ${q.secret ? "••••••" : q.answer.join(", ")}` : "Skipped"}
+                    </Text>
+                  </View>
+                ))}
+              </Animated.View>
+            );
+          }
+          if (block.kind === "worker") {
+            const w = block.part.data;
+            const displayAgent = w.agent
+              ? agentLabel(w.agent as "claude" | "codex" | "opencode" | "antigravity" | "custom" | "terminal")
+              : "Agent";
+            return (
+              <Animated.View
+                key={block.id}
+                entering={liveEnter}
+                style={[
+                  styles.workerCard,
+                  squircle(18),
+                  {
+                    backgroundColor: onWallpaper ? alpha(c.bg, 0.72) : c.surface,
+                    borderColor: c.borderSubtle,
+                  },
+                ]}
+              >
+                <View style={[styles.workerIcon, squircle(10), { backgroundColor: c.accentSoft }]}>
+                  <AgentLogo agent={w.agent ?? "terminal"} size={18} />
+                </View>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <View style={styles.workerTitleRow}>
+                    <Text style={[styles.workerTitle, { color: c.text }]} numberOfLines={1}>
+                      Started worker · {displayAgent}
+                    </Text>
+                    {w.status === "done" ? (
+                      <Check size={13} color={c.green} strokeWidth={2.5} />
+                    ) : w.status === "error" ? (
+                      <X size={13} color={c.red} strokeWidth={2.5} />
+                    ) : (
+                      <View style={[styles.workerLiveDot, { backgroundColor: c.text }]} />
+                    )}
+                  </View>
+                  {!!w.title && (
+                    <Text style={[styles.workerSub, { color: c.textMuted }]} numberOfLines={2}>
+                      “{w.title}”
+                    </Text>
+                  )}
+                  {w.status === "error" && !!w.error && (
+                    <Text style={[styles.workerSub, { color: c.red }]} numberOfLines={2}>
+                      {w.error}
+                    </Text>
+                  )}
+                </View>
+                {w.terminalId && (
+                  <Pressable
+                    onPress={() => onOpenAgent(w.terminalId!)}
+                    style={({ pressed }) => [
+                      styles.showAgentBtn,
+                      squircle(11),
+                      {
+                        backgroundColor: c.accentSoft,
+                        borderColor: c.border,
+                        opacity: pressed ? 0.88 : 1,
+                      },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Show ${displayAgent} agent`}
+                  >
+                    <Text style={[styles.showAgentText, { color: c.text }]}>Show agent</Text>
+                    <ArrowUpRight size={13} color={c.textSecondary} />
+                  </Pressable>
+                )}
+              </Animated.View>
+            );
+          }
+          // Prose / picture block
+          return (
+            <Animated.View
+              key={block.id}
+              entering={liveEnter}
+              style={
+                onWallpaper
+                  ? [styles.assistantPanel, squircle(20), { backgroundColor: alpha(c.bg, 0.64), borderColor: c.borderSubtle }]
+                  : styles.assistantEditorial
+              }
+            >
+              <View style={{ gap: 10 }}>
+                {block.parts.map((part, idx) => {
+                  switch (part.type) {
+                    case "text":
+                      return (
+                        <SwipeToQuote key={`md-${idx}`} onQuote={() => onQuote(part.text)} enabled={!running}>
                           <Pressable
-                            onPress={() => onOpenAgent(w.terminalId!)}
-                            style={({ pressed }) => [
-                              styles.showAgentBtn,
-                              squircle(11),
-                              {
-                                backgroundColor: c.accentSoft,
-                                borderColor: c.border,
-                                opacity: pressed ? 0.88 : 1,
-                              },
-                            ]}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Show ${displayAgent} agent`}
+                            onLongPress={() => onFocusMessage({ role: "assistant", text: part.text })}
+                            delayLongPress={260}
                           >
-                            <Text style={[styles.showAgentText, { color: c.text }]}>Show agent</Text>
-                            <ArrowUpRight size={13} color={c.textSecondary} />
+                            {/* The turn in progress, and the one just finished, never fold: only history does. */}
+                            <ExpandableContent
+                              fadeColor={c.bg}
+                              collapsedHeight={FOLD_TO}
+                              collapseAbove={FOLD_ABOVE}
+                              shouldCollapse={historical && !running && part.text.trim().length > 0}
+                              estimatedHeight={historical ? estimateMarkdownHeight(part.text, textWidth) : undefined}
+                              onOpenReader={running ? undefined : () => onOpenReader(part.text)}
+                            >
+                              <Markdown text={part.text} foldCode={historical} />
+                            </ExpandableContent>
                           </Pressable>
-                        )}
-                      </View>
-                    );
+                        </SwipeToQuote>
+                      );
+                    case "data-picture":
+                      return <Picture key={`pic-${part.data.ref}-${idx}`} terminalId={terminalId} refName={part.data.ref} />;
+                    case "data-note":
+                      return (
+                        <Text key={`n-${idx}`} style={[styles.note, { color: c.textMuted }]}>
+                          {part.data.text}
+                        </Text>
+                      );
+                    case "data-turn-note":
+                      return (
+                        <Text key={`tn-${idx}`} style={[styles.meta, { color: part.data.kind === "error" ? c.red : c.textMuted }]}>
+                          {part.data.kind === "error"
+                            ? part.data.error
+                              ? `It stopped with an error: ${part.data.error}`
+                              : "It stopped with an error."
+                            : "Stopped."}
+                        </Text>
+                      );
+                    default:
+                      return null;
                   }
-                  case "data-picture":
-                    return <Picture key={`pic-${part.data.ref}-${idx}`} terminalId={terminalId} refName={part.data.ref} />;
-                  case "data-note":
-                    return (
-                      <Text key={`n-${idx}`} style={[styles.note, { color: c.textMuted }]}>
-                        {part.data.text}
-                      </Text>
-                    );
-                  case "data-turn-note":
-                    return (
-                      <Text key={`tn-${idx}`} style={[styles.meta, { color: part.data.kind === "error" ? c.red : c.textMuted }]}>
-                        {part.data.kind === "error"
-                          ? part.data.error
-                            ? `It stopped with an error: ${part.data.error}`
-                            : "It stopped with an error."
-                          : "Stopped."}
-                      </Text>
-                    );
-                  default:
-                    return null;
-                }
-              })}
-          </View>
-        </View>
-      ) : null}
+                })}
+              </View>
+            </Animated.View>
+          );
+        })
+      )}
 
       {!running && hasBody && !!replyText && (
-        <Pressable onPress={onCopy} hitSlop={8} style={[styles.copyAction, backing && { ...backing, opacity: 1, marginTop: 2 }]} accessibilityRole="button" accessibilityLabel="Copy reply">
-          {copied ? <Check size={13} color={c.green} /> : <Copy size={13} color={backing ? c.textSecondary : c.textMuted} />}
+        <Pressable
+          onPress={onCopy}
+          hitSlop={8}
+          style={({ pressed }) => [
+            styles.copyAction,
+            onWallpaper && [
+              styles.copyActionWallpaper,
+              { backgroundColor: alpha(c.bg, 0.62), borderColor: c.borderSubtle },
+            ],
+            pressed && { opacity: 0.65 },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Copy reply"
+        >
+          {copied ? <Check size={13.5} color={c.green} /> : <Copy size={13.5} color={onWallpaper ? c.textSecondary : c.textMuted} />}
           {copied && <Text style={[styles.copyLabel, { color: c.green }]}>Copied</Text>}
         </Pressable>
       )}
@@ -1809,6 +2222,7 @@ const styles = StyleSheet.create({
   bottomBlock: { position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 11 },
   bottomScrim: { position: "absolute", bottom: 0, left: 0, right: 0 },
   navWrap: { position: "absolute", left: 0, right: 0, zIndex: 12 },
+  cameraLayer: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 13 },
   floatingHeader: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 },
   headerRow: {
     flexDirection: "row",
@@ -1817,7 +2231,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   drawerBtnWrap: { position: "relative", marginTop: 4 },
-  settingsBtnWrap: { marginTop: 4 },
+  settingsBtnWrap: { marginTop: 4, flexDirection: "row", alignItems: "center", gap: 8 },
   circleBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   drawerBadge: {
     position: "absolute",
@@ -1840,7 +2254,7 @@ const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
   timestampWrap: { alignSelf: "center", paddingVertical: 2 },
   timestamp: { fontSize: 11.5, fontWeight: "500", textAlign: "center" },
-  liveFooter: { paddingBottom: 6, paddingTop: 2 },
+  liveFooter: { paddingBottom: 2 },
   userWrap: { alignItems: "flex-end", gap: 4, paddingLeft: 44 },
   answeredTag: { fontSize: type.micro, fontWeight: "600", letterSpacing: 0.3, paddingRight: 6 },
   bubble: { paddingHorizontal: 15, paddingVertical: 11, maxWidth: "100%", borderWidth: StyleSheet.hairlineWidth },
@@ -1848,7 +2262,7 @@ const styles = StyleSheet.create({
   sentQuoteBar: { width: 2.5, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.34)" },
   sentQuoteText: { flexShrink: 1, fontSize: 13, lineHeight: 18, color: "rgba(255,255,255,0.62)" },
   userPicture: { width: 180 },
-  assistant: { gap: 4 },
+  assistant: { gap: 6 },
   assistantEditorial: {
     paddingHorizontal: 3,
     paddingVertical: 2,
@@ -1894,11 +2308,62 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     lineHeight: 18,
   },
-  copyAction: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", paddingLeft: 6, paddingTop: 1, opacity: 0.88 },
+  copyAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    alignSelf: "flex-start",
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    opacity: 0.88,
+  },
+  copyActionWallpaper: {
+    borderRadius: 14,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 28,
+    marginTop: 2,
+    opacity: 1,
+  },
   copyLabel: { fontSize: type.micro, fontWeight: "500" },
-  note: { fontSize: type.caption, textAlign: "center", paddingVertical: 4 },
+  noteWrap: { alignSelf: "center", maxWidth: "92%", paddingVertical: 2 },
+  noteWrapWallpaper: {
+    borderRadius: 12,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  note: { fontSize: type.caption, textAlign: "center", lineHeight: 17 },
+  turnNotePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    alignSelf: "flex-start",
+    maxWidth: "88%",
+    paddingVertical: 3,
+    paddingHorizontal: 4,
+  },
+  turnNotePillWallpaper: {
+    borderRadius: 13,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  turnNoteDot: { width: 5.5, height: 5.5, borderRadius: 3 },
   meta: { fontSize: type.caption },
-  failRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  failRow: { flexDirection: "row", alignItems: "center", alignSelf: "flex-end", gap: 10, flexWrap: "wrap" },
+  failRowWallpaper: {
+    borderRadius: 13,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
   failBtn: { flexDirection: "row", alignItems: "center", gap: 4 },
   composerRow: { flexDirection: "row", alignItems: "flex-end", paddingHorizontal: BAR_EDGE },
   composerHidden: { display: "none" },

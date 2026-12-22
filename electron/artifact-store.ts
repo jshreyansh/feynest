@@ -233,6 +233,7 @@ export interface CreateInput {
   title: string;
   kind?: ArtifactKind;
   entry?: string;
+  intent?: string;
   files?: FileSpec[];
   by?: ArtifactAuthor;
   note?: string;
@@ -266,6 +267,7 @@ export async function createArtifact(root: string, input: CreateInput): Promise<
     title,
     kind: input.kind ?? kindForEntry(entry),
     entry,
+    ...(typeof input.intent === "string" && input.intent.trim() ? { intent: input.intent.trim().slice(0, 300) } : {}),
     ...(input.by ? { createdBy: input.by } : {}),
     version: 0,
     size: 0,

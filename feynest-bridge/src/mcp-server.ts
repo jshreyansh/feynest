@@ -4,7 +4,7 @@ import { contextFromEnv, type BridgeContext } from "./client.ts";
 import { listAgentAdapters } from "../../shared/agent-adapters.ts";
 import { CANVAS_COLORS, CANVAS_SIZES, ITEM_TYPES } from "../../shared/canvas-ops.ts";
 import { MEMORY_HOW_TO, FEYNEST_PLACE } from "../../shared/memory.ts";
-import { ARTIFACT_KINDS } from "../../shared/artifacts.ts";
+import { ARTIFACT_KINDS, normalizeArtifactKind } from "../../shared/artifacts.ts";
 
 /**
  * What the server tells the agent as it connects. For a CLI that took no
@@ -1503,6 +1503,10 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
     )
     .optional()
     .describe("Files to write, each with exactly one of text, base64 or copy_from");
+  const artifactKindSchema = z.preprocess(
+    (value) => (typeof value === "string" ? normalizeArtifactKind(value) ?? value : value),
+    z.enum(ARTIFACT_KINDS),
+  );
   const artifactRef = z.string().describe("The artifact: its id (art_…), its unique title, its folder's name, or its folder's path");
   const artifactCall = async (what: string, input: Record<string, unknown>) => {
     const terminalId = getTerminalId();
@@ -1515,11 +1519,12 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
     {
       title: "Create an artifact",
       description:
-        "Makes an artifact: a folder (<your folder>/artifacts/<slug>/) holding a page, deck, chart, diagram, document, gallery, video or 3D model plus its media, shown as a live, sandboxed tile next to you on the canvas. The entry decides the viewer: .html runs as a page (no internet, no disk: put everything it needs inside the folder), .slides.md is a deck (slides split by ---), .vl.json a Vega-Lite chart, .mmd Mermaid, .md a document, .glb/.gltf a 3D model, a video file plays, and a folder of images is a gallery. Saves version 1. Later changes: update_artifact, or edit the files in its folder yourself. Check your work with screenshot_artifact.",
+        "Makes an artifact: a folder (<your folder>/artifacts/<slug>/) holding a page, Design Board, deck, chart, diagram, document, gallery, video or 3D model plus its media, shown as a live, sandboxed tile next to you on the canvas. The entry decides the viewer: .html runs as a page (no internet, no disk: load local /__feynest/kit/v1/ assets or put everything inside the folder), board.json is a Design Board (pan/zoom artboards, flows, live tweaks, pinpoint comments), .slides.md is a deck (slides split by ---), .vl.json a Vega-Lite chart, .mmd Mermaid, .md a document, .glb/.gltf a 3D model, a video file plays, and a folder of images is a gallery. Call artifact_craft before building custom pages or boards, pass intent, and verify with check_artifact.",
       inputSchema: {
         title: z.string().describe("What people see on the tile"),
-        kind: z.enum(ARTIFACT_KINDS).optional().describe("Leave out to have it worked out from the entry"),
+        kind: artifactKindSchema.optional().describe("One of: board, page, app, report, doc, chart, diagram, slides, gallery, video, 3d, mixed (leave out to infer from entry)"),
         entry: z.string().optional().describe("The file the tile shows, relative to the artifact; default index.html"),
+        intent: z.string().max(300).optional().describe("One-line purpose statement: audience, goal, and tone"),
         files: artifactFiles,
         folder: z.string().optional().describe("Another of your workdesk's folders to keep it in; default the folder you work in"),
         note: z.string().optional().describe("A few words for version 1's history"),
@@ -1544,8 +1549,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
         files: artifactFiles,
         remove: z.array(z.string()).optional().describe("Paths inside the artifact to delete"),
         title: z.string().optional(),
-        kind: z.enum(ARTIFACT_KINDS).optional(),
+        kind: artifactKindSchema.optional(),
         entry: z.string().optional(),
+        intent: z.string().max(300).optional().describe("Update the one-line purpose statement"),
         note: z.string().optional().describe("A few words for this version's history"),
         save_version: z.boolean().optional().describe("Save a version now; default true"),
       },
@@ -1593,6 +1599,50 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
         content: [
           { type: "image" as const, data: result.png as string, mimeType: "image/png" },
           { type: "text" as const, text: `${result.artifact.title} (v${result.artifact.version}), ${result.width}×${result.height}.` },
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    "artifact_craft",
+    {
+      title: "Get Feynest artifact craft brief",
+      description:
+        "Returns the offline Craft Kit v1 asset paths (/__feynest/kit/v1/tokens.css, base.css, boot.js, preact.js, feynest-ui.js, icons.js, charts.js, mermaid.js), kind-specific layout and typography guidance, and verification checklist. Call before building a custom artifact.",
+      inputSchema: {
+        kind: artifactKindSchema.optional().describe("Artifact kind: board (Design Board), page, app, doc, report, chart, diagram, slides, gallery, video, 3d, mixed"),
+      },
+    },
+    async (input) => {
+      const result = await artifactCall("craft", input);
+      return result ? textResult(JSON.stringify(result, null, 2)) : textResult("Not running inside a Feynest terminal.");
+    },
+  );
+
+  server.registerTool(
+    "check_artifact",
+    {
+      title: "Check an artifact",
+      description:
+        "Runs honest automated verification on an artifact across desktop dark/light, phone, canvas tile, and declared #state views. Returns a contact-sheet PNG and structured P0/P1 report (runtime errors, broken images, horizontal overflow, ignored light mode, contrast, micro-typography, and offline CSP checks).",
+      inputSchema: {
+        artifact: artifactRef,
+        version: z.number().int().min(1).optional().describe("A saved version instead of the live files"),
+        check_light: z.boolean().optional().describe("Verify 1440px light mode responds honestly (default true)"),
+        check_phone: z.boolean().optional().describe("Capture 390x844 phone viewport (default true)"),
+        check_tile: z.boolean().optional().describe("Capture 640x400 canvas tile viewport (default true)"),
+        states: z.array(z.string()).max(8).optional().describe("Optional explicit #state=<id> views to check; omit to auto-discover"),
+        settle_ms: z.number().int().min(200).max(5000).optional().describe("Settle time in ms per viewport (default 900)"),
+      },
+    },
+    async (input) => {
+      const result = await artifactCall("check", input);
+      if (!result) return textResult("Not running inside a Feynest terminal.");
+      return {
+        content: [
+          { type: "image" as const, data: result.png as string, mimeType: "image/png" },
+          { type: "text" as const, text: JSON.stringify(result.report, null, 2) },
         ],
       };
     },
@@ -1775,6 +1825,65 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/log-activity`,
         { event, detail },
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "list_linked_workdesks",
+    {
+      title: "List linked workdesks (Manager only)",
+      description:
+        "Lists the workdesks explicitly linked by the user to this workdesk, along with each partner's online/asleep status and whether you can start messages or follow-up tasks from here. Manager-only: worker sub-terminals cannot call this.",
+      inputSchema: {},
+    },
+    async () => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Feynest terminal.");
+      const result = await apiRequest(
+        "GET",
+        `/terminal/${encodeURIComponent(terminalId)}/workdesk-links`,
+      );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "message_workdesk_manager",
+    {
+      title: "Message a linked workdesk's Manager (Manager only)",
+      description:
+        "Sends a scoped message (plus optional artifact/file references) to a linked partner workdesk's Manager. Respects the shared link rules (whoCanStart, whenAsleep). The partner Manager's reply is automatically recorded on the message card and delivered back to you. When you receive a linked workdesk message, just reply normally in your turn; do not call message_workdesk_manager just to answer it. Manager-only.",
+      inputSchema: {
+        workdesk_id: z.string().describe("Target workdesk ID from list_linked_workdesks"),
+        host_id: z.string().optional().describe("Target host ID (defaults to 'self' for this Mac)"),
+        message: z.string().describe("The scoped message to send to the linked workdesk's Manager"),
+        attachments: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              title: z.string(),
+              kind: z.string().optional(),
+              path: z.string().optional(),
+            }),
+          )
+          .optional()
+          .describe("Optional explicit artifact or file references to include"),
+      },
+    },
+    async ({ workdesk_id, host_id, message, attachments }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) return textResult("Not running inside a Feynest terminal.");
+      const result = await apiRequest(
+        "POST",
+        `/terminal/${encodeURIComponent(terminalId)}/workdesk-links/message`,
+        {
+          workdeskId: workdesk_id,
+          hostId: host_id ?? "self",
+          message,
+          ...(attachments ? { attachments } : {}),
+        },
       );
       return textResult(JSON.stringify(result, null, 2));
     },

@@ -1,21 +1,28 @@
 import { agentNameOf } from "../../tasks/agentNames";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
+import { useDismissLayer } from "../../components/ui/dismissStack";
 import { useT } from "../../i18n/useT";
 import { isAgentTerminalType } from "../../../shared/agent-adapters";
 import { useProjectStore } from "../../stores/projectStore";
 import { useBrowserCardStore } from "../../stores/browserCardStore";
 import { useFileTileStore } from "../../stores/fileTileStore";
 import { useTasks } from "../../tasks/taskStore";
+import { useActiveWorkdeskLinks, useWorkdeskLinksStore } from "../../stores/workdeskLinksStore";
+import { sameWorkdeskAddress } from "../../../shared/workdesk-links";
+import { ManagerSettingsModal } from "../../components/ManagerSettingsModal";
 import { filterRefs, workdeskRefs, type WorkdeskRef, type WorkdeskRefKind } from "./composerRefs";
 import type { SlashCommand } from "../../terminal/slashCommands";
 
-/** Everything on this workdesk a message can point at. */
+/** Everything on this workdesk a message can point at, then the other workdesks' Managers. */
 export function useWorkdeskRefs(): WorkdeskRef[] {
   const projects = useProjectStore((s) => s.projects);
   const cards = useBrowserCardStore((s) => s.cards);
   const tiles = useFileTileStore((s) => s.tiles);
   const tasks = useTasks();
+  const workdeskId = useActiveWorkdeskLinks();
+  const targets = useWorkdeskLinksStore((s) => s.targets);
+  const links = useWorkdeskLinksStore((s) => s.links);
   return useMemo(
     () =>
       workdeskRefs({
@@ -35,8 +42,23 @@ export function useWorkdeskRefs(): WorkdeskRef[] {
         pages: Object.entries(cards).map(([id, card]) => ({ id, title: card.title, url: card.url })),
         files: Object.values(tiles).map((tile) => ({ id: tile.id, path: tile.path })),
         tasks: tasks.filter((x) => !x.closed).map((x) => ({ id: x.id, title: `T-${x.n} ${x.title}`, folder: projects.find((p) => p.path === x.folder)?.name ?? "" })),
+        managers: targets
+          .filter((x) => !sameWorkdeskAddress(x.address, { hostId: "self", workdeskId }))
+          .map((x) => {
+            const link = links.find((l) => sameWorkdeskAddress(l.partner, x.address));
+            return {
+              id: `${x.address.hostId}:${x.address.workdeskId}`,
+              workdeskId: x.address.workdeskId,
+              hostId: x.address.hostId,
+              name: x.name,
+              hostName: x.hostName,
+              linked: !!link,
+              status: link?.partnerStatus ?? x.status,
+            };
+          })
+          .sort((a, b) => Number(b.linked) - Number(a.linked)),
       }),
-    [projects, cards, tiles, tasks],
+    [projects, cards, tiles, tasks, targets, links, workdeskId],
   );
 }
 
@@ -75,6 +97,12 @@ function KindGlyph({ kind }: { kind: WorkdeskRefKind }) {
         <svg {...common}>
           <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />
           <path d="M5.5 8.2l1.7 1.7 3.3-3.6" />
+        </svg>
+      );
+    case "manager":
+      return (
+        <svg {...common}>
+          <path d="M2.5 5l2.8 2.6L8 3.5l2.7 4.1L13.5 5l-1.1 7.5H3.6z" />
         </svg>
       );
   }
@@ -129,7 +157,16 @@ export function SuggestList({
       </div>
       {empty && <div className="px-2.5 py-2 text-[12.5px] text-[var(--text-muted)]">{kind === "mention" ? t.chat_mention_none : t.chat_command_none}</div>}
       {kind === "mention"
-        ? refs.map((item, i) => <RefRow key={item.key} item={item} active={i === active} onHover={() => onActive(i)} onPick={() => onPickRef(item)} />)
+        ? refs.map((item, i) => (
+            <Fragment key={item.key}>
+              {item.kind === "manager" && refs[i - 1]?.kind !== "manager" && (
+                <div role="presentation" className="tc-eyebrow px-2.5 pb-1 pt-2">
+                  Managers
+                </div>
+              )}
+              <RefRow item={item} active={i === active} onHover={() => onActive(i)} onPick={() => onPickRef(item)} />
+            </Fragment>
+          ))
         : commands.map((c, i) => (
             <button
               key={c.command}
@@ -151,7 +188,8 @@ export function SuggestList({
 
 /**
  * The box's +: files or folders (the open dialog), or something from the
- * workdesk (a chat, a page, a file on the canvas, a task), searchable.
+ * workdesk (a chat, a page, a file on the canvas, a task), searchable, or
+ * another workdesk's Manager.
  */
 export function AddMenu({
   busy,
@@ -168,7 +206,8 @@ export function AddMenu({
   const refs = useWorkdeskRefs();
   const [open, setOpen] = useState(false);
   const [shooting, setShooting] = useState(false);
-  const [page, setPage] = useState<"root" | "workdesk">("root");
+  const [page, setPage] = useState<"root" | "workdesk" | "managers">("root");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -178,15 +217,46 @@ export function AddMenu({
       setQuery("");
       return;
     }
-    const close = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (!buttonRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
+    const close = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && !buttonRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
     window.addEventListener("mousedown", close, true);
-    return () => window.removeEventListener("mousedown", close, true);
+    window.addEventListener("click", close, true);
+    window.addEventListener("focusin", close, true);
+    return () => {
+      window.removeEventListener("mousedown", close, true);
+      window.removeEventListener("click", close, true);
+      window.removeEventListener("focusin", close, true);
+    };
   }, [open]);
+  // Escape goes back a page, then closes, wherever the focus is: the + button too.
+  useDismissLayer({
+    open,
+    onDismiss: () => {
+      if (page !== "root") {
+        setPage("root");
+        return;
+      }
+      setOpen(false);
+      buttonRef.current?.focus();
+    },
+    containerRef: menuRef,
+    triggerRef: buttonRef,
+  });
   const rect = open ? buttonRef.current?.getBoundingClientRect() : undefined;
-  const shown = filterRefs(refs, query, 40);
+  const managers = refs.filter((r) => r.kind === "manager");
+  const shown = filterRefs(refs.filter((r) => r.kind !== "manager"), query, 40);
+  const openManagers = () => {
+    setPage("managers");
+    // Who's awake may have changed since the links were last read.
+    const store = useWorkdeskLinksStore.getState();
+    if (store.activeWorkdeskId && !store.loading) void store.load(store.activeWorkdeskId);
+  };
+  const openSettings = () => {
+    setOpen(false);
+    setSettingsOpen(true);
+  };
   return (
     <>
       <button
@@ -226,13 +296,6 @@ export function AddMenu({
             aria-label={t.chat_add}
             className="tc-menu-pop !fixed z-[var(--z-menu)] w-[300px] !max-h-[min(420px,70vh)]"
             style={{ bottom: window.innerHeight - rect.top + 8, left: Math.max(8, Math.min(rect.left - 6, window.innerWidth - 308)) }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.stopPropagation();
-                if (page === "workdesk") setPage("root");
-                else setOpen(false);
-              }
-            }}
           >
             {page === "root" ? (
               <>
@@ -291,8 +354,30 @@ export function AddMenu({
                     <path d="M6 3.5L10.5 8 6 12.5" />
                   </svg>
                 </button>
+                <button type="button" role="menuitem" className="tc-menu-option !items-center" onClick={openManagers}>
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--text-secondary)]">
+                    <KindGlyph kind="manager" />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                    <span className="text-[13px] text-[var(--text-primary)]">Managers</span>
+                    <span className="tc-menu-option-detail">Other workdesks' Managers</span>
+                  </span>
+                  <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
+                    <path d="M6 3.5L10.5 8 6 12.5" />
+                  </svg>
+                </button>
                 <div className="px-2.5 pb-1 pt-2 text-[11px] text-[var(--text-muted)]">{t.chat_add_keys}</div>
               </>
+            ) : page === "managers" ? (
+              <ManagersPage
+                managers={managers}
+                onBack={() => setPage("root")}
+                onSettings={openSettings}
+                onPick={(item) => {
+                  setOpen(false);
+                  onPickRef(item);
+                }}
+              />
             ) : (
               <>
                 <div className="flex items-center gap-1.5 px-1.5 pb-1">
@@ -311,7 +396,7 @@ export function AddMenu({
                         e.preventDefault();
                         setOpen(false);
                         onPickRef(shown[0]);
-                      } else if (e.key === "Escape") setPage("root");
+                      }
                     }}
                     placeholder={t.chat_add_workdesk_search}
                     className="tc-sq-ctl h-8 min-w-0 flex-1 bg-transparent px-2 text-[12.5px] text-[var(--text-primary)] outline-none"
@@ -335,6 +420,70 @@ export function AddMenu({
           </div>,
           document.body,
         )}
+      {settingsOpen && (
+        // A portal's events still reach the box it was opened from: they stop here.
+        <div className="contents" onKeyDown={stop} onMouseDown={stop} onClick={stop} onPaste={stop} onDragOver={stop} onDrop={stop}>
+          <ManagerSettingsModal open onClose={() => setSettingsOpen(false)} />
+        </div>
+      )}
+    </>
+  );
+}
+
+const stop = (e: SyntheticEvent) => e.stopPropagation();
+
+/** Other workdesks' Managers: a linked one is written into the message, the rest can be linked first. */
+function ManagersPage({
+  managers,
+  onBack,
+  onSettings,
+  onPick,
+}: {
+  managers: readonly WorkdeskRef[];
+  onBack: () => void;
+  onSettings: () => void;
+  onPick: (item: WorkdeskRef) => void;
+}) {
+  const t = useT();
+  const loading = useWorkdeskLinksStore((s) => s.loading);
+  const links = useWorkdeskLinksStore((s) => s.links);
+  const linkedKeys = new Set(links.map((l) => `manager:${l.partner.hostId}:${l.partner.workdeskId}`));
+  return (
+    <>
+      <div className="flex items-center gap-1.5 px-1.5 pb-1">
+        <button autoFocus type="button" className="tc-sq-sm inline-flex h-7 w-7 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]" onClick={onBack} aria-label={t.back}>
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M10 3.5L5.5 8l4.5 4.5" />
+          </svg>
+        </button>
+        <span className="tc-eyebrow">Managers</span>
+      </div>
+      {managers.length === 0 && <div className="px-2.5 py-2 text-[12.5px] text-[var(--text-muted)]">{loading ? "Looking for workdesks..." : "No other workdesks yet."}</div>}
+      {managers.map((item) => {
+        const linked = linkedKeys.has(item.key);
+        return (
+          <button
+            key={item.key}
+            type="button"
+            role="menuitem"
+            className="tc-menu-option !items-center"
+            title={linked ? `Mention ${item.label}` : `Link ${item.label} in Manager settings`}
+            onClick={() => (linked ? onPick(item) : onSettings())}
+          >
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--text-secondary)]">
+              <KindGlyph kind="manager" />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+              <span className="max-w-full truncate text-[13px] text-[var(--text-primary)]">{item.label}</span>
+              <span className="tc-menu-option-detail">{item.detail}</span>
+            </span>
+            {!linked && <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">Link first</span>}
+          </button>
+        );
+      })}
+      <button type="button" role="menuitem" className="tc-menu-option !items-center text-[12.5px] text-[var(--text-secondary)]" onClick={onSettings}>
+        Manage linked workdesks
+      </button>
     </>
   );
 }

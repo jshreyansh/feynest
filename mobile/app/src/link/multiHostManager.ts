@@ -2,7 +2,11 @@ import type {
   MobileApprovalAsk,
   MobileArtifactSummary,
   MobileAsk,
+  MobileLinkCanSend,
+  MobileLinkWhenAsleep,
+  MobileLinkWhoCanStart,
   MobileQuestionAsk,
+  MobileScheduleSummary,
   MobileSpawnableAgent,
   MobileTaskSummary,
   MobileThread,
@@ -35,6 +39,10 @@ export interface DeviceSummary {
   artifactsByWorkdesk: LinkState["artifactsByWorkdesk"];
   taskDetails: LinkState["taskDetails"];
   artifactPreviews: LinkState["artifactPreviews"];
+  linksByWorkdesk: LinkState["linksByWorkdesk"];
+  schedulesByWorkdesk: LinkState["schedulesByWorkdesk"];
+  scheduleDetails: LinkState["scheduleDetails"];
+  scheduleLogs: LinkState["scheduleLogs"];
 }
 
 export interface MultiLinkState extends LinkState {
@@ -77,6 +85,10 @@ const EMPTY_LINK_STATE: LinkState = {
   artifactsByWorkdesk: {},
   artifactPreviews: {},
   notesByWorkdesk: {},
+  linksByWorkdesk: {},
+  schedulesByWorkdesk: {},
+  scheduleDetails: {},
+  scheduleLogs: {},
   images: {},
   notice: null,
 };
@@ -250,6 +262,10 @@ export class MultiHostManager {
         artifactsByWorkdesk: s.artifactsByWorkdesk,
         taskDetails: s.taskDetails,
         artifactPreviews: s.artifactPreviews,
+        linksByWorkdesk: s.linksByWorkdesk,
+        schedulesByWorkdesk: s.schedulesByWorkdesk,
+        scheduleDetails: s.scheduleDetails,
+        scheduleLogs: s.scheduleLogs,
       };
     });
 
@@ -556,6 +572,12 @@ export class MultiHostManager {
     }
   }
 
+  loadScopeSchedules(): void {
+    for (const { macId, workdeskId } of this.selectedScopePairs()) {
+      this.sessions.get(macId)?.link.loadSchedules(workdeskId);
+    }
+  }
+
   loadScopeArtifacts(): void {
     for (const { macId, workdeskId } of this.selectedScopePairs()) {
       this.sessions.get(macId)?.link.loadArtifacts(workdeskId);
@@ -640,6 +662,81 @@ export class MultiHostManager {
 
   answerTaskRequest(workdeskId: string, taskId: string, requestId: string, text: string, via: Via = "tap", macId?: string): void {
     (macId ? this.linkFor(macId) : this.activeLink())?.answerTaskRequest(workdeskId, taskId, requestId, text, via);
+  }
+
+  completeTask(workdeskId: string, taskId: string, done: boolean, macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.completeTask(workdeskId, taskId, done) ?? false;
+  }
+
+  resolveThenClause(workdeskId: string, taskId: string, clauseId: string, action: "approve" | "dismiss", macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.resolveThenClause(workdeskId, taskId, clauseId, action) ?? false;
+  }
+
+  loadWorkdeskLinks(workdeskId: string, macId?: string): void {
+    (macId ? this.linkFor(macId) : this.activeLink())?.loadWorkdeskLinks(workdeskId);
+  }
+
+  createWorkdeskLink(
+    opts: {
+      workdeskId: string;
+      partnerHostId: string;
+      partnerWorkdeskId: string;
+      whoCanStart?: MobileLinkWhoCanStart;
+      canSend?: MobileLinkCanSend;
+      whenAsleep?: MobileLinkWhenAsleep;
+    },
+    macId?: string,
+  ): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.createWorkdeskLink(opts) ?? false;
+  }
+
+  updateWorkdeskLink(
+    opts: {
+      workdeskId: string;
+      linkId: string;
+      whoCanStart?: MobileLinkWhoCanStart;
+      canSend?: MobileLinkCanSend;
+      whenAsleep?: MobileLinkWhenAsleep;
+    },
+    macId?: string,
+  ): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.updateWorkdeskLink(opts) ?? false;
+  }
+
+  removeWorkdeskLink(workdeskId: string, linkId: string, macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.removeWorkdeskLink(workdeskId, linkId) ?? false;
+  }
+
+  sendToLinkedWorkdesk(workdeskId: string, toHostId: string, toWorkdeskId: string, body: string, macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.sendToLinkedWorkdesk(workdeskId, toHostId, toWorkdeskId, body) ?? false;
+  }
+
+  resolveAsleepLinkMessage(workdeskId: string, messageId: string, action: "wake" | "hold", macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.resolveAsleepLinkMessage(workdeskId, messageId, action) ?? false;
+  }
+
+  loadSchedules(workdeskId: string, macId?: string): void {
+    (macId ? this.linkFor(macId) : this.activeLink())?.loadSchedules(workdeskId);
+  }
+
+  loadAllSchedules(): void {
+    for (const { link } of this.sessions.values()) link.loadAllSchedules();
+  }
+
+  loadScheduleDetail(workdeskId: string, scheduleId: string, macId?: string): void {
+    (macId ? this.linkFor(macId) : this.activeLink())?.loadScheduleDetail(workdeskId, scheduleId);
+  }
+
+  loadScheduleLog(workdeskId: string, scheduleId: string, runId: string, macId?: string): void {
+    (macId ? this.linkFor(macId) : this.activeLink())?.loadScheduleLog(workdeskId, scheduleId, runId);
+  }
+
+  runScheduleNow(workdeskId: string, scheduleId: string, macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.runScheduleNow(workdeskId, scheduleId) ?? false;
+  }
+
+  toggleSchedule(workdeskId: string, scheduleId: string, enabled: boolean, macId?: string): boolean {
+    return (macId ? this.linkFor(macId) : this.activeLink())?.toggleSchedule(workdeskId, scheduleId, enabled) ?? false;
   }
 
   loadArtifacts(workdeskId: string, macId?: string): void {
@@ -750,6 +847,34 @@ export class MultiHostManager {
         for (const t of bucket.items) {
           items.push({
             ...t,
+            macId,
+            deviceName: dev.displayName,
+            workdeskName: wd?.name ?? "Workdesk",
+          });
+        }
+      }
+    }
+    return { items, loaded: anyLoaded };
+  }
+
+  /** Helper: collect scoped schedules across all paired devices with their owning device metadata. */
+  scopedSchedules(): {
+    items: Array<MobileScheduleSummary & { macId: string; deviceName: string; workdeskName: string }>;
+    loaded: boolean;
+  } {
+    const pairs = this.selectedScopePairs();
+    const items: Array<MobileScheduleSummary & { macId: string; deviceName: string; workdeskName: string }> = [];
+    let anyLoaded = false;
+    for (const { macId, workdeskId } of pairs) {
+      const dev = this.cachedState.devices.find((d) => d.macId === macId);
+      if (!dev) continue;
+      const wd = dev.workdesks.find((w) => w.workdeskId === workdeskId);
+      const bucket = dev.schedulesByWorkdesk[workdeskId];
+      if (bucket?.loaded) anyLoaded = true;
+      if (bucket?.items) {
+        for (const s of bucket.items) {
+          items.push({
+            ...s,
             macId,
             deviceName: dev.displayName,
             workdeskName: wd?.name ?? "Workdesk",

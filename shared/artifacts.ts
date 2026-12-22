@@ -16,12 +16,55 @@ export const VERSIONS_DIR = ".versions";
 export const ARTIFACT_SCHEME = "feynest-artifact";
 /** Under an artifact's own origin, the app's built-in viewers: never a file of the artifact. */
 export const VIEWER_PREFIX = "__feynest/";
+/** Under an artifact's own origin, the offline Craft Kit v1 assets (boot.js, tokens, fonts, libs). */
+export const KIT_PREFIX = `${VIEWER_PREFIX}kit/v1/`;
 
-export const ARTIFACT_KINDS = ["page", "app", "report", "doc", "chart", "diagram", "slides", "gallery", "video", "3d", "mixed"] as const;
+export const ARTIFACT_KINDS = ["board", "page", "app", "report", "doc", "chart", "diagram", "slides", "gallery", "video", "3d", "mixed"] as const;
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
+
+const ARTIFACT_KIND_ALIASES: Record<string, ArtifactKind> = {
+  "design-board": "board",
+  design_board: "board",
+  "design board": "board",
+  designboard: "board",
+  artboard: "board",
+  artboards: "board",
+  boards: "board",
+  document: "doc",
+  documents: "doc",
+  docs: "doc",
+  markdown: "doc",
+  md: "doc",
+  deck: "slides",
+  slide: "slides",
+  presentation: "slides",
+  html: "page",
+  webpage: "page",
+  pages: "page",
+  charts: "chart",
+  graph: "chart",
+  flowchart: "diagram",
+  mermaid: "diagram",
+  images: "gallery",
+  photos: "gallery",
+  "3d-model": "3d",
+  "3d_model": "3d",
+  model: "3d",
+  glb: "3d",
+  gltf: "3d",
+};
+
+/** Accepts exact kinds and common aliases (e.g. "design-board" -> "board") so agent tool calls don't trip on phrasing. */
+export function normalizeArtifactKind(value: unknown): ArtifactKind | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.trim().toLowerCase();
+  if ((ARTIFACT_KINDS as readonly string[]).includes(cleaned)) return cleaned as ArtifactKind;
+  return ARTIFACT_KIND_ALIASES[cleaned];
+}
 
 /** The Artifacts page's kind filters. */
 export const KIND_GROUPS = {
+  boards: ["board"],
   pages: ["page", "app"],
   docs: ["report", "doc", "mixed"],
   charts: ["chart", "diagram"],
@@ -46,6 +89,10 @@ export interface ArtifactManifest {
   kind: ArtifactKind;
   /** Relative to the artifact's folder: what the tile shows. */
   entry: string;
+  /** Optional one-line purpose statement (audience, goal, tone). */
+  intent?: string;
+  /** Newest version that passed `check_artifact` with 0 P0 issues. */
+  checkedVersion?: number;
   createdBy?: ArtifactAuthor;
   /** Who saved the newest version. */
   updatedBy?: ArtifactAuthor;
@@ -125,6 +172,10 @@ export function parseManifest(raw: unknown): ManifestResult {
       title: r.title.trim().slice(0, 200),
       kind,
       entry: r.entry,
+      ...(typeof r.intent === "string" && r.intent.trim() ? { intent: r.intent.trim().slice(0, 300) } : {}),
+      ...(typeof r.checkedVersion === "number" && Number.isFinite(r.checkedVersion) && r.checkedVersion >= 1
+        ? { checkedVersion: Math.floor(r.checkedVersion) }
+        : {}),
       ...(createdBy ? { createdBy } : {}),
       ...(updatedBy ? { updatedBy } : {}),
       ...(typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt) ? { updatedAt: r.updatedAt } : {}),
@@ -158,11 +209,12 @@ export const isVideoPath = (p: string) => VIDEO_EXT.has(fileExt(p));
  * of its own. A folder (no extension) is a gallery of the pictures and
  * videos in it.
  */
-export type ArtifactViewer = "html" | "slides" | "chart" | "mermaid" | "model" | "gallery" | "video" | "markdown";
+export type ArtifactViewer = "board" | "html" | "slides" | "chart" | "mermaid" | "model" | "gallery" | "video" | "markdown";
 
 export function viewerFor(entry: string): ArtifactViewer {
   const ext = fileExt(entry);
   const name = (entry.split("/").pop() ?? "").toLowerCase();
+  if (name === "board.json" || name.endsWith(".board.json")) return "board";
   if (ext === "html" || ext === "htm") return "html";
   if (name.endsWith(".slides.md") || name === "slides.md") return "slides";
   if (ext === "md" || ext === "markdown") return "markdown";
@@ -176,6 +228,7 @@ export function viewerFor(entry: string): ArtifactViewer {
 /** A kind for an entry when the manifest gives none. */
 export function kindForEntry(entry: string): ArtifactKind {
   switch (viewerFor(entry)) {
+    case "board": return "board";
     case "html": return "page";
     case "slides": return "slides";
     case "markdown": return "doc";
@@ -285,6 +338,8 @@ export interface ArtifactUrlOptions {
   version?: number;
   /** The app's theme, for the built-in viewers (a page of its own picks its own). */
   theme?: "dark" | "light";
+  /** Optional interactive state hash (`#state=<id>`) for `boot.js` / `check_artifact`. */
+  state?: string;
 }
 
 /** The address a tile or the full view loads for an artifact. */
@@ -292,14 +347,15 @@ export function artifactPageUrl(key: string, manifest: Pick<ArtifactManifest, "e
   const base = `${ARTIFACT_SCHEME}://${key}/`;
   const query = new URLSearchParams();
   if (opts.theme) query.set("theme", opts.theme);
+  const hash = opts.state ? `#state=${encodeURIComponent(opts.state)}` : "";
   const root = opts.version ? `${VERSIONS_DIR}/${opts.version}/` : "";
   if (viewerFor(manifest.entry) === "html") {
     const q = query.toString();
-    return `${base}${root}${manifest.entry.split("/").map(encodeURIComponent).join("/")}${q ? `?${q}` : ""}`;
+    return `${base}${root}${manifest.entry.split("/").map(encodeURIComponent).join("/")}${q ? `?${q}` : ""}${hash}`;
   }
   if (opts.version) query.set("v", String(opts.version));
   const q = query.toString();
-  return `${base}${VIEWER_SHELL}${q ? `?${q}` : ""}`;
+  return `${base}${VIEWER_SHELL}${q ? `?${q}` : ""}${hash}`;
 }
 
 /** The thumbnail's address, for the app's own window (main serves only this there). */

@@ -11,7 +11,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import type { MobileThread } from "../../../../../shared/mobile-protocol";
-import { isTerminalThread, isWorking, threadAge, type ThreadStatus } from "../../chat/threadInboxModel";
+import { isFinished, isTerminalThread, isWaiting, isWorking, threadAge, type ThreadStatus } from "../../chat/threadInboxModel";
 import { AgentLogo } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { agentLabel, cleanManagerName, stripMarkdown, useTheme } from "../theme";
@@ -31,7 +31,13 @@ export function threadPreview(thread: MobileThread): string {
   const reply = thread.lastReply ? stripMarkdown(thread.lastReply) : "";
   if (isTerminalThread(thread)) {
     if (!thread.running) return "Terminal closed";
-    if (isWorking(thread)) return reply || "Working in the terminal on your Mac";
+    if (isWaiting(thread)) return "Waiting for input in terminal on your Mac";
+    if (isWorking(thread)) {
+      return thread.terminalTool
+        ? `${thread.terminalTool} · Terminal on your Mac`
+        : reply || "Working in the terminal on your Mac";
+    }
+    if (isFinished(thread)) return "Finished in terminal on your Mac";
     return reply || "Terminal on your Mac";
   }
   if (reply) return reply;

@@ -1,6 +1,5 @@
 import * as Haptics from "expo-haptics";
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   Crown,
@@ -41,6 +40,7 @@ import { DrawerSkeleton } from "../Skeleton";
 import { agentLabel, cleanManagerName, stripMarkdown, useTheme } from "../theme";
 import { ThreadActionsSheet, type ThreadActionsTarget } from "./ThreadActionsSheet";
 import { Pill, ThreadPill, ThreadRow } from "./ThreadRow";
+import { WorkdeskCard } from "./WorkdeskCard";
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
 const DRAWER_WIDTH = Math.min(324, Math.round(SCREEN_WIDTH * 0.82));
@@ -50,7 +50,7 @@ export type WorkdeskHubTab = "tasks" | "artifacts";
 
 /**
  * Native push-over drawer shell (Claude Duet / X style):
- * - The drawer itself is no React Native <Modal>, so New agent and the manager sheet
+ * - The drawer itself is no React Native <Modal>, so New thread and the manager sheet
  *   present immediately with zero iOS modal-dismissal collisions.
  * - Main chat screen pushes smoothly to the right, gains continuous rounded corners and a subtle
  *   hairline edge, and responds to interactive swipe gestures from the left edge (open) or
@@ -327,6 +327,21 @@ function WorkdeskSidebar({
 
   const macLabel = paired?.macName ?? "Mac";
   const folderCount = activeWorkdesk?.folders.length || 1;
+  const totalBusyAcrossWorkdesks = useMemo(
+    () => workdesks.reduce((sum, wd) => sum + wd.threads.filter((t) => isWorking(t)).length, 0),
+    [workdesks],
+  );
+  const totalWaitingAcrossWorkdesks = useMemo(
+    () => workdesks.reduce((sum, wd) => sum + wd.openAsks + wd.taskCounts.needs, 0),
+    [workdesks],
+  );
+  const switcherSubtitle = [
+    `${workdesks.length} ${workdesks.length === 1 ? "workdesk" : "workdesks"}`,
+    totalBusyAcrossWorkdesks > 0 ? `${totalBusyAcrossWorkdesks} working` : null,
+    totalWaitingAcrossWorkdesks > 0 ? `${totalWaitingAcrossWorkdesks} waiting` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const subtitle = !macOnline
     ? `${macLabel} is away`
     : workdesks.length > 1
@@ -367,7 +382,7 @@ function WorkdeskSidebar({
           />
         </View>
         <Text style={[styles.wdSub, { color: c.textMuted }]} numberOfLines={1}>
-          {switcherOpen ? "Choose a workdesk" : subtitle}
+          {switcherOpen ? switcherSubtitle : subtitle}
         </Text>
       </Pressable>
 
@@ -401,65 +416,39 @@ function WorkdeskSidebar({
 
           <ScrollView
             style={{ flex: 1 }}
-            contentContainerStyle={[styles.switcherBody, { paddingBottom: insets.bottom + 24 }]}
+            contentContainerStyle={[styles.switcherBody, { paddingBottom: insets.bottom + 20 }]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {filteredWorkdesks.map((wd) => {
-              const selected = wd.workdeskId === activeWorkdesk?.workdeskId;
-              const waiting = wd.openAsks + wd.taskCounts.needs;
-              const busyCount = wd.threads.filter((t) => isWorking(t)).length;
-              const wdFolders = wd.folders.length || 1;
-              return (
-                <Pressable
-                  key={wd.workdeskId}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    macLink().selectWorkdesk(wd.workdeskId);
-                    setSwitcherOpen(false);
-                    setQuery("");
-                  }}
-                  style={({ pressed }) => [
-                    styles.switcherRow,
-                    squircle(15),
-                    {
-                      backgroundColor: selected
-                        ? dark
-                          ? "rgba(255,255,255,0.09)"
-                          : "rgba(0,0,0,0.06)"
-                        : "transparent",
-                      opacity: pressed ? 0.72 : 1,
-                    },
-                  ]}
-                >
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={[styles.switcherName, { color: c.text }]} numberOfLines={1}>
-                      {wd.name}
-                    </Text>
-                    <Text style={[styles.switcherMeta, { color: c.textMuted }]} numberOfLines={1}>
-                      {wdFolders} {wdFolders === 1 ? "folder" : "folders"} · {wd.threads.length}{" "}
-                      {wd.threads.length === 1 ? "thread" : "threads"}
-                      {busyCount > 0 ? ` · ${busyCount} active` : ""}
-                    </Text>
-                  </View>
-                  {waiting > 0 && (
-                    <View
-                      style={[
-                        styles.monoCountBadge,
-                        squircle(9),
-                        { backgroundColor: c.accent },
-                      ]}
-                    >
-                      <Text style={[styles.monoCountBadgeText, { color: c.accentForeground }]}>
-                        {waiting}
-                      </Text>
-                    </View>
-                  )}
-                  {selected && <Check size={16} color={c.text} strokeWidth={2.4} />}
-                </Pressable>
-              );
-            })}
+            {filteredWorkdesks.map((wd) => (
+              <WorkdeskCard
+                key={wd.workdeskId}
+                workdesk={wd}
+                selected={wd.workdeskId === activeWorkdesk?.workdeskId}
+                now={now}
+                onPress={() => {
+                  macLink().selectWorkdesk(wd.workdeskId);
+                  setSwitcherOpen(false);
+                  setQuery("");
+                }}
+              />
+            ))}
           </ScrollView>
+
+          <View
+            style={[
+              styles.switcherFooter,
+              {
+                paddingBottom: Math.max(insets.bottom, 12) + 4,
+                borderTopColor: dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)",
+              },
+            ]}
+          >
+            <View style={[styles.wdStatusDot, { backgroundColor: macOnline ? c.green : c.textFaint }]} />
+            <Text style={[styles.switcherFooterText, { color: c.textMuted }]} numberOfLines={1}>
+              {macOnline ? `Connected to ${macLabel}` : `${macLabel} is away`}
+            </Text>
+          </View>
         </Animated.View>
       ) : (
         <ScrollView
@@ -655,112 +644,114 @@ function WorkdeskSidebar({
                 </View>
               )}
 
-              {/* ── #3 THREADS, SETTLED FOLD, AND "+ NEW AGENT" ── */}
-              <View style={styles.agentsBlock}>
-                <Text style={[styles.sectionLabel, { color: c.textMuted }]}>THREADS</Text>
-
-                {activeThreads.length > 0 && (
-                  <View style={{ gap: 2 }}>
-                    {activeThreads.map((t) => (
-                      <ThreadRow
-                        key={t.terminalId}
-                        thread={t}
-                        status={threadStatus(t, inbox)}
-                        now={now}
-                        animate={visible}
-                        selected={t.terminalId === currentTerminalId}
-                        onPress={() => openThread(t.terminalId)}
-                        onLongPress={() => openActions(t, false)}
-                      />
-                    ))}
-                  </View>
-                )}
-
-                {settledThreads.length > 0 && (
-                  <View style={{ marginTop: 2 }}>
-                    <Pressable
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        setSettledExpanded((v) => !v);
-                      }}
-                      hitSlop={4}
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: settledExpanded }}
-                      style={({ pressed }) => [styles.settledToggle, { opacity: pressed ? 0.7 : 1 }]}
-                    >
-                      <View style={styles.settledChevron}>
-                        <ChevronRight
-                          size={13}
-                          color={c.textMuted}
-                          style={{ transform: [{ rotate: settledExpanded ? "90deg" : "0deg" }] }}
-                        />
-                      </View>
-                      <Text style={[styles.settledLabel, { color: c.textMuted }]}>
-                        Settled ({settledThreads.length})
-                      </Text>
-                    </Pressable>
-                    {settledExpanded && (
-                      <Animated.View entering={FadeIn.duration(150)} style={{ gap: 2, marginTop: 2 }}>
-                        {settledThreads.map((t) => (
-                          <ThreadRow
-                            key={t.terminalId}
-                            thread={t}
-                            status={threadStatus(t, inbox)}
-                            now={now}
-                            animate={visible}
-                            selected={t.terminalId === currentTerminalId}
-                            dim
-                            onPress={() => openThread(t.terminalId)}
-                            onLongPress={() => openActions(t, true)}
-                          />
-                        ))}
-                      </Animated.View>
-                    )}
-                  </View>
-                )}
-
-                {/* Clean native "+ New agent" row (Claude Duet / X elegance) */}
-                <Pressable
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onOpenSpawn(activeWorkdesk.workdeskId);
-                  }}
-                  style={({ pressed }) => [
-                    styles.newAgentRow,
-                    squircle(15),
+              {/* ── #3 "+ NEW THREAD" PINNED ABOVE THREADS SO LONG LISTS NEVER PUSH IT DOWN ── */}
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onOpenSpawn(activeWorkdesk.workdeskId);
+                }}
+                style={({ pressed }) => [
+                  styles.newThreadRow,
+                  squircle(15),
+                  {
+                    backgroundColor: pressed
+                      ? dark
+                        ? "rgba(255,255,255,0.08)"
+                        : "rgba(0,0,0,0.06)"
+                      : "transparent",
+                  },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Start a new thread"
+              >
+                <View
+                  style={[
+                    styles.newThreadPlus,
+                    squircle(10),
                     {
-                      backgroundColor: pressed
-                        ? dark
-                          ? "rgba(255,255,255,0.08)"
-                          : "rgba(0,0,0,0.06)"
-                        : "transparent",
+                      backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
                     },
                   ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Start a new agent"
                 >
-                  <View
-                    style={[
-                      styles.newAgentPlus,
-                      squircle(10),
-                      {
-                        backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
-                      },
-                    ]}
-                  >
-                    <Plus size={16} color={c.text} strokeWidth={2.2} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.newAgentTitle, { color: c.text }]}>New agent</Text>
-                    {activeThreads.length === 0 && settledThreads.length === 0 && (
-                      <Text style={[styles.newAgentSub, { color: c.textMuted }]} numberOfLines={1}>
-                        Claude, Codex, Antigravity or OpenCode
-                      </Text>
-                    )}
-                  </View>
-                  <ChevronRight size={15} color={c.textMuted} />
-                </Pressable>
-              </View>
+                  <Plus size={16} color={c.text} strokeWidth={2.2} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.newThreadTitle, { color: c.text }]}>New thread</Text>
+                  {activeThreads.length === 0 && settledThreads.length === 0 && (
+                    <Text style={[styles.newThreadSub, { color: c.textMuted }]} numberOfLines={1}>
+                      Claude, Codex, Antigravity or OpenCode
+                    </Text>
+                  )}
+                </View>
+                <ChevronRight size={15} color={c.textMuted} />
+              </Pressable>
+
+              {/* ── #4 THREADS AND SETTLED FOLD ── */}
+              {(activeThreads.length > 0 || settledThreads.length > 0) && (
+                <View style={styles.agentsBlock}>
+                  <Text style={[styles.sectionLabel, { color: c.textMuted }]}>THREADS</Text>
+
+                  {activeThreads.length > 0 && (
+                    <View style={{ gap: 2 }}>
+                      {activeThreads.map((t) => (
+                        <ThreadRow
+                          key={t.terminalId}
+                          thread={t}
+                          status={threadStatus(t, inbox)}
+                          now={now}
+                          animate={visible}
+                          selected={t.terminalId === currentTerminalId}
+                          onPress={() => openThread(t.terminalId)}
+                          onLongPress={() => openActions(t, false)}
+                        />
+                      ))}
+                    </View>
+                  )}
+
+                  {settledThreads.length > 0 && (
+                    <View style={{ marginTop: 2 }}>
+                      <Pressable
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          setSettledExpanded((v) => !v);
+                        }}
+                        hitSlop={4}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: settledExpanded }}
+                        style={({ pressed }) => [styles.settledToggle, { opacity: pressed ? 0.7 : 1 }]}
+                      >
+                        <View style={styles.settledChevron}>
+                          <ChevronRight
+                            size={13}
+                            color={c.textMuted}
+                            style={{ transform: [{ rotate: settledExpanded ? "90deg" : "0deg" }] }}
+                          />
+                        </View>
+                        <Text style={[styles.settledLabel, { color: c.textMuted }]}>
+                          Settled ({settledThreads.length})
+                        </Text>
+                      </Pressable>
+                      {settledExpanded && (
+                        <Animated.View entering={FadeIn.duration(150)} style={{ gap: 2, marginTop: 2 }}>
+                          {settledThreads.map((t) => (
+                            <ThreadRow
+                              key={t.terminalId}
+                              thread={t}
+                              status={threadStatus(t, inbox)}
+                              now={now}
+                              animate={visible}
+                              selected={t.terminalId === currentTerminalId}
+                              dim
+                              onPress={() => openThread(t.terminalId)}
+                              onLongPress={() => openActions(t, true)}
+                            />
+                          ))}
+                        </Animated.View>
+                      )}
+                    </View>
+                  )}
+                </View>
+              )}
             </>
           )}
         </ScrollView>
@@ -937,7 +928,7 @@ const styles = StyleSheet.create({
   switcherBody: {
     paddingHorizontal: 14,
     paddingTop: 12,
-    gap: 4,
+    gap: 10,
   },
   searchBox: {
     flexDirection: "row",
@@ -948,23 +939,16 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   searchInput: { flex: 1, fontSize: 14, padding: 0 },
-  switcherRow: {
+  wdStatusDot: { width: 5.5, height: 5.5, borderRadius: 3 },
+  switcherFooter: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
+    gap: 7,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  switcherName: { fontSize: 15.5, fontWeight: "600", letterSpacing: -0.25 },
-  switcherMeta: { fontSize: 12.5 },
-  monoCountBadge: {
-    minWidth: 20,
-    height: 20,
-    paddingHorizontal: 6,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  monoCountBadgeText: { fontSize: 11, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  switcherFooterText: { fontSize: 12, fontWeight: "500", flex: 1 },
   emptyBox: { padding: 18, gap: 6, borderWidth: StyleSheet.hairlineWidth },
   emptyTitle: { fontSize: 15, fontWeight: "600" },
   emptySub: { fontSize: 13, lineHeight: 18.5 },
@@ -1024,15 +1008,15 @@ const styles = StyleSheet.create({
   settledToggle: { flexDirection: "row", alignItems: "center", paddingLeft: 8, paddingVertical: 8 },
   settledChevron: { width: 16, marginRight: 9, alignItems: "center" },
   settledLabel: { fontSize: 12, fontWeight: "600" },
-  newAgentRow: {
+  newThreadRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
     paddingHorizontal: 10,
-    paddingVertical: 10,
-    marginTop: 2,
+    paddingVertical: 9,
+    marginVertical: -2,
   },
-  newAgentPlus: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
-  newAgentTitle: { fontSize: 14.5, fontWeight: "600", letterSpacing: -0.2 },
-  newAgentSub: { fontSize: 12, marginTop: 1 },
+  newThreadPlus: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
+  newThreadTitle: { fontSize: 14.5, fontWeight: "600", letterSpacing: -0.2 },
+  newThreadSub: { fontSize: 12, marginTop: 1 },
 });

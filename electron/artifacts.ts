@@ -4,6 +4,7 @@ import { Readable } from "stream";
 import {
   ARTIFACT_MANIFEST,
   ARTIFACT_SCHEME,
+  KIT_PREFIX,
   VERSIONS_DIR,
   VIEWER_PREFIX,
   VIEWER_SHELL,
@@ -274,7 +275,9 @@ export function viewerShellHtml(manifest: ArtifactManifest, opts: { version?: nu
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="${theme}">
 <title>${escapeHtml(manifest.title)}</title>
+<link rel="stylesheet" href="/${KIT_PREFIX}tokens.css">
 <link rel="stylesheet" href="/${VIEWER_PREFIX}viewers/viewer.css">
+<script defer src="/${KIT_PREFIX}boot.js"></script>
 </head>
 <body>
 <div id="feynest-viewer-root"></div>
@@ -290,6 +293,8 @@ export interface ArtifactLookup {
   lookup(key: string): { dir: string; manifest: ArtifactManifest } | null;
   /** Where the bundled viewers are. */
   viewersDir: string;
+  /** Where the bundled offline craft kit assets live (`/__feynest/kit/`). */
+  kitDir?: string;
 }
 
 /**
@@ -335,6 +340,13 @@ export async function handleArtifactRequest(
       status: 200,
       headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
     });
+  }
+  if (parsed.rel.startsWith(`${VIEWER_PREFIX}kit/`)) {
+    const kitRoot = deps.kitDir ?? path.resolve(deps.viewersDir, "..", "artifact-kit");
+    const rel = parsed.rel.slice(`${VIEWER_PREFIX}kit/`.length);
+    const file = resolveArtifactFile(kitRoot, rel);
+    if (!file) return plain(404, "Not found");
+    return serveFile(file, request.headers.get("range"), { ...headers, "cache-control": "max-age=3600" });
   }
   if (parsed.rel.startsWith(VIEWER_PREFIX)) {
     const rel = parsed.rel.slice(VIEWER_PREFIX.length);

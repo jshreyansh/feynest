@@ -87,7 +87,7 @@ export function SpawnAgentSheet({
       setPrompt("");
       onSpawned(thread);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't start that agent.");
+      setError(e instanceof Error ? e.message : "Couldn't start that thread.");
     } finally {
       setBusy(false);
     }
@@ -114,7 +114,7 @@ export function SpawnAgentSheet({
           <View style={[styles.grabber, { backgroundColor: c.textFaint }]} />
           <View style={styles.header}>
             <View>
-              <Text style={[styles.title, { color: c.text }]}>New Agent</Text>
+              <Text style={[styles.title, { color: c.text }]}>New thread</Text>
               <Text style={[styles.sub, { color: c.textMuted }]}>in {workdesk.name}</Text>
             </View>
             <Pressable
@@ -132,7 +132,7 @@ export function SpawnAgentSheet({
             {!macSupportsV2 && (
               <View style={[styles.banner, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
                 <Text style={[styles.bannerText, { color: c.textSecondary }]}>
-                  Update Feynest on your Mac to start new agents directly from iPhone.
+                  Update Feynest on your Mac to start new threads directly from iPhone.
                 </Text>
               </View>
             )}
@@ -260,7 +260,7 @@ export function SpawnAgentSheet({
               <ActivityIndicator color={c.accentForeground} size="small" />
             ) : (
               <Text style={[styles.submitText, { color: canSpawn ? c.accentForeground : c.textMuted }]}>
-                Start {AGENTS.find((a) => a.id === agent)?.label}
+                Start with {AGENTS.find((a) => a.id === agent)?.label}
               </Text>
             )}
           </Pressable>

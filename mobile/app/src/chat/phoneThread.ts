@@ -237,10 +237,29 @@ function workLabel(steps: Step[], running: boolean): string {
   return "Thought it through";
 }
 
+function makeWorkSummary(steps: Step[], running: boolean, durationMs?: number): WorkSummary {
+  let checkpoint: string | null = null;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i];
+    if (s.kind === "said" && s.text.trim()) {
+      checkpoint = s.text.trim();
+      break;
+    }
+  }
+  return {
+    steps,
+    running,
+    label: workLabel(steps, running),
+    checkpoint,
+    ...(typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0 ? { durationMs } : {}),
+  };
+}
+
 /**
- * An assistant turn, split into the work and the reply. The reply is the
- * text after its last step; text before that is the agent talking to itself
- * along the way and goes with the work. Pictures stay with the reply.
+ * An assistant turn in true chronological order: tool/thinking runs fold into
+ * compact `data-work` pills segmented cleanly around inline milestone cards
+ * (`Asked`, `Started worker`) and before the final reply text. Simple turns
+ * without mid-turn cards produce the exact same single `[data-work, text]` pair.
  */
 function assistantParts(parts: readonly AnyPart[], running: boolean, durationMs?: number): PhonePart[] {
   const isInlineCardTool = (p: AnyPart) => {
@@ -251,26 +270,39 @@ function assistantParts(parts: readonly AnyPart[], running: boolean, durationMs?
   parts.forEach((p, i) => {
     if ((p.type === "tool" && !isInlineCardTool(p)) || p.type === "thinking") lastWork = i;
   });
-  // A thought still being had while words stream after it: the words are the reply.
-  const steps: Step[] = [];
-  const reply: PhonePart[] = [];
+
+  const out: PhonePart[] = [];
+  let pendingSteps: Step[] = [];
+  let hasFinalText = false;
+
+  const flushWork = (segmentRunning: boolean) => {
+    if (pendingSteps.length === 0) return;
+    out.push({ type: "data-work", data: makeWorkSummary(pendingSteps, segmentRunning) });
+    pendingSteps = [];
+  };
+
   parts.forEach((p, i) => {
     if (p.type === "image") {
-      reply.push({ type: "data-picture", data: { ref: p.ref } });
-      if (i < lastWork) steps.push({ kind: "picture", key: p.key, ref: p.ref });
+      if (i < lastWork) pendingSteps.push({ kind: "picture", key: p.key, ref: p.ref });
+      else flushWork(false);
+      out.push({ type: "data-picture", data: { ref: p.ref } });
       return;
     }
     if (p.type === "tool") {
       const inp = inputOf(p);
       if (isAskedTool(p.name)) {
         const asked = askedView(p.name, inp, p.output);
-        if (asked?.settled) reply.push({ type: "data-asked", data: { key: p.key, view: asked } });
+        if (asked?.settled) {
+          flushWork(false);
+          out.push({ type: "data-asked", data: { key: p.key, view: asked } });
+        }
         return;
       }
       const spawn = workerSpawn(p.name, inp);
       if (spawn) {
         const tid = spawnedTerminalId(p.output);
-        reply.push({
+        flushWork(false);
+        out.push({
           type: "data-worker",
           data: {
             key: p.key,
@@ -283,34 +315,41 @@ function assistantParts(parts: readonly AnyPart[], running: boolean, durationMs?
         });
         return;
       }
-      return void steps.push(toolStep(p));
+      pendingSteps.push(toolStep(p));
+      return;
     }
     if (p.type === "thinking") {
       if (p.done && !p.text.trim()) return; // Codex's encrypted thoughts: nothing to show
-      return void steps.push({ kind: "thought", key: p.key, text: p.text, live: !p.done });
+      pendingSteps.push({ kind: "thought", key: p.key, text: p.text, live: !p.done });
+      return;
     }
     if (!p.text) return;
-    if (i < lastWork) steps.push({ kind: "said", key: p.key, text: p.text });
-    else reply.push({ type: "text", text: p.text });
+    if (i < lastWork) {
+      pendingSteps.push({ kind: "said", key: p.key, text: p.text });
+    } else {
+      flushWork(false);
+      hasFinalText = true;
+      out.push({ type: "text", text: p.text });
+    }
   });
-  // Only consider work settled when final reply text begins (not merely because an Asked or Worker card appeared mid-turn).
-  const workRunning = running && !reply.some((r) => r.type === "text");
-  let checkpoint: string | null = null;
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const s = steps[i];
-    if (s.kind === "said" && s.text.trim()) {
-      checkpoint = s.text.trim();
-      break;
+
+  // Trailing work stays live while the turn runs and final reply text has not begun.
+  const workRunning = running && !hasFinalText;
+  flushWork(workRunning);
+
+  // Attach turn-level durationMs only when the whole turn is one unified work segment.
+  if (typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0) {
+    const workIndices = out.reduce<number[]>((acc, item, idx) => (item.type === "data-work" ? [...acc, idx] : acc), []);
+    if (workIndices.length === 1) {
+      const wi = workIndices[0];
+      const existing = out[wi];
+      if (existing.type === "data-work") {
+        out[wi] = { type: "data-work", data: { ...existing.data, durationMs } };
+      }
     }
   }
-  const work: WorkSummary = {
-    steps,
-    running: workRunning,
-    label: workLabel(steps, workRunning),
-    checkpoint,
-    ...(typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0 ? { durationMs } : {}),
-  };
-  return steps.length ? [{ type: "data-work", data: work }, ...reply] : reply;
+
+  return out;
 }
 
 function noteText(m: Extract<ChatMessage, { role: "note" }>): string | null {

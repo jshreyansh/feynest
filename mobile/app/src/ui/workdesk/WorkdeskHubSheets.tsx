@@ -22,6 +22,7 @@ import { Markdown } from "../Markdown";
 import { ArtifactsSkeleton, ShimmerBox } from "../Skeleton";
 import { type, useTheme } from "../theme";
 import { useKeyboardOpen } from "../useKeyboardOpen";
+import { type HubSelectedSchedule, ScheduleDetailSheet } from "./ScheduleDetailSheet";
 import { formatScopeSummary, ScopeBottomSheet } from "./ScopeBottomSheet";
 import { TaskDeckView, TasksBoardView, type TaskCategory } from "./TasksExperience";
 import type { WorkdeskHubTab } from "./WorkdeskDrawer";
@@ -54,6 +55,7 @@ export function useHubLoader(active: boolean, tab: WorkdeskHubTab) {
     if (!active) return;
     if (tab === "tasks") {
       macLink().loadScopeTasks();
+      macLink().loadScopeSchedules();
       macLink().loadScopeArtifacts();
     } else {
       macLink().loadScopeArtifacts();
@@ -89,39 +91,53 @@ export function HubScopePill({ onPress }: { onPress: () => void }) {
 }
 
 /**
- * Task and artifact drill-downs over the Tasks and Artifacts pages: one sheet, so
+ * Task, schedule and artifact drill-downs over the Tasks and Artifacts pages: one sheet, so
  * opening an artifact from a task and going back keeps the task deck where it was.
  */
 export function HubDetailLayer({
   task,
   artifact,
+  schedule = null,
   fallbackWorkdeskId,
   onCloseTask,
   onCloseArtifact,
+  onCloseSchedule,
   onSelectArtifact,
   onSelectThread,
 }: {
   task: HubSelectedTask | null;
   artifact: ScopedArtifact | null;
+  schedule?: HubSelectedSchedule | null;
   fallbackWorkdeskId: string;
   onCloseTask: () => void;
   onCloseArtifact: () => void;
+  onCloseSchedule?: () => void;
   onSelectArtifact: (artifact: ScopedArtifact) => void;
   onSelectThread?: (terminalId: string) => void;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  if (!task && !artifact) return null;
+  if (!task && !artifact && !schedule) return null;
   const back = () => {
     void Haptics.selectionAsync();
     if (artifact) onCloseArtifact();
-    else onCloseTask();
+    else if (task) onCloseTask();
+    else onCloseSchedule?.();
   };
   return (
     <Modal visible transparent animationType="slide" onRequestClose={back}>
+      {schedule && (
+        <ScheduleDetailSheet
+          workdeskId={schedule.workdeskId}
+          scheduleId={schedule.id}
+          macId={schedule.macId}
+          onClose={() => onCloseSchedule?.()}
+        />
+      )}
       {task && (
         <TaskDeckView
           workdeskId={task.workdeskId}
+          macId={task.macId}
           initialTaskId={task.id}
           initialCategory={task.category}
           onBack={onCloseTask}
@@ -203,6 +219,7 @@ export function WorkdeskHubSheet({
     category: TaskCategory;
   } | null>(initialTaskId && workdeskId ? { id: initialTaskId, workdeskId, category: "needs" } : null);
   const [selectedArtifact, setSelectedArtifact] = useState<ScopedArtifact | null>(null);
+  const [selectedSchedule, setSelectedSchedule] = useState<HubSelectedSchedule | null>(null);
 
   useEffect(() => {
     if (visible) {
@@ -210,6 +227,7 @@ export function WorkdeskHubSheet({
       setScopeSheetOpen(false);
       setSelectedTask(initialTaskId && workdeskId ? { id: initialTaskId, workdeskId, category: "needs" } : null);
       setSelectedArtifact(null);
+      setSelectedSchedule(null);
     }
   }, [visible, initialTab, initialTaskId, workdeskId]);
 
@@ -217,6 +235,7 @@ export function WorkdeskHubSheet({
     if (!visible) return;
     if (tab === "tasks") {
       macLink().loadScopeTasks();
+      macLink().loadScopeSchedules();
       macLink().loadScopeArtifacts();
     } else {
       macLink().loadScopeArtifacts();
@@ -236,11 +255,25 @@ export function WorkdeskHubSheet({
     else onClose();
   };
 
+  if (selectedSchedule) {
+    return (
+      <Modal visible transparent animationType="slide" onRequestClose={() => setSelectedSchedule(null)}>
+        <ScheduleDetailSheet
+          workdeskId={selectedSchedule.workdeskId}
+          scheduleId={selectedSchedule.id}
+          macId={selectedSchedule.macId}
+          onClose={() => setSelectedSchedule(null)}
+        />
+      </Modal>
+    );
+  }
+
   if (selectedTask && !selectedArtifact) {
     return (
       <Modal visible transparent animationType="slide" onRequestClose={() => setSelectedTask(null)}>
         <TaskDeckView
           workdeskId={selectedTask.workdeskId}
+          macId={selectedTask.macId}
           initialTaskId={selectedTask.id}
           initialCategory={selectedTask.category}
           onBack={() => setSelectedTask(null)}
@@ -326,6 +359,7 @@ export function WorkdeskHubSheet({
                   category,
                 })
               }
+              onSelectSchedule={(s) => setSelectedSchedule({ id: s.id, workdeskId: s.workdeskId, macId: s.macId })}
               onSelectArtifact={(art) =>
                 setSelectedArtifact({
                   ...art,

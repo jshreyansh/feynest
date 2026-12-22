@@ -6,6 +6,7 @@ import { CHECK_RULES, PRIORITIES, WORK_KINDS, activeTries, columnOf, isActive, i
 import { findTerminal } from "../actions/terminalLookup";
 import { openFileInView } from "../actions/openSession";
 import { goToNote, useNotes } from "../board/notes";
+import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useRecordPlaceStore } from "../stores/recordPlaceStore";
 import { attachToTask, changeTask, deleteTask, goToTerminal, openTask, sayOnTask, sendTaskNow, showTaskOnCanvas, stopTask, takeOffCanvas } from "./taskActions";
@@ -28,6 +29,7 @@ import { AttachmentTray, PaperclipIcon } from "../toolbar/chat/Attachments";
 import { TaskHistory } from "../components/memory/TaskHistory";
 import "./tasks.css";
 import { AgentLabel } from "./ManagerMark";
+import { TaskThenSection, openTaskOn } from "./TaskThenSection";
 
 /** One task: the brief an agent works from, then what came of it, then a line to say something. */
 export function TaskPage({ task, onBack }: { task: Task; onBack?: () => void }) {
@@ -398,13 +400,14 @@ function LineTools({ onUp, onDown, onRemove }: { onUp?: () => void; onDown?: () 
 }
 
 /** The brief's other fields: those with something in them, and the rest one press away. */
-const FIELDS = ["doneWhen", "leaveAlone", "startFrom", "parts", "allowed"] as const;
+const FIELDS = ["doneWhen", "then", "leaveAlone", "startFrom", "parts", "allowed"] as const;
 type Field = (typeof FIELDS)[number];
 function Fields({ task }: { task: Task }) {
   const t = useT();
   const [opened, setOpened] = useState<readonly Field[]>([]);
   const has: Record<Field, boolean> = {
     doneWhen: task.doneWhen.length > 0,
+    then: (task.then?.length ?? 0) > 0,
     leaveAlone: task.leaveAlone.trim() !== "",
     startFrom: task.startFrom.length > 0,
     parts: task.parts.length > 0,
@@ -415,6 +418,7 @@ function Fields({ task }: { task: Task }) {
   return (
     <>
       {shows("doneWhen") && <DoneWhen task={task} focus={!has.doneWhen} />}
+      {shows("then") && <TaskThenSection task={task} focus={!has.then} />}
       {shows("leaveAlone") && (
         <Section title={t.tb.leaveAlone}>
           <TextArea task={task} field="leaveAlone" label={t.tb.leaveAlone} hint={t.tb.leaveAloneHint} min={40} focus={!has.leaveAlone} />
@@ -435,7 +439,7 @@ function Fields({ task }: { task: Task }) {
               <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                 <path d="M8 3v10M3 8h10" />
               </svg>
-              {t.tb.addField[f]}
+              {f === "then" ? "Then" : t.tb.addField[f]}
             </button>
           ))}
         </div>
@@ -807,6 +811,24 @@ function Chips({ task }: { task: Task }) {
   );
 }
 
+/** The task on another workdesk it followed from, and the way there when that's on this Mac. */
+function MadeElsewhere({ made, workdeskId }: { made: NonNullable<Task["madeFrom"]>; workdeskId: string }) {
+  const here = !made.hostId || made.hostId === "self";
+  const canvasName = useCanvasRegistryStore((s) => (here ? s.canvases.find((c) => c.id === workdeskId)?.name : undefined));
+  const source = made.taskId ?? made.target;
+  const words = `${made.label} in ${canvasName || made.workdeskName || workdeskId}`;
+  const badge = "inline-block max-w-full truncate rounded-full bg-[var(--fill-selected)] px-2 align-bottom";
+  return here && source ? (
+    <button type="button" className={badge} title={words} onClick={() => openTaskOn(workdeskId, source)}>
+      {words}
+    </button>
+  ) : (
+    <span className={badge} title={words}>
+      {words}
+    </span>
+  );
+}
+
 /** Where it came from and what it's cost, in a line. */
 function Meta({ task }: { task: Task }) {
   const t = useT();
@@ -821,7 +843,9 @@ function Meta({ task }: { task: Task }) {
       {made && made.kind !== "you" && (
         <span>
           {`${t.tb.madeFrom} `}
-          {parent ? (
+          {made.kind === "task" && made.workdeskId ? (
+            <MadeElsewhere made={made} workdeskId={made.workdeskId} />
+          ) : parent ? (
             <button type="button" onClick={() => openTask(parent.id)}>{`T-${parent.n} ${parent.title}`}</button>
           ) : made.kind === "note" && made.target ? (
             <button type="button" onClick={() => goToNote(made.target!)}>{made.label}</button>

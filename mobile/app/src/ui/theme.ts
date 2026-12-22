@@ -1,5 +1,6 @@
 import { useColorScheme } from "react-native";
 import type { MobileAgent } from "../../../../shared/mobile-protocol";
+import type { OrbPaletteId } from "../voice/companion";
 
 /**
  * Feynest's monochrome black-and-white palette: pure obsidian, graphite,
@@ -96,6 +97,23 @@ export const palettes = {
 } as const;
 
 export type Palette = (typeof palettes)["light"] | (typeof palettes)["dark"];
+
+/** One look for the companion's light, the same in every state: motion and brightness say what it's doing. */
+export interface OrbPalette {
+  label: string;
+  main: string;
+  depth: string;
+  highlight: string;
+}
+
+export const ORB_PALETTES: Readonly<Record<OrbPaletteId, OrbPalette>> = {
+  obsidian: { label: "Obsidian", main: "#D7DAE0", depth: "#6B7280", highlight: "#FFFFFF" },
+  tungsten: { label: "Tungsten", main: "#FFB454", depth: "#8A4B14", highlight: "#FFE3B0" },
+  cassette: { label: "Cassette", main: "#4C6FA8", depth: "#F0803C", highlight: "#F3E6CF" },
+  slide: { label: "Slide Film", main: "#D9573F", depth: "#3F7F86", highlight: "#E8B04A" },
+  verdigris: { label: "Verdigris", main: "#7FA99B", depth: "#B9774A", highlight: "#E6E0CF" },
+  dusk: { label: "Dusk", main: "#8E7CC3", depth: "#D98C9F", highlight: "#F2D5B8" },
+};
 
 export function useTheme(): { c: Palette; dark: boolean } {
   const dark = useColorScheme() === "dark";

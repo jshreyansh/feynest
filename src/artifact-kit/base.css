@@ -1,0 +1,276 @@
+/* Feynest Artifact Craft Kit v1 - base.css
+ * Editorial baseline built exclusively on Quiet Surface semantic tokens from tokens.css.
+ */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, h4 {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+h1 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.03em; }
+h2 { font-size: clamp(19px, 2vw, 24px); }
+h3 { font-size: 16px; }
+h4 { font-size: 14px; }
+
+p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+code, pre, kbd {
+  font-family: var(--font-mono);
+}
+
+code {
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-inset);
+  color: var(--text-primary);
+}
+
+pre {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  border: 1px solid var(--divider);
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+pre code {
+  padding: 0;
+  background: none;
+}
+
+img, video, svg {
+  max-width: 100%;
+}
+
+button, input, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Layout helpers */
+.fx-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 36px 28px 64px;
+}
+
+.fx-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fx-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.fx-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+/* Surfaces & cards */
+.fx-card {
+  background: var(--surface-card);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-card);
+  padding: 18px 20px;
+}
+
+.fx-inset {
+  background: var(--surface-inset);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-card);
+  padding: 14px 16px;
+}
+
+/* Interactive controls */
+.fx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--divider-strong);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.fx-btn:hover {
+  background: var(--surface-card-hover);
+}
+
+.fx-btn.primary {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: transparent;
+}
+
+.fx-btn.quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.fx-btn.quiet:hover {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+
+.fx-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-ctrl);
+  background: var(--surface-inset);
+  border: 1px solid var(--divider);
+}
+
+.fx-seg button {
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fx-seg button[aria-selected="true"],
+.fx-seg button[aria-pressed="true"] {
+  background: var(--surface-card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-elev-1);
+}
+
+/* Status chips & numbers */
+.fx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  background: var(--surface-inset);
+  color: var(--text-metadata);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.fx-chip.ok { background: var(--status-ok-soft); color: var(--status-ok-ink); border-color: transparent; }
+.fx-chip.warn { background: var(--status-warn-soft); color: var(--status-warn-ink); border-color: transparent; }
+.fx-chip.err { background: var(--status-err-soft); color: var(--status-err-ink); border-color: transparent; }
+.fx-chip.info { background: var(--status-info-soft); color: var(--status-info-ink); border-color: transparent; }
+
+.fx-stat {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+/* Tables */
+.fx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.fx-table th, .fx-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--divider);
+  text-align: left;
+  vertical-align: top;
+}
+
+.fx-table th {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.fx-callout {
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  border: 1px solid var(--divider);
+  border-left: 3px solid var(--status-info);
+}
+
+@media (max-width: 640px) {
+  .fx-page {
+    padding: 20px 16px 48px;
+  }
+}
+
+@media print {
+  html, body {
+    background: var(--surface-pane);
+    color: var(--text-primary);
+  }
+  .fx-page {
+    max-width: none;
+    padding: 0;
+  }
+  .fx-card, pre, table {
+    break-inside: avoid;
+  }
+}

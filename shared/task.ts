@@ -160,9 +160,26 @@ export interface Decision {
   pending?: boolean;
 }
 
+export interface ReportVerifier {
+  /** Canonical CLI id of the verifying vendor (e.g. "codex", "claude", "antigravity", "opencode"). */
+  cli: string;
+  /** Display name shown in the proof line (e.g. "Codex", "Claude"). */
+  label: string;
+  /** One-line verdict from the independent blind verifier. */
+  summary: string;
+  /** Whether the independent verifier confirmed the work matched Done when. */
+  passed: boolean;
+  /** ISO timestamp when verification completed. */
+  at: string;
+  /** True when the verifier was a different vendor from the author; false when a clean second session of the same vendor ran. */
+  crossVendor: boolean;
+}
+
 export interface Report {
   /** Timestamped command observation from Feynest, never an agent finish field. */
   observedTests?: NonNullable<Observed["tests"]>;
+  /** Independent second-vendor blind check, always separate from Feynest saw. */
+  verifier?: ReportVerifier;
   at: string;
   try: string;
   by: Actor;
@@ -231,6 +248,39 @@ export interface Suggestion {
   leaveAlone?: string;
 }
 
+export type TaskThenPolicy = "auto" | "ask" | "off";
+export const TASK_THEN_POLICIES: readonly TaskThenPolicy[] = ["auto", "ask", "off"];
+
+export interface TaskThenTarget {
+  hostId: string;
+  workdeskId: string;
+  workdeskName?: string;
+}
+
+export interface TaskThenCreatedRef {
+  hostId: string;
+  workdeskId: string;
+  workdeskName?: string;
+  taskId: string;
+  taskN?: number;
+  status: Column;
+  createdAt: string;
+}
+
+export type TaskThenOutcome = "pending_approval" | "skipped_unproved" | "skipped_unlinked" | "skipped_disallowed" | "skipped_off" | "skipped_remote_unsupported" | "dismissed";
+export interface TaskThenClause {
+  outcome?: TaskThenOutcome;
+  outcomeReason?: string;
+  id: string;
+  target: TaskThenTarget;
+  title: string;
+  body?: string;
+  doneWhen?: string[];
+  trigger: "on_done";
+  policy: TaskThenPolicy;
+  createdTaskRef?: TaskThenCreatedRef;
+}
+
 export interface Task {
   id: string;
   /** T-12: counted on its workdesk. */
@@ -243,6 +293,8 @@ export interface Task {
   /** Where it works, or null. */
   folder: string | null;
   doneWhen: Line[];
+  /** Follow-up tasks created in a linked workdesk once Done when proof passes. */
+  then?: TaskThenClause[];
   leaveAlone: string;
   startFrom: Ref[];
   allowed: string;
@@ -260,7 +312,15 @@ export interface Task {
   history: Array<{ at: string; by: Actor; text: string }>;
   suggestion: Suggestion | null;
   landed: Landed | null;
-  madeFrom: { kind: "you" | "chat" | "note" | "task" | "manager" | "issue"; label: string; target?: string } | null;
+  madeFrom: {
+    kind: "you" | "chat" | "note" | "task" | "manager" | "issue";
+    label: string;
+    target?: string;
+    hostId?: string;
+    workdeskId?: string;
+    workdeskName?: string;
+    taskId?: string;
+  } | null;
   ledTo: string[];
   created: string;
   updated: string;
@@ -797,6 +857,116 @@ export function changeRef(task: Task, ctx: Ctx, op: { add: Omit<Ref, "id"> } | {
   if ("remove" in op) return say({ ...task, startFrom: task.startFrom.filter((r) => r.id !== op.remove) }, ctx, "changed where to start from");
   if (task.startFrom.some((r) => r.kind === op.add.kind && r.target === op.add.target)) return task;
   return say({ ...task, startFrom: [...task.startFrom, { ...op.add, id: ctx.newId() }].slice(0, 50) }, ctx, `added ${op.add.label}`);
+}
+
+/** Whether the task is closed Done with verified Done when proof (so `Then` follow-ups may fire). */
+export function hasVerifiedDoneWhenProof(task: Task): boolean {
+  if (task.closed?.as !== "done") return false;
+  if (task.report?.stale) return false;
+  if (task.report?.observedTests && !task.report.observedTests.passed) return false;
+  if (task.doneWhen.length > 0) {
+    return task.doneWhen.every((line) => task.report?.verifier?.passed === true || line.proof?.src === "saw" || (line.proof?.src === "says" && task.report?.observedTests?.passed === true));
+  }
+  return true;
+}
+
+export function addThenClause(
+  task: Task,
+  ctx: Ctx,
+  clause: Omit<TaskThenClause, "id" | "trigger" | "createdTaskRef">,
+): Task {
+  const title = clause.title.trim().slice(0, 300);
+  if (!title) throw new TaskError("A follow-up needs a title");
+  const existing = task.then ?? [];
+  if (existing.length >= 20) throw new TaskError("At most 20 follow-ups per task");
+  const nextClause: TaskThenClause = {
+    id: ctx.newId(),
+    target: {
+      hostId: clause.target.hostId.trim() || "self",
+      workdeskId: clause.target.workdeskId.trim(),
+      ...(clause.target.workdeskName?.trim() ? { workdeskName: clause.target.workdeskName.trim().slice(0, 120) } : {}),
+    },
+    title,
+    ...(clause.body?.trim() ? { body: clause.body.trim().slice(0, 10_000) } : {}),
+    ...(clause.doneWhen?.length ? { doneWhen: clause.doneWhen.map((s) => s.trim().slice(0, 300)).filter(Boolean).slice(0, 20) } : {}),
+    trigger: "on_done",
+    policy: clause.policy ?? "auto",
+  };
+  return say({ ...task, then: [...existing, nextClause] }, ctx, `added follow-up “${title}”`);
+}
+
+export function updateThenClause(
+  task: Task,
+  ctx: Ctx,
+  id: string,
+  patch: Partial<Pick<TaskThenClause, "title" | "body" | "doneWhen" | "policy">>,
+): Task {
+  const existing = task.then ?? [];
+  const found = existing.find((c) => c.id === id);
+  if (!found) throw new TaskError("That follow-up isn't there any more", 409);
+  const nextTitle = patch.title !== undefined ? patch.title.trim().slice(0, 300) : found.title;
+  if (!nextTitle) throw new TaskError("A follow-up needs a title");
+  const updated: TaskThenClause = {
+    ...found,
+    title: nextTitle,
+    ...(patch.body !== undefined ? { body: patch.body.trim().slice(0, 10_000) || undefined } : {}),
+    ...(patch.doneWhen !== undefined ? { doneWhen: patch.doneWhen.map((s) => s.trim().slice(0, 300)).filter(Boolean).slice(0, 20) } : {}),
+    ...(patch.policy !== undefined ? { policy: patch.policy } : {}),
+  };
+  return say({ ...task, then: existing.map((c) => (c.id === id ? updated : c)) }, ctx, `updated follow-up “${nextTitle}”`);
+}
+
+export function removeThenClause(task: Task, ctx: Ctx, id: string): Task {
+  const existing = task.then ?? [];
+  const found = existing.find((c) => c.id === id);
+  if (!found) return task;
+  return say({ ...task, then: existing.filter((c) => c.id !== id) }, ctx, `removed follow-up “${found.title}”`);
+}
+
+export function recordThenOutcome(task: Task, ctx: Ctx, clauseId: string, outcome: TaskThenOutcome, reason?: string): Task {
+  return {...task, then: task.then?.map(c => c.id === clauseId && !c.createdTaskRef ? {...c,outcome,outcomeReason:reason} : c), updated:ctx.at};
+}
+export function recordThenCreated(
+  task: Task,
+  ctx: Ctx,
+  clauseId: string,
+  createdTaskRef: TaskThenCreatedRef,
+): Task {
+  const existing = task.then ?? [];
+  const found = existing.find((c) => c.id === clauseId);
+  if (!found) return task;
+  // Idempotent: once recorded, never overwrite with a second downstream task.
+  if (found.createdTaskRef) return task;
+  const ledTo = task.ledTo.includes(createdTaskRef.taskId) ? task.ledTo : [...task.ledTo, createdTaskRef.taskId];
+  return say(
+    {
+      ...task,
+      then: existing.map((c) => (c.id === clauseId ? { ...c, createdTaskRef, outcome: undefined, outcomeReason: undefined } : c)),
+      ledTo,
+    },
+    ctx,
+    `started follow-up “${found.title}” in ${createdTaskRef.workdeskName || createdTaskRef.workdeskId}`,
+    "feynest",
+  );
+}
+
+export function syncThenStatus(
+  task: Task,
+  ctx: Ctx,
+  downstreamTaskId: string,
+  status: Column,
+): Task {
+  const existing = task.then ?? [];
+  let changed = false;
+  const nextThen = existing.map((c) => {
+    if (c.createdTaskRef?.taskId === downstreamTaskId && c.createdTaskRef.status !== status) {
+      changed = true;
+      return { ...c, createdTaskRef: { ...c.createdTaskRef, status } };
+    }
+    return c;
+  });
+  if (!changed) return task;
+  return { ...task, then: nextThen, updated: ctx.at };
 }
 export interface Settings {
   kind?: WorkKind;
