@@ -53,6 +53,11 @@ export interface BrowserProfileImportDeps {
     schemaVersion: number;
     rows: ChromiumCookieRow[];
   }>;
+  /**
+   * Returns a protected site key when a Chrome cookie's host should be skipped
+   * (e.g. the user signed in to that site inside Feynest).
+   */
+  shouldSkipHost?: (hostKey: string) => string | null;
 }
 
 export interface CookieImportCounts {
@@ -64,6 +69,7 @@ export interface CookieImportCounts {
   failedCookies: number;
   unsupportedCookies: number;
   expiredCookies: number;
+  protectedSites?: string[];
 }
 
 export interface IdentityImportSession {
@@ -222,7 +228,14 @@ export async function importChromeProfileCookies(
     let failedCookies = 0;
     let unsupportedCookies = 0;
     let expiredCookies = 0;
+    const protectedSiteSet = new Set<string>();
     for (const row of rows) {
+      const protectedSite = deps.shouldSkipHost?.(row.host_key) ?? null;
+      if (protectedSite) {
+        skippedCookies += 1;
+        protectedSiteSet.add(protectedSite);
+        continue;
+      }
       const expirationDate = chromiumTimestampToUnixSeconds(row.expires_utc);
       if (expirationDate !== undefined && expirationDate <= Date.now() / 1_000) {
         skippedCookies += 1;
@@ -302,6 +315,7 @@ export async function importChromeProfileCookies(
       failedCookies,
       unsupportedCookies,
       expiredCookies,
+      ...(protectedSiteSet.size > 0 ? { protectedSites: [...protectedSiteSet].sort() } : {}),
     };
   } finally {
     // Exact mkdtemp-owned path only; no user profile files are ever changed.

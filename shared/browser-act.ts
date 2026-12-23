@@ -45,6 +45,26 @@ export function typesCharacter(chord: string): boolean {
   return (Array.from(key).length === 1 || key === "space") && !parts.slice(0, -1).some((m) => COMMAND_MODS.has(m));
 }
 
+const EDIT_KEYS = new Set(["backspace", "delete", "del", "cut", "copy", "clear"]);
+const SENSITIVE_MOD_KEYS = new Set(["a", "c", "x", "v", "z", "y"]);
+
+/**
+ * Any key chord that types into, edits, selects all, copies, or cuts a field.
+ * Blocked on password and payment card fields so agents cannot exfiltrate card
+ * numbers via Cmd+A / Cmd+C or wipe them via Backspace / Cmd+X.
+ */
+export function touchesFieldValue(chord: string): boolean {
+  if (typesCharacter(chord)) return true;
+  const parts = chordParts(chord);
+  const key = parts[parts.length - 1] ?? "";
+  if (EDIT_KEYS.has(key)) return true;
+  const mods = parts.slice(0, -1);
+  if (SENSITIVE_MOD_KEYS.has(key) && mods.some((m) => m !== "shift" && m !== "alt" && m !== "option" && m !== "opt" && COMMAND_MODS.has(m))) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * A paste of whatever is on the person's clipboard (Cmd+V, Ctrl+V, Shift+Insert). Agents
  * paste their own text with the paste step instead; the person's clipboard isn't theirs.

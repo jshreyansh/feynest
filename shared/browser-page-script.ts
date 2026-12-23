@@ -111,6 +111,62 @@ export const PAGE_SCRIPT = String.raw`
     return r.width > 0 && r.height > 0 || e.tagName === "INPUT" && s.opacity !== "0";
   }
   function isPassword(e) { return e.tagName === "INPUT" && (e.getAttribute("type") || "").toLowerCase() === "password" || /password|passwd|otp|one-time-code/i.test(e.getAttribute("autocomplete") || ""); }
+  const CARD_AUTOCOMPLETE = /(?:^|\s)(?:section-\S+\s+)?(?:billing\s+|shipping\s+)?(?:cc-number|cc-csc|cc-exp|cc-exp-month|cc-exp-year|card-number|cardnumber|cvv|cvc)(?:\s|$)/i;
+  const CARD_NOT_PAYMENT = /\b(?:post\s?card|flash\s?card|business\s?card|gift\s?card\s?(?:message|note|greeting)|card\s?(?:title|heading|description|color|theme|layout|style|view|grid|list|count|size)|discard|wildcard|score\s?card|report\s?card|index\s?card|id\s?card|library\s?card|membership\s?card|loyalty\s?card)\b/i;
+  const CARD_FIELD_SIGNAL = /\b(?:card\s?num(?:ber)?|credit\s?card(?:\s?num(?:ber)?)?|debit\s?card(?:\s?num(?:ber)?)?|cc\s?num(?:ber)?|cardnumber|ccnumber|cvv2?|cvc2?|csc|cvn|security\s?code|card\s?code|card\s?security|cc\s?exp(?:ir(?:y|ation))?|card\s?exp(?:ir(?:y|ation))?)\b|(?:^|[^a-z0-9])mm\s*[/\\-]\s*yy(?:yy)?(?:[^a-z0-9]|$)/i;
+  const GENERIC_EXPIRY_SIGNAL = /\b(?:expir(?:y|ation)\s?(?:date|month|year)|exp\s?(?:date|month|year))\b/i;
+  function normCardHint(s) {
+    return (s || "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function isCard(e) {
+    if (!e) return false;
+    const t = e.tagName;
+    const ac = e.getAttribute("autocomplete") || "";
+    if (t === "SELECT") return CARD_AUTOCOMPLETE.test(ac);
+    if (t === "INPUT") {
+      const ty = (e.getAttribute("type") || "text").toLowerCase();
+      if (["hidden","checkbox","radio","button","submit","reset","image","file","range","color"].includes(ty)) return false;
+    } else if (t !== "TEXTAREA" && !e.isContentEditable && (e.getAttribute("role") || "") !== "textbox") {
+      return false;
+    }
+    if (CARD_AUTOCOMPLETE.test(ac)) return true;
+    const rawHints = [
+      e.getAttribute("name") || "",
+      e.getAttribute("id") || "",
+      e.getAttribute("placeholder") || "",
+      e.getAttribute("aria-label") || "",
+      e.getAttribute("data-elements-stable-field-name") || "",
+      e.getAttribute("data-testid") || "",
+      labelText(e),
+    ].map(normCardHint).filter(Boolean);
+    if (!rawHints.length) return false;
+    for (const h of rawHints) {
+      if (CARD_NOT_PAYMENT.test(h)) continue;
+      if (CARD_FIELD_SIGNAL.test(h)) return true;
+    }
+    if (rawHints.some((h) => !CARD_NOT_PAYMENT.test(h) && GENERIC_EXPIRY_SIGNAL.test(h))) {
+      const f = formOf(e);
+      if (f && f.querySelector("input[autocomplete*='cc-'],input[name*='card' i],input[id*='card' i],input[name*='cvv' i],input[name*='cvc' i]")) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function looksLikeCardNumber(raw) {
+    if (typeof raw !== "string") return false;
+    const s = raw.trim();
+    if (!s || !/^[0-9][0-9\s-]{11,24}[0-9]$/.test(s)) return false;
+    const digits = s.replace(/\D/g, "");
+    if (digits.length < 13 || digits.length > 19) return false;
+    let sum = 0, alt = false;
+    for (let i = digits.length - 1; i >= 0; i--) {
+      let d = digits.charCodeAt(i) - 48;
+      if (alt) { d *= 2; if (d > 9) d -= 9; }
+      sum += d;
+      alt = !alt;
+    }
+    return sum % 10 === 0;
+  }
   function states(e, r) {
     const out = [];
     if (e.disabled || e.getAttribute("aria-disabled") === "true") out.push("disabled");
@@ -126,13 +182,14 @@ export const PAGE_SCRIPT = String.raw`
     const active = e.getRootNode().activeElement || document.activeElement;
     if (active === e) out.push("focused");
     if (isPassword(e)) out.push("password");
+    if (isCard(e)) out.push("card");
     return out;
   }
   function value(e, r) {
-    if (isPassword(e)) return e.value ? "(hidden)" : "";
+    if (isPassword(e) || isCard(e)) return (e.value || (e.isContentEditable && e.innerText)) ? "(hidden)" : "";
     if (e.tagName === "SELECT") return clean(Array.from(e.selectedOptions).map((o) => o.textContent).join(", "), 120);
-    if (e.tagName === "INPUT" || e.tagName === "TEXTAREA") { const ty = (e.getAttribute("type") || "").toLowerCase(); if (["checkbox","radio","button","submit","reset","image","file"].includes(ty)) return ty === "file" && e.files && e.files.length ? Array.from(e.files).map((f) => f.name).join(", ") : ""; return clean(e.value, 200); }
-    if (r === "textbox" && e.isContentEditable) return clean(e.innerText, 200);
+    if (e.tagName === "INPUT" || e.tagName === "TEXTAREA") { const ty = (e.getAttribute("type") || "").toLowerCase(); if (["checkbox","radio","button","submit","reset","image","file"].includes(ty)) return ty === "file" && e.files && e.files.length ? Array.from(e.files).map((f) => f.name).join(", ") : ""; return looksLikeCardNumber(e.value) ? "(hidden)" : clean(e.value, 200); }
+    if (r === "textbox" && e.isContentEditable) return looksLikeCardNumber(e.innerText) ? "(hidden)" : clean(e.innerText, 200);
     if (r === "slider" || r === "spinbutton" || r === "progressbar") return clean(e.getAttribute("aria-valuenow") || e.value || "", 40);
     return "";
   }
@@ -321,7 +378,7 @@ export const PAGE_SCRIPT = String.raw`
       const t = e.tagName, ty = (e.getAttribute("type") || "").toLowerCase(), r = role(e) || "";
       if (t === "INPUT" && /^(hidden|submit|button|image|reset|file)$/.test(ty)) continue;
       let label = name(e, r), v;
-      if (isPassword(e) || SECRET.test(e.getAttribute("autocomplete") || "") || SECRET.test(e.getAttribute("name") || "")) v = e.value ? "•••" : "";
+      if (isPassword(e) || isCard(e) || SECRET.test(e.getAttribute("autocomplete") || "") || SECRET.test(e.getAttribute("name") || "") || looksLikeCardNumber(e.value || (e.isContentEditable ? e.innerText : ""))) v = (e.value || (e.isContentEditable && e.innerText)) ? "•••" : "";
       else if (r === "checkbox" || r === "radio" || r === "switch") {
         if (!(t === "INPUT" ? e.checked : e.getAttribute("aria-checked") === "true")) continue;
         const g = e.closest("[role=radiogroup],[role=group],[role=listitem],fieldset");
@@ -374,7 +431,7 @@ export const PAGE_SCRIPT = String.raw`
     const fields = editable ? fieldsNear(e) : [];
     return Object.assign({ tag: e.tagName.toLowerCase(), editable, singleLine: e.tagName === "INPUT" && editable, inForm: !!f }, ty ? { type: ty } : {}, formFacts(f), action ? { action: clean(action, 80) } : {}, fields.length ? { fields } : {});
   }
-  globalThis.__feynest = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)), clickInfo: (ref) => clickInfo(el(ref)), clickAt, focusInfo };
+  globalThis.__feynest = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), focusedIsCard: () => document.hasFocus() && !!focused() && isCard(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isCard: (ref) => { const e = control(el(ref)); return !!e && isCard(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)), clickInfo: (ref) => clickInfo(el(ref)), clickAt, focusInfo };
   return true;
 })()
 `;

@@ -36,6 +36,8 @@ import { saveWorkdeskMedia } from "./workdesk-media";
 import AdmZip from "adm-zip";
 import os from "os";
 import { fileURLToPath, pathToFileURL } from "url";
+import { AgentApiKeyStore } from "./agent-api-key-store";
+import { backupUnencryptedCookiesBeforeEncryption } from "./cookie-encryption-backup";
 import { PtyManager, OutputBatcher, type PtyCreateOptions } from "./pty-manager";
 import { AgentActivityTracker } from "./agent-activity";
 import { AgentSleeper } from "./agent-sleep";
@@ -63,6 +65,8 @@ import {
 } from "./browser-profile-import";
 import { stageChromeLocalStorage } from "./browser-site-storage-import";
 import { syncChromeProfiles } from "./browser-profile-sync";
+import { BrowserLocalSignInStore, LocalSignInTracker } from "./browser-local-signins";
+import { isLoginCookieName, siteKeyForHost } from "../shared/browser-local-signins";
 import { ChromeLoginWatch, openInChromeProfile } from "./chrome-login-watch";
 import {
   CHROME_AUTO_SYNC_EVERY_MS,
@@ -134,7 +138,7 @@ import { sendToWindow } from "./window-events";
 import { detectCli, isCliRunningUnder } from "./process-detector";
 import { ensureCliLauncher } from "./cli-launchers";
 import { getAgentShimDir, getTerminalExtraPathEntries } from "./agent-shims";
-import { findBridgeConnector, prepareBridgeLaunch } from "./agent-launch";
+import { findBridgeConnector, prepareBridgeLaunch, resolveBridgeExecPath } from "./agent-launch";
 import { MemoryStore } from "./memory-store";
 import { createMemoryEngine, loadMemoryEngineConfig } from "./memory-engine";
 import { BuiltinMemoryEngine } from "./memory-search/client";
@@ -516,6 +520,27 @@ if (isDev) {
   // browser profiles, cookies or locks with the dev app the person uses.
   const own = process.env.FEYNEST_DEV_USER_DATA;
   app.setPath("userData", own && path.isAbsolute(own) ? own : path.join(app.getPath("appData"), "feynest-dev"));
+  // Dev tests often isolate ~/.feynest-dev by setting a throwaway HOME that has
+  // no ~/Library/Keychains. Without --use-mock-keychain, macOS blocks the main
+  // thread with a modal "Keychain Not Found: feynest Key" alert. Never enabled
+  // in packaged builds.
+  if (
+    process.platform === "darwin" &&
+    !fs.existsSync(path.join(os.homedir(), "Library", "Keychains"))
+  ) {
+    app.commandLine.appendSwitch("use-mock-keychain");
+  }
+}
+
+// One-time pre-migration backup of unencrypted Cookies databases before
+// Chromium opens any partition with EnableCookieEncryption enabled.
+try {
+  const backup = backupUnencryptedCookiesBeforeEncryption(app.getPath("userData"));
+  if (!backup.alreadyDone && backup.backedUp.length > 0) {
+    console.info(`[cookie-backup] backed up ${backup.backedUp.length} cookie database(s) before encryption`);
+  }
+} catch (error) {
+  console.warn("[cookie-backup] pre-encryption backup skipped:", error);
 }
 
 // Capture main / renderer / GPU process crashes into local minidumps. Required
@@ -864,6 +889,14 @@ const harnessProfileStore = new HarnessProfileStore(
     decrypt: (base64) => safeStorage.decryptString(Buffer.from(base64, "base64")),
   },
 );
+const agentApiKeyStore = new AgentApiKeyStore({
+  filePath: path.join(FEYNEST_DIR, "agent-api-key.enc"),
+  crypto: {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plaintext) => safeStorage.encryptString(plaintext),
+    decrypt: (ciphertext) => safeStorage.decryptString(ciphertext),
+  },
+});
 const modelDiscoveryService = new ModelDiscoveryService();
 
 /**
@@ -1116,10 +1149,11 @@ const chatEngine = new ChatEngine({
       const serverPath = getFeynestBridgeCliPath();
       const acpMcpServers: AcpMcpServer[] = [];
       if (serverPath && fs.existsSync(serverPath)) {
+        const connectorPath = findBridgeConnector(serverPath, loginEnv);
         const bridge = makeBridgeDescriptor({
-          execPath: process.execPath,
+          execPath: connectorPath ? process.execPath : resolveBridgeExecPath(process.execPath, loginEnv),
           serverPath,
-          connectorPath: findBridgeConnector(serverPath, loginEnv),
+          connectorPath,
           terminalId,
           portFile: PORT_FILE,
           terminalToken: terminalCredentials.tokenFor(terminalId),
@@ -2855,6 +2889,40 @@ function guestObserverPreloadPath(): string {
  * for a given name, so the session resolved here is object-identical to the one
  * the guest ends up running on.
  */
+const browserLocalSignIns = new BrowserLocalSignInStore(
+  path.join(FEYNEST_DIR, "browser-local-signins.json"),
+);
+const localSignInTracker = new LocalSignInTracker(browserLocalSignIns);
+const watchedLocalSignInSessions = new WeakSet<Electron.Session>();
+
+function installLocalSignInCookieWatch(guestSession: Electron.Session, identityId: string): void {
+  if (watchedLocalSignInSessions.has(guestSession)) return;
+  watchedLocalSignInSessions.add(guestSession);
+  guestSession.cookies.on("changed", (_event, cookie, cause, removed) => {
+    if (localSignInTracker.isSyncing(identityId)) return;
+    if (!removed) {
+      localSignInTracker.handleCookieChange(identityId, cookie, cause, false);
+      return;
+    }
+    const site = cookie.domain ? siteKeyForHost(cookie.domain) : null;
+    if (!site || !browserLocalSignIns.has(identityId, site) || !isLoginCookieName(cookie.name)) {
+      return;
+    }
+    // Check whether any login cookies remain for this site; if none, the user
+    // signed out and Chrome sync can resume for it.
+    void guestSession.cookies.get({})
+      .then((all) => {
+        const remaining = all.filter(
+          (c) => c.domain && siteKeyForHost(c.domain) === site && isLoginCookieName(c.name),
+        ).length;
+        localSignInTracker.handleCookieChange(identityId, cookie, cause, true, {
+          remainingLoginCookiesForSite: remaining,
+        });
+      })
+      .catch(() => {});
+  });
+}
+
 function rememberGuestPartition(partition: unknown): void {
   const identityId = identityIdFromPartition(partition);
   if (!identityId || typeof partition !== "string") return;
@@ -2866,6 +2934,7 @@ function rememberGuestPartition(partition: unknown): void {
   guestSessionProfiles.set(guestSession, identityId);
   installGuestDownloads(guestSession);
   presentSessionAsChrome(guestSession);
+  installLocalSignInCookieWatch(guestSession, identityId);
 }
 
 /**
@@ -6387,6 +6456,7 @@ function setupIpc() {
       // that is not a valid identity partition.
       const validIdentityId = identityIdFromPartition(partitionName)!;
       await eraseIdentitySessionData(validIdentityId);
+      browserLocalSignIns.clearIdentity(validIdentityId);
       // Only after the clear succeeds. A directory removed while its data is
       // still live would be the one failure worse than the orphan: the profile
       // gone from the list with its cookies still on disk.
@@ -6408,6 +6478,7 @@ function setupIpc() {
     // opened it this run, and resolving its session would recreate the very
     // directory this is removing.
     const { identityId } = validateOrphanPartitionEraseRequest(input);
+    browserLocalSignIns.clearIdentity(identityId);
     return { identityId, directory: browserPartitionStore.erase(identityId) };
   });
 
@@ -6480,8 +6551,58 @@ function setupIpc() {
             flushStorageData: async () => target.flushStorageData(),
           };
         },
+        getProtectedSites: (identityId) => browserLocalSignIns.protectedSitesFor(identityId),
+        onSyncStart: (identityId) => localSignInTracker.beginSync(identityId),
+        onSyncEnd: (identityId) => localSignInTracker.endSync(identityId),
       }),
     );
+    chromeSyncQueue = run.catch(() => undefined);
+    return run;
+  });
+
+  ipcMain.handle("browser-profile-sync:local-signins", (event) => {
+    if (!isMainWindowSender(event)) throw new Error("Only Feynest's window can list local sign-ins");
+    return browserLocalSignIns.listAll();
+  });
+
+  ipcMain.handle("browser-profile-sync:use-chrome-login", (event, input: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("Only Feynest's window can change login sync");
+    const rec = (input ?? {}) as Record<string, unknown>;
+    if (!isValidBrowserIdentityId(rec.identityId) || typeof rec.site !== "string" || !rec.site.trim()) {
+      throw new Error("Invalid profile or site");
+    }
+    const identityId = rec.identityId;
+    const site = rec.site.trim();
+    const run = chromeSyncQueue.then(async () => {
+      const sourceProfileId = chromeSourceByIdentity.get(identityId);
+      if (!sourceProfileId) {
+        const cleared = browserLocalSignIns.clear(identityId, site);
+        return { cleared, synced: false };
+      }
+      const siteNormalized = siteKeyForHost(site) ?? site.toLowerCase();
+      const batch = await syncChromeProfiles([{ identityId, sourceProfileId }], {
+        fromPartition: (partitionName) => {
+          const target = session.fromPartition(partitionName);
+          return {
+            cookies: target.cookies,
+            flushStorageData: async () => target.flushStorageData(),
+          };
+        },
+        getProtectedSites: (id) => {
+          const protectedSet = browserLocalSignIns.protectedSitesFor(id);
+          if (id === identityId) protectedSet.delete(siteNormalized);
+          return protectedSet;
+        },
+        onSyncStart: (id) => localSignInTracker.beginSync(id),
+        onSyncEnd: (id) => localSignInTracker.endSync(id),
+      });
+      const result = batch.results[0];
+      if (result?.status === "synced") {
+        const cleared = browserLocalSignIns.clear(identityId, siteNormalized);
+        return { cleared, synced: true };
+      }
+      return { cleared: false, synced: false };
+    });
     chromeSyncQueue = run.catch(() => undefined);
     return run;
   });
@@ -7351,36 +7472,47 @@ function setupIpc() {
   ipcMain.handle(
     "agent:send",
     async (
-      _event,
+      event,
       sessionId: string,
       text: string,
       config: {
-        type: "anthropic" | "openai";
+        type: "anthropic" | "openai" | "claude-code";
         baseURL: string;
         apiKey: string;
         model: string;
+        cwd?: string;
+        resumeSessionId?: string;
       },
     ) => {
-      agentService.send(sessionId, text, config);
+      if (!isMainWindowSender(event)) throw new Error("agent:send requires the app window");
+      const resolvedKey =
+        config.apiKey?.trim() || agentApiKeyStore.getPlaintextForMain() || "";
+      agentService.send(sessionId, text, { ...config, apiKey: resolvedKey });
     },
   );
 
-  ipcMain.handle("agent:abort", (_event, sessionId: string) => {
+  ipcMain.handle("agent:abort", (event, sessionId: string) => {
+    if (!isMainWindowSender(event)) throw new Error("agent:abort requires the app window");
     agentService.abort(sessionId);
   });
 
-  ipcMain.handle("agent:clear", (_event, sessionId: string) => {
+  ipcMain.handle("agent:clear", (event, sessionId: string) => {
+    if (!isMainWindowSender(event)) throw new Error("agent:clear requires the app window");
     agentService.clearSession(sessionId);
   });
 
-  ipcMain.handle("agent:delete", (_event, sessionId: string) => {
+  ipcMain.handle("agent:delete", (event, sessionId: string) => {
+    if (!isMainWindowSender(event)) throw new Error("agent:delete requires the app window");
     agentService.deleteSession(sessionId);
   });
 
   ipcMain.handle(
     "agent:start",
-    (_event, sessionId: string, config: AgentConfig) => {
-      agentService.startClaudeCode(sessionId, config);
+    (event, sessionId: string, config: AgentConfig) => {
+      if (!isMainWindowSender(event)) throw new Error("agent:start requires the app window");
+      const resolvedKey =
+        config.apiKey?.trim() || agentApiKeyStore.getPlaintextForMain() || "";
+      agentService.startClaudeCode(sessionId, { ...config, apiKey: resolvedKey });
       const { getSlashCommandNames } =
         require("./slash-commands") as typeof import("./slash-commands");
       return { slashCommands: getSlashCommandNames(config.cwd) };
@@ -7389,34 +7521,38 @@ function setupIpc() {
 
   ipcMain.handle(
     "agent:approve",
-    (_event, sessionId: string, requestId: string) => {
+    (event, sessionId: string, requestId: string) => {
+      if (!isMainWindowSender(event)) throw new Error("agent:approve requires the app window");
       agentService.approve(sessionId, requestId);
     },
   );
 
   ipcMain.handle(
     "agent:deny",
-    (_event, sessionId: string, requestId: string, reason?: string) => {
+    (event, sessionId: string, requestId: string, reason?: string) => {
+      if (!isMainWindowSender(event)) throw new Error("agent:deny requires the app window");
       agentService.deny(sessionId, requestId, reason);
     },
   );
 
-  ipcMain.handle("secure:is-available", () =>
-    safeStorage.isEncryptionAvailable(),
-  );
-
-  ipcMain.handle("secure:encrypt", (_event, plaintext: string) => {
-    if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error("safeStorage unavailable");
-    }
-    return safeStorage.encryptString(plaintext).toString("base64");
+  // Scoped main-process storage for the legacy Agent Bubble API key.
+  // Replaces broad `secure:encrypt` / `secure:decrypt` IPC: plaintext never
+  // travels back to the renderer.
+  ipcMain.handle("agent-key:status", (event) => {
+    if (!isMainWindowSender(event)) throw new Error("agent-key:status requires the app window");
+    return agentApiKeyStore.status();
   });
 
-  ipcMain.handle("secure:decrypt", (_event, base64: string) => {
-    if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error("safeStorage unavailable");
-    }
-    return safeStorage.decryptString(Buffer.from(base64, "base64"));
+  ipcMain.handle("agent-key:set", (event, apiKey: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("agent-key:set requires the app window");
+    if (typeof apiKey !== "string") throw new Error("agent-key:set requires a string");
+    return agentApiKeyStore.set(apiKey);
+  });
+
+  ipcMain.handle("agent-key:migrate-legacy", (event, rawValue: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("agent-key:migrate-legacy requires the app window");
+    if (typeof rawValue !== "string") throw new Error("agent-key:migrate-legacy requires a string");
+    return agentApiKeyStore.migrateLegacy(rawValue);
   });
 
   // Multi-Account Sign-ins & centralized QuotaHub (T-105).
@@ -8292,12 +8428,26 @@ app.whenReady().then(async () => {
         if (isSafeExternalUrl(url)) openSignInOutside(contents, url);
         return true;
       };
+      const noteGuestLoginNav = (url: string): void => {
+        const identityId = guestSessionProfiles.get(contents.session);
+        if (identityId) localSignInTracker.noteNavigation(identityId, url);
+      };
       contents.on("will-navigate", (event, url) => {
-        if (redirectAuthToSystemBrowser(url)) event.preventDefault();
+        if (redirectAuthToSystemBrowser(url)) {
+          event.preventDefault();
+          return;
+        }
+        noteGuestLoginNav(url);
       });
       contents.on("will-redirect", (event, url) => {
-        if (redirectAuthToSystemBrowser(url)) event.preventDefault();
+        if (redirectAuthToSystemBrowser(url)) {
+          event.preventDefault();
+          return;
+        }
+        noteGuestLoginNav(url);
       });
+      contents.on("did-navigate", (_event, url) => noteGuestLoginNav(url));
+      contents.on("did-navigate-in-page", (_event, url) => noteGuestLoginNav(url));
       // Some sites open sign-in in a popup rather than a top-level
       // redirect — this needs the same auth-domain check, or those
       // popups silently land in the user's real browser with no

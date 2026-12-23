@@ -31,10 +31,15 @@ import {
   type IdentityImportSession,
 } from "./browser-profile-import";
 import { partitionForBrowserIdentity } from "../shared/browser-profile-import";
+import { matchProtectedSite } from "../shared/browser-local-signins";
 import type { ChromeSyncRequest, ChromeSyncResult } from "../shared/browser-profile-sync";
 
 export interface ChromeSyncDeps extends BrowserProfileImportDeps {
   fromPartition: (partitionName: string) => Pick<IdentityImportSession, "cookies" | "flushStorageData">;
+  /** Sites signed in inside Feynest for a profile; skipped during Chrome sync. */
+  getProtectedSites?: (identityId: string) => ReadonlySet<string>;
+  onSyncStart?: (identityId: string) => void;
+  onSyncEnd?: (identityId: string) => void;
 }
 
 export async function syncChromeProfiles(
@@ -50,13 +55,19 @@ export async function syncChromeProfiles(
 
   const results: ChromeSyncResult[] = [];
   for (const request of requests) {
+    deps.onSyncStart?.(request.identityId);
     try {
       const target = deps.fromPartition(partitionForBrowserIdentity(request.identityId));
+      const protectedSites = deps.getProtectedSites?.(request.identityId);
       const counts = await importChromeProfileCookies(request.sourceProfileId, target.cookies, {
         ...deps,
         readChromeSafeStoragePassword: readOnce,
         // A sync reads a copy, so Chrome may stay open.
         isChromeRunning: async () => false,
+        shouldSkipHost:
+          protectedSites && protectedSites.size > 0
+            ? (hostKey) => matchProtectedSite(hostKey, protectedSites)
+            : undefined,
       });
       await target.cookies.flushStore?.();
       await target.flushStorageData();
@@ -66,6 +77,9 @@ export async function syncChromeProfiles(
         cookies: counts.importedCookies,
         skipped: counts.skippedCookies,
         failed: counts.failedCookies,
+        ...(counts.protectedSites && counts.protectedSites.length > 0
+          ? { protectedSites: counts.protectedSites }
+          : {}),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -77,6 +91,8 @@ export async function syncChromeProfiles(
         }
         break;
       }
+    } finally {
+      deps.onSyncEnd?.(request.identityId);
     }
   }
   return { results, chromeRunning: isRunning };

@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
-import { Dropdown, Switch } from "./ui/parts";
+import { Button, Dropdown, Switch } from "./ui/parts";
 import { useLocaleStore } from "../stores/localeStore";
 import { useThemeStore } from "../stores/themeStore";
 import { AGENT_SLEEP_CHOICES, usePreferencesStore } from "../stores/preferencesStore";
@@ -861,6 +861,10 @@ export function SettingsModal({ onClose }: Props) {
     minimumContrastRatio,
     setMinimumContrastRatio,
     agentConfig,
+    apiKeyConfigured,
+    apiKeyMaskedHint,
+    saveAgentApiKey,
+    clearAgentApiKey,
     patchAgentConfig,
     setAgentConfig,
     newAgentMode,
@@ -871,6 +875,8 @@ export function SettingsModal({ onClose }: Props) {
     setAgentSleep,
   } = usePreferencesStore();
   const [fontSizeDraft, setFontSizeDraft] = useState(terminalFontSize);
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [savingApiKey, setSavingApiKey] = useState(false);
   const { shortcuts, setShortcut, resetAll } = useShortcutStore();
   const [downloadedFonts, setDownloadedFonts] = useState<Set<string>>(
     new Set(),
@@ -1832,6 +1838,7 @@ export function SettingsModal({ onClose }: Props) {
                       <ProviderDropdown
                         value={agentConfig.id}
                         onChange={(presetId) => {
+                          if (presetId === agentConfig.id) return;
                           const preset = getPreset(presetId);
                           if (preset) {
                             setAgentConfig({
@@ -1839,10 +1846,7 @@ export function SettingsModal({ onClose }: Props) {
                               name: preset.name,
                               type: preset.type,
                               baseURL: preset.baseURL,
-                              apiKey:
-                                agentConfig.id === preset.id
-                                  ? agentConfig.apiKey
-                                  : "",
+                              apiKey: "",
                               model: preset.defaultModel,
                             });
                           }
@@ -1869,14 +1873,47 @@ export function SettingsModal({ onClose }: Props) {
                       />
                     </SettingsRow>
                     <SettingsRow label={t.agent_api_key}>
-                      <TextInput
-                        type="password"
-                        value={agentConfig.apiKey}
-                        onChange={(v) => patchAgentConfig({ apiKey: v })}
-                        placeholder={
-                          getPreset(agentConfig.id)?.keyPlaceholder ?? "..."
-                        }
-                      />
+                      <div className="flex items-center gap-2 w-full">
+                        <div className="flex-1 min-w-0">
+                          <TextInput
+                            type="password"
+                            value={apiKeyDraft}
+                            onChange={setApiKeyDraft}
+                            placeholder={
+                              apiKeyConfigured
+                                ? `Saved (${apiKeyMaskedHint ?? "••••"})`
+                                : (getPreset(agentConfig.id)?.keyPlaceholder ?? "...")
+                            }
+                          />
+                        </div>
+                        {apiKeyDraft.trim().length > 0 && (
+                          <Button
+                            size="sm"
+                            tone="primary"
+                            busy={savingApiKey}
+                            onClick={async () => {
+                              setSavingApiKey(true);
+                              try {
+                                await saveAgentApiKey(apiKeyDraft.trim());
+                                setApiKeyDraft("");
+                              } finally {
+                                setSavingApiKey(false);
+                              }
+                            }}
+                          >
+                            Save
+                          </Button>
+                        )}
+                        {apiKeyConfigured && !apiKeyDraft.trim() && (
+                          <Button
+                            size="sm"
+                            tone="quiet"
+                            onClick={() => void clearAgentApiKey()}
+                          >
+                            Clear
+                          </Button>
+                        )}
+                      </div>
                     </SettingsRow>
                     <SettingsRow label={t.agent_model}>
                       <TextInput

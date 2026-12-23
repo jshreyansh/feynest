@@ -13,7 +13,15 @@ export interface ChromeSyncRequest {
 }
 
 export type ChromeSyncResult =
-  | { identityId: string; status: "synced"; cookies: number; skipped: number; failed: number }
+  | {
+      identityId: string;
+      status: "synced";
+      cookies: number;
+      skipped: number;
+      failed: number;
+      /** Sites left alone because the user signed in to them inside Feynest. */
+      protectedSites?: string[];
+    }
   | {
       identityId: string;
       status: "failed";

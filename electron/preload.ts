@@ -1069,6 +1069,15 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.on("browser-profile-sync:due", listener);
       return () => ipcRenderer.removeListener("browser-profile-sync:due", listener);
     },
+    listLocalSignIns: () =>
+      ipcRenderer.invoke("browser-profile-sync:local-signins") as Promise<
+        Record<string, import("../shared/browser-local-signins").LocalSignInEntry[]>
+      >,
+    useChromeLogin: (input: { identityId: string; site: string }) =>
+      ipcRenderer.invoke("browser-profile-sync:use-chrome-login", input) as Promise<{
+        cleared: boolean;
+        synced: boolean;
+      }>,
   },
   fs: {
     listDir: (dirPath: string) =>
@@ -1458,13 +1467,13 @@ contextBridge.exposeInMainWorld("feynest", {
       return () => ipcRenderer.removeListener("mobile:changed", listener);
     },
   },
-  secure: {
-    isAvailable: (): Promise<boolean> =>
-      ipcRenderer.invoke("secure:is-available"),
-    encrypt: (plaintext: string): Promise<string> =>
-      ipcRenderer.invoke("secure:encrypt", plaintext),
-    decrypt: (base64: string): Promise<string> =>
-      ipcRenderer.invoke("secure:decrypt", base64),
+  agentKey: {
+    status: (): Promise<{ available: boolean; hasKey: boolean; maskedHint: string | null }> =>
+      ipcRenderer.invoke("agent-key:status"),
+    set: (apiKey: string): Promise<{ available: boolean; hasKey: boolean; maskedHint: string | null }> =>
+      ipcRenderer.invoke("agent-key:set", apiKey),
+    migrateLegacy: (rawValue: string): Promise<{ available: boolean; hasKey: boolean; maskedHint: string | null }> =>
+      ipcRenderer.invoke("agent-key:migrate-legacy", rawValue),
   },
   agent: {
     start: (

@@ -70,6 +70,39 @@ const VERSION_TIMEOUT_MS = 5_000;
 /** Set to 1 to give agents the Node bridge even where the native connector is. */
 export const BRIDGE_NODE_ENV = "FEYNEST_BRIDGE_NODE";
 
+const PACKAGED_MAC_ELECTRON = /\.app\/Contents\/MacOS\//;
+
+/**
+ * When packaged macOS builds disable Electron's RunAsNode fuse, the packaged
+ * Feynest binary cannot execute `feynest-bridge.js` as Node. If a caller
+ * explicitly disables the native `feynest-mcp` connector (`FEYNEST_BRIDGE_NODE=1`),
+ * resolve a standalone `node` binary from PATH instead.
+ */
+export function resolveBridgeExecPath(
+  execPath: string,
+  env: Record<string, string | undefined> = process.env,
+  isExecutable: (file: string) => boolean = (file) => {
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  },
+): string {
+  if (!PACKAGED_MAC_ELECTRON.test(execPath)) return execPath;
+  const dirs = [
+    ...(env.PATH ?? "").split(path.delimiter).filter(Boolean),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+  ];
+  for (const dir of dirs) {
+    const candidate = path.join(dir, "node");
+    if (isExecutable(candidate)) return candidate;
+  }
+  return execPath;
+}
+
 /**
  * The native connector built beside the bridge script (feynest-mcp, from
  * feynest-bridge/native/feynest-mcp.c), or null when it isn't there or can't
@@ -172,12 +205,15 @@ export function prepareBridgeLaunch(
     );
   }
 
+  const mergedEnv = { ...process.env, ...options.inheritedEnv };
+  const connectorPath = options.connectorPath !== undefined
+    ? options.connectorPath
+    : findBridgeConnector(options.serverPath, mergedEnv);
+  const rawExecPath = options.execPath ?? process.execPath;
   const bridge = makeBridgeDescriptor({
-    execPath: options.execPath ?? process.execPath,
+    execPath: connectorPath ? rawExecPath : resolveBridgeExecPath(rawExecPath, mergedEnv),
     serverPath: options.serverPath,
-    connectorPath: options.connectorPath !== undefined
-      ? options.connectorPath
-      : findBridgeConnector(options.serverPath, { ...process.env, ...options.inheritedEnv }),
+    connectorPath,
     terminalId: options.terminalId,
     portFile: options.portFile,
     ...(options.terminalToken ? { terminalToken: options.terminalToken } : {}),

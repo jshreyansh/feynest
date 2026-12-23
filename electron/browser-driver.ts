@@ -416,6 +416,17 @@ export class PageDriver {
     const frameId = this.focusPending;
     this.focusPending = null;
     if (!frameId) return;
+    if (frameId === "__any__") {
+      const frames = [...(await this.frameMap()).keys()];
+      const until = Date.now() + 180;
+      while (Date.now() < until) {
+        for (const id of frames) {
+          if (await this.evalIn(id, "document.hasFocus()").catch(() => false)) return;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return;
+    }
     const until = Date.now() + 1000;
     while (Date.now() < until) {
       const has = await this.evalIn(frameId, "document.hasFocus()").catch(() => true);
@@ -499,6 +510,16 @@ export class PageDriver {
     return false;
   }
 
+  /** Whether the element with the keyboard, in whichever frame has it, is a payment card field. */
+  async focusIsCard(): Promise<boolean> {
+    await this.init();
+    await this.settleFocus();
+    for (const frameId of (await this.frameMap()).keys()) {
+      if (await this.evalIn(frameId, "__feynest.focusedIsCard()").catch(() => false)) return true;
+    }
+    return false;
+  }
+
   async mouse(x: number, y: number, opts: { button?: "left" | "right" | "middle"; count?: number; modifiers?: number } = {}): Promise<void> {
     const button = opts.button ?? "left";
     const count = Math.max(1, Math.min(3, opts.count ?? 1));
@@ -507,10 +528,17 @@ export class PageDriver {
       await this.input("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, clickCount: i, buttons: 1, modifiers: opts.modifiers ?? 0 });
       await this.input("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, clickCount: i, buttons: 0, modifiers: opts.modifiers ?? 0 });
     }
-    // A click on something pointed at inside a frame: the next keys wait for that frame's focus.
+    // A click on something pointed at inside a frame (or a coordinate click when
+    // child frames exist): the next keys wait for focus to settle in the target frame.
     const pointed = this.pointedFrame;
     this.pointedFrame = null;
-    this.focusPending = pointed && pointed !== this.rootFrameId ? pointed : null;
+    if (pointed && pointed !== this.rootFrameId) {
+      this.focusPending = pointed;
+    } else if (!pointed && this.frames.size > 1) {
+      this.focusPending = "__any__";
+    } else {
+      this.focusPending = null;
+    }
   }
 
   async hover(x: number, y: number): Promise<void> {
@@ -576,6 +604,9 @@ export class PageDriver {
         await this.input("Input.dispatchKeyEvent", ev);
         if (ev.type === "keyUp") down.delete(ev.code || ev.key);
         else down.set(ev.code || ev.key, ev);
+      }
+      if (events.some((ev) => ev.key === "Tab" || ev.code === "Tab") && this.frames.size > 1) {
+        this.focusPending = "__any__";
       }
     } catch (e) {
       // Stopped mid-chord: whatever is still down (a modifier) goes up, last first.
@@ -664,6 +695,11 @@ export class PageDriver {
   async refIsPassword(qref: string): Promise<boolean> {
     const { frameId, ref } = await this.frameOfRef(qref);
     return !!(await this.evalIn(frameId, `__feynest.isPassword(${JSON.stringify(ref)})`));
+  }
+
+  async refIsCard(qref: string): Promise<boolean> {
+    const { frameId, ref } = await this.frameOfRef(qref);
+    return !!(await this.evalIn(frameId, `__feynest.isCard(${JSON.stringify(ref)})`));
   }
 
   async describe(qref: string): Promise<string> {

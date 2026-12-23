@@ -80,8 +80,10 @@ function MessageRow({ message }: { message: BubbleMessage }) {
 export function MessageList({ messages }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const agentApiKey = usePreferencesStore((s) => s.agentConfig.apiKey);
+  const apiKeyConfigured = usePreferencesStore((s) => s.apiKeyConfigured);
   const apiKeyReady = usePreferencesStore((s) => s.apiKeyReady);
   const openSettings = useSettingsModalStore((s) => s.openSettings);
+  const hasApiKey = Boolean(agentApiKey || apiKeyConfigured);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -96,7 +98,7 @@ export function MessageList({ messages }: MessageListProps) {
     <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto">
       {messages.length === 0 ? (
         <div className="flex items-center justify-center h-full px-6">
-          {!apiKeyReady ? null : agentApiKey ? (
+          {!apiKeyReady ? null : hasApiKey ? (
             <p className="tc-label text-center" style={{ color: "var(--text-muted)" }}>
               Send a message to start an agent task
             </p>

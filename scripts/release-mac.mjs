@@ -30,9 +30,13 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+const require = createRequire(import.meta.url);
+const { verifyHardenedApp } = require("./check-hardening-package.cjs");
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const OUT = path.join(ROOT, "out");
@@ -166,6 +170,11 @@ function verifySigned(app, where) {
   const info = read("codesign", ["-dv", "--verbose=2", app]) ?? "";
   if (!/Authority=Developer ID Application/.test(info)) fail(`${where}: not signed with a Developer ID.`);
   if (!/flags=0x10000\(runtime\)/.test(info)) fail(`${where}: the hardened runtime is off.`);
+  try {
+    verifyHardenedApp(app);
+  } catch (error) {
+    fail(`${where}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function verifyApp(app, where) {

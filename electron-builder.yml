@@ -78,6 +78,18 @@ asarUnpack:
 beforePack: scripts/check-curator-runtime.cjs
 afterPack: scripts/check-curator-runtime-package.cjs
 
+# Electron fuses flipped right before code signing (docs/architecture/logins-and-keys.md, Step 0):
+# - Disable RunAsNode, NodeOptions, and NodeCliInspect so no external process can
+#   run arbitrary code inside Feynest's signed Keychain identity.
+# - Enable CookieEncryption so browser partition Cookies SQLite DBs are encrypted
+#   at rest via macOS Keychain (existing cookies re-encrypt automatically on write;
+#   Feynest creates a one-time pre-encryption backup before first run).
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+
 mac:
   extraResources:
     # electron-builder excludes a source directory's root node_modules.

@@ -4,6 +4,17 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.61.1] - 2026-12-23
+
+### Security
+- **Hardened macOS Runtime & Entitlements (Step 0)**: Enabled Electron security fuses in packaged builds (`RunAsNode=false`, `EnableCookieEncryption=true`, `EnableNodeOptionsEnvironmentVariable=false`, `EnableNodeCliInspectArguments=false`), removed `allow-dyld-environment-variables` and `disable-library-validation` from macOS entitlements, enforced the native universal `feynest-mcp` binary during packaging, and verified all fuses and entitlements across the main `.app` and Helper `.app` bundles before signing and release.
+- **Encrypted Browser Cookies with Safe Migration**: Turned on Chromium cookie encryption on disk with an automatic one-time owner-only (`0700`/`0600`) backup of existing unencrypted browser cookie databases prior to opening partitions, with automatic 7-day expiry cleanup.
+- **Scoped API Key Storage (Removed Broad `secure:decrypt`)**: Replaced general-purpose renderer `secure:encrypt` / `secure:decrypt` IPC handlers with a narrow sender-validated `agent-key:*` API backed by an owner-only encrypted file (`agent-api-key.enc`), a one-time legacy migration tombstone, and explicit **Save** / **Clear** controls in **Settings** so plaintext keys never return to the renderer.
+- **Payment Card Field Masking & Blocking Everywhere**: Masked card numbers, expiry dates, and security codes (including Luhn-matching unlabelled inputs, camelCase/underscore field names, `<select autocomplete="cc-exp-*">`, and cross-origin payment frames) across `browser_snapshot`, `fieldsNear`, and DOM reads, and blocked agents from typing, pasting, or running clipboard/delete shortcuts (`Cmd+A`/`C`/`X`, `Backspace`, `Delete`) on password and payment card fields.
+
+### Added
+- **Chrome Sync "Signed in here" Protection**: Tracked sites signed in directly inside a Feynest browser profile so automatic **Sync from Chrome** runs skip those hosts instead of overwriting your Feynest session (while keeping Google, Microsoft, Apple, and Yahoo on Chrome sync), and added a **Signed in here** indicator with a **Use Chrome's login** action in **Identity Manager**.
+
 ## [0.61.0] - 2026-12-22
 
 ### Added

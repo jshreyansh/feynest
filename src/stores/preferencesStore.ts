@@ -88,6 +88,8 @@ interface PreferencesStore {
 
   agentConfig: AgentProviderConfig;
   apiKeyReady: boolean;
+  apiKeyConfigured: boolean;
+  apiKeyMaskedHint: string | null;
 
   /**
    * Per-id flag bag for capability discovery cues. A cue is "seen" once
@@ -170,6 +172,8 @@ interface PreferencesStore {
   setCli: (type: TerminalType, config: CliCommandConfig | null) => void;
   setAgentConfig: (config: AgentProviderConfig) => void;
   patchAgentConfig: (patch: Partial<AgentProviderConfig>) => void;
+  saveAgentApiKey: (apiKey: string) => Promise<void>;
+  clearAgentApiKey: () => Promise<void>;
   setDefaultTerminalSize: (size: StoredTerminalSize | null) => void;
   markHintSeen: (hintId: string) => void;
   declineInstructions: (projectPath: string) => void;
@@ -547,67 +551,73 @@ function loadPreferences(): SavedPrefs {
 function savePreferences(state: SavedPrefs) {
   const stripped = { ...state, agentConfig: { ...state.agentConfig, apiKey: "" } };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(stripped));
-  void saveApiKeySecure(state.agentConfig.apiKey);
 }
 
-async function saveApiKeySecure(apiKey: string): Promise<void> {
-  if (!apiKey) {
-    localStorage.removeItem(SECURE_API_KEY_STORAGE_KEY);
+async function saveApiKeyToMain(apiKey: string): Promise<void> {
+  if (!window.feynest?.agentKey) {
+    usePreferencesStore.setState({
+      apiKeyConfigured: Boolean(apiKey.trim()),
+      apiKeyMaskedHint: apiKey.trim() ? "••••" : null,
+    });
     return;
   }
-  if (!window.feynest?.secure) {
-    localStorage.setItem(SECURE_API_KEY_STORAGE_KEY, PLAINTEXT_FALLBACK_PREFIX + apiKey);
-    return;
-  }
-  try {
-    const encrypted = await window.feynest.secure.encrypt(apiKey);
-    localStorage.setItem(SECURE_API_KEY_STORAGE_KEY, encrypted);
-  } catch {
-    localStorage.setItem(SECURE_API_KEY_STORAGE_KEY, PLAINTEXT_FALLBACK_PREFIX + apiKey);
-  }
+  const status = await window.feynest.agentKey.set(apiKey);
+  usePreferencesStore.setState({
+    apiKeyConfigured: status.hasKey,
+    apiKeyMaskedHint: status.maskedHint,
+  });
 }
 
 export async function hydrateApiKey(): Promise<void> {
-  const { getState, setState } = usePreferencesStore;
+  const { setState } = usePreferencesStore;
 
-  if (!window.feynest?.secure) {
-    // Not in Electron — fall back to legacy plaintext
+  if (!window.feynest?.agentKey) {
     const legacyKey = readLegacyApiKey();
     if (legacyKey) {
-      getState().patchAgentConfig({ apiKey: legacyKey });
+      setState({
+        apiKeyConfigured: true,
+        apiKeyMaskedHint: "••••",
+      });
     }
     setState({ apiKeyReady: true });
     return;
   }
 
   try {
-    const secureValue = localStorage.getItem(SECURE_API_KEY_STORAGE_KEY);
-    if (secureValue) {
-      let apiKey: string;
-      if (secureValue.startsWith(PLAINTEXT_FALLBACK_PREFIX)) {
-        apiKey = secureValue.slice(PLAINTEXT_FALLBACK_PREFIX.length);
-        // Attempt upgrade to encrypted now that we're running
-        try {
-          const encrypted = await window.feynest.secure.encrypt(apiKey);
-          localStorage.setItem(SECURE_API_KEY_STORAGE_KEY, encrypted);
-        } catch { /* keep plaintext fallback */ }
-      } else {
-        apiKey = await window.feynest.secure.decrypt(secureValue);
-      }
-      if (apiKey) {
-        getState().patchAgentConfig({ apiKey });
-      }
-      setState({ apiKeyReady: true });
+    const legacySecure = localStorage.getItem(SECURE_API_KEY_STORAGE_KEY);
+    if (legacySecure) {
+      const status = await window.feynest.agentKey.migrateLegacy(legacySecure);
+      // Only remove legacy storage once migration succeeded in main.
+      localStorage.removeItem(SECURE_API_KEY_STORAGE_KEY);
+      setState({
+        apiKeyConfigured: status.hasKey,
+        apiKeyMaskedHint: status.maskedHint,
+        apiKeyReady: true,
+      });
       return;
     }
 
-    const legacyKey = readLegacyApiKey();
-    if (legacyKey) {
-      getState().patchAgentConfig({ apiKey: legacyKey });
+    const legacyPlain = readLegacyApiKey();
+    if (legacyPlain) {
+      const status = await window.feynest.agentKey.migrateLegacy(PLAINTEXT_FALLBACK_PREFIX + legacyPlain);
+      savePreferences(getSaveState(usePreferencesStore.getState()));
+      setState({
+        apiKeyConfigured: status.hasKey,
+        apiKeyMaskedHint: status.maskedHint,
+        apiKeyReady: true,
+      });
+      return;
     }
-  } catch {
-    // Decryption or parse failure — discard corrupted data
-    localStorage.removeItem(SECURE_API_KEY_STORAGE_KEY);
+
+    // Close one-time migration permanently when no legacy key exists.
+    const status = await window.feynest.agentKey.migrateLegacy("");
+    setState({
+      apiKeyConfigured: status.hasKey,
+      apiKeyMaskedHint: status.maskedHint,
+    });
+  } catch (error) {
+    // Do NOT delete legacy localStorage on transient failures (e.g. locked keychain).
+    console.warn("[preferences] agent API key hydration failed", error);
   }
 
   setState({ apiKeyReady: true });
@@ -698,6 +708,8 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
   defaultTerminalSize: initialPrefs.defaultTerminalSize,
   agentConfig: initialPrefs.agentConfig,
   apiKeyReady: false,
+  apiKeyConfigured: false,
+  apiKeyMaskedHint: null,
   seenHints: initialPrefs.seenHints,
   instructionsDeclined: initialPrefs.instructionsDeclined,
   agentApprovals: initialPrefs.agentApprovals,
@@ -884,14 +896,36 @@ export const usePreferencesStore = create<PreferencesStore>((set, get) => ({
     savePreferences(getSaveState({ ...get(), cliCommands: current }));
   },
   setAgentConfig: (config) => {
-    set({ agentConfig: config });
-    savePreferences(getSaveState({ ...get(), agentConfig: config }));
+    const sanitized = { ...config, apiKey: "" };
+    set({ agentConfig: sanitized });
+    savePreferences(getSaveState({ ...get(), agentConfig: sanitized }));
+    void saveApiKeyToMain(config.apiKey).catch((err) =>
+      console.warn("[preferences] could not update agent API key", err),
+    );
   },
   patchAgentConfig: (patch) => {
     const current = get().agentConfig;
-    const updated = { ...current, ...patch };
+    const { apiKey, ...rest } = patch;
+    const updated = { ...current, ...rest, apiKey: "" };
     set({ agentConfig: updated });
     savePreferences(getSaveState({ ...get(), agentConfig: updated }));
+    if (apiKey !== undefined) {
+      void saveApiKeyToMain(apiKey).catch((err) =>
+        console.warn("[preferences] could not update agent API key", err),
+      );
+    }
+  },
+  saveAgentApiKey: async (apiKey) => {
+    const updated = { ...get().agentConfig, apiKey: "" };
+    set({ agentConfig: updated });
+    savePreferences(getSaveState({ ...get(), agentConfig: updated }));
+    await saveApiKeyToMain(apiKey);
+  },
+  clearAgentApiKey: async () => {
+    const updated = { ...get().agentConfig, apiKey: "" };
+    set({ agentConfig: updated });
+    savePreferences(getSaveState({ ...get(), agentConfig: updated }));
+    await saveApiKeyToMain("");
   },
   setDefaultTerminalSize: (size) => {
     const sanitized = size === null ? null : sanitizeStoredTerminalSize(size);

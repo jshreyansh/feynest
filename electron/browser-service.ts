@@ -11,7 +11,7 @@
  * long as it keeps acting (a lease). The person always wins: their own click or
  * key on the page pauses agents there, and Stop on the tile keeps them off.
  */
-import { MAX_STEPS, isReadOnlyStep, typesCharacter, type ActStep, type Target } from "../shared/browser-act";
+import { MAX_STEPS, isReadOnlyStep, touchesFieldValue, type ActStep, type Target } from "../shared/browser-act";
 import {
   READ_ONLY_BROWSER_ACTIONS,
   capabilityForBrowserAction,
@@ -88,7 +88,7 @@ export type Driver = Pick<
   | "snapshot" | "find" | "screenshot" | "readText" | "waitFor" | "handleDialog" | "pointOf" | "pointFromShot" | "mouse" | "hover" | "drag" | "wheel"
   | "press" | "typeKeys" | "insertText" | "viewportCenter" | "drawable" | "refIsPassword" | "refIsEditable" | "describe" | "clearField" | "selectOptions" | "isChecked" | "setFiles"
   | "focusIsPassword" | "isOwnInput" | "checkpoint" | "dialog" | "clickInfoOf" | "clickInfoAt" | "focusInfo"
->;
+> & Partial<Pick<PageDriver, "refIsCard" | "focusIsCard">>;
 
 /**
  * Asks the person before a step that can't be undone, at the agent's level on this tile
@@ -193,9 +193,15 @@ function withClipboard<T>(run: () => Promise<T>): Promise<T> {
   return mine;
 }
 
-/** Text going where the keyboard is: refused when that's a password field, in any frame. */
+/** Text going where the keyboard is: refused when that's a password or payment card field, in any frame. */
 async function notIntoPassword(d: Driver): Promise<void> {
   if (await d.focusIsPassword()) throw new DriverError("That's a password field: the person types passwords themselves.", "password");
+  if (await d.focusIsCard?.()) throw new DriverError("That's a payment card field: the person enters card details themselves.", "card");
+}
+
+async function notIntoSensitiveRef(d: Driver, ref: string): Promise<void> {
+  if (await d.refIsPassword(ref)) throw new DriverError("That's a password field: the person types passwords themselves.", "password");
+  if (await d.refIsCard?.(ref)) throw new DriverError("That's a payment card field: the person enters card details themselves.", "card");
 }
 
 const PASTE_CHORD = process.platform === "darwin" ? "Meta+V" : "Control+V";
@@ -441,7 +447,7 @@ async function runStep(d: Driver, s: ActStep, deps: ManagedDeps, ctx: RunContext
       return;
     }
     case "fill": {
-      if (await d.refIsPassword(s.ref)) throw new DriverError("That's a password field: the person types passwords themselves.", "password");
+      await notIntoSensitiveRef(d, s.ref);
       if (!(await d.refIsEditable(s.ref))) throw new DriverError(`${await d.describe(s.ref).catch(() => s.ref)} isn't something to type into. Fill a textbox; for a spreadsheet or canvas, click it and use type.`, "not_editable");
       const at = await d.pointOf(s.ref, { enabled: true });
       await d.mouse(at.x, at.y);
@@ -452,7 +458,7 @@ async function runStep(d: Driver, s: ActStep, deps: ManagedDeps, ctx: RunContext
     }
     case "type": {
       if (s.ref) {
-        if (await d.refIsPassword(s.ref)) throw new DriverError("That's a password field: the person types passwords themselves.", "password");
+        await notIntoSensitiveRef(d, s.ref);
         const at = await d.pointOf(s.ref, { enabled: true });
         await d.mouse(at.x, at.y);
       }
@@ -472,15 +478,15 @@ async function runStep(d: Driver, s: ActStep, deps: ManagedDeps, ctx: RunContext
     }
     case "press":
       for (const k of s.keys) {
-        // A key that types a character is typing.
-        if (typesCharacter(k)) await notIntoPassword(d);
+        // Any key that types, edits, selects all, copies, or cuts is refused on password/card fields.
+        if (touchesFieldValue(k)) await notIntoPassword(d);
         if (ctx.guard && ENTERISH.test(k.trim())) await ctx.guard.key(k, await d.focusInfo().catch(() => null));
         await d.press(k);
       }
       return;
     case "paste": {
       if (s.ref) {
-        if (await d.refIsPassword(s.ref)) throw new DriverError("That's a password field: the person types passwords themselves.", "password");
+        await notIntoSensitiveRef(d, s.ref);
         const at = await d.pointOf(s.ref, { enabled: true });
         await d.mouse(at.x, at.y);
       }

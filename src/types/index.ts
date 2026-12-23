@@ -1341,6 +1341,13 @@ export interface FeynestAPI {
     }) => Promise<void>;
     /** Main says an automatic sync is due: the Mac woke, hours passed, or Chrome got a new login. */
     onSyncDue: (callback: (due: import("../../shared/browser-profile-sync").ChromeSyncDue) => void) => () => void;
+    listLocalSignIns: () => Promise<
+      Record<string, import("../../shared/browser-local-signins").LocalSignInEntry[]>
+    >;
+    useChromeLogin: (input: { identityId: string; site: string }) => Promise<{
+      cleared: boolean;
+      synced: boolean;
+    }>;
   };
   /**
    * Files shown as tiles on the canvas and in the grid. Only files inside
@@ -1624,10 +1631,10 @@ export interface FeynestAPI {
     openReport: (filePath: string) => Promise<void>;
     getLastReport: () => Promise<string | null>;
   };
-  secure: {
-    isAvailable: () => Promise<boolean>;
-    encrypt: (plaintext: string) => Promise<string>;
-    decrypt: (base64: string) => Promise<string>;
+  agentKey: {
+    status: () => Promise<{ available: boolean; hasKey: boolean; maskedHint: string | null }>;
+    set: (apiKey: string) => Promise<{ available: boolean; hasKey: boolean; maskedHint: string | null }>;
+    migrateLegacy: (rawValue: string) => Promise<{ available: boolean; hasKey: boolean; maskedHint: string | null }>;
   };
   agent: {
     start: (

@@ -14,6 +14,7 @@ import type {
   ConnectedTabBinding,
 } from "../../shared/browser-connection";
 import type { BrowserProfileImportResult, ImportableBrowserProfile } from "../../shared/browser-profile-import";
+import type { LocalSignInEntry } from "../../shared/browser-local-signins";
 import type { OrphanPartitionSummary } from "../../shared/browser-partition-registry";
 import { isAgentAllowed } from "../types/workspace";
 import { ProfileDot } from "./ProfileDot";
@@ -277,6 +278,8 @@ export function IdentityManagerModal() {
   const [selectedProfileIds, setSelectedProfileIds] = useState<string[]>([]);
   const [importResults, setImportResults] = useState<Record<string, BrowserProfileImportResult>>({});
   const [importing, setImporting] = useState(false);
+  const [localSignIns, setLocalSignIns] = useState<Record<string, LocalSignInEntry[]>>({});
+  const [revertingSiteKey, setRevertingSiteKey] = useState<string | null>(null);
   const importLockRef = useRef(false);
   const editInputRef = useRef<HTMLInputElement>(null);
 
@@ -323,11 +326,41 @@ export function IdentityManagerModal() {
     }
   }, [editingId]);
 
+  const refreshLocalSignIns = useCallback(async () => {
+    try {
+      const entries = await window.feynest.browserIdentity.listLocalSignIns();
+      setLocalSignIns(entries ?? {});
+    } catch {
+      setLocalSignIns({});
+    }
+  }, []);
+
+  const handleUseChromeLogin = useCallback(async (identityId: string, site: string) => {
+    const key = `${identityId}:${site}`;
+    setRevertingSiteKey(key);
+    try {
+      const res = await window.feynest.browserIdentity.useChromeLogin({ identityId, site });
+      if (!res.synced && !res.cleared) {
+        setBrowserStatus(`Could not sync Chrome's login for ${site}. Try syncing from Chrome again.`);
+      } else {
+        setBrowserStatus(null);
+      }
+      await refreshLocalSignIns();
+    } catch (error) {
+      setBrowserStatus(
+        error instanceof Error ? error.message : `Could not switch ${site} back to Chrome's login`,
+      );
+    } finally {
+      setRevertingSiteKey((cur) => (cur === key ? null : cur));
+    }
+  }, [refreshLocalSignIns]);
+
   useEffect(() => {
     if (!open) return;
     void refreshAuthorizedTabs();
     void refreshImportProfiles();
     void refreshOrphans();
+    void refreshLocalSignIns();
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (editingId) {
@@ -343,7 +376,7 @@ export function IdentityManagerModal() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [open, editingId, confirmDeleteId, confirmEraseId, closeManager, refreshAuthorizedTabs, refreshImportProfiles, refreshOrphans]);
+  }, [open, editingId, confirmDeleteId, confirmEraseId, closeManager, refreshAuthorizedTabs, refreshImportProfiles, refreshOrphans, refreshLocalSignIns]);
 
   useEffect(() => {
     if (!open || !pairingOffer) return;
@@ -633,6 +666,36 @@ export function IdentityManagerModal() {
                       <TrashGlyph />
                     </button>
                   </div>
+                  {identity.provenance?.source === "chrome" &&
+                    (localSignIns[identity.id]?.length ?? 0) > 0 && (
+                      <div className="pl-11 pr-2 pb-1.5 flex flex-wrap items-center gap-1.5">
+                        <span className="tc-timestamp" style={{ color: "var(--text-muted)" }}>
+                          Signed in here:
+                        </span>
+                        {localSignIns[identity.id]!.map((entry) => {
+                          const key = `${identity.id}:${entry.site}`;
+                          const busy = revertingSiteKey === key;
+                          return (
+                            <span
+                              key={entry.site}
+                              className="inline-flex items-center gap-1.5 rounded border border-[var(--control-border)] bg-[var(--surface-inset)] px-1.5 py-0.5 tc-timestamp"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              <span>{entry.site}</span>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleUseChromeLogin(identity.id, entry.site)}
+                                className="underline hover:opacity-80 disabled:opacity-40"
+                                style={{ color: "var(--accent)" }}
+                              >
+                                {busy ? "Syncing..." : "Use Chrome's login"}
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
                 </li>
               );
             })}

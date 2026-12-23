@@ -82,20 +82,19 @@ export function makeBridgeDescriptor(options: {
   /** The terminal's own credential, so its calls to Feynest are believed (electron/terminal-credentials.ts). */
   terminalToken?: string;
 }): BridgeDescriptor {
+  const usesConnector = Boolean(options.connectorPath);
+  const isPlainNode = /(?:^|[\\/])node(?:\.exe)?$/i.test(options.execPath);
   return {
     command: options.connectorPath ?? options.execPath,
-    args: options.connectorPath ? [] : [options.serverPath],
+    args: usesConnector ? [] : [options.serverPath],
     env: {
       FEYNEST_TERMINAL_ID: options.terminalId,
       FEYNEST_PORT_FILE: options.portFile,
       ...(options.terminalToken ? { FEYNEST_TERMINAL_TOKEN: options.terminalToken } : {}),
-      // In the app, execPath is the Electron binary, and a PACKAGED Electron
-      // app ignores an app path in argv — it boots its own bundled asar. So
-      // without this every terminal would silently start a second copy of
-      // Feynest instead of the MCP server. Unpackaged Electron happens to honour
-      // argv[1], which is why dev never caught it. Harmless under plain node,
-      // which is what the shim runs on.
-      ELECTRON_RUN_AS_NODE: "1",
+      // Packaged macOS builds disable Electron's RunAsNode fuse and run the
+      // native `feynest-mcp` connector instead. Only set ELECTRON_RUN_AS_NODE
+      // when falling back to an Electron executable in dev/non-Mac runs.
+      ...(!usesConnector && !isPlainNode ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
     },
   };
 }
