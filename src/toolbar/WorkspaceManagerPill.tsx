@@ -33,6 +33,9 @@ import { LimitCard, PlanCard, UsageMeter, useQueue, useQueueSender } from "./cha
 import { ComposerDock, dockPlaceholder } from "./chat/ComposerDock";
 import { NeedsYou } from "./chat/NeedsYou";
 import { useDockAsks } from "./chat/useDockAsks";
+import { OrchestrationBar } from "./chat/OrchestrationBar";
+import { needsYouView } from "./chat/dockModel";
+import { useAskStore } from "../stores/askStore";
 import { ComposerBox, useAttachments } from "./chat/Composer";
 import { useAutoGrow } from "../hooks/useAutoGrow";
 import { PaperclipIcon } from "./chat/Attachments";
@@ -78,7 +81,6 @@ import { clampFloatRect, defaultFloatRect, FLOAT_MIN } from "../stores/chatDockS
 import { ChatFullScreenToggle, ChatPlacementMenu } from "./chat/ChatPlacementMenu";
 import { chatFontStyle } from "./chat/ChatTextSize";
 import { ManagerSettingsModal } from "../components/ManagerSettingsModal";
-import { WorkdeskLinkActivityStrip } from "./chat/WorkdeskLinkCard";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useWindowSize } from "../utils/useWindowSize";
 import { useShortcutStore, formatShortcut } from "../stores/shortcutStore";
@@ -88,7 +90,7 @@ import { findAgentAdapter } from "../../shared/agent-adapters";
 import type { TerminalType } from "../types";
 import { openListedLiveChat, openPastSession } from "../actions/openSession";
 
-/** Time for today's rows, date for older ones — a history list reads as "when". */
+/** Time for today's rows, date for older ones: a history list reads as "when". */
 function formatWhen(iso: string): string {
   const d = new Date(iso);
   const sameDay = d.toDateString() === new Date().toDateString();
@@ -109,19 +111,19 @@ function agentName(type: string): string {
 
 /**
  * The lit edge along the top of the expanded seat is mixed with whoever holds
- * it. Hues are sampled from each agent's own mark rather than assigned, so a
+ * it. Each is the theme colour nearest the agent's own mark, so a
  * handover is visible without anything announcing it.
  */
 const AGENT_HUE: Record<string, string> = {
-  claude: "#d98b6f",
-  codex: "#7b7ce8",
-  antigravity: "#3887fe",
-  opencode: "#cfc8bd",
+  claude: "color-mix(in srgb, var(--status-warn) 45%, var(--status-err))",
+  codex: "color-mix(in srgb, var(--link) 78%, var(--status-err))",
+  antigravity: "var(--link)",
+  opencode: "var(--accent)",
 };
 
 
 /**
- * "Project chat" pill — pinned, always-locatable affordance for the
+ * "Project chat" pill: pinned, always-locatable affordance for the
  * workspace-manager role (see docs/workspace_project_manager.md's Form
  * Factor section). A sibling to BottomToolbar, not merged into it:
  * independent pills are lower risk than reworking a tested file's layout,
@@ -129,7 +131,7 @@ const AGENT_HUE: Record<string, string> = {
  * share the zoom pill's row.
  *
  * Phase 1: no inline typing here, clicking the label flies to the assigned
- * terminal's real card instead — see the design doc for why.
+ * terminal's real card instead: see the design doc for why.
  */
 
 export function WorkspaceManagerPill() {
@@ -169,7 +171,7 @@ export function WorkspaceManagerPill() {
    * Which face the seat is showing.
    *
    * Roster and history used to be popovers anchored inside the panel, which
-   * put them off the bottom of the window — the panel is anchored to the
+   * put them off the bottom of the window: the panel is anchored to the
    * bottom of the screen, so anything hanging below it is clipped by
    * construction. They are faces now: one shell, contents swapped, a back
    * button to return. Nothing can be positioned off-screen because nothing is
@@ -248,14 +250,14 @@ export function WorkspaceManagerPill() {
    * When the conversation on screen took the seat.
    *
    * Read from the tenure log rather than the transcript, so it is there the
-   * moment a role is assigned — the transcript has nothing in it until the
+   * moment a role is assigned: the transcript has nothing in it until the
    * agent takes its first turn, which is exactly the window where the panel
    * used to claim nothing had been said.
    */
   const handoverRow = viewing ?? history.find((row) => row.isCurrent) ?? null;
 
   /**
-   * Whose conversation is on screen — the current holder, or the predecessor
+   * Whose conversation is on screen: the current holder, or the predecessor
    * whose session you opened from History.
    */
   const speakingCli = viewing
@@ -271,7 +273,7 @@ export function WorkspaceManagerPill() {
 
   /**
    * Terminal label that means something. `title` is the CLI name, so two
-   * claude terminals both read "claude" — the ambiguity that made the assign
+   * claude terminals both read "claude": the ambiguity that made the assign
    * menu unreadable. A renamed terminal uses its own name; an unrenamed one is
    * qualified by its worktree, exactly as connectionLabels does for the
    * disconnect dialog.
@@ -324,7 +326,7 @@ export function WorkspaceManagerPill() {
    * Report whoever currently holds the role, not just changes to it.
    *
    * The tenure log only ever learned about handovers, so a manager assigned
-   * before the log existed had no tenure and never appeared in history — and it
+   * before the log existed had no tenure and never appeared in history, and it
    * never would have, because no SessionStart fires for an agent that is
    * already running. Sending the session we already know closes that gap.
    * `setRole` dedupes by terminal, so this is a no-op once a tenure is open.
@@ -369,7 +371,7 @@ export function WorkspaceManagerPill() {
     // Never while reading an archive. The composer is replaced in that state,
     // but the guard belongs here too: `send` targets whoever holds the seat
     // now, so a stray Enter would deliver your message to an agent that has
-    // never seen the conversation on screen — and put its reply in a thread you
+    // never seen the conversation on screen, and put its reply in a thread you
     // are not looking at.
     if (viewing) return;
     // Any user prompt sent to the Manager permanently ends any active first-run tour.
@@ -791,6 +793,7 @@ export function WorkspaceManagerPill() {
   // (questions/approvals) still surface so nothing is missed.
   const [scrolledUp, setScrolledUp] = useState(false);
   const managerDock = useDockAsks(managerTerminal?.id ?? "");
+  const managerAskView = useAskStore((s) => s.views[managerTerminal?.id ?? ""]);
   const hasUrgentAsk = Boolean(
     managerTerminal && chatMode && managerDock.asks.length > 0,
   );
@@ -1159,7 +1162,7 @@ export function WorkspaceManagerPill() {
           opened from the list draws its own. */}
       {view !== "sessions" && (
       <div
-        className="tc-manager-header flex h-[76px] shrink-0 items-center gap-3 pl-5 pr-3"
+        className="tc-manager-header flex h-[52px] shrink-0 items-center gap-2.5 pl-4 pr-3"
         style={{ cursor: placement === "float" ? (dragging ? "grabbing" : "grab") : undefined }}
         // Drag to move a floating chat, or to pop the docked one out;
         // double-click to swap between the two.
@@ -1181,16 +1184,16 @@ export function WorkspaceManagerPill() {
             <SidebarGlyph />
           </button>
         )}
-        <ManagerMark agent={speakingCli} size={34} working={managerWorking && isLive} />
+        <ManagerMark agent={speakingCli} size={28} working={managerWorking && isLive} />
         <button
           type="button"
-          className="tc-rail-btn flex min-w-0 flex-col items-start px-1.5 py-1 text-left"
+          className="tc-rail-btn flex min-w-0 flex-col items-start px-1.5 py-0.5 text-left"
           onClick={openRoster}
           title={t.project_chat_assign}
           aria-haspopup="true"
         >
-          <span className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">{t.project_chat_title}</span>
-          <span className="flex max-w-full items-center gap-1 truncate text-[11px] text-[var(--text-muted)]">
+          <span className="text-[length:var(--text-md)] font-semibold leading-tight tracking-[-0.01em] text-[var(--text-primary)]">{t.project_chat_title}</span>
+          <span className="flex max-w-full items-center gap-1 truncate text-[length:var(--text-xs)] leading-tight text-[var(--text-metadata)]">
             <span className="truncate">{agentLabel ? `${agentLabel} · ${managerLabel}` : t.project_chat_empty_seat}</span>
             <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M4 6l4 4 4-4" />
@@ -1510,7 +1513,14 @@ export function WorkspaceManagerPill() {
               </button>
             </div>
           )}
-          <WorkdeskLinkActivityStrip className="mb-1.5" />
+          {chatMode && managerTerminal && (
+            <OrchestrationBar
+              terminalId={managerTerminal.id}
+              className="mb-2"
+              needsYouOpen={managerDock.asks.length > 0 && needsYouView(managerAskView, { typing: draft.trim().length > 0, scrolledUp }) === "open"}
+              onMakeRoom={() => useAskStore.getState().setView(managerTerminal.id, "folded")}
+            />
+          )}
           <ComposerBox
             agent={managerTerminal?.type}
             inputRef={inputRef}

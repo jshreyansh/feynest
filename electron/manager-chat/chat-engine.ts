@@ -242,6 +242,10 @@ interface ChatSession {
   lastCompactionAt?: number;
   postCompactionContext?: number;
   awaitingPostCompactionContext?: boolean;
+  /** True while an ACP session resume is waiting for its `session/load` history replay. */
+  awaitingHistory?: boolean;
+  /** User messages recorded during `session/load` before `history` arrives so replay does not wipe them. */
+  preHistoryUserMessages?: Extract<ChatEvent, { kind: "user_message" }>[];
   /** The turn in progress, watched for one that ends with nothing said or done (T-107). */
   turnWatch?: TurnWatch;
   /** The turn that ended last, as watched: whether it is safe to send again. */
@@ -489,6 +493,8 @@ export class ChatEngine {
     const generation = Symbol(request.terminalId);
     session.generation = generation;
     session.autoCompactFailed = false;
+    session.awaitingHistory = Boolean(session.sessionId && replaysHistory(request.agent));
+    session.preHistoryUserMessages = undefined;
     const ownsSession = () => this.sessions.get(request.terminalId) === session && session.generation === generation;
     if (session.sessionId && this.deps.loadHistory && !replaysHistory(request.agent)) {
       try {
@@ -677,14 +683,23 @@ export class ChatEngine {
       session.retry = undefined;
       session.driver = null;
       session.requestedCompaction = false;
+      session.awaitingHistory = false;
+      session.preHistoryUserMessages = undefined;
       session.generation = null;
       session.jobs = cutOffAll(session.jobs, (this.deps.now?.() ?? new Date()).toISOString(), disconnectReason);
     }
     if (event.kind === "job") session.jobs = patchJob(session.jobs, event.job, event.at);
     if (event.kind === "jobs_running") session.jobs = settleRunning(session.jobs, event.ids, event.at);
-    if (session.jobs !== previousJobs) this.deps.jobState?.set(terminalId, session.jobs.map((job) => ({ ...job })));
+    if (session.jobs !== previousJobs) {
+      this.deps.jobState?.set(terminalId, session.jobs.map((job) => ({ ...job })));
+      const turn = turnNow(session);
+      if (turn) this.deps.onTurn?.(terminalId, turn);
+    }
     if (event.kind === "rate_limit") this.deps.limits?.set(chatLimitScope(session.agent, session.profileId, session.customAgentId, session.accountId), event);
     if (event.kind === "history") {
+      const pendingBeforeHistory = session.preHistoryUserMessages ?? [];
+      session.awaitingHistory = false;
+      session.preHistoryUserMessages = undefined;
       // If OpenCode's ACP session/load returned an empty replay for an existing
       // session, fall back once to loading its messages from opencode.db so the
       // user never sees a blanked-out conversation.
@@ -728,7 +743,24 @@ export class ChatEngine {
         };
       }
       this.deps.onEvent(terminalId, event);
+      if (pendingBeforeHistory.length > 0) {
+        const replayedIds = new Set(
+          event.events.filter((e): e is Extract<ChatEvent, { kind: "user_message" }> => e.kind === "user_message").map((e) => e.id),
+        );
+        let reapplied = false;
+        for (const msg of pendingBeforeHistory) {
+          if (replayedIds.has(msg.id)) continue;
+          session.control = reduceControl(session.control, msg);
+          appendEvent(session.events, msg);
+          this.deps.onEvent(terminalId, msg);
+          reapplied = true;
+        }
+        if (reapplied) this.tellTurn(terminalId, session);
+      }
       return;
+    }
+    if (session.awaitingHistory && event.kind === "user_message") {
+      (session.preHistoryUserMessages ??= []).push(event);
     }
     event = this.watchTurn(terminalId, session, event);
     if (event.kind === "turn_ended" && !event.housekeeping) {
@@ -991,6 +1023,7 @@ export class ChatEngine {
     if (!session) return;
     this.deps.onInterrupt?.(terminalId);
     if (session.held?.length && session.control.compaction?.status !== "running") session.held = [];
+    if (session.awaitingHistory) session.preHistoryUserMessages = undefined;
     const waiting = !!session.retry?.timer;
     this.cancelRetry(terminalId, session, "stopped");
     session.retry = undefined;

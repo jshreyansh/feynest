@@ -239,3 +239,51 @@ test("askedModel renders Antigravity ask_question cards and withoutAnswerEchoes 
   ]);
   assert.deepEqual(filtered.map((m) => m.id), ["m1", "m3"]);
 });
+
+test("dockAsks surfaces browser asks in the asking chat and workdesk manager NeedsYou", () => {
+  const browserAsk = {
+    id: "ask-br-1",
+    cardId: "browser-1",
+    actor: "terminal:mgr",
+    level: "ask_risky" as const,
+    kind: "sign_in" as const,
+    what: "Sign in to vercel.com as builder",
+    url: "https://vercel.com/login",
+    at: Date.parse("2026-12-24T06:00:00.000Z"),
+    answers: ["once", "task", "site", "deny"] as const,
+  };
+  const standaloneAsk = {
+    ...browserAsk,
+    id: "ask-br-2",
+    actor: "terminal:other-agent",
+    what: "Sign in to studioos.fit as owner",
+  };
+
+  // Manager sees both its own browser ask and standalone asks when includeAllBrowserAsks is true.
+  const managerAsks = dockAsks({
+    chat: "mgr",
+    tree: new Set(),
+    tasks: [],
+    asksOf: () => [],
+    canvas: [],
+    browser: [browserAsk as any, standaloneAsk as any],
+    includeAllBrowserAsks: true,
+  });
+  assert.equal(managerAsks.length, 2);
+  assert.equal(managerAsks[0].kind, "browser");
+  assert.equal(managerAsks[0].blocking, true);
+  assert.deepEqual(managerAsks[0].source, { kind: "chat" });
+  assert.deepEqual(managerAsks[1].source, { kind: "agent", terminal: "other-agent" });
+
+  // Non-manager chat only sees its own / worker-tree browser asks.
+  const workerAsks = dockAsks({
+    chat: "w1",
+    tree: new Set(),
+    tasks: [],
+    asksOf: () => [],
+    canvas: [],
+    browser: [browserAsk as any, standaloneAsk as any],
+    includeAllBrowserAsks: false,
+  });
+  assert.equal(workerAsks.length, 0);
+});

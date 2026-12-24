@@ -121,12 +121,13 @@ test("a transcript that still shows the reply from before the question is read a
   assert.match(h.answers[0].text, /\] 399$/);
 });
 
-test("an answer that really is the same as the last reply still goes back, after a few reads", async () => {
+test("an identical transcript reply remains unattributable after four reads", async () => {
   const h = harness(() => ({ status: "ready", text: "ok" }));
   h.asks.register(h.ask());
   h.asks.started("q1");
   await h.asks.turnEnded("cx");
-  assert.match(h.answers[0].text, /\] ok$/);
+  assert.equal(h.answers.length, 0);
+  assert.ok(h.asks.activeFor("cx"));
 });
 
 test("the turn that answered is remembered, once, so a rule doesn't send it to the asker again", async () => {

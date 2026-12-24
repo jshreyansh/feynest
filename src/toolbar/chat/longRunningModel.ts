@@ -40,6 +40,15 @@ export function shouldSendQueued(input: {
   return input.outcome === "success" || input.outcome === null;
 }
 
+/**
+ * Which queued message goes next: the first that isn't held back. One whose
+ * send failed is held until a turn has run, so it doesn't fail over and over
+ * and the ones behind it still go.
+ */
+export function nextQueued<Q extends { id: string }>(queue: readonly Q[], heldBack: ReadonlySet<string>): Q | null {
+  return queue.find((q) => !heldBack.has(q.id)) ?? null;
+}
+
 /** How full the context is, in whole percent, when the window is known. */
 export function contextPercent(context: ChatTranscript["context"]): number | null {
   if (!context?.window) return null;

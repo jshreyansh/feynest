@@ -56,6 +56,7 @@ export interface MailboxDeps {
   isBusy: (terminalId: string) => boolean;
   /** When the agent's current turn started, if it is in one. */
   turnStartedAt: (terminalId: string) => number | null;
+  isReady?: (terminalId: string) => boolean;
   deliver: (item: MailItem) => Promise<{ ok: boolean; detail?: string }>;
   /** The queue for one terminal changed; empty when it drained. */
   changed: (terminalId: string, view: MailboxView) => void;
@@ -105,7 +106,8 @@ export class WireMailbox {
     if (state.held) {
       const started = this.deps.turnStartedAt(terminalId);
       if (started !== null && started > state.held.since) state.held.sawNewTurn = true;
-      if (!state.held.sawNewTurn || busy) return false;
+      const explicitlyReady = !state.held.moved && Boolean(this.deps.isReady?.(terminalId));
+      if ((!state.held.sawNewTurn && !explicitlyReady) || busy) return false;
       state.held = null;
     }
     if (state.awaiting) {
@@ -179,8 +181,8 @@ export class WireMailbox {
     state.delivering = true;
     try {
       const result = await this.deps.deliver(item);
-      if (result.ok) // A chat's turn begins as it's sent, before this is set.
- state.awaiting = { since: this.deps.now(), sawBusy: this.deps.isBusy(item.terminalId) };
+      // A chat turn can begin synchronously inside deliver.
+      if (result.ok) state.awaiting = { since: this.deps.now(), sawBusy: this.deps.isBusy(item.terminalId) };
       return result;
     } finally {
       state.delivering = false;
@@ -192,15 +194,10 @@ export class WireMailbox {
     const state = this.states.get(terminalId);
     if (!state || state.queue.length === 0) return;
     if (!this.ready(terminalId, state)) return;
-    const next = state.queue.shift()!;
-    this.emit(terminalId, state);
+    const next = state.queue[0];
     const result = await this.deliverNow(state, next);
-    if (!result.ok) {
-      // A terminal that refuses input (it exited, its PTY is gone) won't
-      // take the rest either; they stay visible for the user to discard.
-      state.queue.unshift(next);
-      this.emit(terminalId, state);
-    }
+    if (result.ok) state.queue = state.queue.filter((item) => item !== next);
+    this.emit(terminalId, state);
   }
 
   /** Deliver everything waiting for one terminal now, in order. */
@@ -212,12 +209,15 @@ export class WireMailbox {
     let delivered = 0;
     let failed = 0;
     while (state.queue.length > 0) {
-      const next = state.queue.shift()!;
+      const next = state.queue[0];
       const result = await this.deliverNow(state, next);
-      if (result.ok) delivered += 1;
+      if (result.ok) {
+        state.queue = state.queue.filter((item) => item !== next);
+        delivered += 1;
+      }
       else {
         failed += 1;
-        if (next.tag) this.deps.lost?.(next.tag, result.detail ?? "It couldn't be typed in");
+        break;
       }
     }
     this.emit(terminalId, state);

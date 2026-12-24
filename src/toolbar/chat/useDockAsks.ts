@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import { useCanvasRequestStore } from "../../board/canvasRequests";
+import { useAllBrowserAsks } from "../../browser/browserDriving";
 import { useAskStore, useOpenAsksOnStart } from "../../stores/askStore";
+import { useCanvasRegistryStore } from "../../stores/canvasRegistryStore";
 import { useManagerChatStore } from "../../stores/managerChatStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { agentNames, agentsIn } from "../../tasks/agentNames";
@@ -39,6 +41,8 @@ export function useDockAsks(chat: string): DockAsksView {
   const transcripts = useManagerChatStore((s) => s.transcripts);
   const earlyAsks = useManagerChatStore((s) => s.earlyAsks);
   const canvas = useCanvasRequestStore((s) => s.requests);
+  const browser = useAllBrowserAsks();
+  const isManager = useCanvasRegistryStore((s) => s.canvases.some((c) => c.workspaceManagerTerminalId === chat));
   const reading = useAskStore((s) => s.reading[chat]);
   const tree = useChatTree(chat);
   const tray = useTaskTray(chat);
@@ -63,8 +67,10 @@ export function useDockAsks(chat: string): DockAsksView {
         tasks: tray.rows.map((r) => r.task),
         asksOf: (id) => openAsksOf(id, transcripts[id], earlyAsks[id]),
         canvas,
+        browser,
+        includeAllBrowserAsks: isManager,
       }),
-    [chat, tree, tray.rows, transcripts, earlyAsks, canvas],
+    [chat, tree, tray.rows, transcripts, earlyAsks, canvas, browser, isManager],
   );
 
   const front = useMemo(() => frontAsk(asks, reading), [asks, reading]);

@@ -3475,6 +3475,7 @@ a.tc-kbd[data-dragover="true"] {
 
 /* Canonical Checkbox (distinct from Switch) */
 .tc-checkbox {
+  position: relative;
   display: inline-flex;
   align-items: flex-start;
   gap: 8px;
@@ -3511,6 +3512,9 @@ a.tc-kbd[data-dragover="true"] {
 }
 .tc-checkbox-input {
   position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
   opacity: 0;
   width: 1px;
   height: 1px;

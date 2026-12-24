@@ -48,7 +48,7 @@ export interface ToolCaller {
 
 export interface ArtifactToolsDeps {
   service: ArtifactService;
-  /** Every folder of every workdesk, for the files a copy may come from. */
+  /** Legacy folder inventory. Copy authorization uses the caller workdesk roots. */
   workdeskFolders: () => string[];
   capture: (key: string, opts: { width?: number; height?: number; theme?: "dark" | "light"; version?: number }) => Promise<Buffer>;
   check?: (key: string, opts: ArtifactCheckOptions) => Promise<{ report: ArtifactCheckReport; contactSheetPng: Buffer }>;
@@ -124,11 +124,9 @@ export class ArtifactTools {
     if (!Array.isArray(raw)) throw refuse("files must be a list");
     if (raw.length > MAX_FILES_PER_CALL) throw refuse(`At most ${MAX_FILES_PER_CALL} files a call`);
     const sources = [
-      ...this.deps.workdeskFolders(),
-      ...(caller.worktree ? [caller.worktree] : []),
+      ...this.deps.service.rootsFor(caller.workdesk).flatMap((r) => r.place.kind === "folder" ? [r.place.folder] : []),
       os.tmpdir(),
       "/tmp",
-      this.deps.service.fallbackRoot(caller.workdesk),
     ].flatMap((d) => {
       try {
         return [fs.realpathSync(d)];

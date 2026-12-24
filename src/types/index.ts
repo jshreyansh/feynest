@@ -1636,6 +1636,23 @@ export interface FeynestAPI {
     set: (apiKey: string) => Promise<{ available: boolean; hasKey: boolean; maskedHint: string | null }>;
     migrateLegacy: (rawValue: string) => Promise<{ available: boolean; hasKey: boolean; maskedHint: string | null }>;
   };
+  browserLogins: {
+    status: () => Promise<{ available: boolean; touchIdAvailable: boolean }>;
+    list: (filter?: { identityId?: string; site?: string }) => Promise<import("../../shared/browser-logins").BrowserLoginSummary[]>;
+    save: (input: import("../../shared/browser-logins").SaveBrowserLoginInput) => Promise<import("../../shared/browser-logins").BrowserLoginSummary>;
+    delete: (id: string) => Promise<boolean>;
+    copyPassword: (id: string) => Promise<{ copied: boolean; clearAfterSec: number }>;
+    listNeverSave: (identityId: string) => Promise<string[]>;
+    removeNeverSave: (identityId: string, site: string) => Promise<boolean>;
+    previewChrome: (chromeProfileId: string) => Promise<import("../../shared/browser-logins").ChromeImportableLoginPreview[]>;
+    importChrome: (input: { chromeProfileId: string; targetIdentityId: string; selectedKeys: string[] }) => Promise<import("../../shared/browser-logins").ChromeLoginImportResult>;
+    matchesForPage: (cardId: string) => Promise<import("../../shared/browser-logins").BrowserAutofillMatch | null>;
+    fillForPerson: (cardId: string, loginId: string) => Promise<{ ok: boolean; error?: string }>;
+    acceptSaveOffer: (offerId: string) => Promise<import("../../shared/browser-logins").BrowserLoginSummary | null>;
+    dismissSaveOffer: (offerId: string) => Promise<boolean>;
+    neverSaveOffer: (offerId: string) => Promise<boolean>;
+    onSaveOffer: (callback: (offer: import("../../shared/browser-logins").PendingSaveLoginOffer) => void) => () => void;
+  };
   agent: {
     start: (
       sessionId: string,
@@ -2209,6 +2226,26 @@ export interface FeynestAPI {
     onChanged: (callback: () => void) => () => void;
     onRunChanged: (
       callback: (run: import("../../shared/schedules").ScheduleRun) => void,
+    ) => () => void;
+  };
+  wakes: {
+    snapshot: (
+      subscriberId?: string,
+    ) => Promise<import("../../shared/wake-visibility").WakeVisibilitySnapshot>;
+    deliverNow: (
+      subscriberId: string,
+      key?: string,
+    ) => Promise<import("../../shared/wake-visibility").DeliverHeldWakesResult>;
+    dismiss: (subscriberId: string, key: string) => Promise<{ ok: boolean }>;
+    promoteToTask: (
+      subscriberId: string,
+      key: string,
+    ) => Promise<import("../../shared/wake-visibility").PromoteWakeToTaskResult>;
+    stats: () => Promise<import("../../shared/wake-visibility").WakeLatencyStats>;
+    onChanged: (
+      callback: (
+        snapshot: import("../../shared/wake-visibility").WakeVisibilitySnapshot,
+      ) => void,
     ) => () => void;
   };
 }

@@ -30,6 +30,8 @@ export const WATCH_SETTLE_DELAY_MS = 2_500;
 export const UNKNOWN_JOB_HOLD_MS = 10 * 60_000;
 /** Max time a `process_only` watch sits silent before sending one advisory note (never "done"). */
 export const PROCESS_SILENCE_ADVISORY_MS = 10 * 60_000;
+/** Grace period before a default watch (`includeWaiting: false`) wakes the subscriber about a stalled permission/input prompt. */
+export const WAITING_HUMAN_GRACE_MS = 45_000;
 /** Max concurrent active watches per subscriber agent. */
 export const DEFAULT_MAX_WATCHES_PER_AGENT = 20;
 /** Persisted watches older than this are dropped on restart. */
@@ -61,6 +63,7 @@ interface ActiveWatch extends PersistedWatch {
   settleTimer?: ReturnType<typeof setTimeout>;
   holdTimer?: ReturnType<typeof setTimeout>;
   silenceTimer?: ReturnType<typeof setTimeout>;
+  waitingTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface EpisodeState {
@@ -115,6 +118,7 @@ export interface NodeWatchesDeps {
   settleDelayMs?: number;
   unknownJobHoldMs?: number;
   processSilenceMs?: number;
+  waitingGraceMs?: number;
   maxWatchesPerAgent?: number;
   now?: () => number;
   log?: (line: string) => void;
@@ -148,6 +152,10 @@ export class NodeWatches {
 
   private processSilenceMs(): number {
     return this.deps.processSilenceMs ?? PROCESS_SILENCE_ADVISORY_MS;
+  }
+
+  private waitingGraceMs(): number {
+    return this.deps.waitingGraceMs ?? WAITING_HUMAN_GRACE_MS;
   }
 
   private maxPerAgent(): number {
@@ -185,11 +193,18 @@ export class NodeWatches {
    * (`spawn_terminal`, `send_prompt_to_node`, `send_to_connected`, `hand_over_task`).
    * Returns the episode number so a subsequent `watch_node` knows which work to await.
    */
-  notePromptSent(terminalId: string): number {
+  notePromptSent(terminalId: string, queuedWhileBusy?: boolean): number {
     const state = this.ensureEpisode(terminalId);
-    // Advance episode only if the previous episode already ended or hasn't started yet.
-    const next = state.episode === 0 || state.lastEndedEpisode >= state.episode ? state.episode + 1 : state.episode;
-    state.episode = next;
+    const activity = this.deps.activityOf(terminalId);
+    const busy = queuedWhileBusy ?? (activity?.turn.state === "active" || activity?.turn.state === "waiting_human");
+    // A follow-up accepted during an active turn belongs to a later episode.
+    // Reserve its floor without relabelling the turn that is still running.
+    const next = busy
+      ? Math.max(state.episode, state.lastPromptEpisode) + 1
+      : state.episode === 0 || state.lastEndedEpisode >= state.episode
+        ? Math.max(state.episode + 1, state.lastPromptEpisode)
+        : state.episode;
+    if (!busy) state.episode = next;
     state.lastPromptEpisode = next;
     state.lastPromptAt = this.now();
     // Explicit human/manager prompt is not an echo-wake turn.
@@ -284,7 +299,35 @@ export class NodeWatches {
       fail(400, "watch_cycle", `Watching "${targetId}" would create a watch cycle back to you.`);
     }
 
-    // Reuse existing identical active watch instead of duplicating.
+    const now = this.now();
+    const ep = this.ensureEpisode(targetId);
+    const activity = this.deps.activityOf(targetId);
+
+    // Determine which episode this watch expects:
+    // - Explicit `sinceEpisode` (e.g. from spawn_terminal or send_prompt_to_node) wins.
+    // - Active turn or holding jobs -> max of current episode and any recently queued prompt floor.
+    // - Recent prompt sent to this target -> that prompt's episode (closes finished-before-registration race!).
+    // - Otherwise idle with no recent prompt -> next episode (`ep.episode + 1`), so stale pre-prompt idle never fires.
+    const recentPrompt =
+      ep.lastPromptEpisode > 0 && now - ep.lastPromptAt <= RECENT_PROMPT_WINDOW_MS
+        ? ep.lastPromptEpisode
+        : 0;
+    let sinceEpisode: number;
+    if (typeof input.sinceEpisode === "number" && input.sinceEpisode > 0) {
+      sinceEpisode = input.sinceEpisode;
+    } else if (
+      activity &&
+      (activity.turn.state === "active" || activity.turn.state === "waiting_human" || activity.work.state === "holding")
+    ) {
+      sinceEpisode = Math.max(1, ep.episode, recentPrompt);
+    } else if (recentPrompt > 0) {
+      sinceEpisode = recentPrompt;
+    } else {
+      sinceEpisode = ep.episode + 1;
+    }
+
+    // Reuse existing identical active watch instead of duplicating, advancing its
+    // episode floor when a follow-up prompt targets a newer episode.
     for (const existing of this.watches.values()) {
       if (
         existing.subscriberId === subscriberId &&
@@ -292,6 +335,11 @@ export class NodeWatches {
         existing.until === until &&
         existing.includeWaiting === includeWaiting
       ) {
+        if (sinceEpisode > existing.sinceEpisode) {
+          existing.sinceEpisode = sinceEpisode;
+          this.clearTimers(existing);
+          this.deps.changed?.();
+        }
         return {
           watch_id: existing.id,
           target: targetId,
@@ -309,29 +357,6 @@ export class NodeWatches {
       const detail = `Agent ${this.deps.titleOf(subscriberId)} hit the limit of ${this.maxPerAgent()} active node watches.`;
       this.deps.onCapHit?.(subscriberId, detail);
       fail(429, "watch_limit", `${detail} Unwatch finished or unneeded nodes first.`);
-    }
-
-    const now = this.now();
-    const ep = this.ensureEpisode(targetId);
-    const activity = this.deps.activityOf(targetId);
-
-    // Determine which episode this watch expects:
-    // - Explicit `sinceEpisode` (e.g. from spawn_terminal) wins.
-    // - Active turn or holding jobs -> current episode (at least 1).
-    // - Recent prompt sent to this target -> that prompt's episode (closes finished-before-registration race!).
-    // - Otherwise idle with no recent prompt -> next episode (`ep.episode + 1`), so stale pre-prompt idle never fires.
-    let sinceEpisode: number;
-    if (typeof input.sinceEpisode === "number" && input.sinceEpisode > 0) {
-      sinceEpisode = input.sinceEpisode;
-    } else if (
-      activity &&
-      (activity.turn.state === "active" || activity.turn.state === "waiting_human" || activity.work.state === "holding")
-    ) {
-      sinceEpisode = Math.max(1, ep.episode);
-    } else if (ep.lastPromptEpisode > 0 && now - ep.lastPromptAt <= RECENT_PROMPT_WINDOW_MS) {
-      sinceEpisode = ep.lastPromptEpisode;
-    } else {
-      sinceEpisode = ep.episode + 1;
     }
 
     const watch: ActiveWatch = {
@@ -395,10 +420,16 @@ export class NodeWatches {
 
     this.watches.set(watch.id, watch);
 
-    // If opt-in waiting_for_human is already active right now, notify once immediately.
-    if (includeWaiting && activity?.turn.state === "waiting_human" && ep.episode >= sinceEpisode) {
-      watch.notifiedWaitingEpisode = ep.episode;
-      this.enqueueWatchWake(watch, "waiting_for_human", ep.episode, activity);
+    // If waiting_for_human is already active right now:
+    // - includeWaiting: notify once immediately.
+    // - default watch: arm the stall grace timer so prolonged permission waits surface without quick-approval spam.
+    if (activity?.turn.state === "waiting_human" && ep.episode >= sinceEpisode) {
+      if (includeWaiting) {
+        watch.notifiedWaitingEpisode = ep.episode;
+        this.enqueueWatchWake(watch, "waiting_for_human", ep.episode, activity);
+      } else {
+        this.armWaitingGraceTimer(watch, ep.episode);
+      }
     }
 
     // If target already ended its turn and is currently holding on unknown jobs, arm bounded hold timer.
@@ -506,10 +537,20 @@ export class NodeWatches {
       const episode = Math.max(1, ep.episode);
       ep.episode = episode;
       for (const w of this.watches.values()) {
-        if (w.targetId !== terminalId || !w.includeWaiting || episode < w.sinceEpisode) continue;
+        if (w.targetId !== terminalId || episode < w.sinceEpisode) continue;
         if (w.notifiedWaitingEpisode === episode) continue;
-        w.notifiedWaitingEpisode = episode;
-        this.enqueueWatchWake(w, "waiting_for_human", episode, activity);
+        if (w.includeWaiting) {
+          w.notifiedWaitingEpisode = episode;
+          this.enqueueWatchWake(w, "waiting_for_human", episode, activity);
+        } else {
+          this.armWaitingGraceTimer(w, episode);
+        }
+      }
+    } else {
+      for (const w of this.watches.values()) {
+        if (w.targetId !== terminalId || !w.waitingTimer) continue;
+        clearTimeout(w.waitingTimer);
+        w.waitingTimer = undefined;
       }
     }
 
@@ -518,6 +559,9 @@ export class NodeWatches {
       (activity.turn.state === "ended" && activity.turn.outcome !== "error" && ep.episode > 0 && ep.lastEndedEpisode < ep.episode);
 
     if (turnJustEnded) {
+      if (turnCompletedEvent && ep.episode > 0 && ep.lastEndedEpisode >= ep.episode && ep.lastPromptEpisode > ep.episode) {
+        ep.episode += 1;
+      }
       const episode = Math.max(1, ep.episode);
       ep.episode = episode;
       ep.lastEndedEpisode = episode;
@@ -552,6 +596,16 @@ export class NodeWatches {
       }
       this.deps.changed?.();
       return;
+    }
+
+    // A second job can start while the previous job's settle timer is pending.
+    if (activity.turn.state === "ended" && activity.work.state === "holding") {
+      ep.wasHolding = true;
+      for (const w of this.watches.values()) {
+        if (w.targetId !== terminalId) continue;
+        if (w.settleTimer) clearTimeout(w.settleTimer);
+        w.settleTimer = undefined;
+      }
     }
 
     // Background jobs transitioned out of `holding` after the turn already ended!
@@ -647,6 +701,21 @@ export class NodeWatches {
       });
     }, this.processSilenceMs());
     watch.silenceTimer.unref?.();
+  }
+
+  private armWaitingGraceTimer(watch: ActiveWatch, episode: number): void {
+    if (watch.waitingTimer || watch.notifiedWaitingEpisode === episode) return;
+    const delay = this.waitingGraceMs();
+    if (delay <= 0) return;
+    watch.waitingTimer = setTimeout(() => {
+      watch.waitingTimer = undefined;
+      if (!this.watches.has(watch.id) || watch.notifiedWaitingEpisode === episode) return;
+      const latest = this.deps.activityOf(watch.targetId);
+      if (!latest || latest.life === "closed" || latest.turn.state !== "waiting_human") return;
+      watch.notifiedWaitingEpisode = episode;
+      this.enqueueWatchWake(watch, "waiting_for_human", episode, latest);
+    }, delay);
+    watch.waitingTimer.unref?.();
   }
 
   private fireWatch(
@@ -746,6 +815,10 @@ export class NodeWatches {
     if (watch.silenceTimer) {
       clearTimeout(watch.silenceTimer);
       watch.silenceTimer = undefined;
+    }
+    if (watch.waitingTimer) {
+      clearTimeout(watch.waitingTimer);
+      watch.waitingTimer = undefined;
     }
   }
 

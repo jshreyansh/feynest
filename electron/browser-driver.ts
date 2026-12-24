@@ -840,4 +840,157 @@ export class PageDriver {
   get lastOutline(): string[] | null {
     return this.lastLines;
   }
+
+  /**
+   * Scans every frame (including cross-origin iframes) for a visible login form
+   * and returns the frame's real CDP URL so main can verify exact host + HTTPS
+   * before typing a saved password.
+   */
+  async findLoginForm(): Promise<{
+    frameId: string;
+    frameUrl: string;
+    hasPassword: boolean;
+    hasUsername: boolean;
+    passwordCount: number;
+    hasSubmit: boolean;
+    hasChallenge: boolean;
+    formAction?: string;
+    anchorRect?: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      viewportWidth: number;
+      viewportHeight: number;
+    };
+  } | null> {
+    await this.init();
+    this.frames.clear();
+    const frames = await this.frameMap();
+    let fallbackChallenge: {
+      frameId: string;
+      frameUrl: string;
+      hasPassword: boolean;
+      hasUsername: boolean;
+      passwordCount: number;
+      hasSubmit: boolean;
+      hasChallenge: boolean;
+      formAction?: string;
+      anchorRect?: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        viewportWidth: number;
+        viewportHeight: number;
+      };
+    } | null = null;
+    for (const [frameId, info] of frames) {
+      const form = (await this.evalIn(frameId, "__feynest.loginFormInfo()").catch(() => null)) as {
+        hasPassword: boolean;
+        hasUsername: boolean;
+        passwordCount: number;
+        hasSubmit: boolean;
+        hasChallenge: boolean;
+        formAction?: string;
+        anchorRect?: {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+          viewportWidth: number;
+          viewportHeight: number;
+        };
+      } | null;
+      if (!form) continue;
+      if (form.hasPassword) {
+        return { frameId, frameUrl: info.url, ...form };
+      }
+      if (form.hasChallenge && !fallbackChallenge) {
+        fallbackChallenge = { frameId, frameUrl: info.url, ...form };
+      }
+    }
+    return fallbackChallenge;
+  }
+
+  /** Re-reads the real CDP frame URL right before typing a credential. */
+  async getFrameUrl(frameId: string): Promise<string | null> {
+    await this.init();
+    this.frames.clear();
+    const frames = await this.frameMap();
+    return frames.get(frameId)?.url ?? null;
+  }
+
+  /**
+   * Focuses the verified login field inside `frameId`, preferring a real CDP
+   * mouse click (which gives the guest webview keyboard focus and verifies
+   * nothing covers the input) and then clearing any pre-filled value.
+   */
+  async focusLoginField(frameId: string, which: "username" | "password"): Promise<boolean> {
+    await this.init();
+    const pt = (await this.evalIn(frameId, `__feynest.loginFieldPoint(${JSON.stringify(which)})`, { awaitPromise: true }).catch(() => null)) as { ok?: boolean; x?: number; y?: number } | null;
+    if (pt?.ok && typeof pt.x === "number" && typeof pt.y === "number") {
+      try {
+        const hitOk = frameId === this.rootFrameId ? { ok: true } : await this.frameHit(frameId, pt.x, pt.y);
+        if (hitOk.ok) {
+          const off = await this.frameOffset(frameId);
+          await this.mouse(off.x + pt.x, off.y + pt.y);
+          await this.settleFocus();
+        }
+      } catch {
+        // Fall through to isolated-world focus check below.
+      }
+    }
+    return !!(await this.evalIn(frameId, `__feynest.focusLoginField(${JSON.stringify(which)})`).catch(() => false));
+  }
+
+  /**
+   * Verifies `document.hasFocus()` AND that `activeElement` inside `frameId` is
+   * still the expected username or strict `input[type="password"]` field.
+   */
+  async verifyLoginFieldFocus(frameId: string, which: "username" | "password"): Promise<boolean> {
+    await this.init();
+    await this.settleFocus();
+    return !!(await this.evalIn(frameId, `__feynest.verifyLoginFieldFocus(${JSON.stringify(which)})`).catch(() => false));
+  }
+
+  /**
+   * Inserts verified login text directly into `frameId` after confirming that
+   * `frameId` genuinely holds focus on the target input (never fails with
+   * `no_keyboard` right after the person clicked Allow or Fill, and never types
+   * a password into a hijacked text input or wrong frame).
+   */
+  async insertVerifiedLoginText(frameId: string, text: string, which: "username" | "password"): Promise<boolean> {
+    if (!(await this.verifyLoginFieldFocus(frameId, which))) return false;
+    const { sessionId } = await this.world(frameId);
+    await this.send("Input.insertText", { text }, sessionId || ROOT);
+    return true;
+  }
+
+  async clearAllLoginPasswords(): Promise<void> {
+    await this.init();
+    const frames = await this.frameMap();
+    for (const frameId of frames.keys()) {
+      await this.evalIn(frameId, "__feynest.clearLoginPassword()").catch(() => 0);
+    }
+  }
+
+  async submitLoginForm(frameId: string): Promise<"clicked" | "submitted" | "focus_enter" | "none"> {
+    await this.init();
+    const res = await this.evalIn(frameId, "__feynest.submitLoginForm()").catch(() => "none");
+    if (res === "focus_enter") {
+      await this.press("Enter");
+      return "focus_enter";
+    }
+    return res === "clicked" || res === "submitted" ? res : "none";
+  }
+
+  async hasVisiblePasswordField(): Promise<boolean> {
+    await this.init();
+    const frames = await this.frameMap();
+    for (const frameId of frames.keys()) {
+      if (await this.evalIn(frameId, "__feynest.hasVisiblePassword()").catch(() => false)) return true;
+    }
+    return false;
+  }
 }

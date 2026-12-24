@@ -1,4 +1,5 @@
 import { useBrowserCardStore } from "../stores/browserCardStore";
+import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { managedBrowserBinding } from "../../shared/browser-controller";
 import { getBrowserWebview } from "../canvas/browserWebviewRegistry";
 import { checkAgentActionOnCard } from "./agentBrowserProfiles";
@@ -18,10 +19,14 @@ export function browserActionContext(cardId: string) {
   } catch {
     // Throws until the guest attaches: not mounted yet.
   }
+  const reg = useCanvasRegistryStore.getState();
+  const owningCanvas = reg.canvases.find((c) => Boolean(c.scene?.browserCards?.[cardId]));
   return {
     exists: true,
     binding: card.backend ?? managedBrowserBinding(card.identityId),
     webContentsId,
+    identityId: card.identityId,
+    workdeskId: owningCanvas?.id ?? (reg.activeCanvasId || undefined),
     // Re-checked on every action: revoking a profile stops a task already running.
     permission: checkAgentActionOnCard(cardId),
   };

@@ -1102,6 +1102,7 @@ export class TelemetryService {
     const state = this.terminals.get(terminalId);
     if (!state?.snapshot.pty_alive || state.shellPid === null) return;
     await this.pollProcesses(terminalId, state.shellPid);
+    this.updateDerivedStatus(state, { force: true });
   }
 
   /**
@@ -1872,7 +1873,7 @@ export class TelemetryService {
           last_assistant_message: event.last_assistant_message ?? null,
         });
         // What's still running now is what it left running, not the turn's.
-        if (state.processPollTimer) void this.refreshProcesses(terminalId);
+        void this.refreshProcesses(terminalId);
         break;
 
       case "StopFailure":

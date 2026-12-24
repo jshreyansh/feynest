@@ -148,8 +148,19 @@ export function validateBrowserActionRequest(
     return "browser action params must be an object";
   }
   const values = params as Record<string, unknown>;
-  if (action === "navigate" && (typeof values.url !== "string" || !values.url)) {
-    return "navigate requires a url";
+  if (action === "navigate") {
+    if (typeof values.url !== "string" || !values.url.trim()) {
+      return "navigate requires a url";
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(values.url.trim());
+    } catch {
+      return "navigate requires a valid http:// or https:// url";
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "navigate only supports http:// and https:// URLs";
+    }
   }
   if (action === "click" && (typeof values.selector !== "string" || !values.selector) && (typeof values.ref !== "string" || !values.ref)) {
     return "click requires a ref (from browser_snapshot) or a selector";

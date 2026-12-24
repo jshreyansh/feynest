@@ -1975,8 +1975,24 @@ export function App() {
         const id = useFileTileStore.getState().add(opts.path, { x: Math.round(spot.x), y: Math.round(spot.y), ...size });
         recordDecision({ kind: "spawn", node: `file:${id}`, by: `terminal:${opts.requesterTerminalId}`, parent: `terminal:${opts.requesterTerminalId}` });
         const name = found.terminal.customTitle?.trim() || found.terminal.title;
+        const inGrid = useWorkdeskViewStore.getState().mode === "grid";
         if (opts.focus) {
-          focusCanvasNode({ id, kind: "file", mode: "canvas", callout: opts.title, requesterTerminalId: opts.requesterTerminalId });
+          focusCanvasNode({
+            id,
+            kind: "file",
+            mode: inGrid ? "open" : "canvas",
+            callout: opts.title,
+            requesterTerminalId: opts.requesterTerminalId,
+          });
+        } else if (inGrid) {
+          // Stay in Grid mode and open the new artifact directly as a highlighted tab.
+          focusCanvasNode({
+            id,
+            kind: "file",
+            mode: "open",
+            callout: opts.title,
+            requesterTerminalId: opts.requesterTerminalId,
+          });
         } else {
           const { notify, dismiss } = useNotificationStore.getState();
           const toastId = notify("info", `${name} made an artifact: ${opts.title}`, undefined, "Artifact", {

@@ -125,8 +125,8 @@ function Preview({ preview }: { preview: AskPreview }) {
   );
 }
 
-/** One ask, answered here. `onTile`: on its own tile, which needs no way to it. */
-export function BrowserAskCard({ ask, onTile = false, more = 0 }: { ask: BrowserAsk; onTile?: boolean; /** Others waiting behind it on the tile. */ more?: number }) {
+/** One ask, answered here. `onTile`: on its own tile, which needs no way to it. `inline`: inside the composer dock, which provides its own frame. */
+export function BrowserAskCard({ ask, onTile = false, more = 0, inline = false }: { ask: BrowserAsk; onTile?: boolean; /** Others waiting behind it on the tile. */ more?: number; inline?: boolean }) {
   const t = useT();
   const now = useNow();
   const busy = useBrowserDrivingStore((s) => !!s.answering[ask.id]);
@@ -138,7 +138,7 @@ export function BrowserAskCard({ ask, onTile = false, more = 0 }: { ask: Browser
     if (!taken) setGone(true);
   };
   return (
-    <div className="tc-sq-card overflow-hidden border border-[var(--border)] bg-[var(--surface)]">
+    <div className={inline ? "overflow-hidden" : "tc-sq-card overflow-hidden border border-[var(--border)] bg-[var(--surface)]"}>
       <AskHead kind="permission" label={t.browser_ask_label(name)} title={ask.what} meta={ago(new Date(ask.at).toISOString(), now)} />
       <p className="px-3 pb-2 pl-[46px] text-[12.5px] leading-snug text-[var(--text-secondary)] [overflow-wrap:anywhere]">
         {askReason(ask, t)}
@@ -205,6 +205,9 @@ function Longer({ ask, name, busy, onAnswer }: { ask: BrowserAsk; name: string; 
   const offers = ask.answers ?? ["once", "deny"];
   const host = approvalHost(ask.url) ?? askHost(ask.url);
   if (!offers.includes("task") && !offers.includes("site")) {
+    if (ask.kind === "sign_in") {
+      return <p className="px-3 pb-2.5 text-[11.5px] leading-snug text-[var(--text-metadata)]">This sign-in asks every time and requires Touch ID (or Mac confirmation) before typing.</p>;
+    }
     return ask.kind && NEVER_OFF.has(ask.kind) ? <p className="px-3 pb-2.5 text-[11.5px] leading-snug text-[var(--text-metadata)]">{t.browser_ask_once_only}</p> : null;
   }
   return (

@@ -29,6 +29,13 @@ import { pageEvents, type DownloadEvent, type PageEvent, type PageEvents } from 
 import { BrowserActionRecorder, within } from "./browser-action-log";
 import { actionLine, type BrowserActionEntry } from "../shared/browser-action-log";
 import {
+  extractExactOriginSite,
+  isChromeManagedSignInHost,
+  type AgentLoginCandidate,
+  type CredentialSource,
+  type SignInOutcome,
+} from "../shared/browser-logins";
+import {
   ASK_WAIT_MS,
   MAX_FIELD_CHARS,
   MAX_PREVIEW_FIELDS,
@@ -67,6 +74,7 @@ export interface GuestPage {
   executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
   readonly navigationHistory: { goBack(): void; goForward(): void };
   reload(): void;
+  focus?(): void;
   readonly debugger?: DriverPage["debugger"];
   on?(event: "input-event", listener: (event: unknown, input: ReportedInput) => void): unknown;
   once?(event: "destroyed", listener: () => void): unknown;
@@ -88,7 +96,10 @@ export type Driver = Pick<
   | "snapshot" | "find" | "screenshot" | "readText" | "waitFor" | "handleDialog" | "pointOf" | "pointFromShot" | "mouse" | "hover" | "drag" | "wheel"
   | "press" | "typeKeys" | "insertText" | "viewportCenter" | "drawable" | "refIsPassword" | "refIsEditable" | "describe" | "clearField" | "selectOptions" | "isChecked" | "setFiles"
   | "focusIsPassword" | "isOwnInput" | "checkpoint" | "dialog" | "clickInfoOf" | "clickInfoAt" | "focusInfo"
-> & Partial<Pick<PageDriver, "refIsCard" | "focusIsCard">>;
+> & Partial<Pick<
+  PageDriver,
+  "refIsCard" | "focusIsCard" | "generation" | "findLoginForm" | "getFrameUrl" | "focusLoginField" | "verifyLoginFieldFocus" | "insertVerifiedLoginText" | "clearAllLoginPasswords" | "submitLoginForm" | "hasVisiblePasswordField"
+>>;
 
 /**
  * Asks the person before a step that can't be undone, at the agent's level on this tile
@@ -221,10 +232,21 @@ export function managedAdapter(deps: ManagedDeps): BrowserBackendAdapter {
       const p = request.params;
       const guard = target.guard;
       switch (request.action) {
-        case "navigate":
-          await guard?.change(`Go to ${p.url as string}`, null);
-          await page.loadURL(p.url as string);
+        case "navigate": {
+          const targetUrl = String(p.url ?? "").trim();
+          let parsedNav: URL;
+          try {
+            parsedNav = new URL(targetUrl);
+          } catch {
+            throw new DriverError("navigate requires a valid http:// or https:// URL.", "invalid_request");
+          }
+          if (parsedNav.protocol !== "http:" && parsedNav.protocol !== "https:") {
+            throw new DriverError("navigate only supports http:// and https:// URLs.", "invalid_request");
+          }
+          await guard?.change(`Go to ${targetUrl}`, null);
+          await page.loadURL(targetUrl);
           return { url: page.getURL(), title: page.getTitle() };
+        }
         case "read":
           return driver().readText({ maxChars: num(p.maxChars), page: num(p.page) });
         case "back":
@@ -562,6 +584,10 @@ export interface BrowserTileContext {
   binding: BrowserNodeBinding | null;
   /** The guest page's webContents id; null when the tile isn't mounted. */
   webContentsId: number | null;
+  /** Browser profile id this tile belongs to (for profile-scoped logins). */
+  identityId?: string;
+  /** Active workdesk id (for login workdesk allowlists). */
+  workdeskId?: string;
   /** Whether its profile lets agents act on it now (src/browser/agentBrowserProfiles.ts). */
   permission: { allowed: true } | { allowed: false; code: string; message: string };
 }
@@ -617,6 +643,18 @@ export interface BrowserServiceDeps extends Partial<ManagedDeps> {
   pageHasKeyboard?(pageId: number): Promise<boolean>;
   /** A screenshot's PNG (base64) on white, as a JPEG at most this wide: it comes at the screen's density. */
   jpegOf?(pngBase64: string, width: number, quality: number): { data: string; width: number; height: number };
+  /** Encrypted logins store (Step 1). */
+  loginStore?: CredentialSource & {
+    listForAgent?(input: { identityId: string; pageUrl: string; workdeskId?: string }): { site: string | null; logins: AgentLoginCandidate[] };
+  };
+  /** Called when a person answers a browser ask after the agent's inline wait timed out. */
+  onLateAskAnswered?(ask: BrowserAsk, answer: BrowserAnswer): void;
+  /** Prompts Touch ID on macOS when a bank/payment or Touch-ID-only login is used. */
+  promptTouchId?(reason: string): Promise<{ ok: boolean; available: boolean }>;
+  /** Marks a host as "Signed in here" so automatic Chrome syncs leave the new Feynest session alone. */
+  onSignedIn?(identityId: string, site: string): void;
+  /** Optional Sync-from-Chrome refresh before falling back to saved logins. */
+  trySyncBeforeSignIn?(identityId: string, site: string): Promise<void>;
   now?(): number;
 }
 
@@ -706,12 +744,22 @@ export class BrowserService {
   private readonly pending = new Map<string, PendingAsk>();
   /** Answers given after the agent stopped waiting, kept for its next try of the same step. */
   private readonly answered = new Map<string, { answer: BrowserAnswer; until: number }>();
+  /** Pages on which an agent ran `eval`; cleared ONLY on a genuine top-level navigation. */
+  private readonly evalDirtyPages = new Set<number>();
+  /** Tiles currently filling a secret: ALL agent reads and writes are refused while locked. */
+  private readonly secretLocks = new Set<string>();
+  /** In-flight read-only operations per tile so exclusive secret fills drain them first. */
+  private readonly activeReads = new Map<string, Set<Promise<unknown>>>();
   private askCounter = 0;
   /** Each tile's record of what agents did on it, with pictures (electron/browser-action-log.ts). */
   readonly actions: BrowserActionRecorder;
 
   constructor(private readonly deps: BrowserServiceDeps) {
-    this.actions = new BrowserActionRecorder({ changed: (e) => deps.actionsChanged?.(e), ...(deps.now ? { now: deps.now } : {}) });
+    this.actions = new BrowserActionRecorder({
+      changed: (e) => deps.actionsChanged?.(e),
+      isLocked: (cardId) => this.secretLocks.has(cardId),
+      ...(deps.now ? { now: deps.now } : {}),
+    });
     this.controller.register(managedAdapter({
       fileAllowed: deps.fileAllowed ?? (() => false),
       clipboardFor: deps.clipboardFor ?? (() => () => {}),
@@ -770,6 +818,7 @@ export class BrowserService {
       this.drivers.delete(pageId);
       this.cardOfPage.delete(pageId);
       this.personAtPage.delete(pageId);
+      this.evalDirtyPages.delete(pageId);
       this.watched.delete(pageId);
     });
   }
@@ -903,7 +952,7 @@ export class BrowserService {
    * answer: on the tile and in Needs you, and only this agent waits. An answer given after
    * it stopped waiting is kept for its next try of the same step.
    */
-  private async askPerson(cardId: string, actor: string, level: BrowserLevel, risk: Risk | null, what: string, url: string, steps?: string[], preview?: () => Promise<AskPreview | undefined>, mismatch?: string | null): Promise<BrowserAnswer> {
+  private async askPerson(cardId: string, actor: string, level: BrowserLevel, risk: Risk | null, what: string, url: string, steps?: string[], preview?: () => Promise<AskPreview | undefined>, mismatch?: string | null, forceOnceOnly = false): Promise<BrowserAnswer> {
     const key = `${actor}|${cardId}|${risk?.kind ?? "change"}|${what}`;
     const kept = this.answered.get(key);
     if (kept && kept.until > this.now()) {
@@ -923,7 +972,7 @@ export class BrowserService {
         const ask: BrowserAsk = {
           id: `ask-${Date.now().toString(36)}-${++this.askCounter}`, cardId, actor, level, kind, what,
           ...(steps && steps.length > 1 ? { steps: steps.slice(0, 20) } : {}),
-          url, at: this.now(), answers: answersFor({ kind, url, ...(mismatch ? { mismatch } : {}) }),
+          url, at: this.now(), answers: answersFor({ kind, url, ...(mismatch ? { mismatch } : {}), ...(forceOnceOnly ? { forceOnceOnly: true } : {}) }),
           ...(shown && (shown.fields?.length || shown.shot) ? { preview: shown } : {}),
           ...(mismatch ? { mismatch } : {}),
         };
@@ -963,6 +1012,14 @@ export class BrowserService {
     const { ask } = p;
     const standing = approvalFrom(ask, answer, this.now(), `appr-${Date.now().toString(36)}-${++this.askCounter}`);
     if (standing) this.deps.keepApproval?.(standing);
+    if (answer !== "deny") {
+      // Explicitly allowing hands the tile back to the agent so clicking Allow
+      // on the tile or interacting right before approving never triggers user_driving.
+      this.personAt.delete(ask.cardId);
+      if (this.holds.get(ask.cardId)?.why === "user") {
+        this.holds.delete(ask.cardId);
+      }
+    }
     this.deps.record({ node: `browser:${ask.cardId}`, action: "ask", backend: "managed", by: ask.actor, ok: answer !== "deny", ...(answer === "deny" ? { error: `not allowed: ${ask.what}` } : {}) });
     this.actions.asked(ask, answer);
     if (p.waiters.length) {
@@ -972,6 +1029,7 @@ export class BrowserService {
       }
     } else {
       this.answered.set(p.key, { answer, until: this.now() + ANSWER_KEPT_MS });
+      this.deps.onLateAskAnswered?.(ask, answer);
     }
     this.tell(ask.cardId);
     return true;
@@ -1059,6 +1117,9 @@ export class BrowserService {
    * may: for a terminal, that it proved who it is and is wired to this tile.
    */
   async drive(cardId: string, action: string, params: Record<string, unknown>, actor: string): Promise<unknown> {
+    if (actor !== "user" && this.secretLocks.has(cardId)) {
+      throw new BrowserActionError("A password is being filled on this browser tile. Wait until sign-in finishes.", 409, "secret_fill_in_progress");
+    }
     let ctx = await this.deps.context(cardId);
     if (!ctx.exists || !ctx.binding) throw new BrowserActionError(`Browser card not found: ${cardId}`, 404, "not_found");
     const node = `browser:${cardId}`;
@@ -1104,6 +1165,9 @@ export class BrowserService {
     // The person's own Send on a wire never asks; agents' changes do, at their level here.
     if (writes && actor !== "user" && binding.kind === "managed") target.guard = await this.guardFor(cardId, actor, page, target.driver);
     const run = async () => {
+      if (actor !== "user" && this.secretLocks.has(cardId)) {
+        throw new BrowserActionError("A password is being filled on this browser tile. Wait until sign-in finishes.", 409, "secret_fill_in_progress");
+      }
       if (writes && actor !== "user") {
         // Its turn may come after the person pressed Stop, or took the profile's permission
         // away, while it waited behind another action: asked again now.
@@ -1146,6 +1210,12 @@ export class BrowserService {
         // leaves it be.
         const check = driver && writes && actor !== "user" ? () => this.mayChange(cardId, actor) : null;
         if (check) driver!.checkpoint = check;
+        if (action === "eval" && actor !== "user" && pageId !== null) {
+          this.evalDirtyPages.add(pageId);
+        }
+        if (actor !== "user" && this.secretLocks.has(cardId)) {
+          throw new BrowserActionError("A password is being filled on this browser tile. Wait until sign-in finishes.", 409, "secret_fill_in_progress");
+        }
         let done: BrowserActionResult | null = null;
         try {
           done = await this.controller.execute(target, action, params);
@@ -1172,7 +1242,24 @@ export class BrowserService {
         }
       }
     };
-    const result = writes ? await this.serial(cardId, run) : await run();
+    let result: BrowserActionResult;
+    if (writes) {
+      result = await this.serial(cardId, run);
+    } else {
+      const readPromise = run();
+      let set = this.activeReads.get(cardId);
+      if (!set) {
+        set = new Set();
+        this.activeReads.set(cardId, set);
+      }
+      set.add(readPromise);
+      try {
+        result = await readPromise;
+      } finally {
+        set.delete(readPromise);
+        if (set.size === 0) this.activeReads.delete(cardId);
+      }
+    }
     this.deps.record({ node, action, backend: result.backend, by: actor, ok: result.ok, ...(url ? { url } : {}), ...(!result.ok ? { error: result.error.message } : {}) });
     if (!result.ok) {
       const reason = (result.error as { reason?: string }).reason;
@@ -1185,5 +1272,593 @@ export class BrowserService {
   /** Who drives each tile now: what browser_list says. */
   driverOf(cardId: string): DriverState {
     return this.state(cardId);
+  }
+
+  cardIdOfPage(pageId: number): string | null {
+    return this.cardOfPage.get(pageId) ?? null;
+  }
+
+  isSecretLockedForPage(pageId: number): boolean {
+    const cardId = this.cardOfPage.get(pageId);
+    return cardId ? this.secretLocks.has(cardId) : false;
+  }
+
+  /** Called by Electron main ONLY on a genuine top-level `did-navigate`. */
+  markPageNavigated(pageId: number): void {
+    this.evalDirtyPages.delete(pageId);
+  }
+
+  /** True when `input` was synthesized by Feynest's own PageDriver (not the person). */
+  isOwnInputForPage(pageId: number, input: ReportedInput): boolean {
+    return this.drivers.get(pageId)?.isOwnInput(input) ?? false;
+  }
+
+  /** Waits for any in-flight agent reads and post-action screenshots on `cardId` to finish. */
+  private async drainReadersAndPictures(cardId: string): Promise<void> {
+    const reads = this.activeReads.get(cardId);
+    if (reads && reads.size > 0) {
+      await within(Promise.allSettled([...reads]), 4000);
+    }
+    await within(this.actions.settled(cardId), 2500);
+  }
+
+  /**
+   * Returns saved logins matching the tile's current exact HTTPS/localhost page
+   * when a visible password field is present (for the person's one-click autofill bar).
+   */
+  async matchesForPage(cardId: string): Promise<{
+    site: string;
+    identityId: string;
+    anchorRect?: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      viewportWidth: number;
+      viewportHeight: number;
+    };
+    logins: Array<{ id: string; username: string; label?: string }>;
+  } | null> {
+    if (this.secretLocks.has(cardId) || !this.deps.loginStore) return null;
+    const ctx = await this.deps.context(cardId).catch(() => null);
+    if (!ctx || !ctx.exists || !ctx.binding || ctx.binding.kind !== "managed") return null;
+    const page = this.guest(ctx.webContentsId);
+    const pageId = ctx.webContentsId;
+    if (!page || pageId === null) return null;
+    const origin = extractExactOriginSite(urlOf(page) ?? "");
+    if (!origin || isChromeManagedSignInHost(origin.site)) return null;
+    const identityId = ctx.identityId ?? ctx.binding.identityId;
+    const matches = this.deps.loginStore.list({ identityId, site: origin.site });
+    if (matches.length === 0) return null;
+    const driver = this.driverFor(page, pageId, cardId);
+    let anchorRect:
+      | { x: number; y: number; width: number; height: number; viewportWidth: number; viewportHeight: number }
+      | undefined;
+    if (driver.findLoginForm) {
+      const form = await driver.findLoginForm().catch(() => null);
+      if (!form?.hasPassword) return null;
+      anchorRect = form.anchorRect;
+    } else if (driver.hasVisiblePasswordField) {
+      const hasPw = await driver.hasVisiblePasswordField().catch(() => false);
+      if (!hasPw) return null;
+    } else {
+      return null;
+    }
+    return {
+      site: origin.site,
+      identityId,
+      ...(anchorRect ? { anchorRect } : {}),
+      logins: matches.map((m) => ({ id: m.id, username: m.username, ...(m.label ? { label: m.label } : {}) })),
+    };
+  }
+
+  /**
+   * Lists saved logins matching the tile's current exact HTTPS (or localhost)
+   * site, profile, and workdesk. Returns only metadata, never passwords.
+   */
+  async listLogins(cardId: string, actor: string): Promise<{ site: string | null; logins: AgentLoginCandidate[] }> {
+    if (actor !== "user" && this.secretLocks.has(cardId)) {
+      throw new BrowserActionError("A password is being filled on this browser tile. Wait until sign-in finishes.", 409, "secret_fill_in_progress");
+    }
+    const ctx = await this.deps.context(cardId);
+    if (!ctx.exists || !ctx.binding) throw new BrowserActionError(`Browser card not found: ${cardId}`, 404, "not_found");
+    if (!ctx.permission.allowed) {
+      throw new BrowserActionError(`${ctx.permission.code}: ${ctx.permission.message}`, 403, ctx.permission.code);
+    }
+    if (ctx.binding.kind !== "managed") return { site: null, logins: [] };
+    const page = this.guest(ctx.webContentsId);
+    if (!page || !this.deps.loginStore) return { site: null, logins: [] };
+    const identityId = ctx.identityId ?? ctx.binding.identityId;
+    const pageUrl = urlOf(page) ?? "";
+    if (this.deps.loginStore.listForAgent) {
+      return this.deps.loginStore.listForAgent({ identityId, pageUrl, ...(ctx.workdeskId ? { workdeskId: ctx.workdeskId } : {}) });
+    }
+    const origin = extractExactOriginSite(pageUrl);
+    if (!origin) return { site: null, logins: [] };
+    const matches = this.deps.loginStore.list({ identityId, site: origin.site, ...(ctx.workdeskId ? { workdeskId: ctx.workdeskId } : {}) });
+    return {
+      site: origin.site,
+      logins: matches.map((m) => ({ id: m.id, site: m.site, username: m.username, ...(m.label ? { label: m.label } : {}) })),
+    };
+  }
+
+  /**
+   * Blind main-process sign-in for an agent.
+   *
+   * Security guarantees (docs/architecture/logins-and-keys.md):
+   * - Exact host + HTTPS (or localhost) verified on BOTH top-level page and
+   *   the password input's real CDP frame URL, re-checked right before typing.
+   * - If an agent previously ran `eval` on this page, reloads before filling so
+   *   a planted script cannot intercept the password.
+   * - Locks out ALL agent reads, snapshots, screenshots, and scripts while the
+   *   password is on the page; clears the field before releasing the lock on failure.
+   * - Bank/payment sites and `always_touch_id` logins ask every time and require Touch ID.
+   * - Password never appears in tool output, logs, action records, or errors.
+   */
+  async signIn(
+    cardId: string,
+    actor: string,
+    opts: { loginId?: string; username?: string } = {},
+  ): Promise<SignInOutcome> {
+    if (actor !== "user" && this.secretLocks.has(cardId)) {
+      return { status: "failed", reason: "secret_fill_in_progress", message: "Another sign-in is already running on this browser tile." };
+    }
+    let ctx = await this.deps.context(cardId);
+    if (!ctx.exists || !ctx.binding) throw new BrowserActionError(`Browser card not found: ${cardId}`, 404, "not_found");
+    if (!ctx.permission.allowed) {
+      const message = `${ctx.permission.code}: ${ctx.permission.message}`;
+      this.deps.record({ node: `browser:${cardId}`, action: "sign_in", backend: ctx.binding.kind, by: actor, ok: false, error: message });
+      throw new BrowserActionError(message, 403, ctx.permission.code);
+    }
+    if (ctx.binding.kind !== "managed") {
+      return { status: "failed", reason: "unsupported_backend", message: "Blind sign-in is only supported in Feynest managed browser tiles." };
+    }
+    if (!this.deps.loginStore) {
+      return { status: "failed", reason: "store_unavailable", message: "Saved logins are not available in this session." };
+    }
+    if (ctx.webContentsId === null && this.deps.wake) {
+      await this.deps.wake(cardId).catch(() => {});
+      for (let i = 0; i < 20; i += 1) {
+        await sleep(150);
+        const refreshed = await this.deps.context(cardId);
+        if (!refreshed.exists || !refreshed.binding) throw new BrowserActionError(`Browser card not found: ${cardId}`, 404, "not_found");
+        ctx = refreshed;
+        if (ctx.webContentsId !== null && this.guest(ctx.webContentsId)) break;
+      }
+    }
+    const page = this.guest(ctx.webContentsId);
+    const pageId = ctx.webContentsId;
+    if (!page || pageId === null || !ctx.binding || ctx.binding.kind !== "managed") {
+      return { status: "failed", reason: "page_not_mounted", message: "The browser tile is not open right now." };
+    }
+    if (actor !== "user") this.claim(cardId, actor);
+    const identityId = ctx.identityId ?? ctx.binding.identityId;
+    const workdeskId = ctx.workdeskId;
+
+    return this.serial(cardId, async () => {
+      if (actor !== "user") this.claim(cardId, actor);
+      const topUrl = urlOf(page) ?? "";
+      const origin = extractExactOriginSite(topUrl);
+      if (!origin) {
+        return { status: "failed", reason: "insecure_origin", message: "Feynest only signs in on HTTPS pages (or localhost)." };
+      }
+      if (isChromeManagedSignInHost(origin.site)) {
+        return {
+          status: "needs_you",
+          reason: "chrome_managed_signin",
+          site: origin.site,
+          message: "Google, Microsoft, Apple, and Yahoo sign-ins use Sync from Chrome rather than embedded password fill.",
+        };
+      }
+
+      const driver = this.driverFor(page, pageId, cardId);
+      if (!driver.findLoginForm || !driver.getFrameUrl || !driver.focusLoginField || !driver.clearAllLoginPasswords || !driver.submitLoginForm || !driver.hasVisiblePasswordField) {
+        return { status: "failed", reason: "driver_unsupported", site: origin.site, message: "This browser driver does not support blind sign-in." };
+      }
+
+      // Sync-first order (docs/architecture/logins-and-keys.md):
+      // 1. Existing session; 2. Sync from Chrome once if available; 3. Saved login; 4. Ask person.
+      let form = await driver.findLoginForm();
+      if (!form) {
+        return { status: "signed_in", reason: "already_signed_in", site: origin.site };
+      }
+      if (!form.hasPassword) {
+        if (form.hasChallenge) {
+          return { status: "needs_you", reason: "challenge", site: origin.site, message: "This page asks for a captcha, 2FA code, or passkey." };
+        }
+        return { status: "signed_in", reason: "already_signed_in", site: origin.site };
+      }
+      if (this.deps.trySyncBeforeSignIn) {
+        await this.deps.trySyncBeforeSignIn(identityId, origin.site).catch(() => {});
+        const afterSync = await driver.findLoginForm().catch(() => null);
+        if (!afterSync?.hasPassword && !afterSync?.hasChallenge) {
+          return { status: "signed_in", reason: "synced_session", site: origin.site };
+        }
+        if (afterSync) form = afterSync;
+      }
+
+      const candidates = this.deps.loginStore!.list({
+        identityId,
+        site: origin.site,
+        ...(workdeskId ? { workdeskId } : {}),
+      });
+      let summary = opts.loginId
+        ? candidates.find((c) => c.id === opts.loginId) ?? null
+        : opts.username
+          ? candidates.find((c) => c.username.toLowerCase() === opts.username!.trim().toLowerCase()) ?? null
+          : candidates.length === 1
+            ? candidates[0]
+            : null;
+
+      if (!summary) {
+        if (candidates.length > 1 && !opts.loginId && !opts.username) {
+          return {
+            status: "needs_you",
+            reason: "multiple_logins",
+            site: origin.site,
+            message: `Multiple saved logins match ${origin.site}. Call browser_list_logins and pass loginId.`,
+          };
+        }
+        return {
+          status: "needs_you",
+          reason: "no_saved_login",
+          site: origin.site,
+          message: `No saved login matches ${origin.site} in this browser profile. Ask the person to sign in directly or save one in Settings -> Browser.`,
+        };
+      }
+
+      if (form.passwordCount >= 2) {
+        return { status: "failed", reason: "password_change_or_signup", site: origin.site, message: "Refused: this looks like a sign-up or password-change form, not a sign-in form." };
+      }
+      const frameOrigin = extractExactOriginSite(form.frameUrl);
+      if (!frameOrigin || frameOrigin.site !== summary.site) {
+        this.deps.record({ node: `browser:${cardId}`, action: "sign_in", backend: "managed", by: actor, ok: false, url: topUrl, error: "wrong_frame" });
+        return { status: "failed", reason: "wrong_frame", site: origin.site, message: "Refused: the password field belongs to a different origin than this site." };
+      }
+      if (form.formAction) {
+        const actionOrigin = extractExactOriginSite(form.formAction);
+        if (!actionOrigin || actionOrigin.site !== summary.site) {
+          this.deps.record({ node: `browser:${cardId}`, action: "sign_in", backend: "managed", by: actor, ok: false, url: topUrl, error: "wrong_form_action" });
+          return { status: "failed", reason: "wrong_frame", site: origin.site, message: "Refused: the login form submits to a different origin than this site." };
+        }
+      }
+
+      // Approval check: ordinary sites may use standing approval (except non-default ports or task conflicts);
+      // banks/payment sites and always_touch_id ask every time + Touch ID (fail-closed).
+      const needsTouchId = summary.effectivePolicy === "always_touch_id" || summary.moneySite;
+      if (actor !== "user") {
+        let settings: BrowserActRules = {};
+        try {
+          settings = (await this.deps.levels?.(cardId, actor)) ?? {};
+        } catch {
+          // Default to asking.
+        }
+        let task: TaskWords | null = null;
+        try {
+          task = (await this.deps.taskOf?.(actor)) ?? null;
+        } catch {
+          // Ignore task lookup failures.
+        }
+        const mismatch = taskConflict("sign_in", task);
+        const siteRule = siteRuleFor(settings.siteRules, topUrl);
+        const level = effectiveLevel({ ...settings, site: siteRule?.rule.level ?? null });
+        const approvals = Array.isArray(settings.approvals) ? settings.approvals : [];
+        const hasExplicitPort = summary.site.includes(":");
+        const forceOnceOnly = needsTouchId || hasExplicitPort || Boolean(mismatch);
+        const standing = !forceOnceOnly ? standingApproval(approvals, actor, topUrl, "sign_in", this.now()) : null;
+        if (!standing) {
+          const what = `Sign in to ${summary.site} as ${summary.username}`;
+          try {
+            await this.askPerson(
+              cardId,
+              actor,
+              level,
+              { kind: "sign_in", label: what },
+              what,
+              topUrl,
+              undefined,
+              undefined,
+              mismatch,
+              forceOnceOnly,
+            );
+          } catch (e) {
+            const code = e instanceof DriverError ? e.code : "not_allowed";
+            if (code === "awaiting_approval") {
+              return { status: "needs_you", reason: "awaiting_approval", site: summary.site, username: summary.username, message: "Waiting for the person to allow sign-in on the browser tile or in Needs you." };
+            }
+            this.deps.record({ node: `browser:${cardId}`, action: "sign_in", backend: "managed", by: actor, ok: false, url: topUrl, error: "declined" });
+            return { status: "declined", reason: "not_allowed", site: summary.site, username: summary.username, message: "The person declined this sign-in." };
+          }
+        }
+        if (needsTouchId) {
+          if (!this.deps.promptTouchId) {
+            this.deps.record({ node: `browser:${cardId}`, action: "sign_in", backend: "managed", by: actor, ok: false, url: topUrl, error: "touch_id_unavailable" });
+            return { status: "declined", reason: "touch_id_unavailable", site: summary.site, username: summary.username, message: "Biometric or system authentication is unavailable for this protected site." };
+          }
+          const auth = await this.deps.promptTouchId(`allow sign-in to ${summary.site} as ${summary.username}`);
+          if (!auth.ok) {
+            this.deps.record({ node: `browser:${cardId}`, action: "sign_in", backend: "managed", by: actor, ok: false, url: topUrl, error: "touch_id_cancelled" });
+            return { status: "declined", reason: "touch_id_cancelled", site: summary.site, username: summary.username, message: "Authentication was cancelled." };
+          }
+        }
+      }
+
+      // Planted script defence: if an agent ran `eval` on this page, reload cleanly before typing!
+      // Cleared ONLY when Electron emits genuine `did-navigate` (or generation advances after our reload).
+      if (this.evalDirtyPages.has(pageId)) {
+        const beforeGen = driver.generation ?? 0;
+        page.reload();
+        let reloaded = false;
+        for (let i = 0; i < 30; i += 1) {
+          await sleep(200);
+          if (!this.evalDirtyPages.has(pageId) || (driver.generation ?? 0) > beforeGen) {
+            this.evalDirtyPages.delete(pageId);
+            reloaded = true;
+            break;
+          }
+        }
+        if (!reloaded) {
+          return { status: "failed", reason: "planted_script_reload_failed", site: summary.site, message: "Refused: a script ran on this page earlier and it did not finish reloading cleanly." };
+        }
+        for (let i = 0; i < 15; i += 1) {
+          form = await driver.findLoginForm();
+          if (form?.hasPassword) break;
+          await sleep(200);
+        }
+        if (!form?.hasPassword) {
+          return { status: "failed", reason: "form_missing_after_reload", site: summary.site, message: "The login form did not reappear after reloading the page." };
+        }
+      }
+
+      // Lock out ALL agent reads/screenshots/evals/acts AND drain any in-flight reads/pictures first.
+      this.secretLocks.add(cardId);
+      const releaseWindow = this.deps.holdWindowActive?.();
+      const entry = actor !== "user" ? this.actions.start(cardId, actor, "sign_in", [`Sign in to ${summary.site} as ${summary.username}`], urlOf(page)) : null;
+      let outcome: SignInOutcome = { status: "failed", reason: "unexpected", site: summary.site, username: summary.username };
+      const clearOrReload = async () => {
+        try {
+          await driver.clearAllLoginPasswords!();
+        } catch {
+          try { page.reload(); } catch {}
+        }
+      };
+      try {
+        await this.drainReadersAndPictures(cardId);
+        await this.keepAwake(cardId, driver, page);
+        page.focus?.();
+
+        // Final origin + frame + formAction verification right before typing.
+        const nowTop = extractExactOriginSite(urlOf(page) ?? "");
+        const nowFrameUrl = await driver.getFrameUrl(form.frameId);
+        const nowFrame = nowFrameUrl ? extractExactOriginSite(nowFrameUrl) : null;
+        if (!nowTop || nowTop.site !== summary.site || !nowFrame || nowFrame.site !== summary.site) {
+          outcome = { status: "failed", reason: "origin_changed", site: summary.site, message: "Refused: the page or login frame changed origin before filling." };
+          return outcome;
+        }
+        if (form.passwordCount >= 2) {
+          outcome = { status: "failed", reason: "password_change_or_signup", site: summary.site, message: "Refused: multiple password fields found." };
+          return outcome;
+        }
+        if (form.formAction) {
+          const actionOrigin = extractExactOriginSite(form.formAction);
+          if (!actionOrigin || actionOrigin.site !== summary.site) {
+            outcome = { status: "failed", reason: "wrong_frame", site: summary.site, message: "Refused: the login form submits to a different origin." };
+            return outcome;
+          }
+        }
+
+        const secret = this.deps.loginStore!.getSecret(summary.id);
+        if (!secret) {
+          outcome = { status: "failed", reason: "login_missing", site: summary.site, message: "That saved login is no longer available." };
+          return outcome;
+        }
+
+        const insertField = async (which: "username" | "password", text: string): Promise<boolean> => {
+          if (driver.insertVerifiedLoginText) {
+            return driver.insertVerifiedLoginText(form!.frameId, text, which);
+          }
+          await driver.insertText(text);
+          return true;
+        };
+
+        if (form.hasUsername) {
+          const focusedUser = await driver.focusLoginField(form.frameId, "username");
+          if (focusedUser) {
+            await insertField("username", summary.username);
+          }
+        }
+
+        // Re-check origin one final time immediately before focusing and typing the password.
+        const prePwTop = extractExactOriginSite(urlOf(page) ?? "");
+        const prePwFrameUrl = await driver.getFrameUrl(form.frameId);
+        const prePwFrame = prePwFrameUrl ? extractExactOriginSite(prePwFrameUrl) : null;
+        if (!prePwTop || prePwTop.site !== summary.site || !prePwFrame || prePwFrame.site !== summary.site) {
+          await clearOrReload();
+          outcome = { status: "failed", reason: "origin_changed", site: summary.site, message: "Refused: the page origin changed right before entering the password." };
+          return outcome;
+        }
+
+        const focusedPw = await driver.focusLoginField(form.frameId, "password");
+        if (!focusedPw) {
+          await clearOrReload();
+          outcome = { status: "failed", reason: "password_field_unavailable", site: summary.site, message: "Could not focus the password field." };
+          return outcome;
+        }
+        const insertedPw = await insertField("password", secret.password);
+        if (!insertedPw) {
+          await clearOrReload();
+          outcome = { status: "failed", reason: "password_focus_lost", site: summary.site, message: "Password field lost focus before typing; aborted." };
+          return outcome;
+        }
+        await driver.submitLoginForm(form.frameId);
+
+        // Wait ONLY for the visible password field to actually leave the DOM (never trust URL/hash change alone).
+        let leftLogin = false;
+        for (let i = 0; i < 14; i += 1) {
+          await sleep(250);
+          if (!(await driver.hasVisiblePasswordField().catch(() => true))) {
+            leftLogin = true;
+            break;
+          }
+        }
+
+        if (!leftLogin) {
+          // Always clear ALL password fields before releasing the agent lockout.
+          await clearOrReload();
+          const postForm = await driver.findLoginForm().catch(() => null);
+          if (postForm?.hasChallenge) {
+            outcome = { status: "needs_you", reason: "challenge", site: summary.site, username: summary.username, message: "Sign-in needs a captcha, 2FA code, or passkey from the person." };
+          } else {
+            outcome = { status: "failed", reason: "login_form_still_visible", site: summary.site, username: summary.username, message: "The login form stayed on screen after submitting; the password field was cleared." };
+          }
+          return outcome;
+        }
+
+        // Check if the navigated page is a 2FA/captcha challenge.
+        const afterForm = await driver.findLoginForm().catch(() => null);
+        if (afterForm?.hasChallenge && !afterForm.hasPassword) {
+          this.deps.loginStore!.recordUse(summary.id);
+          outcome = { status: "needs_you", reason: "challenge", site: summary.site, username: summary.username, message: "Password submitted; the site now asks for a verification code, captcha, or passkey." };
+          return outcome;
+        }
+
+        this.deps.loginStore!.recordUse(summary.id);
+        this.deps.onSignedIn?.(identityId, summary.site);
+        outcome = { status: "signed_in", site: summary.site, username: summary.username };
+        return outcome;
+      } catch {
+        await clearOrReload();
+        outcome = { status: "failed", reason: "fill_error", site: summary.site, username: summary.username, message: "Sign-in could not be completed; the password field was cleared." };
+        return outcome;
+      } finally {
+        try {
+          this.restAfter(cardId, page);
+        } finally {
+          releaseWindow?.();
+        }
+        this.deps.record({
+          node: `browser:${cardId}`,
+          action: "sign_in",
+          backend: "managed",
+          by: actor,
+          ok: outcome.status === "signed_in",
+          url: topUrl,
+          ...(outcome.status !== "signed_in" ? { error: outcome.reason ?? outcome.status } : {}),
+        });
+        if (entry) {
+          // Never take before/after screenshots on sign_in (null driver passed to end).
+          this.actions.end(entry, cardId, {
+            ok: outcome.status === "signed_in",
+            ...(outcome.status !== "signed_in" ? { error: outcome.message ?? outcome.status, reason: outcome.reason } : {}),
+            urlAfter: urlOf(page),
+          }, null, { drawn: false, settle: false });
+        }
+        this.secretLocks.delete(cardId);
+      }
+    });
+  }
+
+  /**
+   * One-click autofill triggered by the person on their own browser tile.
+   * Serialized, enforces planted-script reload + exact origin/frame/formAction
+   * checks, drains active agent reads, and pauses agents so the autofilled
+   * password cannot be scraped while the person reviews and submits.
+   */
+  async fillLoginForPerson(cardId: string, loginId: string): Promise<{ ok: boolean; error?: string }> {
+    return this.serial(cardId, async () => {
+      const ctx = await this.deps.context(cardId);
+      if (!ctx.exists || !ctx.binding || ctx.binding.kind !== "managed") {
+        return { ok: false, error: "Browser tile not found." };
+      }
+      const page = this.guest(ctx.webContentsId);
+      const pageId = ctx.webContentsId;
+      if (!page || pageId === null || !this.deps.loginStore) {
+        return { ok: false, error: "Browser page is not ready." };
+      }
+      const identityId = ctx.identityId ?? ctx.binding.identityId;
+      const topOrigin = extractExactOriginSite(urlOf(page) ?? "");
+      if (!topOrigin) return { ok: false, error: "Autofill only works on HTTPS pages (or localhost)." };
+      const summary = this.deps.loginStore.getSummary(loginId);
+      if (!summary || summary.identityId !== identityId || summary.site !== topOrigin.site) {
+        return { ok: false, error: "That saved login does not match this page and profile." };
+      }
+      const driver = this.driverFor(page, pageId, cardId);
+      if (!driver.findLoginForm || !driver.getFrameUrl || !driver.focusLoginField || !driver.clearAllLoginPasswords) {
+        return { ok: false, error: "Browser driver does not support autofill." };
+      }
+
+      // Reload if an agent previously ran `eval` on this page so no planted script can steal the autofill.
+      if (this.evalDirtyPages.has(pageId)) {
+        const beforeGen = driver.generation ?? 0;
+        page.reload();
+        let reloaded = false;
+        for (let i = 0; i < 30; i += 1) {
+          await sleep(200);
+          if (!this.evalDirtyPages.has(pageId) || (driver.generation ?? 0) > beforeGen) {
+            this.evalDirtyPages.delete(pageId);
+            reloaded = true;
+            break;
+          }
+        }
+        if (!reloaded) {
+          return { ok: false, error: "Reload the page before autofilling (an agent ran a script here earlier)." };
+        }
+      }
+
+      const form = await driver.findLoginForm();
+      if (!form?.hasPassword) return { ok: false, error: "No password field was found on this page." };
+      if (form.passwordCount >= 2) return { ok: false, error: "Autofill is disabled on sign-up or password-change forms." };
+      const frameOrigin = extractExactOriginSite(form.frameUrl);
+      if (!frameOrigin || frameOrigin.site !== summary.site) {
+        return { ok: false, error: "The password field belongs to a different origin than this site." };
+      }
+      if (form.formAction) {
+        const actionOrigin = extractExactOriginSite(form.formAction);
+        if (!actionOrigin || actionOrigin.site !== summary.site) {
+          return { ok: false, error: "The login form submits to a different origin." };
+        }
+      }
+
+      // Pause agents on this tile while the person autofills and submits.
+      this.hold(cardId, "user", USER_HOLD_MS);
+      this.secretLocks.add(cardId);
+      try {
+        await this.drainReadersAndPictures(cardId);
+        page.focus?.();
+        const secret = this.deps.loginStore.getSecret(summary.id);
+        if (!secret) return { ok: false, error: "Saved login not found." };
+        const insertField = async (which: "username" | "password", text: string): Promise<boolean> => {
+          if (driver.insertVerifiedLoginText) {
+            return driver.insertVerifiedLoginText(form.frameId, text, which);
+          }
+          await driver.insertText(text);
+          return true;
+        };
+        if (form.hasUsername) {
+          if (await driver.focusLoginField(form.frameId, "username")) {
+            await insertField("username", summary.username);
+          }
+        }
+        const prePwFrame = await driver.getFrameUrl(form.frameId);
+        if (extractExactOriginSite(prePwFrame ?? "")?.site !== summary.site) {
+          await driver.clearAllLoginPasswords().catch(() => {});
+          return { ok: false, error: "The login frame changed origin." };
+        }
+        if (!(await driver.focusLoginField(form.frameId, "password"))) {
+          return { ok: false, error: "Could not focus the password field." };
+        }
+        if (!(await insertField("password", secret.password))) {
+          await driver.clearAllLoginPasswords().catch(() => {});
+          return { ok: false, error: "Password field lost focus before autofill." };
+        }
+        this.deps.loginStore.recordUse(summary.id);
+        return { ok: true };
+      } catch {
+        await driver.clearAllLoginPasswords().catch(() => {});
+        return { ok: false, error: "Could not fill the login form." };
+      } finally {
+        this.secretLocks.delete(cardId);
+      }
+    });
   }
 }

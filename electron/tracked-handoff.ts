@@ -122,8 +122,32 @@ export function outcomeText(handoff: TrackedHandoff, result: RunResult, report: 
   return `[Tracked hand-off: ${handoff.targetTitle} (terminal ${handoff.targetId}) ${what}. Full report: ${handoff.dir}/report.md]\n\n${excerpt}`;
 }
 
+function resolveContainedReportPath(dir: string, reportFile: string, join: (...parts: string[]) => string): string | null {
+  const normalizedDir = dir.replace(/\\/g, "/").replace(/\/+$/, "");
+  const raw = reportFile.trim().replace(/\\/g, "/");
+  if (!raw) return null;
+  const candidate = raw.startsWith("/") ? raw : join(normalizedDir, raw.replace(/^\.\//, ""));
+  // Normalize dot segments so `..` cannot escape `handoff.dir`.
+  const parts: string[] = [];
+  for (const seg of candidate.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else {
+      parts.push(seg);
+    }
+  }
+  const normalized = (candidate.startsWith("/") ? "/" : "") + parts.join("/");
+  if (normalized !== normalizedDir && !normalized.startsWith(`${normalizedDir}/`)) {
+    return null;
+  }
+  return normalized;
+}
+
 export class TrackedHandoffs {
   private readonly pending = new Map<string, TrackedHandoff>();
+  private readonly sweeping = new Set<string>();
 
   constructor(private readonly deps: TrackedDeps) {}
 
@@ -155,45 +179,58 @@ export class TrackedHandoffs {
 
   async sweep(): Promise<void> {
     for (const handoff of [...this.pending.values()]) {
-      const resultFile = this.deps.join(handoff.dir, "result.json");
-      const raw = this.deps.readFile(resultFile);
-      if (raw === null) {
-        if (this.deps.now() - handoff.startedAt > TRACKED_TIMEOUT_MS) {
-          this.pending.delete(handoff.id);
-          this.deps.changed();
-          this.deps.record(handoff, "timed_out");
-          await this.deps.tellSender(handoff, `[Tracked hand-off: no result from ${handoff.targetTitle} (terminal ${handoff.targetId}) after 6 hours; it is no longer tracked. Its task sheet: ${handoff.dir}/task.md]`);
-        }
-        continue;
-      }
-      let result: RunResult;
+      if (this.sweeping.has(handoff.id)) continue;
+      this.sweeping.add(handoff.id);
       try {
-        result = validateRunResult(JSON.parse(raw), {
-          workbench_id: HANDOFF_WORKBENCH_ID,
-          assignment_id: handoff.id,
-          run_id: handoff.id,
-        });
-      } catch (err) {
-        // Said once per version of the file, so a fix gets checked again.
-        const modified = this.deps.modifiedAt(resultFile) ?? 0;
-        if (handoff.invalidSeenAt !== modified) {
-          handoff.invalidSeenAt = modified;
-          await this.deps.tellTarget(
-            handoff,
-            `[Your result.json for the tracked hand-off isn't valid: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}. Fix ${resultFile}.]\n\n${resultInstructions(handoff)}`,
-          );
+        const resultFile = this.deps.join(handoff.dir, "result.json");
+        const raw = this.deps.readFile(resultFile);
+        if (raw === null) {
+          if (this.deps.now() - handoff.startedAt > TRACKED_TIMEOUT_MS) {
+            await this.deps.tellSender(handoff, `[Tracked hand-off: no result from ${handoff.targetTitle} (terminal ${handoff.targetId}) after 6 hours; it is no longer tracked. Its task sheet: ${handoff.dir}/task.md]`);
+            this.deps.record(handoff, "timed_out");
+            this.pending.delete(handoff.id);
+            this.deps.changed();
+          }
+          continue;
         }
-        continue;
+        let result: RunResult;
+        try {
+          result = validateRunResult(JSON.parse(raw), {
+            workbench_id: HANDOFF_WORKBENCH_ID,
+            assignment_id: handoff.id,
+            run_id: handoff.id,
+          });
+        } catch (err) {
+          if (this.deps.now() - handoff.startedAt > TRACKED_TIMEOUT_MS) {
+            await this.deps.tellSender(handoff, `[Tracked hand-off: ${handoff.targetTitle} has not published a valid result after 6 hours. Inspect ${resultFile}.]`);
+            this.deps.record(handoff, "timed_out");
+            this.pending.delete(handoff.id);
+            this.deps.changed();
+            continue;
+          }
+          // Said once per version of the file, so a fix gets checked again.
+          const modified = this.deps.modifiedAt(resultFile) ?? 0;
+          if (handoff.invalidSeenAt !== modified) {
+            handoff.invalidSeenAt = modified;
+            await this.deps.tellTarget(
+              handoff,
+              `[Your result.json for the tracked hand-off isn't valid: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}. Fix ${resultFile}.]\n\n${resultInstructions(handoff)}`,
+            );
+          }
+          continue;
+        }
+        const reportFile = resolveContainedReportPath(handoff.dir, result.report_file, this.deps.join);
+        const report = reportFile ? this.deps.readFile(reportFile) : null;
+        await this.deps.tellSender(handoff, outcomeText(handoff, result, report));
+        this.deps.record(handoff, result.outcome, result.stuck_reason);
+        if (result.outcome !== "completed") this.deps.flag(handoff, result.outcome, result.stuck_reason);
+        this.pending.delete(handoff.id);
+        this.deps.changed();
+      } catch (err) {
+        console.warn(`[tracked-handoff] delivery failed for ${handoff.id}; keeping pending`, err);
+      } finally {
+        this.sweeping.delete(handoff.id);
       }
-      this.pending.delete(handoff.id);
-      this.deps.changed();
-      const reportFile = result.report_file.startsWith("/")
-        ? result.report_file
-        : this.deps.join(handoff.dir, result.report_file.replace(/^\.\//, ""));
-      const report = this.deps.readFile(reportFile);
-      this.deps.record(handoff, result.outcome, result.stuck_reason);
-      if (result.outcome !== "completed") this.deps.flag(handoff, result.outcome, result.stuck_reason);
-      await this.deps.tellSender(handoff, outcomeText(handoff, result, report));
     }
   }
 }

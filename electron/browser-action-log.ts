@@ -43,6 +43,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export interface RecorderDeps {
   /** An entry was added or changed: the window shows it (without pictures' data). */
   changed?(entry: BrowserActionEntry): void;
+  /** Returns true while a secret fill is running on `cardId`: blocks taking any picture. */
+  isLocked?(cardId: string): boolean;
   now?(): number;
   /** Shorter in tests. */
   pictureMs?: number;
@@ -78,7 +80,7 @@ export class BrowserActionRecorder {
    */
   async before(id: string, cardId: string, source: PictureSource | null, drawn: boolean): Promise<void> {
     await within(this.pendingAfter.get(cardId), (this.deps.pictureMs ?? PICTURE_MS) + (this.deps.settleMs ?? SETTLE_MS) + 200);
-    await this.take(id, "before", source, drawn);
+    await this.take(id, cardId, "before", source, drawn);
   }
 
   /** The change ended. The picture after comes a moment later; the tile's next change waits for it. */
@@ -91,10 +93,10 @@ export class BrowserActionRecorder {
       ...(outcome.urlAfter ? { urlAfter: outcome.urlAfter } : {}),
     });
     if (e) this.deps.changed?.(e);
-    if (!source) return;
+    if (!source || this.deps.isLocked?.(cardId)) return;
     const after = (async () => {
       if (opts.settle) await sleep(this.deps.settleMs ?? SETTLE_MS);
-      await this.take(id, "after", source, opts.drawn);
+      await this.take(id, cardId, "after", source, opts.drawn);
     })();
     const mine = after.catch(() => {}).finally(() => {
       if (this.pendingAfter.get(cardId) === mine) this.pendingAfter.delete(cardId);
@@ -125,12 +127,13 @@ export class BrowserActionRecorder {
     await this.pendingAfter.get(cardId);
   }
 
-  private async take(id: string, which: "before" | "after", source: PictureSource | null, drawn: boolean): Promise<void> {
-    if (!source) return;
+  private async take(id: string, cardId: string, which: "before" | "after", source: PictureSource | null, drawn: boolean): Promise<void> {
+    if (!source || this.deps.isLocked?.(cardId)) return;
     const ms = this.deps.pictureMs ?? PICTURE_MS;
     if (!drawn && (await within(source.drawable(), Math.min(ms, DRAWABLE_MS))) !== true) return;
+    if (this.deps.isLocked?.(cardId)) return;
     const shot = await within(source.screenshot({ maxWidth: PICTURE_WIDTH, quality: PICTURE_QUALITY, remember: false }), ms);
-    if (!shot || !shot.data) return;
+    if (!shot || !shot.data || this.deps.isLocked?.(cardId)) return;
     const e = this.log.picture(id, which, { data: shot.data, width: shot.width, height: shot.height });
     if (e) this.deps.changed?.(e);
   }

@@ -431,7 +431,171 @@ export const PAGE_SCRIPT = String.raw`
     const fields = editable ? fieldsNear(e) : [];
     return Object.assign({ tag: e.tagName.toLowerCase(), editable, singleLine: e.tagName === "INPUT" && editable, inForm: !!f }, ty ? { type: ty } : {}, formFacts(f), action ? { action: clean(action, 80) } : {}, fields.length ? { fields } : {});
   }
-  globalThis.__feynest = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), focusedIsCard: () => document.hasFocus() && !!focused() && isCard(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isCard: (ref) => { const e = control(el(ref)); return !!e && isCard(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)), clickInfo: (ref) => clickInfo(el(ref)), clickAt, focusInfo };
+  const LOGIN_USER_RE = /email|e-mail|user|username|login|account|identifier|phone|handle|userid/i;
+  const CHALLENGE_RE = /captcha|recaptcha|hcaptcha|turnstile|two[- ]factor|2fa|authenticator|verification code|one[- ]time|otp|passkey|security key|approve on your/i;
+  function isStrictPasswordInput(e) {
+    return !!e && e.tagName === "INPUT" && (e.getAttribute("type") || "").toLowerCase() === "password";
+  }
+  function queryAllDeep(root, selector) {
+    const out = [];
+    const stack = [root];
+    while (stack.length) {
+      const node = stack.pop();
+      if (!node || !node.querySelectorAll) continue;
+      for (const e of node.querySelectorAll(selector)) out.push(e);
+      for (const e of node.querySelectorAll("*")) {
+        if (e.shadowRoot) stack.push(e.shadowRoot);
+      }
+    }
+    return out;
+  }
+  function findAllPasswords(root) {
+    return queryAllDeep(root || document, "input").filter((e) => isStrictPasswordInput(e));
+  }
+  function findVisiblePasswords() {
+    return findAllPasswords(document).filter((e) => visible(e) && !e.disabled && !e.readOnly);
+  }
+  function findLoginElements() {
+    const pws = findVisiblePasswords();
+    if (!pws.length) return { pw: null, user: null, submit: null, passwordCount: 0, scope: null, formAction: null };
+    const pw = pws[0];
+    const f = formOf(pw);
+    const scope = f || scopeOf(pw) || document.body;
+    const scopePws = scope ? findAllPasswords(scope).filter((e) => visible(e)) : pws;
+    let formAction = null;
+    if (f) {
+      const rawAction = f.getAttribute("action");
+      if (rawAction && rawAction.trim()) {
+        try { formAction = new URL(rawAction.trim(), location.href).href; } catch { formAction = rawAction.trim(); }
+      }
+    }
+    let user = null;
+    if (scope) {
+      const inputs = queryAllDeep(scope, "input").filter((e) => visible(e) && !e.disabled && !e.readOnly && !isStrictPasswordInput(e) && !isPassword(e) && !isCard(e));
+      const candidates = inputs.filter((e) => {
+        const ty = (e.getAttribute("type") || "text").toLowerCase();
+        return ty === "email" || ty === "text" || ty === "tel" || ty === "username" || ty === "";
+      });
+      user =
+        candidates.find((e) => /\b(username|email)\b/i.test(e.getAttribute("autocomplete") || "")) ||
+        candidates.find((e) => (e.getAttribute("type") || "").toLowerCase() === "email") ||
+        candidates.find((e) => LOGIN_USER_RE.test([e.getAttribute("name"), e.id, e.getAttribute("placeholder"), labelText(e), e.getAttribute("aria-label")].filter(Boolean).join(" "))) ||
+        candidates.find((e) => (e.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) ||
+        null;
+    }
+    let submit = null;
+    if (scope) {
+      submit =
+        queryAllDeep(scope, "button[type=submit],input[type=submit],button:not([type])").find((b) => visible(b) && !b.disabled) ||
+        queryAllDeep(scope, "button,[role=button]").find((b) => visible(b) && !b.disabled && /(sign in|log in|login|continue|next|submit|登录)/i.test(textOf(b) || b.getAttribute("aria-label") || "")) ||
+        null;
+    }
+    return { pw, user, submit, passwordCount: scopePws.length, scope, formAction };
+  }
+  function loginFormInfo() {
+    const found = findLoginElements();
+    const bodyText = clean(document.body ? document.body.innerText : "", 4000);
+    const hasChallenge =
+      CHALLENGE_RE.test(bodyText) ||
+      !!document.querySelector("iframe[src*='recaptcha'],iframe[src*='hcaptcha'],iframe[src*='turnstile'],input[autocomplete='one-time-code']");
+    let anchorRect;
+    try {
+      const target = found.user || found.pw;
+      if (target && window === window.top) {
+        const r = target.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          anchorRect = {
+            x: Math.round(r.left),
+            y: Math.round(r.top),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+            viewportWidth: Math.round(window.innerWidth || 0),
+            viewportHeight: Math.round(window.innerHeight || 0),
+          };
+        }
+      }
+    } catch {}
+    return {
+      hasPassword: !!found.pw,
+      hasUsername: !!found.user,
+      passwordCount: found.passwordCount,
+      hasSubmit: !!found.submit,
+      hasChallenge,
+      ...(found.formAction ? { formAction: found.formAction } : {}),
+      ...(anchorRect ? { anchorRect } : {}),
+    };
+  }
+  async function loginFieldPoint(which) {
+    const found = findLoginElements();
+    const e = which === "password" ? found.pw : found.user;
+    if (!e) return { ok: false };
+    const ref = refOf(e);
+    const pt = await actionable(ref, { enabled: true });
+    if (!pt || !pt.ok) return { ok: false };
+    const h = hit(ref, pt.x, pt.y);
+    if (!h || !h.ok) return { ok: false };
+    return { ok: true, x: pt.x, y: pt.y };
+  }
+  function focusLoginField(which) {
+    const found = findLoginElements();
+    const e = which === "password" ? found.pw : found.user;
+    if (!e || !visible(e) || e.disabled || e.readOnly) return false;
+    if (which === "password" && !isStrictPasswordInput(e)) return false;
+    try { e.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch {}
+    e.focus();
+    try {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      if (setter) setter.call(e, "");
+      else e.value = "";
+      e.dispatchEvent(new Event("input", { bubbles: true }));
+    } catch {}
+    if (typeof e.select === "function") e.select();
+    return focused() === e;
+  }
+  function verifyLoginFieldFocus(which) {
+    if (!document.hasFocus()) return false;
+    const active = focused();
+    if (!active) return false;
+    const found = findLoginElements();
+    const expected = which === "password" ? found.pw : found.user;
+    if (!expected || active !== expected) return false;
+    if (which === "password") return isStrictPasswordInput(active);
+    return active.tagName === "INPUT" && !isStrictPasswordInput(active);
+  }
+  function clearLoginPassword() {
+    // Clear ALL password inputs (visible or hidden, including inside open shadow roots).
+    const pws = findAllPasswords(document);
+    let cleared = 0;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    for (const e of pws) {
+      try {
+        if (setter) setter.call(e, "");
+        else e.value = "";
+        e.dispatchEvent(new Event("input", { bubbles: true }));
+        e.dispatchEvent(new Event("change", { bubbles: true }));
+        if (focused() === e) e.blur();
+        cleared++;
+      } catch {}
+    }
+    return cleared;
+  }
+  function submitLoginForm() {
+    const found = findLoginElements();
+    if (found.submit && visible(found.submit) && !found.submit.disabled) {
+      found.submit.click();
+      return "clicked";
+    }
+    const f = found.pw ? formOf(found.pw) : null;
+    if (f && typeof f.requestSubmit === "function") {
+      try { f.requestSubmit(); return "submitted"; } catch {}
+    }
+    if (found.pw) {
+      found.pw.focus();
+      return "focus_enter";
+    }
+    return "none";
+  }
+  globalThis.__feynest = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), focusedIsCard: () => document.hasFocus() && !!focused() && isCard(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isCard: (ref) => { const e = control(el(ref)); return !!e && isCard(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)), clickInfo: (ref) => clickInfo(el(ref)), clickAt, focusInfo, loginFormInfo, loginFieldPoint, focusLoginField, verifyLoginFieldFocus, clearLoginPassword, submitLoginForm, hasVisiblePassword: () => findVisiblePasswords().length > 0 };
   return true;
 })()
 `;

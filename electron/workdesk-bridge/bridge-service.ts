@@ -103,7 +103,12 @@ export class WorkdeskBridgeService {
     if (typeof input.body !== "string" || !input.body.trim() || input.body.trim().length > 16000) throw new L.WorkdeskLinkError("A message needs 1 to 16000 characters.", "invalid_body");
     const at = this.now();
     const card: L.WorkdeskMessageCard = { id: (this.deps.newId ?? randomUUID)(), linkId: link.id, from, to, fromLabel: this.meta(from).partnerName, toLabel: this.meta(to).partnerName, body: input.body.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim(), attachments: validateMessageAttachments(input.attachments), status: "sent", createdAt: at, updatedAt: at };
-    this.messages.unshift(card); this.messages.length = Math.min(this.messages.length, 200); this.transition(card, { status: "sent" });
+    this.messages.unshift(card);
+    // Active conversations outlive the terminal history budget.
+    for (let i = this.messages.length - 1; this.messages.length > 200 && i >= 0; i--) {
+      if (["replied", "failed"].includes(this.messages[i].status)) this.messages.splice(i, 1);
+    }
+    this.transition(card, { status: "sent" });
     if (this.meta(to).partnerStatus !== "online") {
       if (link.whenAsleep === "hold") return this.transition(card, { status: "held" });
       if (link.whenAsleep === "ask") return this.transition(card, { status: "asleep" });

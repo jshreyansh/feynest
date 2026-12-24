@@ -1665,3 +1665,115 @@ test("a remembered model no longer offered gives way to the chosen fallback, not
   assert.equal(replayChat(events).fallbackModel, "opencode/big-pickle");
   engine.stop("t1");
 });
+
+test("ACP session/load history replay preserves a message sent while waking and captures its reply", async () => {
+  const { WorkdeskReplyTracker } = await import("../electron/workdesk-bridge/reply-tracker");
+  const { child, events, engine, started } = setup("antigravity", "ses_asleep_w2");
+  let loadId: number | null = null;
+  let promptId: number | null = null;
+  child.onWrite = (line) => {
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      child.print({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+    } else if (msg.method === "session/load") {
+      loadId = msg.id;
+    } else if (msg.method === "session/prompt") {
+      promptId = msg.id;
+    }
+  };
+
+  await started;
+  await settle(2);
+  assert.notEqual(loadId, null, "session/load should be in flight");
+
+  const cardId = "c33fedf7-8791-4534-b8f0-f9c2e1af46a3";
+  const replies: Array<{ cardId: string; text: string }> = [];
+  const tracker = new WorkdeskReplyTracker({
+    onReply: (entry, text) => { replies.push({ cardId: entry.cardId, text }); },
+    onFailure: () => { assert.fail("unexpected failure"); },
+  });
+  tracker.track({
+    cardId,
+    fromWorkdeskId: "canvas-default",
+    fromLabel: "Default",
+    toWorkdeskId: "canvas-w2",
+    toLabel: "Workdesk 2",
+    targetManagerId: "t1",
+    sentAt: Date.now(),
+  });
+
+  // Deliver cross-workdesk prompt immediately after wake, before session/load completes.
+  const promptText = `[Linked workdesk message from "Default" (canvas-default), id ${cardId}.]\n\nCheck git branches`;
+  assert.equal(engine.send("t1", promptText, [], { fromHost: true }), true);
+  assert.equal(promptId, null, "driver queues prompt until session/load finishes");
+
+  // Now session/load replays old conversation history and finishes.
+  child.print({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId: "ses_asleep_w2", update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "tell the best country" } } },
+  });
+  child.print({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId: "ses_asleep_w2", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "United States!" } } },
+  });
+  child.print({ jsonrpc: "2.0", id: loadId, result: {} });
+  await settle(6);
+
+  assert.notEqual(promptId, null, "queued prompt should dispatch right after session/load");
+  assert.equal(engine.isBusy("t1"), true, "session stays busy while queued prompt runs");
+
+  // Agent answers the linked-workdesk prompt and ends its turn.
+  child.print({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId: "ses_asleep_w2", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checked out: app/dancemirror" } } },
+  });
+  child.print({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
+  await settle(6);
+
+  const captured = engine.assistantReplyAfter("t1", `id ${cardId}`);
+  assert.deepEqual(captured, { seenPrompt: true, text: "Checked out: app/dancemirror" });
+
+  const resolved = await tracker.onChatTurnEnded("t1", (id) => engine.assistantReplyAfter("t1", `id ${id}`));
+  assert.equal(resolved, true);
+  assert.deepEqual(replies, [{ cardId, text: "Checked out: app/dancemirror" }]);
+  assert.equal(tracker.hasPending("t1"), false);
+
+  // Renderer stream and snapshot both preserve history + linked prompt + reply in order.
+  const reduced = replayChat(events);
+  assert.equal(reduced.messages.length, 4);
+  assert.equal(reduced.messages[0].role, "user");
+  assert.equal(reduced.messages[2].role, "user");
+  assert.ok(reduced.messages[2].role === "user" && reduced.messages[2].text.includes(`id ${cardId}`));
+  assert.equal(reduced.messages[3].role, "assistant");
+  engine.stop("t1");
+});
+
+test("interrupting while ACP session/load is in flight drops pre-history queued messages", async () => {
+  const { child, events, engine, started } = setup("antigravity", "ses_asleep_cancel");
+  let loadId: number | null = null;
+  let promptDispatched = false;
+  child.onWrite = (line) => {
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      child.print({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+    } else if (msg.method === "session/load") {
+      loadId = msg.id;
+    } else if (msg.method === "session/prompt") {
+      promptDispatched = true;
+    }
+  };
+
+  await started;
+  await settle(2);
+  assert.equal(engine.send("t1", "cancel me before load"), true);
+  engine.interrupt("t1");
+  child.print({ jsonrpc: "2.0", id: loadId, result: {} });
+  await settle(6);
+
+  assert.equal(promptDispatched, false, "interrupted pre-load prompt should never be sent");
+  assert.equal(replayChat(events).messages.length, 0, "cancelled pre-history message should not reappear after history");
+  engine.stop("t1");
+});

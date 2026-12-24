@@ -40,6 +40,7 @@ export class AgentActivityTracker {
   /** Background jobs explicitly classified by an agent via `report_background`. */
   private readonly declaredJobs = new Map<string, DeclaredBackgroundJob[]>();
   private disposed = false;
+  private readonly declaredTurn = new Map<string, string | undefined>();
 
   constructor(private readonly deps: AgentActivityDeps) {}
 
@@ -67,6 +68,7 @@ export class AgentActivityTracker {
   }
 
   chatRuntime(terminalId: string, live: boolean): void {
+    if (!live) this.declaredJobs.delete(terminalId);
     this.disarm(terminalId);
     // One that died may be started again, by the person or by Feynest, as one that was stopped is.
     const moving = !live && !this.closed.has(terminalId);
@@ -75,6 +77,8 @@ export class AgentActivityTracker {
   }
 
   chatTurn(terminalId: string, turn: ChatTurn): void {
+    const previous = this.deps.telemetry.getTerminalSnapshot(terminalId);
+    if (turn.state === "active" && previous && turnOfSnapshot(previous).state === "ended") this.declaredJobs.delete(terminalId);
     this.deps.telemetry.recordChatTurn(terminalId, turn);
   }
 
@@ -112,6 +116,7 @@ export class AgentActivityTracker {
     if (idx >= 0) list[idx] = entry;
     else list.push(entry);
     this.declaredJobs.set(terminalId, list);
+    this.declaredTurn.set(terminalId, this.deps.telemetry.getTerminalSnapshot(terminalId)?.turn_started_at);
     return { ok: true, declared: { name: input.label, class: input.kind } };
   }
 
@@ -143,7 +148,16 @@ export class AgentActivityTracker {
     const base = this.deps.chat.running(terminalId)
       ? runningChatJobs(this.deps.chat.jobs(terminalId))
       : this.deps.telemetry.backgroundJobs(terminalId);
-    return applyDeclaredBackgroundJobs(base, this.declaredJobs.get(terminalId));
+    const snapshot = this.deps.telemetry.getTerminalSnapshot(terminalId);
+    const declaredAtTurn = this.declaredTurn.get(terminalId);
+    if (snapshot?.turn_started_at && snapshot.turn_started_at !== declaredAtTurn) this.declaredJobs.delete(terminalId);
+    if (snapshot && !hasRuntime(snapshot)) this.declaredJobs.delete(terminalId);
+    const declarations = this.declaredJobs.get(terminalId);
+    const jobs = applyDeclaredBackgroundJobs(base, declarations);
+    if (declarations) this.declaredJobs.set(terminalId, declarations.filter((decl) =>
+      decl.class !== "finite" || !decl.observed || jobs.some((job) => job.class === "finite" && (decl.job ? job.name.toLowerCase().includes(decl.job.toLowerCase()) : job.name === decl.label)),
+    ));
+    return jobs;
   }
 
   /** Looks at a terminal's processes now; a chat's jobs are always current. */

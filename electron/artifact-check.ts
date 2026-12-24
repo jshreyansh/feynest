@@ -1,5 +1,7 @@
 import fs from "fs";
 import path from "path";
+import os from "os";
+import { pathToFileURL } from "node:url";
 import { BrowserWindow, type Session } from "electron";
 import {
   VERSIONS_DIR,
@@ -184,17 +186,20 @@ async function runCheckNow(
   });
 
   if (report.pass && opts.version == null) {
-    const live = await readManifest(dir);
-    if (live && live.checkedVersion !== live.version) {
-      live.checkedVersion = live.version;
-      await writeManifest(dir, live).catch((err) => {
-        console.warn("[artifacts] failed to record checkedVersion:", err);
-      });
-    }
+    await markCheckedVersion(dir, report.version);
   }
 
   const contactSheetPng = await buildContactSheetPng(manifest.title, report, frames);
   return { report, contactSheetPng };
+}
+
+/** Only the exact artifact version that passed inspection may be marked checked. */
+export async function markCheckedVersion(dir: string, checkedVersion: number): Promise<void> {
+  const live = await readManifest(dir);
+  if (live && live.version === checkedVersion && live.checkedVersion !== checkedVersion) {
+    live.checkedVersion = checkedVersion;
+    await writeManifest(dir, live);
+  }
 }
 
 async function captureAndProbe(
@@ -387,9 +392,13 @@ async function buildContactSheetPng(
     },
   });
 
+  let sheetDir: string | undefined;
   try {
+    sheetDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "feynest-contact-sheet-"));
+    const sheetPath = path.join(sheetDir, "index.html");
+    await fs.promises.writeFile(sheetPath, html, { mode: 0o600 });
     await withTimeout(
-      win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`),
+      win.loadURL(pathToFileURL(sheetPath).href),
       10_000,
       "Contact sheet load timed out",
     );
@@ -399,6 +408,7 @@ async function buildContactSheetPng(
     return img.toPNG();
   } finally {
     if (!win.isDestroyed()) win.destroy();
+    if (sheetDir) await fs.promises.rm(sheetDir, { recursive: true, force: true });
   }
 }
 

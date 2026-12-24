@@ -56,6 +56,7 @@ import { keepableFavicon, useBrowserTabState, useBrowserTabStateStore } from "..
 import { useBrowserDrivingStore } from "../browser/browserDriving";
 import { useBrowserDiscardStore } from "../stores/browserDiscardStore";
 import { BrowserAskBar } from "../browser/BrowserAsk";
+import { BrowserLoginBar } from "../browser/BrowserLoginBar";
 import { BrowserRecord } from "../browser/BrowserRecord";
 import { findTerminal } from "../actions/terminalLookup";
 import { TERMINAL_TYPE_CONFIG } from "../terminal/terminalTypeConfig";
@@ -740,6 +741,7 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
       <div className="flex-1 min-h-0 relative">
         <DrivenBar cardId={card.id} />
         <BrowserAskBar cardId={card.id} />
+        {!connectedBinding && <BrowserLoginBar cardId={card.id} url={card.url} loading={tab.loading} />}
         <BrowserRecord cardId={card.id} />
         {connectedBinding ? (
           <div className="h-full flex flex-col items-center justify-center px-8 text-center bg-[var(--bg)]">

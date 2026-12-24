@@ -1,3 +1,4 @@
+import type { BrowserAsk } from "../../../shared/browser-permission";
 import type { CanvasRequest } from "../../../shared/canvas-ops";
 import type { ChatTranscript, OpenAsk } from "../../../shared/chat-transcript";
 import { currentTries, isLive, tryOf, type Task, type TaskRequest } from "../../../shared/task";
@@ -82,6 +83,7 @@ export type DockAsk = {
   /** One agent's questions on a task go together; anything else is on its own. */
   | { kind: "task"; task: Task; requests: TaskRequest[] }
   | { kind: "canvas"; request: CanvasRequest }
+  | { kind: "browser"; ask: BrowserAsk }
 );
 
 export interface DockInput {
@@ -92,6 +94,10 @@ export interface DockInput {
   tasks: readonly Task[];
   asksOf: (terminal: string) => readonly OpenAsk[];
   canvas: readonly CanvasRequest[];
+  /** Pending browser permission asks (from BrowserService). */
+  browser?: readonly BrowserAsk[];
+  /** Managers also surface browser asks from standalone workdesk agents. */
+  includeAllBrowserAsks?: boolean;
 }
 
 /** Still needs you: not answered, or the answer didn't arrive. A finish to check isn't an ask. */
@@ -102,7 +108,7 @@ const isOpen = (r: TaskRequest) => r.kind !== "check" && (!r.answer || !!r.answe
  * agent waiting in its chat also puts an `allow` on its task: that's the
  * same ask, so only the chat's is listed, under the task.
  */
-export function dockAsks({ chat, tree, tasks, asksOf, canvas }: DockInput): DockAsk[] {
+export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], includeAllBrowserAsks = false }: DockInput): DockAsk[] {
   const out: DockAsk[] = [];
   const open = tasks.map((task) => ({ task, requests: task.requests.filter(isOpen) }));
   const allowed = new Map<string, Task>();
@@ -152,6 +158,22 @@ export function dockAsks({ chat, tree, tasks, asksOf, canvas }: DockInput): Dock
     if (request.terminalId !== chat && !tree.has(request.terminalId) && !task) continue;
     const source: DockSource = request.terminalId === chat ? { kind: "chat" } : task ? { kind: "task", task } : { kind: "agent", terminal: request.terminalId };
     out.push({ key: `canvas:${request.id}`, at: new Date(request.at).toISOString(), blocking: false, source, terminal: request.terminalId, byName: request.name, kind: "canvas", request });
+  }
+
+  for (const ask of browser) {
+    const terminal = ask.actor.startsWith("terminal:") ? ask.actor.slice("terminal:".length) : null;
+    if (terminal !== chat && !(terminal && tree.has(terminal)) && !includeAllBrowserAsks) continue;
+    const source: DockSource = terminal === chat || !terminal ? { kind: "chat" } : sourceOf(terminal);
+    out.push({
+      key: `browser:${ask.id}`,
+      at: new Date(ask.at).toISOString(),
+      blocking: true,
+      source,
+      terminal,
+      byName: "",
+      kind: "browser",
+      ask,
+    });
   }
 
   return out.sort((a, b) => Number(b.blocking) - Number(a.blocking) || a.at.localeCompare(b.at) || a.key.localeCompare(b.key));

@@ -551,10 +551,10 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   };
 
   const interrupt = () => {
+    queued.length = 0;
     if (!state.sessionId) return;
     writeMessage({ method: "session/cancel", params: { sessionId: state.sessionId } });
     cancelPendingPermissions();
-    queued.length = 0;
   };
 
   const interruptAndSend = (text: string, attachments: readonly ChatAttachment[]) => {

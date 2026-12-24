@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 import { useT } from "../../i18n/useT";
 import { useAskStore } from "../../stores/askStore";
+import { useCanvasRegistryStore } from "../../stores/canvasRegistryStore";
 import { COMPOSER_DOWN_EVENT } from "./Composer";
 import { activitySummary, type DockAsk } from "./dockModel";
 import { JobCounts, JobGroups } from "./JobBar";
@@ -11,6 +12,7 @@ import { QueuedRow } from "./QueuedStrip";
 import { TaskRows } from "./TaskTray";
 import type { TrayView } from "./taskTrayModel";
 import { useJobBar, useJobBarUi } from "./useJobBar";
+import { useLinkedWorkdeskActivity, WorkdeskLinkCard } from "./WorkdeskLinkCard";
 
 /**
  * Slot 3 of the ComposerDock: one quiet collapsible line right above the
@@ -46,6 +48,8 @@ export function Activity({
   const [now, setNow] = useState(() => Date.now());
   const jobView = useJobBar(terminalId, now, { withoutTasks: true, skipWorkers: tray.shown });
   const queue = useQueue(terminalId);
+  const isManager = useCanvasRegistryStore((s) => s.canvases.some((c) => c.workspaceManagerTerminalId === terminalId));
+  const linked = useLinkedWorkdeskActivity(isManager);
 
   const hasRunningJobs =
     jobView.counts.shells +
@@ -66,7 +70,8 @@ export function Activity({
   const showQueuedInLine = queue.length > 0 && (askOpen || open);
   const hasTasks = tray.rows.length > 0;
   const hasJobs = jobView.groups.length > 0;
-  const hasAnything = hasTasks || hasJobs || showQueuedInLine;
+  const hasLinked = linked.items.length > 0;
+  const hasAnything = hasTasks || hasJobs || hasLinked || showQueuedInLine;
 
   // ↓ in an empty message box opens or closes Activity.
   useEffect(() => {
@@ -104,7 +109,7 @@ export function Activity({
     summary.counts.done > 0;
 
   const totalJobItems = jobView.groups.reduce((sum, g) => sum + g.items.length, 0) + jobView.folded;
-  const fallbackOnly = summary.tasks === 0 && !hasJobCounts && !showQueuedInLine;
+  const fallbackOnly = summary.tasks === 0 && !hasJobCounts && !hasLinked && !showQueuedInLine;
 
   return (
     <div className="tc-behind tc-dock-activity" data-open={open || undefined} role="region" aria-label={t.dock.activity}>
@@ -123,6 +128,28 @@ export function Activity({
             />
           )}
           {hasJobs && <JobGroups view={jobView} terminalId={terminalId} agent={agent} now={now} />}
+          {hasLinked && (
+            <section className="tc-jobs-group tc-dock-act-linked" aria-label="Linked workdesks">
+              <div className="tc-jobs-group-head">
+                <span>Linked workdesks</span>
+                <span className="tc-jobs-n">{linked.items.length}</span>
+                <button
+                  type="button"
+                  className="tc-dock-act-linked-hide"
+                  title="Hide until they change"
+                  aria-label="Hide linked workdesk messages until they change"
+                  onClick={linked.dismiss}
+                >
+                  <X size={12} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="tc-dock-act-linked-list">
+                {linked.items.map((card) => (
+                  <WorkdeskLinkCard key={card.id} card={card} onResolveAsleep={linked.resolve} />
+                ))}
+              </div>
+            </section>
+          )}
           {queue.length > 0 && (
             <section className="tc-jobs-group tc-dock-act-queue" aria-label={t.dock.queuedTitle}>
               <div className="tc-jobs-group-head">
@@ -176,6 +203,27 @@ export function Activity({
 
           {hasJobCounts && <JobCounts counts={summary.counts} t={t} />}
 
+          {hasLinked && (
+            <>
+              {(summary.tasks > 0 || hasJobCounts) && <span className="tc-jobs-sep" aria-hidden="true">·</span>}
+              <span className="tc-dock-act-qsum">
+                {linked.asleep > 0 ? (
+                  <span className="tc-tray-dot" data-tone="waiting" aria-hidden="true" />
+                ) : linked.underWay > 0 ? (
+                  <span className="tc-tray-dot" data-tone="working" aria-hidden="true" />
+                ) : null}
+                <b>{linked.asleep > 0 ? linked.asleep : linked.underWay > 0 ? linked.underWay : linked.items.length}</b>
+                <span>
+                  {linked.asleep > 0
+                    ? "linked asleep"
+                    : linked.underWay > 0
+                      ? "linked active"
+                      : "linked"}
+                </span>
+              </span>
+            </>
+          )}
+
           {fallbackOnly && totalJobItems > 0 && (
             <span className="tc-dock-act-qsum">
               <span>{t.dock.activity}</span>
@@ -186,7 +234,7 @@ export function Activity({
 
           {showQueuedInLine && (
             <>
-              {(summary.tasks > 0 || hasJobCounts) && <span className="tc-jobs-sep" aria-hidden="true">·</span>}
+              {(summary.tasks > 0 || hasJobCounts || hasLinked) && <span className="tc-jobs-sep" aria-hidden="true">·</span>}
               <span className="tc-dock-act-qsum">
                 <b>{queue.length}</b>
                 <span>{t.dock.queued}</span>

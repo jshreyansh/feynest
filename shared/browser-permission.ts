@@ -54,8 +54,8 @@ export function effectiveLevel(s: BrowserLevelSettings): BrowserLevel {
 export type RiskKind =
   | "send" | "submit" | "post" | "delete" | "publish"
   | "pay" | "security" | "delete_forever" | "account" | "share"
-  | "script";
-const RISK_KINDS: ReadonlySet<RiskKind> = new Set(["send", "submit", "post", "delete", "publish", "pay", "security", "delete_forever", "account", "share", "script"]);
+  | "script" | "sign_in";
+const RISK_KINDS: ReadonlySet<RiskKind> = new Set(["send", "submit", "post", "delete", "publish", "pay", "security", "delete_forever", "account", "share", "script", "sign_in"]);
 export const ALWAYS_ASK: ReadonlySet<RiskKind> = new Set(["pay", "security", "delete_forever", "account", "share"]);
 /** Never switched off, at any level or site. */
 export const NEVER_OFF: ReadonlySet<RiskKind> = new Set(["pay", "security"]);
@@ -286,9 +286,9 @@ export function approvalHost(url: string): string | null {
  * What the person may answer. Paying and password or security changes, and an
  * ask for every change (kind null), are "once" only: nothing standing.
  */
-export function answersFor(ask: { kind: RiskKind | null; url: string; mismatch?: string }): BrowserAnswer[] {
-  // A step the agent's task goes against is only ever allowed once.
-  if (!ask.kind || NEVER_OFF.has(ask.kind) || !approvalHost(ask.url) || ask.mismatch) return ["once", "deny"];
+export function answersFor(ask: { kind: RiskKind | null; url: string; mismatch?: string; forceOnceOnly?: boolean }): BrowserAnswer[] {
+  // A step the agent's task goes against, or a bank/payment sign-in, is only ever allowed once.
+  if (!ask.kind || NEVER_OFF.has(ask.kind) || !approvalHost(ask.url) || ask.mismatch || ask.forceOnceOnly) return ["once", "deny"];
   return ["once", "task", "site", "deny"];
 }
 
@@ -374,7 +374,7 @@ export function isRuleHost(host: unknown): host is string {
  * (a rule of their own for the site). Matched on the host name: any part with
  * "bank" in it, and well-known payment, brokerage and wallet services.
  */
-const MONEY_HOST = /(^|\.)[a-z0-9-]*bank[a-z0-9-]*\.|(^|\.)(paypal|venmo|wise|transferwise|revolut|stripe|coinbase|binance|kraken|robinhood|schwab|fidelity|vanguard|etrade|interactivebrokers|ibkr|chase|wellsfargo|citi|citibank|americanexpress|amex|capitalone|discover|barclays|santander|natwest|lloydsbank|monzo|n26|alipay|klarna|afterpay|affirm|zelle|cash|squareup|ally|usbank|pnc|icbc|ccb|abchina|cmbchina|unionpay|paytm|razorpay|phonepe|sbi|onlinesbi|kotak|kotak811|bhimupi|npci|mobikwik|cred|billdesk|ccavenue|payu|cashfree|adyen|payoneer|skrill|westernunion|moneygram|remitly)\.[a-z.]+$|^(pay|payments|wallet)\.google\.com$/;
+const MONEY_HOST = /(^|\.)[a-z0-9-]*bank[a-z0-9-]*\.|\.bank$|(^|\.)(paypal|venmo|wise|transferwise|revolut|stripe|coinbase|binance|kraken|robinhood|schwab|fidelity|vanguard|etrade|interactivebrokers|ibkr|chase|wellsfargo|citi|citibank|americanexpress|amex|capitalone|discover|barclays|santander|natwest|lloydsbank|monzo|n26|alipay|klarna|afterpay|affirm|zelle|cash|squareup|ally|usbank|pnc|icbc|ccb|abchina|cmbchina|unionpay|paytm|razorpay|phonepe|sbi|onlinesbi|kotak|kotak811|bhimupi|npci|mobikwik|cred|billdesk|ccavenue|payu|cashfree|adyen|payoneer|skrill|westernunion|moneygram|remitly)\.[a-z.]+$|^(pay|payments|wallet)\.google\.com$/;
 export function isMoneySite(host: string): boolean {
   return MONEY_HOST.test(host.toLowerCase());
 }
@@ -422,6 +422,7 @@ const DOING: Partial<Record<RiskKind, { en: string; zh: string }>> = {
   account: { en: "sign up|signs up|signing up|register|registers|registering|create (?:an |a new |new )?accounts?", zh: "注册|创建账号" },
   share: { en: "share|shares|sharing|shared|invite|invites|inviting|invited", zh: "共享|分享|邀请" },
   script: { en: "script|scripts", zh: "脚本" },
+  sign_in: { en: "sign in|signs in|signing in|signed in|log in|logs in|logging in|logged in|login|authenticate", zh: "登录|登入" },
 };
 const NOT_EN = "don['’]?t|do not|does not|doesn['’]?t|never|not|no|without|avoid|nothing|nobody|must not|mustn['’]?t|shouldn['’]?t|should not|cannot|can['’]?t|stop before|instead of";
 const NOT_ZH = "不要|别|不能|不可|禁止|切勿|勿|不得|不";

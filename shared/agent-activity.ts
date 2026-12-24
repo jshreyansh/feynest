@@ -95,6 +95,8 @@ export interface ActivityJob {
 
 /** Explicit background job class declared by an agent via `report_background`. */
 export interface DeclaredBackgroundJob {
+  /** Once observed, an absent process means this finite declaration ended. */
+  observed?: boolean;
   job?: string;
   class: "finite" | "service";
   label: string;
@@ -264,16 +266,18 @@ export function applyDeclaredBackgroundJobs(
       if (decl.job) {
         if (lower.includes(decl.job.toLowerCase())) {
           job.class = decl.class;
+          decl.observed = true;
           matchedDecls.add(dIdx);
         }
       } else if (job.class === "unknown") {
         job.class = decl.class;
+        decl.observed = true;
         matchedDecls.add(dIdx);
       }
     }
   }
   for (let dIdx = 0; dIdx < declared.length; dIdx++) {
-    if (!matchedDecls.has(dIdx)) {
+    if (!matchedDecls.has(dIdx) && !(declared[dIdx].class === "finite" && declared[dIdx].observed)) {
       const decl = declared[dIdx];
       if (!result.some((r) => r.name === decl.label)) {
         result.push({ name: decl.label, class: decl.class });

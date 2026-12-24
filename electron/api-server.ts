@@ -36,6 +36,7 @@ import { DefaultMemoryEngine, fuseRecallHits, sessionRecallDoc, searchMemory, ty
 import { createApiAuthToken, isAuthorizedBearer } from "./api-auth";
 import type { ConnectedBrowserBroker } from "./connected-browser-broker";
 import { BrowserService, checkBrowserCaller, type BrowserTileContext, type GuestPage } from "./browser-service";
+import type { AgentLoginCandidate, CredentialSource } from "../shared/browser-logins";
 import type { AgentActivityTracker } from "./agent-activity";
 import { hasRuntime, type LivenessView, type WatchUntil } from "../shared/agent-activity";
 import type { NodeWatches } from "./node-watches";
@@ -105,6 +106,7 @@ interface ApiServerDeps {
    */
   chat?: {
     running(terminalId: string): boolean;
+    isBusy?(terminalId: string): boolean;
     send(terminalId: string, text: string, opts?: { fromHost?: boolean }): boolean;
     /** It takes a message sent mid-turn into that turn (Codex steers); the others run it as the next turn. */
     steers(terminalId: string): boolean;
@@ -204,6 +206,7 @@ interface ApiServerDeps {
     toWorkdeskId: string,
     reply: string,
     attachments?: WorkdeskMessageArtifactRef[],
+    inReplyTo?: string,
   ) => Promise<WorkdeskMessageCard | null>;
   /**
    * The engine behind recall and query_memory (electron/memory-engine.ts).
@@ -212,6 +215,16 @@ interface ApiServerDeps {
   memoryEngine?: MemoryEngine;
   /** Fired whenever a browser tile's driver/ask state updates (e.g. Notch Island). */
   onBrowserDriverChange?: () => void;
+  /** Encrypted logins store for agent blind sign-in (Step 1). */
+  loginStore?: CredentialSource & {
+    listForAgent?(input: { identityId: string; pageUrl: string; workdeskId?: string }): { site: string | null; logins: AgentLoginCandidate[] };
+  };
+  /** Prompts Touch ID on macOS for bank/payment or Touch-ID-only sign-ins. */
+  promptTouchId?: (reason: string) => Promise<{ ok: boolean; available: boolean }>;
+  /** Marks a host as "Signed in here" after a saved-login sign-in succeeds. */
+  onSignedIn?: (identityId: string, site: string) => void;
+  /** Optional Sync-from-Chrome refresh before falling back to saved logins. */
+  trySyncBeforeSignIn?: (identityId: string, site: string) => Promise<void>;
 }
 
 /** A connection quiet for this long is dropped; wait_for_nodes gets longer. */
@@ -338,14 +351,26 @@ export class ApiServer {
       taskOf: (actor) => (actor.startsWith("terminal:") ? this.deps.tasks.wordsOf(actor.slice("terminal:".length)) : null),
       // The window keeps it (src/browser/browserApprovals.ts) and lists it, to be taken back.
       keepApproval: (approval) => { void this.execRenderer(`window.__tcApi.keepBrowserApproval(${JSON.stringify(approval)})`).catch(() => {}); },
+      onLateAskAnswered: (ask, answer) => {
+        if (answer === "deny" || !ask.actor.startsWith("terminal:")) return;
+        const terminalId = ask.actor.slice("terminal:".length);
+        if (!this.deps.chat?.running(terminalId)) return;
+        const notice = `[Browser permission granted (${answer}): "${ask.what}". Retry and complete that browser step now.]`;
+        this.deps.chat.send(terminalId, notice, { fromHost: true });
+      },
       wake: async (cardId) => { await this.execRenderer(`window.__tcApi.wakeBrowserTile(${JSON.stringify(cardId)})`); },
       sleep: async (cardId) => { await this.execRenderer(`window.__tcApi.sleepBrowserTile(${JSON.stringify(cardId)})`).catch(() => {}); },
+      ...(this.deps.loginStore ? { loginStore: this.deps.loginStore } : {}),
+      ...(this.deps.promptTouchId ? { promptTouchId: this.deps.promptTouchId } : {}),
+      ...(this.deps.onSignedIn ? { onSignedIn: this.deps.onSignedIn } : {}),
+      ...(this.deps.trySyncBeforeSignIn ? { trySyncBeforeSignIn: this.deps.trySyncBeforeSignIn } : {}),
     });
     this.wireStateFile = new WireStateFile(deps.wireStatePath);
     const loaded = this.wireStateFile.load();
     this.savedWireState = loaded.state;
     if (loaded.problem) this.restartFollowUp = { interrupted: [], problem: loaded.problem };
     this.wireMailbox = new WireMailbox({
+      isReady: (id) => this.deps.chat?.running(id) === true,
       isBusy: (terminalId) => snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(terminalId)),
       turnStartedAt: (terminalId) =>
         Date.parse(this.deps.telemetryService.getTerminalSnapshot(terminalId)?.turn_started_at ?? "") || null,
@@ -362,6 +387,8 @@ export class ApiServer {
       now: () => Date.now(),
     });
     this.wireAsks = new WireAsks({
+      onStillWorking: (ask) => sendToWindow(this.deps.getWindow(), "wire:notice", { message: `${ask.targetTitle} is still working on your question. The answer is still awaited.` }),
+      isTargetWorking: (id) => this.deps.chat?.isBusy?.(id) === true || this.deps.activity?.busyState(this.deps.telemetryService.getTerminalSnapshot(id)?.provider, id) === "busy" || snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(id)),
       readReply: (ask) => {
         const snapshot = this.deps.telemetryService.getTerminalSnapshot(ask.targetId);
         const disk = readFinalAssistantReply({
@@ -377,19 +404,14 @@ export class ApiServer {
         return disk;
       },
       answer: async (ask, text) => {
-        if (this.deps.wakeOutbox && this.deps.watches) {
-          this.deps.wakeOutbox.recordHandledEpisode(
-            ask.askerId,
-            this.deps.watches.episodeKeyOf(ask.targetId),
-            "ask",
-          );
-        }
         const asker = await this.findNode(ask.askerId);
         if (!asker || asker.kind !== "terminal" || (asker.ptyId == null && !this.takesMailWithoutPty(ask.askerId)) || !asker.terminalType || !asker.worktreePath) {
-          console.warn(`[wire-asks] ${ask.askerId} is gone; the answer from ${ask.targetId} wasn't delivered`);
-          return;
+          const msg = `${ask.askerId} is unavailable; the answer from ${ask.targetTitle} (${ask.targetId}) was not delivered.`;
+          console.warn(`[wire-asks] ${msg}`);
+          sendToWindow(this.deps.getWindow(), "wire:notice", { message: msg });
+          throw new Error(msg);
         }
-        await this.deliverAlongWire({
+        const delivered = await this.deliverAlongWire({
           terminalId: asker.id,
           ptyId: asker.ptyId ?? null,
           terminalType: asker.terminalType,
@@ -397,6 +419,10 @@ export class ApiServer {
           text,
           from: `terminal:${ask.targetId}`,
         });
+        if (!delivered.ok) throw new Error(delivered.detail ?? "Ask answer delivery failed");
+        if (!delivered.queued && text.startsWith("[Answer from ") && this.deps.watches) {
+          this.deps.wakeOutbox?.recordHandledEpisode(ask.askerId, this.deps.watches.episodeKeyOf(ask.targetId), "ask");
+        }
       },
       now: () => Date.now(),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -422,8 +448,8 @@ export class ApiServer {
           return null;
         }
       },
-      tellSender: (handoff, text) => this.tellTerminal(handoff.senderId, text, `terminal:${handoff.targetId}`),
-      tellTarget: (handoff, text) => this.tellTerminal(handoff.targetId, text, `terminal:${handoff.senderId}`),
+      tellSender: (handoff, text) => this.tellTerminal(handoff.senderId, text, `terminal:${handoff.targetId}`, { strict: true }),
+      tellTarget: (handoff, text) => this.tellTerminal(handoff.targetId, text, `terminal:${handoff.senderId}`, { strict: true }),
       flag: (handoff, outcome, reason) =>
         sendToWindow(this.deps.getWindow(), "wire:tracked-flag", {
           senderTitle: handoff.senderTitle,
@@ -455,7 +481,7 @@ export class ApiServer {
     this.mailboxSweep = setInterval(() => {
       if (!this.windowReady) return;
       for (const terminalId of this.wireMailbox.terminalsWithMail()) void this.wireMailbox.poke(terminalId);
-      void this.wireAsks.sweep();
+      void this.wireAsks.sweep().catch((err) => console.warn("[wire-asks] sweep failed", err));
       void this.trackedHandoffs.sweep().catch((err) => console.warn("[tracked-handoff] sweep failed", err));
       const now = Date.now();
       const statuses = this.deps.telemetryService
@@ -737,6 +763,12 @@ export class ApiServer {
     // (or the one wired most recently); and the list of them.
     if (method === "POST" && pathname === "/browser/action") {
       return this.browserActionOnMine(body, caller);
+    }
+    if (method === "POST" && pathname === "/browser/logins/list") {
+      return this.browserListLogins(body, caller);
+    }
+    if (method === "POST" && pathname === "/browser/sign-in") {
+      return this.browserSignIn(body, caller);
     }
     if (method === "GET" && pathname === "/browser/mine") {
       return this.myBrowsers(caller);
@@ -1362,7 +1394,7 @@ export class ApiServer {
     if (!moving && this.deps.chat?.running(to.id)) {
       // Untagged, it's about no task of its own: its next turn isn't read as one.
       if (!tag) this.deps.tasks.spokenTo(to.id);
-      return this.deps.chat.send(to.id, text, !tag ? { fromHost: true } : undefined)
+      return this.deps.chat.send(to.id, text, { fromHost: true })
         ? { status: "delivered" }
         : { status: "failed", detail: `${to.name} isn't taking messages right now` };
     }
@@ -1783,8 +1815,8 @@ export class ApiServer {
     };
   }
 
-  /** browser: a tile's id, or words from its title or address; none means the one wired most recently. */
-  private async browserActionOnMine(body: any, caller: string | null) {
+  /** Resolves the verified terminal actor and wired browser tile for a request. */
+  private async resolveWiredBrowser(body: any, caller: string | null): Promise<{ actor: string; browserId: string; access: "read" | "drive" }> {
     const actor = checkBrowserCaller(caller, body?.actor);
     const mine = await this.terminalBrowsers(actor.slice("terminal:".length));
     if (!mine.length) throw Object.assign(new Error("No browser is wired to this terminal. Ask the user to draw a wire from it to a browser, or open one with spawn_browser."), { status: 403, code: "not_wired" });
@@ -1800,7 +1832,31 @@ export class ApiServer {
       else if (loose.length > 1) throw Object.assign(new Error(`"${want}" matches more than one of your browsers: ${list}. Name one by its id.`), { status: 400, code: "ambiguous_browser" });
       else throw Object.assign(new Error(`None of your browsers is "${want}". Yours: ${list}.`), { status: 404, code: "no_such_browser" });
     }
-    return this.browserAction(chosen.browserId, { ...body, actor }, caller);
+    return { actor, browserId: chosen.browserId, access: chosen.access === "read" ? "read" : "drive" };
+  }
+
+  /** browser: a tile's id, or words from its title or address; none means the one wired most recently. */
+  private async browserActionOnMine(body: any, caller: string | null) {
+    const { actor, browserId } = await this.resolveWiredBrowser(body, caller);
+    return this.browserAction(browserId, { ...body, actor }, caller);
+  }
+
+  private async browserListLogins(body: any, caller: string | null) {
+    const { actor, browserId } = await this.resolveWiredBrowser(body, caller);
+    return this.browser.listLogins(browserId, actor);
+  }
+
+  private async browserSignIn(body: any, caller: string | null) {
+    const { actor, browserId, access } = await this.resolveWiredBrowser(body, caller);
+    if (access === "read") {
+      throw Object.assign(
+        new Error("This wire to the browser is read-only, so signing in is not allowed on it."),
+        { status: 403, code: "read_only" },
+      );
+    }
+    const loginId = typeof body?.loginId === "string" && body.loginId.trim() ? body.loginId.trim() : undefined;
+    const username = typeof body?.username === "string" && body.username.trim() ? body.username.trim() : undefined;
+    return this.browser.signIn(browserId, actor, { ...(loginId ? { loginId } : {}), ...(username ? { username } : {}) });
   }
 
   /**
@@ -2626,6 +2682,7 @@ export class ApiServer {
         targetWorkdeskId,
         message.trim(),
         attachments,
+        typeof body?.inReplyTo === "string" ? body.inReplyTo : undefined,
       );
       if (resolved) return resolved;
     }
@@ -2671,9 +2728,16 @@ export class ApiServer {
     await this.requireOpenWorkdesk(terminalId);
     const manager = Boolean(await this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`));
     if (!manager) requireOwnedNode(terminalId, await this.findNode(typeof body?.id === "string" ? body.id : ""));
+    if (body?.watch !== undefined && typeof body.watch !== "boolean") throw new Error("watch must be a boolean");
+    const busyBeforeSend = this.deps.chat?.isBusy?.(body?.id) === true || snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(body?.id));
     const result = await this.nodePrompts.send(terminalId, body, { isManager: manager });
     if (result?.ok && typeof body?.id === "string") {
-      this.deps.watches?.notePromptSent(body.id);
+      const promptEpisode = this.deps.watches?.notePromptSent(body.id, busyBeforeSend);
+      if (body.watch !== false && this.deps.watches) {
+        const target = await this.findNode(body.id);
+        const workdesk = await this.execRenderer("window.__tcApi.getActiveCanvasId()") as string;
+        this.deps.watches.register({ subscriberId: terminalId, targetId: body.id, targetTitle: target?.id ?? body.id, workdesk, until: "settled", includeWaiting: false, confidence: watchConfidenceFor(target?.terminalType ?? "shell", false), sinceEpisode: promptEpisode });
+      }
     }
     return result;
   }
@@ -2748,7 +2812,7 @@ export class ApiServer {
       const finished = !gone && snapshot.turn_state === "turn_complete" && this.lastTurnState.get(terminalId) !== "turn_complete";
       if (gone || finished) this.lastTurnState.set(terminalId, snapshot.turn_state);
       // It finished just before its process stopped: that is an answer.
-      if (finished) void this.wireAsks.turnEnded(terminalId, snapshot.last_hook_error);
+      if (finished) void this.wireAsks.turnEnded(terminalId, snapshot.last_hook_error).catch((err) => console.warn("[wire-asks] turnEnded failed", err));
       if (gone) this.keepChatAsks(terminalId);
       return;
     }
@@ -2757,7 +2821,7 @@ export class ApiServer {
     if (snapshot.derived_status === "exited") {
       this.lastTurnState.delete(terminalId);
       this.chatAsksWaiting.delete(terminalId);
-      this.wireAsks.targetGone(terminalId);
+      void this.wireAsks.targetGone(terminalId).catch((err) => console.warn("[wire-asks] targetGone failed", err));
       for (const item of this.wireMailbox.waiting(terminalId)) if (item.askId) this.wireAsks.dropped(item.askId);
       this.wireMailbox.forget(terminalId);
       return;
@@ -2773,13 +2837,16 @@ export class ApiServer {
     if (ended && before !== snapshot.turn_state) {
       // Read the answer before anything else is typed in and starts a turn.
       // A question a chat queued behind that turn is being answered now.
-      void this.wireAsks.turnEnded(terminalId, snapshot.turn_state === "turn_complete" ? snapshot.last_hook_error : undefined).then(() => {
-        const waiting = this.chatAsksWaiting.get(terminalId);
-        const next = waiting?.shift();
-        if (!waiting?.length) this.chatAsksWaiting.delete(terminalId);
-        if (next) this.wireAsks.started(next.askId);
-        return this.wireMailbox.poke(terminalId);
-      });
+      void this.wireAsks
+        .turnEnded(terminalId, snapshot.turn_state === "turn_complete" ? snapshot.last_hook_error : undefined)
+        .catch((err) => console.warn("[wire-asks] turnEnded failed", err))
+        .then(() => {
+          const waiting = this.chatAsksWaiting.get(terminalId);
+          const next = waiting?.shift();
+          if (!waiting?.length) this.chatAsksWaiting.delete(terminalId);
+          if (next) this.wireAsks.started(next.askId);
+          return this.wireMailbox.poke(terminalId);
+        });
       return;
     }
     void this.wireMailbox.poke(terminalId);
@@ -2871,12 +2938,17 @@ export class ApiServer {
   }
 
   /** Types into an agent; during a restart's follow-up, held with the rest instead. */
-  private async tellTerminal(terminalId: string, text: string, from: CaptureNodeRef): Promise<void> {
+  private async tellTerminal(
+    terminalId: string,
+    text: string,
+    from: CaptureNodeRef,
+    opts?: { strict?: boolean },
+  ): Promise<void> {
     if (this.followingUpRestart) {
       this.wireMailbox.enqueueHeld(this.heldMail(terminalId, text, from));
       return;
     }
-    await this.typeIntoTerminal(terminalId, text, from);
+    await this.typeIntoTerminal(terminalId, text, from, opts);
   }
 
   /** How a tracked hand-off is going, for the label on its wire. */
@@ -2983,7 +3055,7 @@ export class ApiServer {
     const chat = this.deps.chat!;
     const busy = snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(id)) && chat.waitingToRetry?.(id) !== true;
     if (!message.tag) this.deps.tasks.spokenTo(id);
-    const ok = chat.send(id, message.text);
+    const ok = chat.send(id, message.text, { fromHost: true });
     if (!ok) return { ok: false, detail: "the chat isn't taking messages right now (it may be compacting); try again shortly" };
     const from = message.from as CaptureNodeRef;
     this.deps.recordAgentPrompt({ targetTerminalId: id, by: from, text: message.text });
@@ -3049,13 +3121,23 @@ export class ApiServer {
   }
 
   /** Types text into a terminal found by id, through its mailbox if it's an agent. */
-  private async typeIntoTerminal(terminalId: string, text: string, from: CaptureNodeRef): Promise<void> {
+  private async typeIntoTerminal(
+    terminalId: string,
+    text: string,
+    from: CaptureNodeRef,
+    opts?: { strict?: boolean },
+  ): Promise<void> {
     const node = await this.findNode(terminalId);
     if (!node || node.kind !== "terminal" || (node.ptyId == null && !this.takesMailWithoutPty(terminalId)) || !node.terminalType || !node.worktreePath) {
-      console.warn(`[wires] ${terminalId} is gone; a message for it wasn't delivered`);
+      const msg = `${terminalId} is unavailable; a message for it was not delivered.`;
+      console.warn(`[wires] ${msg}`);
+      if (opts?.strict) {
+        sendToWindow(this.deps.getWindow(), "wire:notice", { message: msg });
+        throw new Error(msg);
+      }
       return;
     }
-    await this.deliverAlongWire({
+    const delivered = await this.deliverAlongWire({
       terminalId,
       ptyId: node.ptyId ?? null,
       terminalType: node.terminalType,
@@ -3063,6 +3145,9 @@ export class ApiServer {
       text,
       from,
     });
+    if (opts?.strict && !delivered.ok) {
+      throw new Error(delivered.detail ?? `Wire delivery to ${terminalId} failed.`);
+    }
   }
 
   /** Backs the hand_off MCP tool. */
@@ -3328,7 +3413,7 @@ export class ApiServer {
     if (body?.watch !== undefined && typeof body.watch !== "boolean") {
       throw Object.assign(new Error("watch must be a boolean."), { status: 400, code: "invalid_watch" });
     }
-    const watch = body?.watch === true;
+    const watch = body?.watch === true || (body?.watch !== false && Boolean(prompt));
     const result = await this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: connectTo?.kind === "terminal" && connectTo?.id === terminalId ? undefined : connectTo, folder, ...(name ? { name } : {}) });
     if (result?.ok === false && result.code === "not_a_workdesk_folder") throw Object.assign(new Error(result.reason ?? "That isn't a folder this workdesk has"), { status: 400, code: result.code });
     if (watch && result?.ok && typeof result.id === "string" && this.deps.watches) {
@@ -3378,7 +3463,7 @@ export class ApiServer {
         by: `terminal:${terminalId}`,
         text: prompt,
       });
-      this.deps.watches?.notePromptSent(result.id);
+      this.deps.watches?.notePromptSent(result.id, false);
     }
     return result;
   }

@@ -61,7 +61,9 @@ test("messages enforce link and direction and validate body", async () => {
   const card = await send(" hello "); assert.equal(card.body, "hello"); assert.equal(card.status, "working");
   assert.equal(f.service.recordReply(card.id, "done", [{ title: "Report" }])?.status, "replied");
   assert.equal(f.service.listMessages("b")[0].reply, "done"); assert.deepEqual(f.service.listMessages("elsewhere"), []);
-  for (let i = 0; i < 201; i++) await send(); assert.equal(f.service.listMessages("a").length, 200);
+  for (let i = 0; i < 201; i++) await send();
+  assert.equal(f.service.listMessages("a").length, 201);
+  assert.ok(f.service.listMessages("a").every(card => card.status === "working"));
 });
 test("asleep ask can hold then wake; hold and automatic wake policies", async () => {
   for (const status of ["asleep", "offline"] as const) {

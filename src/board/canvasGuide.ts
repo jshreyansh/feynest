@@ -342,7 +342,18 @@ export function focusCanvasNode(opts: {
     };
   }
 
-  const mode: CanvasFocusMode = opts.mode ?? "canvas";
+  const requestedMode: CanvasFocusMode = opts.mode ?? "canvas";
+  // When an agent focuses an artifact/file tile while the person is working in
+  // Grid mode, keep them in Grid mode and open it as a tab instead of switching
+  // modes out from under them. Explicit user "Show on canvas" calls have no
+  // requesterTerminalId and still switch to Canvas mode.
+  const mode: CanvasFocusMode =
+    requestedMode === "canvas" &&
+    Boolean(opts.requesterTerminalId) &&
+    target.kind === "file" &&
+    useWorkdeskViewStore.getState().mode === "grid"
+      ? "open"
+      : requestedMode;
 
   if (mode === "open") {
     const view = useWorkdeskViewStore.getState();

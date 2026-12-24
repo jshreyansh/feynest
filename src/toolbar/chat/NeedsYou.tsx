@@ -4,6 +4,7 @@ import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { answerChatQuestion, answerManagerApproval, configureChat } from "../../actions/managerChatMode";
 import { CanvasAskCard } from "../../board/CanvasAskCard";
 import { wantsTo } from "../../board/canvasRequests";
+import { BrowserAskCard } from "../../browser/BrowserAsk";
 import { useT } from "../../i18n/useT";
 import { settleChatAsk, useAskStore } from "../../stores/askStore";
 import { useManagerChatStore } from "../../stores/managerChatStore";
@@ -29,6 +30,9 @@ function askHeadline(ask: DockAsk, t: Dict): string {
     const verb = wantsTo(ask.request);
     const name = ask.request.titles[0] ? `"${ask.request.titles[0]}"` : "";
     return name ? `${t.dock.wantsChange[verb]} (${name})` : t.dock.wantsChange[verb];
+  }
+  if (ask.kind === "browser") {
+    return ask.ask.what || t.dock.needsYou;
   }
   const first = ask.requests[0];
   return first?.text || t.dock.needsYou;
@@ -178,7 +182,7 @@ export function NeedsYou({
             onOpenActivityFold?.();
           }}
         >
-          {front.kind === "chat" && front.ask.kind === "approval" ? t.dock.review : t.dock.answer}
+          {(front.kind === "chat" && front.ask.kind === "approval") || front.kind === "browser" ? t.dock.review : t.dock.answer}
         </button>
       </div>
     );
@@ -247,6 +251,9 @@ export function NeedsYou({
     }
     if (front.kind === "canvas") {
       return <CanvasAskCard key={front.key} request={front.request} inline />;
+    }
+    if (front.kind === "browser") {
+      return <BrowserAskCard key={front.key} ask={front.ask} inline />;
     }
     return (
       <div className="tc-dock-task-body">

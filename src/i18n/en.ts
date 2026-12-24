@@ -131,6 +131,62 @@ export const en = {
   chat_queued_next: "Next",
   chat_queued: (n: number) => `queued ${n}`,
   /** What waits above a chat's message box (T-114): what needs you, what's queued, what's running. */
+  orch: {
+    region: "Work this chat handed out",
+    finished: (n: number) => `${n} finished`,
+    working: (n: number) => `${n} working`,
+    /** After "1 finished ·": why the agent hasn't been told, and for how long. */
+    waits: {
+      stopped: "paused after Stop",
+      busy: "waiting for this turn to end",
+      draft: "waiting on your draft",
+      offline: "waiting for the agent to come back",
+      cap: "paused, too many updates this hour",
+      queued: "trying again soon",
+    },
+    toldManager: "manager has it",
+    toldAgent: "agent has it",
+    tellingManager: "telling manager",
+    tellingAgent: "telling agent",
+    chip: {
+      stopped: "Held · Stop",
+      busy: "Held · busy",
+      draft: "Held · draft",
+      offline: "Held · offline",
+      cap: "Held · hourly limit",
+      queued: "Held · retrying",
+      managerHasIt: "Manager has it",
+      agentHasIt: "Agent has it",
+      tellingManager: "Finished · telling manager",
+      tellingAgent: "Finished · telling agent",
+      working: "Working",
+      attention: "Needs you",
+    },
+    age: (age: string | null) => age ?? "now",
+    deliver: "Deliver now",
+    deliverAllHint: "Tell the agent about every finished result now. Your draft stays as it is.",
+    deliverHint: "Tell the agent now. Your draft stays as it is.",
+    dismiss: "Dismiss",
+    promote: "Promote to task",
+    openTask: "Open task",
+    title: "Delegations",
+    show: "Show delegations",
+    hide: "Hide delegations",
+    showAgent: "Show on canvas",
+    someone: "An agent",
+    failed: {
+      deliver: "Couldn't deliver it. It's still here.",
+      dismiss: "Couldn't dismiss it.",
+      promote: "Couldn't make it a task.",
+    },
+    loadFailed: "Couldn't check for finished work.",
+    retry: "Try again",
+  },
+  work: {
+    steps: (n: number) => (n === 1 ? "1 step" : `${n} steps`),
+    workedFor: (elapsed: string, n: number) => `Worked for ${elapsed} · ${n === 1 ? "1 step" : `${n} steps`}`,
+    live: (doing: string) => `${doing}…`,
+  },
   dock: {
     needsYou: "Needs you",
     waiting: (n: number) => (n === 1 ? "1 thing needs you" : `${n} things need you`),
@@ -619,7 +675,7 @@ export const en = {
   chat_retry_sending_open: (attempt: number) => `Reconnecting (attempt ${attempt})…`,
   chat_retry_offline_headline: "No internet connection",
   chat_retry_network_headline: "Connection interrupted",
-  chat_retry_quota_headline: "Rate limited — waiting to retry",
+  chat_retry_quota_headline: "Rate limited, waiting to retry",
   chat_retry_stop: "Stop",
   chat_retry_cancel: "Don't retry",
   chat_fallback_label: "If this model is unavailable or out of quota",
@@ -650,8 +706,8 @@ export const en = {
   project_chat_running_now: "Running now",
   project_chat_start_new: "Start a new one",
   agent_not_installed: "Not installed",
-  project_chat_reading_past: "Reading a past session —",
-  project_chat_archive_readonly: "Read-only — a past session",
+  project_chat_reading_past: "Reading a past session:",
+  project_chat_archive_readonly: "Read-only: a past session",
   project_chat_took_the_seat: "took the seat",
   project_chat_show_briefing: "What it was told",
   project_chat_hide_briefing: "Hide",
@@ -660,9 +716,9 @@ export const en = {
   project_chat_send_not_ready: "The manager isn't running yet.",
   project_chat_send_failed: "Couldn't send that to the manager.",
   project_chat_handover_keeps:
-    "Handed over. The conversation carries across — both agents read the same history.",
+    "Handed over. The conversation carries across: both agents read the same history.",
   project_chat_handover_drops: (from: string, to: string) =>
-    `Handed over. The conversation stays with ${from} — ${to} can't read its history, so it picks up from the journal instead.`,
+    `Handed over. The conversation stays with ${from}. ${to} can't read its history, so it picks up from the journal instead.`,
   project_chat_remove: "Remove manager…",
   project_chat_remove_title: "Remove the manager?",
   project_chat_remove_body: (agent: string) =>
@@ -836,6 +892,7 @@ export const en = {
     account: "It would create an account",
     share: "It would share or change who has access",
     script: "It would run a script on the page",
+    sign_in: "It would sign in with a saved login (password stays hidden from the agent)",
   } as Record<string, string>,
   browser_ask_level: {
     look: "Agents only look on this tile",
@@ -1087,7 +1144,7 @@ export const en = {
   session_replay_fork_body:
     "Start a new session with the conversation history up to this point. The original session won't be modified.",
   session_replay_fork_body_cross:
-    "Start a new {{target}} session with the conversation history up to this point. Tool call history won't be transferred — only user prompts and assistant text replies. The original session won't be modified.",
+    "Start a new {{target}} session with the conversation history up to this point. Tool call history won't be transferred, only user prompts and assistant text replies. The original session won't be modified.",
   session_replay_fork_target_claude: "Continue in Claude",
   session_replay_fork_target_codex: "Continue in Codex",
   session_replay_fork_confirm: "Fork",
@@ -1367,7 +1424,7 @@ export const en = {
   terminal_engine_wterm: "wterm",
   terminal_engine_experimental_tag: "Experimental",
   terminal_engine_desc:
-    "xterm.js is the default. wterm is libghostty-powered, DOM-rendered, and very new — expect missing features (mouse reporting, wide chars, search, selection-to-clipboard).",
+    "xterm.js is the default. wterm is libghostty-powered, DOM-rendered, and very new: expect missing features (mouse reporting, wide chars, search, selection-to-clipboard).",
   font_builtin: "Built-in",
   font_downloaded: "Downloaded",
   font_download: "Download",
@@ -1684,7 +1741,7 @@ export const en = {
   sessions_fresh_results: "Fresh Results",
   sessions_background: "Background",
   sessions_no_canvas_items: "No terminals on this workdesk",
-  sessions_history_more_hint: "older sessions — use Cmd+K to find specific ones",
+  sessions_history_more_hint: "older sessions: use Cmd+K to find specific ones",
   sessions_history_load_more: "Load more",
   sessions_overlay_empty_title: "Pick a session on the left",
   sessions_overlay_empty_hint:
@@ -1735,7 +1792,7 @@ export const en = {
   connection_remove: "Remove connection",
   connection_remove_dialog_title: "Remove connection",
   connection_remove_confirm: "Remove",
-  // Formatted with the two endpoint names — see describeEndpoint in
+  // Formatted with the two endpoint names: see describeEndpoint in
   // src/canvas/connectionLabels.ts.
   connection_remove_dialog_body: "This will delete the connection between {a} and {b}.",
   connection_remove_effect_browser:
@@ -2132,24 +2189,24 @@ export const en = {
   },
 
   "discovery.search.message": (n: number) =>
-    `${n} terminals open — search across them.`,
+    `${n} terminals open: search across them.`,
   "discovery.search.action": "Try search",
   "discovery.pinning.message": "Keep work as tasks, in reach of you and your agents.",
   "discovery.pinning.action": "Open tasks",
   "discovery.palette.message": "Find anything by name.",
   "discovery.palette.action": "Open search",
-  "discovery.panRecent.message": "Output landed elsewhere — fly to it.",
+  "discovery.panRecent.message": "Output landed elsewhere: fly to it.",
   "discovery.panRecent.action": "Jump",
   "discovery.digest.message": "What's going on across the workdesk?",
   "discovery.digest.action": "Show digest",
-  "discovery.hub.message": "Two projects in flight — see them side by side.",
+  "discovery.hub.message": "Two projects in flight: see them side by side.",
   "discovery.hub.action": "Open Hub",
   "discovery.snapshot.message": "Roll the workdesk back to an earlier moment.",
   "discovery.snapshot.action": "Browse history",
   "discovery.dismiss": "Dismiss",
 
   "digest.aria": "Status digest",
-  "digest.empty": "Quiet — no signals to surface.",
+  "digest.empty": "Quiet: no signals to surface.",
   "digest.kind.completed": "Done",
   "digest.kind.stuck": "Stuck",
   "digest.kind.active": "Busy",
@@ -2167,7 +2224,7 @@ export const en = {
   "hub.active.totalTerminals": (n: number) =>
     `of ${n} terminal${n === 1 ? "" : "s"}`,
   "hub.active.lastActivity": (label: string) => `Last activity ${label}`,
-  "hub.active.quiet": "Quiet — no output in the last 5 minutes",
+  "hub.active.quiet": "Quiet: no output in the last 5 minutes",
   "hub.section.recentActivity": "Recent activity",
   "hub.recentActivity.trailing": (n: number) => `${n} of last 5 min`,
   "hub.recentActivity.empty": "No PTY output in the last 5 minutes.",
@@ -2238,7 +2295,7 @@ export const en = {
   ) => `+${added} −${removed} ~${changed}`,
   "snapshot.modal.list_loading": "Loading…",
   "snapshot.modal.list_empty":
-    "No snapshots yet — auto-save will start capturing as you work.",
+    "No snapshots yet: auto-save will start capturing as you work.",
   "snapshot.modal.diff_loading": "Computing diff…",
   "snapshot.modal.diff_identical": "Snapshots are identical.",
   "snapshot.modal.row_to": "to",
@@ -2322,7 +2379,7 @@ export const en = {
   "palette.cmd.disable_completion_glow": "Disable completion glow",
   "palette.cmd.toggle_activity_heatmap": "Toggle activity heatmap",
   "palette.cmd.activity_heatmap_subtitle_on":
-    "Currently ON — output sparklines visible per tile",
+    "Currently ON: output sparklines visible per tile",
   "palette.cmd.activity_heatmap_subtitle_off":
     "Reveal a quiet 5-minute output sparkline on every tile",
   "palette.cmd.enable_pet": "Enable pet",
@@ -2474,13 +2531,13 @@ export const en = {
   browser_not_secure_hint: "This page isn't sent over https, so others on the network could read or change it.",
   browser_chrome_sync: "Sync from Chrome: copy your Chrome sign-ins into every imported profile",
   browser_chrome_sync_running: "Syncing from Chrome…",
-  browser_identity_guest_hint: "Guest — signed out of everything",
+  browser_identity_guest_hint: "Guest: signed out of everything",
   browser_identity_signed_out: "signed out",
-  browser_identity_agent_withheld: "Withheld from agents — yours alone",
+  browser_identity_agent_withheld: "Withheld from agents: yours alone",
   browser_identity_agent_withheld_short: "no agents",
   "agentProfile.prompt.title": "Which profile should agents work as here?",
   "agentProfile.prompt.body": (canvas: string) =>
-    `Asked once for “${canvas}”. An agent working as a profile can do anything you can in it — send mail as you, post as you. Change it any time in browser profiles.`,
+    `Asked once for “${canvas}”. An agent working as a profile can do anything you can in it: send mail as you, post as you. Change it any time in browser profiles.`,
   "agentProfile.prompt.dismiss": "Not now",
   "agentProfile.prompt.dismissHint":
     "Nothing is chosen, and this workdesk will not ask again.",

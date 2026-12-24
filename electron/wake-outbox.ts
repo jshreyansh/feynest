@@ -16,6 +16,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { WakeHoldReason, WakeVisibilitySnapshot, RecentWakeOutcome, WakeLatencyStats, DeliverHeldWakesResult } from "../shared/wake-visibility";
+
 export type WakeSource = "ask" | "task" | "watch";
 
 const SOURCE_PRIORITY: Record<WakeSource, number> = {
@@ -61,6 +63,9 @@ export interface WakeItem {
   meta?: Record<string, unknown>;
   /** Epoch ms when enqueued. */
   at: number;
+  heldReason?: WakeHoldReason;
+  heldSince?: number;
+  lastError?: string;
   retryAt?: number;
   tries?: number;
 }
@@ -74,6 +79,7 @@ export interface WakeRecipient {
 
 export interface WakeOutboxDeps {
   /** Resolves a subscriber terminal id to its current live state. */
+  onChange?: (snapshot: WakeVisibilitySnapshot) => void;
   recipient: (terminalId: string) => Promise<WakeRecipient | null>;
   /** Current manager terminal id for a workdesk (used only when `fallbackToManager` is true). */
   manager?: (workdesk: string) => Promise<string | null>;
@@ -135,6 +141,82 @@ export function formatWakeBatch(items: readonly { text: string; group?: "task" |
 
 export class WakeOutbox {
   private pending: WakeItem[] = [];
+  private readonly recent = new Map<string, RecentWakeOutcome[]>();
+  private readonly forced = new Set<string>();
+  private readonly visibleLatency: number[] = [];
+  private readonly receivedLatency: number[] = [];
+  private readonly holdCounts: Partial<Record<WakeHoldReason, number>> = {};
+  private sweepRescues = 0;
+
+  private hold(items: readonly WakeItem[], reason: WakeHoldReason): void {
+    for (const item of items) {
+      if (item.heldReason !== reason) {
+        item.heldSince = this.deps.now();
+        this.holdCounts[reason] = (this.holdCounts[reason] ?? 0) + 1;
+      }
+      item.heldReason = reason;
+      this.rememberOutcome(item, "held");
+    }
+    this.changed();
+  }
+
+  private changed(): void { this.deps.onChange?.(this.snapshot()); }
+
+  snapshot(subscriberId?: string): WakeVisibilitySnapshot {
+    const bySubscriber: WakeVisibilitySnapshot["bySubscriber"] = {};
+    const ids = new Set([...this.pending.map(i => i.subscriberId), ...this.recent.keys(), ...this.pausedAfterStop]);
+    for (const id of ids) {
+      if (subscriberId && id !== subscriberId) continue;
+      bySubscriber[id] = {
+        subscriberId: id, pausedAfterStop: this.pausedAfterStop.has(id),
+        held: this.pending.filter(i => i.subscriberId === id).map(i => ({
+          key: i.key, subscriberId: id, workdesk: i.workdesk, source: i.source,
+          targetId: i.targetId, summary: i.text, enqueuedAt: i.at,
+          heldReason: this.pausedAfterStop.has(id) ? "stopped" : this.deps.isBusy(id) ? "busy" : this.deps.hasDraft(id) ? "draft" : i.heldReason ?? "queued",
+          heldSince: i.heldSince ?? i.at, tries: i.tries ?? 0, lastError: i.lastError,
+        })), recent: (this.recent.get(id) ?? []).map(i => ({ ...i })),
+      };
+    }
+    return { updatedAt: this.deps.now(), bySubscriber };
+  }
+
+  async deliverNow(subscriberId: string, key?: string): Promise<DeliverHeldWakesResult> {
+    const items = this.pending.filter(i => i.subscriberId === subscriberId && (!key || i.key === key));
+    for (const item of items) { this.forced.add(item.key); item.retryAt = 0; }
+    this.changed();
+    try { await this.flush(); } finally { for (const item of items) this.forced.delete(item.key); }
+    this.changed();
+    const remaining = this.pending.filter(i => i.subscriberId === subscriberId).length;
+    const delivered = items.filter(i => !this.pending.includes(i)).length;
+    return { ok: delivered === items.length, delivered, remaining };
+  }
+
+  dismiss(subscriberId: string, key: string): void {
+    if (!this.pending.some(i => i.subscriberId === subscriberId && i.key === key) && !this.recent.get(subscriberId)?.some(i => i.key === key)) return;
+    this.pending = this.pending.filter(i => i.subscriberId !== subscriberId || i.key !== key);
+    this.sent.add(key); this.save(); this.changed();
+  }
+
+  markPromoted(subscriberId: string, key: string, taskId: string): void {
+    const outcome = this.recent.get(subscriberId)?.find(i => i.key === key);
+    if (outcome) outcome.promotedTaskId = taskId;
+    const item = this.pending.find(i => i.subscriberId === subscriberId && i.key === key);
+    if (item && !outcome) this.rememberOutcome(item, "held", taskId);
+    this.changed();
+  }
+
+  stats(): WakeLatencyStats {
+    const median = (values: number[]) => { const sorted = [...values].sort((a,b) => a-b); const n = sorted.length; return n ? (sorted[Math.floor((n-1)/2)] + sorted[Math.floor(n/2)]) / 2 : null; };
+    return { recorded: this.visibleLatency.length, medianFinishToVisibleMs: median(this.visibleLatency), medianFinishToReceivedMs: median(this.receivedLatency), sweepRescues: this.sweepRescues, holdsByReason: { ...this.holdCounts } };
+  }
+
+  private rememberOutcome(item: WakeItem, deliveryState: RecentWakeOutcome["deliveryState"], promotedTaskId?: string): void {
+    const list = this.recent.get(item.subscriberId) ?? [];
+    const previous = list.find(i => i.key === item.key);
+    const outcome: RecentWakeOutcome = { key: item.key, subscriberId: item.subscriberId, workdesk: item.workdesk, source: item.source, targetId: item.targetId, summary: item.text, finishedAt: item.at, deliveryState, heldReason: deliveryState === "handed_over" ? "queued" : deliveryState === "held" ? item.heldReason : undefined, heldSince: deliveryState === "held" ? item.heldSince : deliveryState === "handed_over" ? this.deps.now() : undefined, promotedTaskId: promotedTaskId ?? previous?.promotedTaskId, ...(deliveryState === "received" ? { deliveredAt: this.deps.now() } : {}) };
+    this.recent.set(item.subscriberId, [outcome, ...list.filter(i => i.key !== item.key)].slice(0,20));
+  }
+
   private readonly sent = new Set<string>();
   /** Highest-priority source that handled `(subscriberId|episodeKey)`. */
   private readonly handledEpisodes = new Map<string, WakeSource>();
@@ -170,7 +252,7 @@ export class WakeOutbox {
   }
 
   start(): void {
-    this.sweeper ??= setInterval(() => void this.flush(), this.retryMs());
+    this.sweeper ??= setInterval(() => void this.flush(true), this.retryMs());
     this.sweeper.unref?.();
     if (this.pending.length > 0) this.schedule();
   }
@@ -236,6 +318,9 @@ export class WakeOutbox {
     }
     const full: WakeItem = { ...item, at: item.at ?? this.deps.now() };
     this.pending.push(full);
+    this.visibleLatency.push(Math.max(0, this.deps.now() - full.at));
+    this.rememberOutcome(full, "ready");
+    this.changed();
     this.save();
     this.schedule();
     return true;
@@ -244,11 +329,13 @@ export class WakeOutbox {
   /** User pressed Stop on this subscriber: hold wakes until the user sends their next turn. */
   onSubscriberInterrupted(terminalId: string): void {
     this.pausedAfterStop.add(terminalId);
+    this.changed();
   }
 
   /** User sent a new message / started a turn on this subscriber: lifts Stop pause. */
   onSubscriberUserTurn(terminalId: string): void {
     this.pausedAfterStop.delete(terminalId);
+    this.changed();
   }
 
   /** True if wakes for this subscriber are paused waiting for the user's next turn after Stop. */
@@ -275,6 +362,7 @@ export class WakeOutbox {
   /** Subscriber closed permanently: drop non-fallback wakes for it. */
   forgetSubscriber(terminalId: string): void {
     this.pausedAfterStop.delete(terminalId);
+    this.changed();
     const before = this.pending.length;
     this.pending = this.pending.filter((item) => item.subscriberId !== terminalId || item.fallbackToManager);
     if (this.pending.length !== before) this.save();
@@ -293,7 +381,7 @@ export class WakeOutbox {
     this.timer.unref?.();
   }
 
-  flush(): Promise<void> {
+  flush(fromSweep = false): Promise<void> {
     if (this.flushing) {
       this.flushAgain = true;
       return this.flushing;
@@ -301,7 +389,7 @@ export class WakeOutbox {
     const run = async () => {
       do {
         this.flushAgain = false;
-        await this.doFlush();
+        await this.doFlush(fromSweep);
       } while (this.flushAgain);
     };
     this.flushing = run().finally(() => {
@@ -335,7 +423,7 @@ export class WakeOutbox {
     return manager?.running ? manager : null;
   }
 
-  private async doFlush(): Promise<void> {
+  private async doFlush(fromSweep = false): Promise<void> {
     const now = this.deps.now();
     const coalesce = this.coalesceMs();
     const giveUp = this.giveUpMs();
@@ -362,7 +450,8 @@ export class WakeOutbox {
     }
     this.pending = keep;
 
-    const due = keep.filter((item) => now - item.at >= coalesce - 50 && (item.retryAt ?? 0) <= now);
+    const forcedSubscribers = new Set(keep.filter(i => this.forced.has(i.key)).map(i => i.subscriberId));
+    const due = keep.filter((item) => this.forced.has(item.key) || (!forcedSubscribers.has(item.subscriberId) && now - item.at >= coalesce - 50 && (item.retryAt ?? 0) <= now));
     const bySubscriber = new Map<string, WakeItem[]>();
     for (const item of due) {
       const list = bySubscriber.get(item.subscriberId);
@@ -374,6 +463,7 @@ export class WakeOutbox {
       const allowFallback = batch.some((item) => item.fallbackToManager);
       const to = await this.resolveRecipient(subscriberId, batch[0].workdesk, allowFallback);
       if (!to) {
+        this.hold(batch, "offline");
         this.defer(batch, now, "recipient unavailable");
         continue;
       }
@@ -385,21 +475,26 @@ export class WakeOutbox {
       }
 
       // Hold in host if paused after user Stop, busy (mid-turn / awaiting approval), or user has an active draft.
-      if (this.pausedAfterStop.has(to.id)) {
+      const force = eligible.some(i => this.forced.has(i.key));
+      if (!force && this.pausedAfterStop.has(to.id)) {
+        this.hold(eligible, "stopped");
         this.deps.log?.(`[wake-outbox] holding ${eligible.length} wake(s) for ${to.name} (${to.id}): paused after Stop`);
         continue;
       }
       if (this.deps.isBusy(to.id)) {
+        this.hold(eligible, "busy");
         this.deps.log?.(`[wake-outbox] holding ${eligible.length} wake(s) for ${to.name} (${to.id}): busy`);
         continue;
       }
-      if (this.deps.hasDraft(to.id)) {
+      if (!force && this.deps.hasDraft(to.id) && (!to.inChat || eligible.some(i => i.heldReason !== "draft" || now - (i.heldSince ?? now) < 60_000))) {
+        this.hold(eligible, "draft");
         this.deps.log?.(`[wake-outbox] holding ${eligible.length} wake(s) for ${to.name} (${to.id}): user typing draft`);
         continue;
       }
 
       // Per-hour wake rate cap.
-      if (!this.withinHourlyCap(to.id, now)) {
+      if (!force && !this.withinHourlyCap(to.id, now)) {
+        this.hold(eligible, "cap");
         const lastAlert = this.capAlertedAt.get(to.id);
         if (lastAlert === undefined || now - lastAlert >= HOUR_MS) {
           this.capAlertedAt.set(to.id, now);
@@ -435,28 +530,35 @@ export class WakeOutbox {
         .deliver(to, text, sentItems)
         .catch((err: unknown) => ({ status: "failed" as const, detail: err instanceof Error ? err.message : String(err) }));
       if (result.status === "failed") {
+        for (const item of sentItems) item.lastError = result.detail;
         this.defer(sentItems, now, result.detail);
         continue;
       }
 
+      if (fromSweep) this.sweepRescues += sentItems.length;
+      for (const item of sentItems) {
+        this.rememberOutcome(item, result.status === "queued" ? "handed_over" : "received");
+        if (result.status === "delivered") this.receivedLatency.push(Math.max(0, now - item.at));
+      }
       this.recordDeliveryTimestamp(to.id, now);
       this.deps.log?.(`[wake-outbox] told ${to.name} (${to.id}): ${sentItems.map((i) => i.key).join(", ")}`);
       const targetIds = [...new Set(sentItems.map((i) => i.targetId).filter((id): id is string => typeof id === "string" && id.length > 0))];
       for (const item of sentItems) {
         this.sent.add(item.key);
-        if (item.episodeKey) {
+        if (result.status === "delivered" && item.episodeKey) {
           this.recordHandledEpisode(to.id, item.episodeKey, item.source);
           if (to.id !== item.subscriberId) this.recordHandledEpisode(item.subscriberId, item.episodeKey, item.source);
         }
       }
       const sentSet = new Set(sentItems);
       this.pending = this.pending.filter((p) => !sentSet.has(p));
-      if (targetIds.length > 0) {
+      if (result.status === "delivered" && targetIds.length > 0) {
         this.deps.onWakeDelivered?.(to.id, targetIds);
       }
     }
 
     this.save();
+    this.changed();
     if (this.pending.some((item) => item.retryAt === undefined && now - item.at < coalesce - 50)) {
       this.schedule();
     }

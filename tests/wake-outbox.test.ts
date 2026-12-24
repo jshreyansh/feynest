@@ -235,6 +235,12 @@ test("ManagerNotices wired to shared WakeOutbox deduplicates task + watch on sam
 
   const task = store.create("w", parseNewTask({ title: "Build feature", check: "never" }), "user");
   await runner.agentHandOver("m", task.id, { terminal: "a" });
+  await runner.agentAsk("a", task.id, { question: "Which app?" }, "decide");
+  assert.equal(outbox.waiting("m")[0]?.episodeKey, undefined, "question must not claim the completion episode");
+  now += WAKE_COALESCE_MS;
+  await outbox.flush();
+  assert.equal(told.length, 1);
+  await runner.answer("w", task.id, store.get("w", task.id)!.requests[0].id, "Feynest", "user");
   // Simulate watch firing for worker a episode 1 right before task finishes on same episode.
   outbox.enqueue({
     key: "watch:a:1",
@@ -249,9 +255,9 @@ test("ManagerNotices wired to shared WakeOutbox deduplicates task + watch on sam
   await runner.agentFinish("a", task.id, { summary: "All good", lines: [] });
   now += WAKE_COALESCE_MS;
   await outbox.flush();
-  assert.equal(told.length, 1, "one single message delivered");
-  assert.match(told[0].text, /T-1 “Build feature” is Done/);
-  assert.doesNotMatch(told[0].text, /Worker A finished\./, "lower-priority watch dropped for same episode");
+  assert.equal(told.length, 2, "question and later completion both delivered");
+  assert.match(told[1].text, /T-1 “Build feature” is Done/);
+  assert.doesNotMatch(told[1].text, /Worker A finished\./, "lower-priority watch dropped for same episode");
 });
 
 test("ACP Send now cancels open prompt and dispatches the new message immediately", async () => {
@@ -331,5 +337,7 @@ test("ACP Send now cancels open prompt and dispatches the new message immediatel
   const prompts = sentRpc.filter((m) => m.method === "session/prompt");
   assert.equal(prompts.length, 2, "dispatched second prompt immediately after cancel");
   assert.equal(engine.lastAssistantReply("t1")?.text, "Handled immediately!");
+  engine.send("t1", "Automated worker result", [], { fromHost: true });
+  assert.equal(userTurns, 2, "host messages never lift the user Stop pause");
   engine.stop("t1");
 });

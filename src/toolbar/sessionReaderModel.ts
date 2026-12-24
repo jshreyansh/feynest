@@ -114,8 +114,9 @@ export function readerTitle(events: readonly TimelineEvent[]): ChatTitle {
   return chatTitle(first?.textPreview);
 }
 
-/** A Feynest terminal id as agents write it: creation time in ms, then a count. */
-export const TERMINAL_ID_PATTERN = /`?\b(1\d{12}-\d{1,4})\b`?/g;
+/** A Feynest terminal id as agents write it: creation time in ms, then a count.
+ * Negative lookbehind prevents mangling prefixed ids like `browser-1798092529364-1` or URLs. */
+export const TERMINAL_ID_PATTERN = /`?(?<![a-zA-Z0-9_/:.-])(1\d{12}-\d{1,4})\b`?/g;
 
 export interface NodeDescription {
   label: string;

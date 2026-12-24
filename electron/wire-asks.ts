@@ -40,6 +40,8 @@ export type ReplyRead =
   | { status: "unavailable"; reason: string };
 
 export interface AskDeps {
+  isTargetWorking?: (targetId: string) => boolean;
+  onStillWorking?: (ask: PendingAsk) => void;
   readReply: (ask: PendingAsk) => ReplyRead;
   /** Delivers text to the asker; it waits in the asker's mailbox if busy. */
   answer: (ask: PendingAsk, text: string) => Promise<void>;
@@ -81,6 +83,8 @@ export function answerText(ask: PendingAsk, reply: string): string {
 
 export class WireAsks {
   /** Typed into the target and waiting for its turn to end, by target. */
+  private readonly checkingIn = new Map<string, number>();
+  private readonly delivering = new Set<string>();
   private readonly active = new Map<string, PendingAsk>();
   /** Accepted but still in the target's mailbox, by id. */
   private readonly queued = new Map<string, PendingAsk>();
@@ -129,11 +133,11 @@ export class WireAsks {
    */
   async turnEnded(targetId: string, failed?: string): Promise<void> {
     const ask = this.active.get(targetId);
-    if (!ask) return;
+    if (!ask || this.delivering.has(targetId)) return;
     if (failed) {
-      this.active.delete(targetId);
-      this.deps.changed();
       await this.deps.answer(ask, `[${ask.targetTitle} (terminal ${ask.targetId}) couldn't answer ${about(ask)}: its turn failed (${envelopePreview(failed, 200)}).]`);
+      if (this.active.get(targetId) === ask) this.active.delete(targetId);
+      this.deps.changed();
       return;
     }
     let reply: ReplyRead = { status: "mid-task" };
@@ -143,20 +147,24 @@ export class WireAsks {
       const stale = reply.status === "ready" && ask.before !== undefined && reply.text === ask.before;
       if (!stale) break;
     }
+    if (reply.status === "ready" && reply.text === ask.before) return;
     if (reply.status === "mid-task") return; // its own subagents are still working
     // Another signal for the same turn may have answered it while this one
     // was waiting.
-    if (this.active.get(targetId) !== ask) return;
-    this.active.delete(targetId);
-    this.deps.changed();
+    if (this.active.get(targetId) !== ask || this.delivering.has(targetId)) return;
+    this.delivering.add(targetId);
+    try {
     if (reply.status === "ready") {
-      this.answered.set(targetId, { askerId: ask.askerId, key: replyKey(reply) });
       await this.deps.answer(ask, answerText(ask, reply.text));
+      this.answered.set(targetId, { askerId: ask.askerId, key: replyKey(reply) });
     } else if (reply.status === "no-reply") {
       await this.deps.answer(ask, `[${ask.targetTitle} (terminal ${ask.targetId}) finished without saying anything in answer to ${about(ask)}.]`);
     } else {
       await this.deps.answer(ask, `[${ask.targetTitle} (terminal ${ask.targetId}) finished, but its answer to ${about(ask)} couldn't be read (${reply.reason}). Ask the user to look at that terminal.]`);
     }
+    if (this.active.get(targetId) === ask) this.active.delete(targetId);
+    this.deps.changed();
+    } finally { this.delivering.delete(targetId); }
   }
 
   /**
@@ -173,13 +181,18 @@ export class WireAsks {
   }
 
   /** The target closed: nothing more will come from it. */
-  targetGone(targetId: string): void {
+  async targetGone(targetId: string): Promise<void> {
     this.answered.delete(targetId);
     const ask = this.active.get(targetId);
-    if (ask) {
-      this.active.delete(targetId);
-      this.deps.changed();
-      void this.deps.answer(ask, `[${ask.targetTitle} (terminal ${ask.targetId}) closed before answering ${about(ask)}.]`);
+    if (ask && !this.delivering.has(targetId)) {
+      this.delivering.add(targetId);
+      try {
+        await this.deps.answer(ask, `[${ask.targetTitle} (terminal ${ask.targetId}) closed before answering ${about(ask)}.]`);
+        if (this.active.get(targetId) === ask) this.active.delete(targetId);
+        this.deps.changed();
+      } finally {
+        this.delivering.delete(targetId);
+      }
     }
     for (const [id, queued] of this.queued) {
       if (queued.targetId === targetId) this.dropped(id);
@@ -211,10 +224,24 @@ export class WireAsks {
   async sweep(): Promise<void> {
     const now = this.deps.now();
     for (const [targetId, ask] of this.active) {
+      if (this.delivering.has(targetId)) continue;
       if (now - ask.at < ASK_TIMEOUT_MS) continue;
-      this.active.delete(targetId);
-      this.deps.changed();
-      await this.deps.answer(ask, `[No answer from ${ask.targetTitle} (terminal ${ask.targetId}) to ${about(ask)} after 30 minutes; it is no longer awaited.]`);
+      if (this.deps.isTargetWorking?.(targetId)) {
+        if (now - (this.checkingIn.get(ask.id) ?? ask.at) >= ASK_TIMEOUT_MS) {
+          this.checkingIn.set(ask.id, now);
+          this.deps.onStillWorking?.(ask);
+        }
+        continue;
+      }
+      this.delivering.add(targetId);
+      try {
+        await this.deps.answer(ask, `[No answer from ${ask.targetTitle} (terminal ${ask.targetId}) to ${about(ask)} after 30 minutes; it is no longer awaited.]`);
+        if (this.active.get(targetId) === ask) this.active.delete(targetId);
+        this.checkingIn.delete(ask.id);
+        this.deps.changed();
+      } finally {
+        this.delivering.delete(targetId);
+      }
     }
   }
 

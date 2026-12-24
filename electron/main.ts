@@ -21,6 +21,7 @@ import {
   nativeTheme,
   shell,
   safeStorage,
+  systemPreferences,
   protocol,
   net,
   session,
@@ -37,6 +38,13 @@ import AdmZip from "adm-zip";
 import os from "os";
 import { fileURLToPath, pathToFileURL } from "url";
 import { AgentApiKeyStore } from "./agent-api-key-store";
+import { FeynestLoginStore, PendingSaveOfferStore, promptMacTouchId } from "./browser-logins";
+import { importSelectedChromeLogins, previewChromeLogins } from "./browser-chrome-logins";
+import {
+  extractExactOriginSite,
+  isChromeManagedSignInHost,
+  type SaveBrowserLoginInput,
+} from "../shared/browser-logins";
 import { backupUnencryptedCookiesBeforeEncryption } from "./cookie-encryption-backup";
 import { PtyManager, OutputBatcher, type PtyCreateOptions } from "./pty-manager";
 import { AgentActivityTracker } from "./agent-activity";
@@ -897,6 +905,15 @@ const agentApiKeyStore = new AgentApiKeyStore({
     decrypt: (ciphertext) => safeStorage.decryptString(ciphertext),
   },
 });
+const browserLoginStore = new FeynestLoginStore({
+  baseDir: FEYNEST_DIR,
+  cipher: {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plaintext) => safeStorage.encryptString(plaintext).toString("base64"),
+    decrypt: (base64) => safeStorage.decryptString(Buffer.from(base64, "base64")),
+  },
+});
+const pendingSaveOffers = new PendingSaveOfferStore();
 const modelDiscoveryService = new ModelDiscoveryService();
 
 /**
@@ -1760,14 +1777,11 @@ async function resolveWorkdeskManagerId(workdeskId: string): Promise<string | nu
   }
 }
 
-function writeBracketedToPty(terminalId: string, ptyId: number, text: string): void {
-  const ptySafe = text.replace(/\x1b/g, "");
-  ptyManager.write(ptyId, `\x1b[200~${ptySafe}\x1b[201~`);
-  setTimeout(() => {
-    if (ptyManager.findByTerminal(terminalId) === ptyId) {
-      ptyManager.write(ptyId, "\r");
-    }
-  }, 60);
+async function deliverLinkToTerminal(terminalId: string, text: string): Promise<void> {
+  const found = await apiServer.taskTerminal(terminalId);
+  if (!found) throw new Error("The linked manager is unavailable");
+  const result = await apiServer.deliverForTask({ ...found, running: found.ptyId != null || chatEngine.isRunning(terminalId), agent: true }, text, "");
+  if (result.status === "failed") throw new Error(result.detail ?? "Link delivery failed");
 }
 
 function formatAttachmentLines(attachments?: readonly WorkdeskMessageArtifactRef[]): string {
@@ -1808,7 +1822,7 @@ async function deliverReplyToSender(
   if (senderManagerId) {
     const ptyId = ptyManager.findByTerminal(senderManagerId);
     if (ptyId != null) {
-      writeBracketedToPty(senderManagerId, ptyId, replyPrompt);
+      await deliverLinkToTerminal(senderManagerId, replyPrompt);
       return updated;
     }
   }
@@ -1890,7 +1904,7 @@ const workdeskBridgeService = new WorkdeskBridgeService({
         cwd,
         sentAt: Date.now(),
       });
-      writeBracketedToPty(targetManagerId, ptyId, promptText);
+      await deliverLinkToTerminal(targetManagerId, promptText);
       return { status: "working" };
     }
     return { status: "asleep" };
@@ -2067,7 +2081,7 @@ const taskRunner: TaskRunner = new TaskRunner({
       const pictures = images.filter((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile()).map((p) => ({ name: baseName(p), path: p, kind: "image" as const }));
       // While it compacts the chat holds the message and sends it after: queued, not refused.
       const held = chatEngine.compacting(to.id);
-      const ok = chatEngine.send(to.id, text, pictures);
+      const ok = chatEngine.send(to.id, text, pictures, { fromHost: true });
       return ok ? { status: held ? "queued" : "delivered" } : { status: "failed", detail: `${to.name} isn't running` };
     }
     return apiServer.deliverForTask(to, text, tag);
@@ -2152,6 +2166,7 @@ const wakeOutbox: WakeOutbox = new WakeOutbox({
       "",
     );
   },
+  onChange: (snapshot) => sendToWindow(mainWindow, "wakes:changed", snapshot),
   onWakeDelivered: (subscriberId, targetIds) => nodeWatches.markWakeCaused(subscriberId, targetIds),
   onCapHit: (_subscriberId, detail) => sendToWindow(mainWindow, "wire:notice", { message: detail }),
   file: path.join(FEYNEST_DIR, "wake-outbox.json"),
@@ -2291,7 +2306,7 @@ const curatorSetup: CuratorSetup = new CuratorSetup({
     },
     terminal: curatorTerminal,
     deliver: async (id, text, tag) => {
-      if (chatEngine.isRunning(id)) return chatEngine.send(id, text, []) ? { status: "delivered" } : { status: "failed", detail: "the chat isn't running" };
+      if (chatEngine.isRunning(id)) return chatEngine.send(id, text, [], { fromHost: true }) ? { status: "delivered" } : { status: "failed", detail: "the chat isn't running" };
       const found = await apiServer.taskTerminal(id);
       if (!found) return { status: "failed", detail: "the terminal isn't open" };
       return apiServer.deliverForTask({ ...found, running: found.ptyId != null, agent: isAgentTerminalType(found.type) }, text, tag);
@@ -2429,6 +2444,7 @@ const apiServer: ApiServer = new ApiServer({
   // Chats have no PTY: what's sent to one over a wire goes into the chat.
   chat: {
     running: (id) => chatEngine.isRunning(id),
+    isBusy: (id) => chatEngine.isBusy(id),
     send: (id, text, opts) => chatEngine.send(id, text, [], opts),
     steers: (id) => chatEngine.agentOf(id) === "codex",
     waitingToRetry: (id) => chatEngine.waitingToRetry(id),
@@ -2443,10 +2459,12 @@ const apiServer: ApiServer = new ApiServer({
   workdeskBridge: workdeskBridgeService,
   resolveManagerWorkdeskId: (terminalId) =>
     readSnapshotCanvases().find((c) => c.managerId === terminalId)?.id ?? null,
-  tryCompleteLinkedReply: async (fromWorkdeskId, toWorkdeskId, reply, attachments) => {
-    const pending = workdeskReplyTracker?.consumeExplicitReply(fromWorkdeskId, toWorkdeskId);
+  tryCompleteLinkedReply: async (fromWorkdeskId, toWorkdeskId, reply, attachments, inReplyTo) => {
+    const pending = workdeskReplyTracker?.consumeExplicitReply(fromWorkdeskId, toWorkdeskId, inReplyTo, true);
     if (!pending) return null;
-    return deliverReplyToSender(pending, reply, attachments);
+    const result = await deliverReplyToSender(pending, reply, attachments);
+    workdeskReplyTracker?.untrack(pending.targetManagerId, pending.cardId);
+    return result;
   },
   memoryEngine,
   wireStatePath: path.join(FEYNEST_DIR, "wire-state.json"),
@@ -2461,6 +2479,44 @@ const apiServer: ApiServer = new ApiServer({
   // A tile's screenshot comes at the screen's density, and see-through where the page has
   // no background: agents get it on white, as the person sees it, at the page's own size.
   onBrowserScreenshot: (terminalId, shot) => mobileService?.onScreenshot(terminalId, shot),
+  loginStore: browserLoginStore,
+  promptTouchId: async (reason) => {
+    const auth = await promptMacTouchId(reason, systemPreferences);
+    if (auth.available) return auth;
+    // Fail closed on Macs without Touch ID hardware: require explicit native OS confirmation.
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, available: false };
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: "question",
+      buttons: ["Allow", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      message: "Confirm protected sign-in",
+      detail: `Touch ID is unavailable on this Mac. Confirm to ${reason}.`,
+    });
+    return { ok: choice.response === 0, available: true };
+  },
+  onSignedIn: (identityId, site) => {
+    const key = siteKeyForHost(site);
+    if (key) browserLocalSignIns.mark(identityId, key, "saved_login");
+  },
+  trySyncBeforeSignIn: async (identityId, site) => {
+    const siteKey = siteKeyForHost(site);
+    if (siteKey && browserLocalSignIns.has(identityId, siteKey)) return;
+    const sourceProfileId = chromeSourceByIdentity.get(identityId);
+    if (!sourceProfileId) return;
+    await syncChromeProfiles([{ identityId, sourceProfileId }], {
+      fromPartition: (partitionName) => {
+        const target = session.fromPartition(partitionName);
+        return {
+          cookies: target.cookies,
+          flushStorageData: async () => target.flushStorageData(),
+        };
+      },
+      getProtectedSites: (id) => browserLocalSignIns.protectedSitesFor(id),
+      onSyncStart: (id) => localSignInTracker.beginSync(id),
+      onSyncEnd: (id) => localSignInTracker.endSync(id),
+    });
+  },
   jpegOf: (pngBase64, width, quality) => {
     let image = nativeImage.createFromBuffer(Buffer.from(pngBase64, "base64"));
     if (image.isEmpty()) throw new Error("The page's picture couldn't be read.");
@@ -5430,6 +5486,34 @@ function setupIpc() {
   const isMainWindowSender = (event: Electron.IpcMainInvokeEvent) =>
     !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
 
+  const wakeSender = (event: Electron.IpcMainInvokeEvent) => isMainWindowSender(event) && event.senderFrame === mainWindow?.webContents.mainFrame;
+  const wakeId = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 500;
+  ipcMain.handle("wakes:snapshot", (event, subscriberId: unknown) => {
+    if (!wakeSender(event) || (subscriberId !== undefined && !wakeId(subscriberId))) throw new Error("Invalid wake request");
+    return wakeOutbox.snapshot(subscriberId as string | undefined);
+  });
+  ipcMain.handle("wakes:stats", (event) => {
+    if (!wakeSender(event)) throw new Error("Invalid wake sender");
+    return wakeOutbox.stats();
+  });
+  ipcMain.handle("wakes:deliver-now", (event, subscriberId: unknown, key: unknown) => {
+    if (!wakeSender(event) || !wakeId(subscriberId) || (key !== undefined && !wakeId(key))) throw new Error("Invalid wake request");
+    return wakeOutbox.deliverNow(subscriberId, key as string | undefined);
+  });
+  ipcMain.handle("wakes:dismiss", (event, subscriberId: unknown, key: unknown) => {
+    if (!wakeSender(event) || !wakeId(subscriberId) || !wakeId(key)) throw new Error("Invalid wake request");
+    return wakeOutbox.dismiss(subscriberId, key);
+  });
+  ipcMain.handle("wakes:promote-to-task", (event, subscriberId: unknown, key: unknown) => {
+    if (!wakeSender(event) || !wakeId(subscriberId) || !wakeId(key)) throw new Error("Invalid wake request");
+    const subscriber = wakeOutbox.snapshot(subscriberId).bySubscriber[subscriberId];
+    const wake = subscriber?.held.find(item => item.key === key) ?? subscriber?.recent.find(item => item.key === key);
+    if (!wake) return { ok: false, error: "Wake not found" };
+    const task = taskStore.create(wake.workdesk, { title: wake.summary.slice(0, 160), body: wake.summary }, "user");
+    wakeOutbox.markPromoted(subscriberId, key, task.id);
+    return { ok: true, taskId: task.id };
+  });
+
   // Feynest on the phone: only the app's own window turns it on, pairs or removes a phone.
   ipcMain.handle("mobile:status", (event) => (isMainWindowSender(event) ? mobileService?.status() ?? null : null));
   ipcMain.handle("mobile:set-enabled", async (event, on: unknown) => {
@@ -6013,7 +6097,7 @@ function setupIpc() {
     ended: (request, state, note) => captureService.record(drawingRequestEntry(request, state, note), request.workdesk, new Date(), { method: "main" }),
     tell: async (terminalId, text) => {
       if (chatEngine.isRunning(terminalId)) {
-        chatEngine.send(terminalId, text);
+        chatEngine.send(terminalId, text, [], { fromHost: true });
         return;
       }
       const to = await apiServer.taskTerminal(terminalId);
@@ -6457,6 +6541,7 @@ function setupIpc() {
       const validIdentityId = identityIdFromPartition(partitionName)!;
       await eraseIdentitySessionData(validIdentityId);
       browserLocalSignIns.clearIdentity(validIdentityId);
+      browserLoginStore.clearIdentity(validIdentityId);
       // Only after the clear succeeds. A directory removed while its data is
       // still live would be the one failure worse than the orphan: the profile
       // gone from the list with its cookies still on disk.
@@ -6479,6 +6564,7 @@ function setupIpc() {
     // directory this is removing.
     const { identityId } = validateOrphanPartitionEraseRequest(input);
     browserLocalSignIns.clearIdentity(identityId);
+    browserLoginStore.clearIdentity(identityId);
     return { identityId, directory: browserPartitionStore.erase(identityId) };
   });
 
@@ -7555,6 +7641,160 @@ function setupIpc() {
     return agentApiKeyStore.migrateLegacy(rawValue);
   });
 
+  // Encrypted Browser Logins Store (Step 1: docs/architecture/logins-and-keys.md).
+  // Narrow sender-validated handlers; passwords stay in main except behind Touch ID reveal.
+  ipcMain.handle("browser-logins:status", (event) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:status requires the app window");
+    const touchIdAvailable =
+      process.platform === "darwin" &&
+      typeof systemPreferences.canPromptTouchID === "function" &&
+      systemPreferences.canPromptTouchID();
+    return { available: browserLoginStore.isAvailable(), touchIdAvailable };
+  });
+
+  ipcMain.handle("browser-logins:list", (event, filter: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:list requires the app window");
+    const f = filter && typeof filter === "object" ? (filter as { identityId?: unknown; site?: unknown }) : {};
+    return browserLoginStore.list({
+      ...(typeof f.identityId === "string" && f.identityId.trim() ? { identityId: f.identityId.trim() } : {}),
+      ...(typeof f.site === "string" && f.site.trim() ? { site: f.site.trim() } : {}),
+    });
+  });
+
+  ipcMain.handle("browser-logins:save", (event, input: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:save requires the app window");
+    if (!input || typeof input !== "object") throw new Error("Invalid login input");
+    return browserLoginStore.save(input as SaveBrowserLoginInput);
+  });
+
+  ipcMain.handle("browser-logins:delete", (event, id: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:delete requires the app window");
+    if (typeof id !== "string" || !id.trim()) throw new Error("Login id is required");
+    return browserLoginStore.delete(id.trim());
+  });
+
+  // Concealed clipboard auto-clear timer for copied passwords (never leaves secrets
+  // on the pasteboard indefinitely and never returns plaintext to the renderer).
+  let copiedPasswordClearTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastCopiedPassword: string | null = null;
+  ipcMain.handle("browser-logins:copy-password", async (event, id: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:copy-password requires the app window");
+    if (typeof id !== "string" || !id.trim()) throw new Error("Login id is required");
+    const password = await browserLoginStore.revealSecret(id.trim(), async (reason) => {
+      const auth = await promptMacTouchId(reason, systemPreferences);
+      if (auth.available) return auth.ok;
+      // On Macs without Touch ID hardware, require explicit native OS confirmation dialog.
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: "question",
+        buttons: ["Copy password", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
+        message: "Copy saved password?",
+        detail: `Touch ID is unavailable on this Mac. Confirm to ${reason}.`,
+      });
+      return choice.response === 0;
+    });
+    if (process.platform === "darwin") {
+      // Mark pasteboard concealed + transient so clipboard managers ignore it.
+      clipboard.clear();
+      clipboard.writeBuffer("public.utf8-plain-text", Buffer.from(password, "utf8"));
+      clipboard.writeBuffer("org.nspasteboard.ConcealedType", Buffer.alloc(0));
+      clipboard.writeBuffer("org.nspasteboard.TransientType", Buffer.alloc(0));
+    } else {
+      clipboard.writeText(password);
+    }
+    lastCopiedPassword = password;
+    if (copiedPasswordClearTimer) clearTimeout(copiedPasswordClearTimer);
+    copiedPasswordClearTimer = setTimeout(() => {
+      copiedPasswordClearTimer = null;
+      if (lastCopiedPassword !== null && clipboard.readText() === lastCopiedPassword) {
+        clipboard.clear();
+      }
+      lastCopiedPassword = null;
+    }, 45_000);
+    return { copied: true, clearAfterSec: 45 };
+  });
+
+  ipcMain.handle("browser-logins:list-never-save", (event, identityId: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:list-never-save requires the app window");
+    if (typeof identityId !== "string" || !identityId.trim()) return [];
+    return browserLoginStore.listNeverSave(identityId.trim());
+  });
+
+  ipcMain.handle("browser-logins:remove-never-save", (event, identityId: unknown, site: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:remove-never-save requires the app window");
+    if (typeof identityId !== "string" || typeof site !== "string") return false;
+    browserLoginStore.removeNeverSave(identityId.trim(), site.trim());
+    return true;
+  });
+
+  ipcMain.handle("browser-logins:preview-chrome", async (event, chromeProfileId: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:preview-chrome requires the app window");
+    if (typeof chromeProfileId !== "string" || !chromeProfileId.trim()) {
+      throw new Error("Chrome profile id is required");
+    }
+    return previewChromeLogins(chromeProfileId.trim());
+  });
+
+  ipcMain.handle("browser-logins:import-chrome", async (event, input: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:import-chrome requires the app window");
+    if (!input || typeof input !== "object") throw new Error("Invalid import request");
+    const req = input as { chromeProfileId?: unknown; targetIdentityId?: unknown; selectedKeys?: unknown };
+    if (typeof req.chromeProfileId !== "string" || typeof req.targetIdentityId !== "string" || !Array.isArray(req.selectedKeys)) {
+      throw new Error("chromeProfileId, targetIdentityId, and selectedKeys are required");
+    }
+    return importSelectedChromeLogins({
+      chromeProfileId: req.chromeProfileId.trim(),
+      targetIdentityId: req.targetIdentityId.trim(),
+      selectedKeys: req.selectedKeys.filter((k): k is string => typeof k === "string"),
+      store: browserLoginStore,
+    });
+  });
+
+  ipcMain.handle("browser-logins:matches-for-page", async (event, cardId: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:matches-for-page requires the app window");
+    if (typeof cardId !== "string" || !cardId.trim()) return null;
+    return apiServer.browser.matchesForPage(cardId.trim());
+  });
+
+  ipcMain.handle("browser-logins:fill-for-person", async (event, cardId: unknown, loginId: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:fill-for-person requires the app window");
+    if (typeof cardId !== "string" || typeof loginId !== "string") {
+      return { ok: false, error: "Invalid autofill request." };
+    }
+    return apiServer.browser.fillLoginForPerson(cardId.trim(), loginId.trim());
+  });
+
+  ipcMain.handle("browser-logins:accept-save-offer", (event, offerId: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:accept-save-offer requires the app window");
+    if (typeof offerId !== "string" || !offerId.trim()) return null;
+    const entry = pendingSaveOffers.take(offerId.trim());
+    if (!entry) return null;
+    return browserLoginStore.save({
+      identityId: entry.identityId,
+      site: entry.site,
+      username: entry.username,
+      password: entry.password,
+      source: "feynest",
+    });
+  });
+
+  ipcMain.handle("browser-logins:dismiss-save-offer", (event, offerId: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:dismiss-save-offer requires the app window");
+    if (typeof offerId !== "string" || !offerId.trim()) return false;
+    return pendingSaveOffers.dismiss(offerId.trim());
+  });
+
+  ipcMain.handle("browser-logins:never-save-offer", (event, offerId: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser-logins:never-save-offer requires the app window");
+    if (typeof offerId !== "string" || !offerId.trim()) return false;
+    const entry = pendingSaveOffers.take(offerId.trim());
+    if (!entry) return false;
+    browserLoginStore.addNeverSave(entry.identityId, entry.site);
+    return true;
+  });
+
   // Multi-Account Sign-ins & centralized QuotaHub (T-105).
   // Narrow sender-validated handlers; renderer never passes paths or receives secrets.
   const broadcastAccounts = () => {
@@ -8432,6 +8672,118 @@ app.whenReady().then(async () => {
         const identityId = guestSessionProfiles.get(contents.session);
         if (identityId) localSignInTracker.noteNavigation(identityId, url);
       };
+
+      // Offer-to-save observer (strictly in main for managed webviews; passwords
+      // never touch console, page JS, or renderer IPC). Ignores agent input and
+      // "Show password" eye toggles; captures only on Enter or submit-like clicks
+      // and clears pending offers on cross-site nav or destroy.
+      const isManagedWebview = contents.getType() === "webview";
+      let manualLoginDraft: {
+        identityId: string;
+        site: string;
+        username: string;
+        password: string;
+        at: number;
+      } | null = null;
+      let spaOfferTimer: ReturnType<typeof setTimeout> | null = null;
+      const emitSaveOfferIfReady = (navigatedUrl?: string) => {
+        if (spaOfferTimer) {
+          clearTimeout(spaOfferTimer);
+          spaOfferTimer = null;
+        }
+        const draft = manualLoginDraft;
+        manualLoginDraft = null;
+        if (!draft || Date.now() - draft.at > 20_000) return;
+        // If navigation went to a completely different site (e.g. user clicked a bookmark
+        // or typed a new URL), discard the draft rather than offering for the old site.
+        if (navigatedUrl) {
+          const destOrigin = extractExactOriginSite(navigatedUrl);
+          if (!destOrigin || destOrigin.site !== draft.site) return;
+        }
+        if (!browserLoginStore.isAvailable()) return;
+        if (browserLoginStore.isNeverSave(draft.identityId, draft.site)) return;
+        if (browserLoginStore.hasMatchingCredential(draft.identityId, draft.site, draft.username, draft.password)) return;
+        const cardId = apiServer.browser.cardIdOfPage(contents.id) ?? "";
+        const offer = pendingSaveOffers.offer({
+          cardId,
+          webContentsId: contents.id,
+          identityId: draft.identityId,
+          site: draft.site,
+          username: draft.username,
+          password: draft.password,
+        });
+        sendToWindow(mainWindow, "browser-logins:save-offer", offer);
+      };
+      const buildReadManualLoginJs = (clickPoint: { x: number; y: number } | null) => `(() => {
+        const vis = (e) => { if (!e) return false; const s = getComputedStyle(e); if (s.display === "none" || s.visibility === "hidden") return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const pws = Array.from(document.querySelectorAll('input[type="password"]')).filter((e) => vis(e) && !e.disabled && !e.readOnly);
+        if (pws.length !== 1) return null;
+        const pw = pws[0];
+        if (!pw.value || pw.value.length > 4096) return null;
+        const pt = ${JSON.stringify(clickPoint)};
+        if (pt) {
+          const target = document.elementFromPoint(pt.x, pt.y);
+          const btn = target && target.closest ? target.closest('button,input[type="submit"],input[type="image"],[role="button"]') : null;
+          if (!btn) return null;
+          const label = ((btn.innerText || btn.value || btn.getAttribute("aria-label") || btn.getAttribute("title") || "") + "").trim();
+          // Ignore "Show password" / "Hide password" eye toggles.
+          if (/show|hide|reveal|toggle|visibility|eye|显示|隐藏/i.test(label) && !/sign|log|submit|continue|next|登录/i.test(label)) return null;
+          const ty = (btn.getAttribute("type") || "").toLowerCase();
+          const isSub = ty === "submit" || ty === "image" || (btn.tagName === "BUTTON" && ty === "" && !!btn.closest("form")) || /sign in|log in|login|submit|continue|next|登录/i.test(label);
+          if (!isSub) return null;
+        }
+        const scope = pw.form || pw.closest("form,dialog,[role=dialog],section,main") || document.body;
+        if (!scope) return null;
+        const inputs = Array.from(scope.querySelectorAll("input")).filter((e) => e !== pw && vis(e) && !e.disabled && !e.readOnly && ["text","email","tel","username",""].includes((e.getAttribute("type") || "text").toLowerCase()) && e.value && e.value.trim().length > 0 && e.value.trim().length <= 256);
+        const user = inputs.find((e) => /username|email/i.test(e.getAttribute("autocomplete") || "")) || inputs.find((e) => (e.getAttribute("type") || "").toLowerCase() === "email") || inputs.find((e) => /email|user|login|account|phone/i.test([e.name, e.id, e.placeholder, e.getAttribute("aria-label")].filter(Boolean).join(" "))) || inputs[0];
+        if (!user) return null;
+        return { username: user.value.trim(), password: pw.value };
+      })()`;
+      const HAS_VISIBLE_PW_JS = `(() => Array.from(document.querySelectorAll('input[type="password"]')).some((e) => { const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0; }))()`;
+
+      if (isManagedWebview) {
+        contents.on("input-event", (_event, input) => {
+          if (apiServer.browser.isSecretLockedForPage(contents.id)) return;
+          if (apiServer.browser.isOwnInputForPage(contents.id, input as { type: string; x?: number; y?: number; key?: string })) return;
+          const isEnter =
+            (input.type === "keyDown" || input.type === "rawKeyDown") &&
+            (input as { keyCode?: string }).keyCode === "Return";
+          const isClick = input.type === "mouseDown";
+          if (!isEnter && !isClick) return;
+          const identityId = guestSessionProfiles.get(contents.session);
+          if (!identityId) return;
+          const origin = extractExactOriginSite(contents.getURL());
+          if (!origin || isChromeManagedSignInHost(origin.site)) return;
+          if (browserLoginStore.isNeverSave(identityId, origin.site)) return;
+          const zoom = contents.getZoomFactor?.() || 1;
+          const mouseInput = input as unknown as { x?: number; y?: number };
+          const clickPoint =
+            isClick && typeof mouseInput.x === "number" && typeof mouseInput.y === "number"
+              ? { x: mouseInput.x / zoom, y: mouseInput.y / zoom }
+              : null;
+          void contents
+            .executeJavaScriptInIsolatedWorld(914, [{ code: buildReadManualLoginJs(clickPoint) }])
+            .then((res) => {
+              if (!res || typeof res !== "object") return;
+              const { username, password } = res as { username?: unknown; password?: unknown };
+              if (typeof username !== "string" || !username || typeof password !== "string" || !password) return;
+              manualLoginDraft = { identityId, site: origin.site, username, password, at: Date.now() };
+              if (spaOfferTimer) clearTimeout(spaOfferTimer);
+              spaOfferTimer = setTimeout(() => {
+                spaOfferTimer = null;
+                if (contents.isDestroyed() || !manualLoginDraft) return;
+                void contents
+                  .executeJavaScriptInIsolatedWorld(914, [{ code: HAS_VISIBLE_PW_JS }])
+                  .then((stillHasPw) => {
+                    if (stillHasPw === false) emitSaveOfferIfReady(contents.getURL());
+                  })
+                  .catch(() => {});
+              }, 1800);
+            })
+            .catch(() => {});
+        });
+      }
+
       contents.on("will-navigate", (event, url) => {
         if (redirectAuthToSystemBrowser(url)) {
           event.preventDefault();
@@ -8446,8 +8798,23 @@ app.whenReady().then(async () => {
         }
         noteGuestLoginNav(url);
       });
-      contents.on("did-navigate", (_event, url) => noteGuestLoginNav(url));
-      contents.on("did-navigate-in-page", (_event, url) => noteGuestLoginNav(url));
+      contents.on("did-navigate", (_event, url) => {
+        noteGuestLoginNav(url);
+        apiServer.browser.markPageNavigated(contents.id);
+        emitSaveOfferIfReady(url);
+      });
+      contents.on("did-navigate-in-page", (_event, url) => {
+        noteGuestLoginNav(url);
+        emitSaveOfferIfReady(url);
+      });
+      contents.once("destroyed", () => {
+        manualLoginDraft = null;
+        pendingSaveOffers.clearForPage(contents.id);
+        if (spaOfferTimer) {
+          clearTimeout(spaOfferTimer);
+          spaOfferTimer = null;
+        }
+      });
       // Some sites open sign-in in a popup rather than a top-level
       // redirect — this needs the same auth-domain check, or those
       // popups silently land in the user's real browser with no
@@ -8906,7 +9273,7 @@ app.whenReady().then(async () => {
         running: (id) => chatEngine.isRunning(id),
         busy: (id) => chatEngine.isBusy(id),
         transcript: (id) => chatEngine.transcriptOf(id),
-        send: (id, text, attachments) => chatEngine.send(id, text, attachments ?? []),
+        send: (id, text, attachments) => chatEngine.send(id, text, attachments ?? [], { fromHost: true }),
         viewedImage: (id, toolCallId) => chatEngine.viewedImage(id, toolCallId),
         interrupt: (id) => chatEngine.interrupt(id),
         answer: (id, requestId, decision, note) => chatEngine.answer(id, requestId, decision, note),

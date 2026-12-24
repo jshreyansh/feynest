@@ -1,4 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type {
+  DeliverHeldWakesResult,
+  PromoteWakeToTaskResult,
+  WakeLatencyStats,
+  WakeVisibilitySnapshot,
+} from "../shared/wake-visibility";
 
 // Shared multiplexers so high-fan-out subscriptions (e.g. one per open chat) never trigger MaxListenersExceededWarning.
 const memoryStoreChangedListeners = new Set<() => void>();
@@ -13,6 +19,21 @@ function onMemoryStoreChanged(callback: () => void): () => void {
   memoryStoreChangedListeners.add(callback);
   return () => {
     memoryStoreChangedListeners.delete(callback);
+  };
+}
+
+const wakesChangedListeners = new Set<(snapshot: WakeVisibilitySnapshot) => void>();
+let wakesChangedAttached = false;
+function onWakesChanged(callback: (snapshot: WakeVisibilitySnapshot) => void): () => void {
+  if (!wakesChangedAttached) {
+    wakesChangedAttached = true;
+    ipcRenderer.on("wakes:changed", (_event, snapshot: WakeVisibilitySnapshot) => {
+      for (const fn of [...wakesChangedListeners]) fn(snapshot);
+    });
+  }
+  wakesChangedListeners.add(callback);
+  return () => {
+    wakesChangedListeners.delete(callback);
   };
 }
 import type {
@@ -1475,6 +1496,41 @@ contextBridge.exposeInMainWorld("feynest", {
     migrateLegacy: (rawValue: string): Promise<{ available: boolean; hasKey: boolean; maskedHint: string | null }> =>
       ipcRenderer.invoke("agent-key:migrate-legacy", rawValue),
   },
+  browserLogins: {
+    status: (): Promise<{ available: boolean; touchIdAvailable: boolean }> =>
+      ipcRenderer.invoke("browser-logins:status"),
+    list: (filter?: { identityId?: string; site?: string }): Promise<import("../shared/browser-logins").BrowserLoginSummary[]> =>
+      ipcRenderer.invoke("browser-logins:list", filter),
+    save: (input: import("../shared/browser-logins").SaveBrowserLoginInput): Promise<import("../shared/browser-logins").BrowserLoginSummary> =>
+      ipcRenderer.invoke("browser-logins:save", input),
+    delete: (id: string): Promise<boolean> =>
+      ipcRenderer.invoke("browser-logins:delete", id),
+    copyPassword: (id: string): Promise<{ copied: boolean; clearAfterSec: number }> =>
+      ipcRenderer.invoke("browser-logins:copy-password", id),
+    listNeverSave: (identityId: string): Promise<string[]> =>
+      ipcRenderer.invoke("browser-logins:list-never-save", identityId),
+    removeNeverSave: (identityId: string, site: string): Promise<boolean> =>
+      ipcRenderer.invoke("browser-logins:remove-never-save", identityId, site),
+    previewChrome: (chromeProfileId: string): Promise<import("../shared/browser-logins").ChromeImportableLoginPreview[]> =>
+      ipcRenderer.invoke("browser-logins:preview-chrome", chromeProfileId),
+    importChrome: (input: { chromeProfileId: string; targetIdentityId: string; selectedKeys: string[] }): Promise<import("../shared/browser-logins").ChromeLoginImportResult> =>
+      ipcRenderer.invoke("browser-logins:import-chrome", input),
+    matchesForPage: (cardId: string): Promise<import("../shared/browser-logins").BrowserAutofillMatch | null> =>
+      ipcRenderer.invoke("browser-logins:matches-for-page", cardId),
+    fillForPerson: (cardId: string, loginId: string): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke("browser-logins:fill-for-person", cardId, loginId),
+    acceptSaveOffer: (offerId: string): Promise<import("../shared/browser-logins").BrowserLoginSummary | null> =>
+      ipcRenderer.invoke("browser-logins:accept-save-offer", offerId),
+    dismissSaveOffer: (offerId: string): Promise<boolean> =>
+      ipcRenderer.invoke("browser-logins:dismiss-save-offer", offerId),
+    neverSaveOffer: (offerId: string): Promise<boolean> =>
+      ipcRenderer.invoke("browser-logins:never-save-offer", offerId),
+    onSaveOffer: (callback: (offer: import("../shared/browser-logins").PendingSaveLoginOffer) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, offer: import("../shared/browser-logins").PendingSaveLoginOffer) => callback(offer);
+      ipcRenderer.on("browser-logins:save-offer", listener);
+      return () => ipcRenderer.removeListener("browser-logins:save-offer", listener);
+    },
+  },
   agent: {
     start: (
       sessionId: string,
@@ -2211,5 +2267,18 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.on("schedules:run-changed", listener);
       return () => ipcRenderer.removeListener("schedules:run-changed", listener);
     },
+  },
+  wakes: {
+    snapshot: (subscriberId?: string) =>
+      ipcRenderer.invoke("wakes:snapshot", subscriberId) as Promise<WakeVisibilitySnapshot>,
+    deliverNow: (subscriberId: string, key?: string) =>
+      ipcRenderer.invoke("wakes:deliver-now", subscriberId, key) as Promise<DeliverHeldWakesResult>,
+    dismiss: (subscriberId: string, key: string) =>
+      ipcRenderer.invoke("wakes:dismiss", subscriberId, key) as Promise<{ ok: boolean }>,
+    promoteToTask: (subscriberId: string, key: string) =>
+      ipcRenderer.invoke("wakes:promote-to-task", subscriberId, key) as Promise<PromoteWakeToTaskResult>,
+    stats: () =>
+      ipcRenderer.invoke("wakes:stats") as Promise<WakeLatencyStats>,
+    onChanged: onWakesChanged,
   },
 });

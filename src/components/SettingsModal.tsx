@@ -44,6 +44,7 @@ import { useEditorStore, watchEditors } from "../stores/editorStore";
 import { orderEditors } from "../../shared/editors";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { PhoneSettings } from "./PhoneSettings";
+import { BrowserLoginsSettings } from "./BrowserLoginsSettings";
 import type { BrowserObservationSummary } from "../../shared/browser-observation";
 
 const platform = window.feynest?.app.platform ?? "darwin";
@@ -1786,6 +1787,8 @@ export function SettingsModal({ onClose }: Props) {
                       </button>
                     </div>
                   </SettingsRow>
+
+                  <BrowserLoginsSettings />
                 </div>
               </section>
             )}

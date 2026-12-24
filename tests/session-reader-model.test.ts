@@ -114,3 +114,12 @@ test("minutes since a change are whole and never negative", () => {
   assert.equal(minutesSinceChange("2026-11-16T12:03:00Z", now), 0);
   assert.equal(minutesSinceChange("not a date", now), Number.POSITIVE_INFINITY);
 });
+
+test("linkNodeIds does not mangle prefixed browser/file ids inside feynest:// links", async () => {
+  const { linkNodeIds } = await import("../src/toolbar/sessionReaderModel.ts");
+  const text = "Check [The Internet](feynest://focus/browser-1798092529364-1) and worker 1798092529364-2.";
+  const out = linkNodeIds(text, (id) => (id === "1798092529364-2" ? { label: "Claude", open: true } : { label: "closed terminal", open: false }));
+  assert.ok(out.includes("feynest://focus/browser-1798092529364-1"), `should preserve browser link: ${out}`);
+  assert.ok(!out.includes("browser-closed terminal"), `must not turn browser id into closed terminal: ${out}`);
+  assert.ok(out.includes("[Claude](#feynest-node=1798092529364-2"), `should still link real terminal id: ${out}`);
+});

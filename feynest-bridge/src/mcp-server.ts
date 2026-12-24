@@ -98,7 +98,7 @@ function browserText(result: unknown): string {
 }
 
 /** Refusals in Feynest's own words, with nothing from the page in them: by their code, never their text. */
-const FEYNEST_REFUSALS = new Set(["unverified_terminal", "caller_mismatch", "read_only", "busy", "user_driving", "stopped_by_user", "no_such_browser", "not_found", "field_not_allowed", "file_not_allowed", "password", "invalid_request", "capability_missing"]);
+const FEYNEST_REFUSALS = new Set(["unverified_terminal", "caller_mismatch", "read_only", "busy", "user_driving", "stopped_by_user", "no_such_browser", "not_found", "field_not_allowed", "file_not_allowed", "password", "secret_fill_in_progress", "invalid_request", "capability_missing"]);
 
 /** A refusal or failure, said plainly so the agent can act on it. */
 function browserError(err: unknown) {
@@ -326,6 +326,56 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   );
 
   server.registerTool(
+    "browser_list_logins",
+    {
+      title: "List saved logins for this site",
+      description:
+        "Lists saved logins in Feynest matching the browser tile's current exact HTTPS site (or localhost) and profile. Returns only site, username, label, and id, never passwords. Use before browser_sign_in when a page asks you to sign in.",
+      inputSchema: { browser: browserParam },
+    },
+    async ({ browser }) => {
+      const terminalId = getTerminalId();
+      try {
+        const res = await apiRequest("POST", "/browser/logins/list", {
+          ...(browser ? { browser } : {}),
+          ...(terminalId ? { actor: `terminal:${terminalId}` } : {}),
+        });
+        return textResult(JSON.stringify(res, null, 2));
+      } catch (err) {
+        return browserError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "browser_sign_in",
+    {
+      title: "Sign in to the current site",
+      description:
+        "Asks Feynest's main process to sign in to the browser tile's current HTTPS (or localhost) login page using a saved login. Passwords are typed directly by Feynest and never returned to you. Returns signed_in, needs_you (captcha/2FA/passkey/missing login), failed, or declined.",
+      inputSchema: {
+        browser: browserParam,
+        loginId: z.string().optional().describe("Login id from browser_list_logins (optional when only one saved login matches this site)"),
+        username: z.string().optional().describe("Username or email to pick when multiple saved logins match this site"),
+      },
+    },
+    async ({ browser, loginId, username }) => {
+      const terminalId = getTerminalId();
+      try {
+        const res = await apiRequest("POST", "/browser/sign-in", {
+          ...(browser ? { browser } : {}),
+          ...(loginId ? { loginId } : {}),
+          ...(username ? { username } : {}),
+          ...(terminalId ? { actor: `terminal:${terminalId}` } : {}),
+        });
+        return textResult(JSON.stringify(res, null, 2));
+      } catch (err) {
+        return browserError(err);
+      }
+    },
+  );
+
+  server.registerTool(
     "emit_event",
     {
       title: "Emit event to connected nodes",
@@ -443,6 +493,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
       inputSchema: {
         id: z.string().describe("The terminal's id, from list_nodes or spawn_terminal"),
         prompt: z.string().describe("What to tell it"),
+        watch: z.boolean().optional().describe("Defaults to true. Registers a non-blocking settled watch back to you; false opts out."),
         idempotency_key: z
           .string()
           .optional()
@@ -451,7 +502,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
           ),
       },
     },
-    async ({ id, prompt, idempotency_key }) => {
+    async ({ id, prompt, idempotency_key, watch }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Feynest terminal.");
@@ -459,7 +510,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/send-prompt`,
-        { id, prompt, idempotency_key },
+        { id, prompt, idempotency_key, watch },
       );
       return textResult(JSON.stringify(result, null, 2));
     },
@@ -1347,7 +1398,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
         watch: z
           .boolean()
           .optional()
-          .describe("When true, registers a non-blocking host watch right at spawn so Feynest wakes you when this worker settles (closes the early-finish race)."),
+          .describe("Defaults to true when a non-empty prompt is supplied. Set false to opt out. Registers a non-blocking host watch right at spawn so Feynest wakes you when this worker settles (closes the early-finish race)."),
       },
     },
     async ({ type, prompt, name, folder, position, connectTo, watch }) => {
@@ -1856,6 +1907,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
       description:
         "Sends a scoped message (plus optional artifact/file references) to a linked partner workdesk's Manager. Respects the shared link rules (whoCanStart, whenAsleep). The partner Manager's reply is automatically recorded on the message card and delivered back to you. When you receive a linked workdesk message, just reply normally in your turn; do not call message_workdesk_manager just to answer it. Manager-only.",
       inputSchema: {
+        inReplyTo: z.string().optional().describe("Message card ID to reply to explicitly"),
         workdesk_id: z.string().describe("Target workdesk ID from list_linked_workdesks"),
         host_id: z.string().optional().describe("Target host ID (defaults to 'self' for this Mac)"),
         message: z.string().describe("The scoped message to send to the linked workdesk's Manager"),
@@ -1872,7 +1924,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
           .describe("Optional explicit artifact or file references to include"),
       },
     },
-    async ({ workdesk_id, host_id, message, attachments }) => {
+    async ({ workdesk_id, host_id, message, attachments, inReplyTo }) => {
       const terminalId = getTerminalId();
       if (!terminalId) return textResult("Not running inside a Feynest terminal.");
       const result = await apiRequest(
@@ -1882,6 +1934,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
           workdeskId: workdesk_id,
           hostId: host_id ?? "self",
           message,
+          inReplyTo,
           ...(attachments ? { attachments } : {}),
         },
       );

@@ -32,6 +32,7 @@ import { closeTerminalInScene } from "../actions/terminalSceneActions";
 import { useWaitingAgents, wantsTo } from "../board/canvasRequests";
 import { useCanvasRequestsByTask } from "../attention/waiting";
 import { removeBrowserCardFromScene } from "../actions/sceneCardActions";
+import { useBrowserDrivingStore } from "../browser/browserDriving";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { CHROME_INSET } from "../stores/canvasStore";
 import { TITLE_STRIP_CSS } from "../toolbar/titleStripHeight";
@@ -460,6 +461,35 @@ export function WorkdeskView() {
     const next = tabCards[at + 1] ?? tabCards[at - 1];
     return next ? { kind: next.kind, id: next.id } : null;
   };
+  /** Only ask before closing when work is actively running or waiting on you (Chrome-style). */
+  const needsCloseConfirmation = (card: WorkdeskCard): boolean => {
+    if (card.kind === "terminal") {
+      if (card.isManager) return true;
+      const chatRunning = Boolean(transcripts[card.id]?.running);
+      const activeTurn = card.state === "active";
+      const awaitingInput = card.attentionReason === "awaiting_input" || waiting.has(card.id);
+      return chatRunning || activeTurn || awaitingInput;
+    }
+    if (card.kind === "browser") {
+      const driving = useBrowserDrivingStore.getState().byCard[card.id];
+      return Boolean(driving?.driver) || (driving?.asks?.length ?? 0) > 0;
+    }
+    return false;
+  };
+  const performClose = async (card: WorkdeskCard) => {
+    const next = nextAfter(card);
+    if (card.kind === "terminal") {
+      if (!(await closeTerminalInScene(card.projectId, card.worktreeId, card.id))) return;
+    } else if (card.kind === "browser") {
+      removeBrowserCardFromScene(card.id);
+    } else if (card.kind === "note") {
+      const board = useBoardStore.getState();
+      board.checkpoint();
+      board.remove([card.id]);
+    }
+    useWorkdeskViewStore.getState().forgetTab(card);
+    setOpenNode(next);
+  };
   const closeTab = (card: TabCard) => {
     // A session or file tab just closes; reading or editing it is all it was.
     if (card.kind === "session" || card.kind === "file" || card.kind === "tasks" || card.kind === "usage" || card.kind === "tool") {
@@ -478,7 +508,11 @@ export function WorkdeskView() {
       setOpenNode(next);
       return;
     }
-    setClosing(card);
+    if (needsCloseConfirmation(card)) {
+      setClosing(card);
+      return;
+    }
+    void performClose(card);
   };
   const closeNow = useRef(closeTab);
   closeNow.current = closeTab;
@@ -487,22 +521,15 @@ export function WorkdeskView() {
     const card = closing;
     setClosing(null);
     if (!card) return;
-    const next = nextAfter(card);
-    if (card.kind === "terminal") {
-      if (!(await closeTerminalInScene(card.projectId, card.worktreeId, card.id))) return;
-    }
-    else if (card.kind === "browser") removeBrowserCardFromScene(card.id);
-    else if (card.kind === "note") {
-      const board = useBoardStore.getState();
-      board.checkpoint();
-      board.remove([card.id]);
-    }
-    useWorkdeskViewStore.getState().forgetTab(card);
-    setOpenNode(next);
+    await performClose(card);
   };
   const closeOverviewCard = (card: OverviewCard) => {
     if (card.kind === "terminal" || card.kind === "browser" || card.kind === "note") {
-      setClosing(card);
+      if (needsCloseConfirmation(card)) {
+        setClosing(card);
+      } else {
+        void performClose(card);
+      }
     } else if (card.kind === "file") {
       removeFileTile(card.id);
     }

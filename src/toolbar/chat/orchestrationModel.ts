@@ -1,0 +1,127 @@
+import type { HeldWakeEntry, RecentWakeOutcome, SubscriberWakeVisibility, WakeHoldReason } from "../../../shared/wake-visibility";
+import { wakeActionId } from "../../stores/wakeVisibilityStore";
+
+/**
+ * What the orchestration bar says about the work a chat handed out: each
+ * finished result once, with how far its news has come, and one line for
+ * all of it.
+ */
+
+export type ResultState =
+  /** On its way to the agent that asked. */
+  | "telling"
+  /** Waiting on something, named by `reason`. */
+  | "held"
+  /** The agent has it. */
+  | "received";
+
+export interface DelegationResult {
+  key: string;
+  targetId: string | null;
+  /** What finished, in Feynest's words, on one line. */
+  summary: string;
+  state: ResultState;
+  reason: WakeHoldReason | null;
+  /** When it was held, was delivered or finished: what its age counts from. */
+  since: number;
+  finishedAt: number;
+  promotedTaskId: string | null;
+  /** Nothing on the board stands for it yet, so it can become a task. */
+  canPromote: boolean;
+}
+
+/** A delivered result stays in the bar this long, and in the thread for the shorter while. */
+export const RECENT_MS = 10 * 60_000;
+export const INLINE_RECENT_MS = 2 * 60_000;
+
+/** The reason said first when several results wait on different things: what the person can act on leads. */
+const REASON_ORDER: readonly WakeHoldReason[] = ["stopped", "draft", "offline", "cap", "queued", "busy"];
+
+const oneLine = (text: string): string =>
+  text
+    .replace(/\s*[\u2013\u2014]\s*/g, ", ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+function heldResult(h: HeldWakeEntry, promotedTaskId: string | null): DelegationResult {
+  // Just finished, being sent: not waiting on anything yet.
+  const telling = h.heldReason === "queued" && h.tries === 0 && !h.lastError;
+  return {
+    key: h.key,
+    targetId: h.targetId ?? null,
+    summary: oneLine(h.summary),
+    state: telling ? "telling" : "held",
+    reason: telling ? null : h.heldReason,
+    since: h.heldSince,
+    finishedAt: h.enqueuedAt,
+    promotedTaskId,
+    canPromote: h.source !== "task" && promotedTaskId === null,
+  };
+}
+
+function recentResult(r: RecentWakeOutcome): DelegationResult {
+  return {
+    key: r.key,
+    targetId: r.targetId ?? null,
+    summary: oneLine(r.summary),
+    state: r.deliveryState === "received" ? "received" : "telling",
+    reason: null,
+    since: r.deliveredAt ?? r.finishedAt,
+    finishedAt: r.finishedAt,
+    promotedTaskId: r.promotedTaskId ?? null,
+    canPromote: r.source !== "task" && !r.promotedTaskId,
+  };
+}
+
+/**
+ * A chat's results, waiting ones first, then the newest. A result is in both
+ * lists while it waits: the held one says why. One that was never handed over
+ * and no longer waits was dismissed, or said by a better notice: it's gone.
+ */
+export function delegationResults(wakes: SubscriberWakeVisibility, hidden: Readonly<Record<string, true>>, now: number, recentMs = RECENT_MS): DelegationResult[] {
+  const promoted = new Map(wakes.recent.map((r) => [r.key, r.promotedTaskId ?? null]));
+  const waiting = wakes.held.map((h) => heldResult(h, promoted.get(h.key) ?? null)).sort((a, b) => a.since - b.since);
+  const heldKeys = new Set(waiting.map((w) => w.key));
+  const told = wakes.recent
+    .filter((r) => !heldKeys.has(r.key) && (r.deliveryState === "handed_over" || r.deliveryState === "received"))
+    .filter((r) => !hidden[wakeActionId(r.subscriberId, r.key)])
+    .map(recentResult)
+    .filter((r) => now - r.since < recentMs)
+    .sort((a, b) => b.since - a.since);
+  return [...waiting, ...told];
+}
+
+export interface BarSummary {
+  /** What the line is about: results that wait, results on their way or there, or only agents at work. */
+  kind: "held" | "telling" | "received" | "working";
+  /** Results of that kind. */
+  count: number;
+  reason: WakeHoldReason | null;
+  /** How long the longest of them has waited. */
+  waitedMs: number;
+  working: number;
+}
+
+/** The bar's one line, or null when there's nothing to say. */
+export function barSummary(results: readonly DelegationResult[], working: number, now: number): BarSummary | null {
+  const held = results.filter((r) => r.state === "held");
+  if (held.length > 0) {
+    const reason = REASON_ORDER.find((x) => held.some((r) => r.reason === x)) ?? null;
+    const oldest = Math.min(...held.map((r) => r.since));
+    return { kind: "held", count: held.length, reason, waitedMs: Math.max(0, now - oldest), working };
+  }
+  for (const kind of ["telling", "received"] as const) {
+    const count = results.filter((r) => r.state === kind).length;
+    if (count > 0) return { kind, count, reason: null, waitedMs: 0, working };
+  }
+  return working > 0 ? { kind: "working", count: 0, reason: null, waitedMs: 0, working } : null;
+}
+
+/** 4m, 2h, 3d; null under a minute. */
+export function shortAge(ms: number): string | null {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return null;
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}

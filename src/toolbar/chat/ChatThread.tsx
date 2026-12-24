@@ -1,5 +1,5 @@
 import { agentNameOf } from "../../tasks/agentNames";
-import { Children, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type PropsWithChildren } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type PropsWithChildren } from "react";
 import type { MemoryNote } from "../../../shared/memory";
 import {
   AssistantRuntimeProvider,
@@ -36,7 +36,9 @@ import { linkNodeIds, NODE_CHIP_HREF, type NodeDescription } from "../sessionRea
 import { todoPlan } from "../../../shared/chat-stream-claude";
 import { CompactedDivider, PlanSteps } from "./LongRunning";
 import { formatElapsed, playfulWord, turnSeed, turnStartedAt, waitsOnYou } from "./workingModel";
-import { activeStep, currentPhase, isPlayful, phaseKey, PLAYFUL_AFTER_MS, PLAYFUL_EVERY_MS, type Phase } from "./workingPhase";
+import { activeStep, currentPhase, isPlayful, phaseKey, toolPhase, PLAYFUL_AFTER_MS, PLAYFUL_EVERY_MS, type Phase } from "./workingPhase";
+import { stepFailed, summarizeWork, workRowLabel, workRuns, type WorkPart } from "./workRowModel";
+import { WorkerResultsInline } from "./OrchestrationBar";
 import { AgentOrbit } from "../../components/AgentOrbit";
 import { SentAttachments } from "./Attachments";
 import { ChatIdContext, useChatId, ViewedImageCard } from "./ViewedImageCard";
@@ -80,7 +82,7 @@ const TextPart: FC<{ text: string }> = ({ text }) => {
   return (
     <div
       className={`${markdownClassName} tc-chat-md tc-node-chips`}
-      style={{ fontSize: "var(--text-sm)", lineHeight: 1.65 }}
+      style={{ fontSize: "var(--text-md)", lineHeight: 1.65 }}
       onClick={(e) => {
         if (handleChatLinkClick(e)) return;
         const link = (e.target as HTMLElement).closest<HTMLAnchorElement>(`a[href^="${NODE_CHIP_HREF}"]`);
@@ -236,7 +238,7 @@ function AskedCard({ props, view, t }: { props: ToolCardProps; view: AskedView; 
                   <span key={o.label} className={picked ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}>
                     {picked ? "✓ " : ""}
                     {o.label}
-                    {o.description && <span className="text-[var(--text-muted)]"> — {o.description}</span>}
+                    {o.description && <span className="text-[var(--text-muted)]"> · {o.description}</span>}
                   </span>
                 );
               })}
@@ -546,15 +548,15 @@ function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
         <span className="ml-auto shrink-0 pl-2"><StatusMark status={status} /></span>
       </button>
       {expanded && (
-        <div className="mb-1 ml-4 mt-1 overflow-hidden tc-sq-card border border-[var(--border)]">
+        <div className="mb-1 ml-4 mt-1 overflow-hidden tc-sq-card bg-[var(--surface-inset)]">
           {props.argsText && (
-            <pre className="tc-mono max-h-40 overflow-auto whitespace-pre-wrap break-all bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
+            <pre className="tc-mono max-h-40 overflow-auto whitespace-pre-wrap break-all px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
               {prettyJson(props.argsText)}
             </pre>
           )}
           {output && (
             <pre
-              className="tc-mono max-h-56 overflow-auto whitespace-pre-wrap break-all border-t border-[var(--border)] px-2.5 py-2 text-[11px]"
+              className="tc-mono max-h-56 overflow-auto whitespace-pre-wrap break-all border-t border-[var(--divider)] px-2.5 py-2 text-[11px]"
               style={{ color: status === "error" ? "var(--red)" : "var(--text-secondary)" }}
             >
               {output.length > 8000 ? `${output.slice(0, 8000)}\n…` : output}
@@ -566,68 +568,91 @@ function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
   );
 }
 
-interface RunPart {
-  type: string;
-  toolName?: string;
-  args?: Record<string, unknown>;
-  isError?: boolean;
-  artifact?: { status?: string };
-}
+/** How long each finished turn took, by message id, where the agent said. */
+const TurnTimesContext = createContext<ReadonlyMap<string, number>>(new Map());
 
-/** Runs shorter than this stay as they are. */
-const FOLD_AT = 3;
+/** Whether the steps around a part are folded into their line, or there's no line to fold into. */
+const WorkFoldContext = createContext<"none" | "folded" | "open">("none");
+
+/** Tool calls, with the thinking between them, are one run of work. */
+const WORK_GROUP = ["group-work"] as const;
+const NO_GROUP: readonly [] = [];
+const groupWork = (part: { type: string }) => (part.type === "tool-call" || part.type === "reasoning" ? WORK_GROUP : NO_GROUP);
 
 /**
- * A run of tool calls in a row, folded into one line ("Used 9 tools ·
- * list_nodes, wait_for_nodes ×2 +5 more") that opens to the rows. Worker
- * cards and failed calls stay visible while it's folded, and while it runs
- * the latest call shows beneath the line.
+ * Kept in view while its run is folded: workers started, a task made, a
+ * question asked, a drawing, a memory saved, and pictures the agent looked at.
  */
-const ToolRun: FC<PropsWithChildren<{ startIndex: number; endIndex: number }>> = ({ startIndex, endIndex, children }) => {
+function keptInView(p: WorkPart, chatId: string | null): boolean {
+  if (!p.toolName) return false;
+  const args = p.args ?? {};
+  if (workerSpawn(p.toolName, args) !== null || isAskedTool(p.toolName)) return true;
+  if (canvasTool(p.toolName, args)?.kind === "draw") return true;
+  if (chatId && !stepFailed(p) && viewedImagePath(p.toolName, args) !== null) return true;
+  if (memoryTool(p.toolName, args)?.kind === "remember") return true;
+  const view = taskTool(p.toolName, args);
+  return view?.kind === "create" || view?.kind === "ask";
+}
+
+/**
+ * A run of tool calls on one line: what it's doing while it goes ("Editing
+ * api-server.ts…"), then what it came to ("Worked for 42s · 5 steps"). It
+ * opens to every step. Worker cards and failed calls stay in view while it's
+ * folded.
+ */
+function WorkRow({ indices, children }: PropsWithChildren<{ indices: readonly number[] }>) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const chatId = useChatId();
-  const parts = useAuiState((s) => s.message.parts) as readonly RunPart[];
-  const run = parts.slice(startIndex, endIndex + 1);
-  const rows = Children.toArray(children);
-  // Kept in view while folded: workers started, and a task made or a question asked.
-  const isWorker = (p: RunPart | undefined) => {
-    if (!p?.toolName) return false;
-    if (workerSpawn(p.toolName, p.args ?? {}) !== null || isAskedTool(p.toolName)) return true;
-    if (canvasTool(p.toolName, p.args ?? {})?.kind === "draw") return true;
-    // Pictures the agent looked at stay in view, as pictures.
-    if (chatId && !p.isError && p.artifact?.status !== "error" && viewedImagePath(p.toolName, p.args ?? {}) !== null) return true;
-    const view = taskTool(p.toolName, p.args ?? {});
-    if (memoryTool(p.toolName, p.args ?? {})?.kind === "remember") return true;
-    return view?.kind === "create" || view?.kind === "ask";
-  };
-  const plain = run.filter((p) => !isWorker(p));
-  if (plain.length < FOLD_AT) return <>{children}</>;
-  const running = plain.some((p) => p.artifact?.status === "running");
-  const failed = plain.some((p) => p.artifact?.status === "error" || p.isError);
-  const lastPlain = run.reduce((last, p, i) => (isWorker(p) ? last : i), -1);
-  const visible = (i: number) => {
-    if (open) return true;
-    const p = run[i];
-    if (isWorker(p) || p?.artifact?.status === "error" || p?.isError) return true;
-    return running && i === lastPlain;
-  };
+  const parts = useAuiState((s) => s.message.parts) as readonly WorkPart[];
+  const messageId = useAuiState((s) => s.message.id);
+  const turnMs = useContext(TurnTimesContext).get(messageId);
+  const work = summarizeWork(indices.map((i) => parts[i]).filter((p) => p !== undefined), (p) => keptInView(p, chatId));
+  const label = workRowLabel(t.work, {
+    steps: work.steps.length,
+    doing: work.live?.toolName ? phaseWords(t, toolPhase(work.live.toolName, work.live.args ?? {})) : null,
+    // A turn's time is this run's only when it's all the work the turn did.
+    durationMs: turnMs !== undefined && workRuns(parts) === 1 ? turnMs : null,
+  });
   return (
-    <div className="my-0.5">
-      <button type="button" className="flex w-full items-center gap-1.5 py-0.5 text-left" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <span className="text-[var(--text-muted)]"><Chevron open={open} /></span>
-        <span className="shrink-0 text-[12px] text-[var(--text-secondary)]">{running ? t.chat_tool_run_live(plain.length) : t.chat_tool_run(plain.length)}</span>
-        <span className="tc-mono min-w-0 truncate text-[12px] text-[var(--text-muted)]">
-          {toolRunSummary(plain.map((p) => toolVerb(p.toolName)))}
-        </span>
-        <span className="ml-auto shrink-0 pl-2"><StatusMark status={running ? "running" : failed ? "error" : "done"} /></span>
-      </button>
-      <div className={open ? "ml-2 border-l border-[var(--border)] pl-2" : undefined}>
-        {rows.map((row, i) => (visible(i) ? row : null))}
-      </div>
+    // The steps' element is the same folded or not, so an opened one stays open when the run folds around it.
+    <div className="flex flex-col gap-1">
+      {work.folds && (
+        <button
+          type="button"
+          className="tc-sq-ctl -mx-2 flex min-h-7 min-w-0 items-center gap-2 px-2 py-1 text-left hover:bg-[var(--fill-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+        >
+          <span className="text-[var(--text-muted)]"><Chevron open={open} /></span>
+          <span className="max-w-full shrink-0 truncate text-[length:var(--text-sm)] text-[var(--text-secondary)]">{label}</span>
+          {!work.running && (
+            <span className="tc-mono min-w-0 truncate text-[length:var(--text-xs)] text-[var(--text-muted)]">
+              {toolRunSummary(work.steps.map((p) => toolVerb(p.toolName)))}
+            </span>
+          )}
+          <span className="ml-auto shrink-0 pl-2"><StatusMark status={work.running ? "running" : work.failed ? "error" : "done"} /></span>
+        </button>
+      )}
+      <WorkFoldContext.Provider value={!work.folds ? "none" : open ? "open" : "folded"}>
+        <div className={work.folds && open ? "ml-1 border-l border-[var(--divider)] pl-3" : undefined}>{children}</div>
+      </WorkFoldContext.Provider>
     </div>
   );
-};
+}
+
+/** One step of a run: hidden while the run is folded, unless it's one that stays in view. */
+function WorkStep({ part, children }: PropsWithChildren<{ part: WorkPart }>) {
+  const fold = useContext(WorkFoldContext);
+  const chatId = useChatId();
+  const stays = part.type === "tool-call" && (stepFailed(part) || keptInView(part, chatId));
+  if (fold === "folded" && !stays) return null;
+  return (
+    <div className={fold === "open" && !stays ? "tc-work-step" : undefined}>
+      <div>{children}</div>
+    </div>
+  );
+}
 
 function prettyJson(text: string): string {
   try {
@@ -673,8 +698,8 @@ function UserBubble() {
   if (!hasText) return null;
   return (
     <div
-      className="max-w-[86%] whitespace-pre-wrap break-words border border-[var(--border)] bg-[var(--surface-hover)] px-3 py-2 text-[var(--text-primary)]"
-      style={{ fontSize: "var(--text-sm)", borderRadius: "16px 16px 6px 16px", cornerShape: "squircle", lineHeight: 1.5 } as React.CSSProperties}
+      className="max-w-[86%] whitespace-pre-wrap break-words border border-[var(--border)] bg-[var(--surface-hover)] px-3.5 py-2.5 text-[var(--text-primary)]"
+      style={{ fontSize: "var(--text-md)", borderRadius: "16px 16px 6px 16px", cornerShape: "squircle", lineHeight: 1.65 } as React.CSSProperties}
     >
       <MessagePrimitive.Parts components={{ Text: UserText }} />
     </div>
@@ -682,7 +707,7 @@ function UserBubble() {
 }
 
 const UserMessage: FC = () => (
-  <MessageAnchor className="mb-3 flex flex-col items-end">
+  <MessageAnchor className="mb-[18px] flex flex-col items-end">
     <SteeredLabel />
     <SentAttachments />
     <UserBubble />
@@ -697,7 +722,7 @@ const UserMessage: FC = () => (
 function WorkingLine({ agent, transcript }: { agent: string; transcript: ChatTranscript }) {
   const waiting = waitsOnYou(transcript);
   return (
-    <div className="tc-enter-fade-up -mt-1 mb-3 flex items-center gap-2 pl-[1px] text-[12.5px] text-[var(--text-muted)]">
+    <div className="tc-enter-fade-up -mt-1 mb-4 flex items-center gap-2 pl-[1px] text-[12.5px] text-[var(--text-muted)]">
       <AgentOrbit icon={agentIcon(agent) ?? null} still={waiting} />
       <WorkingStatus transcript={transcript} waiting={waiting} />
     </div>
@@ -862,16 +887,33 @@ function makeAssistantMessage(): FC {
     const note = useAuiState((s) => (s.message.metadata as { custom?: { note?: boolean } } | undefined)?.custom?.note === true);
     if (note) return <NoteMessage />;
     return (
-      <MessageAnchor className="mb-4 flex flex-col gap-1">
-        <MessagePrimitive.Parts
-          components={{
-            Text: TextPart,
-            Reasoning: ReasoningPart,
-            tools: { Override: ToolCard as never },
-            ToolGroup: ToolRun,
-            data: { Fallback: TurnNote as never },
+      <MessageAnchor className="mb-[18px] flex flex-col gap-1.5">
+        <MessagePrimitive.GroupedParts groupBy={groupWork} indicator="never">
+          {({ part, children }) => {
+            switch (part.type) {
+              case "group-work":
+                return <WorkRow indices={(part as { indices: readonly number[] }).indices}>{children}</WorkRow>;
+              case "text":
+                return <TextPart text={part.text} />;
+              case "reasoning":
+                return (
+                  <WorkStep part={part}>
+                    <ReasoningPart text={part.text} status={part.status} />
+                  </WorkStep>
+                );
+              case "tool-call":
+                return (
+                  <WorkStep part={part as unknown as WorkPart}>
+                    <ToolCard {...(part as unknown as ToolCardProps)} />
+                  </WorkStep>
+                );
+              case "data":
+                return <TurnNote data={part.data} />;
+              default:
+                return <></>;
+            }
           }}
-        />
+        </MessagePrimitive.GroupedParts>
       </MessageAnchor>
     );
   };
@@ -1329,10 +1371,16 @@ export function ChatThread({
     onCancel,
   });
   const AssistantMessage = useMemo(() => makeAssistantMessage(), []);
+  const turnTimes = useMemo(() => {
+    const times = new Map<string, number>();
+    for (const m of transcript.messages) if (m.role === "assistant" && m.done && m.durationMs !== undefined) times.set(m.id, m.durationMs);
+    return times;
+  }, [transcript.messages]);
 
   return (
     <ChatAgentContext.Provider value={agent}>
     <ChatIdContext.Provider value={chatId}>
+    <TurnTimesContext.Provider value={turnTimes}>
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root
         data-chat-surface=""
@@ -1342,7 +1390,7 @@ export function ChatThread({
         <ChatTextSizeToast />
         <ThreadPrimitive.Viewport
           ref={viewportRef}
-          className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3"
+          className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
           onScroll={
             onScrolledUp
               ? (e) => {
@@ -1368,9 +1416,12 @@ export function ChatThread({
           </ThreadPrimitive.Empty>
           <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
           {transcript.running && !transcript.failure && !transcript.retry && <WorkingLine agent={agent} transcript={transcript} />}
+          {/* Finished work shows here at once, before the agent has a turn to say so. */}
+          {chatId && <WorkerResultsInline terminalId={chatId} />}
         </ThreadPrimitive.Viewport>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
+    </TurnTimesContext.Provider>
     </ChatIdContext.Provider>
     </ChatAgentContext.Provider>
   );

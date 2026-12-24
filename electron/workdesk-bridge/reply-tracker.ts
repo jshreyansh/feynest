@@ -47,6 +47,7 @@ export class WorkdeskReplyTracker {
   private readonly pendingByTarget = new Map<string, PendingWorkdeskReply[]>();
   private readonly heldRepliesByWorkdesk = new Map<string, string[]>();
   private readonly ptyReading = new Set<string>();
+  private readonly chatReading = new Set<string>();
 
   constructor(private readonly deps: WorkdeskReplyTrackerDeps) {}
 
@@ -80,13 +81,14 @@ export class WorkdeskReplyTracker {
    * oldest matching entry so we resolve the existing card and avoid a duplicate
    * delivery when the turn ends.
    */
-  consumeExplicitReply(fromWorkdeskId: string, toWorkdeskId: string): PendingWorkdeskReply | null {
+  consumeExplicitReply(fromWorkdeskId: string, toWorkdeskId: string, inReplyTo?: string, retain = false): PendingWorkdeskReply | null {
     for (const [targetManagerId, list] of this.pendingByTarget.entries()) {
       const idx = list.findIndex(
-        (item) => item.toWorkdeskId === fromWorkdeskId && item.fromWorkdeskId === toWorkdeskId,
+        (item) => item.toWorkdeskId === fromWorkdeskId && item.fromWorkdeskId === toWorkdeskId && (inReplyTo === undefined || item.cardId === inReplyTo),
       );
       if (idx >= 0) {
-        const [entry] = list.splice(idx, 1);
+        const entry = list[idx];
+        if (!retain) list.splice(idx, 1);
         if (list.length === 0) this.pendingByTarget.delete(targetManagerId);
         return entry;
       }
@@ -99,31 +101,35 @@ export class WorkdeskReplyTracker {
     readAfterCard: (cardId: string) => ChatReplyRead,
     opts?: { failed?: boolean; error?: string },
   ): Promise<boolean> {
+    if (this.chatReading.has(targetManagerId)) return false;
     const list = this.pendingByTarget.get(targetManagerId);
     if (!list?.length) return false;
     const head = list[0];
     const read = readAfterCard(head.cardId);
     if (!read.seenPrompt) return false;
 
-    const text = read.text?.trim() ?? "";
-    if (text) {
-      list.shift();
-      if (list.length === 0) this.pendingByTarget.delete(targetManagerId);
-      await this.deps.onReply(head, text);
-      return true;
-    }
+    this.chatReading.add(targetManagerId);
+    try {
+      const text = read.text?.trim() ?? "";
+      if (text) {
+        await this.deps.onReply(head, text);
+        this.untrack(targetManagerId, head.cardId);
+        return true;
+      }
 
-    if (opts?.failed) {
-      list.shift();
-      if (list.length === 0) this.pendingByTarget.delete(targetManagerId);
-      await this.deps.onFailure(
-        head,
-        opts.error?.trim() || "The partner Manager finished without replying.",
-      );
-      return true;
-    }
+      if (opts?.failed) {
+        await this.deps.onFailure(
+          head,
+          opts.error?.trim() || "The partner Manager finished without replying.",
+        );
+        this.untrack(targetManagerId, head.cardId);
+        return true;
+      }
 
-    return false;
+      return false;
+    } finally {
+      this.chatReading.delete(targetManagerId);
+    }
   }
 
   async onPtyTurnEnded(
@@ -146,18 +152,18 @@ export class WorkdeskReplyTracker {
         const result = readReply(current);
         if (result.status === "mid-task") return false;
         if (result.status === "unavailable") {
-          this.untrack(targetManagerId, current.cardId);
           await this.deps.onFailure(
             current,
             result.reason || "Could not read a reply from this terminal Manager.",
           );
+          this.untrack(targetManagerId, current.cardId);
           return true;
         }
         if (result.status === "ready") {
           const text = result.text.trim();
           if (text && text !== (current.beforeText?.trim() ?? "")) {
-            this.untrack(targetManagerId, current.cardId);
             await this.deps.onReply(current, text);
+            this.untrack(targetManagerId, current.cardId);
             return true;
           }
         }

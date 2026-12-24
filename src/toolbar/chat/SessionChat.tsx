@@ -17,6 +17,9 @@ import { LimitCard, PlanCard, UsageMeter, useQueue, useQueueSender } from "./Lon
 import { ComposerBox, useAttachments } from "./Composer";
 import { ComposerDock, dockPlaceholder } from "./ComposerDock";
 import { useDockAsks } from "./useDockAsks";
+import { OrchestrationBar } from "./OrchestrationBar";
+import { needsYouView } from "./dockModel";
+import { useAskStore } from "../../stores/askStore";
 import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 
 const notifyFailure = (error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
@@ -141,6 +144,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
   const [typing, setTyping] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
   const { asks } = useDockAsks(terminalId);
+  const askView = useAskStore((s) => s.views[terminalId]);
   const queue = useQueue(terminalId);
   const sendNow = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
     const ok = await sendToManagerChat(terminalId, text, attachments);
@@ -182,6 +186,12 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
       <RetryLine terminalId={terminalId} transcript={transcript} compact={compact} />
       <PlanCard transcript={transcript} />
       <LimitCard terminalId={terminalId} transcript={transcript} agentName={agentName} />
+      <OrchestrationBar
+        terminalId={terminalId}
+        className={compact ? "mx-2 mb-1.5" : "mx-3 mb-2"}
+        needsYouOpen={asks.length > 0 && needsYouView(askView, { typing, scrolledUp }) === "open"}
+        onMakeRoom={() => useAskStore.getState().setView(terminalId, "folded")}
+      />
       <ChatComposer
         terminalId={terminalId}
         running={transcript.running}

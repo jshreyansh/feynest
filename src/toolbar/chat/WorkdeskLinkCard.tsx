@@ -162,31 +162,44 @@ const finished = (card: WorkdeskMessageCard) => card.status === "replied" || car
 /** Put away until they change, by id and when they'd last changed. Outlives the strip, not the app. */
 let putAway: Record<string, number> = {};
 
-/** This workdesk's messages to and from linked ones: those under way, and those just finished. Nothing when there are none. */
-export function WorkdeskLinkActivityStrip({ className = "" }: { className?: string }) {
+/** Shared hook for linked workdesk exchanges (under way, asleep, or recently finished). */
+export function useLinkedWorkdeskActivity(enabled = true) {
   const workdeskId = useActiveWorkdeskLinks();
   const loadedFor = useWorkdeskLinksStore((s) => s.activeWorkdeskId);
   const messages = useWorkdeskLinksStore((s) => s.messages);
   const resolveAsleep = useWorkdeskLinksStore((s) => s.resolveAsleep);
   const now = useNow();
-  const [open, setOpen] = useState(true);
   const [dismissed, setDismissed] = useState(putAway);
-  const shown = (loadedFor === workdeskId ? messages : [])
-    .filter((c) => dismissed[c.id] !== c.updatedAt && (!finished(c) || now - c.updatedAt < RECENT_MS))
-    .sort((a, b) => a.createdAt - b.createdAt);
-  if (shown.length === 0) return null;
 
-  const asleep = shown.filter((c) => c.status === "asleep").length;
-  const underWay = shown.filter((c) => !finished(c)).length;
-  const summary = asleep > 0 ? `${asleep} asleep` : underWay > 0 ? `${underWay} under way` : `${shown.length} finished`;
+  const items = enabled
+    ? (loadedFor === workdeskId ? messages : [])
+        .filter((c) => dismissed[c.id] !== c.updatedAt && (!finished(c) || now - c.updatedAt < RECENT_MS))
+        .sort((a, b) => a.createdAt - b.createdAt)
+    : [];
+
+  const asleep = items.filter((c) => c.status === "asleep").length;
+  const underWay = items.filter((c) => !finished(c)).length;
+
   const dismiss = () => {
-    putAway = { ...putAway, ...Object.fromEntries(shown.map((c) => [c.id, c.updatedAt])) };
+    putAway = { ...putAway, ...Object.fromEntries(items.map((c) => [c.id, c.updatedAt])) };
     setDismissed(putAway);
   };
+
   const resolve = async (messageId: string, action: AsleepAction) => {
     if (await resolveAsleep(messageId, action)) return;
     useNotificationStore.getState().notify("warn", failureWords(useWorkdeskLinksStore.getState().error ?? "That message couldn't be updated."));
   };
+
+  return { items, asleep, underWay, dismiss, resolve };
+}
+
+/** This workdesk's messages to and from linked ones: those under way, and those just finished. Nothing when there are none. */
+export function WorkdeskLinkActivityStrip({ className = "" }: { className?: string }) {
+  const { items: shown, asleep, underWay, dismiss, resolve } = useLinkedWorkdeskActivity(true);
+  const [open, setOpen] = useState(true);
+  if (shown.length === 0) return null;
+
+  const summary = asleep > 0 ? `${asleep} asleep` : underWay > 0 ? `${underWay} under way` : `${shown.length} finished`;
   return (
     <section aria-label="Linked workdesk messages" className={`flex min-w-0 flex-col gap-1.5 ${className}`.trim()}>
       <div className="flex items-center gap-1">

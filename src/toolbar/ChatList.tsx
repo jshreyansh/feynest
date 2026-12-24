@@ -82,6 +82,7 @@ import { useNow } from "../tasks/useNow";
 function rowAskText(ask: DockAsk, t: Dict): string {
   if (ask.kind === "task") return ask.requests[0]?.text || t.nav_needs_you_word;
   if (ask.kind === "canvas") return [t.dock.wantsChange[wantsTo(ask.request)], ask.request.titles[0]].filter(Boolean).join(" · ");
+  if (ask.kind === "browser") return ask.ask.what || t.nav_needs_you_word;
   if (ask.ask.kind === "question") return ask.ask.question.questions[0]?.question || t.nav_needs_you_word;
   return [approvalTitle(t, ask.ask.approval.toolName), approvalSubject(ask.ask.approval.input)].filter(Boolean).join(": ");
 }

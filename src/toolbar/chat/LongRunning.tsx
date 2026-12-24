@@ -8,7 +8,7 @@ import type { ChatAttachmentInfo, PlanStep } from "../../../shared/chat-events";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { PaperclipIcon } from "./Attachments";
 import { useManagerChatStore, type QueuedMessage } from "../../stores/managerChatStore";
-import { contextPercent, formatSpend, formatTokens, lastOutcome, limitTone, limitWindowMinutes, normalizeUsageWindows, primaryUsageWindow, resetLabel, shouldSendQueued } from "./longRunningModel";
+import { contextPercent, formatSpend, formatTokens, lastOutcome, limitTone, limitWindowMinutes, nextQueued, normalizeUsageWindows, primaryUsageWindow, resetLabel, shouldSendQueued } from "./longRunningModel";
 import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { ContextSizeChip } from "../../components/ContextSizeChip";
@@ -38,7 +38,8 @@ export function useQueue(terminalId: string | null): QueuedMessage[] {
 /**
  * Sends the queue: the first message when the agent is free again, and the
  * rest as each turn ends. A message that can't be sent goes back first in
- * line.
+ * line; one whose send failed outright (a file it carried is gone) waits
+ * there until a turn has run, while the ones behind it go.
  */
 export function useQueueSender(
   terminalId: string | null,
@@ -48,6 +49,7 @@ export function useQueueSender(
   const queue = useQueue(terminalId);
   const waitUntil = useManagerChatStore((s) => (terminalId ? s.waitUntil[terminalId] : undefined) ?? null);
   const awaiting = useRef(false);
+  const heldBack = useRef(new Set<string>());
   const [now, setNow] = useState(() => Date.now());
 
   // Waiting out a usage limit: wake when it lifts.
@@ -60,7 +62,9 @@ export function useQueueSender(
   }, [waitUntil]);
 
   useEffect(() => {
-    if (transcript.running) awaiting.current = false;
+    if (!transcript.running) return;
+    awaiting.current = false;
+    heldBack.current.clear();
   }, [transcript.running]);
 
   useEffect(() => {
@@ -76,7 +80,8 @@ export function useQueueSender(
       now: Math.max(now, Date.now()),
     });
     if (!ready) return;
-    const [next] = queue;
+    const next = nextQueued(queue, heldBack.current);
+    if (!next) return;
     const store = useManagerChatStore.getState();
     store.removeQueued(terminalId, next.id);
     if (waitUntil) store.setWaitUntil(terminalId, null);
@@ -89,8 +94,11 @@ export function useQueueSender(
         putBack();
       },
       (error: unknown) => {
-        // A file it carried is gone: it waits in the queue, held until the
-        // next turn, rather than retrying at once.
+        // Nothing was sent, so no turn will come to clear this: the queue is
+        // free again, and this one waits for the next turn, not for a retry
+        // at once.
+        awaiting.current = false;
+        heldBack.current.add(next.id);
         useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
         putBack();
       },
@@ -307,7 +315,7 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
     return (
       <span className="flex h-7 shrink-0 items-center gap-1 px-1.5 text-[11px] text-[var(--text-muted)]" title={t.chat_context_pending} aria-label={t.chat_context_pending}>
         <Ring percent={0} color="var(--text-muted)" />
-        <span className="@max-[340px]:hidden">–</span>
+        <span className="@max-[340px]:hidden">-</span>
       </span>
     );
   }
@@ -345,7 +353,7 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
       >
         <Ring percent={used ?? percent ?? 0} color={used !== undefined ? usedTone : tone} />
         {/* The number says it's a meter, not a spinner. */}
-        <span className="text-[11px] tabular-nums text-[var(--text-secondary)] @max-[340px]:hidden">{used !== undefined || percent !== null ? `${Math.round(used ?? percent ?? 0)}%` : "–"}</span>
+        <span className="text-[11px] tabular-nums text-[var(--text-secondary)] @max-[340px]:hidden">{used !== undefined || percent !== null ? `${Math.round(used ?? percent ?? 0)}%` : "-"}</span>
       </button>
       {open && (
         <div
@@ -382,7 +390,7 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
           {consumption && <div className="flex flex-col gap-0.5 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-secondary)]">
             <span className="tc-eyebrow">{t.chat_tokens_reported}</span>
             <span>{t.usage_input}: {formatTokens(consumption.input)} · {t.usage_output}: {formatTokens(consumption.output)}</span>
-            <span>{t.chat_tokens_cached}: {consumption.cacheKnown ? formatTokens(consumption.cacheRead) : "–"}</span>
+            <span>{t.chat_tokens_cached}: {consumption.cacheKnown ? formatTokens(consumption.cacheRead) : "-"}</span>
             <span className="leading-snug text-[var(--text-muted)]">{t.chat_tokens_scope}</span>
           </div>}
           {summary && (

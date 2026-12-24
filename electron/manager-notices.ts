@@ -199,7 +199,7 @@ export class ManagerNotices {
     const outbox = this.deps.outbox;
     if (!outbox) return;
     const task = this.deps.get(n.workdesk, n.task);
-    const episodeKey = n.worker ? this.deps.episodeKeyOf?.(n.worker) : undefined;
+    const episodeKey = n.kind === "done" && n.worker ? this.deps.episodeKeyOf?.(n.worker) : undefined;
     outbox.enqueue({
       key: n.key,
       subscriberId: n.to,
