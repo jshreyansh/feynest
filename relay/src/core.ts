@@ -19,7 +19,7 @@ import {
   type RelayServerFrame,
 } from "../../shared/relay-protocol";
 import { ID_PATTERN, b64urlDecode, idForKey, sha256b64url, verifyP256 } from "./crypto";
-import type { PushSender } from "./apns";
+import { ringsAsCall, type PushSender } from "./apns";
 
 /** What a socket remembers after its hello, kept across hibernation. */
 export interface Attachment {
@@ -50,6 +50,8 @@ interface StoredDevice {
   addedAt: number;
   lastSeenAt?: number;
   apns?: { token: string; sandbox: boolean };
+  /** PushKit VoIP token: approvals and questions ring as a call. */
+  voip?: { token: string; sandbox: boolean };
 }
 
 interface Queued {
@@ -105,6 +107,7 @@ export class RoomCore {
       return this.send(who, frame, text.length);
     }
     if (frame.t === "apns") return this.saveApns(sock, who.id, frame);
+    if (frame.t === "apns_voip") return this.saveVoip(sock, who.id, frame);
     if (frame.t === "leave") return this.leaveDevice(sock, who.id);
     return this.fail(sock, "not_allowed", frame.t);
   }
@@ -257,22 +260,45 @@ export class RoomCore {
     if (this.pushTimes.length >= RELAY_LIMITS.pushesPerMinute) return;
     this.pushTimes.push(at);
     const meta: PushMeta | undefined =
-      frame.title || frame.body || frame.collapseId || frame.threadId || frame.terminalId
+      frame.title || frame.body || frame.collapseId || frame.threadId || frame.terminalId || frame.callerName
         ? {
             ...(typeof frame.title === "string" && frame.title ? { title: frame.title } : {}),
             ...(typeof frame.body === "string" && frame.body ? { body: frame.body } : {}),
             ...(typeof frame.collapseId === "string" && frame.collapseId ? { collapseId: frame.collapseId } : {}),
             ...(typeof frame.threadId === "string" && frame.threadId ? { threadId: frame.threadId } : {}),
             ...(typeof frame.terminalId === "string" && frame.terminalId ? { terminalId: frame.terminalId } : {}),
+            ...(typeof frame.callerName === "string" && frame.callerName ? { callerName: frame.callerName } : {}),
           }
         : undefined;
     const devices = [...(await this.storage.list<StoredDevice>({ prefix: "dev:" })).values()].filter((d) => to === "*" || d.id === to);
-    for (const device of devices) {
+    for (let device of devices) {
+      // Something waiting on you rings as a call where the phone asked for it; a reply never does.
+      if (device.voip && ringsAsCall(alert) && this.push.sendVoip) {
+        const rang = meta ? await this.push.sendVoip(device.voip, alert, this.roomId, meta) : await this.push.sendVoip(device.voip, alert, this.roomId);
+        if (rang === "sent") continue;
+        if (rang === "gone") {
+          device = { ...device, voip: undefined };
+          await this.storage.put(`dev:${device.id}`, device);
+        }
+        if (rang === "failed") this.log(`voip push failed for a device in ${this.roomId.slice(0, 8)}`);
+        // Didn't ring: the ordinary alert still goes, so the ask isn't missed.
+      }
       if (!device.apns) continue;
       const result = meta ? await this.push.send(device.apns, alert, this.roomId, meta) : await this.push.send(device.apns, alert, this.roomId);
       if (result === "gone") await this.storage.put(`dev:${device.id}`, { ...device, apns: undefined });
       if (result === "failed") this.log(`push failed for a device in ${this.roomId.slice(0, 8)}`);
     }
+  }
+
+  private async saveVoip(sock: RoomSocket, id: string, frame: Extract<RelayClientFrame, { t: "apns_voip" }>): Promise<void> {
+    const device = await this.storage.get<StoredDevice>(`dev:${id}`);
+    if (!device) return;
+    if (frame.token === null) {
+      await this.storage.put(`dev:${id}`, { ...device, voip: undefined } satisfies StoredDevice);
+      return;
+    }
+    if (typeof frame.token !== "string" || !/^[0-9a-fA-F]{32,200}$/.test(frame.token)) return this.fail(sock, "bad_frame", "apns_voip");
+    await this.storage.put(`dev:${id}`, { ...device, voip: { token: frame.token.toLowerCase(), sandbox: frame.sandbox === true } } satisfies StoredDevice);
   }
 
   private async saveApns(sock: RoomSocket, id: string, frame: Extract<RelayClientFrame, { t: "apns" }>): Promise<void> {

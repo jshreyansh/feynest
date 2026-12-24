@@ -57,6 +57,11 @@ export interface PushMeta {
   threadId?: string;
   /** Target terminalId so tapping the alert routes directly to that chat. */
   terminalId?: string;
+  /**
+   * Who an incoming call shows as on a VoIP ring (e.g. "Claude · Tacit").
+   * A short non-secret label, at most 60 characters, never message prose.
+   */
+  callerName?: string;
 }
 
 /** A device as the room knows it. */
@@ -102,6 +107,8 @@ export type RelayClientFrame =
   | ({ t: "push"; to: string; alert: PushAlert } & PushMeta)
   /** Device only: where Apple push reaches it (token null clears push alerts for this device). */
   | { t: "apns"; token: string | null; sandbox: boolean }
+  /** Device only: PushKit VoIP token for incoming CallKit calls (token null clears VoIP ringing for this device). */
+  | { t: "apns_voip"; token: string | null; sandbox: boolean }
   /** Device only: two-sided disconnect — remove this device from the room and clear its queue & push token. */
   | { t: "leave" };
 

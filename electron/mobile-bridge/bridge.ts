@@ -1375,6 +1375,8 @@ export class MobileBridge {
       collapseId: `${alert === "reply" ? "reply" : "ask"}:${terminalId}`.slice(0, 64),
       threadId: terminalId.slice(0, 64),
       terminalId,
+      // Who a ring shows as on the phone: the agent and its workdesk, never what it said.
+      ...(alert === "reply" ? {} : { callerName: clip(wd ? `${agent} · ${wd}` : agent, 60) }),
     };
   }
 
@@ -1395,6 +1397,7 @@ export class MobileBridge {
         collapseId: `task:${taskId}`.slice(0, 64),
         threadId: (detail?.ownerTerminalId ?? workdeskId).slice(0, 64),
         ...(detail?.ownerTerminalId ? { terminalId: detail.ownerTerminalId } : {}),
+        callerName: clip([detail?.ownerName ? clip(detail.ownerName, 28) : "Task", wdName].filter(Boolean).join(" · "), 60),
       });
     }
   }
