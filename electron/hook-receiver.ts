@@ -1,6 +1,7 @@
 import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 
 export interface HookEvent {
@@ -29,9 +30,25 @@ export function getHookSocketPath(
   return `${tmpDir}/feynest-${pid}.sock`;
 }
 
+/** Whether an app is listening on this socket now. */
+function socketInUse(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.createConnection(socketPath);
+    const done = (inUse: boolean) => {
+      clearTimeout(timer);
+      probe.destroy();
+      resolve(inUse);
+    };
+    const timer = setTimeout(() => done(true), 1_000);
+    probe.once("connect", () => done(true));
+    probe.once("error", () => done(false));
+  });
+}
+
 export class HookReceiver {
   private server: net.Server | null = null;
   private socketPath: string | null = null;
+  private socketInode: number | null = null;
   private readonly onEvent: (event: HookEvent) => void;
   private cleanupRegistered = false;
   private eventsReceived = 0;
@@ -51,8 +68,15 @@ export class HookReceiver {
     };
   }
 
-  async start(): Promise<string> {
-    const socketPath = getHookSocketPath();
+  /**
+   * `stablePath`: a path that's the same at every launch, for workers that
+   * outlive the app and keep reporting to it. If another running app already
+   * listens there, this one uses a path of its own instead.
+   */
+  async start(stablePath?: string): Promise<string> {
+    const useStable = stablePath !== undefined && process.platform !== "win32" && !(await socketInUse(stablePath));
+    const socketPath = useStable ? stablePath : getHookSocketPath();
+    if (useStable) fs.mkdirSync(path.dirname(stablePath), { recursive: true, mode: 0o700 });
 
     if (process.platform !== "win32") {
       try {
@@ -70,6 +94,8 @@ export class HookReceiver {
       });
 
       connection.on("end", () => {
+        // Another copy of the app looking whether this one listens (socketInUse).
+        if (chunks.length === 0) return;
         try {
           const raw = Buffer.concat(chunks).toString("utf-8");
           const parsed = JSON.parse(raw);
@@ -122,12 +148,22 @@ export class HookReceiver {
       };
 
       this.server!.once("error", onError);
-      this.server!.listen(socketPath, () => {
-        this.server?.off("error", onError);
-        resolve();
-      });
+      // Owner-only from the moment it exists.
+      const previousUmask = process.umask(0o077);
+      try {
+        this.server!.listen(socketPath, () => {
+          this.server?.off("error", onError);
+          resolve();
+        });
+      } finally {
+        process.umask(previousUmask);
+      }
     });
     this.socketPath = socketPath;
+    if (process.platform !== "win32") {
+      fs.chmodSync(socketPath, 0o600);
+      this.socketInode = fs.statSync(socketPath).ino;
+    }
 
     if (!this.cleanupRegistered) {
       this.cleanupRegistered = true;
@@ -154,7 +190,9 @@ export class HookReceiver {
     if (!this.socketPath) return;
     if (process.platform === "win32") return;
     try {
-      fs.unlinkSync(this.socketPath);
+      // Only its own: with a path that's the same at every launch, an app
+      // started meanwhile may be listening there now.
+      if (fs.statSync(this.socketPath).ino === this.socketInode) fs.unlinkSync(this.socketPath);
     } catch {
       // Already removed or doesn't exist
     }

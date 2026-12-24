@@ -1,4 +1,4 @@
-import { Dropdown, Checkbox } from "./ui/parts";
+import { Dropdown, Checkbox, StatusChip, type ChipTone } from "./ui/parts";
 import { useEffect, useMemo, useState } from "react";
 import {
   ACCOUNT_CRIT_THRESHOLD,
@@ -36,65 +36,23 @@ function formatResetCountdown(iso: string | undefined): string {
 }
 
 function utilizationBarColor(util: number): string {
-  if (util >= ACCOUNT_CRIT_THRESHOLD) return "bg-red-400";
-  if (util >= ACCOUNT_WARN_THRESHOLD) return "bg-amber-400";
-  return "bg-emerald-400";
+  if (util >= ACCOUNT_CRIT_THRESHOLD) return "bg-[var(--status-err)]";
+  if (util >= ACCOUNT_WARN_THRESHOLD) return "bg-[var(--status-warn)]";
+  return "bg-[var(--status-ok)]";
 }
 
+const STATUS_CHIPS: Partial<Record<AccountStatus, { tone: ChipTone; label: string }>> = {
+  connected: { tone: "ok", label: "Connected" },
+  near_limit: { tone: "warn", label: "Near limit" },
+  rate_limited: { tone: "err", label: "Rate limited" },
+  expired: { tone: "err", label: "Token expired" },
+  signed_out: { tone: "err", label: "Signed out" },
+  api_key_mode: { tone: "info", label: "API-key mode" },
+};
+
 function StatusBadge({ status }: { status: AccountStatus }) {
-  if (status === "connected") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300">
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-        Connected
-      </span>
-    );
-  }
-  if (status === "near_limit") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-        Near limit
-      </span>
-    );
-  }
-  if (status === "rate_limited") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[10.5px] font-medium text-red-300">
-        <span className="h-1.5 w-1.5 rounded-full bg-red-400" />
-        Rate limited
-      </span>
-    );
-  }
-  if (status === "expired") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[10.5px] font-medium text-red-300">
-        <span className="h-1.5 w-1.5 rounded-full bg-red-400" />
-        Token expired
-      </span>
-    );
-  }
-  if (status === "signed_out") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[10.5px] font-medium text-red-300">
-        <span className="h-1.5 w-1.5 rounded-full bg-red-400" />
-        Signed out
-      </span>
-    );
-  }
-  if (status === "api_key_mode") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-medium text-sky-300">
-        <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
-        API-key mode
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] text-[var(--text-metadata)]">
-      Unchecked
-    </span>
-  );
+  const chip = STATUS_CHIPS[status];
+  return <StatusChip tone={chip?.tone}>{chip?.label ?? "Unchecked"}</StatusChip>;
 }
 
 function QuotaBar({ label, utilization, resetsAt }: { label: string; utilization: number; resetsAt: string }) {
@@ -287,7 +245,7 @@ export function AccountsSettings() {
       </div>
 
       {migrationNotices.length > 0 && (
-        <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-200">
+        <div className="rounded-md border border-[color-mix(in_srgb,var(--status-warn)_30%,transparent)] bg-[var(--status-warn-soft)] px-3 py-2 text-[11.5px] text-[var(--status-warn-ink)]">
           {migrationNotices.map((n, idx) => (
             <div key={idx}>{n}</div>
           ))}
@@ -298,8 +256,8 @@ export function AccountsSettings() {
         <div
           className={`rounded-md border px-3 py-2 text-[11.5px] ${
             feedback.kind === "ok"
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-              : "border-red-500/30 bg-red-500/10 text-red-200"
+              ? "border-[color-mix(in_srgb,var(--status-ok)_30%,transparent)] bg-[var(--status-ok-soft)] text-[var(--status-ok-ink)]"
+              : "border-[color-mix(in_srgb,var(--status-err)_30%,transparent)] bg-[var(--status-err-soft)] text-[var(--status-err-ink)]"
           }`}
         >
           {feedback.text}
@@ -403,11 +361,11 @@ export function AccountsSettings() {
                         </div>
 
                         {acct.status === "api_key_mode" ? (
-                          <div className="mt-1.5 text-[11px] text-sky-300">
+                          <div className="mt-1.5 text-[11px] text-[var(--status-info-ink)]">
                             Routed via API key — subscription quota bars do not apply.
                           </div>
                         ) : acct.status === "signed_out" ? (
-                          <div className="mt-1.5 text-[11px] text-red-300/90">
+                          <div className="mt-1.5 text-[11px] text-[var(--status-err-ink)]">
                             Signed out
                             {acct.isSystemDefault
                               ? " — re-authenticating System default updates your system-wide CLI login."
@@ -446,7 +404,7 @@ export function AccountsSettings() {
                         {needsAuth ? (
                           <button
                             type="button"
-                            className="rounded-md border border-amber-500/35 bg-amber-500/15 px-2.5 py-1 text-[11.5px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                            className="rounded-md border border-[color-mix(in_srgb,var(--status-warn)_30%,transparent)] bg-[var(--status-warn-soft)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--status-warn-ink)] hover:border-[var(--status-warn)] disabled:opacity-40"
                             disabled={loginInProgress}
                             onClick={() => void handleReauth(acct)}
                           >
@@ -510,7 +468,7 @@ export function AccountsSettings() {
                                 <div className="my-1 h-px bg-[var(--border)]" />
                                 <button
                                   type="button"
-                                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-red-400 hover:bg-red-500/10"
+                                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-[var(--status-err-ink)] hover:bg-[var(--status-err-soft)]"
                                   onClick={() => void handleRemove(acct)}
                                 >
                                   <span>Remove sign-in</span>
@@ -716,22 +674,22 @@ export function AccountsSettings() {
                   <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/40 px-2.5 py-2 text-[10.5px] leading-relaxed">
                     {addHarness === "claude" ? (
                       <>
-                        <div className="text-emerald-300">
+                        <div className="text-[var(--status-ok-ink)]">
                           ✓ Copies: <code className="font-mono">skills/</code>, <code className="font-mono">commands/</code>,{" "}
                           <code className="font-mono">agents/</code>, <code className="font-mono">CLAUDE.md</code>, sanitized{" "}
                           <code className="font-mono">settings.json</code>
                         </div>
-                        <div className="text-red-300/90">
+                        <div className="text-[var(--status-err-ink)]">
                           ✕ Never copies: <code className="font-mono">.claude.json</code>, credentials,{" "}
                           <code className="font-mono">projects/</code>, <code className="font-mono">history</code>
                         </div>
                       </>
                     ) : (
                       <>
-                        <div className="text-amber-200">
+                        <div className="text-[var(--status-warn-ink)]">
                           ⚠ Copies <code className="font-mono">config.toml</code> only when no inline API secrets are detected
                         </div>
-                        <div className="text-red-300/90">
+                        <div className="text-[var(--status-err-ink)]">
                           ✕ Never copies: <code className="font-mono">auth.json</code>, <code className="font-mono">sessions/</code>,{" "}
                           <code className="font-mono">history.jsonl</code>, <code className="font-mono">*.sqlite</code>
                         </div>
@@ -742,13 +700,13 @@ export function AccountsSettings() {
               )}
 
               {loginInProgress && (
-                <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-200">
+                <div className="rounded-md border border-[color-mix(in_srgb,var(--status-warn)_30%,transparent)] bg-[var(--status-warn-soft)] px-3 py-2 text-[11.5px] text-[var(--status-warn-ink)]">
                   Waiting for browser sign-in to finish (5-minute timeout)… Complete sign-in in your browser; Feynest will verify credentials landed in the isolated folder.
                 </div>
               )}
 
               {addError && (
-                <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11.5px] text-red-200">
+                <div className="rounded-md border border-[color-mix(in_srgb,var(--status-err)_30%,transparent)] bg-[var(--status-err-soft)] px-3 py-2 text-[11.5px] text-[var(--status-err-ink)]">
                   {addError}
                 </div>
               )}

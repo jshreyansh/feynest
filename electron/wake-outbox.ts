@@ -98,7 +98,7 @@ export interface WakeOutboxDeps {
   /** Delivers the final combined wake text to the subscriber. */
   deliver: (to: WakeRecipient, text: string, items: readonly WakeItem[]) => Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }>;
   /** Called after delivery with the target terminal ids that caused this wake (prevents A↔B echo). */
-  onWakeDelivered?: (subscriberId: string, targetIds: readonly string[]) => void;
+  onWakeDelivered?: (subscriberId: string, targetIds: readonly string[], items: readonly WakeItem[]) => void;
   /** Called when the per-hour wake cap is hit for a subscriber so the user can be alerted. */
   onCapHit?: (subscriberId: string, detail: string) => void;
   /** Optional persistence path. */
@@ -640,7 +640,7 @@ export class WakeOutbox {
       const sentSet = new Set(sentItems);
       this.pending = this.pending.filter((p) => !sentSet.has(p));
       if (result.status === "delivered" && targetIds.length > 0) {
-        this.deps.onWakeDelivered?.(to.id, targetIds);
+        this.deps.onWakeDelivered?.(to.id, targetIds, sentItems);
       }
     }
 

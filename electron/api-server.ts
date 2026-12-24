@@ -95,15 +95,42 @@ import {
 } from "../shared/memory";
 import type { WorkerCaps } from "../shared/worker-cap";
 import type { DelegationStore } from "./delegation-store";
-import { verifyWorktreeMerge } from "./merge-verifier";
+import { listUncommittedFiles, verifyWorktreeMerge } from "./merge-verifier";
 import { copyWorktreeFiles } from "./worktree-lifecycle";
 import {
-  isReadOnlyRole,
   normalizeToolPack,
+  packCanWrite,
   toolPackForRole,
   type ToolPackId,
 } from "../shared/mcp-tool-packs";
 import type { IsolationMode } from "../shared/delegation";
+
+interface IsolatedWorktree {
+  repoPath: string;
+  worktreePath: string;
+  branch: string;
+  baseBranch: string;
+  /** What the checkout it branched from had that no commit has. */
+  uncommitted: string[];
+}
+
+/** What a caller of spawnWorker does around the launch, inside the worker limit's queue. */
+interface SpawnSteps {
+  /** The launch is allowed. Returns the folder to open in, when it isn't the one asked for. */
+  prepare(callerFolder: string | undefined): Promise<string | undefined>;
+  opened(result: { id: string; name?: string; folder?: string }): Promise<void>;
+  /** Nothing was opened after all: undo `prepare`. */
+  refused(): Promise<void>;
+}
+
+/** The working tree a folder is in, however deep; null outside git. */
+function gitCheckoutOf(folder: string): string | null {
+  try {
+    return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: folder, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
 
 interface ApiServerDeps {
   /** Main checks live provider/chat permission modes that renderer metadata cannot prove. */
@@ -136,7 +163,9 @@ interface ApiServerDeps {
   /** Durable delegation ledger & attempt protocol (Phase 2). */
   delegations?: DelegationStore;
   /** Registers a worker terminal's MCP tool pack before its process starts. */
-  registerToolPack?: (terminalId: string, pack: ToolPackId) => void;
+  registerToolPack?: (terminalId: string, pack: ToolPackId | null) => void;
+  /** Cancels a delegation and stops its worker; false when it had finished. */
+  cancelDelegation?: (delegationId: string, reason: string) => boolean;
   /** Resolves a worker terminal's assigned MCP tool pack (for native connector). */
   resolveToolPack?: (terminalId: string | null) => ToolPackId;
   /** The agent the person assigned to curate memory, if any (electron/curator-agent-runner.ts). */
@@ -587,6 +616,10 @@ export class ApiServer {
           : null;
       // Which terminal is calling, when it proved it (electron/terminal-credentials.ts).
       const caller = terminalCredentials.verify(req.headers[TERMINAL_ID_HEADER], req.headers[TERMINAL_TOKEN_HEADER]);
+      // One that says it's a terminal and can't prove it isn't let through as if it had said nothing.
+      if (!caller && method !== "GET" && (req.headers[TERMINAL_ID_HEADER] || req.headers[TERMINAL_TOKEN_HEADER])) {
+        throw Object.assign(new Error("This terminal's Feynest credentials aren't valid. Restart the terminal and try again."), { status: 403, code: "invalid_terminal_credentials" });
+      }
       const result = await this.route(method, pathname, url, body, caller);
       res.writeHead(200);
       res.end(JSON.stringify(result));
@@ -693,6 +726,8 @@ export class ApiServer {
       return this.worktreeCreate(body);
     }
     if (method === "POST" && pathname === "/worktree/verify-merge") {
+      // It runs a command: only for the manager, who has to prove it (checked above).
+      if (!caller) throw Object.assign(new Error("Only the workdesk's manager can verify a merge, with its own terminal's credentials."), { status: 403, code: "not_workspace_manager" });
       return this.worktreeVerifyMerge(body);
     }
     if (method === "DELETE" && pathname === "/worktree") {
@@ -709,8 +744,8 @@ export class ApiServer {
       const delegationId = typeof body?.delegationId === "string" ? body.delegationId.trim() : "";
       if (!delegationId) throw Object.assign(new Error("delegationId is required"), { status: 400 });
       const reason = typeof body?.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 200) : "Cancelled";
-      const ok = this.deps.delegations?.cancelAttempt(delegationId, reason) ?? false;
-      return { ok, delegationId };
+      await this.requireDelegationOwner(caller, delegationId);
+      return { ok: this.deps.cancelDelegation?.(delegationId, reason) ?? false, delegationId };
     }
 
     if (method === "POST" && pathname === "/terminal/create") {
@@ -3416,6 +3451,17 @@ export class ApiServer {
     );
   }
 
+  /** Whoever delegated the work, or the manager of the workdesk it's on. */
+  private async requireDelegationOwner(caller: string | null, delegationId: string): Promise<void> {
+    if (!caller) throw Object.assign(new Error("Cancelling a delegation needs the calling terminal's own credentials."), { status: 403, code: "unknown_actor" });
+    const rec = this.deps.delegations?.get(delegationId);
+    if (rec?.subscriberId === caller) return;
+    const actor = await this.taskTerminal(caller);
+    if (rec && actor?.manager && actor.workdesk === rec.workdeskId) return;
+    // The same answer for one that isn't there: ids of other workdesks' work stay unknown.
+    throw Object.assign(new Error("That isn't a delegation you can cancel. Only whoever delegated it, or its workdesk's manager, can."), { status: 403, code: "not_delegation_owner" });
+  }
+
   private async worktreeVerifyMerge(body: any) {
     const repoPath = typeof body?.repoPath === "string" ? body.repoPath.trim() : "";
     const worktreePath = typeof body?.worktreePath === "string" ? body.worktreePath.trim() : "";
@@ -3429,27 +3475,53 @@ export class ApiServer {
   }
 
   /** Creates a clean isolated git worktree for a parallel worker and syncs it to the renderer. */
-  private async provisionIsolatedWorktree(
-    repoInput: string,
-    labelHint: string,
-  ): Promise<{ repoPath: string; worktreePath: string; branch: string; baseBranch: string }> {
-    const repo = path.resolve(repoInput);
+  private async provisionIsolatedWorktree(repo: string, folder: string, labelHint: string): Promise<IsolatedWorktree> {
+    const project = await this.projectHolding(folder);
     const slug = slugify(labelHint || "worker").slice(0, 24) || "worker";
     const suffix = randomUUID().slice(0, 6);
     const branch = `feynest/${slug}-${suffix}`;
     const wtPath = validateWorktreePath(repo, path.join(repo, ".worktrees", `${slug}-${suffix}`));
     const baseBranch = this.getCurrentBranch(repo);
+    const uncommitted = (await listUncommittedFiles(repo)).filter((file) => !file.startsWith(".worktrees/"));
     fs.mkdirSync(path.dirname(wtPath), { recursive: true });
     execFileSync("git", buildGitWorktreeAddArgs(branch, wtPath, baseBranch), {
       cwd: repo,
       encoding: "utf-8",
     });
     await copyWorktreeFiles(repo, wtPath, [".env", ".env.local", ".env.development.local"]).catch(() => {});
-    const worktrees = this.deps.projectScanner.listWorktrees(repo);
-    await this.execRenderer(
-      `window.__tcApi.syncWorktrees(${JSON.stringify(repo)}, ${JSON.stringify(worktrees)})`,
-    );
-    return { repoPath: repo, worktreePath: wtPath, branch, baseBranch };
+    const made = { repoPath: repo, worktreePath: wtPath, branch, baseBranch, uncommitted };
+    try {
+      await this.showWorktrees(project);
+    } catch (err) {
+      await this.discardIsolatedWorktree(made);
+      throw err;
+    }
+    return made;
+  }
+
+  /** The workdesk's project a folder belongs to. Refused before anything is made in a folder that isn't one of its own. */
+  private async projectHolding(folder: string): Promise<string> {
+    const projects = (await this.execRenderer("window.__tcApi.getProjects()")) as Array<{ path?: string; worktrees: Array<{ path: string }> }>;
+    const folders = projects.flatMap((p) => p.worktrees.map((w) => ({ projectId: p.path ?? w.path, worktreeId: w.path, path: w.path })));
+    const found = pickFolder(folders, folder);
+    if (!found) throw Object.assign(new Error(notAFolderHere(folder, folders)), { status: 400, code: "not_a_workdesk_folder" });
+    return found.projectId;
+  }
+
+  private async showWorktrees(project: string): Promise<void> {
+    const worktrees = this.deps.projectScanner.listWorktrees(project);
+    await this.execRenderer(`window.__tcApi.syncWorktrees(${JSON.stringify(project)}, ${JSON.stringify(worktrees)})`);
+  }
+
+  /** Takes back a worktree made for a worker that never opened: nothing has been done in it. */
+  private async discardIsolatedWorktree({ repoPath, worktreePath, branch }: IsolatedWorktree): Promise<void> {
+    try {
+      execFileSync("git", buildGitWorktreeRemoveArgs(worktreePath), { cwd: repoPath, stdio: "ignore" });
+      execFileSync("git", ["branch", "-D", branch], { cwd: repoPath, stdio: "ignore" });
+    } catch (err) {
+      console.warn(`[spawn] couldn't remove the unused worktree ${worktreePath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    await this.projectHolding(repoPath).then((project) => this.showWorktrees(project)).catch(() => undefined);
   }
 
   /** Backs the spawn_terminal MCP tool. */
@@ -3501,83 +3573,97 @@ export class ApiServer {
         ? Math.min(Math.floor(body.max_turns), 200)
         : undefined;
 
+    // An agent whose pack changes nothing can share a checkout with anyone.
+    const isWriter = Boolean(findAgentAdapter(type)) && packCanWrite(toolPack);
     let isolationMode: IsolationMode = "shared_single_writer";
-    let isolatedInfo: { repoPath: string; worktreePath: string; branch: string; baseBranch: string } | null = null;
-    let checkoutWarning: string | undefined;
+    let isolatedInfo: IsolatedWorktree | null = null;
+    const warnings: string[] = [];
+    let delegationMeta: { delegation_id?: string; attempt_id?: string } = {};
 
-    const isAgentSpawn = Boolean(findAgentAdapter(type));
-    const isWriter = isAgentSpawn && !isReadOnlyRole(role);
-    if (isWriter) {
-      const caller = await this.taskTerminal(terminalId);
-      const baseFolder = folder ?? caller?.worktree;
-      if (baseFolder && fs.existsSync(path.join(baseFolder, ".git"))) {
-        const concurrentWriters = this.deps.delegations?.activeWritersInFolder(baseFolder) ?? [];
-        const shouldIsolate =
-          isolateOpt === "worktree" ||
-          (isolateOpt === "auto" && Boolean(prompt) && concurrentWriters.length > 0);
-        if (shouldIsolate) {
-          try {
-            isolatedInfo = await this.provisionIsolatedWorktree(baseFolder, name ?? role ?? type);
-            folder = isolatedInfo.worktreePath;
-            isolationMode = "worktree";
-          } catch (err) {
-            checkoutWarning = `Could not auto-create worktree (${err instanceof Error ? err.message : String(err)}); running on shared checkout.`;
+    // The worker's id is settled here so its tools are limited before it can start.
+    const newTerminalId = `${Date.now()}-${randomUUID().slice(0, 8)}`;
+    const result = await this.spawnWorker(
+      terminalId,
+      { type: body?.type, prompt, position: body?.position, connectTo: connectTo?.kind === "terminal" && connectTo?.id === terminalId ? undefined : connectTo, folder, newTerminalId, ...(name ? { name } : {}) },
+      {
+        // Runs once the launch is allowed: a refused one leaves nothing on disk.
+        prepare: async (callerFolder) => {
+          if (toolPack !== "full") this.deps.registerToolPack?.(newTerminalId, toolPack);
+          const base = folder ?? callerFolder;
+          if (!isWriter) return undefined;
+          const checkout = base ? gitCheckoutOf(base) : null;
+          if (!base || !checkout) {
+            isolationMode = "non_git";
+            if (isolateOpt === "worktree") warnings.push(`${base ?? "The folder"} isn't in a git repository, so it has no worktree of its own.`);
+            return undefined;
+          }
+          const others = this.deps.delegations?.activeWritersInFolder(checkout, { sameCheckout: (a, b) => (gitCheckoutOf(a) ?? path.resolve(a)) === b }) ?? [];
+          if (isolateOpt === "worktree" || (isolateOpt === "auto" && Boolean(prompt) && others.length > 0)) {
+            try {
+              const made = await this.provisionIsolatedWorktree(checkout, base, name ?? role ?? type);
+              isolatedInfo = made;
+              isolationMode = "worktree";
+              if (made.uncommitted.length > 0) {
+                warnings.push(`${checkout} has ${made.uncommitted.length} uncommitted file(s) that the new worktree doesn't have (${made.uncommitted.slice(0, 5).join(", ")}${made.uncommitted.length > 5 ? ", ..." : ""}). Commit them first if the worker needs them.`);
+              }
+              return made.worktreePath;
+            } catch (err) {
+              if ((err as { status?: number }).status) throw err;
+              warnings.push(`Could not auto-create worktree (${err instanceof Error ? err.message : String(err)}); running on shared checkout.`);
+              isolationMode = "shared_explicit";
+              return undefined;
+            }
+          }
+          if (isolateOpt === "shared") {
             isolationMode = "shared_explicit";
+            if (others.length > 0) warnings.push(`Shared checkout warning: ${others.length} other active writer(s) (${others.map((w) => w.targetTitle).join(", ")}) are already running in ${checkout}.`);
           }
-        } else if (isolateOpt === "shared") {
-          isolationMode = "shared_explicit";
-          if (concurrentWriters.length > 0) {
-            checkoutWarning = `Shared checkout warning: ${concurrentWriters.length} other active writer(s) (${concurrentWriters.map((w) => w.targetTitle).join(", ")}) are already running in ${baseFolder}.`;
-          }
-        }
-      } else {
-        isolationMode = "non_git";
-      }
-    }
-
-    const result = await this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: connectTo?.kind === "terminal" && connectTo?.id === terminalId ? undefined : connectTo, folder, ...(name ? { name } : {}) });
+          return undefined;
+        },
+        // Before the next spawn is looked at, so two together can't both count as the only writer.
+        opened: async (opened) => {
+          const rec = this.deps.delegations?.beginAttempt({
+            kind: "worker",
+            workdeskId: ((await this.execRenderer("window.__tcApi.getActiveCanvasId()").catch(() => "")) as string) || "default",
+            subscriberId: terminalId,
+            targetId: opened.id,
+            targetTitle: name ?? opened.name ?? opened.id,
+            cwd: opened.folder ?? folder,
+            ...(isolatedInfo ? {
+              repoPath: isolatedInfo.repoPath,
+              worktreePath: isolatedInfo.worktreePath,
+              branch: isolatedInfo.branch,
+              baseBranch: isolatedInfo.baseBranch,
+            } : {}),
+            isolationMode,
+            toolPack,
+            // An agent opened without a prompt hasn't been given its work yet.
+            initialState: prompt || !findAgentAdapter(type) ? "running" : "queued",
+            ...(maxDurationMs ? { maxDurationMs } : {}),
+            ...(maxTurns ? { maxTurns } : {}),
+          });
+          if (rec) delegationMeta = { delegation_id: rec.delegationId, attempt_id: rec.attemptId };
+        },
+        refused: async () => {
+          this.deps.registerToolPack?.(newTerminalId, null);
+          if (isolatedInfo) await this.discardIsolatedWorktree(isolatedInfo);
+        },
+      },
+    );
     if (result?.ok === false && result.code === "not_a_workdesk_folder") throw Object.assign(new Error(result.reason ?? "That isn't a folder this workdesk has"), { status: 400, code: result.code });
 
-    let delegationMeta: { delegation_id?: string; attempt_id?: string } = {};
-    if (result?.ok && typeof result.id === "string") {
-      if (toolPack !== "full") {
-        this.deps.registerToolPack?.(result.id, toolPack);
-      }
-      const workdesk = (await this.execRenderer("window.__tcApi.getActiveCanvasId()").catch(() => "")) as string;
-      if (this.deps.delegations) {
-        const rec = this.deps.delegations.beginAttempt({
-          kind: "worker",
-          workdeskId: workdesk || "default",
-          subscriberId: terminalId,
-          targetId: result.id,
-          targetTitle: name ?? (typeof (result as { name?: unknown }).name === "string" ? (result as { name: string }).name : result.id),
-          cwd: result.folder ?? folder,
-          ...(isolatedInfo ? {
-            repoPath: isolatedInfo.repoPath,
-            worktreePath: isolatedInfo.worktreePath,
-            branch: isolatedInfo.branch,
-            baseBranch: isolatedInfo.baseBranch,
-          } : {}),
-          isolationMode,
-          toolPack,
-          ...(maxDurationMs ? { maxDurationMs } : {}),
-          ...(maxTurns ? { maxTurns } : {}),
-        });
-        delegationMeta = { delegation_id: rec.delegationId, attempt_id: rec.attemptId };
-      }
-    }
-
+    const isolated = isolatedInfo as IsolatedWorktree | null;
     const phase2Disclosure = {
       ...delegationMeta,
       isolation_mode: isolationMode,
-      ...(isolatedInfo ? {
+      ...(isolated ? {
         isolated: true,
-        worktree_path: isolatedInfo.worktreePath,
-        branch: isolatedInfo.branch,
-        base_branch: isolatedInfo.baseBranch,
+        worktree_path: isolated.worktreePath,
+        branch: isolated.branch,
+        base_branch: isolated.baseBranch,
       } : { isolated: false }),
       tool_pack: toolPack,
-      ...(checkoutWarning ? { checkout_warning: checkoutWarning } : {}),
+      ...(warnings.length > 0 ? { checkout_warning: warnings.join(" ") } : {}),
     };
 
     if (watch && result?.ok && typeof result.id === "string" && this.deps.watches) {
@@ -3606,7 +3692,7 @@ export class ApiServer {
     return { ...result, ...phase2Disclosure };
   }
 
-  private async spawnWorker(terminalId: string, { type, prompt, position, connectTo, folder, name, nameFrom, approved = false }: { approved?: boolean; type?: string; prompt?: string; position?: unknown; connectTo?: unknown; folder?: string; name?: string; nameFrom?: string }): Promise<{ ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string }> {
+  private async spawnWorker(terminalId: string, { type, prompt, position, connectTo, folder, name, nameFrom, newTerminalId, approved = false }: { approved?: boolean; type?: string; prompt?: string; position?: unknown; connectTo?: unknown; folder?: string; name?: string; nameFrom?: string; newTerminalId?: string }, steps?: SpawnSteps): Promise<{ ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string }> {
     const initialCaller = await this.taskTerminal(terminalId);
     if (!initialCaller) delegationDenied("unknown_actor", "The caller is no longer on this workdesk.");
     await launchPolicy(initialCaller, type ?? "shell", (id) => this.taskTerminal(id), approved, folder);
@@ -3617,7 +3703,18 @@ export class ApiServer {
       requireRealFolderScope(caller, folder);
       await this.deps.authorizeWorkerLaunch?.(caller.id, type ?? "shell", approved);
       if (connectTo !== undefined) await this.requireWorkspaceManager(terminalId);
-      return this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo, ...delegation, ...(folder ? { folder } : {}), ...(name ? { name } : {}), ...(nameFrom ? { nameFrom } : {}) })})`);
+      const openIn = (at: string | undefined) => this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo, ...delegation, ...(newTerminalId ? { newTerminalId } : {}), ...(at ? { folder: at } : {}), ...(name ? { name } : {}), ...(nameFrom ? { nameFrom } : {}) })})`);
+      if (!steps) return openIn(folder);
+      let opened: { ok?: boolean; id?: unknown; name?: unknown; folder?: string } | null = null;
+      try {
+        opened = await openIn((await steps.prepare(caller.worktree ?? undefined)) ?? folder);
+      } finally {
+        if (!opened?.ok || typeof opened.id !== "string") await steps.refused();
+      }
+      if (opened?.ok && typeof opened.id === "string") {
+        await steps.opened({ id: opened.id, ...(typeof opened.name === "string" ? { name: opened.name } : {}), ...(opened.folder ? { folder: opened.folder } : {}) });
+      }
+      return opened;
     }) as { ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string };
     // The opening prompt is the manager speaking, as with send_prompt_to_node.
     // Recorded here, attributed to it; the worker's prompt hook (Claude,

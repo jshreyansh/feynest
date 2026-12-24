@@ -61,7 +61,6 @@ const IMPLEMENTOR_TOOLS = new Set<string>([
   "spawn_note",
   "update_note",
   "focus_node",
-  "verify_worktree_merge",
 ]);
 
 const BROWSER_TOOLS = new Set<string>([
@@ -141,10 +140,13 @@ export function toolPackForRole(role: unknown): ToolPackId {
   return "full";
 }
 
-export function isReadOnlyRole(role: unknown): boolean {
-  if (typeof role !== "string" || !role.trim()) return false;
-  const r = role.trim().toLowerCase();
-  return r === "researcher" || r === "research" || r === "explorer" || r === "auditor" || r === "reviewer" || r === "review" || r === "curator";
+/**
+ * Whether a worker with this pack is expected to change files in its folder.
+ * The one answer both for giving a worker its own worktree and for counting
+ * who else is writing in a checkout.
+ */
+export function packCanWrite(pack: ToolPackId): boolean {
+  return pack !== "researcher" && pack !== "reviewer" && pack !== "curator";
 }
 
 export function isToolAllowedInPack(toolName: string, pack: ToolPackId): boolean {

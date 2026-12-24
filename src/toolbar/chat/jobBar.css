@@ -82,7 +82,7 @@
   text-transform: uppercase;
   color: var(--text-muted);
 }
-.tc-jobs-n { font-variant-numeric: tabular-nums; color: var(--text-faint); }
+.tc-jobs-n { font-variant-numeric: tabular-nums; color: var(--text-metadata); }
 .tc-jobs-link {
   margin-left: auto;
   font: inherit;

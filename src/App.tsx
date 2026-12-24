@@ -1742,6 +1742,8 @@ export function App() {
       // omit it for a plain spawn; the parent link is automatic.
       spawnTerminal: (opts: {
         requesterTerminalId: string;
+        /** The id main has already set its tools up under. */
+        newTerminalId?: string;
         type?: string;
         prompt?: string;
         position?: { x: number; y: number };
@@ -1771,6 +1773,7 @@ export function App() {
         const terminal = createTerminalInScene({
           projectId: where.projectId,
           worktreeId: where.worktreeId,
+          terminalId: opts.newTerminalId,
           type: opts.type ?? "shell",
           initialPrompt: opts.prompt,
           origin: "agent",

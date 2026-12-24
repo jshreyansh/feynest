@@ -65,6 +65,12 @@
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
+/* The words shorten; the age after them is always whole. */
+.tc-orch-text--parts { display: flex; }
+.tc-orch-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tc-orch-age,
+.tc-orch-more { flex: none; white-space: pre; }
+.tc-orch-age { font-variant-numeric: tabular-nums; }
 .tc-orch-text--still { flex: 1 1 auto; padding: 0 8px; }
 .tc-orch-strong { color: var(--text-primary); font-weight: var(--weight-medium); }
 .tc-orch-chevron {
@@ -99,8 +105,13 @@
   color: var(--text-metadata);
 }
 .tc-orch-list { margin: 0; padding: 0; list-style: none; }
+/* Under its row's words: the row's margin and padding, its icon and the gap. */
+.tc-orch-list .tc-orch-error { padding-left: 42px; }
 .tc-orch-agent { width: 16px; height: 16px; flex: none; object-fit: contain; color: var(--text-muted); }
-.tc-orch-row .tc-row[aria-disabled="true"] { opacity: 1; }
+/* An agent that's gone can't be opened, but its line is still read. A row
+   without buttons is itself the .tc-row. */
+.tc-orch-row .tc-row[aria-disabled="true"],
+.tc-orch-row.tc-row[aria-disabled="true"] { opacity: 1; }
 
 /* Narrow panes: a result's buttons go under it, so its words keep their room. */
 @container (max-width: 520px) {

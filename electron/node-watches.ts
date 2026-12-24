@@ -105,6 +105,11 @@ export interface RegisterWatchResult {
 export interface NodeWatchesDeps {
   launchId: string;
   outbox: WakeOutbox;
+  /**
+   * What became of a watched agent when the app restarted: it kept running, its
+   * end has already been reported, or (the default) it was cut off.
+   */
+  afterRestart?: (watch: PersistedWatch) => "survived" | "reported" | "interrupted";
   /** Reads current activity for a terminal, or null if unknown. */
   activityOf: (terminalId: string) => AgentActivity | null;
   /** Reads display name for a terminal. */
@@ -863,8 +868,14 @@ export class NodeWatches {
     for (const w of saved ?? []) {
       if (now - w.createdAt > WATCH_EXPIRE_MS) continue;
       if (activeWorkdesk && w.workdesk !== activeWorkdesk) continue;
-      if (w.launchId !== this.deps.launchId) {
+      const fate = w.launchId === this.deps.launchId ? "same_launch" : this.deps.afterRestart?.(w) ?? "interrupted";
+      if (fate === "survived") {
+        this.watches.set(w.id, { ...w, launchId: this.deps.launchId });
+        continue;
+      }
+      if (fate !== "same_launch") {
         interrupted.push(w);
+        if (fate === "reported") continue;
         const ref = `${w.targetTitle} (terminal ${w.targetId})`;
         this.deps.outbox.enqueue({
           key: `watch:${w.id}:interrupted:${this.deps.launchId}`,

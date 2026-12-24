@@ -51,8 +51,11 @@ import { AgentActivityTracker } from "./agent-activity";
 import { AgentSleeper } from "./agent-sleep";
 import { DelegationStore } from "./delegation-store";
 import { WorkdeskRegistry } from "./workdesk-registry";
+import { DelegationLifecycle, restartWakes } from "./delegation-lifecycle";
 import { WorkerDaemonClient } from "./worker-daemon/client";
-import { TOOL_PACK_ENV, type ToolPackId } from "../shared/mcp-tool-packs";
+import { readWorkerDaemonStatus, workerDaemonEnabled } from "./worker-daemon/gate";
+import { normalizeToolPack, TOOL_PACK_ENV, type ToolPackId } from "../shared/mcp-tool-packs";
+import type { DaemonSessionMeta } from "./worker-daemon/protocol";
 import { ProjectScanner } from "./project-scanner";
 import { StatePersistence, FEYNEST_DIR } from "./state-persistence";
 import { SnapshotHistory } from "./snapshot-history";
@@ -649,13 +652,23 @@ let apiServerStarted: Promise<number> | null = null;
 let orphanSweepTimer: ReturnType<typeof setTimeout> | null = null;
 const rendererReloads = createReloadLimiter({ max: 3, windowMs: 60_000 });
 const terminalToolPacks = new Map<string, ToolPackId>();
-const workerDaemonClient = new WorkerDaemonClient({
-  socketPath: path.join(FEYNEST_DIR, "worker-daemon.sock"),
-  metaPath: path.join(FEYNEST_DIR, "worker-daemon.json"),
-  daemonScriptPath: path.join(__dirname, "worker-daemon.cjs"),
-  log: (line) => dbg(line),
-});
-const ptyManager = new PtyManager({ daemon: workerDaemonClient });
+/** Null unless workers may run in the detached service (electron/worker-daemon/gate.ts): then nothing can start or contact it. */
+const workerDaemonClient = workerDaemonEnabled()
+  ? new WorkerDaemonClient({
+      socketPath: path.join(FEYNEST_DIR, "worker-daemon.sock"),
+      metaPath: path.join(FEYNEST_DIR, "worker-daemon.json"),
+      daemonScriptPath: path.join(__dirname, "worker-daemon.cjs"),
+      log: (line) => dbg(line),
+    })
+  : null;
+// Workers that outlive the app keep the credentials they were started with.
+if (workerDaemonClient) terminalCredentials.usePersistedSecret(path.join(FEYNEST_DIR, "terminal-credentials.key"));
+const ptyManager = new PtyManager(workerDaemonClient ? { daemon: workerDaemonClient } : {});
+/** Settled once workers that outlived the last launch have been found. Tiles wait for it, or they'd start a second one. */
+let survivorsFound: Promise<void> = Promise.resolve();
+/** What became of each delegation's worker at this start: `<subscriber>|<target>`. */
+const survivedRestart = new Set<string>();
+const restartReported = new Set<string>();
 const outputBatcher = new OutputBatcher((ptyId, data) => {
   sendToWindow(mainWindow, "terminal:output", ptyId, data);
 });
@@ -670,6 +683,7 @@ const delegationStore = new DelegationStore({
     sendToWindow(mainWindow, "delegations:changed", null);
   },
   onGuardrailTrip: (trip) => {
+    delegationLifecycle.guardrailTripped(trip);
     const rec = delegationStore.get(trip.delegationId);
     wakeOutbox.enqueue({
       key: `guardrail:${trip.attemptId}`,
@@ -677,10 +691,34 @@ const delegationStore = new DelegationStore({
       workdesk: rec?.workdeskId ?? "",
       source: "watch",
       targetId: trip.targetId,
-      text: `Guardrail tripped for ${trip.targetTitle} (${trip.targetId}): ${trip.reason}`,
+      text: `Guardrail tripped for ${trip.targetTitle} (${trip.targetId}): ${trip.reason} It was stopped.`,
       group: "watch",
       meta: { delegationId: trip.delegationId, attemptId: trip.attemptId },
     });
+  },
+  log: (line) => dbg(line),
+});
+const delegationLifecycle: DelegationLifecycle = new DelegationLifecycle({
+  store: delegationStore,
+  activityOf: (id) => agentActivity.activity(id),
+  refresh: (id) => agentActivity.refresh(id),
+  interrupt: (id) => {
+    if (chatEngine.isRunning(id)) {
+      chatEngine.interrupt(id);
+      return;
+    }
+    const ptyId = ptyManager.findByTerminal(id);
+    // Escape is how each of these CLIs stops a turn from its keyboard. A sleeping one has none, and writing would wake it.
+    if (ptyId !== undefined && !ptyManager.isAsleep(ptyId)) ptyManager.write(ptyId, "\x1b");
+  },
+  terminate: (id) => {
+    if (chatEngine.isRunning(id)) {
+      chatEngine.stop(id);
+      return;
+    }
+    const ptyId = ptyManager.findByTerminal(id);
+    if (ptyId === undefined || ptyManager.isAsleep(ptyId)) return;
+    void ptyManager.destroy(ptyId).catch((error) => dbg(`[delegations] couldn't end ${id}: ${error instanceof Error ? error.message : String(error)}`));
   },
   log: (line) => dbg(line),
 });
@@ -2017,6 +2055,7 @@ const workdeskBridgeService = new WorkdeskBridgeService({
 
 workdeskReplyTracker = new WorkdeskReplyTracker({
   heldRepliesFile: path.join(FEYNEST_DIR, "workdesk-held-replies.json"),
+  pendingRepliesFile: path.join(FEYNEST_DIR, "workdesk-pending-replies.json"),
   onReply: async (entry, reply, attachments) => {
     await deliverReplyToSender(entry, reply, attachments);
   },
@@ -2241,7 +2280,10 @@ const wakeOutbox: WakeOutbox = new WakeOutbox({
     );
   },
   onChange: (snapshot) => sendToWindow(mainWindow, "wakes:changed", snapshot),
-  onWakeDelivered: (subscriberId, targetIds) => nodeWatches.markWakeCaused(subscriberId, targetIds),
+  onWakeDelivered: (subscriberId, targetIds, items) => {
+    nodeWatches.markWakeCaused(subscriberId, targetIds);
+    delegationLifecycle.delivered(items);
+  },
   onCapHit: (_subscriberId, detail) => sendToWindow(mainWindow, "wire:notice", { message: detail }),
   file: path.join(FEYNEST_DIR, "wake-outbox.json"),
   now: () => Date.now(),
@@ -2249,6 +2291,10 @@ const wakeOutbox: WakeOutbox = new WakeOutbox({
 });
 
 const nodeWatches: NodeWatches = new NodeWatches({
+  afterRestart: (w) => {
+    const who = `${w.subscriberId}|${w.targetId}`;
+    return survivedRestart.has(who) ? "survived" : restartReported.has(who) ? "reported" : "interrupted";
+  },
   launchId: FEYNEST_LAUNCH_ID,
   outbox: wakeOutbox,
   activityOf: (terminalId) => agentActivity.activity(terminalId),
@@ -2542,8 +2588,10 @@ const apiServer: ApiServer = new ApiServer({
   },
   memoryEngine,
   delegations: delegationStore,
+  cancelDelegation: (delegationId, reason) => delegationLifecycle.cancel(delegationId, reason),
   registerToolPack: (tid, pack) => {
-    terminalToolPacks.set(tid, pack);
+    if (pack) terminalToolPacks.set(tid, pack);
+    else terminalToolPacks.delete(tid);
   },
   resolveToolPack: (tid) => (tid ? terminalToolPacks.get(tid) ?? "full" : "full"),
   wireStatePath: path.join(FEYNEST_DIR, "wire-state.json"),
@@ -2700,7 +2748,9 @@ pokeWireMailbox = (terminalId, snapshot) => {
 pokeTasks = (terminalId, snapshot) => taskRunner.onSnapshot(terminalId, snapshot);
 pokeWatches = (terminalId, changes) => {
   const act = agentActivity.activity(terminalId);
-  if (act) nodeWatches.observeActivity(terminalId, act, changes);
+  if (!act) return;
+  nodeWatches.observeActivity(terminalId, act, changes);
+  delegationLifecycle.observe(terminalId, act, changes);
 };
 pokeWakeSubscriber = (terminalId) => wakeOutbox.pokeSubscriber(terminalId);
 isWatchedByActiveManager = (terminalId) => {
@@ -2710,6 +2760,7 @@ isWatchedByActiveManager = (terminalId) => {
 onChatUserTurn = (terminalId) => {
   wakeOutbox.onSubscriberUserTurn(terminalId);
   nodeWatches.noteUserTurn(terminalId);
+  delegationLifecycle.userPrompted(terminalId);
 };
 onChatInterrupt = (terminalId) => {
   wakeOutbox.onSubscriberInterrupted(terminalId);
@@ -3537,6 +3588,8 @@ const TITLE_STRIP_HEIGHT = 28;
     publishSessionList();
     if (!agentsStartedOnce) {
       agentsStartedOnce = true;
+      // Workers that outlived the last run are not interrupted: find them first.
+      await survivorsFound;
       // The app has just started, so every agent starts again: what wires
       // were waiting on is held until each has had a turn
       // (electron/wire-mailbox.ts).
@@ -3980,13 +4033,32 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
           : {}),
         ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
       },
-      daemonize: options.origin === "agent" && !!findAgentAdapter(options.terminalType),
+      ...(workerDaemonClient && options.origin === "agent" && findAgentAdapter(options.terminalType)
+        ? {
+            daemonize: true,
+            daemonMeta: {
+              ...(options.terminalType ? { provider: options.terminalType } : {}),
+              ...(options.terminalId && terminalToolPacks.has(options.terminalId) ? { toolPack: terminalToolPacks.get(options.terminalId) } : {}),
+            },
+            onExistingWorker: (meta: DaemonSessionMeta) => restoreToolPack(options.terminalId, meta),
+          }
+        : {}),
       // The agent has read its per-launch config by now; don't let one
       // file per launch accumulate in the temp folder.
       onProcessExit: () => {
         for (const file of bridgeFiles) fs.rmSync(file, { force: true });
       },
     };
+}
+
+/** A worker that outlived the app keeps the tools it was given, never more. */
+function restoreToolPack(terminalId: string | undefined, meta: DaemonSessionMeta): void {
+  if (terminalId && meta.toolPack) terminalToolPacks.set(terminalId, normalizeToolPack(meta.toolPack));
+}
+
+/** The agents whose sessions telemetry can read. */
+function telemetryProvider(terminalType: string | undefined): "claude" | "codex" | "wuu" | "unknown" {
+  return terminalType === "claude" || terminalType === "codex" || terminalType === "wuu" ? terminalType : "unknown";
 }
 
 /** What the window asks for when it starts a terminal (preload terminal.create). */
@@ -4022,6 +4094,46 @@ interface TerminalCreateRequest {
           branch?: string;
           isPrimary?: boolean;
         };
+}
+
+/** Reattaches workers the detached service kept running, then settles every delegation the last launch left open. */
+async function findSurvivingWorkers(): Promise<void> {
+  const { aliveTerminalIds, exitedTargets, forgetExits } = await ptyManager.reattachFromDaemon((ptyId, info) => {
+    const { terminalId } = info;
+    restoreToolPack(terminalId, info);
+    telemetryService.registerTerminal({
+      terminalId,
+      worktreePath: info.cwd,
+      provider: telemetryProvider(info.provider),
+      agentTerminal: true,
+      ptyId,
+      shellPid: info.pid,
+    });
+    telemetryService.recordPtyCreated({ terminalId, ptyId, shellPid: info.pid });
+    agentActivity.ptyCreated(terminalId);
+    ptyManager.onData(ptyId, (data: string) => {
+      ptyManager.captureOutput(ptyId, data);
+      telemetryService.recordPtyOutputByPtyId(ptyId, data);
+      if (data.length > 0) nodeWatches.noteProcessOutput(terminalId);
+      outputBatcher.push(ptyId, data);
+    });
+    ptyManager.onExit(ptyId, (exitCode: number) => {
+      const current = ptyManager.findByTerminal(terminalId);
+      if (current === ptyId || current === undefined) terminalToolPacks.delete(terminalId);
+      delegationLifecycle.exited(terminalId, exitCode);
+      telemetryService.recordPtyExitByPtyId(ptyId, exitCode);
+      sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
+    });
+  });
+  const reconciled = delegationStore.reconcileOnRestart(aliveTerminalIds, exitedTargets);
+  dbg(`delegations after restart: alive=${reconciled.resumedRunning.length} completedWhileClosed=${reconciled.completedWhileClosed.length} interrupted=${reconciled.interrupted.length}`);
+  for (const rec of reconciled.resumedRunning) survivedRestart.add(`${rec.subscriberId}|${rec.targetId}`);
+  for (const wake of restartWakes(reconciled)) {
+    wakeOutbox.enqueue(wake);
+    if (wake.targetId) restartReported.add(`${wake.subscriberId}|${wake.targetId}`);
+  }
+  // Only now are those exits recorded here.
+  await forgetExits();
 }
 
 function setupIpc() {
@@ -4061,6 +4173,7 @@ function setupIpc() {
           throw new Error("Invalid folder script launch payload");
         }
       }
+      await survivorsFound;
       dbg(
         `terminal:create shell=${options.shell ?? "(default)"} args=${JSON.stringify(options.args)} cwd=${options.cwd}${options.asleep ? " asleep" : ""}`,
       );
@@ -4140,12 +4253,7 @@ function setupIpc() {
       telemetryService.registerTerminal({
         terminalId,
         worktreePath: options.cwd,
-        provider:
-          options.terminalType === "claude" ||
-          options.terminalType === "codex" ||
-          options.terminalType === "wuu"
-            ? options.terminalType
-            : "unknown",
+        provider: telemetryProvider(options.terminalType),
         // Any agent, custom CLIs included; plain shells and lazygit are never read for failures (T-107).
         agentTerminal: !!options.terminalType && options.terminalType !== "shell" && options.terminalType !== "lazygit",
         workflowId: options.workflowId,
@@ -4174,11 +4282,7 @@ function setupIpc() {
           terminalBoundAccounts.delete(terminalId);
           terminalToolPacks.delete(terminalId);
         }
-        delegationStore.completeByTarget(terminalId, {
-          ok: exitCode === 0,
-          exitCode,
-          ...(exitCode !== 0 ? { error: `Worker exited with code ${exitCode}` } : {}),
-        });
+        delegationLifecycle.exited(terminalId, exitCode);
         telemetryService.recordPtyExitByPtyId(ptyId, exitCode);
         sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
       });
@@ -4206,13 +4310,14 @@ function setupIpc() {
   // A tile in a new page (reopened window, reload, crash) finds the process
   // it already has instead of starting another (T-22). Only by its own tile
   // id, only from the app's window; nothing is started here.
-  ipcMain.handle("terminal:attach", (event, terminalId: unknown) => {
+  ipcMain.handle("terminal:attach", async (event, terminalId: unknown) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
       throw new Error("Terminal attach requires the app window");
     }
     if (typeof terminalId !== "string" || terminalId.length === 0 || terminalId.length > 200) {
       throw new Error("Invalid terminal id");
     }
+    await survivorsFound;
     const ptyId = ptyManager.findByTerminal(terminalId);
     if (ptyId === undefined) return null;
     // Anything already read into the replay but not yet sent would reach
@@ -5624,7 +5729,7 @@ function setupIpc() {
 
   // Phase 2/3: Durable delegation ledger & local Worker Daemon controls (app window only).
   ipcMain.handle("delegations:list", (event, filter?: { subscriberId?: string; workdeskId?: string; activeOnly?: boolean }) => {
-    if (!isMainWindowSender(event)) throw new Error("Invalid delegations sender");
+    if (!wakeSender(event)) throw new Error("Invalid delegations sender");
     const safeFilter = filter && typeof filter === "object" ? {
       ...(typeof filter.subscriberId === "string" ? { subscriberId: filter.subscriberId } : {}),
       ...(typeof filter.workdeskId === "string" ? { workdeskId: filter.workdeskId } : {}),
@@ -5633,23 +5738,19 @@ function setupIpc() {
     return delegationStore.list(safeFilter);
   });
   ipcMain.handle("delegations:cancel", (event, delegationId: unknown, reason?: unknown) => {
-    if (!isMainWindowSender(event) || typeof delegationId !== "string" || !delegationId.trim()) {
+    if (!wakeSender(event) || !wakeId(delegationId) || !delegationId.trim()) {
       throw new Error("Invalid delegation cancel request");
     }
     const cleanReason = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 200) : "Cancelled by user";
-    return { ok: delegationStore.cancelAttempt(delegationId.trim(), cleanReason) };
+    return { ok: delegationLifecycle.cancel(delegationId.trim(), cleanReason) };
   });
   ipcMain.handle("daemon:status", async (event) => {
-    if (!isMainWindowSender(event)) throw new Error("Invalid daemon sender");
-    const sessions = await workerDaemonClient.listSessions().catch(() => []);
-    return {
-      connected: workerDaemonClient.isConnected(),
-      liveCount: sessions.filter((s) => s.alive).length,
-      sessions,
-    };
+    if (!wakeSender(event)) throw new Error("Invalid daemon sender");
+    return readWorkerDaemonStatus(workerDaemonClient);
   });
   ipcMain.handle("daemon:shutdown", async (event) => {
-    if (!isMainWindowSender(event)) throw new Error("Invalid daemon sender");
+    if (!wakeSender(event)) throw new Error("Invalid daemon sender");
+    if (!workerDaemonClient) return { ok: false };
     await workerDaemonClient.shutdown();
     return { ok: true };
   });
@@ -9093,7 +9194,8 @@ app.whenReady().then(async () => {
   });
 
   try {
-    hookSocketPath = await hookReceiver.start();
+    // Workers that outlive the app keep reporting to the same place.
+    hookSocketPath = await hookReceiver.start(workerDaemonClient ? path.join(FEYNEST_DIR, "hook-receiver.sock") : undefined);
   } catch (error) {
     hookSocketPath = null;
     console.error("[HookReceiver] Startup disabled:", error);
@@ -9137,6 +9239,11 @@ app.whenReady().then(async () => {
   });
   setupIpc();
   await initAuth();
+  // Before the window opens: workers that outlived the last launch get their
+  // process back, and those that ended while Feynest was closed are reported.
+  survivorsFound = findSurvivingWorkers().catch((err) => {
+    console.error("[delegations] couldn't take stock after the restart:", err);
+  });
   createWindow();
   try {
     mobileService = new MobileService({
@@ -9441,66 +9548,6 @@ app.whenReady().then(async () => {
     mobileService = null;
   }
   notchIsland.start();
-  // Phase 3: Reattach surviving daemonized workers from before app quit/update,
-  // and reconcile any workers that finished while Feynest was closed.
-  void ptyManager
-    .reattachFromDaemon((ptyId, info) => {
-      telemetryService.registerTerminal({
-        terminalId: info.terminalId,
-        worktreePath: info.cwd,
-        provider: "unknown",
-        agentTerminal: true,
-        ptyId,
-        shellPid: info.pid,
-      });
-      telemetryService.recordPtyCreated({
-        terminalId: info.terminalId,
-        ptyId,
-        shellPid: info.pid,
-      });
-      agentActivity.ptyCreated(info.terminalId);
-      ptyManager.onData(ptyId, (data: string) => {
-        ptyManager.captureOutput(ptyId, data);
-        telemetryService.recordPtyOutputByPtyId(ptyId, data);
-        if (data.length > 0) nodeWatches.noteProcessOutput(info.terminalId);
-        outputBatcher.push(ptyId, data);
-      });
-      ptyManager.onExit(ptyId, (exitCode: number) => {
-        delegationStore.completeByTarget(info.terminalId, {
-          ok: exitCode === 0,
-          exitCode,
-          ...(exitCode !== 0 ? { error: `Worker exited with code ${exitCode}` } : {}),
-        });
-        telemetryService.recordPtyExitByPtyId(ptyId, exitCode);
-        sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
-      });
-    })
-    .then(({ aliveTerminalIds, exitedTargets }) => {
-      const reconciled = delegationStore.reconcileOnRestart(aliveTerminalIds, exitedTargets);
-      if (reconciled.resumedRunning.length > 0 || reconciled.completedWhileClosed.length > 0) {
-        dbg(
-          `worker-daemon reattached alive=${reconciled.resumedRunning.length} completedWhileClosed=${reconciled.completedWhileClosed.length} interrupted=${reconciled.interrupted.length}`,
-        );
-      }
-      for (const rec of reconciled.completedWhileClosed) {
-        wakeOutbox.enqueue({
-          key: `daemon-exit:${rec.attemptId}`,
-          subscriberId: rec.subscriberId,
-          workdesk: rec.workdeskId,
-          source: "watch",
-          targetId: rec.targetId,
-          text: rec.outcomeSummary ?? `${rec.targetTitle} finished while Feynest was closed.`,
-          group: "watch",
-          meta: {
-            delegationId: rec.delegationId,
-            attemptId: rec.attemptId,
-            ...(rec.cwd ? { targetFolder: rec.cwd } : {}),
-            ...(rec.reportPath ? { reportPath: rec.reportPath } : {}),
-          },
-        });
-      }
-    })
-    .catch((err) => dbg(`worker-daemon reattach skipped: ${err instanceof Error ? err.message : String(err)}`));
   if (mainWindow) setupAutoUpdater(mainWindow);
 
   onAuthStateChange((user) => {
@@ -9622,6 +9669,8 @@ app.on("will-quit", (event) => {
   }
   agentActivity.dispose();
   nodeWatches.dispose();
+  delegationLifecycle.close();
+  workdeskReplyTracker?.close();
   clearInterval(guardrailTimer);
   wakeOutbox.stop();
   scheduleRunner.stop();

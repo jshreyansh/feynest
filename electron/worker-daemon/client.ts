@@ -10,39 +10,42 @@
 import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
-import crypto from "node:crypto";
 import { spawn as spawnChild } from "node:child_process";
 import type * as pty from "node-pty";
 import {
+  ALREADY_RUNNING_EXIT_CODE,
   isDaemonEvent,
   WORKER_DAEMON_PROTOCOL_VERSION,
   type DaemonEvent,
   type DaemonMetaFile,
   type DaemonRequest,
   type DaemonRequestPayload,
-  type DaemonResponse,
   type DaemonServerFrame,
   type DaemonSessionInfo,
+  type DaemonSessionMeta,
+  type DaemonSpawnResult,
 } from "./protocol";
 
 export interface DaemonPtyHandle extends pty.IPty {
   readonly daemonized: true;
   readonly terminalId: string;
+  /** The one process this handle stands for; a later one for the tile has another. */
+  readonly instanceId: string;
+  /** Set when the tile already had a live worker and this is that one. */
+  readonly existing?: { replay: string } & DaemonSessionMeta;
   /** Disconnects local listeners without killing the remote daemon worker process. */
   detach(): void;
 }
 
-export interface DaemonAttachResult {
-  terminalId: string;
-  pid: number;
-  cols: number;
-  rows: number;
-  cwd: string;
-  startedAt: number;
-  alive: boolean;
-  exitCode: number | null;
-  exitedAt: number | null;
+export interface DaemonAttachResult extends DaemonSessionInfo {
   replay: string;
+}
+
+/** A daemon from another version: its workers run, but can't be driven from here. */
+export interface IncompatibleDaemon {
+  pid: number;
+  protocolVersion: number;
+  liveCount: number;
 }
 
 export interface WorkerDaemonClientOptions {
@@ -57,6 +60,12 @@ export interface WorkerDaemonClientOptions {
 
 const RPC_TIMEOUT_MS = 10_000;
 const SPAWN_READY_TIMEOUT_MS = 5_000;
+/** Exit code given for a worker lost with its daemon: nobody saw how it ended. */
+export const LOST_WORKER_EXIT_CODE = -1;
+/** Clears the screen and scrollback before a worker's recent output is written again. */
+const SCREEN_RESET = "\x1bc";
+
+class DaemonTimeoutError extends Error {}
 
 function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 1) return false;
@@ -68,36 +77,163 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-export class WorkerDaemonClient {
-  private socket: net.Socket | null = null;
-  private connecting: Promise<void> | null = null;
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** One authenticated socket to a daemon: requests out, answers and events in. */
+class DaemonConnection {
   private nextReqId = 1;
+  private buffer = "";
   private readonly pending = new Map<
     number,
-    { resolve: (val: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
+    { settle: (result: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
   >();
-  private readonly dataListeners = new Map<string, Set<(data: string) => void>>();
-  private readonly exitListeners = new Map<string, Set<(exitCode: number) => void>>();
-  private buffer = "";
+  onEvent: (event: DaemonEvent) => void = () => {};
+  onClose: () => void = () => {};
+
+  private constructor(private readonly socket: net.Socket) {
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => this.onChunk(chunk));
+    socket.on("error", () => {});
+    socket.on("close", () => {
+      for (const entry of this.pending.values()) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error("Disconnected from worker daemon"));
+      }
+      this.pending.clear();
+      this.onClose();
+    });
+  }
+
+  static async open(meta: DaemonMetaFile): Promise<DaemonConnection> {
+    const socket = await new Promise<net.Socket>((resolve, reject) => {
+      const sock = net.createConnection(meta.socketPath);
+      sock.once("error", (error) => {
+        sock.destroy();
+        reject(error);
+      });
+      sock.once("connect", () => resolve(sock));
+    });
+    const connection = new DaemonConnection(socket);
+    try {
+      await connection.request({ op: "auth", token: meta.token });
+    } catch (error) {
+      connection.close();
+      throw error;
+    }
+    return connection;
+  }
+
+  get alive(): boolean {
+    return !this.socket.destroyed;
+  }
+
+  close(): void {
+    this.socket.destroy();
+  }
+
+  /**
+   * `onResult` runs as the answer is read, before any event that follows it in
+   * the same read: a handle made there misses none of its worker's output.
+   */
+  request<T = unknown>(payload: DaemonRequestPayload, onResult?: (result: T) => void): Promise<T> {
+    if (!this.alive) return Promise.reject(new Error("Not connected to worker daemon"));
+    const id = this.nextReqId++;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new DaemonTimeoutError(`Worker daemon request '${payload.op}' timed out`));
+      }, RPC_TIMEOUT_MS);
+      timer.unref?.();
+      this.pending.set(id, {
+        settle: (result) => {
+          onResult?.(result as T);
+          resolve(result as T);
+        },
+        reject,
+        timer,
+      });
+      this.socket.write(`${JSON.stringify({ id, ...payload } as DaemonRequest)}\n`);
+    });
+  }
+
+  private onChunk(chunk: string): void {
+    this.buffer += chunk;
+    let start = 0;
+    let idx = this.buffer.indexOf("\n");
+    while (idx >= 0) {
+      const line = this.buffer.slice(start, idx);
+      start = idx + 1;
+      idx = this.buffer.indexOf("\n", start);
+      let frame: DaemonServerFrame;
+      try {
+        frame = JSON.parse(line) as DaemonServerFrame;
+      } catch {
+        continue; // Not a frame.
+      }
+      if (isDaemonEvent(frame)) {
+        this.onEvent(frame);
+        continue;
+      }
+      const entry = this.pending.get(frame.id);
+      if (!entry) continue;
+      this.pending.delete(frame.id);
+      clearTimeout(entry.timer);
+      if (frame.ok) entry.settle(frame.result);
+      else entry.reject(new Error(frame.error));
+    }
+    this.buffer = this.buffer.slice(start);
+  }
+}
+
+/** Where a handle's events go in; what the app listens to comes out of the handle. */
+interface HandleFeed {
+  terminalId: string;
+  data(chunk: string): void;
+  exit(exitCode: number): void;
+}
+
+export class WorkerDaemonClient {
+  private connection: DaemonConnection | null = null;
+  /** The one attempt to reach a running daemon, shared by everyone who asks meanwhile. */
+  private probing: Promise<boolean> | null = null;
+  /** The one attempt to reach or start a daemon. */
+  private connecting: Promise<void> | null = null;
+  /** Goes up on {@link disconnect}, so an attempt under way then doesn't leave a socket behind. */
+  private epoch = 0;
+  /** The app's workers, by the process they stand for. */
+  private readonly feeds = new Map<string, HandleFeed>();
 
   constructor(private readonly options: WorkerDaemonClientOptions) {}
 
   isConnected(): boolean {
-    return this.socket !== null && !this.socket.destroyed;
+    return this.connection !== null && this.connection.alive;
   }
 
   /** Connects to an already-running daemon if one exists; does NOT spawn a new one. */
   async connectIfRunning(): Promise<boolean> {
     if (this.isConnected()) return true;
-    const meta = this.readMeta();
-    if (!meta || !isPidAlive(meta.pid) || !fs.existsSync(meta.socketPath)) {
-      return false;
-    }
+    this.probing ??= this.tryConnect().finally(() => {
+      this.probing = null;
+    });
+    return this.probing;
+  }
+
+  private async tryConnect(): Promise<boolean> {
+    const meta = this.runningMeta();
+    if (!meta || meta.protocolVersion !== WORKER_DAEMON_PROTOCOL_VERSION) return false;
+    const epoch = this.epoch;
     try {
-      await this.connectWithMeta(meta);
+      const connection = await DaemonConnection.open(meta);
+      if (epoch !== this.epoch) {
+        connection.close();
+        return false;
+      }
+      connection.onEvent = (event) => this.dispatchEvent(event);
+      connection.onClose = () => this.onConnectionLost(connection);
+      this.connection = connection;
       return true;
     } catch (error) {
-      this.options.log?.(`[worker-daemon] existing daemon unreachable: ${error instanceof Error ? error.message : String(error)}`);
+      this.options.log?.(`[worker-daemon] existing daemon unreachable: ${messageOf(error)}`);
       return false;
     }
   }
@@ -105,187 +241,158 @@ export class WorkerDaemonClient {
   /** Connects to a running daemon or spawns a detached one on demand. */
   async ensureConnected(): Promise<void> {
     if (this.isConnected()) return;
-    if (this.connecting) return this.connecting;
-
-    this.connecting = (async () => {
-      if (await this.connectIfRunning()) return;
-      if (!this.options.daemonScriptPath || !fs.existsSync(this.options.daemonScriptPath)) {
-        throw new Error("Worker daemon script is unavailable");
-      }
-      const token = crypto.randomBytes(32).toString("hex");
-      fs.mkdirSync(path.dirname(this.options.socketPath), { recursive: true });
-      fs.mkdirSync(path.dirname(this.options.metaPath), { recursive: true });
-      const child = spawnChild(
-        this.options.execPath ?? process.execPath,
-        [
-          this.options.daemonScriptPath,
-          "--feynest-worker-daemon",
-          "--socket",
-          this.options.socketPath,
-          "--meta",
-          this.options.metaPath,
-          "--token",
-          token,
-        ],
-        {
-          detached: true,
-          stdio: "ignore",
-          env: {
-            ...process.env,
-            ELECTRON_RUN_AS_NODE: "1",
-          },
-        },
-      );
-      child.unref();
-
-      const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
-      while (Date.now() < deadline) {
-        const meta = this.readMeta();
-        if (meta && meta.token === token && fs.existsSync(meta.socketPath)) {
-          try {
-            await this.connectWithMeta(meta);
-            return;
-          } catch {
-            // Socket still binding.
-          }
-        }
-        await new Promise((r) => setTimeout(r, 60));
-      }
-      throw new Error("Timed out waiting for worker daemon to start");
-    })().finally(() => {
+    this.connecting ??= this.connectOrStart().finally(() => {
       this.connecting = null;
     });
-
     return this.connecting;
   }
 
-  private readMeta(): DaemonMetaFile | null {
+  private async connectOrStart(): Promise<void> {
+    if (await this.connectIfRunning()) return;
+    await this.retireIncompatible();
+    const script = this.options.daemonScriptPath;
+    if (!script || !fs.existsSync(script)) throw new Error("Worker daemon script is unavailable");
+
+    fs.mkdirSync(path.dirname(this.options.socketPath), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.dirname(this.options.metaPath), { recursive: true, mode: 0o700 });
+    const child = spawnChild(
+      this.options.execPath ?? process.execPath,
+      [script, "--feynest-worker-daemon", "--socket", this.options.socketPath, "--meta", this.options.metaPath],
+      { detached: true, stdio: "ignore", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } },
+    );
+    let ended: string | null = null;
+    child.once("error", (error) => { ended = error.message; });
+    child.once("exit", (code) => {
+      // Another app's daemon won the start: that's the one to connect to.
+      if (code !== ALREADY_RUNNING_EXIT_CODE) ended = `it exited with ${code}`;
+    });
+    child.unref();
+
+    const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      if (await this.connectIfRunning()) return;
+      if (ended !== null) throw new Error(`Worker daemon did not start: ${ended}`);
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    throw new Error("Timed out waiting for worker daemon to start");
+  }
+
+  /** The meta file of a daemon that still runs, whatever its version. */
+  private runningMeta(): DaemonMetaFile | null {
     try {
-      if (!fs.existsSync(this.options.metaPath)) return null;
       const parsed = JSON.parse(fs.readFileSync(this.options.metaPath, "utf8")) as Partial<DaemonMetaFile>;
       if (
         typeof parsed.pid !== "number" ||
         typeof parsed.socketPath !== "string" ||
         typeof parsed.token !== "string" ||
-        parsed.protocolVersion !== WORKER_DAEMON_PROTOCOL_VERSION
+        typeof parsed.protocolVersion !== "number"
       ) {
         return null;
       }
-      return parsed as DaemonMetaFile;
+      return isPidAlive(parsed.pid) && fs.existsSync(parsed.socketPath) ? (parsed as DaemonMetaFile) : null;
     } catch {
       return null;
     }
   }
 
-  private async connectWithMeta(meta: DaemonMetaFile): Promise<void> {
-    const socket = await new Promise<net.Socket>((resolve, reject) => {
-      const sock = net.createConnection(meta.socketPath);
-      const onError = (err: Error) => {
-        sock.destroy();
-        reject(err);
-      };
-      sock.once("error", onError);
-      sock.once("connect", () => {
-        sock.off("error", onError);
-        resolve(sock);
-      });
-    });
-
-    this.socket = socket;
-    this.buffer = "";
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk: string) => this.onChunk(chunk));
-    socket.on("close", () => this.onDisconnect(socket));
-    socket.on("error", () => this.onDisconnect(socket));
-
+  /** `auth`, `list` and `shutdown` are the same in every version, so any daemon can be asked. */
+  private async withIncompatible<T>(
+    run: (connection: DaemonConnection, meta: DaemonMetaFile, sessions: DaemonSessionInfo[]) => Promise<T>,
+  ): Promise<T | null> {
+    const meta = this.runningMeta();
+    if (!meta || meta.protocolVersion === WORKER_DAEMON_PROTOCOL_VERSION) return null;
+    let connection: DaemonConnection;
     try {
-      await this.request({ op: "auth", token: meta.token });
-    } catch (err) {
-      this.disconnect();
-      throw err;
+      connection = await DaemonConnection.open(meta);
+    } catch {
+      return null; // Its process id now belongs to something else.
+    }
+    try {
+      const { sessions } = await connection.request<{ sessions: DaemonSessionInfo[] }>({ op: "list" });
+      return await run(connection, meta, sessions);
+    } finally {
+      connection.close();
     }
   }
 
-  private onChunk(chunk: string): void {
-    this.buffer += chunk;
-    let idx = this.buffer.indexOf("\n");
-    while (idx >= 0) {
-      const line = this.buffer.slice(0, idx).trim();
-      this.buffer = this.buffer.slice(idx + 1);
-      if (line) {
-        try {
-          const frame = JSON.parse(line) as DaemonServerFrame;
-          if (isDaemonEvent(frame)) {
-            this.dispatchEvent(frame);
-          } else {
-            this.dispatchResponse(frame);
-          }
-        } catch {
-          // Ignore malformed frame.
-        }
+  /** The daemon of another version that still runs, if there is one. */
+  incompatibleDaemon(): Promise<IncompatibleDaemon | null> {
+    return this.withIncompatible(async (_connection, meta, sessions) => ({
+      pid: meta.pid,
+      protocolVersion: meta.protocolVersion,
+      liveCount: sessions.filter((s) => s.alive).length,
+    }));
+  }
+
+  /**
+   * Makes way for this version's daemon. One of another version with live
+   * workers is left alone, and this throws: starting over it would leave them
+   * running with nothing that lists or stops them.
+   */
+  private async retireIncompatible(): Promise<void> {
+    await this.withIncompatible(async (connection, meta, sessions) => {
+      const live = sessions.filter((s) => s.alive).length;
+      if (live > 0) {
+        throw new Error(
+          `A worker daemon of another version (protocol ${meta.protocolVersion}, pid ${meta.pid}) still runs ${live} worker(s)`,
+        );
       }
-      idx = this.buffer.indexOf("\n");
-    }
-  }
-
-  private dispatchResponse(res: DaemonResponse): void {
-    const entry = this.pending.get(res.id);
-    if (!entry) return;
-    this.pending.delete(res.id);
-    clearTimeout(entry.timer);
-    if (res.ok) entry.resolve(res.result);
-    else entry.reject(new Error(res.error));
-  }
-
-  private dispatchEvent(ev: DaemonEvent): void {
-    if (ev.event === "data") {
-      for (const listener of this.dataListeners.get(ev.terminalId) ?? []) {
-        listener(ev.data);
-      }
-      return;
-    }
-    if (ev.event === "exit") {
-      const listeners = [...(this.exitListeners.get(ev.terminalId) ?? [])];
-      this.dataListeners.delete(ev.terminalId);
-      this.exitListeners.delete(ev.terminalId);
-      for (const listener of listeners) {
-        listener(ev.exitCode);
-      }
-    }
-  }
-
-  private onDisconnect(sock: net.Socket): void {
-    if (this.socket !== sock) return;
-    this.socket = null;
-    for (const [id, entry] of this.pending) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error("Disconnected from worker daemon"));
-      this.pending.delete(id);
-    }
-  }
-
-  private request<T = unknown>(payload: DaemonRequestPayload): Promise<T> {
-    const sock = this.socket;
-    if (!sock || sock.destroyed) {
-      return Promise.reject(new Error("Not connected to worker daemon"));
-    }
-    const id = this.nextReqId++;
-    const req = { id, ...payload } as DaemonRequest;
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`Worker daemon request '${payload.op}' timed out`));
-      }, RPC_TIMEOUT_MS);
-      timer.unref?.();
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
-      try {
-        sock.write(`${JSON.stringify(req)}\n`);
-      } catch (err) {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        reject(err instanceof Error ? err : new Error(String(err)));
+      await connection.request({ op: "shutdown" }).catch(() => {});
+      const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
+      while (isPidAlive(meta.pid) && fs.existsSync(meta.socketPath) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
       }
     });
+  }
+
+  private dispatchEvent(event: DaemonEvent): void {
+    const feed = this.feeds.get(event.instanceId);
+    if (!feed) return;
+    if (event.event === "data") {
+      feed.data(event.data);
+    } else {
+      this.feeds.delete(event.instanceId);
+      feed.exit(event.exitCode);
+    }
+  }
+
+  private onConnectionLost(connection: DaemonConnection): void {
+    if (this.connection !== connection) return;
+    this.connection = null;
+    void this.recover();
+  }
+
+  /**
+   * After the socket closed by itself. If the daemon still runs, the workers
+   * are picked up where they are; if it's gone they went with it, and each one's
+   * exit is reported, so no terminal looks alive with nothing behind it.
+   */
+  private async recover(): Promise<void> {
+    if (this.feeds.size === 0) return;
+    const reachable = await this.connectIfRunning();
+    await Promise.all([...this.feeds].map(async ([instanceId, feed]) => {
+      const end = (exitCode: number) => {
+        if (this.feeds.delete(instanceId)) feed.exit(exitCode);
+      };
+      const connection = this.connection;
+      if (!reachable || !connection) return end(LOST_WORKER_EXIT_CODE);
+      try {
+        await connection.request<DaemonAttachResult>({ op: "attach", terminalId: feed.terminalId }, (info) => {
+          if (info.instanceId !== instanceId) end(LOST_WORKER_EXIT_CODE);
+          else if (!info.alive) end(info.exitCode ?? LOST_WORKER_EXIT_CODE);
+          else feed.data(SCREEN_RESET + info.replay);
+        });
+      } catch {
+        // Lost again: the new connection's own close reports what's left.
+        if (this.connection === connection) end(LOST_WORKER_EXIT_CODE);
+      }
+    }));
+  }
+
+  private request<T = unknown>(payload: DaemonRequestPayload, onResult?: (result: T) => void): Promise<T> {
+    return this.connection
+      ? this.connection.request(payload, onResult)
+      : Promise.reject(new Error("Not connected to worker daemon"));
   }
 
   async ping(): Promise<{ pid: number; liveSessions: number }> {
@@ -300,6 +407,10 @@ export class WorkerDaemonClient {
     return res?.sessions ?? [];
   }
 
+  /**
+   * Starts a worker. If the tile already has a live one, that one is returned,
+   * with `existing` set, unless `replace` asks for it to be stopped first.
+   */
   async spawnSession(opts: {
     terminalId: string;
     file: string;
@@ -308,116 +419,150 @@ export class WorkerDaemonClient {
     env: Record<string, string>;
     cols: number;
     rows: number;
+    meta?: DaemonSessionMeta;
+    replace?: boolean;
   }): Promise<DaemonPtyHandle> {
     await this.ensureConnected();
-    const res = await this.request<{ terminalId: string; pid: number; cols: number; rows: number }>({
-      op: "spawn",
-      ...opts,
-    });
-    return this.createHandle(opts.terminalId, res.pid, res.cols, res.rows);
+    let handle: DaemonPtyHandle | null = null;
+    try {
+      await this.request<DaemonSpawnResult>({ op: "spawn", ...opts }, (res) => {
+        handle = this.createHandle(res, res.existing
+          ? { replay: res.replay ?? "", provider: res.provider, toolPack: res.toolPack }
+          : undefined);
+      });
+    } catch (error) {
+      // It may still start after the caller has given up and started another.
+      if (error instanceof DaemonTimeoutError) void this.killSession(opts.terminalId);
+      throw error;
+    }
+    return handle!;
   }
 
   async attachSession(terminalId: string): Promise<{ info: DaemonAttachResult; handle: DaemonPtyHandle | null }> {
     await this.ensureConnected();
-    const info = await this.request<DaemonAttachResult>({ op: "attach", terminalId });
-    const handle = info.alive ? this.createHandle(info.terminalId, info.pid, info.cols, info.rows) : null;
+    let handle: DaemonPtyHandle | null = null;
+    const info = await this.request<DaemonAttachResult>({ op: "attach", terminalId }, (res) => {
+      if (res.alive) handle = this.createHandle(res);
+    });
     return { info, handle };
   }
 
-  async clearExited(terminalId: string): Promise<void> {
+  /** Drops an exit record. Call it once what the record says has been saved. */
+  async clearExited(terminalId: string, instanceId?: string): Promise<void> {
     if (!this.isConnected()) return;
-    await this.request({ op: "clear_exited", terminalId }).catch(() => {});
+    await this.request({ op: "clear_exited", terminalId, instanceId }).catch(() => {});
   }
 
-  async killSession(terminalId: string): Promise<void> {
+  async killSession(terminalId: string, instanceId?: string): Promise<void> {
     if (!this.isConnected()) return;
-    await this.request({ op: "kill", terminalId }).catch(() => {});
+    await this.request({ op: "kill", terminalId, instanceId }).catch(() => {});
   }
 
   /** Disconnects from the daemon WITHOUT killing any running worker processes. */
   disconnect(): void {
-    this.dataListeners.clear();
-    this.exitListeners.clear();
-    const sock = this.socket;
-    this.socket = null;
-    if (sock && !sock.destroyed) {
-      try { sock.end(); sock.destroy(); } catch {}
-    }
+    this.epoch += 1;
+    this.feeds.clear();
+    const connection = this.connection;
+    this.connection = null;
+    connection?.close();
   }
 
-  /** Explicitly stops the daemon and all its hosted worker sessions. */
+  /** Explicitly stops the daemon and all its hosted worker sessions, one of another version included. */
   async shutdown(): Promise<void> {
-    if (!this.isConnected()) {
-      const ok = await this.connectIfRunning();
-      if (!ok) return;
+    if (await this.connectIfRunning()) {
+      // It answers, stops every worker (their exits arrive meanwhile), then closes the socket.
+      const connection = this.connection;
+      await this.request({ op: "shutdown" }).catch(() => {});
+      const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
+      while (connection?.alive && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+      if (this.connection === connection) this.disconnect();
+      return;
     }
-    try {
-      await this.request({ op: "shutdown" });
-    } catch {
-      // Daemon may close socket immediately on shutdown.
-    }
-    this.disconnect();
+    await this.withIncompatible((connection) => connection.request({ op: "shutdown" }).catch(() => {}));
   }
 
-  private createHandle(terminalId: string, pid: number, initialCols: number, initialRows: number): DaemonPtyHandle {
-    let cols = initialCols;
-    let rows = initialRows;
+  private createHandle(
+    session: { terminalId: string; instanceId: string; pid: number; cols: number; rows: number },
+    existing?: DaemonPtyHandle["existing"],
+  ): DaemonPtyHandle {
+    const { terminalId, instanceId, pid } = session;
+    let { cols, rows } = session;
     const localData = new Set<(data: string) => void>();
     const localExit = new Set<(e: { exitCode: number; signal?: number }) => void>();
+    // What arrives before anyone listens is kept, then delivered in order.
+    let early: string[] | null = [];
+    let ended: number | null = null;
+    let exitDelivered = false;
 
-    const onDataForward = (data: string) => {
-      for (const cb of localData) cb(data);
+    const deliverExit = () => {
+      if (ended === null || exitDelivered || early !== null || localExit.size === 0) return;
+      exitDelivered = true;
+      for (const cb of [...localExit]) cb({ exitCode: ended });
     };
-    const onExitForward = (exitCode: number) => {
-      for (const cb of localExit) cb({ exitCode });
+    let flushing = false;
+    const flushSoon = () => {
+      if (early === null || flushing) return;
+      flushing = true;
+      // After the caller has finished setting up its own listeners.
+      setImmediate(() => {
+        const held = early ?? [];
+        early = null;
+        for (const chunk of held) for (const cb of [...localData]) cb(chunk);
+        deliverExit();
+      });
     };
 
-    const dataSet = this.dataListeners.get(terminalId) ?? new Set();
-    dataSet.add(onDataForward);
-    this.dataListeners.set(terminalId, dataSet);
-
-    const exitSet = this.exitListeners.get(terminalId) ?? new Set();
-    exitSet.add(onExitForward);
-    this.exitListeners.set(terminalId, exitSet);
-
-    const detach = () => {
-      this.dataListeners.get(terminalId)?.delete(onDataForward);
-      this.exitListeners.get(terminalId)?.delete(onExitForward);
-      localData.clear();
-      localExit.clear();
-    };
+    this.feeds.set(instanceId, {
+      terminalId,
+      data: (chunk) => {
+        if (early) early.push(chunk);
+        else for (const cb of [...localData]) cb(chunk);
+      },
+      exit: (exitCode) => {
+        ended = exitCode;
+        deliverExit();
+      },
+    });
 
     return {
       daemonized: true,
       terminalId,
+      instanceId,
+      ...(existing ? { existing } : {}),
       pid,
       get cols() { return cols; },
       get rows() { return rows; },
       process: "feynest-worker-daemon",
       handleFlowControl: false,
       write: (data: string) => {
-        void this.request({ op: "write", terminalId, data }).catch(() => {});
+        void this.request({ op: "write", terminalId, instanceId, data }).catch(() => {});
       },
       resize: (nextCols: number, nextRows: number) => {
         cols = nextCols;
         rows = nextRows;
-        void this.request({ op: "resize", terminalId, cols: nextCols, rows: nextRows }).catch(() => {});
+        void this.request({ op: "resize", terminalId, instanceId, cols: nextCols, rows: nextRows }).catch(() => {});
       },
       clear: () => {},
       pause: () => {},
       resume: () => {},
       kill: () => {
-        void this.killSession(terminalId);
+        void this.killSession(terminalId, instanceId);
       },
       onData: (listener: (data: string) => void) => {
         localData.add(listener);
+        flushSoon();
         return { dispose: () => { localData.delete(listener); } };
       },
       onExit: (listener: (e: { exitCode: number; signal?: number }) => void) => {
         localExit.add(listener);
+        flushSoon();
         return { dispose: () => { localExit.delete(listener); } };
       },
-      detach,
+      detach: () => {
+        this.feeds.delete(instanceId);
+        localData.clear();
+        localExit.clear();
+      },
     };
   }
 }

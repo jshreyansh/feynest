@@ -1,10 +1,12 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Bot, Check, ChevronDown, Clock, X } from "lucide-react";
+import type { DelegationRecord } from "../../../shared/delegation";
 import type { WakeHoldReason } from "../../../shared/wake-visibility";
 import { findTerminal } from "../../actions/terminalLookup";
 import { Button, IconButton, ListRow, StatusChip } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { useCanvasRegistryStore } from "../../stores/canvasRegistryStore";
+import { selectDelegations, startDelegations, useDelegationsStore } from "../../stores/delegationsStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { loadWakes, selectWakes, startWakeVisibility, useWakeVisibilityStore, wakeActionId, type WakeActionError } from "../../stores/wakeVisibilityStore";
 import { agentNameOf } from "../../tasks/agentNames";
@@ -12,7 +14,7 @@ import { openTask } from "../../tasks/taskActions";
 import { showTerminalOnCanvas } from "../../utils/panToTerminal";
 import { agentIcon } from "../agentIcons";
 import { workersOf } from "./jobBarModel";
-import { barSummary, delegationResults, INLINE_RECENT_MS, shortAge, type DelegationResult } from "./orchestrationModel";
+import { barSummary, delegationResults, delegationRows, INLINE_RECENT_MS, shortAge, type DelegationResult } from "./orchestrationModel";
 import { useTerminalStates } from "./useJobBar";
 import "./orchestrationBar.css";
 
@@ -151,6 +153,56 @@ function ResultRow({ terminalId, result, manager, now, t }: { terminalId: string
   );
 }
 
+/** Stops one agent's work. Its terminal and conversation stay. */
+function CancelButton({ record, name, t }: { record: DelegationRecord; name: string; t: Dict }) {
+  const busy = useDelegationsStore((s) => !!s.cancelling[record.delegationId]);
+  return (
+    <Button size="sm" tone="quiet" busy={busy} title={t.orch.cancelHint} aria-label={t.orch.cancelNamed(name)} onClick={() => void useDelegationsStore.getState().cancel(record.delegationId)}>
+      {t.orch.cancel}
+    </Button>
+  );
+}
+
+function CancelError({ delegationId, t }: { delegationId: string; t: Dict }) {
+  const detail = useDelegationsStore((s) => s.cancelErrors[delegationId]);
+  if (detail === undefined) return null;
+  return (
+    <p role="alert" className="tc-orch-error">
+      {t.orch.cancelFailed}
+      {detail && ` ${detail}`}
+    </p>
+  );
+}
+
+/** Work whose agent isn't in the worker list: waiting to start, or ended a short while ago. */
+function DelegationRow({ record, now, t }: { record: DelegationRecord; now: number; t: Dict }) {
+  const agent = useAgent(record.targetId);
+  const name = agent?.name ?? (record.targetTitle || t.orch.someone);
+  const { state } = record;
+  const open = state === "queued" || state === "running" || state === "waiting_human";
+  const why = record.error ?? record.outcomeSummary;
+  const tone = state === "waiting_human" ? "ask" : state === "running" ? "live" : state === "failed" ? "err" : state === "completed" || state === "acknowledged" ? "ok" : "neutral";
+  const age = t.orch.age(shortAge(now - (record.completedAt ?? record.createdAt)));
+  return (
+    <li>
+      <ListRow
+        className="tc-orch-row"
+        icon={<AgentGlyph type={agent?.type} />}
+        title={name}
+        meta={why ? `${age} · ${why}` : age}
+        aria-disabled={agent ? undefined : true}
+        aria-label={`${name}: ${t.orch.delegation[state]}`}
+        trailing={<StatusChip tone={tone}>{t.orch.delegation[state]}</StatusChip>}
+        trailingActions={open ? <CancelButton record={record} name={name} t={t} /> : undefined}
+        onClick={() => {
+          if (agent) showTerminalOnCanvas(record.targetId);
+        }}
+      />
+      <CancelError delegationId={record.delegationId} t={t} />
+    </li>
+  );
+}
+
 const WAIT_ICON: Partial<Record<WakeHoldReason, true>> = { stopped: true, draft: true, offline: true, cap: true };
 
 export function OrchestrationBar({
@@ -184,7 +236,15 @@ export function OrchestrationBar({
   const deliveringAll = useWakeVisibilityStore((s) => s.pending[allId] === "deliver");
   const allError = useWakeVisibilityStore((s) => s.errors[allId]);
 
-  const summary = barSummary(results, workers.length, now);
+  useEffect(startDelegations, []);
+  const records = useDelegationsStore(useMemo(() => selectDelegations(terminalId), [terminalId]));
+  const delegationNow = Math.max(useNow(records.length > 0), now, records[0]?.updatedAt ?? 0);
+  const handedOut = useMemo(
+    () => delegationRows(records, new Set(workers.map((w) => w.id)), results, delegationNow),
+    [records, workers, results, delegationNow],
+  );
+
+  const summary = barSummary(results, workers.length + handedOut.open.length, now, handedOut.ended.length);
   if (!summary && !loadError) return null;
 
   if (!summary)
@@ -205,7 +265,7 @@ export function OrchestrationBar({
   const age = summary.kind === "held" ? shortAge(summary.waitedMs) : null;
   const how =
     summary.kind === "held"
-      ? `${t.orch.waits[summary.reason ?? "queued"]}${age ? ` (${age})` : ""}`
+      ? t.orch.waits[summary.reason ?? "queued"]
       : summary.kind === "telling"
         ? manager ? t.orch.tellingManager : t.orch.tellingAgent
         : manager ? t.orch.toldManager : t.orch.toldAgent;
@@ -228,12 +288,21 @@ export function OrchestrationBar({
           <span className="tc-orch-mark" data-kind={summary.kind} aria-hidden="true">
             {held ? <Clock size={14} strokeWidth={1.75} /> : summary.kind === "working" ? <span className="tc-orch-dot" /> : <Check size={14} strokeWidth={1.75} />}
           </span>
-          <span className="tc-orch-text" role="status">
+          <span
+            className="tc-orch-text tc-orch-text--parts"
+            role="status"
+            title={summary.kind === "working" || summary.kind === "ended" ? undefined : `${t.orch.finished(summary.count)} · ${how}${age ? ` (${age})` : ""}`}
+          >
             {summary.kind === "working" ? (
-              t.orch.working(summary.working)
+              <span className="tc-orch-words">{t.orch.working(summary.working)}</span>
+            ) : summary.kind === "ended" ? (
+              <span className="tc-orch-words">{t.orch.ended(summary.count)}</span>
             ) : (
               <>
-                <span className="tc-orch-strong">{t.orch.finished(summary.count)}</span> · {how}
+                <span className="tc-orch-words">
+                  <span className="tc-orch-strong">{t.orch.finished(summary.count)}</span> · {how}
+                </span>
+                {age && <span className="tc-orch-age">{` (${age})`}</span>}
                 {summary.working > 0 && <span className="tc-orch-more"> · {t.orch.working(summary.working)}</span>}
               </>
             )}
@@ -261,7 +330,9 @@ export function OrchestrationBar({
               {results.map((r) => (
                 <ResultRow key={r.key} terminalId={terminalId} result={r} manager={manager} now={now} t={t} />
               ))}
-              {workers.map((w) => (
+              {workers.map((w) => {
+                const record = handedOut.openByTarget.get(w.id);
+                return (
                 <li key={w.id}>
                   <ListRow
                     className="tc-orch-row"
@@ -269,9 +340,15 @@ export function OrchestrationBar({
                     title={w.name}
                     aria-label={`${w.name}: ${t.orch.showAgent}`}
                     trailing={<StatusChip tone={w.state === "attention" ? "ask" : "live"}>{w.state === "attention" ? t.orch.chip.attention : t.orch.chip.working}</StatusChip>}
+                    trailingActions={record && <CancelButton record={record} name={w.name} t={t} />}
                     onClick={() => showTerminalOnCanvas(w.id)}
                   />
+                  {record && <CancelError delegationId={record.delegationId} t={t} />}
                 </li>
+                );
+              })}
+              {[...handedOut.open, ...handedOut.ended].map((r) => (
+                <DelegationRow key={r.delegationId} record={r} now={delegationNow} t={t} />
               ))}
             </ul>
           </div>

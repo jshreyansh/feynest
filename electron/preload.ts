@@ -2294,7 +2294,7 @@ contextBridge.exposeInMainWorld("feynest", {
   },
   daemon: {
     status: () =>
-      ipcRenderer.invoke("daemon:status") as Promise<{ connected: boolean; liveCount: number; sessions: unknown[] }>,
+      ipcRenderer.invoke("daemon:status") as Promise<import("../shared/worker-daemon").WorkerDaemonStatus>,
     shutdown: () =>
       ipcRenderer.invoke("daemon:shutdown") as Promise<{ ok: boolean }>,
   },

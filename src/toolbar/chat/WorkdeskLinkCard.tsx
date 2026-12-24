@@ -29,6 +29,15 @@ function StatusBadge({ status }: { status: WorkdeskMessageStatus }) {
   );
 }
 
+/** The other workdesk's name gives way first: the one the card is shown in stays readable. Both say themselves in full on hover. */
+function WorkdeskName({ label, here }: { label: string; here: boolean }) {
+  return (
+    <span title={label} className={here ? "max-w-[65%] shrink-0 truncate" : "min-w-0 truncate"}>
+      {label}
+    </span>
+  );
+}
+
 /** Why it failed, and what to do when the workdesk couldn't be woken: only a Manager can answer. */
 function failureWords(error: string | null | undefined): string {
   const why = error || "It couldn't be delivered.";
@@ -100,6 +109,8 @@ export function WorkdeskLinkCard({
   onResolveAsleep?: (messageId: string, action: AsleepAction) => void | Promise<unknown>;
 }) {
   const now = useNow();
+  const activeId = useWorkdeskLinksStore((s) => s.activeWorkdeskId);
+  const isHere = (at: WorkdeskMessageCard["from"]) => at.hostId === "self" && at.workdeskId === activeId;
   const [resolving, setResolving] = useState<AsleepAction | null>(null);
   const resolve = async (action: AsleepAction) => {
     if (!onResolveAsleep || resolving) return;
@@ -117,9 +128,9 @@ export function WorkdeskLinkCard({
     >
       <div className="flex min-w-0 items-center gap-2">
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
-          <span className="truncate">{card.fromLabel}</span>
+          <WorkdeskName label={card.fromLabel} here={isHere(card.from)} />
           <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-[var(--text-muted)]" />
-          <span className="truncate">{card.toLabel}</span>
+          <WorkdeskName label={card.toLabel} here={isHere(card.to)} />
         </span>
         <time dateTime={new Date(card.createdAt).toISOString()} className="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">
           {sentAt(card.createdAt, now)}

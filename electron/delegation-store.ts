@@ -11,7 +11,10 @@
  * 4. Restart reconciliation: live daemonized workers resume as `running`;
  *    workers that exited while Feynest was closed resolve with their exit code;
  *    lost processes fail cleanly instead of hanging forever.
- * 5. Turn & duration circuit breakers: trips once per attempt to alert Manager.
+ * 5. Turn & duration circuit breakers: trips once per attempt. Stopping the
+ *    worker is up to whoever listens (electron/delegation-lifecycle.ts).
+ * 6. An outcome is final: nothing overwrites a completed, failed or cancelled
+ *    attempt. More work on the same worker is a new attempt.
  */
 
 import fs from "node:fs";
@@ -25,7 +28,7 @@ import type {
   IsolationMode,
   RestartReconcileSummary,
 } from "../shared/delegation";
-import type { ToolPackId } from "../shared/mcp-tool-packs";
+import { packCanWrite, type ToolPackId } from "../shared/mcp-tool-packs";
 
 export interface BeginAttemptInput {
   delegationId?: string;
@@ -166,8 +169,12 @@ export class DelegationStore {
     return true;
   }
 
-  /** Records one completed worker turn against any active delegations for `targetId`. */
-  recordTargetTurn(targetId: string): GuardrailTrip[] {
+  /**
+   * Records one completed worker turn against any active delegations for
+   * `targetId`. `finished`: that turn was its last, so the limit has nothing
+   * left to stop; it still counts, for when the worker is given more to do.
+   */
+  recordTargetTurn(targetId: string, finished = false): GuardrailTrip[] {
     const now = this.now();
     let dirty = false;
     const trips: GuardrailTrip[] = [];
@@ -177,7 +184,7 @@ export class DelegationStore {
       rec.guardrails.turnsObserved += 1;
       rec.updatedAt = now;
       dirty = true;
-      const trip = this.evaluateGuardrail(rec, now);
+      const trip = finished ? null : this.evaluateGuardrail(rec, now);
       if (trip) trips.push(trip);
     }
     if (dirty) {
@@ -186,6 +193,36 @@ export class DelegationStore {
     }
     for (const trip of trips) this.deps.onGuardrailTrip?.(trip);
     return trips;
+  }
+
+  /**
+   * The worker was given more to do after its delegation had finished: that's
+   * a new attempt of the same delegation. One that was cancelled, or stopped
+   * by its limits, stays closed. A turn limit counts across attempts, so a
+   * worker already at it trips at once.
+   */
+  resumeTarget(targetId: string): DelegationRecord | null {
+    if (this.list({ targetId, activeOnly: true }).length > 0) return null;
+    const last = this.list({ targetId })[0];
+    if (!last || last.kind !== "worker" || last.state === "cancelled" || last.guardrails?.tripped) return null;
+    const turnsObserved = last.guardrails?.turnsObserved ?? 0;
+    this.beginAttempt({
+      delegationId: last.delegationId,
+      kind: last.kind,
+      workdeskId: last.workdeskId,
+      subscriberId: last.subscriberId,
+      targetId: last.targetId,
+      targetTitle: last.targetTitle,
+      maxDurationMs: last.guardrails?.maxDurationMs,
+      maxTurns: last.guardrails?.maxTurns,
+    });
+    const rec = this.records.get(last.delegationId)!;
+    if (rec.guardrails && turnsObserved > 0) {
+      rec.guardrails.turnsObserved = turnsObserved;
+      this.save();
+      this.checkGuardrails();
+    }
+    return structuredClone(rec);
   }
 
   /**
@@ -201,9 +238,7 @@ export class DelegationStore {
     if (!rec) return { accepted: false, reason: "not_found" };
     if (rec.state === "cancelled") return { accepted: false, reason: "cancelled" };
     if (rec.attemptId !== attemptId) return { accepted: false, reason: "stale_attempt" };
-    if (rec.state === "completed" || rec.state === "acknowledged") {
-      return { accepted: false, reason: "already_completed" };
-    }
+    if (!ACTIVE_STATES.has(rec.state)) return { accepted: false, reason: "already_completed" };
     const now = this.now();
     rec.state = outcome.ok ? "completed" : "failed";
     rec.completedAt = now;
@@ -245,11 +280,23 @@ export class DelegationStore {
     return true;
   }
 
-  /** Cancels a delegation so any subsequent late reply from that attempt is dropped. */
+  /** The subscriber has been told about this target: what finished there is acknowledged. */
+  acknowledgeTarget(subscriberId: string, targetId: string): number {
+    return this.list({ subscriberId, targetId })
+      .filter((rec) => (rec.state === "completed" || rec.state === "failed") && this.acknowledgeDelivery(rec.delegationId, rec.deliveryId))
+      .length;
+  }
+
+  /**
+   * Cancels a delegation so any subsequent late reply from that attempt is
+   * dropped. False when there's nothing left to cancel: a finished one keeps
+   * its outcome.
+   */
   cancelAttempt(delegationId: string, reason = "Cancelled"): boolean {
     const rec = this.records.get(delegationId);
     if (!rec) return false;
     if (rec.state === "cancelled") return true;
+    if (!ACTIVE_STATES.has(rec.state)) return false;
     rec.state = "cancelled";
     rec.error = reason;
     rec.updatedAt = this.now();
@@ -382,7 +429,14 @@ export class DelegationStore {
       lines.push(`- [${rec.kind}:${rec.state}] ${rec.targetTitle} (${rec.targetId}, attempt ${rec.attemptId})${wt}${pack}${daemon}${trip}`);
     }
 
-    const trackedTargets = new Set(active.map((r) => r.targetId));
+    // Finished, but the subscriber hasn't been told: it would never learn of them.
+    const untold = this.list({ subscriberId }).filter((r) => r.state === "completed" || r.state === "failed");
+    for (const rec of untold.slice(0, 8)) {
+      const where = rec.worktreePath ? ` | worktree: ${rec.worktreePath}${rec.branch ? ` (${rec.branch})` : ""}` : "";
+      lines.push(`- [${rec.kind}:${rec.state}, not confirmed as reported to you] ${rec.targetTitle} (${rec.targetId})${where}${rec.error ? ` | ${rec.error.slice(0, 120)}` : ""}`);
+    }
+
+    const trackedTargets = new Set([...active, ...untold].map((r) => r.targetId));
     for (const w of extras?.activeWatches ?? []) {
       if (trackedTargets.has(w.targetId)) continue;
       lines.push(`- [watch:running] ${w.targetTitle} (${w.targetId})`);
@@ -401,14 +455,20 @@ export class DelegationStore {
     ].join("\n");
   }
 
-  /** Active writer delegations currently sharing a given folder path (for parallel-writer auto-isolation). */
-  activeWritersInFolder(folderPath: string): DelegationRecord[] {
-    const norm = path.resolve(folderPath);
-    return this.list({ activeOnly: true }).filter((rec) => {
-      if (rec.kind !== "worker") return false;
-      if (rec.toolPack === "researcher" || rec.toolPack === "reviewer" || rec.toolPack === "curator") return false;
+  /**
+   * Writer delegations sharing a checkout (for parallel-writer auto-isolation).
+   * `sameCheckout` tells whether two folders are the same working tree.
+   */
+  activeWritersInFolder(
+    folderPath: string,
+    opts: { sameCheckout?: (a: string, b: string) => boolean } = {},
+  ): DelegationRecord[] {
+    const same = opts.sameCheckout ?? ((a: string, b: string) => path.resolve(a) === path.resolve(b));
+    return this.list().filter((rec) => {
+      if (rec.kind !== "worker" || !ACTIVE_STATES.has(rec.state)) return false;
+      if (rec.toolPack && !packCanWrite(rec.toolPack)) return false;
       const recCwd = rec.worktreePath ?? rec.cwd;
-      return typeof recCwd === "string" && path.resolve(recCwd) === norm;
+      return typeof recCwd === "string" && same(recCwd, folderPath);
     });
   }
 

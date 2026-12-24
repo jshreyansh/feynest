@@ -1,3 +1,4 @@
+import type { DelegationRecord, DelegationState } from "../../../shared/delegation";
 import type { HeldWakeEntry, RecentWakeOutcome, SubscriberWakeVisibility, WakeHoldReason } from "../../../shared/wake-visibility";
 import { wakeActionId } from "../../stores/wakeVisibilityStore";
 
@@ -103,8 +104,8 @@ export function delegationResults(wakes: SubscriberWakeVisibility, hidden: Reado
 }
 
 export interface BarSummary {
-  /** What the line is about: results that wait, results on their way or there, or only agents at work. */
-  kind: "held" | "telling" | "received" | "working";
+  /** What the line is about: results that wait, results on their way or there, only agents at work, or only work that ended without a result. */
+  kind: "held" | "telling" | "received" | "working" | "ended";
   /** Results of that kind. */
   count: number;
   reason: WakeHoldReason | null;
@@ -114,7 +115,7 @@ export interface BarSummary {
 }
 
 /** The bar's one line, or null when there's nothing to say. */
-export function barSummary(results: readonly DelegationResult[], working: number, now: number): BarSummary | null {
+export function barSummary(results: readonly DelegationResult[], working: number, now: number, ended = 0): BarSummary | null {
   const held = results.filter((r) => r.state === "held");
   if (held.length > 0) {
     const reason = REASON_ORDER.find((x) => held.some((r) => r.reason === x)) ?? null;
@@ -125,7 +126,41 @@ export function barSummary(results: readonly DelegationResult[], working: number
     const count = results.filter((r) => r.state === kind).length;
     if (count > 0) return { kind, count, reason: null, waitedMs: 0, working };
   }
-  return working > 0 ? { kind: "working", count: 0, reason: null, waitedMs: 0, working } : null;
+  if (working > 0) return { kind: "working", count: 0, reason: null, waitedMs: 0, working };
+  return ended > 0 ? { kind: "ended", count: ended, reason: null, waitedMs: 0, working } : null;
+}
+
+const OPEN_STATES: ReadonlySet<DelegationState> = new Set<DelegationState>(["queued", "running", "waiting_human"]);
+
+export interface DelegationRows {
+  /** The open delegation to cancel for each agent, by terminal id. */
+  openByTarget: ReadonlyMap<string, DelegationRecord>;
+  /** Open work whose agent isn't among the workers already listed. */
+  open: DelegationRecord[];
+  /** Work that ended lately with no result in the list, such as a cancelled one. */
+  ended: DelegationRecord[];
+}
+
+/** A chat's delegations, less what its workers and results already say: each agent is listed once. */
+export function delegationRows(
+  records: readonly DelegationRecord[],
+  workerIds: ReadonlySet<string>,
+  results: readonly DelegationResult[],
+  now: number,
+  recentMs = RECENT_MS,
+): DelegationRows {
+  const newest = [...records].sort((a, b) => b.updatedAt - a.updatedAt);
+  const openByTarget = new Map<string, DelegationRecord>();
+  for (const r of newest) if (OPEN_STATES.has(r.state) && !openByTarget.has(r.targetId)) openByTarget.set(r.targetId, r);
+  const told = new Set(results.map((r) => r.targetId));
+  const seen = new Set<string>();
+  const ended = newest.filter((r) => {
+    if (OPEN_STATES.has(r.state) || now - (r.completedAt ?? r.updatedAt) >= recentMs) return false;
+    if (openByTarget.has(r.targetId) || workerIds.has(r.targetId) || told.has(r.targetId) || seen.has(r.targetId)) return false;
+    seen.add(r.targetId);
+    return true;
+  });
+  return { openByTarget, open: [...openByTarget.values()].filter((r) => !workerIds.has(r.targetId)), ended };
 }
 
 /** 4m, 2h, 3d; null under a minute. */

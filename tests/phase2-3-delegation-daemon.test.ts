@@ -494,7 +494,7 @@ test("Progressive MCP Tool Packs drastically reduce child tool surface while kee
   assert.equal(toolPackForRole("dev"), "implementor");
   assert.equal(normalizeToolPack("unknown"), "full");
   assert.equal(isToolAllowedInPack("spawn_terminal", "researcher"), false);
-  assert.equal(isToolAllowedInPack("verify_worktree_merge", "implementor"), true);
+  assert.equal(isToolAllowedInPack("verify_worktree_merge", "implementor"), false, "it runs any command, so only a Manager has it");
 
   const apiStub = async () => ({});
   const fullTools = await listToolsOf(createFeynestBridgeServer({ terminalId: "m1", api: apiStub, toolPack: "full" }));
@@ -505,7 +505,7 @@ test("Progressive MCP Tool Packs drastically reduce child tool surface while kee
   assert.ok(researcherTools.length <= 16, `Expected researcher pack <= 16 tools, got ${researcherTools.length}`);
   assert.ok(implementorTools.length < fullTools.length / 2, `Expected implementor pack < half of full, got ${implementorTools.length}`);
   assert.ok(fullTools.some((t) => t.name === "verify_worktree_merge"));
-  assert.ok(implementorTools.some((t) => t.name === "verify_worktree_merge"));
+  assert.ok(!implementorTools.some((t) => t.name === "verify_worktree_merge"));
   assert.ok(!researcherTools.some((t) => t.name === "spawn_terminal"));
 });
 
@@ -570,7 +570,8 @@ test("Local Worker Daemon: auth enforcement, worker survives client disconnect, 
     emitData: (d: string) => void;
     emitExit: (code: number) => void;
   }>();
-  let nextPid = 91000;
+  // Beyond any real process id: stopping a worker signals its process group.
+  let nextPid = 9_100_000;
 
   const fakeSpawnPty = (_file: string, _args: string[], opts: any) => {
     const pid = nextPid++;

@@ -22,6 +22,7 @@ import { PROVIDER_PRESETS, getPreset } from "../agentProviders";
 import { AccountsSettings } from "./AccountsSettings";
 import { HarnessProfilesSettings } from "./HarnessProfilesSettings";
 import { CustomAgentsSettings } from "./CustomAgentsSettings";
+import { WorkerServiceSettings } from "./WorkerServiceSettings";
 import type { TerminalType } from "../types";
 import {
   useShortcutStore,
@@ -1834,6 +1835,7 @@ export function SettingsModal({ onClose }: Props) {
                   <AccountsSettings />
                   <HarnessProfilesSettings />
                   <CustomAgentsSettings />
+                  <WorkerServiceSettings />
 
                   <div className="flex flex-col gap-5">
                     <Eyebrow>{t.settings_section_agent_api}</Eyebrow>

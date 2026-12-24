@@ -1,4 +1,4 @@
-# Logins and keys: letting agents sign in without seeing the password
+# Saved logins (Settings, under Browser): letting agents sign in without seeing the password
 
 Status: **Direction agreed with the owner, 22-23 Dec 2026. Step 0 (Security & Sync Hardening) shipped in `v0.61.1`; Step 1 (Logins Store, Settings UI, offer-to-save/autofill, opt-in Chrome import, and agent blind `sign_in`) implemented and security-audited (ready to hand-test).**
 Builds on [browser-agents.md](./browser-agents.md) and

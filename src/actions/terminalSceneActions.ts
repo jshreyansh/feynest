@@ -26,6 +26,8 @@ interface CreateTerminalInSceneOptions {
   projectId: string;
   worktreeId: string;
   terminal?: TerminalData;
+  /** Set when main has already settled the id. */
+  terminalId?: string;
   type?: TerminalType;
   title?: string;
   initialPrompt?: string;
@@ -136,6 +138,7 @@ export function createTerminalInScene({
   projectId,
   worktreeId,
   terminal,
+  terminalId,
   type = "shell",
   title,
   initialPrompt,
@@ -166,7 +169,8 @@ export function createTerminalInScene({
       customAgentId,
       accountId,
     );
-  const withAxiom = axiom ? { ...made, axiom } : made;
+  const identified = terminalId ? { ...made, id: terminalId } : made;
+  const withAxiom = axiom ? { ...identified, axiom } : identified;
   const lineage = { ...withAxiom, ...(delegationRootId ? { delegationRootId } : {}), ...(delegationDepth !== undefined ? { delegationDepth } : {}) };
   const baseTerminal = folderScript ? { ...lineage, folderScript } : lineage;
 

@@ -2258,11 +2258,9 @@ export interface FeynestAPI {
     onChanged: (callback: () => void) => () => void;
   };
   daemon: {
-    status: () => Promise<{
-      connected: boolean;
-      liveCount: number;
-      sessions: unknown[];
-    }>;
+    status: () => Promise<
+      import("../../shared/worker-daemon").WorkerDaemonStatus
+    >;
     shutdown: () => Promise<{ ok: boolean }>;
   };
 }
