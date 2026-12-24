@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 import type { WorkdeskMessageArtifactRef } from "../../shared/workdesk-links.js";
 
 export interface PendingWorkdeskReply {
@@ -33,6 +36,8 @@ export interface WorkdeskReplyTrackerDeps {
   wait?: (ms: number) => Promise<void>;
   settleMs?: number;
   maxAttempts?: number;
+  /** Optional file path to persist held cross-desk replies across restarts. */
+  heldRepliesFile?: string;
 }
 
 const DEFAULT_SETTLE_MS = 1_000;
@@ -49,7 +54,43 @@ export class WorkdeskReplyTracker {
   private readonly ptyReading = new Set<string>();
   private readonly chatReading = new Set<string>();
 
-  constructor(private readonly deps: WorkdeskReplyTrackerDeps) {}
+  constructor(private readonly deps: WorkdeskReplyTrackerDeps) {
+    this.loadHeldReplies();
+  }
+
+  private loadHeldReplies(): void {
+    const file = this.deps.heldRepliesFile;
+    if (!file) return;
+    try {
+      if (!fs.existsSync(file)) return;
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      for (const [workdeskId, items] of Object.entries(parsed)) {
+        if (!Array.isArray(items)) continue;
+        const clean = items.filter((v): v is string => typeof v === "string" && v.length > 0).slice(-50);
+        if (clean.length > 0) this.heldRepliesByWorkdesk.set(workdeskId, clean);
+      }
+    } catch {
+      // Corrupt or unreadable file: start clean without crashing main.
+    }
+  }
+
+  private saveHeldReplies(): void {
+    const file = this.deps.heldRepliesFile;
+    if (!file) return;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const data: Record<string, string[]> = {};
+      for (const [workdeskId, items] of this.heldRepliesByWorkdesk.entries()) {
+        if (items.length > 0) data[workdeskId] = items;
+      }
+      const tmp = `${file}.${randomUUID()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
+      fs.renameSync(tmp, file);
+    } catch {
+      // Best-effort persistence.
+    }
+  }
 
   track(entry: PendingWorkdeskReply): void {
     const list = this.pendingByTarget.get(entry.targetManagerId) ?? [];
@@ -188,12 +229,27 @@ export class WorkdeskReplyTracker {
     list.push(promptText);
     if (list.length > 50) list.splice(0, list.length - 50);
     this.heldRepliesByWorkdesk.set(fromWorkdeskId, list);
+    this.saveHeldReplies();
   }
 
   drainHeldReplies(fromWorkdeskId: string): string[] {
     const list = this.heldRepliesByWorkdesk.get(fromWorkdeskId);
     if (!list?.length) return [];
     this.heldRepliesByWorkdesk.delete(fromWorkdeskId);
+    this.saveHeldReplies();
     return list;
+  }
+
+  pendingCount(): number {
+    let total = 0;
+    for (const list of this.pendingByTarget.values()) total += list.length;
+    return total;
+  }
+
+  heldReplyCount(workdeskId?: string): number {
+    if (workdeskId !== undefined) return this.heldRepliesByWorkdesk.get(workdeskId)?.length ?? 0;
+    let total = 0;
+    for (const list of this.heldRepliesByWorkdesk.values()) total += list.length;
+    return total;
   }
 }

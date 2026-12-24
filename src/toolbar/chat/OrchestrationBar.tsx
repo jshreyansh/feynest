@@ -77,6 +77,7 @@ function AgentGlyph({ type }: { type?: string }) {
 function StateChip({ result, manager, t }: { result: DelegationResult; manager: boolean; t: Dict }) {
   const c = t.orch.chip;
   if (result.state === "held") return <StatusChip tone="warn">{c[result.reason ?? "queued"]}</StatusChip>;
+  if (result.state === "expired") return <StatusChip tone="err">{c.expired}</StatusChip>;
   if (result.state === "telling") return <StatusChip tone="info">{manager ? c.tellingManager : c.tellingAgent}</StatusChip>;
   return <StatusChip tone="ok">{manager ? c.managerHasIt : c.agentHasIt}</StatusChip>;
 }
@@ -95,11 +96,18 @@ function ResultActions({ terminalId, result, t }: { terminalId: string; result: 
   const id = wakeActionId(terminalId, result.key);
   const pending = useWakeVisibilityStore((s) => s.pending[id] ?? s.pending[wakeActionId(terminalId)]);
   const { deliverNow, dismiss, promoteToTask } = useWakeVisibilityStore.getState();
+  const isBusyHold = result.reason === "busy";
+  const deliverLabel = result.deliverQueued
+    ? t.orch.queuedNext
+    : isBusyHold
+      ? t.orch.sendNext
+      : t.orch.deliver;
+  const deliverHint = isBusyHold ? t.orch.sendNextHint : t.orch.deliverHint;
   return (
     <>
       {result.state === "held" && (
-        <Button size="sm" tone="neutral" busy={pending === "deliver"} disabled={!!pending} title={t.orch.deliverHint} onClick={() => void deliverNow(terminalId, result.key)}>
-          {t.orch.deliver}
+        <Button size="sm" tone="neutral" busy={pending === "deliver"} disabled={!!pending || !!result.deliverQueued} title={deliverHint} onClick={() => void deliverNow(terminalId, result.key)}>
+          {deliverLabel}
         </Button>
       )}
       {result.promotedTaskId ? (
@@ -232,11 +240,17 @@ export function OrchestrationBar({
           </span>
           <ChevronDown size={14} strokeWidth={1.75} aria-hidden="true" className="tc-orch-chevron" />
         </button>
-        {held && (
-          <Button size="sm" tone="primary" busy={deliveringAll} disabled={deliveringAll} title={t.orch.deliverAllHint} onClick={() => void useWakeVisibilityStore.getState().deliverNow(terminalId)}>
-            {t.orch.deliver}
-          </Button>
-        )}
+        {held && (() => {
+          const allBusy = results.filter((r) => r.state === "held").every((r) => r.reason === "busy");
+          const allQueued = results.filter((r) => r.state === "held").every((r) => r.deliverQueued);
+          const label = allQueued ? t.orch.queuedNext : allBusy ? t.orch.sendNext : t.orch.deliver;
+          const hint = allBusy ? t.orch.sendNextHint : t.orch.deliverAllHint;
+          return (
+            <Button size="sm" tone="primary" busy={deliveringAll} disabled={deliveringAll || allQueued} title={hint} onClick={() => void useWakeVisibilityStore.getState().deliverNow(terminalId)}>
+              {label}
+            </Button>
+          );
+        })()}
       </div>
       {allError && <FailedLine error={allError} t={t} />}
       {expanded && (

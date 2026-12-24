@@ -84,7 +84,8 @@ export async function cliInit(args: string[]): Promise<void> {
     console.log("  --worktree <path>            Use existing worktree");
     console.log("  --timeout-minutes <n>        Default per-dispatch timeout");
     console.log("  --max-retries <n>            Default max retries");
-    console.log("  --no-auto-approve            Disable auto-approve");
+    console.log("  --auto-approve               Enable auto-approve for dispatches (off by default)");
+    console.log("  --no-auto-approve            Disable auto-approve (default)");
     console.log("  --human-request <text>       Original human request (broadcast to all dispatches)");
     console.log("  --overall-plan <text>        Lead's plan summary (broadcast to all dispatches)");
     console.log("  --shared-constraint <text>   Workbench-wide constraint (repeatable)");
@@ -101,7 +102,7 @@ export async function cliInit(args: string[]): Promise<void> {
     worktreePath: optionalFlag(args, "--worktree"),
     defaultTimeoutMinutes: optionalNumber(args, "--timeout-minutes"),
     defaultMaxRetries: optionalNumber(args, "--max-retries"),
-    autoApprove: !hasFlag(args, "--no-auto-approve"),
+    autoApprove: hasFlag(args, "--auto-approve") && !hasFlag(args, "--no-auto-approve"),
     humanRequest: optionalFlag(args, "--human-request"),
     overallPlan: optionalFlag(args, "--overall-plan"),
     sharedConstraints: sharedConstraints.length > 0 ? sharedConstraints : undefined,

@@ -411,7 +411,7 @@ export async function initWorkbench(
     dispatches: {},
     default_timeout_minutes: options.defaultTimeoutMinutes ?? 30,
     default_max_retries: options.defaultMaxRetries ?? 1,
-    auto_approve: options.autoApprove ?? true,
+    auto_approve: options.autoApprove ?? false,
     ...(options.humanRequest ? { human_request: options.humanRequest } : {}),
     ...(options.overallPlan ? { overall_plan: options.overallPlan } : {}),
     ...(options.sharedConstraints && options.sharedConstraints.length > 0

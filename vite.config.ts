@@ -16,14 +16,14 @@ import { copyKitFonts, generateKitTokensCss } from "./src/artifact-kit/generate-
  * the same thing — the guest runs inside pages the user is logged into and
  * exposes no bridge at all (electron/browser-observer-preload.ts).
  */
-function buildPreload(entry: string, outfile: string): Plugin {
+function buildPreload(entry: string, outfile: string, extraExternal: string[] = []): Plugin {
   const opts = {
     entryPoints: [entry],
     outfile,
     format: "cjs" as const,
     platform: "node" as const,
     bundle: true,
-    external: ["electron"],
+    external: ["electron", ...extraExternal],
   };
   return {
     name: `build-preload:${path.basename(outfile)}`,
@@ -358,6 +358,7 @@ export default defineConfig({
     cleanDistElectron(),
     buildPreload("electron/preload.ts", "dist-electron/preload.cjs"),
     buildPreload("electron/memory-search/worker.ts", "dist-electron/memory-worker.cjs"),
+    buildPreload("electron/worker-daemon/server.ts", "dist-electron/worker-daemon.cjs", ["node-pty"]),
     buildPreload(
       "electron/browser-observer-preload.ts",
       "dist-electron/browser-observer-preload.cjs",

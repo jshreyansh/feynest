@@ -49,6 +49,10 @@ import { backupUnencryptedCookiesBeforeEncryption } from "./cookie-encryption-ba
 import { PtyManager, OutputBatcher, type PtyCreateOptions } from "./pty-manager";
 import { AgentActivityTracker } from "./agent-activity";
 import { AgentSleeper } from "./agent-sleep";
+import { DelegationStore } from "./delegation-store";
+import { WorkdeskRegistry } from "./workdesk-registry";
+import { WorkerDaemonClient } from "./worker-daemon/client";
+import { TOOL_PACK_ENV, type ToolPackId } from "../shared/mcp-tool-packs";
 import { ProjectScanner } from "./project-scanner";
 import { StatePersistence, FEYNEST_DIR } from "./state-persistence";
 import { SnapshotHistory } from "./snapshot-history";
@@ -644,12 +648,46 @@ let agentsStartedOnce = false;
 let apiServerStarted: Promise<number> | null = null;
 let orphanSweepTimer: ReturnType<typeof setTimeout> | null = null;
 const rendererReloads = createReloadLimiter({ max: 3, windowMs: 60_000 });
-const ptyManager = new PtyManager();
+const terminalToolPacks = new Map<string, ToolPackId>();
+const workerDaemonClient = new WorkerDaemonClient({
+  socketPath: path.join(FEYNEST_DIR, "worker-daemon.sock"),
+  metaPath: path.join(FEYNEST_DIR, "worker-daemon.json"),
+  daemonScriptPath: path.join(__dirname, "worker-daemon.cjs"),
+  log: (line) => dbg(line),
+});
+const ptyManager = new PtyManager({ daemon: workerDaemonClient });
 const outputBatcher = new OutputBatcher((ptyId, data) => {
   sendToWindow(mainWindow, "terminal:output", ptyId, data);
 });
 const projectScanner = new ProjectScanner();
 const statePersistence = new StatePersistence();
+const workdeskRegistry = new WorkdeskRegistry({
+  loadSnapshot: () => statePersistence.load(),
+});
+const delegationStore = new DelegationStore({
+  file: path.join(FEYNEST_DIR, "delegations.json"),
+  onChange: () => {
+    sendToWindow(mainWindow, "delegations:changed", null);
+  },
+  onGuardrailTrip: (trip) => {
+    const rec = delegationStore.get(trip.delegationId);
+    wakeOutbox.enqueue({
+      key: `guardrail:${trip.attemptId}`,
+      subscriberId: trip.subscriberId,
+      workdesk: rec?.workdeskId ?? "",
+      source: "watch",
+      targetId: trip.targetId,
+      text: `Guardrail tripped for ${trip.targetTitle} (${trip.targetId}): ${trip.reason}`,
+      group: "watch",
+      meta: { delegationId: trip.delegationId, attemptId: trip.attemptId },
+    });
+  },
+  log: (line) => dbg(line),
+});
+const guardrailTimer = setInterval(() => {
+  delegationStore.checkGuardrails();
+}, 30_000);
+guardrailTimer.unref?.();
 /** Files shown as tiles: only inside a workdesk's folders, as last saved. */
 const fsThumbnails = new FsThumbnails(() => statePersistence.workdeskFolders(), nativeImage);
 const fileTiles = new FileTiles(() => statePersistence.workdeskFolders());
@@ -1373,8 +1411,11 @@ const chatEngine = new ChatEngine({
       taskRunner.chatExited(terminalId);
       workdeskReplyTracker?.onTargetExited(terminalId);
     }
+    if (event.kind === "session") {
+      workdeskRegistry.noteSessionId(terminalId, event.sessionId);
+    }
     if (event.kind === "started") {
-      const woken = readSnapshotCanvases().find((c) => c.managerId === terminalId);
+      const woken = workdeskRegistry.findByManagerId(terminalId) ?? readSnapshotCanvases().find((c) => c.managerId === terminalId);
       if (woken) {
         void workdeskBridgeService.deliverHeldForWorkdesk(woken.id).catch(() => {});
         for (const heldReply of workdeskReplyTracker?.drainHeldReplies(woken.id) ?? []) {
@@ -1400,6 +1441,17 @@ const chatEngine = new ChatEngine({
   onRuntime: (terminalId, live) => agentActivity.chatRuntime(terminalId, live),
   onUserTurn: (terminalId) => onChatUserTurn?.(terminalId),
   onInterrupt: (terminalId) => onChatInterrupt?.(terminalId),
+  onPreHistoryInterrupted: (terminalId) => {
+    const head = workdeskReplyTracker?.peek(terminalId);
+    if (head) {
+      workdeskBridgeService.recordFailure(head.cardId, "Interrupted by Stop while waking.");
+      workdeskReplyTracker?.untrack(terminalId, head.cardId);
+    }
+  },
+  getCompactionRehydration: (terminalId) =>
+    delegationStore.formatRehydrationSummary(terminalId, {
+      heldWakes: wakeOutbox.activeSummaryForSubscriber(terminalId),
+    }),
   limits: chatLimitStore(path.join(FEYNEST_DIR, "chat-limits.json")),
   modes: chatModeStore(path.join(FEYNEST_DIR, "chat-modes.json")),
   antigravityAnswers: antigravityAnswerStore(path.join(FEYNEST_DIR, "agy-answers.json")),
@@ -1917,17 +1969,38 @@ const workdeskBridgeService = new WorkdeskBridgeService({
       return true;
     }
     const win = mainWindow;
-    if (!win || win.isDestroyed() || win.webContents.isCrashed()) return false;
-    try {
-      const res = (await win.webContents.executeJavaScript(
-        `window.__tcApi?.mobileStartChat?.(${JSON.stringify(targetManagerId)}) ?? { ok: false }`,
-      )) as { ok?: boolean } | null;
-      if (res?.ok === true) {
-        void workdeskBridgeService.deliverHeldForWorkdesk(to.workdeskId).catch(() => {});
-        return true;
+    if (win && !win.isDestroyed() && !win.webContents.isCrashed()) {
+      try {
+        const res = (await win.webContents.executeJavaScript(
+          `window.__tcApi?.mobileStartChat?.(${JSON.stringify(targetManagerId)}) ?? { ok: false }`,
+        )) as { ok?: boolean } | null;
+        if (res?.ok === true) {
+          void workdeskBridgeService.deliverHeldForWorkdesk(to.workdeskId).catch(() => {});
+          return true;
+        }
+      } catch {
+        // Fall through to main-process unmounted workdesk wake.
       }
-      return false;
-    } catch {
+    }
+    // Phase 3: Main-process unmounted workdesk wake (no mounted React canvas tab required).
+    const spec = workdeskRegistry.getManagerSpec(to.workdeskId);
+    if (!spec) return false;
+    try {
+      await chatEngine.start({
+        terminalId: spec.terminalId,
+        agent: spec.agent,
+        cwd: spec.cwd,
+        sessionId: spec.sessionId,
+        ...(spec.fullAccess !== undefined ? { fullAccess: spec.fullAccess } : {}),
+        ...(spec.profileId ? { profileId: spec.profileId } : {}),
+        ...(spec.customAgentId ? { customAgentId: spec.customAgentId } : {}),
+        ...(spec.accountId ? { accountId: spec.accountId } : {}),
+      });
+      workdeskRegistry.noteManagerLive(to.workdeskId, spec);
+      void workdeskBridgeService.deliverHeldForWorkdesk(to.workdeskId).catch(() => {});
+      return chatEngine.isRunning(spec.terminalId);
+    } catch (error) {
+      dbg(`wakeWorkdesk headless fallback failed for ${to.workdeskId}: ${error instanceof Error ? error.message : String(error)}`);
       return false;
     }
   },
@@ -1943,6 +2016,7 @@ const workdeskBridgeService = new WorkdeskBridgeService({
 });
 
 workdeskReplyTracker = new WorkdeskReplyTracker({
+  heldRepliesFile: path.join(FEYNEST_DIR, "workdesk-held-replies.json"),
   onReply: async (entry, reply, attachments) => {
     await deliverReplyToSender(entry, reply, attachments);
   },
@@ -2467,6 +2541,11 @@ const apiServer: ApiServer = new ApiServer({
     return result;
   },
   memoryEngine,
+  delegations: delegationStore,
+  registerToolPack: (tid, pack) => {
+    terminalToolPacks.set(tid, pack);
+  },
+  resolveToolPack: (tid) => (tid ? terminalToolPacks.get(tid) ?? "full" : "full"),
   wireStatePath: path.join(FEYNEST_DIR, "wire-state.json"),
   getWindow: () => mainWindow,
   savedTaskTerminal: (id) => taskTerminalFromSnapshot(statePersistence.load(), id, ptyManager.findByTerminal(id) ?? null),
@@ -3896,8 +3975,12 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
         ...bridgeEnv,
         ...compactEnv,
         ...folderScriptEnv,
+        ...(options.terminalId && terminalToolPacks.has(options.terminalId)
+          ? { [TOOL_PACK_ENV]: terminalToolPacks.get(options.terminalId) }
+          : {}),
         ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
       },
+      daemonize: options.origin === "agent" && !!findAgentAdapter(options.terminalType),
       // The agent has read its per-launch config by now; don't let one
       // file per launch accumulate in the temp folder.
       onProcessExit: () => {
@@ -4089,7 +4172,13 @@ function setupIpc() {
         );
         if (ptyManager.findByTerminal(terminalId) === ptyId || ptyManager.findByTerminal(terminalId) === undefined) {
           terminalBoundAccounts.delete(terminalId);
+          terminalToolPacks.delete(terminalId);
         }
+        delegationStore.completeByTarget(terminalId, {
+          ok: exitCode === 0,
+          exitCode,
+          ...(exitCode !== 0 ? { error: `Worker exited with code ${exitCode}` } : {}),
+        });
         telemetryService.recordPtyExitByPtyId(ptyId, exitCode);
         sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
       });
@@ -5509,9 +5598,60 @@ function setupIpc() {
     const subscriber = wakeOutbox.snapshot(subscriberId).bySubscriber[subscriberId];
     const wake = subscriber?.held.find(item => item.key === key) ?? subscriber?.recent.find(item => item.key === key);
     if (!wake) return { ok: false, error: "Wake not found" };
-    const task = taskStore.create(wake.workdesk, { title: wake.summary.slice(0, 160), body: wake.summary }, "user");
+    const snap = wake.targetId ? telemetryService.getTerminalSnapshot(wake.targetId) : null;
+    const folder = wake.targetFolder ?? (typeof snap?.worktree_path === "string" ? snap.worktree_path : undefined);
+    const rec = wake.delegationId ? delegationStore.get(wake.delegationId) : null;
+    const reportPath = wake.reportPath ?? rec?.reportPath;
+    const bodyLines = [
+      wake.summary,
+      ...(wake.targetId ? [`Worker terminal: ${wake.targetId}`] : []),
+      ...(folder ? [`Folder: ${folder}`] : []),
+      ...(rec?.branch ? [`Branch: ${rec.branch}`] : []),
+      ...(reportPath ? [`Report: ${reportPath}`] : []),
+    ];
+    const task = taskStore.create(
+      wake.workdesk,
+      {
+        title: wake.summary.slice(0, 160),
+        body: bodyLines.join("\n"),
+        ...(folder ? { folder } : {}),
+      },
+      "user",
+    );
     wakeOutbox.markPromoted(subscriberId, key, task.id);
     return { ok: true, taskId: task.id };
+  });
+
+  // Phase 2/3: Durable delegation ledger & local Worker Daemon controls (app window only).
+  ipcMain.handle("delegations:list", (event, filter?: { subscriberId?: string; workdeskId?: string; activeOnly?: boolean }) => {
+    if (!isMainWindowSender(event)) throw new Error("Invalid delegations sender");
+    const safeFilter = filter && typeof filter === "object" ? {
+      ...(typeof filter.subscriberId === "string" ? { subscriberId: filter.subscriberId } : {}),
+      ...(typeof filter.workdeskId === "string" ? { workdeskId: filter.workdeskId } : {}),
+      ...(typeof filter.activeOnly === "boolean" ? { activeOnly: filter.activeOnly } : {}),
+    } : undefined;
+    return delegationStore.list(safeFilter);
+  });
+  ipcMain.handle("delegations:cancel", (event, delegationId: unknown, reason?: unknown) => {
+    if (!isMainWindowSender(event) || typeof delegationId !== "string" || !delegationId.trim()) {
+      throw new Error("Invalid delegation cancel request");
+    }
+    const cleanReason = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 200) : "Cancelled by user";
+    return { ok: delegationStore.cancelAttempt(delegationId.trim(), cleanReason) };
+  });
+  ipcMain.handle("daemon:status", async (event) => {
+    if (!isMainWindowSender(event)) throw new Error("Invalid daemon sender");
+    const sessions = await workerDaemonClient.listSessions().catch(() => []);
+    return {
+      connected: workerDaemonClient.isConnected(),
+      liveCount: sessions.filter((s) => s.alive).length,
+      sessions,
+    };
+  });
+  ipcMain.handle("daemon:shutdown", async (event) => {
+    if (!isMainWindowSender(event)) throw new Error("Invalid daemon sender");
+    await workerDaemonClient.shutdown();
+    return { ok: true };
   });
 
   // Feynest on the phone: only the app's own window turns it on, pairs or removes a phone.
@@ -9301,6 +9441,66 @@ app.whenReady().then(async () => {
     mobileService = null;
   }
   notchIsland.start();
+  // Phase 3: Reattach surviving daemonized workers from before app quit/update,
+  // and reconcile any workers that finished while Feynest was closed.
+  void ptyManager
+    .reattachFromDaemon((ptyId, info) => {
+      telemetryService.registerTerminal({
+        terminalId: info.terminalId,
+        worktreePath: info.cwd,
+        provider: "unknown",
+        agentTerminal: true,
+        ptyId,
+        shellPid: info.pid,
+      });
+      telemetryService.recordPtyCreated({
+        terminalId: info.terminalId,
+        ptyId,
+        shellPid: info.pid,
+      });
+      agentActivity.ptyCreated(info.terminalId);
+      ptyManager.onData(ptyId, (data: string) => {
+        ptyManager.captureOutput(ptyId, data);
+        telemetryService.recordPtyOutputByPtyId(ptyId, data);
+        if (data.length > 0) nodeWatches.noteProcessOutput(info.terminalId);
+        outputBatcher.push(ptyId, data);
+      });
+      ptyManager.onExit(ptyId, (exitCode: number) => {
+        delegationStore.completeByTarget(info.terminalId, {
+          ok: exitCode === 0,
+          exitCode,
+          ...(exitCode !== 0 ? { error: `Worker exited with code ${exitCode}` } : {}),
+        });
+        telemetryService.recordPtyExitByPtyId(ptyId, exitCode);
+        sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
+      });
+    })
+    .then(({ aliveTerminalIds, exitedTargets }) => {
+      const reconciled = delegationStore.reconcileOnRestart(aliveTerminalIds, exitedTargets);
+      if (reconciled.resumedRunning.length > 0 || reconciled.completedWhileClosed.length > 0) {
+        dbg(
+          `worker-daemon reattached alive=${reconciled.resumedRunning.length} completedWhileClosed=${reconciled.completedWhileClosed.length} interrupted=${reconciled.interrupted.length}`,
+        );
+      }
+      for (const rec of reconciled.completedWhileClosed) {
+        wakeOutbox.enqueue({
+          key: `daemon-exit:${rec.attemptId}`,
+          subscriberId: rec.subscriberId,
+          workdesk: rec.workdeskId,
+          source: "watch",
+          targetId: rec.targetId,
+          text: rec.outcomeSummary ?? `${rec.targetTitle} finished while Feynest was closed.`,
+          group: "watch",
+          meta: {
+            delegationId: rec.delegationId,
+            attemptId: rec.attemptId,
+            ...(rec.cwd ? { targetFolder: rec.cwd } : {}),
+            ...(rec.reportPath ? { reportPath: rec.reportPath } : {}),
+          },
+        });
+      }
+    })
+    .catch((err) => dbg(`worker-daemon reattach skipped: ${err instanceof Error ? err.message : String(err)}`));
   if (mainWindow) setupAutoUpdater(mainWindow);
 
   onAuthStateChange((user) => {
@@ -9422,6 +9622,7 @@ app.on("will-quit", (event) => {
   }
   agentActivity.dispose();
   nodeWatches.dispose();
+  clearInterval(guardrailTimer);
   wakeOutbox.stop();
   scheduleRunner.stop();
   memoryNightlyTidy.stop();
@@ -9439,6 +9640,10 @@ app.on("will-quit", (event) => {
     try {
       await requestFinalFlushAndWait(mainWindow);
       outputBatcher.dispose();
+      // Phase 3: Detach daemonized workers WITHOUT killing them so long-running
+      // agents survive app quits, crashes, and auto-updates.
+      const detachedCount = ptyManager.detachAllDaemonized();
+      if (detachedCount > 0) dbg(`will-quit detached ${detachedCount} daemonized worker(s)`);
       await ptyManager.destroyAll();
       gitWatcher.unwatchAll();
       fileTreeWatcher.unwatchAll();

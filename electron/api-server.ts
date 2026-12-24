@@ -94,6 +94,16 @@ import {
   type MemoryScope,
 } from "../shared/memory";
 import type { WorkerCaps } from "../shared/worker-cap";
+import type { DelegationStore } from "./delegation-store";
+import { verifyWorktreeMerge } from "./merge-verifier";
+import { copyWorktreeFiles } from "./worktree-lifecycle";
+import {
+  isReadOnlyRole,
+  normalizeToolPack,
+  toolPackForRole,
+  type ToolPackId,
+} from "../shared/mcp-tool-packs";
+import type { IsolationMode } from "../shared/delegation";
 
 interface ApiServerDeps {
   /** Main checks live provider/chat permission modes that renderer metadata cannot prove. */
@@ -123,6 +133,12 @@ interface ApiServerDeps {
   watches?: NodeWatches;
   /** Unified host-owned wake outbox (T-108 Phase 2). */
   wakeOutbox?: WakeOutbox;
+  /** Durable delegation ledger & attempt protocol (Phase 2). */
+  delegations?: DelegationStore;
+  /** Registers a worker terminal's MCP tool pack before its process starts. */
+  registerToolPack?: (terminalId: string, pack: ToolPackId) => void;
+  /** Resolves a worker terminal's assigned MCP tool pack (for native connector). */
+  resolveToolPack?: (terminalId: string | null) => ToolPackId;
   /** The agent the person assigned to curate memory, if any (electron/curator-agent-runner.ts). */
   curatorAgent?: () => {
     terminal: string;
@@ -591,6 +607,7 @@ export class ApiServer {
    * bridge met over HTTP.
    */
   private readonly bridge = new BridgeEndpoint({
+    resolveToolPack: (tid) => this.deps.resolveToolPack?.(tid) ?? "full",
     api: (caller) => async <T,>(method: string, apiPath: string, body?: unknown): Promise<T> => {
       const url = new URL(apiPath, "http://127.0.0.1");
       const sendsBody = method === "POST" || method === "PUT" || method === "DELETE";
@@ -675,8 +692,25 @@ export class ApiServer {
     if (method === "POST" && pathname === "/worktree/create") {
       return this.worktreeCreate(body);
     }
+    if (method === "POST" && pathname === "/worktree/verify-merge") {
+      return this.worktreeVerifyMerge(body);
+    }
     if (method === "DELETE" && pathname === "/worktree") {
       return this.worktreeRemove(url);
+    }
+
+    if (method === "GET" && pathname === "/delegations") {
+      const subscriberId = url.searchParams.get("subscriber") ?? undefined;
+      const workdeskId = url.searchParams.get("workdesk") ?? undefined;
+      const activeOnly = url.searchParams.get("active") === "1" || url.searchParams.get("active") === "true";
+      return { delegations: this.deps.delegations?.list({ subscriberId, workdeskId, activeOnly }) ?? [] };
+    }
+    if (method === "POST" && pathname === "/delegations/cancel") {
+      const delegationId = typeof body?.delegationId === "string" ? body.delegationId.trim() : "";
+      if (!delegationId) throw Object.assign(new Error("delegationId is required"), { status: 400 });
+      const reason = typeof body?.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 200) : "Cancelled";
+      const ok = this.deps.delegations?.cancelAttempt(delegationId, reason) ?? false;
+      return { ok, delegationId };
     }
 
     if (method === "POST" && pathname === "/terminal/create") {
@@ -3382,6 +3416,42 @@ export class ApiServer {
     );
   }
 
+  private async worktreeVerifyMerge(body: any) {
+    const repoPath = typeof body?.repoPath === "string" ? body.repoPath.trim() : "";
+    const worktreePath = typeof body?.worktreePath === "string" ? body.worktreePath.trim() : "";
+    if (!repoPath || !worktreePath) {
+      throw Object.assign(new Error("repoPath and worktreePath are required"), { status: 400 });
+    }
+    const targetBranch = typeof body?.targetBranch === "string" && body.targetBranch.trim() ? body.targetBranch.trim() : undefined;
+    const verifyCommand = typeof body?.verifyCommand === "string" && body.verifyCommand.trim() ? body.verifyCommand.trim() : undefined;
+    const timeoutMs = typeof body?.timeoutMs === "number" && Number.isFinite(body.timeoutMs) ? body.timeoutMs : undefined;
+    return verifyWorktreeMerge({ repoPath, worktreePath, targetBranch, verifyCommand, timeoutMs });
+  }
+
+  /** Creates a clean isolated git worktree for a parallel worker and syncs it to the renderer. */
+  private async provisionIsolatedWorktree(
+    repoInput: string,
+    labelHint: string,
+  ): Promise<{ repoPath: string; worktreePath: string; branch: string; baseBranch: string }> {
+    const repo = path.resolve(repoInput);
+    const slug = slugify(labelHint || "worker").slice(0, 24) || "worker";
+    const suffix = randomUUID().slice(0, 6);
+    const branch = `feynest/${slug}-${suffix}`;
+    const wtPath = validateWorktreePath(repo, path.join(repo, ".worktrees", `${slug}-${suffix}`));
+    const baseBranch = this.getCurrentBranch(repo);
+    fs.mkdirSync(path.dirname(wtPath), { recursive: true });
+    execFileSync("git", buildGitWorktreeAddArgs(branch, wtPath, baseBranch), {
+      cwd: repo,
+      encoding: "utf-8",
+    });
+    await copyWorktreeFiles(repo, wtPath, [".env", ".env.local", ".env.development.local"]).catch(() => {});
+    const worktrees = this.deps.projectScanner.listWorktrees(repo);
+    await this.execRenderer(
+      `window.__tcApi.syncWorktrees(${JSON.stringify(repo)}, ${JSON.stringify(worktrees)})`,
+    );
+    return { repoPath: repo, worktreePath: wtPath, branch, baseBranch };
+  }
+
   /** Backs the spawn_terminal MCP tool. */
   private async spawnTerminal(terminalId: string, body: any) {
     await this.requireOpenWorkdesk(terminalId);
@@ -3414,8 +3484,102 @@ export class ApiServer {
       throw Object.assign(new Error("watch must be a boolean."), { status: 400, code: "invalid_watch" });
     }
     const watch = body?.watch === true || (body?.watch !== false && Boolean(prompt));
+
+    // Phase 2: role-scoped MCP tool packs, parallel-writer auto-isolation, and guardrails.
+    const role = typeof body?.role === "string" ? body.role.trim() : undefined;
+    const toolPack: ToolPackId = normalizeToolPack(body?.tool_pack ?? toolPackForRole(role));
+    const isolateOpt =
+      body?.isolate === "worktree" || body?.isolate === "shared" || body?.isolate === "auto"
+        ? (body.isolate as "auto" | "worktree" | "shared")
+        : "auto";
+    const maxDurationMs =
+      typeof body?.max_duration_minutes === "number" && body.max_duration_minutes > 0
+        ? Math.min(body.max_duration_minutes, 480) * 60_000
+        : undefined;
+    const maxTurns =
+      typeof body?.max_turns === "number" && body.max_turns > 0
+        ? Math.min(Math.floor(body.max_turns), 200)
+        : undefined;
+
+    let isolationMode: IsolationMode = "shared_single_writer";
+    let isolatedInfo: { repoPath: string; worktreePath: string; branch: string; baseBranch: string } | null = null;
+    let checkoutWarning: string | undefined;
+
+    const isAgentSpawn = Boolean(findAgentAdapter(type));
+    const isWriter = isAgentSpawn && !isReadOnlyRole(role);
+    if (isWriter) {
+      const caller = await this.taskTerminal(terminalId);
+      const baseFolder = folder ?? caller?.worktree;
+      if (baseFolder && fs.existsSync(path.join(baseFolder, ".git"))) {
+        const concurrentWriters = this.deps.delegations?.activeWritersInFolder(baseFolder) ?? [];
+        const shouldIsolate =
+          isolateOpt === "worktree" ||
+          (isolateOpt === "auto" && Boolean(prompt) && concurrentWriters.length > 0);
+        if (shouldIsolate) {
+          try {
+            isolatedInfo = await this.provisionIsolatedWorktree(baseFolder, name ?? role ?? type);
+            folder = isolatedInfo.worktreePath;
+            isolationMode = "worktree";
+          } catch (err) {
+            checkoutWarning = `Could not auto-create worktree (${err instanceof Error ? err.message : String(err)}); running on shared checkout.`;
+            isolationMode = "shared_explicit";
+          }
+        } else if (isolateOpt === "shared") {
+          isolationMode = "shared_explicit";
+          if (concurrentWriters.length > 0) {
+            checkoutWarning = `Shared checkout warning: ${concurrentWriters.length} other active writer(s) (${concurrentWriters.map((w) => w.targetTitle).join(", ")}) are already running in ${baseFolder}.`;
+          }
+        }
+      } else {
+        isolationMode = "non_git";
+      }
+    }
+
     const result = await this.spawnWorker(terminalId, { type: body?.type, prompt, position: body?.position, connectTo: connectTo?.kind === "terminal" && connectTo?.id === terminalId ? undefined : connectTo, folder, ...(name ? { name } : {}) });
     if (result?.ok === false && result.code === "not_a_workdesk_folder") throw Object.assign(new Error(result.reason ?? "That isn't a folder this workdesk has"), { status: 400, code: result.code });
+
+    let delegationMeta: { delegation_id?: string; attempt_id?: string } = {};
+    if (result?.ok && typeof result.id === "string") {
+      if (toolPack !== "full") {
+        this.deps.registerToolPack?.(result.id, toolPack);
+      }
+      const workdesk = (await this.execRenderer("window.__tcApi.getActiveCanvasId()").catch(() => "")) as string;
+      if (this.deps.delegations) {
+        const rec = this.deps.delegations.beginAttempt({
+          kind: "worker",
+          workdeskId: workdesk || "default",
+          subscriberId: terminalId,
+          targetId: result.id,
+          targetTitle: name ?? (typeof (result as { name?: unknown }).name === "string" ? (result as { name: string }).name : result.id),
+          cwd: result.folder ?? folder,
+          ...(isolatedInfo ? {
+            repoPath: isolatedInfo.repoPath,
+            worktreePath: isolatedInfo.worktreePath,
+            branch: isolatedInfo.branch,
+            baseBranch: isolatedInfo.baseBranch,
+          } : {}),
+          isolationMode,
+          toolPack,
+          ...(maxDurationMs ? { maxDurationMs } : {}),
+          ...(maxTurns ? { maxTurns } : {}),
+        });
+        delegationMeta = { delegation_id: rec.delegationId, attempt_id: rec.attemptId };
+      }
+    }
+
+    const phase2Disclosure = {
+      ...delegationMeta,
+      isolation_mode: isolationMode,
+      ...(isolatedInfo ? {
+        isolated: true,
+        worktree_path: isolatedInfo.worktreePath,
+        branch: isolatedInfo.branch,
+        base_branch: isolatedInfo.baseBranch,
+      } : { isolated: false }),
+      tool_pack: toolPack,
+      ...(checkoutWarning ? { checkout_warning: checkoutWarning } : {}),
+    };
+
     if (watch && result?.ok && typeof result.id === "string" && this.deps.watches) {
       const workdesk = (await this.execRenderer("window.__tcApi.getActiveCanvasId()")) as string;
       const sinceEpisode = prompt ? this.deps.watches.episodeOf(result.id) : undefined;
@@ -3432,13 +3596,14 @@ export class ApiServer {
       });
       return {
         ...result,
+        ...phase2Disclosure,
         watch_id: registered.watch_id,
         watch_state: registered.state,
         confidence: registered.confidence,
         ...(registered.note ? { watch_note: registered.note } : {}),
       };
     }
-    return result;
+    return { ...result, ...phase2Disclosure };
   }
 
   private async spawnWorker(terminalId: string, { type, prompt, position, connectTo, folder, name, nameFrom, approved = false }: { approved?: boolean; type?: string; prompt?: string; position?: unknown; connectTo?: unknown; folder?: string; name?: string; nameFrom?: string }): Promise<{ ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string }> {

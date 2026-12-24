@@ -31,6 +31,9 @@ export interface PendingAsk {
   /** The target's last reply before the question went in, to tell its
    * answer from a transcript that hasn't caught up yet. */
   before?: string;
+  /** The target's transcript turn id before the question went in, so a real
+   * repeat answer (like "Done.") on a newer turn isn't mistaken for stale. */
+  beforeTurn?: string;
 }
 
 export type ReplyRead =
@@ -112,9 +115,20 @@ export class WireAsks {
     this.active.set(ask.targetId, {
       ...ask,
       at: this.deps.now(),
-      ...(before.status === "ready" ? { before: before.text } : {}),
+      ...(before.status === "ready" ? { before: before.text, ...(before.turn ? { beforeTurn: before.turn } : {}) } : {}),
     });
     this.deps.changed();
+  }
+
+  private isStaleReply(ask: PendingAsk, reply: ReplyRead): boolean {
+    if (reply.status !== "ready" || ask.before === undefined) return false;
+    if (reply.text !== ask.before) return false;
+    // If both before and after carry distinct turn ids, this is a brand-new turn
+    // whose reply happened to match the previous text (e.g. "Done.").
+    if (ask.beforeTurn !== undefined && reply.turn !== undefined && reply.turn !== ask.beforeTurn) {
+      return false;
+    }
+    return true;
   }
 
   /** The question was thrown away from the mailbox, unread. */
@@ -144,10 +158,9 @@ export class WireAsks {
     for (let attempt = 1; attempt <= ANSWER_READ_ATTEMPTS; attempt += 1) {
       await this.deps.wait(ANSWER_SETTLE_MS);
       reply = this.deps.readReply(ask);
-      const stale = reply.status === "ready" && ask.before !== undefined && reply.text === ask.before;
-      if (!stale) break;
+      if (!this.isStaleReply(ask, reply)) break;
     }
-    if (reply.status === "ready" && reply.text === ask.before) return;
+    if (this.isStaleReply(ask, reply)) return;
     if (reply.status === "mid-task") return; // its own subagents are still working
     // Another signal for the same turn may have answered it while this one
     // was waiting.
@@ -220,13 +233,32 @@ export class WireAsks {
     return interrupted;
   }
 
-  /** Gives up on answers that have taken too long. */
+  /** Gives up on answers that have taken too long, rescuing late transcript flushes first. */
   async sweep(): Promise<void> {
     const now = this.deps.now();
     for (const [targetId, ask] of this.active) {
       if (this.delivering.has(targetId)) continue;
+      // If the target already finished and its transcript flushed after the initial
+      // 4 settle attempts returned stale, rescue the answer on the next sweep.
+      const working = this.deps.isTargetWorking?.(targetId) ?? false;
+      if (!working && now - ask.at >= ANSWER_SETTLE_MS * ANSWER_READ_ATTEMPTS) {
+        const rescued = this.deps.readReply(ask);
+        if (rescued.status === "ready" && !this.isStaleReply(ask, rescued)) {
+          this.delivering.add(targetId);
+          try {
+            await this.deps.answer(ask, answerText(ask, rescued.text));
+            this.answered.set(targetId, { askerId: ask.askerId, key: replyKey(rescued) });
+            if (this.active.get(targetId) === ask) this.active.delete(targetId);
+            this.checkingIn.delete(ask.id);
+            this.deps.changed();
+          } finally {
+            this.delivering.delete(targetId);
+          }
+          continue;
+        }
+      }
       if (now - ask.at < ASK_TIMEOUT_MS) continue;
-      if (this.deps.isTargetWorking?.(targetId)) {
+      if (working) {
         if (now - (this.checkingIn.get(ask.id) ?? ask.at) >= ASK_TIMEOUT_MS) {
           this.checkingIn.set(ask.id, now);
           this.deps.onStillWorking?.(ask);

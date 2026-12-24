@@ -13,7 +13,9 @@ export type ResultState =
   /** Waiting on something, named by `reason`. */
   | "held"
   /** The agent has it. */
-  | "received";
+  | "received"
+  /** Timed out after 24h without delivery. */
+  | "expired";
 
 export interface DelegationResult {
   key: string;
@@ -22,6 +24,8 @@ export interface DelegationResult {
   summary: string;
   state: ResultState;
   reason: WakeHoldReason | null;
+  /** True when user clicked Send next while the subscriber was busy. */
+  deliverQueued?: boolean;
   /** When it was held, was delivered or finished: what its age counts from. */
   since: number;
   finishedAt: number;
@@ -52,6 +56,7 @@ function heldResult(h: HeldWakeEntry, promotedTaskId: string | null): Delegation
     summary: oneLine(h.summary),
     state: telling ? "telling" : "held",
     reason: telling ? null : h.heldReason,
+    ...(h.deliverQueued ? { deliverQueued: true } : {}),
     since: h.heldSince,
     finishedAt: h.enqueuedAt,
     promotedTaskId,
@@ -60,13 +65,19 @@ function heldResult(h: HeldWakeEntry, promotedTaskId: string | null): Delegation
 }
 
 function recentResult(r: RecentWakeOutcome): DelegationResult {
+  const state: ResultState =
+    r.deliveryState === "received"
+      ? "received"
+      : r.deliveryState === "expired"
+        ? "expired"
+        : "telling";
   return {
     key: r.key,
     targetId: r.targetId ?? null,
     summary: oneLine(r.summary),
-    state: r.deliveryState === "received" ? "received" : "telling",
+    state,
     reason: null,
-    since: r.deliveredAt ?? r.finishedAt,
+    since: r.deliveredAt ?? r.expiredAt ?? r.finishedAt,
     finishedAt: r.finishedAt,
     promotedTaskId: r.promotedTaskId ?? null,
     canPromote: r.source !== "task" && !r.promotedTaskId,
@@ -83,7 +94,7 @@ export function delegationResults(wakes: SubscriberWakeVisibility, hidden: Reado
   const waiting = wakes.held.map((h) => heldResult(h, promoted.get(h.key) ?? null)).sort((a, b) => a.since - b.since);
   const heldKeys = new Set(waiting.map((w) => w.key));
   const told = wakes.recent
-    .filter((r) => !heldKeys.has(r.key) && (r.deliveryState === "handed_over" || r.deliveryState === "received"))
+    .filter((r) => !heldKeys.has(r.key) && (r.deliveryState === "handed_over" || r.deliveryState === "received" || r.deliveryState === "expired"))
     .filter((r) => !hidden[wakeActionId(r.subscriberId, r.key)])
     .map(recentResult)
     .filter((r) => now - r.since < recentMs)

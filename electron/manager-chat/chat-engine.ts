@@ -91,6 +91,8 @@ export interface ChatEngineDeps {
   onUserTurn?: (terminalId: string) => void;
   /** The person pressed Stop on this chat. */
   onInterrupt?: (terminalId: string) => void;
+  /** Optional notification when Stop clears pre-history messages during ACP session/load. */
+  onPreHistoryInterrupted?: (terminalId: string, messages: readonly string[]) => void;
   /**
    * The session's history from the agent's own record, as chat events: null
    * when there's no record to read. It replaces what the chat held, since
@@ -147,6 +149,12 @@ export interface ChatEngineDeps {
   antigravityAnswers?: AntigravityAnswerStore;
   /** The wait before retry `attempt`; tests shorten it. Defaults to shared retryDelay. */
   retryDelay?: (attempt: number) => number;
+  /**
+   * Optional active-delegation summary injected onto the next turn after
+   * native compaction so a Manager never loses awareness of running workers,
+   * held wakes, pending handoffs, or active isolated worktrees.
+   */
+  getCompactionRehydration?: (terminalId: string) => string | null;
 }
 
 /** How much of a job's output the chat shows: its latest lines. */
@@ -246,6 +254,8 @@ interface ChatSession {
   awaitingHistory?: boolean;
   /** User messages recorded during `session/load` before `history` arrives so replay does not wipe them. */
   preHistoryUserMessages?: Extract<ChatEvent, { kind: "user_message" }>[];
+  /** Structured active-delegation summary queued on `compacted` to prepend to the next turn. */
+  pendingRehydrationNote?: string;
   /** The turn in progress, watched for one that ends with nothing said or done (T-107). */
   turnWatch?: TurnWatch;
   /** The turn that ended last, as watched: whether it is safe to send again. */
@@ -666,6 +676,8 @@ export class ChatEngine {
       session.autoCompactFailed = false;
       session.lastCompactionAt = (this.deps.now?.() ?? new Date()).getTime();
       session.awaitingPostCompactionContext = true;
+      const summary = this.deps.getCompactionRehydration?.(terminalId)?.trim();
+      if (summary) session.pendingRehydrationNote = summary;
     }
     if (event.kind === "context" && session.awaitingPostCompactionContext) {
       session.postCompactionContext = event.used;
@@ -948,7 +960,10 @@ export class ChatEngine {
       at: (this.deps.now?.() ?? new Date()).toISOString(),
       ...(attachments.length ? { attachments: [...attachments] } : {}),
     });
-    session.driver.send(text, attachments);
+    const rehydration = session.pendingRehydrationNote;
+    session.pendingRehydrationNote = undefined;
+    const driverText = rehydration ? `${rehydration}\n\n${text}` : text;
+    session.driver.send(driverText, attachments);
     return true;
   }
 
@@ -1023,7 +1038,13 @@ export class ChatEngine {
     if (!session) return;
     this.deps.onInterrupt?.(terminalId);
     if (session.held?.length && session.control.compaction?.status !== "running") session.held = [];
-    if (session.awaitingHistory) session.preHistoryUserMessages = undefined;
+    if (session.awaitingHistory && session.preHistoryUserMessages?.length) {
+      const dropped = session.preHistoryUserMessages.map((m) => m.text);
+      session.preHistoryUserMessages = undefined;
+      this.deps.onPreHistoryInterrupted?.(terminalId, dropped);
+    } else if (session.awaitingHistory) {
+      session.preHistoryUserMessages = undefined;
+    }
     const waiting = !!session.retry?.timer;
     this.cancelRetry(terminalId, session, "stopped");
     session.retry = undefined;

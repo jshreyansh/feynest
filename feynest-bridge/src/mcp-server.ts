@@ -5,6 +5,7 @@ import { listAgentAdapters } from "../../shared/agent-adapters.ts";
 import { CANVAS_COLORS, CANVAS_SIZES, ITEM_TYPES } from "../../shared/canvas-ops.ts";
 import { MEMORY_HOW_TO, FEYNEST_PLACE } from "../../shared/memory.ts";
 import { ARTIFACT_KINDS, normalizeArtifactKind } from "../../shared/artifacts.ts";
+import { isToolAllowedInPack, normalizeToolPack } from "../../shared/mcp-tool-packs.ts";
 
 /**
  * What the server tells the agent as it connects. For a CLI that took no
@@ -156,6 +157,19 @@ const stepSchema = z
  */
 export function createFeynestBridgeServer(context: BridgeContext = contextFromEnv()): McpServer {
   const server = new McpServer({ name: "feynest", version: "0.1.0" }, { instructions: serverInstructions(context) });
+  const toolPack = normalizeToolPack(context.toolPack);
+  if (toolPack !== "full") {
+    const rawRegisterTool = server.registerTool.bind(server);
+    (server as unknown as { registerTool: typeof server.registerTool }).registerTool = ((
+      name: string,
+      ...rest: unknown[]
+    ) => {
+      if (!isToolAllowedInPack(name, toolPack)) {
+        return undefined as unknown as ReturnType<typeof server.registerTool>;
+      }
+      return (rawRegisterTool as (...args: unknown[]) => ReturnType<typeof server.registerTool>)(name, ...rest);
+    }) as typeof server.registerTool;
+  }
   const apiRequest = context.api;
   const getTerminalId = () => context.terminalId;
   const driveBrowser = (action: string, params: Record<string, unknown>, browser?: string) => driveBrowserFor(context, action, params, browser);
@@ -1399,9 +1413,35 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
           .boolean()
           .optional()
           .describe("Defaults to true when a non-empty prompt is supplied. Set false to opt out. Registers a non-blocking host watch right at spawn so Feynest wakes you when this worker settles (closes the early-finish race)."),
+        isolate: z
+          .enum(["auto", "worktree", "shared"])
+          .optional()
+          .describe("Checkout isolation for git repos. 'auto' (default for prompted writers) automatically creates an isolated git worktree when another writer is already active in the same checkout; 'worktree' always isolates; 'shared' forces the shared checkout with a warning if concurrent."),
+        role: z
+          .enum(["manager", "implementor", "researcher", "reviewer", "browser", "curator"])
+          .optional()
+          .describe("Optional worker role. Selects a focused MCP tool pack to save context tokens and tells auto-isolation whether this worker is read-only (researcher/reviewer) or a writer (implementor)."),
+        tool_pack: z
+          .enum(["full", "implementor", "researcher", "reviewer", "browser", "curator"])
+          .optional()
+          .describe("Explicit MCP tool pack override for this worker (defaults to the role's pack, or 'full' when omitted)."),
+        max_duration_minutes: z
+          .number()
+          .int()
+          .min(1)
+          .max(480)
+          .optional()
+          .describe("Optional runtime guardrail (minutes). Alerts you if the worker runs past this limit."),
+        max_turns: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("Optional turn guardrail. Alerts you if the worker exceeds this many turns."),
       },
     },
-    async ({ type, prompt, name, folder, position, connectTo, watch }) => {
+    async ({ type, prompt, name, folder, position, connectTo, watch, isolate, role, tool_pack, max_duration_minutes, max_turns }) => {
       const terminalId = getTerminalId();
       if (!terminalId) {
         return textResult("Not running inside a Feynest terminal.");
@@ -1409,7 +1449,20 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
       const result = await apiRequest(
         "POST",
         `/terminal/${encodeURIComponent(terminalId)}/spawn-terminal`,
-        { type, prompt, name, folder, position, connectTo, ...(watch !== undefined ? { watch } : {}) },
+        {
+          type,
+          prompt,
+          name,
+          folder,
+          position,
+          connectTo,
+          ...(watch !== undefined ? { watch } : {}),
+          ...(isolate !== undefined ? { isolate } : {}),
+          ...(role !== undefined ? { role } : {}),
+          ...(tool_pack !== undefined ? { tool_pack } : {}),
+          ...(max_duration_minutes !== undefined ? { max_duration_minutes } : {}),
+          ...(max_turns !== undefined ? { max_turns } : {}),
+        },
       );
       return textResult(JSON.stringify(result, null, 2));
     },
@@ -1938,6 +1991,32 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
           ...(attachments ? { attachments } : {}),
         },
       );
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "verify_worktree_merge",
+    {
+      title: "Verify a worktree merges cleanly before integrating",
+      description:
+        "Non-destructively tests merging a registered git worktree branch onto the target branch inside a temporary detached worktree and optionally runs a verification command (such as typecheck or tests) without mutating the primary checkout.",
+      inputSchema: {
+        repo_path: z.string().describe("Absolute path of the primary git repository"),
+        worktree_path: z.string().describe("Absolute path of the secondary worktree to verify"),
+        target_branch: z.string().optional().describe("Target branch to test-merge into (defaults to primary checkout HEAD)"),
+        verify_command: z.string().optional().describe("Optional command to run inside the merged temporary worktree (e.g. 'pnpm typecheck')"),
+        timeout_seconds: z.number().int().min(5).max(600).optional().describe("Timeout for verify_command in seconds (default 120)"),
+      },
+    },
+    async ({ repo_path, worktree_path, target_branch, verify_command, timeout_seconds }) => {
+      const result = await apiRequest("POST", "/worktree/verify-merge", {
+        repoPath: repo_path,
+        worktreePath: worktree_path,
+        ...(target_branch ? { targetBranch: target_branch } : {}),
+        ...(verify_command ? { verifyCommand: verify_command } : {}),
+        ...(timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {}),
+      });
       return textResult(JSON.stringify(result, null, 2));
     },
   );

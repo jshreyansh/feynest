@@ -24,6 +24,7 @@ export interface WakeActionError {
 interface WakeVisibilityState {
   bySubscriber: Readonly<Record<string, SubscriberWakeVisibility>>;
   updatedAt: number;
+  revision: number;
   loading: boolean;
   /** Why the outbox couldn't be read; null when it was. */
   loadError: string | null;
@@ -83,6 +84,7 @@ export const useWakeVisibilityStore = create<WakeVisibilityState>((set, get) => 
   return {
     bySubscriber: {},
     updatedAt: 0,
+    revision: -1,
     loading: false,
     loadError: null,
     pending: {},
@@ -125,7 +127,9 @@ export const useWakeVisibilityStore = create<WakeVisibilityState>((set, get) => 
 /** Takes a snapshot in; an older one than what's shown is dropped, and a chat whose wakes didn't change keeps its object. */
 export function ingestWakeSnapshot(snapshot: WakeVisibilitySnapshot): void {
   useWakeVisibilityStore.setState((s) => {
-    if (snapshot.updatedAt < s.updatedAt) return s;
+    const hasRevision = typeof snapshot.revision === "number";
+    if (hasRevision && s.revision >= 0 && snapshot.revision! < s.revision) return s;
+    if (!hasRevision && snapshot.updatedAt < s.updatedAt) return s;
     const next: Record<string, SubscriberWakeVisibility> = {};
     let changed = Object.keys(snapshot.bySubscriber).length !== Object.keys(s.bySubscriber).length;
     for (const [id, now] of Object.entries(snapshot.bySubscriber)) {
@@ -134,7 +138,12 @@ export function ingestWakeSnapshot(snapshot: WakeVisibilitySnapshot): void {
       next[id] = same ? before : now;
       changed ||= !same;
     }
-    return { updatedAt: snapshot.updatedAt, loadError: null, ...(changed ? { bySubscriber: next } : {}) };
+    return {
+      updatedAt: snapshot.updatedAt,
+      ...(hasRevision ? { revision: snapshot.revision! } : {}),
+      loadError: null,
+      ...(changed ? { bySubscriber: next } : {}),
+    };
   });
 }
 

@@ -2281,4 +2281,21 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("wakes:stats") as Promise<WakeLatencyStats>,
     onChanged: onWakesChanged,
   },
+  delegations: {
+    list: (filter?: { subscriberId?: string; workdeskId?: string; activeOnly?: boolean }) =>
+      ipcRenderer.invoke("delegations:list", filter),
+    cancel: (delegationId: string, reason?: string) =>
+      ipcRenderer.invoke("delegations:cancel", delegationId, reason) as Promise<{ ok: boolean }>,
+    onChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("delegations:changed", listener);
+      return () => ipcRenderer.removeListener("delegations:changed", listener);
+    },
+  },
+  daemon: {
+    status: () =>
+      ipcRenderer.invoke("daemon:status") as Promise<{ connected: boolean; liveCount: number; sessions: unknown[] }>,
+    shutdown: () =>
+      ipcRenderer.invoke("daemon:shutdown") as Promise<{ ok: boolean }>,
+  },
 });

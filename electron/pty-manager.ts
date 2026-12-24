@@ -3,6 +3,11 @@ import fs from "fs";
 import { buildLaunchSpec, type PtyLaunchOptions } from "./pty-launch.ts";
 import { DEFAULT_PTY_SIZE, validPtySize } from "../shared/pty-size";
 import { PtyReplay } from "./pty-replay.ts";
+import {
+  isDaemonPtyHandle,
+  type DaemonAttachResult,
+  type WorkerDaemonClient,
+} from "./worker-daemon/client.ts";
 
 export type PtyCreateOptions = PtyLaunchOptions & {
   /**
@@ -18,6 +23,11 @@ export type PtyCreateOptions = PtyLaunchOptions & {
    * launch leaves behind (its temp files).
    */
   onProcessExit?: () => void;
+  /**
+   * When true and a local Worker Daemon is configured, host this worker inside
+   * the detached daemon so it survives Feynest quits, crashes, and updates.
+   */
+  daemonize?: boolean;
 };
 
 /**
@@ -49,6 +59,7 @@ type BuildLaunchSpecFn = typeof buildLaunchSpec;
 interface PtyManagerDeps {
   spawn: PtySpawnFn;
   buildLaunchSpec: BuildLaunchSpecFn;
+  daemon?: WorkerDaemonClient;
 }
 
 const RETRYABLE_PTY_SPAWN_ERRORS = [
@@ -212,6 +223,24 @@ export class PtyManager {
 
     const launch = await this.deps.buildLaunchSpec(options);
     const size = validPtySize(options.cols, options.rows) ?? DEFAULT_PTY_SIZE;
+
+    if (options.daemonize && options.terminalId && this.deps.daemon) {
+      try {
+        return await this.deps.daemon.spawnSession({
+          terminalId: options.terminalId,
+          file: launch.file,
+          args: launch.args,
+          cwd: launch.cwd,
+          env: launch.env,
+          cols: size.cols,
+          rows: size.rows,
+        });
+      } catch (error) {
+        console.warn(
+          `[PtyManager] worker daemon unavailable for ${options.terminalId}, falling back to local PTY: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
 
     let ptyProcess: pty.IPty | null = null;
     let lastError: unknown = null;
@@ -585,8 +614,103 @@ export class PtyManager {
     await this.stopProcess(instance, reported);
   }
 
+  /** True when the given PTY is hosted by the detached local Worker Daemon. */
+  isDaemonized(id: number): boolean {
+    return isDaemonPtyHandle(this.instances.get(id));
+  }
+
+  /**
+   * Reattaches live worker sessions that survived a previous app quit/restart
+   * inside the detached local Worker Daemon, and reports any sessions that
+   * exited while Feynest was closed.
+   */
+  async reattachFromDaemon(
+    onReattached?: (ptyId: number, info: DaemonAttachResult) => void,
+  ): Promise<{
+    aliveTerminalIds: Set<string>;
+    exitedTargets: Map<string, { exitCode: number | null; exitedAt?: number }>;
+  }> {
+    const aliveTerminalIds = new Set<string>();
+    const exitedTargets = new Map<string, { exitCode: number | null; exitedAt?: number }>();
+    const daemon = this.deps.daemon;
+    if (!daemon) return { aliveTerminalIds, exitedTargets };
+
+    let sessions;
+    try {
+      sessions = await daemon.listSessions();
+    } catch {
+      return { aliveTerminalIds, exitedTargets };
+    }
+
+    for (const session of sessions) {
+      if (!session.alive) {
+        exitedTargets.set(session.terminalId, {
+          exitCode: session.exitCode,
+          ...(session.exitedAt !== null ? { exitedAt: session.exitedAt } : {}),
+        });
+        await daemon.clearExited(session.terminalId);
+        continue;
+      }
+      if (this.findByTerminal(session.terminalId) !== undefined) {
+        aliveTerminalIds.add(session.terminalId);
+        continue;
+      }
+      try {
+        const { info, handle } = await daemon.attachSession(session.terminalId);
+        if (!handle || !info.alive) {
+          exitedTargets.set(session.terminalId, {
+            exitCode: info.exitCode,
+            ...(info.exitedAt !== null ? { exitedAt: info.exitedAt } : {}),
+          });
+          await daemon.clearExited(session.terminalId);
+          continue;
+        }
+        const id = this.nextId++;
+        this.sizes.set(id, validPtySize(info.cols, info.rows) ?? DEFAULT_PTY_SIZE);
+        const replay = new PtyReplay();
+        if (info.replay) replay.push(info.replay);
+        this.replays.set(id, replay);
+        this.owners.set(id, info.terminalId);
+        this.adopt(id, handle);
+        aliveTerminalIds.add(info.terminalId);
+        onReattached?.(id, info);
+      } catch (error) {
+        console.warn(
+          `[PtyManager] could not reattach daemon session ${session.terminalId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+
+    return { aliveTerminalIds, exitedTargets };
+  }
+
+  /**
+   * Detaches all daemonized workers on normal app quit/update so their
+   * processes keep running inside the Worker Daemon without being killed.
+   */
+  detachAllDaemonized(): number {
+    let detached = 0;
+    for (const [id, inst] of [...this.instances.entries()]) {
+      if (!isDaemonPtyHandle(inst)) continue;
+      this.quietExits.add(inst);
+      inst.detach();
+      this.forget(id);
+      this.dataListeners.delete(id);
+      this.exitListeners.delete(id);
+      detached += 1;
+    }
+    this.deps.daemon?.disconnect();
+    return detached;
+  }
+
   /** Hangs up the process group, then kills it if it won't go; done when its exit is reported. */
   private async stopProcess(instance: pty.IPty, reported: Promise<void>): Promise<void> {
+    if (isDaemonPtyHandle(instance)) {
+      instance.kill();
+      await settles(reported, 1500);
+      instance.detach();
+      return;
+    }
     const pid = instance.pid;
 
     // Send SIGHUP to the entire process group (shell + CLI + MCP servers).

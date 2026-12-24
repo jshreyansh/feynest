@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { resolveFeynestPortFile } from "../../shared/feynest-instance.ts";
 import { MEMORY_BRIEF_ENV, MEMORY_DELIVERED_ENV } from "../../shared/agent-adapters.ts";
+import { normalizeToolPack, TOOL_PACK_ENV, type ToolPackId } from "../../shared/mcp-tool-packs.ts";
 
 /**
  * Every spawned terminal already gets FEYNEST_TERMINAL_ID and (usually)
@@ -73,6 +74,8 @@ export interface BridgeContext {
   memoryDelivered?: string;
   /** The memory brief to give as the server's instructions, or null for none. */
   memoryBrief?: () => string | null;
+  /** Role-scoped MCP tool pack (defaults to "full"). */
+  toolPack?: ToolPackId;
 }
 
 /** The context of an agent's own stdio server: all from its environment. */
@@ -81,6 +84,7 @@ export function contextFromEnv(env: NodeJS.ProcessEnv = process.env): BridgeCont
     terminalId: getTerminalId(),
     api: apiRequest,
     memoryDelivered: env[MEMORY_DELIVERED_ENV],
+    toolPack: normalizeToolPack(env[TOOL_PACK_ENV]),
     memoryBrief: () => {
       const file = env[MEMORY_BRIEF_ENV];
       if (!file) return null;

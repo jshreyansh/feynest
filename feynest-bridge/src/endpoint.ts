@@ -6,6 +6,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { createFeynestBridgeServer } from "./mcp-server.ts";
 import type { BridgeContext } from "./client.ts";
+import type { ToolPackId } from "../../shared/mcp-tool-packs.ts";
 
 /**
  * Feynest's tools served from the main process, for the native connector
@@ -102,6 +103,8 @@ export interface BridgeEndpointDeps {
   /** Where memory brief files may be read from; os.tmpdir() by default. */
   briefDir?: string;
   createServer?: (context: BridgeContext) => McpServer;
+  /** Optional resolver for role-scoped MCP tool packs by terminal id. */
+  resolveToolPack?: (terminalId: string | null) => ToolPackId;
 }
 
 interface Session {
@@ -157,6 +160,7 @@ export class BridgeEndpoint {
         api: this.deps.api(caller),
         memoryDelivered: caller.memoryDelivered,
         memoryBrief: () => this.readBrief(caller.memoryBriefFile),
+        ...(this.deps.resolveToolPack ? { toolPack: this.deps.resolveToolPack(caller.verified ?? caller.terminalId) } : {}),
       };
       const server = (this.deps.createServer ?? createFeynestBridgeServer)(context);
       const transport = new RequestTransport();

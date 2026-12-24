@@ -2248,6 +2248,23 @@ export interface FeynestAPI {
       ) => void,
     ) => () => void;
   };
+  delegations: {
+    list: (filter?: {
+      subscriberId?: string;
+      workdeskId?: string;
+      activeOnly?: boolean;
+    }) => Promise<import("../../shared/delegation").DelegationRecord[]>;
+    cancel: (delegationId: string, reason?: string) => Promise<{ ok: boolean }>;
+    onChanged: (callback: () => void) => () => void;
+  };
+  daemon: {
+    status: () => Promise<{
+      connected: boolean;
+      liveCount: number;
+      sessions: unknown[];
+    }>;
+    shutdown: () => Promise<{ ok: boolean }>;
+  };
 }
 
 export interface UpdateEventInfo {

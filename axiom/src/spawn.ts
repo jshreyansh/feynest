@@ -36,7 +36,8 @@ function printSpawnUsage(): never {
   console.log("  --repo <path>        Path to the git repository (required)");
   console.log("  --worktree <path>    Use an existing worktree (read-only mode)");
   console.log("  --base-branch <br>   Base branch for the new worktree (default: current)");
-  console.log("  --no-auto-approve    Disable auto-approve (sub-agents auto-approve by default)");
+  console.log("  --auto-approve       Enable auto-approve (off by default)");
+  console.log("  --no-auto-approve    Explicitly disable auto-approve (default)");
   process.exit(0);
 }
 
@@ -46,7 +47,7 @@ export function parseSpawnArgs(args: string[]): SpawnArgs {
   }
 
   const result: Partial<SpawnArgs> = {
-    autoApprove: true,
+    autoApprove: false,
   };
 
   for (let i = 0; i < args.length; i++) {

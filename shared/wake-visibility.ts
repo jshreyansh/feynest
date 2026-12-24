@@ -18,7 +18,8 @@ export type WakeDeliveryState =
   | "ready"
   | "held"
   | "handed_over"
-  | "received";
+  | "received"
+  | "expired";
 
 export interface HeldWakeEntry {
   key: string;
@@ -27,12 +28,18 @@ export interface HeldWakeEntry {
   source: "ask" | "task" | "watch";
   targetId?: string;
   targetName?: string;
+  targetFolder?: string;
+  reportPath?: string;
+  delegationId?: string;
+  attemptId?: string;
   summary: string;
   enqueuedAt: number;
   heldReason: WakeHoldReason;
   heldSince: number;
   tries: number;
   lastError?: string;
+  /** True when user clicked Send next while subscriber was busy. */
+  deliverQueued?: boolean;
 }
 
 export interface RecentWakeOutcome {
@@ -42,12 +49,17 @@ export interface RecentWakeOutcome {
   source: "ask" | "task" | "watch";
   targetId?: string;
   targetName?: string;
+  targetFolder?: string;
+  reportPath?: string;
+  delegationId?: string;
+  attemptId?: string;
   summary: string;
   finishedAt: number;
   deliveryState: WakeDeliveryState;
   heldReason?: WakeHoldReason;
   heldSince?: number;
   deliveredAt?: number;
+  expiredAt?: number;
   promotedTaskId?: string;
 }
 
@@ -60,6 +72,8 @@ export interface SubscriberWakeVisibility {
 
 export interface WakeVisibilitySnapshot {
   updatedAt: number;
+  /** Monotonic host revision counter; beats wall-clock skew for out-of-order guards. */
+  revision?: number;
   bySubscriber: Record<string, SubscriberWakeVisibility>;
 }
 
@@ -67,6 +81,7 @@ export interface DeliverHeldWakesResult {
   ok: boolean;
   delivered: number;
   remaining: number;
+  queuedForIdle?: boolean;
   detail?: string;
 }
 
