@@ -4,6 +4,22 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.62.0] - 2026-12-24
+
+### Added
+- **Saved Logins for Browser Tiles & Agents**: Added **Settings -> Browser -> Saved logins** backed by macOS Keychain encryption, an anchored in-page Save / Autofill bar positioned near login forms, per-login confirmation and Touch ID controls, opt-in per-site Chrome password import, and secret-free `browser_list_logins` / `browser_sign_in` MCP tools that sign into sites without exposing your password to agents (with inline Allow controls directly inside Manager chat as well as the browser tile).
+- **Delegation Kernel, Parallel Worktree Isolation & Post-Merge Verification**: Added crash-atomic delegation tracking with monotonic attempt IDs, live lifecycle and guardrail enforcement (`max_turns`, `max_duration_minutes`, and active Cancel controls), automatic git worktree isolation when concurrent writable agents target the same repository (including subfolder repo detection and dirty-source warnings), role-scoped progressive MCP tool packs (`full`, `implementor`, `researcher`, `reviewer`, `browser`, `curator`), and a non-destructive `verify_worktree_merge` tool that validates clean merges and test commands in an ephemeral worktree without mutating your primary checkout.
+- **Orchestration Bar, Unified Activity Tray & Unmounted Workdesk Registry**: Added a collapsible Orchestration Bar above the Manager composer showing active delegations, held worker results, and waiting replies (with **Send next**, **Promote to task**, and **Cancel**), converged linked-workdesk activity into the bottom Activity tray, and added a main-process workdesk registry so cross-workdesk wakes work even when a partner workdesk tab is not open.
+- **Mobile Bridge VoIP Ringing (`callerName` & PushKit)**: Added `callerName` metadata on question and approval pushes and `apns_voip` PushKit support across the Mac mobile bridge and Cloudflare relay for iPhone Build #41 incoming agent calls.
+
+### Changed
+- **Direct Tab Closing & Grid Artifact Opening**: Closing idle terminals, agents, notes, and tabs now closes directly without a confirmation dialog, prompting only when active work would be interrupted. Creating an artifact in **Grid mode** now opens and highlights it as a Grid tab instead of switching back to Canvas mode.
+- **Safer Axiom Spawn Default**: `axiom spawn` now keeps `autoApprove` off unless `--auto-approve` is explicitly passed.
+
+### Fixed
+- **Agent-to-Agent Wake, Watch & Cross-Workdesk Reliability**: Fixed stale idle watches firing on prior turns, queued follow-up turns missing their second wake, identical repeat replies on newer turn IDs being dropped, pending and held cross-workdesk replies persisting cleanly across restarts, and one-shot post-compaction rehydration reminding the Manager of active work on its next turn.
+- **Security Hardening & UI Contrast Polish**: Moved spawn permission and policy checks ahead of `git worktree add`, blocked uncommitted worktrees from falsely passing merge verification, added full process-group cleanup on verification timeouts, tightened manager-only API and IPC frame checks, and fixed light/dark contrast, clipped Activity tray shadows, docked Overview filter wrapping, and Settings tab highlights.
+
 ## [0.61.1] - 2026-12-23
 
 ### Security
