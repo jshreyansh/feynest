@@ -187,7 +187,8 @@ export function HubDetailLayer({
  * - Zero redundant heading (single clean top bar with title + Scope trigger pill)
  * - Tapping the Scope pill opens the native iOS bottom tray (`ScopeBottomSheet`) with
  *   hierarchical Device -> Workdesk multi-select checkboxes shared across Tasks & Artifacts
- * - Floating Liquid Glass bottom nav `[Chat | Tasks | Artifacts]` + `[Devices]` stays unified
+ * - Floating Liquid Glass bottom nav `[Chat | Tasks]` + companion + `[Devices]` stays unified;
+ *   Artifacts opens from the sidebar, so on that page neither tab is marked
  */
 export function WorkdeskHubSheet({
   visible,
@@ -393,7 +394,7 @@ export function WorkdeskHubSheet({
           </ScrollView>
         )}
 
-        {/* Unified Floating Liquid Glass Bottom Nav (switches cleanly between Chat, Tasks, Artifacts & Devices) */}
+        {/* Unified Floating Liquid Glass Bottom Nav (switches cleanly between Chat, Tasks & Devices) */}
         {!isDetail && !keyboardOpen && (
           <View style={[styles.bottomNavOverlay, { paddingBottom: barBottom(insets.bottom) }]} pointerEvents="box-none">
             {tab === "artifacts" && (
@@ -402,7 +403,8 @@ export function WorkdeskHubSheet({
               </View>
             )}
             <FloatingBottomNav
-              activeTab={tab}
+              activeTab={tab === "tasks" ? "tasks" : null}
+              covered={scopeSheetOpen}
               onSelectTab={(next) => {
                 if (next === "chat") onClose();
                 else setTab(next);

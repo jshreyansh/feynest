@@ -16,10 +16,10 @@ import { LIGHT } from "../../voice/companion";
 import { onVoiceLevel } from "../../voice/glassesSession";
 import type { OrbState } from "../../voice/stageState";
 import { circle } from "../Glass";
-import { ORB_PALETTES, type OrbPalette, type Palette } from "../theme";
+import type { OrbPalette, Palette } from "../theme";
 
 /**
- * The light every look shares: one palette, moved by the state and the voice.
+ * The companion's light: one palette, moved by the state and the voice.
  * It all runs on the UI thread; React only renders when the state changes.
  */
 
@@ -43,20 +43,19 @@ export interface LightValues {
   lift: SharedValue<number>;
   glow: SharedValue<number>;
   breath: SharedValue<number>;
-  warmth: SharedValue<number>;
   swirlA: SharedValue<number>;
   swirlB: SharedValue<number>;
   swirlC: SharedValue<number>;
 }
 
-export function useLight(state: OrbState): LightValues {
+export function useLight(state: OrbState, externalLevel?: SharedValue<number>): LightValues {
   const still = useReducedMotion();
   const look = LIGHT[state];
-  const level = useVoiceLevel();
+  const liveLevel = useVoiceLevel();
+  const level = externalLevel ?? liveLevel;
   const reach = useSharedValue(still ? 0 : look.reach);
   const lift = useSharedValue(look.lift);
   const glow = useSharedValue(look.glow);
-  const warmth = useSharedValue(look.warmth);
   const breath = useSharedValue(0);
   const swirlA = useSharedValue(0);
   const swirlB = useSharedValue(0);
@@ -68,7 +67,6 @@ export function useLight(state: OrbState): LightValues {
     reach.value = withTiming(still ? 0 : look.reach, ease);
     lift.value = withTiming(look.lift, ease);
     glow.value = withTiming(look.glow, ease);
-    warmth.value = withTiming(look.warmth, { duration: 700 });
     breath.value =
       look.breath && !still
         ? withRepeat(withTiming(breath.value > 0.5 ? 0 : 1, { duration: look.breath, easing: Easing.inOut(Easing.sin) }), -1, true)
@@ -87,9 +85,9 @@ export function useLight(state: OrbState): LightValues {
     return () => {
       for (const v of [breath, swirlA, swirlB, swirlC]) cancelAnimation(v);
     };
-  }, [look, still, reach, lift, glow, warmth, breath, swirlA, swirlB, swirlC]);
+  }, [look, still, reach, lift, glow, breath, swirlA, swirlB, swirlC]);
 
-  return { level, reach, lift, glow, breath, warmth, swirlA, swirlB, swirlC };
+  return { level, reach, lift, glow, breath, swirlA, swirlB, swirlC };
 }
 
 export interface Hues {
@@ -152,8 +150,27 @@ export function Cloud({ box, d, dx = 0, dy = 0, color }: { box: number; d: numbe
   );
 }
 
-/** The feathered glow around the companion, outside its glass. */
-export function Aura({ size, light, hues }: { size: number; light: LightValues; hues: Hues }) {
+/** Light that lies over the ball's edge and on past it, so there's no line where the glass ends. */
+function HazeShape({ d, edge, color }: { d: number; edge: number; color: string }) {
+  const id = useSvgId("haze");
+  return (
+    <Svg width={d} height={d}>
+      <Defs>
+        <RadialGradient id={id} cx="50%" cy="50%" r="50%">
+          <Stop offset={edge * 0.5} stopColor={color} stopOpacity={0} />
+          <Stop offset={edge * 0.86} stopColor={color} stopOpacity={0.3} />
+          <Stop offset={edge} stopColor={color} stopOpacity={0.33} />
+          <Stop offset={edge + (1 - edge) * 0.42} stopColor={color} stopOpacity={0.13} />
+          <Stop offset={1} stopColor={color} stopOpacity={0} />
+        </RadialGradient>
+      </Defs>
+      <Circle cx={d / 2} cy={d / 2} r={d / 2} fill={`url(#${id})`} />
+    </Svg>
+  );
+}
+
+/** The feathered glow around the companion: behind its glass, or `over` its edge to melt it into the dark. */
+export function Aura({ size, light, hues, over }: { size: number; light: LightValues; hues: Hues; over?: boolean }) {
   const d = size * AURA;
   const style = useAnimatedStyle(() => ({
     opacity: Math.min(1, light.glow.value * (0.75 + 0.25 * light.breath.value) + 0.45 * light.level.value * light.lift.value),
@@ -161,24 +178,8 @@ export function Aura({ size, light, hues }: { size: number; light: LightValues; 
   }));
   return (
     <Animated.View style={[styles.layer, styles.middle, { width: d, height: d }, style]}>
-      <Cloud box={d} d={d} color={hues.main} />
+      {over ? <HazeShape d={d} edge={CORE / AURA} color={hues.main} /> : <Cloud box={d} d={d} color={hues.main} />}
     </Animated.View>
-  );
-}
-
-/** A breath of cool when it listens, warm when it talks. Never enough to change the palette. */
-export function Temperature({ size, light, c }: { size: number; light: LightValues; c: Palette }) {
-  const cool = useAnimatedStyle(() => ({ opacity: 0.16 * Math.max(0, -light.warmth.value) }));
-  const warm = useAnimatedStyle(() => ({ opacity: 0.14 * Math.max(0, light.warmth.value) }));
-  return (
-    <>
-      <Animated.View style={[styles.layer, cool]}>
-        <CloudShape box={size} d={size * 1.1} dx={0} dy={0} color={c.blue} />
-      </Animated.View>
-      <Animated.View style={[styles.layer, warm]}>
-        <CloudShape box={size} d={size * 1.1} dx={0} dy={0} color={ORB_PALETTES.tungsten.main} />
-      </Animated.View>
-    </>
   );
 }
 
@@ -199,19 +200,24 @@ export function SteadyRing({ size, shown, color }: { size: number; shown: boolea
   );
 }
 
-/** The dome, glint and lit rim that make a flat circle a ball of glass. */
-export function GlassDome({ size, hues, quiet, glint = 1, c }: { size: number; hues: Hues; quiet: boolean; glint?: number; c: Palette }) {
+/**
+ * The dome, glint and lit rim that make a flat circle a ball of glass.
+ * Seamless, it has no rim: its edge melts into the background instead.
+ */
+export function GlassDome({ size, hues, quiet, seamless, c }: { size: number; hues: Hues; quiet: boolean; seamless?: boolean; c: Palette }) {
   const domeId = useSvgId("dome");
   const glintId = useSvgId("glint");
   const rimId = useSvgId("rim");
-  const shine = (quiet ? 0.36 : 1) * glint;
+  const shine = quiet ? 0.36 : 1;
+  const edge = seamless ? c.bg : c.drawerBg;
   return (
     <Svg style={StyleSheet.absoluteFill} width={size} height={size}>
       <Defs>
-        <RadialGradient id={domeId} cx="50%" cy="42%" r="58%">
-          <Stop offset="0%" stopColor={c.drawerBg} stopOpacity={0} />
-          <Stop offset="68%" stopColor={c.drawerBg} stopOpacity={0.06} />
-          <Stop offset="100%" stopColor={c.drawerBg} stopOpacity={0.55} />
+        <RadialGradient id={domeId} cx="50%" cy={seamless ? "50%" : "42%"} r={seamless ? "50%" : "58%"}>
+          <Stop offset="0%" stopColor={edge} stopOpacity={0} />
+          <Stop offset={seamless ? "52%" : "68%"} stopColor={edge} stopOpacity={0.06} />
+          <Stop offset="80%" stopColor={edge} stopOpacity={seamless ? 0.62 : 0.24} />
+          <Stop offset={seamless ? "98%" : "100%"} stopColor={edge} stopOpacity={seamless ? 1 : 0.55} />
         </RadialGradient>
         <RadialGradient id={glintId} cx="50%" cy="38%" r="55%">
           <Stop offset="0%" stopColor={c.accent} stopOpacity={0.72 * shine} />
@@ -226,17 +232,17 @@ export function GlassDome({ size, hues, quiet, glint = 1, c }: { size: number; h
       </Defs>
       <Circle cx={size / 2} cy={size / 2} r={size / 2} fill={`url(#${domeId})`} />
       <Ellipse cx={size * 0.34} cy={size * 0.24} rx={size * 0.23} ry={size * 0.13} fill={`url(#${glintId})`} transform={`rotate(-32 ${size * 0.34} ${size * 0.24})`} />
-      <Circle cx={size / 2} cy={size / 2} r={size / 2 - 0.6} stroke={`url(#${rimId})`} strokeWidth={1.2} fill="none" />
+      {!seamless && <Circle cx={size / 2} cy={size / 2} r={size / 2 - 0.6} stroke={`url(#${rimId})`} strokeWidth={1.2} fill="none" />}
     </Svg>
   );
 }
 
 /** The ball itself: dark glass with whatever lives in it, breathing. */
-export function Ball({ size, light, c, children }: { size: number; light: LightValues; c: Palette; children: React.ReactNode }) {
+export function Ball({ size, light, seamless, c, children }: { size: number; light: LightValues; seamless?: boolean; c: Palette; children: React.ReactNode }) {
   const style = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.02 * light.breath.value + 0.05 * light.level.value * light.reach.value }] }));
   return (
     <Animated.View style={[styles.layer, circle(size), style]}>
-      <View style={[styles.ball, circle(size), { backgroundColor: c.drawerBg }]}>{children}</View>
+      <View style={[styles.ball, circle(size), { backgroundColor: seamless ? c.bg : c.drawerBg }]}>{children}</View>
     </Animated.View>
   );
 }

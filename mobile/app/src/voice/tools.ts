@@ -1,8 +1,10 @@
+import { AVATAR_GESTURES, type AvatarGesture } from "../../modules/feynest-avatar";
 import type { MobileAsk, MobileQuestionAsk, MobileSpawnableAgent, MobileTaskSummary, MobileWorkdesk } from "../../../../shared/mobile-protocol";
 import type { ChatMessage } from "../../../../shared/chat-transcript";
 import type { ChatView, MacLink } from "../link/macLink";
 import type { DeviceSummary, MultiLinkState } from "../link/multiHostManager";
-import { allThreads, buildWorldRadar, CHANNEL_LABEL, channelOf, deviceLabel, snippet, type RadarStatus, type RadarThread } from "./signalPool";
+import type { GlassesCaptureProfile, GlassesVisionShot } from "./glassesVision";
+import { allThreads, buildWorldRadar, CHANNEL_LABEL, channelOf, deviceLabel, snippet, threadNamedIn, type RadarStatus, type RadarThread } from "./signalPool";
 
 /**
  * What a realtime voice model may do in Feynest, and the code on this iPhone
@@ -32,6 +34,20 @@ export interface VoiceToolDeps {
   linkFor: (macId: string) => VoiceToolLink | null;
   /** Shows a Mac, workdesk or chat on the iPhone. False when it couldn't. */
   navigate?: (view: VoiceView) => boolean;
+  /** Moves the 3D companion. False when there's no 3D companion to move. */
+  performGesture?: (gesture: AvatarGesture) => boolean;
+  /** Takes a photo with the person's glasses. Throws words for the person when it can't. */
+  captureGlassesView?: (profile?: GlassesCaptureProfile) => Promise<GlassesVisionShot>;
+  /** The last photo from the glasses, while it's recent enough to be "that one". */
+  lastGlassesPhoto?: () => GlassesVisionShot | null;
+  /** Every photo that can still be sent, oldest first. */
+  glassesPhotos?: () => readonly GlassesVisionShot[];
+  /** Shows the voice model a photo, right after the tool's result. False when it can't see one. */
+  sendVisionImage?: (base64Jpeg: string, note?: string, id?: string) => boolean;
+  /** A photo is on its way to a thread. */
+  onPhotoSent?: (id: string, name: string) => void;
+  /** The person gave this thread work, or asked to hear about it: they'll want to know when it's done. False stops that. */
+  follow?: (macId: string, terminalId: string, on: boolean) => void;
   /** Between looks while a thread or a task list loads. Tests pass their own. */
   wait?: (ms: number) => Promise<void>;
 }
@@ -58,9 +74,20 @@ const THREAD_ID = str("The thread's id, from the square brackets in the world ra
 const REQUEST_ID = str("The request id of the open ask, from the world radar.");
 const WORKDESK_ID = str("The workdesk's id, from the world radar. Its exact name also works.");
 const MAC_ID = str('A device\'s macId, from the world radar. Its name works when only one has it, and so do "production" and "dev".');
+const CONFIRM_BUSY = { type: "boolean", description: "True only after the user heard the thread is busy and said to send anyway." };
+const WHICH_PHOTO = str('Which photo: "last" (the default), "first", or its photoNumber from an earlier look.');
+const LOOK_PURPOSES = ["answer", "send_to_thread", "both"] as const;
+const LOOK_DETAILS = ["fast", "hd"] as const;
+const HD_QUESTION_RE = /\b(fine print|small text|small print|code|stack ?trace|receipt|serial|barcode|qr ?code|error message|terminal)\b/i;
 const STATUSES: readonly RadarStatus[] = ["working", "waiting", "done", "idle"];
 
 export const VOICE_TOOLS: readonly VoiceToolDefinition[] = [
+  tool(
+    "perform_gesture",
+    "Move your own 3D body on the user's screen, right now. Use it when you greet them, when a reaction comes naturally, and whenever they ask you to move, wave, say hi, spin, dance, nod, bow, celebrate, shrug or think. Call it silently: never say or describe the movement in words. It changes nothing on any Mac.",
+    { gesture: { type: "string", enum: AVATAR_GESTURES, description: "The movement to make." } },
+    ["gesture"],
+  ),
   tool("list_devices", "List every paired Mac: Production or Dev, online or not, which one the phone is showing, and what waits on it. Read-only. Use this for any question about devices or Macs.", {}),
   tool("list_workdesks", "List workdesks with their threads, tasks and schedules counted. Read-only. Leave macId out for every Mac.", { macId: MAC_ID }),
   tool("list_threads", "List managers and agent threads with what each is doing, the ones that need the user first. Read-only: no agent is messaged. Leave everything out for all of them.", {
@@ -130,10 +157,41 @@ export const VOICE_TOOLS: readonly VoiceToolDefinition[] = [
     {
       terminalId: THREAD_ID,
       message: str("The message, in the user's words."),
-      confirmBusy: { type: "boolean", description: "True only after the user heard the thread is busy and said to send anyway." },
+      confirmBusy: CONFIRM_BUSY,
       macId: MAC_ID,
     },
     ["terminalId", "message"],
+  ),
+  tool(
+    "look_through_glasses",
+    "Look through the user's glasses now: this takes the photo itself, so the user never has to take or send one. Call it at once, in the same turn, whenever they say something like 'can you look at this?', 'look at this', 'what am I looking at?', 'what is this?' or 'read this', or want an agent to see what they see. Those words are the request: don't ask first, and don't ask them to take a photo. Don't call it when nothing they said is about what they see. With answer or both, the photo reaches you right after this result.",
+    {
+      purpose: { type: "string", enum: LOOK_PURPOSES, description: "answer: you look and tell the user. send_to_thread: it goes to a thread only, and you don't see it. both: you look and it goes to a thread." },
+      detail: { type: "string", enum: LOOK_DETAILS, description: "fast (default): quick 640px conversational look. hd: only when reading small text, code, receipts, or fine print." },
+      question: str("What the user wants to know about it, in their words."),
+      terminalId: THREAD_ID,
+      message: str("For the thread: what the user wants done with the photo, in their words."),
+      confirmBusy: CONFIRM_BUSY,
+      macId: MAC_ID,
+    },
+    ["purpose"],
+  ),
+  tool(
+    "send_glasses_photo",
+    "Send a photo already taken with the user's glasses to a thread, without taking a new one. For 'send that to Claude' or 'send the first one to Claude' after a look. If the thread is busy nothing is sent and you get a warning.",
+    { terminalId: THREAD_ID, photo: WHICH_PHOTO, message: str("What the user wants done with the photo, in their words."), confirmBusy: CONFIRM_BUSY, macId: MAC_ID },
+    ["terminalId"],
+  ),
+  tool(
+    "watch_thread",
+    "Tell the user out loud when a thread finishes or fails, or stop doing that. For 'let me know when Codex is done'. Threads the user messages or starts during this call are watched already.",
+    { terminalId: THREAD_ID, watch: { type: "boolean", description: "False to stop. True when left out." }, macId: MAC_ID },
+    ["terminalId"],
+  ),
+  tool(
+    "wait_for_user",
+    "Call this when the latest audio needs no spoken answer, such as silence, background noise, hold music, a TV, a side conversation, or speech not meant for you. It ends the turn without a spoken reply.",
+    {},
   ),
   tool(
     "handle_approval",
@@ -515,6 +573,7 @@ async function startThread(args: Record<string, unknown>, deps: VoiceToolDeps): 
   const folder = wd.folders.find((f) => f.isPrimary) ?? wd.folders[0];
   if (!folder) throw new ToolError(`${wd.name} has no folder to start an agent in.`);
   const thread = await linkOf(deps, dev.macId).spawnAgent({ workdeskId: wd.workdeskId, folderId: folder.folderId, agent, prompt, ...(name ? { name } : {}) });
+  deps.follow?.(dev.macId, thread.terminalId, true);
   return { started: true, terminalId: thread.terminalId, name: thread.name, workdesk: wd.name, folder: folder.projectName };
 }
 
@@ -561,17 +620,18 @@ function switchView(args: Record<string, unknown>, deps: VoiceToolDeps): VoiceTo
   };
 }
 
-function messageThread(args: Record<string, unknown>, deps: VoiceToolDeps): VoiceToolResult {
+const messageThread = (args: Record<string, unknown>, deps: VoiceToolDeps): VoiceToolResult => deliver(findThread(args, deps.state()), text(args, "message", 8_000), args.confirmBusy === true, deps);
+
+/** Everything said to a thread goes through here, with or without a photo, and so past the same guard. */
+function deliver(t: RadarThread, message: string, confirmBusy: boolean, deps: VoiceToolDeps, photo?: GlassesVisionShot): VoiceToolResult {
   const state = deps.state();
-  const t = findThread(args, state);
-  const message = text(args, "message", 8_000);
   if (!t.chat) return { sent: false, warning: `${t.name} is in terminal mode, so it can't be messaged from the phone.` };
   const link = linkOf(deps, t.macId);
   const online = onlineOf(state, t.macId);
   const open = state.devices.find((d) => d.macId === t.macId)?.asks.find((a) => a.terminalId === t.terminalId);
   // The list and the open chat arrive separately: either one saying it's working is enough.
   const busy = t.status === "working" || link.chat(t.terminalId).running;
-  if (args.confirmBusy !== true) {
+  if (!confirmBusy) {
     if (busy) {
       const step = t.step ?? link.chat(t.terminalId).activity?.plan?.find((p) => p.status === "active")?.text;
       const on = step ? `on ${step}` : "on something";
@@ -579,8 +639,90 @@ function messageThread(args: Record<string, unknown>, deps: VoiceToolDeps): Voic
     }
     if (open) return { sent: false, waiting: true, requestId: open.requestId, warning: `${t.name} is waiting for the user to settle request ${open.requestId}. Settle that first, or ask the user whether to send anyway.` };
   }
-  if (!link.say(t.terminalId, message, "voice")) throw new ToolError(`That didn't send to ${t.name}.`);
+  if (!(photo ? link.say(t.terminalId, message, "voice", [photo.picture]) : link.say(t.terminalId, message, "voice"))) throw new ToolError(`That didn't send to ${t.name}.`);
+  deps.follow?.(t.macId, t.terminalId, true);
+  if (photo) deps.onPhotoSent?.(photo.id, t.name);
   return { sent: true, name: t.name, ...(online ? {} : { queued: true, note: "The Mac is offline. It goes when the Mac is back." }) };
+}
+
+// ── the glasses' camera ───────────────────────────────────────────────────
+
+const PHOTO_MESSAGE = "This is what I'm looking at, from my glasses.";
+const photoMessage = (args: Record<string, unknown>): string => text(args, "message", 8_000, false) || PHOTO_MESSAGE;
+const NO_PHOTO = "There's no photo from the last two minutes to send.";
+
+/** Sends a photo, and says how to go on when the thread is busy: the photo is kept, so nobody has to look again. */
+function deliverPhoto(t: RadarThread, args: Record<string, unknown>, deps: VoiceToolDeps, photo: GlassesVisionShot): VoiceToolResult {
+  const r = deliver(t, photoMessage(args), args.confirmBusy === true, deps, photo);
+  return r.busy || r.waiting ? { ...r, photoKept: true, next: "If the user says to send anyway, call send_glasses_photo with confirmBusy true." } : r;
+}
+
+async function lookThroughGlasses(args: Record<string, unknown>, deps: VoiceToolDeps): Promise<VoiceToolResult> {
+  const purpose = LOOK_PURPOSES.find((p) => p === (args.purpose ?? "answer"));
+  if (!purpose) throw new ToolError(`purpose must be one of ${LOOK_PURPOSES.join(", ")}.`);
+  if (!deps.captureGlassesView) throw new ToolError("This phone can't use the glasses' camera.");
+  // Whose photo it is comes first: with nobody to send it to, none is taken.
+  const thread = purpose === "answer" ? null : findThread(args, deps.state());
+  if (thread) photoMessage(args);
+  const question = text(args, "question", 1_000, false);
+  if (thread && !thread.chat && purpose === "send_to_thread") return deliver(thread, PHOTO_MESSAGE, false, deps);
+  const profile: GlassesCaptureProfile = purpose !== "answer" || args.detail === "hd" || (question ? HD_QUESTION_RE.test(question) : false) ? "hd" : "fast";
+  const shot = await deps.captureGlassesView(profile);
+  let seen: VoiceToolResult = {};
+  if (purpose !== "send_to_thread") {
+    const note = `A photo from the user's glasses, taken just now.${question ? ` They ask: ${question}` : ""}`;
+    seen = deps.sendVisionImage?.(shot.base64, note, shot.id)
+      ? { looked: true, photoNumber: shot.no, note: "The photo comes right after this. Answer from what's in it." }
+      : { looked: false, error: "The photo was taken, but it couldn't be shown to you. Don't guess what's in it." };
+  }
+  if (!thread) return seen;
+  try {
+    return { ...seen, ...deliverPhoto(thread, args, deps, shot) };
+  } catch (e) {
+    // They can still hear what's in it.
+    return { ...seen, sent: false, error: [seen.error, wordsOf(e)].filter(Boolean).join(" ") };
+  }
+}
+
+function sendGlassesPhoto(args: Record<string, unknown>, deps: VoiceToolDeps): VoiceToolResult {
+  const thread = findThread(args, deps.state());
+  const which = args.photo === undefined || args.photo === null ? "last" : String(args.photo).trim().toLowerCase();
+  const number = which === "first" ? 1 : /^\d+$/.test(which) ? Number(which) : null;
+  if (which !== "last" && number === null) throw new ToolError('photo must be "last", "first" or a photoNumber.');
+  if (number !== null) {
+    const kept = deps.glassesPhotos?.() ?? [];
+    const named = kept.find((s) => s.no === number);
+    if (named) return deliverPhoto(thread, args, deps, named);
+    // Never another one in its place.
+    return { sent: false, error: "That photo isn't kept any more.", ...(kept.length ? { photosKept: kept.map((s) => s.no) } : {}), next: "Say so, and ask whether to send another one or take a new one." };
+  }
+  const shot = deps.lastGlassesPhoto?.();
+  if (!shot) return { sent: false, error: NO_PHOTO, next: "Offer to take a new one with look_through_glasses." };
+  return deliverPhoto(thread, args, deps, shot);
+}
+
+/** Who "my manager", "Claude" or a thread's own name means, for a photo sent without a model to work it out. Null when it isn't one thread. */
+export function threadMeant(state: MultiLinkState, to: string | null): RadarThread | null {
+  const threads = allThreads(buildWorldRadar(state));
+  const dev = state.devices.find((d) => d.macId === state.activeDeviceId) ?? null;
+  const desk = dev?.workdesks.find((w) => w.workdeskId === state.activeWorkdeskId) ?? dev?.workdesks.find((w) => w.active) ?? dev?.workdesks[0];
+  const here = threads.filter((t) => t.macId === dev?.macId && t.workdeskId === desk?.workdeskId);
+  if (!to || /^(?:my |the |our )?(?:active |current )?manager$/i.test(to.trim())) return here.find((t) => t.isManager) ?? null;
+  const named = threadNamedIn(buildWorldRadar(state), to);
+  if (named) return named;
+  const agent = SPAWNABLE.find((a) => new RegExp(`^(?:my |the )?${a}(?: code)?(?: agent| thread)?$`, "i").test(to.trim()));
+  if (!agent) return null;
+  const only = (list: RadarThread[]) => (list.length === 1 ? list[0] : null);
+  const those = (list: RadarThread[]) => list.filter((t) => t.agent === agent && t.chat);
+  return only(those(here)) ?? (those(here).length ? null : only(those(threads)));
+}
+
+function watchThread(args: Record<string, unknown>, deps: VoiceToolDeps): VoiceToolResult {
+  const t = findThread(args, deps.state());
+  const on = args.watch !== false;
+  if (!deps.follow) throw new ToolError("Threads can't be watched in this call.");
+  deps.follow(t.macId, t.terminalId, on);
+  return { watching: on, name: t.name, status: t.status };
 }
 
 function handleApproval(args: Record<string, unknown>, deps: VoiceToolDeps): VoiceToolResult {
@@ -594,6 +736,16 @@ function handleApproval(args: Record<string, unknown>, deps: VoiceToolDeps): Voi
   return { handoffToLocalConfirm: true, macId, terminalId: ask.terminalId, requestId: ask.requestId, action: args.action };
 }
 
+const NO_BODY = "3D avatar isn't active right now (Orb mode or unavailable).";
+
+function performGesture(a: Record<string, unknown>, deps: VoiceToolDeps): VoiceToolResult {
+  const gesture = AVATAR_GESTURES.find((g) => g === a.gesture);
+  if (!gesture) return { error: `There's no gesture like that. Use one of: ${AVATAR_GESTURES.join(", ")}.` };
+  return deps.performGesture?.(gesture) ? { performed: true, gesture } : { performed: false, reason: NO_BODY };
+}
+
+const wordsOf = (e: unknown): string => (e instanceof Error ? e.message : "That didn't work.");
+
 /**
  * Runs one tool call. Never throws: a model gets `{ error }` it can explain
  * or recover from.
@@ -602,6 +754,8 @@ export async function executeVoiceTool(name: string, args: unknown, deps: VoiceT
   const a = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
   try {
     switch (name) {
+      case "perform_gesture":
+        return performGesture(a, deps);
       case "list_devices":
         return listDevices(deps);
       case "list_workdesks":
@@ -628,12 +782,20 @@ export async function executeVoiceTool(name: string, args: unknown, deps: VoiceT
         return createTask(a, deps);
       case "message_thread":
         return messageThread(a, deps);
+      case "look_through_glasses":
+        return await lookThroughGlasses(a, deps);
+      case "send_glasses_photo":
+        return sendGlassesPhoto(a, deps);
+      case "watch_thread":
+        return watchThread(a, deps);
+      case "wait_for_user":
+        return { waiting: true };
       case "handle_approval":
         return handleApproval(a, deps);
       default:
         return { error: `There's no tool called ${name}.` };
     }
   } catch (e) {
-    return { error: e instanceof Error ? e.message : "That didn't work." };
+    return { error: wordsOf(e) };
   }
 }

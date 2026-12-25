@@ -3,7 +3,7 @@
     "name": "Feynest",
     "slug": "feynest",
     "scheme": "feynest",
-    "version": "0.2.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -13,8 +13,22 @@
     "ios": {
       "bundleIdentifier": "com.feynest.mobile",
       "appleTeamId": "D8AXZ593ZM",
-      "buildNumber": "11",
       "supportsTablet": false,
+      "privacyManifests": {
+        "NSPrivacyTracking": false,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [],
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["CA92.1", "1C8F.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1"]
+          }
+        ]
+      },
       "infoPlist": {
         "CFBundleDisplayName": "Feynest",
         "NSFaceIDUsageDescription": "Feynest asks for Face ID before it allows a risky permission, like a deploy or a push to main.",
@@ -73,7 +87,10 @@
           "mode": "production"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "./plugins/withFeynestWatch",
+      "./plugins/withFeynestGlasses",
+      "./plugins/withFeynestVoiceCall"
     ],
     "experiments": {
       "typedRoutes": true

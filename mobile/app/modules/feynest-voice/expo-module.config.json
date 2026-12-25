@@ -1,6 +1,7 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["FeynestVoiceModule"]
+    "modules": ["FeynestVoiceModule"],
+    "appDelegateSubscribers": ["FeynestVoiceAppDelegate"]
   }
 }

@@ -1,8 +1,7 @@
 import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
 import { Settings } from "react-native";
-import { cleanCompanionName } from "./companion";
-import { parseGlasses, type GlassesConfig } from "./glassesPrefs";
+import { applyGlassesPatch, parseGlasses, type GlassesConfig } from "./glassesPrefs";
 
 export * from "./glassesPrefs";
 
@@ -32,8 +31,7 @@ export function glassesConfig(): GlassesConfig {
 }
 
 export function setGlasses(patch: Partial<GlassesConfig>): void {
-  const next = { ...glassesConfig(), ...patch };
-  next.companionName = cleanCompanionName(next.companionName);
+  const next = applyGlassesPatch(glassesConfig(), patch);
   Settings.set({ [KEY]: JSON.stringify(next) });
   state = next;
   emit();

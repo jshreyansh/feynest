@@ -17,8 +17,8 @@ import { settle, unsettle } from "../../chat/threadInbox";
 import { canSettle } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
 import { AgentLogo } from "../AgentLogo";
-import { squircle } from "../Glass";
-import { agentLabel, cleanManagerName, useTheme } from "../theme";
+import { GlassSurface } from "../Glass";
+import { agentLabel, alpha, cleanManagerName, useTheme } from "../theme";
 
 export interface ThreadActionsTarget {
   thread: MobileThread;
@@ -97,19 +97,20 @@ function Actions({
 
   const name = cleanManagerName(thread.name);
   const settleable = canSettle(thread);
-  const surface = { backgroundColor: dark ? "#1a1a1d" : "#ffffff", borderColor: c.borderSubtle };
+  const glassTint = alpha(c.surfaceElevated, dark ? 0.34 : 0.44);
 
   return (
     <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={() => close()}>
-      <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: alpha(c.bg, dark ? 0.46 : 0.24) }, backdropStyle]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={() => close()} accessibilityLabel="Close thread actions" />
       </Animated.View>
       <Animated.View
-        style={[styles.sheet, { paddingBottom: Math.max(insets.bottom - 6, 14) }, sheetStyle]}
+        style={[styles.sheet, { paddingBottom: Math.max(insets.bottom - 2, 12) }, sheetStyle]}
         pointerEvents="box-none"
         accessibilityViewIsModal
       >
-        <View style={[styles.card, squircle(24), surface]}>
+        <GlassSurface radius={26} effect="regular" style={[styles.card, { borderColor: c.border }]}>
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: glassTint }]} />
           <View style={styles.head}>
             <AgentLogo agent={thread.agent} size={22} />
             <View style={styles.flex}>
@@ -172,14 +173,17 @@ function Actions({
               close(() => onOpen(thread.terminalId));
             }}
           />
-        </View>
+        </GlassSurface>
 
         <Pressable
           onPress={() => close()}
           accessibilityRole="button"
-          style={({ pressed }) => [styles.cancel, squircle(20), surface, { opacity: pressed ? 0.8 : 1 }]}
+          style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.985 : 1 }] })}
         >
-          <Text style={[styles.cancelText, { color: c.text }]}>Cancel</Text>
+          <GlassSurface radius={22} effect="regular" style={[styles.cancel, { borderColor: c.border }]}>
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: glassTint }]} />
+            <Text style={[styles.cancelText, { color: c.text }]}>Cancel</Text>
+          </GlassSurface>
         </Pressable>
       </Animated.View>
     </Modal>
@@ -228,7 +232,6 @@ function Action({
 
 const styles = StyleSheet.create({
   flex: { flex: 1, gap: 1.5 },
-  backdrop: { backgroundColor: "rgba(0, 0, 0, 0.5)" },
   sheet: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 10, gap: 8 },
   card: { borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
   head: { flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 18, paddingVertical: 14 },

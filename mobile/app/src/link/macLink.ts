@@ -188,6 +188,10 @@ export class MacLink {
   private readonly listeners = new Set<() => void>();
   private relay: Relay | null = null;
   private pushToken: { token: string; sandbox: boolean } | null = null;
+  /** Where this phone can be rung like a phone call. Null until the phone has said whether it wants that. */
+  private voipToken: { token: string | null; sandbox: boolean } | null = null;
+  /** The relay connection open now; the ring token goes straight onto it, like the alert token does. */
+  private relaySocket: Socket | null = null;
   private pairing: { resolve(w: Extract<MobileWire, { kind: "pair_result" }>): void; reject(e: Error): void } | null = null;
   private readonly voiceWaiters = new Map<string, { resolve(v: { readBack: string; token: string }): void; reject(e: Error): void }>();
   /** Sends awaiting the Mac's `result`, by seq. */
@@ -321,7 +325,7 @@ export class MacLink {
       onWire: (w) => this.receive(w),
       onState: (s) => this.relayChanged(relay, s),
       onMacOnline: (online, seenAt) => this.macOnlineChanged(online, seenAt),
-      connect: this.deps.connect,
+      connect: (url) => (this.relaySocket = this.deps.connect?.(url) ?? (new WebSocket(url) as unknown as Socket)),
       now: this.deps.now,
       setTimer: this.deps.setTimer,
       clearTimer: this.deps.clearTimer,
@@ -340,6 +344,8 @@ export class MacLink {
         if (paired) this.set({ connection: { kind: "connecting" }, macOnline: false });
         return;
       case "live":
+        // Every time: the token or the switch may have changed while it was away.
+        this.sendVoipToken(relay);
         if (paired) {
           this.set({ connection: { kind: "live" } });
           if (this.activeChatId) this.openChat(this.activeChatId);
@@ -372,11 +378,29 @@ export class MacLink {
     else this.relay?.setPushToken(null, sandbox);
   }
 
+  /** Where a call reaches this phone while it's locked. Null stops the ringing at once. */
+  setVoipToken(token: string | null, sandbox: boolean): void {
+    this.voipToken = { token, sandbox };
+    this.sendVoipToken();
+  }
+
+  /** A Mac whose alerts are off doesn't ring either. */
+  private sendVoipToken(relay = this.relay): void {
+    if (!this.voipToken || !relay?.isLive) return;
+    const token = this.state.alertsEnabled ? this.voipToken.token : null;
+    try {
+      this.relaySocket?.send(JSON.stringify({ t: "apns_voip", token, sandbox: this.voipToken.sandbox }));
+    } catch {
+      // It just closed: the next connection sends it.
+    }
+  }
+
   /** Enable or mute push alerts for this specific Mac. */
   setAlertsEnabled(enabled: boolean): void {
     if (this.state.alertsEnabled === enabled) return;
     this.set({ alertsEnabled: enabled });
     if (!this.relay) return;
+    this.sendVoipToken();
     if (enabled && this.pushToken) this.relay.setPushToken(this.pushToken.token, this.pushToken.sandbox);
     else if (!enabled) this.relay.setPushToken(null, this.pushToken?.sandbox ?? this.deps.pushSandbox);
   }
@@ -463,6 +487,7 @@ export class MacLink {
       scheduleLogs: {},
       images: {},
     });
+    this.sendVoipToken();
     if (!alertsEnabled) this.relay?.setPushToken(null, this.pushToken?.sandbox ?? this.deps.pushSandbox);
     else if (this.pushToken) this.relay?.setPushToken(this.pushToken.token, this.pushToken.sandbox);
     this.deps.onPairedChange?.(paired, channel);
@@ -482,6 +507,8 @@ export class MacLink {
         this.send({ type: "unpair" });
       }
       const relay = this.relay;
+      this.voipToken = { token: null, sandbox: this.voipToken?.sandbox ?? false };
+      this.sendVoipToken();
       this.relay = null;
       relay.leave();
     } else {
@@ -1032,8 +1059,9 @@ export class MacLink {
     }));
   }
 
-  stop(terminalId: string): void {
-    this.send({ type: "interrupt", terminalId });
+  /** False when it couldn't leave the phone. */
+  stop(terminalId: string): boolean {
+    return this.send({ type: "interrupt", terminalId }) !== null;
   }
 
   private dismissAskOptimistic(ask: MobileAsk): void {
@@ -1050,11 +1078,13 @@ export class MacLink {
     this.patchChat(ask.terminalId, (c) => ({ ...c, asks: c.asks.filter((a) => !gone(a)) }));
   }
 
-  deny(ask: MobileApprovalAsk, via: Via): void {
+  /** False when it couldn't leave the phone: the ask is back on the list. */
+  deny(ask: MobileApprovalAsk, via: Via): boolean {
     this.dismissAskOptimistic(ask);
     const seq = this.send({ type: "answer_approval", terminalId: ask.terminalId, requestId: ask.requestId, decision: "deny", via });
     if (seq !== null) this.sendsBySeq.set(seq, { terminalId: ask.terminalId, askDismissed: true });
     else this.restoreAskOnFailure(ask);
+    return seq !== null;
   }
 
   private restoreAskOnFailure(ask: MobileAsk): void {
@@ -1063,10 +1093,10 @@ export class MacLink {
     this.set({ managers: this.state.managers.map((m) => ({ ...m, openAsks: this.state.asks.filter((a) => a.terminalId === m.terminalId).length })) });
   }
 
-  /** Allow once with a tap. A risky one also needs Face ID, and the Mac checks the signature. */
-  async allowByTap(ask: MobileApprovalAsk): Promise<void> {
+  /** Allow once with a tap. A risky one also needs Face ID, and the Mac checks the signature. False when nothing was sent. */
+  async allowByTap(ask: MobileApprovalAsk): Promise<boolean> {
     const paired = this.state.paired;
-    if (!paired) return;
+    if (!paired) return false;
     if (ask.risk !== null || !ask.allowVia.includes("tap")) {
       const seq = this.deps.keys.nextSeq(paired.macId);
       const challenge = approvalChallenge({ macId: paired.macId, deviceId: this.deps.keys.deviceId(), terminalId: ask.terminalId, requestId: ask.requestId, seq });
@@ -1075,20 +1105,21 @@ export class MacLink {
         faceIdSignature = await this.deps.keys.signWithFaceId(challenge, `Allow once: ${ask.readBack}`);
       } catch {
         this.notify("Face ID didn't go through, so nothing was allowed.");
-        return;
+        return false;
       }
       this.dismissAskOptimistic(ask);
       this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
       const sentSeq = this.send({ type: "answer_approval", terminalId: ask.terminalId, requestId: ask.requestId, decision: "allow_once", via: "tap", faceIdSignature }, seq);
       if (sentSeq !== null) this.sendsBySeq.set(sentSeq, { terminalId: ask.terminalId, askDismissed: true });
       else this.restoreAskOnFailure(ask);
-      return;
+      return sentSeq !== null;
     }
     this.dismissAskOptimistic(ask);
     this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
     const sentSeq = this.send({ type: "answer_approval", terminalId: ask.terminalId, requestId: ask.requestId, decision: "allow_once", via: "tap" });
     if (sentSeq !== null) this.sendsBySeq.set(sentSeq, { terminalId: ask.terminalId, askDismissed: true });
     else this.restoreAskOnFailure(ask);
+    return sentSeq !== null;
   }
 
   /** Step one of a voice allow: the Mac hands back the exact words to read out and a one-time token. */
@@ -1127,7 +1158,8 @@ export class MacLink {
     else this.restoreAskOnFailure(ask);
   }
 
-  answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via): void {
+  /** False when it couldn't leave the phone: the question is back on the list. */
+  answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via): boolean {
     this.dismissAskOptimistic(ask);
     this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
     const seq = this.send({ type: "answer_question", terminalId: ask.terminalId, requestId: ask.requestId, answers, via });
@@ -1136,6 +1168,7 @@ export class MacLink {
       this.restoreAskOnFailure(ask);
       this.notify("Your Mac isn't connected.");
     }
+    return seq !== null;
   }
 
   /** A picture the Mac named in the thread. Fetched once; the screen shows it when it comes. */

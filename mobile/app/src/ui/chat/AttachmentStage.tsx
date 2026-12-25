@@ -1,36 +1,19 @@
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { ChevronDown, ChevronLeft, ChevronRight, Trash2 } from "lucide-react-native";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, {
-  FadeIn,
-  FadeOut,
-  runOnJS,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from "react-native-reanimated";
+import { GestureDetector } from "react-native-gesture-handler";
+import Animated, { FadeIn, FadeOut, useAnimatedStyle, useReducedMotion, withTiming } from "react-native-reanimated";
 import type { OutPicture } from "../../link/macLink";
 import { GlassSurface, squircle } from "../Glass";
+import { usePhotoZoom } from "../PhotoViewer";
 import { alpha, palettes } from "../theme";
 
 const MIN_STAGE = 120;
 const FLOOR_STAGE = 96;
-const MAX_ZOOM = 5;
-const DOUBLE_TAP_ZOOM = 2.5;
-const SWIPE = 56;
-const SPRING = { damping: 22, stiffness: 240, mass: 0.7 };
 /** The stage is always a dark photo ground, so its controls use the dark palette in both themes. */
 const ink = palettes.dark;
-
-function clampW(v: number, lo: number, hi: number): number {
-  "worklet";
-  return Math.min(hi, Math.max(lo, v));
-}
 
 /**
  * The photos on an unsent message, opened large right above the composer. It is not a
@@ -62,34 +45,10 @@ export function AttachmentStage({
   const picture = pictures[index];
   const count = pictures.length;
 
-  const scale = useSharedValue(1);
-  const startScale = useSharedValue(1);
-  const tx = useSharedValue(0);
-  const ty = useSharedValue(0);
-  const startX = useSharedValue(0);
-  const startY = useSharedValue(0);
-  const focalX = useSharedValue(0);
-  const focalY = useSharedValue(0);
-  const w = useSharedValue(0);
-  const h = useSharedValue(0);
-
   const ceiling = Math.max(FLOOR_STAGE, Math.round(maxHeight));
   const floor = Math.min(MIN_STAGE, ceiling);
   const natural = picture ? Math.round((width * picture.height) / Math.max(1, picture.width)) : ceiling;
   const height = Math.min(ceiling, Math.max(floor, natural));
-
-  useEffect(() => {
-    w.value = width;
-    h.value = height;
-  }, [width, height, w, h]);
-
-  // A new photo always opens whole.
-  const uri = picture?.uri;
-  useEffect(() => {
-    scale.value = 1;
-    tx.value = 0;
-    ty.value = 0;
-  }, [uri, scale, tx, ty]);
 
   const go = (dir: 1 | -1) => {
     if (count < 2) return;
@@ -97,85 +56,8 @@ export function AttachmentStage({
     onIndexChange((index + dir + count) % count);
   };
 
-  const pinch = Gesture.Pinch()
-    .onStart((e) => {
-      startScale.value = scale.value;
-      startX.value = tx.value;
-      startY.value = ty.value;
-      focalX.value = e.focalX - w.value / 2;
-      focalY.value = e.focalY - h.value / 2;
-    })
-    .onUpdate((e) => {
-      const next = clampW(startScale.value * e.scale, 1, MAX_ZOOM);
-      const k = next / startScale.value;
-      // Keep the point between the fingers where it was.
-      const maxX = (w.value * (next - 1)) / 2;
-      const maxY = (h.value * (next - 1)) / 2;
-      tx.value = clampW(focalX.value - (focalX.value - startX.value) * k, -maxX, maxX);
-      ty.value = clampW(focalY.value - (focalY.value - startY.value) * k, -maxY, maxY);
-      scale.value = next;
-    })
-    .onEnd(() => {
-      if (scale.value < 1.04) {
-        scale.value = withSpring(1, SPRING);
-        tx.value = withSpring(0, SPRING);
-        ty.value = withSpring(0, SPRING);
-      }
-    });
-
-  const pan = Gesture.Pan()
-    .averageTouches(true)
-    .activeOffsetX([-10, 10])
-    .activeOffsetY([-10, 10])
-    .onStart(() => {
-      startX.value = tx.value;
-      startY.value = ty.value;
-    })
-    .onUpdate((e) => {
-      if (scale.value > 1.01) {
-        const maxX = (w.value * (scale.value - 1)) / 2;
-        const maxY = (h.value * (scale.value - 1)) / 2;
-        tx.value = clampW(startX.value + e.translationX, -maxX, maxX);
-        ty.value = clampW(startY.value + e.translationY, -maxY, maxY);
-      } else if (count > 1) {
-        // Whole photo: a sideways drag previews the switch, damped.
-        tx.value = e.translationX * 0.45;
-      }
-    })
-    .onEnd((e) => {
-      if (scale.value > 1.01) return;
-      const flung = Math.abs(e.translationX) > SWIPE || Math.abs(e.velocityX) > 650;
-      tx.value = withSpring(0, SPRING);
-      ty.value = withSpring(0, SPRING);
-      if (count > 1 && flung && Math.abs(e.translationX) > Math.abs(e.translationY)) {
-        runOnJS(go)(e.translationX < 0 ? 1 : -1);
-      }
-    });
-
-  const doubleTap = Gesture.Tap()
-    .numberOfTaps(2)
-    .onEnd((e, ok) => {
-      if (!ok) return;
-      if (scale.value > 1.01) {
-        scale.value = withSpring(1, SPRING);
-        tx.value = withSpring(0, SPRING);
-        ty.value = withSpring(0, SPRING);
-      } else {
-        const maxX = (w.value * (DOUBLE_TAP_ZOOM - 1)) / 2;
-        const maxY = (h.value * (DOUBLE_TAP_ZOOM - 1)) / 2;
-        const fx = e.x - w.value / 2;
-        const fy = e.y - h.value / 2;
-        scale.value = withSpring(DOUBLE_TAP_ZOOM, SPRING);
-        tx.value = withSpring(clampW(-fx * (DOUBLE_TAP_ZOOM - 1), -maxX, maxX), SPRING);
-        ty.value = withSpring(clampW(-fy * (DOUBLE_TAP_ZOOM - 1), -maxY, maxY), SPRING);
-      }
-    });
-
-  const gesture = Gesture.Race(doubleTap, Gesture.Simultaneous(pinch, pan));
-
-  const imageStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }],
-  }));
+  // A new photo always opens whole. Sideways flings move between photos when there's more than one.
+  const { gesture, imageStyle } = usePhotoZoom({ width, height, resetKey: picture?.uri, onSwipe: count > 1 ? go : undefined });
 
   const heightStyle = useAnimatedStyle(() => ({
     height: reduceMotion ? height : withTiming(height, { duration: 200 }),

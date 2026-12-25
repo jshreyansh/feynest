@@ -1,5 +1,6 @@
 import * as Haptics from "expo-haptics";
-import { Laptop, Layers, ListChecks, MessageCircle } from "lucide-react-native";
+import { useIsFocused } from "expo-router";
+import { Laptop, ListChecks, MessageCircle } from "lucide-react-native";
 import { useEffect } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, {
@@ -8,13 +9,20 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 import { useLink } from "../link/app";
+import { useGlassesConfig } from "../voice/glassesConfig";
+import { glassesSession, useGlasses } from "../voice/glassesSession";
 import { GlassSurface } from "./Glass";
 import { useTheme } from "./theme";
+import { useKeyboardOpen } from "./useKeyboardOpen";
+import { CompanionPortrait } from "./voice/CompanionPortrait";
+import { useRegisterCompanionDock } from "./voice/useCompanionDock";
+import { useStage } from "./voice/useStage";
 
-export type BottomNavTab = "chat" | "tasks" | "artifacts";
+export type BottomNavTab = "chat" | "tasks";
 
 /**
  * One set of measurements for everything on the bottom edge. The nav capsule,
@@ -42,12 +50,55 @@ const TAB_HEIGHT = BAR_HEIGHT - PAD * 2;
 const TABS: ReadonlyArray<{ id: BottomNavTab; label: string; icon: typeof MessageCircle }> = [
   { id: "chat", label: "Chat", icon: MessageCircle },
   { id: "tasks", label: "Tasks", icon: ListChecks },
-  { id: "artifacts", label: "Artifacts", icon: Layers },
 ];
 
 /**
+ * The companion's place in the bar. One tap talks, on the full screen. A minimized call
+ * stays here with its light around it: tap to go back to it, touch and hold to end it.
+ */
+function CompanionButton() {
+  const { companionName, companionAvatar } = useGlassesConfig();
+  const live = useGlasses((v) => v.live);
+  const asking = useGlasses((v) => v.live && v.askKey !== null);
+  const stage = useStage();
+
+  const press = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (live) glassesSession().reopen();
+    else glassesSession().openPreview();
+  };
+  const end = () => {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    glassesSession().end();
+  };
+
+  return (
+    <Pressable
+      onPress={press}
+      // Always there: were it gone once the call ends, letting go would count as a tap and start another.
+      onLongPress={live ? end : press}
+      delayLongPress={450}
+      accessibilityRole="button"
+      accessibilityLabel={live ? `${companionName}: ${stage.short}${asking ? ". An agent needs you" : ""}` : `Talk to ${companionName}`}
+      accessibilityHint={live ? "Opens the conversation" : undefined}
+      accessibilityActions={live ? [{ name: "end", label: "End call" }] : undefined}
+      onAccessibilityAction={(e) => {
+        if (e.nativeEvent.actionName === "end") end();
+      }}
+      style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.94 : 1 }] })}
+    >
+      <GlassSurface radius={RADIUS} shape="circle" interactive style={styles.circle}>
+        {/* At rest it's only the face. On a call the ring says what it's doing, and amber that an agent needs you: nothing floats above. */}
+        <CompanionPortrait choice={companionAvatar} size={46} live={live} />
+      </GlassSurface>
+    </Pressable>
+  );
+}
+
+/**
  * Floating Liquid Glass bottom navigation:
- * - A full-width capsule [Chat | Tasks | Artifacts] with a sliding active pill
+ * - A capsule [Chat | Tasks] with a sliding active pill
+ * - The companion: tap to talk, and where a minimized call lives
  * - A matching Devices circle with the live dot and the cross-device waiting badge
  * - In chat, `collapse` (0 → 1) morphs the capsule into a single Chat circle at
  *   the left edge so the composer can sit in the same row
@@ -59,8 +110,11 @@ export function FloatingBottomNav({
   collapse,
   collapsed = false,
   onExpand,
+  covered = false,
+  above = 0,
 }: {
-  activeTab: BottomNavTab;
+  /** Null on a page that isn't in the bar (Artifacts): neither tab is marked. */
+  activeTab: BottomNavTab | null;
   onSelectTab: (tab: BottomNavTab) => void;
   onOpenDevices: () => void;
   /** 0 = full bar, 1 = single Chat circle. Leave out where the bar never collapses. */
@@ -68,6 +122,10 @@ export function FloatingBottomNav({
   /** The state `collapse` is heading to, for taps and VoiceOver. */
   collapsed?: boolean;
   onExpand?: () => void;
+  /** Something the screen opened is over the bar, or the screen has put it away: a minimized call floats instead. */
+  covered?: boolean;
+  /** How tall what sits right above the bar is, such as a composer. */
+  above?: number;
 }) {
   const { c, dark } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
@@ -79,17 +137,24 @@ export function FloatingBottomNav({
   const tasksNeedYou = workdesks.reduce((sum, w) => sum + w.taskCounts.needs, 0);
   const isLive = connection.kind === "live" && macOnline;
 
-  const fullWidth = windowWidth - BAR_EDGE * 2 - BAR_HEIGHT - BAR_GAP;
+  const devicesOpen = useLink((s) => s.devicesSheetOpen);
+  const focused = useIsFocused();
+  const keyboardOpen = useKeyboardOpen();
+  useRegisterCompanionDock(focused && !covered && !collapsed && !keyboardOpen && !devicesOpen, above);
+
+  const fullWidth = windowWidth - BAR_EDGE * 2 - (BAR_HEIGHT + BAR_GAP) * 2;
   const tabWidth = (fullWidth - PAD * 2) / TABS.length;
 
   const still = useSharedValue(0);
   const k = collapse ?? still;
 
   const activeIndex = TABS.findIndex((t) => t.id === activeTab);
-  const slide = useSharedValue(activeIndex);
+  const slide = useSharedValue(Math.max(activeIndex, 0));
+  const marked = useSharedValue(activeIndex < 0 ? 0 : 1);
   useEffect(() => {
-    slide.value = withSpring(activeIndex, BAR_SPRING);
-  }, [activeIndex, slide]);
+    marked.value = withTiming(activeIndex < 0 ? 0 : 1, { duration: 180 });
+    if (activeIndex >= 0) slide.value = withSpring(activeIndex, BAR_SPRING);
+  }, [activeIndex, slide, marked]);
 
   // The capsule closes ahead of the composer coming down, so they barely cross.
   const capsuleStyle = useAnimatedStyle(() => ({
@@ -102,13 +167,13 @@ export function FloatingBottomNav({
     opacity: interpolate(k.value, [0, 0.34], [1, 0], Extrapolation.CLAMP),
   }));
   const indicatorStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(k.value, [0.2, 0.7], [1, 0], Extrapolation.CLAMP),
+    opacity: marked.value * interpolate(k.value, [0.2, 0.7], [1, 0], Extrapolation.CLAMP),
     width: interpolate(k.value, [0, 0.72], [tabWidth, TAB_HEIGHT], Extrapolation.CLAMP),
     transform: [{ translateX: slide.value * tabWidth }],
   }));
-  const devicesStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(k.value, [0, 0.45], [1, 0], Extrapolation.CLAMP),
-    transform: [{ scale: interpolate(k.value, [0, 0.6], [1, 0.78], Extrapolation.CLAMP) }],
+  // The companion and Devices leave together. Scaled, never faded: Liquid Glass loses its backdrop under an animated opacity.
+  const circleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: interpolate(k.value, [0, 0.5], [1, 0], Extrapolation.CLAMP) }],
   }));
 
   const markEdge = dark ? "#1b1b1f" : "#ffffff";
@@ -157,56 +222,60 @@ export function FloatingBottomNav({
           />
           <Animated.View style={[styles.slot, { left: PAD }, chatStyle]}>{tab(TABS[0])}</Animated.View>
           <Animated.View
-            style={[styles.slot, { left: PAD + tabWidth, width: tabWidth * 2, flexDirection: "row" }, restStyle]}
+            style={[styles.slot, { left: PAD + tabWidth, width: tabWidth }, restStyle]}
             pointerEvents={collapsed ? "none" : "auto"}
             accessibilityElementsHidden={collapsed}
             importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
           >
-            <View style={styles.cell}>{tab(TABS[1])}</View>
-            <View style={styles.cell}>{tab(TABS[2])}</View>
+            {tab(TABS[1])}
           </Animated.View>
         </GlassSurface>
       </Animated.View>
 
-      <Animated.View
-        style={devicesStyle}
-        pointerEvents={collapsed ? "none" : "auto"}
+      <View
+        style={styles.circles}
+        pointerEvents={collapsed ? "none" : "box-none"}
         accessibilityElementsHidden={collapsed}
         importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
       >
-        <Pressable
-          onPress={() => {
-            void Haptics.selectionAsync();
-            onOpenDevices();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={otherDevicesWaiting > 0 ? `Devices, ${otherDevicesWaiting} waiting` : "Devices"}
-          style={({ pressed }) => pressed && styles.pressed}
-        >
-          <GlassSurface radius={RADIUS} shape="circle" interactive style={styles.devices}>
-            <View>
-              <Laptop size={22} color={c.text} strokeWidth={1.8} />
-              <View
-                style={[
-                  styles.liveDot,
-                  {
-                    backgroundColor: isLive ? c.green : connection.kind === "connecting" ? c.amber : c.textMuted,
-                    borderColor: markEdge,
-                  },
-                ]}
-              />
-            </View>
-          </GlassSurface>
-          {/* Sits on the rim, outside the glass, so the circle never clips it */}
-          {otherDevicesWaiting > 0 && (
-            <View style={[styles.badge, { backgroundColor: c.accent, borderColor: c.bg }]}>
-              <Text style={[styles.badgeText, { color: c.accentForeground }]}>
-                {otherDevicesWaiting > 9 ? "9+" : otherDevicesWaiting}
-              </Text>
-            </View>
-          )}
-        </Pressable>
-      </Animated.View>
+        <Animated.View style={circleStyle}>
+          <CompanionButton />
+        </Animated.View>
+        <Animated.View style={circleStyle}>
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              onOpenDevices();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={otherDevicesWaiting > 0 ? `Devices, ${otherDevicesWaiting} waiting` : "Devices"}
+            style={({ pressed }) => pressed && styles.pressed}
+          >
+            <GlassSurface radius={RADIUS} shape="circle" interactive style={styles.circle}>
+              <View>
+                <Laptop size={22} color={c.text} strokeWidth={1.8} />
+                <View
+                  style={[
+                    styles.liveDot,
+                    {
+                      backgroundColor: isLive ? c.green : connection.kind === "connecting" ? c.amber : c.textMuted,
+                      borderColor: markEdge,
+                    },
+                  ]}
+                />
+              </View>
+            </GlassSurface>
+            {/* Sits on the rim, outside the glass, so the circle never clips it */}
+            {otherDevicesWaiting > 0 && (
+              <View style={[styles.badge, { backgroundColor: c.accent, borderColor: c.bg }]}>
+                <Text style={[styles.badgeText, { color: c.accentForeground }]}>
+                  {otherDevicesWaiting > 9 ? "9+" : otherDevicesWaiting}
+                </Text>
+              </View>
+            )}
+          </Pressable>
+        </Animated.View>
+      </View>
     </View>
   );
 }
@@ -236,7 +305,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
   },
   slot: { position: "absolute", top: PAD, height: TAB_HEIGHT },
-  cell: { flex: 1 },
+  circles: { flexDirection: "row", gap: BAR_GAP },
   tab: { flex: 1, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.62 },
   tabDot: {
@@ -248,7 +317,7 @@ const styles = StyleSheet.create({
     borderRadius: 4.5,
     borderWidth: 1.5,
   },
-  devices: { width: BAR_HEIGHT, height: BAR_HEIGHT, alignItems: "center", justifyContent: "center" },
+  circle: { width: BAR_HEIGHT, height: BAR_HEIGHT, alignItems: "center", justifyContent: "center" },
   liveDot: {
     position: "absolute",
     bottom: -1,

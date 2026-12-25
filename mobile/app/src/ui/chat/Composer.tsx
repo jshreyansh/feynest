@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { ArrowUp, Camera, CornerUpLeft, Image as ImageIcon, ImagePlus, ListChecks, MessageSquarePlus, Mic, Plus, Square, X } from "lucide-react-native";
+import { ArrowUp, Camera, CornerUpLeft, Glasses, Image as ImageIcon, ImagePlus, ListChecks, MessageSquarePlus, Mic, Plus, Square, X } from "lucide-react-native";
 import { useEffect, useImperativeHandle, useRef, useState, type ComponentRef, type Ref } from "react";
 import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
@@ -9,6 +9,7 @@ import { MOBILE_LIMITS, type MobileLinkPartnerStatus } from "../../../../../shar
 import { pickPhotos, shrinkPhoto } from "../../chat/photos";
 import { withQuote } from "../../chat/quote";
 import type { OutPicture } from "../../link/macLink";
+import { glassesSetUp, glassesVision, useGlassesState, visionErrorWords } from "../../voice/glassesVision";
 import { BAR_HEIGHT } from "../FloatingBottomNav";
 import { GlassSurface, squircle } from "../Glass";
 import { Pulse } from "../Pulse";
@@ -17,6 +18,7 @@ import { useDictation } from "../useDictation";
 import { AttachmentStage } from "./AttachmentStage";
 import type { CameraShot, ShotResult } from "./CameraDrawer";
 
+const FULL_NOTICE = `You can send up to ${MOBILE_LIMITS.attachmentsPerMessage} photos with one message.`;
 const LINE = 21;
 const MAX_LINES = 5;
 /** Inset of the controls inside the pill, so their circles sit concentric with its corners. */
@@ -156,6 +158,7 @@ export function Composer({
   const [pictures, setPictures] = useState<OutPicture[]>(() => drafts.get(draftKey)?.pictures ?? []);
   const [quote, setQuote] = useState<string | null>(() => drafts.get(draftKey)?.quote ?? null);
   const [busy, setBusy] = useState(false);
+  const glasses = useGlassesState();
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [menuAt, setMenuAt] = useState({ left: 16, bottom: 0 });
   const [previewListening, setPreviewListening] = useState(__DEV__ && devPreviewListening);
@@ -278,7 +281,7 @@ export function Composer({
   const runPhotoPick = (from: "library" | "camera") => {
     setAttachMenuOpen(false);
     if (picturesRef.current.length >= MOBILE_LIMITS.attachmentsPerMessage) {
-      onNotice(`You can send up to ${MOBILE_LIMITS.attachmentsPerMessage} photos with one message.`);
+      onNotice(FULL_NOTICE);
       return;
     }
     if (from === "camera" && onOpenCamera) {
@@ -288,29 +291,51 @@ export function Composer({
     setTimeout(() => void add(from), 120);
   };
 
+  const addShot = async (shot: CameraShot): Promise<ShotResult> => {
+    const now = picturesRef.current;
+    if (now.length >= MOBILE_LIMITS.attachmentsPerMessage) return "full";
+    const used = now.reduce((n, p) => n + p.attachment.data.length, 0);
+    setBusy(true);
+    try {
+      const picture = await shrinkPhoto(shot.uri, shot.width, shot.height, MOBILE_LIMITS.attachmentChars - used);
+      if (!picture) return "too-big";
+      if (picturesRef.current.length >= MOBILE_LIMITS.attachmentsPerMessage) return "full";
+      const next = [...picturesRef.current, picture];
+      picturesRef.current = next;
+      setPictures(next);
+      return "added";
+    } catch {
+      return "failed";
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addFromGlasses = async () => {
+    setAttachMenuOpen(false);
+    if (picturesRef.current.length >= MOBILE_LIMITS.attachmentsPerMessage) {
+      onNotice(FULL_NOTICE);
+      return;
+    }
+    setBusy(true);
+    try {
+      const { picture } = await glassesVision.capture();
+      const got = await addShot(picture);
+      if (got === "full") onNotice(FULL_NOTICE);
+      else if (got === "too-big") onNotice("That photo was too big to send, so I left it out.");
+      else if (got === "failed") onNotice("Couldn't add the photo from your glasses. Try again.");
+    } catch (e) {
+      onNotice(visionErrorWords(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useImperativeHandle(
     ref,
     () => ({
       room: () => MOBILE_LIMITS.attachmentsPerMessage - picturesRef.current.length,
-      addPhoto: async (shot) => {
-        const now = picturesRef.current;
-        if (now.length >= MOBILE_LIMITS.attachmentsPerMessage) return "full";
-        const used = now.reduce((n, p) => n + p.attachment.data.length, 0);
-        setBusy(true);
-        try {
-          const picture = await shrinkPhoto(shot.uri, shot.width, shot.height, MOBILE_LIMITS.attachmentChars - used);
-          if (!picture) return "too-big";
-          if (picturesRef.current.length >= MOBILE_LIMITS.attachmentsPerMessage) return "full";
-          const next = [...picturesRef.current, picture];
-          picturesRef.current = next;
-          setPictures(next);
-          return "added";
-        } catch {
-          return "failed";
-        } finally {
-          setBusy(false);
-        }
-      },
+      addPhoto: addShot,
       openLibrary: () => runPhotoPick("library"),
       closePreview: () => setViewing(null),
     }),
@@ -458,6 +483,17 @@ export function Composer({
               <ImageIcon size={16} color={c.text} strokeWidth={1.95} />
               <Text style={[styles.popoverLabel, { color: c.text }]}>Photos</Text>
             </Pressable>
+
+            {glassesSetUp(glasses) && (
+              <Pressable
+                onPress={() => void addFromGlasses()}
+                style={({ pressed }) => [styles.popoverRow, { opacity: pressed ? 0.68 : 1 }]}
+                accessibilityRole="button"
+              >
+                <Glasses size={16} color={c.text} strokeWidth={1.95} />
+                <Text style={[styles.popoverLabel, { color: c.text }]}>Glasses camera</Text>
+              </Pressable>
+            )}
 
             {(onNewTask || onNewAgent) && (
               <>

@@ -72,6 +72,7 @@ export default function EntryScreen() {
       onSelectThread={(nextId) => router.replace({ pathname: "/chat/[id]", params: { id: nextId } })}
       onOpenSpawn={(wdId) => setSpawnWorkdeskId(wdId)}
       onManageManager={(wdId) => setManageManagerWorkdeskId(wdId)}
+      onOpenArtifacts={(wdId) => setHubState({ workdeskId: wdId, tab: "artifacts" })}
     >
       <View style={[styles.screen, { backgroundColor: c.bg }]}>
         {/* Floating top chrome */}
@@ -156,10 +157,10 @@ export default function EntryScreen() {
       <View style={[styles.bottomNavWrap, { paddingBottom: barBottom(insets.bottom) }]} pointerEvents="box-none">
         <FloatingBottomNav
           activeTab="chat"
+          covered={drawerOpen || !!hubState || !!spawnWorkdeskId || !!manageManagerWorkdeskId}
           onSelectTab={(next) => {
             const wdId = activeWorkdeskId ?? workdesks[0]?.workdeskId;
             if (next === "tasks" && wdId) setHubState({ workdeskId: wdId, tab: "tasks" });
-            else if (next === "artifacts" && wdId) setHubState({ workdeskId: wdId, tab: "artifacts" });
           }}
           onOpenDevices={() => macLink().openDevicesSheet()}
         />

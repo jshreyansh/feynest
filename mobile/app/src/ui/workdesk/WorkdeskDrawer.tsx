@@ -3,19 +3,20 @@ import {
   ChevronDown,
   ChevronRight,
   Crown,
+  Layers,
   MoreHorizontal,
   Plus,
   Search,
 } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Dimensions,
   Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -38,13 +39,13 @@ import { AgentLogo, AgentOrbit, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { DrawerSkeleton } from "../Skeleton";
 import { agentLabel, cleanManagerName, stripMarkdown, useTheme } from "../theme";
+import { artifactsInScope } from "./ScopeBottomSheet";
 import { ThreadActionsSheet, type ThreadActionsTarget } from "./ThreadActionsSheet";
 import { Pill, ThreadPill, ThreadRow } from "./ThreadRow";
 import { WorkdeskCard } from "./WorkdeskCard";
 
-const SCREEN_WIDTH = Dimensions.get("window").width;
-const DRAWER_WIDTH = Math.min(324, Math.round(SCREEN_WIDTH * 0.82));
-const SPRING = { damping: 28, stiffness: 320, mass: 0.9 };
+const DRAWER_EDGE_PX = 48;
+const SPRING = { damping: 28, stiffness: 320, mass: 0.9, overshootClamping: true };
 
 export type WorkdeskHubTab = "tasks" | "artifacts";
 
@@ -58,82 +59,132 @@ export type WorkdeskHubTab = "tasks" | "artifacts";
  */
 export function WorkdeskPushDrawer({
   open,
+  edgeOpenEnabled = true,
   currentTerminalId,
   onOpenChange,
   onSelectThread,
   onOpenSpawn,
   onManageManager,
+  onOpenArtifacts,
   children,
 }: {
   open: boolean;
+  /** Disable left-edge open when a secondary page (Tasks/Artifacts) or overlay owns the left edge. */
+  edgeOpenEnabled?: boolean;
   currentTerminalId: string | null;
   onOpenChange: (next: boolean) => void;
   onSelectThread: (terminalId: string) => void;
   onOpenSpawn: (workdeskId: string) => void;
   onManageManager?: (workdeskId: string) => void;
+  onOpenArtifacts: (workdeskId: string) => void;
   children: React.ReactNode;
 }) {
   const { c, dark } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const drawerWidth = Math.min(324, Math.round(windowWidth * 0.82));
+  const drawerWidthShared = useSharedValue(drawerWidth);
   const progress = useSharedValue(open ? 1 : 0);
+  const targetProgress = useSharedValue(open ? 1 : 0);
   const startProgress = useSharedValue(0);
   const isOpenShared = useSharedValue(open);
+  const gestureOriginX = useSharedValue(0);
+  const drawerPanEnabled = open || edgeOpenEnabled;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
 
   useEffect(() => {
+    drawerWidthShared.value = drawerWidth;
+  }, [drawerWidth, drawerWidthShared]);
+
+  useEffect(() => {
+    const want = open ? 1 : 0;
     isOpenShared.value = open;
     if (open) {
       Keyboard.dismiss();
       macLink().refresh();
     }
-    progress.value = withSpring(open ? 1 : 0, SPRING);
-  }, [open, isOpenShared, progress]);
-
-  const setOpenJS = (next: boolean) => {
-    if (next !== open) {
-      void Haptics.selectionAsync();
-      onOpenChange(next);
+    if (targetProgress.value !== want) {
+      targetProgress.value = want;
+      progress.value = withSpring(want, SPRING);
     }
-  };
+  }, [open, isOpenShared, progress, targetProgress]);
 
-  // Interactive pan gesture: swipe right from left 44px edge to open; swipe left anywhere when open to close.
-  const panGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetX([-16, 16])
-        .failOffsetY([-14, 14])
-        .onStart((e) => {
-          if (!isOpenShared.value && e.x > 44) {
-            startProgress.value = -1;
-            return;
-          }
-          startProgress.value = progress.value;
-        })
-        .onUpdate((e) => {
-          if (startProgress.value < 0) return;
-          const next = startProgress.value + e.translationX / DRAWER_WIDTH;
-          progress.value = Math.max(0, Math.min(1, next));
-        })
-        .onEnd((e) => {
-          if (startProgress.value < 0) return;
-          const shouldOpen =
-            e.velocityX > 420
-              ? true
-              : e.velocityX < -420
-                ? false
-                : progress.value > 0.36;
-          progress.value = withSpring(shouldOpen ? 1 : 0, SPRING);
-          if (shouldOpen !== isOpenShared.value) {
-            isOpenShared.value = shouldOpen;
-            runOnJS(setOpenJS)(shouldOpen);
-          }
-        }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open],
-  );
+  const prepareOpenJS = useCallback(() => {
+    Keyboard.dismiss();
+    macLink().refresh();
+  }, []);
+
+  const setOpenJS = useCallback((next: boolean) => {
+    if (next !== openRef.current) {
+      void Haptics.selectionAsync();
+      onOpenChangeRef.current(next);
+    }
+  }, []);
+
+  // Native UIKit edge hit-test via hitSlop:
+  // - Closed on Chat: hitSlop restricts this recognizer to the leftmost 48px strip at the UIKit
+  //   touch-routing level, so touches > 48px never even reach the drawer (SwipeToQuote on
+  //   messages and FlatList scrolling stay 100% untouched).
+  // - Closed on Tasks / Artifacts / over sheets: natively disabled (`enabled={false}`).
+  // - Open: full-screen leftward pan closes the sidebar cleanly without blocking vertical scroll.
+  const panGesture = useMemo(() => {
+    const g = Gesture.Pan()
+      .enabled(drawerPanEnabled)
+      .failOffsetY([-14, 14])
+      .onStart((e) => {
+        if (!isOpenShared.value) {
+          runOnJS(prepareOpenJS)();
+        }
+        startProgress.value = progress.value;
+        gestureOriginX.value = e.translationX;
+      })
+      .onUpdate((e) => {
+        const width = Math.max(1, drawerWidthShared.value);
+        const next = startProgress.value + (e.translationX - gestureOriginX.value) / width;
+        progress.value = Math.max(0, Math.min(1, next));
+      })
+      .onEnd((e, success) => {
+        const width = Math.max(1, drawerWidthShared.value);
+        const shouldOpen = !success
+          ? isOpenShared.value
+          : e.velocityX > 380
+            ? true
+            : e.velocityX < -380
+              ? false
+              : progress.value > 0.34;
+        const want = shouldOpen ? 1 : 0;
+        const vel = Math.max(-5, Math.min(5, e.velocityX / width));
+        targetProgress.value = want;
+        progress.value = withSpring(want, success ? { ...SPRING, velocity: vel } : SPRING);
+        if (shouldOpen !== isOpenShared.value) {
+          isOpenShared.value = shouldOpen;
+          runOnJS(setOpenJS)(shouldOpen);
+        }
+      });
+
+    if (open) {
+      return g.activeOffsetX(-14).failOffsetX(14);
+    }
+    return g.hitSlop({ left: 0, width: DRAWER_EDGE_PX }).activeOffsetX(14).failOffsetX(-10);
+  }, [
+    drawerPanEnabled,
+    drawerWidthShared,
+    gestureOriginX,
+    isOpenShared,
+    open,
+    prepareOpenJS,
+    progress,
+    setOpenJS,
+    startProgress,
+    targetProgress,
+  ]);
 
   // Main chat container pushes smoothly right and acquires continuous rounded corners like X & Claude Duet.
   const mainStyle = useAnimatedStyle(() => {
     const p = progress.value;
-    const tx = p * DRAWER_WIDTH;
+    const tx = p * drawerWidthShared.value;
     const radius = interpolate(p, [0, 0.25, 1], [0, 18, 28], Extrapolation.CLAMP);
     return {
       transform: [{ translateX: tx }],
@@ -161,7 +212,7 @@ export function WorkdeskPushDrawer({
       <View style={[styles.shell, { backgroundColor: c.drawerBg }]}>
         {/* Underlying Sidebar */}
         <Animated.View
-          style={[styles.sidebarSlot, { width: DRAWER_WIDTH }, sidebarStyle]}
+          style={[styles.sidebarSlot, { width: drawerWidth }, sidebarStyle]}
           pointerEvents={open ? "auto" : "none"}
         >
           <WorkdeskSidebar
@@ -184,6 +235,10 @@ export function WorkdeskPushDrawer({
                   }
                 : undefined
             }
+            onOpenArtifacts={(wdId) => {
+              onOpenChange(false);
+              onOpenArtifacts(wdId);
+            }}
           />
         </Animated.View>
 
@@ -227,6 +282,7 @@ function WorkdeskSidebar({
   onSelectThread,
   onOpenSpawn,
   onManageManager,
+  onOpenArtifacts,
 }: {
   visible: boolean;
   currentTerminalId: string | null;
@@ -234,6 +290,7 @@ function WorkdeskSidebar({
   onSelectThread: (terminalId: string) => void;
   onOpenSpawn: (workdeskId: string) => void;
   onManageManager?: (workdeskId: string) => void;
+  onOpenArtifacts: (workdeskId: string) => void;
 }) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -242,6 +299,7 @@ function WorkdeskSidebar({
   const activeWorkdeskId = useLink((s) => s.activeWorkdeskId);
   const macOnline = useLink((s) => s.macOnline);
   const paired = useLink((s) => s.paired);
+  const artifactCount = useLink((s) => artifactsInScope(s.devices, s.hubScope));
   const inbox = useThreadInbox();
   const now = useNow(visible);
 
@@ -686,7 +744,29 @@ function WorkdeskSidebar({
                 <ChevronRight size={15} color={c.textMuted} />
               </Pressable>
 
-              {/* ── #4 THREADS AND SETTLED FOLD ── */}
+              {/* ── #4 ARTIFACTS: what the agents made, for the same workdesks as the page it opens ── */}
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onOpenArtifacts(activeWorkdesk.workdeskId);
+                }}
+                style={({ pressed }) => [
+                  styles.newThreadRow,
+                  squircle(15),
+                  { backgroundColor: pressed ? c.accentSoft : "transparent" },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={artifactCount > 0 ? `Artifacts, ${artifactCount}` : "Artifacts"}
+              >
+                <View style={[styles.newThreadPlus, squircle(10), { backgroundColor: c.accentSoft }]}>
+                  <Layers size={15} color={c.text} strokeWidth={2} />
+                </View>
+                <Text style={[styles.newThreadTitle, { color: c.text, flex: 1 }]}>Artifacts</Text>
+                {artifactCount > 0 && <Text style={[styles.managerAge, { color: c.textMuted }]}>{artifactCount}</Text>}
+                <ChevronRight size={15} color={c.textMuted} />
+              </Pressable>
+
+              {/* ── #5 THREADS AND SETTLED FOLD ── */}
               {(activeThreads.length > 0 || settledThreads.length > 0) && (
                 <View style={styles.agentsBlock}>
                   <Text style={[styles.sectionLabel, { color: c.textMuted }]}>THREADS</Text>

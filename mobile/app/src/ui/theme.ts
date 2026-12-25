@@ -50,6 +50,10 @@ export const palettes = {
     glassTint: "rgba(255, 255, 255, 0.45)",
     glassTintRed: "rgba(220, 38, 38, 0.10)",
     glassTintAmber: "rgba(9, 9, 11, 0.06)",
+    /** Onboarding: the small label over each headline, and the light behind the glass. */
+    onboardingKicker: "#92600a",
+    onboardingGlowCool: "#8fb0ea",
+    onboardingGlowWarm: "#efc48f",
   },
   dark: {
     bg: "#09090b",
@@ -93,6 +97,10 @@ export const palettes = {
     glassTint: "rgba(24, 24, 27, 0.42)",
     glassTintRed: "rgba(248, 113, 113, 0.14)",
     glassTintAmber: "rgba(255, 255, 255, 0.10)",
+    /** Onboarding: the small label over each headline, and the light behind the glass. */
+    onboardingKicker: "#e8b455",
+    onboardingGlowCool: "#5f7fd0",
+    onboardingGlowWarm: "#b98a4e",
   },
 } as const;
 
@@ -129,8 +137,9 @@ export const type = {
   mono: "Menlo",
 } as const;
 
-/** A `#rrggbb` palette color at `opacity` (0–1). */
+/** A `#rrggbb` palette color at `opacity` (0–1). Safe on the Reanimated UI thread. */
 export function alpha(hex: string, opacity: number): string {
+  "worklet";
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${opacity})`;
 }

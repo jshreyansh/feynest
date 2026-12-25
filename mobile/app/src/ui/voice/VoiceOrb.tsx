@@ -4,7 +4,8 @@ import { StyleSheet, View } from "react-native";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import type { OrbState } from "../../voice/stageState";
 import type { OrbPalette, Palette } from "../theme";
-import { Aura, Ball, Cloud, CORE, GlassDome, huesOf, SteadyRing, Temperature, useLight, useVoiceLevel } from "./CompanionLight";
+import { circle } from "../Glass";
+import { Aura, Ball, Cloud, CORE, GlassDome, huesOf, SteadyRing, useLight, useVoiceLevel } from "./CompanionLight";
 
 /** Room around a cloud's drawing, so it's never cut where it's still visible. */
 const CLOUD_BOX = 1.6;
@@ -14,9 +15,24 @@ const CLOUD_BOX = 1.6;
  * on the UI thread by the voice. Its palette never changes with the state:
  * light gathers in when it listens, goes round when it thinks, pushes out when
  * it talks, and holds still under one ring when it waits for your word.
+ * `seamless` gives it no rim, so it comes out of the dark it's on.
  */
-export function VoiceOrb({ state, size, palette, c }: { state: OrbState; size: number; palette: OrbPalette; c: Palette }) {
-  const light = useLight(state);
+export function VoiceOrb({
+  state,
+  size,
+  palette,
+  c,
+  seamless,
+  level: externalLevel,
+}: {
+  state: OrbState;
+  size: number;
+  palette: OrbPalette;
+  c: Palette;
+  seamless?: boolean;
+  level?: SharedValue<number>;
+}) {
+  const light = useLight(state, externalLevel);
   const { level, reach, lift, glow, breath, swirlA, swirlB, swirlC } = light;
   const hues = huesOf(state, palette, c);
   const core = size * CORE;
@@ -34,8 +50,8 @@ export function VoiceOrb({ state, size, palette, c }: { state: OrbState; size: n
 
   return (
     <View style={[styles.orb, { width: size, height: size }]} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Aura size={size} light={light} hues={hues} />
-      <Ball size={core} light={light} c={c}>
+      {!seamless && <Aura size={size} light={light} hues={hues} />}
+      <Ball size={core} light={light} seamless={seamless} c={c}>
         <Animated.View style={[styles.layer, styles.middle, { width: box, height: box }, cloudA]}>
           <Cloud box={box} d={core * 1.02} dx={core * 0.2} color={hues.main} />
         </Animated.View>
@@ -46,15 +62,15 @@ export function VoiceOrb({ state, size, palette, c }: { state: OrbState; size: n
           <Cloud box={box} d={core * 0.74} dx={-core * 0.18} dy={-core * 0.16} color={hues.highlight} />
         </Animated.View>
 
-        <BlurView intensity={28} tint="dark" style={StyleSheet.absoluteFill} />
+        <BlurView intensity={28} tint="dark" style={[StyleSheet.absoluteFill, circle(core), styles.blur]} />
 
         {/* The light at its heart, over the blur so it stays bright. */}
         <Animated.View style={[styles.layer, styles.middle, { width: core, height: core }, heart]}>
           <Cloud box={core} d={core * 0.72} color={hues.main} />
         </Animated.View>
-        <Temperature size={core} light={light} c={c} />
-        <GlassDome size={core} hues={hues} quiet={quiet} c={c} />
+        <GlassDome size={core} hues={hues} quiet={quiet} seamless={seamless} c={c} />
       </Ball>
+      {seamless && <Aura size={size} light={light} hues={hues} over />}
       <SteadyRing size={size} shown={state === "confirming"} color={hues.highlight} />
       {quiet && <MicOff size={size * 0.32} color={c.text} />}
       {state === "confirming" && <ShieldCheck size={size * 0.36} color={c.text} />}
@@ -84,5 +100,6 @@ const styles = StyleSheet.create({
   layer: { position: "absolute" },
   middle: { alignItems: "center", justifyContent: "center" },
   wave: { flexDirection: "row", alignItems: "center", gap: 2.5, height: 18 },
+  blur: { overflow: "hidden" },
   bar: { width: 3, height: 18, borderRadius: 1.5 },
 });

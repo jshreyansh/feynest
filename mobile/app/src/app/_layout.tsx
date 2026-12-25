@@ -14,6 +14,7 @@ import { DevicesSheet } from "../ui/workdesk/DevicesSheet";
 import { GlassesHost } from "../ui/voice/GlassesHost";
 import { useTheme } from "../ui/theme";
 import { startUpdatesAutoCheck } from "../updates";
+import { startWatchBridge } from "../watch";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: true }),
@@ -33,6 +34,15 @@ async function registerPush(): Promise<void> {
 
 export default function Root() {
   const { c, dark } = useTheme();
+  useEffect(() => {
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void startWatchBridge(console.warn).then((cleanup) => {
+      if (disposed) cleanup();
+      else stop = cleanup;
+    }).catch(console.warn);
+    return () => { disposed = true; stop?.(); };
+  }, []);
   useEffect(() => {
     const stopUpdates = startUpdatesAutoCheck();
     const link = macLink();
@@ -117,11 +127,11 @@ export default function Root() {
               contentStyle: { backgroundColor: c.bg },
             }}
           >
-            <Stack.Screen name="index" />
+            <Stack.Screen name="index" options={{ gestureEnabled: false }} />
             <Stack.Screen name="pair" options={{ presentation: "modal" }} />
             <Stack.Screen name="settings" options={{ presentation: "modal" }} />
             <Stack.Screen name="concierge" options={{ presentation: "modal" }} />
-            <Stack.Screen name="chat/[id]" />
+            <Stack.Screen name="chat/[id]" options={{ gestureEnabled: false }} />
           </Stack>
           <UpdateToast />
           <DevicesSheet />

@@ -4,9 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,7 +12,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type {
   MobileLinkPartnerStatus,
   MobileSpawnableAgent,
@@ -28,7 +24,8 @@ import { isWorking } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
 import { AgentLogo, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
-import { agentLabel, cleanManagerName, type, useTheme } from "../theme";
+import { LiquidBottomSheet } from "../LiquidBottomSheet";
+import { agentLabel, alpha, cleanManagerName, type, useTheme } from "../theme";
 
 const AGENTS: Array<{ id: MobileSpawnableAgent; label: string; tagline: string }> = [
   { id: "claude", label: "Claude", tagline: "Deep planning & review" },
@@ -58,8 +55,8 @@ export function ManageManagerSheet({
   onRemoved?: () => void;
 }) {
   const { c, dark } = useTheme();
-  const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
+  const glassTile = alpha(c.accent, dark ? 0.07 : 0.05);
   const workdesk = useLink((s) => s.workdesks.find((w) => w.workdeskId === workdeskId));
   const macOnline = useLink((s) => s.macOnline);
   const linkBucket = useLink((s) => (workdeskId ? s.linksByWorkdesk[workdeskId] : undefined));
@@ -170,22 +167,15 @@ export function ManageManagerSheet({
   };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
-          style={[
-            styles.sheet,
-            squircle(28),
-            {
-              backgroundColor: dark ? "#121214" : "#ffffff",
-              borderColor: c.border,
-              paddingBottom: Math.max(insets.bottom, 18),
-            },
-          ]}
-        >
-          <View style={[styles.grabber, { backgroundColor: c.textFaint }]} />
-          <View style={styles.header}>
+    <LiquidBottomSheet
+      visible={visible}
+      onClose={onClose}
+      keyboardAvoiding
+      maxHeightRatio={0.86}
+      accessibilityLabel="Close workdesk manager"
+      contentStyle={styles.sheetBody}
+    >
+      <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.title, { color: c.text }]}>
                 {currentManager ? "Workdesk Manager" : "Assign Manager"}
@@ -254,12 +244,12 @@ export function ManageManagerSheet({
               <>
                 {/* Current Manager Hero Card */}
                 {currentManager && (
-                  <View style={[styles.currentCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+                  <View style={[styles.currentCard, squircle(18), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>
                     <View style={styles.currentTop}>
                       <ManagerMark
                         agent={currentManager.agent}
                         size={32}
-                        ringColor={dark ? "#18181b" : "#ffffff"}
+                        ringColor={c.surfaceElevated}
                       />
                       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                         <Text style={[styles.currentName, { color: c.text }]} numberOfLines={1}>
@@ -333,7 +323,7 @@ export function ManageManagerSheet({
                     <Text style={[styles.label, { color: c.textMuted }]}>
                       {currentManager ? "REASSIGN TO AN AGENT HERE" : "CHOOSE AN AGENT HERE"}
                     </Text>
-                    <View style={[styles.groupCard, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+                    <View style={[styles.groupCard, squircle(16), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>
                       {candidates.map((cand, idx) => {
                         const isThisBusy = busyKey === `seat:${cand.terminalId}`;
                         return (
@@ -393,7 +383,7 @@ export function ManageManagerSheet({
                             styles.agentTile,
                             squircle(16),
                             {
-                              backgroundColor: selected ? c.accentSoft : c.surface,
+                              backgroundColor: selected ? c.accentSoft : glassTile,
                               borderColor: selected ? c.text : c.borderSubtle,
                               opacity: pressed ? 0.8 : 1,
                             },
@@ -429,7 +419,7 @@ export function ManageManagerSheet({
                                 styles.folderPill,
                                 squircle(12),
                                 {
-                                  backgroundColor: selected ? c.accentSoft : c.surface,
+                                  backgroundColor: selected ? c.accentSoft : glassTile,
                                   borderColor: selected ? c.text : c.borderSubtle,
                                 },
                               ]}
@@ -456,7 +446,7 @@ export function ManageManagerSheet({
                     placeholder="Manager name (optional)"
                     placeholderTextColor={c.textMuted}
                     maxLength={60}
-                    style={[styles.input, squircle(14), { backgroundColor: c.surface, borderColor: c.borderSubtle, color: c.text }]}
+                    style={[styles.input, squircle(14), { backgroundColor: glassTile, borderColor: c.borderSubtle, color: c.text }]}
                   />
 
                   {workdesk.folders.length === 0 && (
@@ -504,9 +494,7 @@ export function ManageManagerSheet({
               )}
             </Pressable>
           )}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </LiquidBottomSheet>
   );
 }
 
@@ -1110,9 +1098,7 @@ const styles = StyleSheet.create({
   segmentText: { fontSize: 12.5, fontWeight: "600", letterSpacing: -0.1 },
   unlinkBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 11 },
   messageWho: { fontSize: 13, fontWeight: "600" },
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.5)" },
-  sheet: { paddingHorizontal: 18, paddingTop: 10, gap: 12, borderTopWidth: StyleSheet.hairlineWidth },
-  grabber: { width: 38, height: 4.5, borderRadius: 2.5, alignSelf: "center", opacity: 0.45 },
+  sheetBody: { gap: 12 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   title: { fontSize: 20, fontWeight: "700", letterSpacing: -0.35 },
   sub: { fontSize: 12.5, fontWeight: "500" },

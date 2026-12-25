@@ -1,0 +1,11 @@
+import {execFileSync,spawnSync} from 'node:child_process';
+import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';
+const root=fileURLToPath(new URL('../',import.meta.url));const pods=process.argv[2];
+if(!pods)throw new Error('Usage: node scripts/check-swift.mjs /path/to/a/prebuilt/ios/Pods');
+const sdk=execFileSync('xcrun',['--sdk','iphonesimulator','--show-sdk-path'],{encoding:'utf8'}).trim();
+const args=['swiftc','-typecheck','-swift-version','5','-target','arm64-apple-ios16.4-simulator','-sdk',sdk,'-module-cache-path','/tmp/swift-mc'];
+const frameworks=[path.join(pods,'ExpoModulesCore/ExpoModulesCore.xcframework/ios-arm64_x86_64-simulator'),path.resolve(pods,'../../node_modules/expo-modules-jsi/apple/Products/ExpoModulesJSI.xcframework/ios-arm64_x86_64-simulator'),path.join(pods,'React-Core-prebuilt/React.xcframework/ios-arm64_x86_64-simulator'),path.join(pods,'ReactNativeDependencies/ReactNativeDependencies.xcframework/ios-arm64_x86_64-simulator'),path.join(pods,'hermes-engine/destroot/Library/Frameworks/universal/hermes.xcframework/ios-arm64_x86_64-simulator')];
+for(const f of frameworks)if(fs.existsSync(f))args.push('-F',f);
+args.push('-I',path.join(pods,'Headers/Public'),'-Xcc','-fmodule-map-file='+path.join(pods,'React-Core-prebuilt/Headers/module.modulemap'));
+for(const name of fs.readdirSync(path.join(root,'ios')).filter(n=>n.endsWith('.swift')))args.push(path.join(root,'ios',name));
+const result=spawnSync('xcrun',args,{encoding:'utf8'});process.stdout.write(result.stdout??'');process.stderr.write(result.stderr??'');if(result.status!==0)process.exit(result.status??1);console.log('PASS: all four Swift files typechecked against real ExpoModulesCore + arm64 iOS simulator SDK');

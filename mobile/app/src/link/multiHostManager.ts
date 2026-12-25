@@ -15,6 +15,7 @@ import type {
   Via,
 } from "../../../../shared/mobile-protocol";
 import { displayDeviceName, readDeviceRegistry, writeDeviceRegistry, type DeviceEntry, type DeviceRegistry } from "./hostRegistry";
+import { buildDevPreviewState } from "./devPreview";
 import { MacLink, type ChatView, type Connection, type LinkState, type MacLinkDeps, type OutPicture } from "./macLink";
 
 export interface DeviceSummary {
@@ -49,6 +50,8 @@ export interface MultiLinkState extends LinkState {
   devices: readonly DeviceSummary[];
   activeDeviceId: string | null;
   activeDevice: DeviceSummary | null;
+  /** True when browsing the built-in interactive Sample Workdesk without a paired Mac. */
+  demoMode?: boolean;
   /** Shared modal state so bottom nav Devices, Sidebar footer, and Settings open the same Devices sheet. */
   devicesSheetOpen: boolean;
   /** Hierarchical Device -> Workdesk scope map keyed by `${macId}::${workdeskId}`. */
@@ -106,10 +109,13 @@ export class MultiHostManager {
   private readonly sessions = new Map<string, { link: MacLink; unsub: () => void }>();
   private readonly listeners = new Set<() => void>();
   private pushToken: { token: string; sandbox: boolean } | null = null;
+  private voipToken: { token: string | null; sandbox: boolean } | null = null;
   private devicesSheetOpen = false;
   private hubScope: Record<string, boolean> = {};
   private hubScopeUserEdited = false;
   private devOverride: Partial<MultiLinkState> | null = null;
+  private demoState: LinkState | null = null;
+  private demoSeq = 0;
   private cachedState: MultiLinkState;
   private readonly now: () => number;
 
@@ -216,6 +222,7 @@ export class MultiHostManager {
     if (this.pushToken) {
       link.setPushToken(this.pushToken.token, this.pushToken.sandbox);
     }
+    if (this.voipToken) link.setVoipToken(this.voipToken.token, this.voipToken.sandbox);
     const unsub = link.subscribe(() => {
       this.syncDefaultScope();
       this.emit();
@@ -238,6 +245,46 @@ export class MultiHostManager {
   }
 
   private computeState(): MultiLinkState {
+    if (this.demoState) {
+      const s = this.demoState;
+      const macId = s.paired?.macId ?? "demo-mac";
+      const waitingCount = s.workdesks.reduce((sum, wd) => sum + wd.openAsks + wd.taskCounts.needs, 0) || s.asks.length;
+      const demoDevice: DeviceSummary = {
+        macId,
+        macName: s.paired?.macName ?? "Sample Mac Studio",
+        displayName: s.paired?.macName ?? "Sample Mac Studio",
+        roomId: s.paired?.roomId ?? "demo-room",
+        relayUrl: s.paired?.relayUrl ?? "",
+        alertsEnabled: true,
+        addedAt: new Date(this.now()).toISOString(),
+        online: true,
+        connection: { kind: "live" },
+        workdesksLoaded: true,
+        workdesks: s.workdesks,
+        asks: s.asks,
+        waitingCount,
+        tasksByWorkdesk: s.tasksByWorkdesk,
+        artifactsByWorkdesk: s.artifactsByWorkdesk,
+        taskDetails: s.taskDetails,
+        artifactPreviews: s.artifactPreviews,
+        linksByWorkdesk: s.linksByWorkdesk,
+        schedulesByWorkdesk: s.schedulesByWorkdesk,
+        scheduleDetails: s.scheduleDetails,
+        scheduleLogs: s.scheduleLogs,
+      };
+      const state: MultiLinkState = {
+        ...s,
+        devices: [demoDevice],
+        activeDeviceId: macId,
+        activeDevice: demoDevice,
+        demoMode: true,
+        devicesSheetOpen: this.devicesSheetOpen,
+        hubScope: this.hubScope,
+        otherDevicesWaiting: 0,
+      };
+      return this.devOverride ? { ...state, ...this.devOverride } : state;
+    }
+
     const devices: DeviceSummary[] = this.registry.devices.map((entry) => {
       const s = this.sessions.get(entry.macId)?.link.getState() ?? EMPTY_LINK_STATE;
       const waitingCount = s.workdesks.reduce((sum, wd) => sum + wd.openAsks + wd.taskCounts.needs, 0) || s.asks.length;
@@ -288,11 +335,34 @@ export class MultiHostManager {
       devices,
       activeDeviceId: activeId,
       activeDevice,
+      demoMode: false,
       devicesSheetOpen: this.devicesSheetOpen,
       hubScope: this.hubScope,
       otherDevicesWaiting,
     };
     return this.devOverride ? { ...state, ...this.devOverride } : state;
+  }
+
+  /** Opens the interactive Sample Workdesk so anyone (including App Review) can explore without a paired Mac. */
+  enterDemoMode(): void {
+    const preview = buildDevPreviewState();
+    this.demoState = { ...EMPTY_LINK_STATE, ...preview };
+    const macId = this.demoState.paired?.macId ?? "demo-mac";
+    const wdId = this.demoState.activeWorkdeskId ?? this.demoState.workdesks[0]?.workdeskId ?? "w1";
+    this.hubScope = { [scopeKey(macId, wdId)]: true };
+    this.hubScopeUserEdited = false;
+    this.emit();
+  }
+
+  /** Leaves Sample Workdesk mode and returns to normal paired state. */
+  exitDemoMode(): void {
+    if (!this.demoState) return;
+    this.demoState = null;
+    this.devicesSheetOpen = false;
+    this.hubScope = {};
+    this.hubScopeUserEdited = false;
+    this.syncDefaultScope();
+    this.emit();
   }
 
   activeLink(): MacLink | null {
@@ -301,6 +371,9 @@ export class MultiHostManager {
   }
 
   linkFor(macId: string): MacLink | null {
+    if (this.demoState && macId === (this.demoState.paired?.macId ?? "demo-mac")) {
+      return this as unknown as MacLink;
+    }
     return this.sessions.get(macId)?.link ?? null;
   }
 
@@ -383,6 +456,7 @@ export class MultiHostManager {
       initialAlertsEnabled: invite.channel !== "dev",
     });
     if (this.pushToken) temp.setPushToken(this.pushToken.token, this.pushToken.sandbox);
+    if (this.voipToken) temp.setVoipToken(this.voipToken.token, this.voipToken.sandbox);
 
     try {
       await temp.pair(invite);
@@ -464,6 +538,7 @@ export class MultiHostManager {
       this.emit();
     });
     this.sessions.set(entry.macId, { link: temp, unsub });
+    this.demoState = null;
     this.hubScopeUserEdited = false;
     this.syncDefaultScope();
     this.emit();
@@ -471,6 +546,10 @@ export class MultiHostManager {
 
   /** Clean two-sided disconnect for one Mac, leaving other paired Macs untouched. */
   async disconnectDevice(macId: string): Promise<void> {
+    if (this.demoState && macId === (this.demoState.paired?.macId ?? "demo-mac")) {
+      this.exitDemoMode();
+      return;
+    }
     const entry = this.sessions.get(macId);
     if (entry) {
       entry.unsub();
@@ -605,17 +684,36 @@ export class MultiHostManager {
     }
   }
 
+  /** Where a call reaches this phone while it's locked, for every paired Mac. Null stops the ringing. */
+  setVoipToken(token: string | null, sandbox: boolean): void {
+    this.voipToken = { token, sandbox };
+    for (const { link } of this.sessions.values()) link.setVoipToken(token, sandbox);
+  }
+
   // ── Active-device delegators (100% MacLink-compatible API) ───
 
   chat(terminalId: string): ChatView {
+    if (this.demoState) {
+      return this.demoState.chats[terminalId] ?? { messages: [], running: false, asks: [], activity: null, pending: [], loaded: true };
+    }
     return this.activeLink()?.chat(terminalId) ?? { messages: [], running: false, asks: [], activity: null, pending: [], loaded: false };
   }
 
   showNotice(words: string): void {
+    if (this.demoState) {
+      this.demoState = { ...this.demoState, notice: words };
+      this.emit();
+      return;
+    }
     this.activeLink()?.showNotice(words);
   }
 
   clearNotice(): void {
+    if (this.demoState) {
+      this.demoState = { ...this.demoState, notice: null };
+      this.emit();
+      return;
+    }
     this.activeLink()?.clearNotice();
   }
 
@@ -625,6 +723,17 @@ export class MultiHostManager {
   }
 
   selectWorkdesk(workdeskId: string): void {
+    if (this.demoState) {
+      const macId = this.demoState.paired?.macId ?? "demo-mac";
+      this.demoState = {
+        ...this.demoState,
+        activeWorkdeskId: workdeskId,
+        workdesks: this.demoState.workdesks.map((w) => ({ ...w, active: w.workdeskId === workdeskId })),
+      };
+      if (!this.hubScopeUserEdited) this.hubScope = { [scopeKey(macId, workdeskId)]: true };
+      this.emit();
+      return;
+    }
     this.activeLink()?.selectWorkdesk(workdeskId);
     if (!this.hubScopeUserEdited && this.registry.activeDeviceId) {
       this.hubScope = { [scopeKey(this.registry.activeDeviceId, workdeskId)]: true };
@@ -633,6 +742,11 @@ export class MultiHostManager {
   }
 
   setActiveChat(terminalId: string | null): void {
+    if (this.demoState) {
+      this.demoState = { ...this.demoState, lastChatId: terminalId };
+      this.emit();
+      return;
+    }
     this.activeLink()?.setActiveChat(terminalId);
   }
 
@@ -649,22 +763,93 @@ export class MultiHostManager {
   }
 
   createTask(workdeskId: string, title: string, body?: string, macId?: string): boolean {
+    if (this.demoState) {
+      const id = `demo-t-${++this.demoSeq}`;
+      const bucket = this.demoState.tasksByWorkdesk[workdeskId] ?? { loaded: true, items: [] };
+      const item: MobileTaskSummary = {
+        id,
+        n: 130 + this.demoSeq,
+        workdeskId,
+        title: title.trim() || "New task",
+        ...(body?.trim() ? { bodyPreview: body.trim() } : {}),
+        column: "next",
+        priority: "medium",
+        kind: "build",
+        partsDone: 0,
+        partsTotal: 1,
+        doneWhenTotal: 1,
+        doneWhenChecked: 0,
+        openRequests: 0,
+        activeAgents: [],
+        updatedAt: new Date(this.now()).toISOString(),
+      };
+      this.demoState = {
+        ...this.demoState,
+        tasksByWorkdesk: { ...this.demoState.tasksByWorkdesk, [workdeskId]: { loaded: true, items: [item, ...bucket.items] } },
+      };
+      this.emit();
+      return true;
+    }
     return (macId ? this.linkFor(macId) : this.activeLink())?.createTask(workdeskId, title, body) ?? false;
   }
 
   startTask(workdeskId: string, taskId: string, terminalId?: string, macId?: string): boolean {
+    if (this.demoState) {
+      const bucket = this.demoState.tasksByWorkdesk[workdeskId];
+      if (!bucket) return false;
+      const items = bucket.items.map((t) => (t.id === taskId ? { ...t, column: "working" as const, statusSummary: "Sample agent started working", updatedAt: new Date(this.now()).toISOString() } : t));
+      this.demoState = { ...this.demoState, tasksByWorkdesk: { ...this.demoState.tasksByWorkdesk, [workdeskId]: { ...bucket, items } } };
+      this.emit();
+      return true;
+    }
     return (macId ? this.linkFor(macId) : this.activeLink())?.startTask(workdeskId, taskId, terminalId) ?? false;
   }
 
   replyTask(workdeskId: string, taskId: string, text: string, via: Via = "typed", macId?: string): boolean {
+    if (this.demoState) {
+      const key = `${workdeskId}|${taskId}`;
+      const detail = this.demoState.taskDetails[key];
+      if (detail?.task) {
+        const msg = { id: `dm-${++this.demoSeq}`, byName: "You", text, at: new Date(this.now()).toISOString() };
+        this.demoState = {
+          ...this.demoState,
+          taskDetails: { ...this.demoState.taskDetails, [key]: { ...detail, task: { ...detail.task, messages: [...detail.task.messages, msg] } } },
+        };
+        this.emit();
+      }
+      return true;
+    }
     return (macId ? this.linkFor(macId) : this.activeLink())?.replyTask(workdeskId, taskId, text, via) ?? false;
   }
 
   answerTaskRequest(workdeskId: string, taskId: string, requestId: string, text: string, via: Via = "tap", macId?: string): void {
+    if (this.demoState) {
+      const key = `${workdeskId}|${taskId}`;
+      const detail = this.demoState.taskDetails[key];
+      if (detail?.task) {
+        this.demoState = {
+          ...this.demoState,
+          taskDetails: {
+            ...this.demoState.taskDetails,
+            [key]: { ...detail, task: { ...detail.task, requests: detail.task.requests.filter((r) => r.id !== requestId) } },
+          },
+        };
+        this.emit();
+      }
+      return;
+    }
     (macId ? this.linkFor(macId) : this.activeLink())?.answerTaskRequest(workdeskId, taskId, requestId, text, via);
   }
 
   completeTask(workdeskId: string, taskId: string, done: boolean, macId?: string): boolean {
+    if (this.demoState) {
+      const bucket = this.demoState.tasksByWorkdesk[workdeskId];
+      if (!bucket) return false;
+      const items = bucket.items.map((t) => (t.id === taskId ? { ...t, column: (done ? "done" : "next") as "done" | "next", updatedAt: new Date(this.now()).toISOString() } : t));
+      this.demoState = { ...this.demoState, tasksByWorkdesk: { ...this.demoState.tasksByWorkdesk, [workdeskId]: { ...bucket, items } } };
+      this.emit();
+      return true;
+    }
     return (macId ? this.linkFor(macId) : this.activeLink())?.completeTask(workdeskId, taskId, done) ?? false;
   }
 
@@ -756,6 +941,39 @@ export class MultiHostManager {
   }
 
   spawnAgent(opts: { workdeskId: string; folderId: string; agent: MobileSpawnableAgent; name?: string; prompt?: string }): Promise<MobileThread> {
+    if (this.demoState) {
+      const wd = this.demoState.workdesks.find((w) => w.workdeskId === opts.workdeskId) ?? this.demoState.workdesks[0];
+      const terminalId = `demo-agent-${++this.demoSeq}`;
+      const thread: MobileThread = {
+        terminalId,
+        workdeskId: wd?.workdeskId ?? opts.workdeskId,
+        workdeskName: wd?.name ?? "Studio App",
+        folderId: opts.folderId,
+        folderName: wd?.folders.find((f) => f.folderId === opts.folderId)?.projectName ?? "studio-app",
+        name: opts.name?.trim() || `${opts.agent[0].toUpperCase()}${opts.agent.slice(1)} Worker`,
+        agent: opts.agent,
+        isManager: false,
+        chat: true,
+        running: true,
+        busy: false,
+        openAsks: 0,
+        lastReply: opts.prompt?.trim() ? "Got it — running in Sample Workdesk preview." : "Ready in Sample Workdesk.",
+        lastAt: new Date(this.now()).toISOString(),
+      };
+      const initMsgs = opts.prompt?.trim()
+        ? [
+            { role: "user" as const, id: `du-${++this.demoSeq}`, text: opts.prompt.trim(), at: new Date(this.now()).toISOString() },
+            { role: "assistant" as const, id: `da-${++this.demoSeq}`, done: true, outcome: "success" as const, parts: [{ type: "text" as const, key: `dt-${this.demoSeq}`, done: true, text: "Received in **Sample Workdesk** mode. Pair your Mac in Settings to run real local agents on your repositories." }] },
+          ]
+        : [];
+      this.demoState = {
+        ...this.demoState,
+        workdesks: this.demoState.workdesks.map((w) => (w.workdeskId === thread.workdeskId ? { ...w, threads: [...w.threads, thread] } : w)),
+        chats: { ...this.demoState.chats, [terminalId]: { messages: initMsgs, running: false, asks: [], activity: null, pending: [], loaded: true } },
+      };
+      this.emit();
+      return Promise.resolve(thread);
+    }
     const link = this.activeLink();
     if (!link) return Promise.reject(new Error("No paired Mac is active."));
     return link.spawnAgent(opts);
@@ -784,6 +1002,45 @@ export class MultiHostManager {
   }
 
   say(terminalId: string, text: string, via: Via, pictures: readonly OutPicture[] = []): boolean {
+    if (this.demoState) {
+      const trimmed = text.trim();
+      if (!trimmed && pictures.length === 0) return false;
+      const cur = this.demoState.chats[terminalId] ?? { messages: [], running: false, asks: [], activity: null, pending: [], loaded: true };
+      const nowIso = new Date(this.now()).toISOString();
+      const uId = `demo-u-${++this.demoSeq}`;
+      const aId = `demo-a-${++this.demoSeq}`;
+      const userMsg = { role: "user" as const, id: uId, text: trimmed || "(Photo attached)", at: nowIso };
+      const replyMsg = {
+        role: "assistant" as const,
+        id: aId,
+        done: true,
+        outcome: "success" as const,
+        parts: [
+          {
+            type: "text" as const,
+            key: `demo-t-${this.demoSeq}`,
+            done: true,
+            text: `Got it: "${trimmed.slice(0, 120)}". This is an interactive **Sample Workdesk** preview — connect your Mac in **Settings** to send live prompts to your real local agents.`,
+          },
+        ],
+      };
+      this.demoState = {
+        ...this.demoState,
+        chats: { ...this.demoState.chats, [terminalId]: { ...cur, messages: [...cur.messages, userMsg] } },
+      };
+      this.emit();
+      setTimeout(() => {
+        if (!this.demoState) return;
+        const latest = this.demoState.chats[terminalId];
+        if (!latest) return;
+        this.demoState = {
+          ...this.demoState,
+          chats: { ...this.demoState.chats, [terminalId]: { ...latest, messages: [...latest.messages, replyMsg] } },
+        };
+        this.emit();
+      }, 420);
+      return true;
+    }
     return this.activeLink()?.say(terminalId, text, via, pictures) ?? false;
   }
 
@@ -803,12 +1060,54 @@ export class MultiHostManager {
     this.activeLink()?.stop(terminalId);
   }
 
+  private resolveDemoAsk(ask: MobileAsk, summary: string): void {
+    if (!this.demoState) return;
+    const nextAsks = this.demoState.asks.filter((a) => a.requestId !== ask.requestId);
+    const cur = this.demoState.chats[ask.terminalId];
+    const nextChat = cur
+      ? {
+          ...cur,
+          running: false,
+          asks: cur.asks.filter((a) => a.requestId !== ask.requestId),
+          messages: [
+            ...cur.messages,
+            {
+              role: "assistant" as const,
+              id: `demo-ask-${++this.demoSeq}`,
+              done: true,
+              outcome: "success" as const,
+              parts: [{ type: "text" as const, key: `demo-ask-t-${this.demoSeq}`, done: true, text: summary }],
+            },
+          ],
+        }
+      : undefined;
+    this.demoState = {
+      ...this.demoState,
+      asks: nextAsks,
+      workdesks: this.demoState.workdesks.map((w) => ({
+        ...w,
+        openAsks: nextAsks.filter((a) => w.threads.some((t) => t.terminalId === a.terminalId)).length,
+        threads: w.threads.map((t) => (t.terminalId === ask.terminalId ? { ...t, openAsks: Math.max(0, t.openAsks - 1), busy: false } : t)),
+      })),
+      ...(nextChat ? { chats: { ...this.demoState.chats, [ask.terminalId]: nextChat } } : {}),
+    };
+    this.emit();
+  }
+
   deny(ask: MobileApprovalAsk, via: Via): void {
+    if (this.demoState) {
+      this.resolveDemoAsk(ask, `Permission denied in Sample Workdesk (\`${ask.toolName}\`).`);
+      return;
+    }
     this.activeLink()?.deny(ask, via);
   }
 
-  allowByTap(ask: MobileApprovalAsk): Promise<void> {
-    return this.activeLink()?.allowByTap(ask) ?? Promise.resolve();
+  allowByTap(ask: MobileApprovalAsk): Promise<boolean> {
+    if (this.demoState) {
+      this.resolveDemoAsk(ask, `Approved once in Sample Workdesk (\`${ask.readBack}\`). When paired to a real Mac, risky actions confirm with Face ID.`);
+      return Promise.resolve(true);
+    }
+    return this.activeLink()?.allowByTap(ask) ?? Promise.resolve(false);
   }
 
   prepareVoiceAllow(ask: MobileApprovalAsk): Promise<{ readBack: string; token: string }> {
@@ -822,6 +1121,11 @@ export class MultiHostManager {
   }
 
   answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via): void {
+    if (this.demoState) {
+      const chosen = answers ? Object.values(answers).flat().join(", ") : "Dismissed";
+      this.resolveDemoAsk(ask, `Recorded your sample answer: **${chosen || "Confirmed"}**.`);
+      return;
+    }
     this.activeLink()?.answer(ask, answers, via);
   }
 

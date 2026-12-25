@@ -1,23 +1,57 @@
+import { requireOptionalNativeModule } from "expo";
 import * as Haptics from "expo-haptics";
 import { AppState, type NativeEventSubscription } from "react-native";
 import { useSyncExternalStore } from "react";
 import { router } from "expo-router";
 import { MOBILE_LIMITS, type MobileApprovalAsk, type MobileAsk, type MobileQuestionAsk } from "../../../../shared/mobile-protocol";
+import { shrinkPhoto } from "../chat/photos";
+import { NewsQueue } from "./announcements";
+import { askOpening, holdingLine, incomingDirective, openRequest, resumeHistory, resumeNote } from "./briefs";
 import { macLink } from "../link/app";
 import type { MultiLinkState } from "../link/multiHostManager";
 import { RISK_LABEL } from "../link/words";
 import { cleanManagerName } from "../ui/theme";
 import { pageOf, readBackPreview, speakable, spokenChoices, type EarReply } from "./earFormatter";
-import { createNativeAudioBridge, getAudioRoute, isNativeVoiceAvailable, onRouteChange, setNativeMuted, setSpeakerOutput, type AudioRoute } from "../../modules/feynest-voice";
-import { glassesConfig, mayUsePaidVoice, readByokKey, setGlasses, subscribeGlassesConfig, type GlassesConfig, type OpenReason } from "./glassesConfig";
+import { isNativeAvatarAvailable, setAvatarAudioLevel, setAvatarVisemes, triggerAvatarGesture, type AvatarGesture, type AvatarVisemes } from "../../modules/feynest-avatar";
+import { companionShown, MOUTH_SHUT } from "./companion";
+import { CueBridge, nativeCuesOf } from "./cueBridge";
+import { Feedback } from "./feedback";
+import * as FeynestVoice from "../../modules/feynest-voice";
+import {
+  createNativeAudioBridge,
+  donateSiriCallShortcut,
+  endNativeCall,
+  getAudioRoute,
+  getVoipToken,
+  isCallKitAvailable,
+  isNativeVoiceAvailable,
+  onCallAnswered,
+  onCallEnded,
+  onCallMuted,
+  onIncomingCall,
+  onNetworkPath,
+  onRouteChange,
+  onSiriCallRequested,
+  onVoipToken,
+  setCallMuted,
+  setNativeMuted,
+  setSpeakerOutput,
+  startOutgoingCall,
+  type AudioRoute,
+  type NetworkPathKind,
+} from "../../modules/feynest-voice";
+import { BYOK_SLOTS, glassesConfig, readByokKey, ringTarget, setGlasses, subscribeGlassesConfig, type GlassesConfig, type VoiceProvider } from "./glassesConfig";
+import { glassesVision, visionErrorWords, type GlassesCaptureProfile, type GlassesVisionShot } from "./glassesVision";
 import { contextualStrings, isBargeIn, matchIntent, type Intent, type MatchContext } from "./intentMatcher";
-import { chooseVoiceMode, LiveCall, type Speaker, type VoiceMode } from "./liveCall";
-import { modelForTier, type ApprovalOutcome } from "./providers/openaiRealtime";
+import { chooseVoiceMode, isTransientVoiceDrop, LiveCall, noiseReductionFor, PhoneLine, type RingingCall, type Speaker } from "./liveCall";
+import { modelForTier, toolLabel, type ApprovalOutcome, type VoiceDropReason } from "./providers/openaiRealtime";
 import { acquireRecognizer, lendMicFrom, microphonePermission, onDeviceAvailable, recognizerHeld, recognizerIdle, speechPermission, takeMic, type RecognizerLease } from "./recognizer";
-import { askKeyOf, buildWorldRadar, finishedBetween, spokenRadar, spokenThread, threadNamedIn, type WorldRadar } from "./signalPool";
+import { askKeyOf, buildWorldRadar, endedBetween, finishedBetween, snippet, spokenRadar, spokenThread, threadKey, threadNamedIn, type RadarThread, type WorldRadar } from "./signalPool";
 import { isSpeaking, pickVoice, setVoice, speakNow, stopSpeaking } from "./speak";
-import { executeVoiceTool, type VoiceToolResult, type VoiceView } from "./tools";
-import { finishTools, putLine, putTool, raised, type Detent, type Transcript } from "./transcript";
+import { executeVoiceTool, threadMeant, type VoiceToolResult, type VoiceView } from "./tools";
+import { ToolLedger } from "./toolLedger";
+import { VoicePreview } from "./voicePreview";
+import { discardPhotosWith, finishTools, forgetPhotos, putLine, putPhoto, putTool, raised, updatePhoto, type Detent, type Transcript } from "./transcript";
 
 /**
  * Voice for the whole app: ask what's running or waiting on any paired Mac,
@@ -31,14 +65,17 @@ import { finishTools, putLine, putTool, raised, type Detent, type Transcript } f
  * It sits above every chat and never writes into one: answers about the work
  * come from `buildWorldRadar`, and words it can't place go nowhere.
  *
- * Two engines, one conversation (`mode`). With an OpenAI key and Build 11's
- * native audio it's a live call (liveCall.ts); otherwise Apple's voice and
+ * Two ways to talk, one conversation (`mode`). With a key for OpenAI or Meta
+ * Muse and the native audio it's a live call (liveCall.ts); otherwise Apple's voice and
  * recogniser take turns, and everything heard is understood on this iPhone
  * (requiresOnDeviceRecognition): if that isn't available for the language, it
  * says so and doesn't listen.
  *
  * Either way a permission is settled here, by Apple's recogniser on this
- * iPhone. Only "confirm" allows one, and only one the Mac says voice may
+ * iPhone, whichever voice is on. To iOS the conversation is a phone call
+ * (`PhoneLine`), so it goes on with the phone locked. One opens by Talk, by
+ * Siri, or by answering an agent's call; nothing else opens the microphone.
+ * Only "confirm" allows one, and only one the Mac says voice may
  * allow; a risky one is spoken as a Face ID notice and the mic stays shut.
  */
 
@@ -47,9 +84,12 @@ type LocalPhase = "ready" | "speaking" | "listening" | "confirming" | "sending";
 export type GlassesPhase = "off" | LocalPhase | "connecting" | "thinking";
 
 export interface GlassesView {
-  /** A conversation is open: you tapped Talk, or an agent rang. */
+  /** A conversation is open: you tapped Talk, asked Siri, or answered an agent's call. */
   live: boolean;
-  mode: VoiceMode;
+  /** The full-screen stage is open in preview so the character loads and idles before connecting. */
+  standby: boolean;
+  /** A live voice (OpenAI or Meta Muse), or Apple's taking turns. */
+  mode: "realtime" | "apple";
   phase: GlassesPhase;
   /** The last thing said, by you or the phone. */
   caption: { who: "you" | "agent"; text: string } | null;
@@ -74,7 +114,6 @@ export interface GlassesView {
   /** The last words each of you said. */
   youLine: string | null;
   agentLine: string | null;
-  captionsEnabled: boolean;
   /** Live call only: your voice isn't sent, the call goes on. */
   muted: boolean;
   /** Live call only: a phone call or dictation has the microphone. */
@@ -96,6 +135,7 @@ export interface VoiceLevel {
 
 const OFF: GlassesView = Object.freeze({
   live: false,
+  standby: false,
   mode: "apple",
   phase: "off",
   caption: null,
@@ -110,7 +150,6 @@ const OFF: GlassesView = Object.freeze({
   transcript: Object.freeze([]) as Transcript,
   youLine: null,
   agentLine: null,
-  captionsEnabled: true,
   muted: false,
   onHold: false,
   toolActivity: null,
@@ -138,12 +177,68 @@ const SETTLE_IN_MS = 3_000;
 const RING_LINGER_MS = 2_500;
 /** A live call an agent started ends after this long with nobody talking: it has the microphone, and costs money. */
 const RING_QUIET_MS = 30_000;
-/** Any live call ends after this long of continuous silence so credits never drain silently in a pocket. */
-const LIVE_IDLE_MS = 60_000;
+/** The soft warning, this long before a quiet call steps down to standby. */
+const STANDBY_WARNING_MS = 10_000;
+/** Talk within this picks the same conversation up after standby. */
+const CARRY_MS = 30 * 60_000;
+/** Both live voices hang up after an hour. A new connection takes over at the first pause from here, */
+const ROLL_FROM_MS = 50 * 60_000;
+/** or whatever is going on from here. */
+const ROLL_BY_MS = 57 * 60_000;
+/** Nobody has said anything for this long: a pause. */
+const PAUSE_MS = 2_000;
+/** After a photo, the connection has this long to show it survived the glasses' Wi-Fi. */
+const PROBE_MS = 2_000;
+/** Someone is reading a permission aloud or dictating: the new connection waits this long before looking again. */
+const MIC_TAKEN_MS = 500;
+/** On the level meter: someone is talking. */
+const TALKING = 0.4;
+/** Max automatic reconnect attempts on transient network switches (e.g. glasses Wi-Fi ↔ LTE). */
+const MAX_RECONNECTS = 4;
+/** Settle delay after glasses capture finishes so iOS tears down the glasses Wi-Fi hotspot before reconnecting. */
+const GLASSES_SETTLE_MS = 1_400;
+const RECONNECT_BACKOFF_MS = [700, 1_500, 2_500, 3_500] as const;
+const RECONNECT_HEALTHY_MS = 5_000;
+const PENDING_PHOTO_MAX_MS = 60_000;
+
+/** The agent's request may take this long to arrive after its call is answered: the phone was asleep. */
+const CALLED_WAIT_MS = 20_000;
+/** With Apple's voice and nothing going on, the phone call ends after this. */
+const LINE_IDLE_MS = 60_000;
+/** The exact request hasn't turned up after this (it was a task's, or renamed): the nearest one open is it. */
+const CALLED_NEAR_MS = 4_000;
+const CALLED_GONE = "That request isn't waiting any more.";
 
 const NOT_SENT = "I didn't send that to anyone. You can ask what's running, what's waiting, or about a thread by name.";
 const NO_MIC_LIVE = "Feynest needs the microphone. Turn it on in Settings.";
 const NO_MIC = "Feynest needs the microphone and speech recognition. Turn them on in Settings.";
+
+/** Marks a thread's end among the news, apart from the asks. */
+const ENDED = "ended ";
+
+/** With the photo from the Glasses button: nobody has said anything about it. */
+const LOOK_NOTE = "This is what I'm looking at through my glasses right now. Tell me what you see that matters, in a sentence or two.";
+
+/** What a live call was opened with. */
+interface CallSpec {
+  engine: VoiceProvider;
+  apiKey: string;
+  voice: string;
+  model?: string;
+}
+
+/** A photo the live voice hasn't answered from yet. */
+interface HeldPhoto {
+  id: string;
+  base64: string;
+  note?: string;
+  at: number;
+  /** The connection that has it. */
+  call: LiveCall | null;
+}
+
+/** How a connection takes over: from one that dropped, or without anyone noticing. */
+type Resume = "dropped" | "quiet";
 
 type Purpose = "answer" | "command" | "readback";
 interface Listen {
@@ -165,6 +260,13 @@ interface OpenAsk<A extends MobileQuestionAsk | MobileApprovalAsk = MobileQuesti
 type QuestionFocus = { kind: "question"; open: OpenAsk<MobileQuestionAsk>; index: number; answers: Record<string, string[]>; picked: number[] | null; strikes: number };
 type ApprovalFocus = { kind: "approval"; open: OpenAsk<MobileApprovalAsk>; token: string; preparedAt: number; strikes: number };
 type Focus = QuestionFocus | ApprovalFocus;
+
+/** A photo from the glasses that waits for a yes. */
+interface PhotoOffer {
+  thread: RadarThread;
+  ask: string | null;
+  confirmBusy: boolean;
+}
 
 interface Draft {
   text: string;
@@ -198,6 +300,7 @@ const isApproval = (o: OpenAsk): o is OpenAsk<MobileApprovalAsk> => o.ask.kind =
 class GlassesSession {
   private view: GlassesView = OFF;
   private level: VoiceLevel = { value: 0, who: "you" };
+  private mouthShaped = false;
   private local: LocalPhase = "ready";
   private readonly listeners = new Set<() => void>();
   private readonly levelListeners = new Set<() => void>();
@@ -221,8 +324,27 @@ class GlassesSession {
   private focus: Focus | null = null;
   /** An agent started this conversation; it ends by itself. */
   private rung = false;
-  /** It opened on the free voice without asking for a paid one, so Talk can still change that. */
-  private keptFree = false;
+  /** Whose call was answered, until its request is here. */
+  private called: { macId: string | null; terminalId: string | null; at: number; until: number } | null = null;
+  /** The name iOS showed when it rang. */
+  private caller: string | undefined;
+  /** What the call was about, until it has been said. */
+  private briefing: { key: string; text: string } | null = null;
+  private lineQuietSince: number | null = null;
+  private phoneSubs: Array<{ remove(): void }> = [];
+  private lastNetKind: NetworkPathKind | null = null;
+  private ringSent = "";
+  private readonly line = new PhoneLine({
+    available: isCallKitAvailable,
+    start: startOutgoingCall,
+    end: endNativeCall,
+    setMuted: setCallMuted,
+    ringMe: () => glassesConfig().ringMe,
+    live: () => this.live,
+    onAnswer: (call) => this.openFromIncomingCall(call),
+    onHangUp: () => this.end(),
+    onMute: (muted) => this.muteFromPhone(muted),
+  });
   private lineIds = 0;
   /** When the person stopped talking, until their words arrive. */
   private spokeAt: number | undefined;
@@ -233,16 +355,51 @@ class GlassesSession {
   /** The live voice engine is waiting for the person's own word on a permission. */
   private confirmWaiter: ((o: ApprovalOutcome) => void) | null = null;
   private call: LiveCall | null = null;
+  private callSpec: CallSpec | null = null;
+  /** Reconnecting after a transient network switch (e.g. glasses Wi-Fi ↔ LTE). */
+  private reconnecting = false;
+  private reconnectAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private healthyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Active glasses camera captures; reconnect waits until Meta DAT finishes tearing down the glasses hotspot. */
+  private capturingGlasses = 0;
+  private captureIdleWaiters: Array<() => void> = [];
+  /** Kept until a reply that could see it has been spoken, however many connections that takes. */
+  private held: HeldPhoto | null = null;
+  /** A look failed with nobody on the line to hear about it. */
+  private photoLost = false;
+  /** One microphone and speaker for the whole conversation. */
+  private bridge: CueBridge | null = null;
+  private readonly feedback = new Feedback({
+    play: (cue) => this.bridge?.playCue(cue) ?? false,
+    stop: () => this.bridge?.stopCue(),
+    busy: () => this.view.muted || this.view.onHold || this.view.phase === "speaking" || this.view.phase === "confirming" || !!this.bridge?.hearing,
+  });
+  private readonly ledger = new ToolLedger();
+  private readonly news = new NewsQueue((text) => this.call?.announce(text));
+  /** Threads the person gave work to or asked about in this conversation, by `threadKey`. */
+  private follows = new Set<string>();
+  private readyAt: number | null = null;
+  private lastVoiceAt = 0;
+  private warnTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When it stepped down to standby: Talk picks it up from there. */
+  private restedAt: number | null = null;
+  private carrying = false;
   /** Finding out which engine this conversation gets. */
   private opening = false;
   private openGen = 0;
   private quietTimer: ReturnType<typeof setTimeout> | null = null;
   private routeSub: { remove(): void } | null = null;
   private draft: Draft | null = null;
+  private photoOffer: PhotoOffer | null = null;
   /** The thread's reply being read, for "more". */
   private reply: { ear: Pick<EarReply, "first" | "more">; page: number } | null = null;
   private prompt: { text: string; listen: Listen | null } | null = null;
   private lastLine = "";
+  /** The size it was last open at in this call, to come back to. */
+  private openedAt: Exclude<Detent, "orb"> = "full";
+  /** The size it was when its page was opened from it. */
+  private leftAt: Exclude<Detent, "orb"> = "full";
 
   // ── store ──────────────────────────────────────────────────────────────
 
@@ -262,6 +419,7 @@ class GlassesSession {
   private patch(p: Partial<GlassesView>): void {
     if (p.caption) p = { ...p, [p.caption.who === "you" ? "youLine" : "agentLine"]: p.caption.text };
     if (p.detent) p = { ...p, minimized: p.detent === "orb" };
+    if (p.detent && p.detent !== "orb") this.openedAt = p.detent;
     let changed = false;
     for (const k of Object.keys(p) as Array<keyof GlassesView>) {
       if (this.view[k] !== p[k]) {
@@ -283,7 +441,28 @@ class GlassesSession {
     const value = Math.round(v * 20) / 20;
     if (value === this.level.value && who === this.level.who) return;
     this.level = { value, who };
+    // Only its own voice moves its mouth, never yours.
+    this.moveMouth(who === "agent" ? value : 0);
     for (const l of this.levelListeners) l();
+  }
+
+  /** Straight to the 3D companion, past React: this runs many times a second. */
+  private moveMouth(level: number): void {
+    if (isNativeAvatarAvailable()) setAvatarAudioLevel(level);
+    if (!level) this.shapeMouth(MOUTH_SHUT);
+  }
+
+  /** The vowel it's on. Shut is said once: your own voice asks for it many times a second. */
+  private shapeMouth(shape: AvatarVisemes): void {
+    const open = Object.values(shape).some((v) => v > 0);
+    if (!open && !this.mouthShaped) return;
+    this.mouthShaped = open;
+    if (isNativeAvatarAvailable()) setAvatarVisemes(shape);
+  }
+
+  /** Has the companion move. False when it's the orb, or this build can't. */
+  private performGesture(gesture: AvatarGesture): boolean {
+    return companionShown(glassesConfig().companionAvatar, isNativeAvatarAvailable()) !== "orb" && triggerAvatarGesture(gesture);
   }
 
   /** What this iPhone's own voice is doing. A live call shows its own phase instead. */
@@ -294,7 +473,7 @@ class GlassesSession {
 
   // ── lifecycle ──────────────────────────────────────────────────────────
 
-  /** Watches every Mac for new asks. Says and hears nothing until Talk, or a ring. */
+  /** Watches every Mac for new asks. Says and hears nothing until Talk, Siri, or a call you answer. */
   start(): void {
     if (this.watching) return;
     this.watching = true;
@@ -303,17 +482,45 @@ class GlassesSession {
     this.unsubLink = macLink().subscribe(this.onLink);
     this.unsubConfig = subscribeGlassesConfig(() => {
       this.syncVoice();
+      this.syncRing();
       this.onLink();
     });
     this.appSub = AppState.addEventListener("change", (s) => {
       // A live call goes on with the phone locked in a pocket.
-      if (this.call || this.opening) return;
+      if (this.call || this.opening || this.reconnecting || this.line.up) return;
       // iOS stops the mic and the voice in the background anyway. Its own permission prompt isn't leaving.
       if (s === "background" || (s === "inactive" && !this.askingPermission)) this.hush();
     });
     this.routeSub = onRouteChange((route) => this.live && this.showRoute(route));
     this.tickTimer = setInterval(this.onTick, 1000);
     this.onLink();
+    // Who's calling before that it was answered: the app may have been opened by the call.
+    this.phoneSubs = [
+      onVoipToken(() => this.syncRing()),
+      onIncomingCall((e) => this.line.incoming(e)),
+      onCallEnded((e) => this.line.ended(e.uuid)),
+      onCallMuted((e) => this.line.mutedByPhone(e.uuid, e.muted)),
+      onCallAnswered((e) => this.line.answered(e.uuid)),
+      onSiriCallRequested(() => this.talk()),
+      onNetworkPath((path) => {
+        const prev = this.lastNetKind;
+        this.lastNetKind = path.kind;
+        if (this.live && this.call && path.status === "satisfied" && prev && prev !== path.kind) {
+          this.call.probe(1_500);
+        }
+      }),
+    ];
+    this.syncRing();
+  }
+
+  /** Tells every paired Mac where to ring, or to stop. */
+  private syncRing(): void {
+    const to = ringTarget(glassesConfig().ringMe, getVoipToken());
+    if (!to) return;
+    const key = JSON.stringify(to);
+    if (key === this.ringSent) return;
+    this.ringSent = key;
+    macLink().setVoipToken(to.token, to.sandbox);
   }
 
   stop(): void {
@@ -324,6 +531,8 @@ class GlassesSession {
     this.unsubLink = null;
     this.unsubConfig?.();
     this.unsubConfig = null;
+    for (const s of this.phoneSubs) s.remove();
+    this.phoneSubs = [];
     this.routeSub?.remove();
     this.routeSub = null;
     this.appSub?.remove();
@@ -336,22 +545,50 @@ class GlassesSession {
 
   private syncVoice(): void {
     if (!this.live) return;
-    const { voiceId } = glassesConfig();
-    if (this.appliedVoiceId === voiceId) return;
-    this.appliedVoiceId = voiceId;
-    setVoice(voiceId, LANG);
-    void pickVoice(LANG, voiceId).then((v) => setVoice(v?.identifier ?? null, LANG)).catch(() => {});
+    const { voiceId, realtimeVoice, museVoice } = glassesConfig();
+    if (this.appliedVoiceId !== voiceId) {
+      this.appliedVoiceId = voiceId;
+      setVoice(voiceId, LANG);
+      void pickVoice(LANG, voiceId).then((v) => setVoice(v?.identifier ?? null, LANG)).catch(() => {});
+    }
+    // Both live voices lock `voice` for the life of a WebSocket session: hand off cleanly when
+    // switching between female and male companions (or picking another voice) mid-call.
+    const spec = this.callSpec;
+    const voice = spec?.engine === "muse" ? museVoice : realtimeVoice;
+    if (this.call && spec && spec.voice !== voice && this.view.phase !== "confirming") {
+      this.swap({ ...spec, voice });
+    }
   }
 
   private get live(): boolean {
     return this.view.live;
   }
 
-  private goLive(): void {
+  private goLive(carryOn = false): void {
     if (this.live) return;
+    this.carrying = carryOn && this.restedAt !== null && Date.now() - this.restedAt < CARRY_MS;
+    this.restedAt = null;
+    if (!this.carrying) {
+      forgetPhotos(this.view.transcript);
+      this.ledger.clear();
+      this.follows.clear();
+    }
+    // Its engine is this call's engine, and it's muted: gone before the call starts it.
+    voicePreview.stop();
     this.local = "ready";
-    this.patch({ ...OFF, captionsEnabled: this.view.captionsEnabled, live: true, phase: "ready" });
+    const keepStage = this.view.standby && this.view.sheetOpen && this.view.detent !== "orb";
+    const detent: Exclude<Detent, "orb"> = keepStage && this.view.detent !== "orb" ? this.view.detent : "full";
+    this.openedAt = detent;
+    this.patch({
+      ...OFF,
+      live: true,
+      standby: false,
+      phase: "ready",
+      ...(this.carrying ? { transcript: this.view.transcript } : {}),
+      ...(keepStage ? { sheetOpen: true, detent } : {}),
+    });
     this.showRoute(getAudioRoute());
+    glassesVision.keepWarm(90);
     this.appliedVoiceId = undefined;
     this.syncVoice();
     void onDeviceAvailable(LANG).then((ok) => {
@@ -375,21 +612,93 @@ class GlassesSession {
     if (this.openTimer) clearTimeout(this.openTimer);
     this.openTimer = setTimeout(() => {
       this.openTimer = null;
-      if (this.live) this.patch({ sheetOpen: true, detent });
+      if (this.live || this.view.standby) this.patch({ sheetOpen: true, detent });
     }, swap ? SHEET_SWAP_MS : 0);
   }
 
-  /** The Talk button: opens the floating orb so you can keep using the app, or its sheet if it's already live. */
+  /** Opens the full-screen companion in standby preview: the character loads and idles without connecting or using the mic until you tap Talk. */
+  openPreview(): void {
+    if (!this.watching) return;
+    if (this.live) return this.reopen();
+    if (!glassesConfig().setupDone) return this.openSetup();
+    if (this.view.standby) {
+      return this.present(this.view.sheetOpen && this.view.detent !== "orb" ? this.view.detent : "full");
+    }
+    this.openedAt = "full";
+    this.patch({
+      ...OFF,
+      standby: true,
+      phase: "ready",
+      transcript: this.view.transcript,
+    });
+    this.showRoute(getAudioRoute());
+    this.present("full");
+  }
+
+  /** The Talk button: connects and starts talking (seamlessly in place if the preview stage is already open). */
   talk(): void {
     if (!this.watching) return;
     if (this.live) {
-      if (this.keptFree) this.leaveFreeVoice();
-      return this.present(this.view.sheetOpen && this.view.detent !== "orb" ? this.view.detent : "half");
+      return this.present(this.view.sheetOpen && this.view.detent !== "orb" ? this.view.detent : "full");
     }
     if (!glassesConfig().setupDone) return this.openSetup();
+    const targetDetent = this.view.standby && this.view.sheetOpen && this.view.detent !== "orb" ? this.view.detent : "full";
+    this.goLive(true);
+    this.present(targetDetent);
+    this.placeCall(() => void this.openEngine(() => void this.listen({ ctx: { kind: "idle" }, purpose: "command", explicit: true })));
+  }
+
+  /** Makes it a phone call first: iOS hands the call the microphone and speaker, and the engine starts on those. */
+  private placeCall(then: () => void): void {
+    const { companionName } = glassesConfig();
+    donateSiriCallShortcut(companionName);
+    if (!this.line.canCall) return then();
+    const g = ++this.openGen;
+    this.opening = true;
+    this.patch({ phase: "connecting" });
+    void this.line.dial(companionName).then(() => {
+      if (g !== this.openGen || !this.live) return;
+      this.opening = false;
+      this.patch({ phase: "ready" });
+      then();
+    });
+  }
+
+  /** An agent's call was answered, perhaps with the phone locked: talk about what it's asking, in the voice they chose. */
+  private openFromIncomingCall(call: RingingCall): void {
+    // Already talking: what it asks is on the line, or will be.
+    if (this.live) return;
+    const link = macLink();
+    const macId = call.roomId ? (link.deviceForRoom(call.roomId)?.macId ?? null) : null;
     this.goLive();
-    this.present("orb");
-    void this.openEngine("talk", () => void this.listen({ ctx: { kind: "idle" }, purpose: "command", explicit: true }));
+    // They answered, it wasn't their idea: it ends by itself when it's settled.
+    this.rung = true;
+    this.caller = call.callerName;
+    this.called = { macId, terminalId: call.terminalId ?? null, at: Date.now(), until: Date.now() + CALLED_WAIT_MS };
+    this.present("full");
+    link.refresh();
+    // Held until the engine is chosen, or Apple's voice would take the request first.
+    this.opening = true;
+    this.onLink();
+    this.opening = false;
+    void this.openEngine(() => (this.queue.length ? this.pump() : void this.say("One moment, I'm getting it from your Mac.", null, false)));
+  }
+
+  /** Muted or unmuted from the Lock Screen, the glasses or a headset. */
+  private muteFromPhone(muted: boolean): void {
+    this.rung = false;
+    // While it connects, `connect` takes it from the line.
+    if (this.call) this.call.setMuted(muted);
+    else if (this.reconnecting) this.muteWhileAway(muted);
+    else if (this.opening) return;
+    else if (muted) this.hush();
+    else if (this.local === "ready") this.toggleMic();
+  }
+
+  private muteWhileAway(muted: boolean): void {
+    this.bridge?.stopCue();
+    setNativeMuted(muted);
+    this.patch({ muted });
   }
 
   private openSetup(): void {
@@ -399,16 +708,16 @@ class GlassesSession {
     if (this.openTimer) clearTimeout(this.openTimer);
     this.openTimer = setTimeout(() => {
       this.openTimer = null;
-      if (!this.live) this.patch({ setupOpen: true });
+      if (!this.live && !this.view.standby) this.patch({ setupOpen: true });
     }, swap ? SHEET_SWAP_MS : 0);
   }
 
-  /** Start talking (with what they chose), or Skip (with nothing changed): asked once, then the conversation they tapped for. */
-  finishSetup(chosen: Partial<Pick<GlassesConfig, "companionName" | "companionLook" | "orbPalette" | "photoUri">> = {}): void {
+  /** Start with what they chose, or Skip: opens the preview stage so they can tap Talk when ready. */
+  finishSetup(chosen: Partial<Pick<GlassesConfig, "companionName" | "companionAvatar">> = {}): void {
     if (!this.view.setupOpen) return;
     setGlasses({ ...chosen, setupDone: true });
     this.patch({ setupOpen: false });
-    this.talk();
+    this.openPreview();
   }
 
   /** Closed without choosing: nothing opens, and the next Talk asks again. */
@@ -416,32 +725,15 @@ class GlassesSession {
     this.patch({ setupOpen: false });
   }
 
-  /** Talk was tapped while an alert was on the free voice: open the chosen one, and give it the ask that was on the line. */
-  private leaveFreeVoice(): void {
-    this.keptFree = false;
-    this.rung = false;
-    if (chooseVoiceMode({ provider: glassesConfig().provider, hasKey: true, native: isNativeVoiceAvailable() }) === "apple") return;
-    const open = this.focus?.open;
-    this.focus = null;
-    this.prompt = null;
-    this.dropDraft();
-    if (open) this.queue = [open, ...this.queue];
-    this.hush();
-    void this.openEngine("talk", () => (this.queue.length ? this.pump() : void this.listen({ ctx: { kind: "idle" }, purpose: "command", explicit: true })));
-  }
-
   // ── the live call ──────────────────────────────────────────────────────
 
   /** Starts a live call when this phone can have one, else runs `apple`. */
-  private async openEngine(why: OpenReason, apple: () => void): Promise<void> {
-    if (!mayUsePaidVoice(why, glassesConfig())) {
-      this.keptFree = true;
-      return apple();
-    }
-    const { provider, realtimeVoice, realtimeTier } = glassesConfig();
+  private async openEngine(apple: () => void): Promise<void> {
+    const { provider, realtimeVoice, realtimeTier, museVoice } = glassesConfig();
     const native = isNativeVoiceAvailable();
     // Without a look at the key, when that can't change the answer.
-    if (chooseVoiceMode({ provider, hasKey: true, native }) === "apple") return apple();
+    const engine = chooseVoiceMode({ provider, hasKey: true, native });
+    if (engine === "apple") return apple();
     const g = ++this.openGen;
     const stale = () => g !== this.openGen || !this.live;
     this.opening = true;
@@ -452,9 +744,10 @@ class GlassesSession {
     };
     let key: string | null;
     try {
-      key = await readByokKey("openai");
+      key = await readByokKey(engine);
     } catch {
-      return stale() ? undefined : useApple("Couldn't read your OpenAI key, so this is Apple's voice.");
+      const name = BYOK_SLOTS.find((k) => k.provider === engine)?.label;
+      return stale() ? undefined : useApple(`Couldn't read your ${name} key, so this is Apple's voice.`);
     }
     if (stale()) return;
     if (!key) return useApple(null);
@@ -474,21 +767,152 @@ class GlassesSession {
     await takeMic();
     if (stale()) return;
     this.opening = false;
-    this.connect(key, realtimeVoice, modelForTier(realtimeTier));
+    this.connect(
+      engine === "muse" ? { engine, apiKey: key, voice: museVoice } : { engine, apiKey: key, voice: realtimeVoice, model: modelForTier(realtimeTier) },
+      this.line.isMuted,
+      this.carrying ? "quiet" : null,
+    );
   }
 
-  private connect(apiKey: string, voice: string, model: string): void {
+  private async captureGlasses(profile: GlassesCaptureProfile = "hd"): Promise<GlassesVisionShot> {
+    this.capturingGlasses += 1;
+    this.syncFeedback();
+    try {
+      const shot = await glassesVision.capture(profile);
+      const { uri, width, height } = shot.picture;
+      if (this.live) this.patch({ transcript: putPhoto(this.view.transcript, { id: shot.id, kind: "photo", uri, width, height, at: Date.now(), status: "ready", shownTo: null, sentTo: [] }) });
+      return shot;
+    } catch (e) {
+      if (this.reconnecting) this.photoLost = true;
+      throw e;
+    } finally {
+      this.capturingGlasses = Math.max(0, this.capturingGlasses - 1);
+      this.syncFeedback();
+      // Joining the glasses' own Wi-Fi can leave a connection that looks open and isn't.
+      this.call?.probe(PROBE_MS);
+      if (this.capturingGlasses === 0 && this.captureIdleWaiters.length) {
+        const waiters = this.captureIdleWaiters.splice(0);
+        for (const wake of waiters) wake();
+      }
+      this.watchQuiet();
+    }
+  }
+
+  // ── photos the live voice still owes an answer on ──────────────────────
+
+  private markPhoto(id: string, status: "ready" | "sending" | "shown" | "failed"): void {
+    const muse = this.callSpec?.engine === "muse";
+    // Muse can't see: it offers the photo to an agent instead.
+    const shown = status === "shown" && !muse;
+    this.patch({
+      transcript: updatePhoto(this.view.transcript, id, { status: status === "shown" && muse ? "ready" : status, ...(shown ? { shownTo: glassesConfig().companionName } : {}) }),
+    });
+  }
+
+  /** Shows it to the live voice, or keeps it for the connection that's coming. False when there's neither. */
+  private showPhoto(id: string, base64: string, note?: string): boolean {
+    const call = this.call;
+    const photo: HeldPhoto = { id, base64, note, at: Date.now(), call };
+    this.held = photo;
+    if (call?.sendImage(base64, note, id)) {
+      this.markPhoto(id, "shown");
+      return true;
+    }
+    if (this.live && (this.reconnecting || this.callSpec)) {
+      photo.call = null;
+      this.markPhoto(id, "sending");
+      return true;
+    }
+    this.held = null;
+    this.markPhoto(id, "failed");
+    return false;
+  }
+
+  /** "Not sent · Retry" on a photo in the transcript. */
+  retryPhoto(id: string): void {
+    const shot = glassesVision.recent().find((s) => s.id === id);
+    if (!shot) return this.patch({ notice: "That photo isn't kept any more. Take a new one." });
+    if (!this.live) return this.patch({ notice: "Tap Talk first, then try the photo again." });
+    if (this.showPhoto(id, shot.base64, LOOK_NOTE)) return this.patch({ notice: null });
+    this.patch({ notice: "Only the live voice can look at a photo. You can still send it to an agent." });
+  }
+
+  /** The photo the next connection has to answer from, if it's still worth answering. */
+  private photoOwed(): HeldPhoto | null {
+    const p = this.held;
+    if (!p) return null;
+    if (Date.now() - p.at < PENDING_PHOTO_MAX_MS) return p;
+    if (!p.call) {
+      this.photoLost = true;
+      this.markPhoto(p.id, "failed");
+    }
+    this.held = null;
+    return null;
+  }
+
+  // ── the audio, and its small sounds ────────────────────────────────────
+
+  private audio(): CueBridge {
+    this.bridge ??= new CueBridge({
+      create: createNativeAudioBridge,
+      nativeCues: () => nativeCuesOf(FeynestVoice),
+      onHeardAway: () => void (this.live && !this.call && this.feedback.once("heard")),
+      onErrorAway: (message) => void (this.reconnecting && this.fallBack(message)),
+    });
+    return this.bridge;
+  }
+
+  /** Only for good: hung up, standby, or Apple's voice from here. */
+  private stopAudio(): void {
+    this.bridge?.stop();
+    this.bridge = null;
+  }
+
+  private syncFeedback(): void {
+    const { mode, phase } = this.view;
+    this.feedback.set(
+      !this.live || mode !== "realtime" ? "quiet"
+      : this.capturingGlasses > 0 ? "looking"
+      : this.reconnecting || (this.call && phase === "connecting") ? "reconnecting"
+      : this.call && phase === "thinking" ? "working"
+      : "quiet",
+    );
+  }
+
+  private connect(spec: CallSpec, initialMuted = false, resume: Resume | null = null): void {
     const radar = buildWorldRadar(macLink().getState());
+    const config = glassesConfig();
+    if (resume) this.ledger.next();
+    const photo = resume ? this.photoOwed() : null;
+    const lost = !!resume && this.photoLost && !photo;
+    this.photoLost = false;
+    const entries = this.view.transcript;
+    let readyHandled = false;
     const call: LiveCall = new LiveCall({
-      apiKey,
-      voice,
-      model,
+      apiKey: spec.apiKey,
+      voice: spec.voice,
+      model: spec.model,
+      ...(spec.engine === "muse" ? { muse: { state: () => macLink().getState() } } : {}),
       radar,
-      companionName: glassesConfig().companionName,
-      audio: createNativeAudioBridge,
+      companionName: config.companionName,
+      noiseReduction: noiseReductionFor(config.noiseReduction, this.view.audioRoute?.kind ?? null),
+      ...(this.called || this.briefing ? { directive: incomingDirective({ callerName: this.caller, pendingSync: !this.briefing }) } : {}),
+      ...(resume
+        ? {
+            resume: {
+              note: resumeNote({ entries, photo: !!photo, photoLost: lost, done: this.ledger.completed, quiet: resume === "quiet" && !photo }),
+              photo: photo ? { id: photo.id, base64: photo.base64, note: photo.note } : null,
+              // A hand-over nobody noticed stays silent.
+              owed: lost || (resume === "dropped" && openRequest(entries, false) !== null),
+              heard: () => this.audio().takeHeard(),
+              history: resumeHistory(entries),
+            },
+          }
+        : {}),
+      audio: (callbacks) => this.audio().attach(callbacks),
       setNativeMuted,
-      runTool: (name, args) => this.runTool(name, args),
-      confirm: (macId, terminalId, requestId) => this.confirmForCall(macId, terminalId, requestId),
+      runTool: (name, args) => this.runTool(name, args, call),
+      confirm: (macId, terminalId, requestId) => this.confirmForCall(macId, terminalId, requestId, call),
       onView: (view) => {
         if (this.call !== call) return;
         if (view.phase === "thinking" && this.view.phase === "listening") this.spokeAt = Date.now();
@@ -498,50 +922,182 @@ class GlassesSession {
           : doing === null ? finishTools(this.view.transcript)
           : putTool(this.view.transcript, `tool-${++this.lineIds}`, doing, Date.now());
         this.patch({ ...view, transcript });
+        if (!readyHandled && view.phase !== "connecting") {
+          readyHandled = true;
+          this.readyAt = this.lastVoiceAt = Date.now();
+          if (this.healthyTimer) clearTimeout(this.healthyTimer);
+          this.healthyTimer = setTimeout(() => {
+            this.healthyTimer = null;
+            if (this.call === call) this.reconnectAttempts = 0;
+          }, RECONNECT_HEALTHY_MS);
+          if (photo && this.held === photo) this.markPhoto(photo.id, "shown");
+          if (resume) this.feedback.ready();
+        }
+        // One that came while nobody could take it.
+        const waiting = this.held;
+        if (waiting && !waiting.call && view.phase !== "connecting" && view.phase !== "confirming") this.showPhoto(waiting.id, waiting.base64, waiting.note);
+        this.syncFeedback();
         this.watchQuiet();
       },
       onCaption: (who, text) => {
         if (this.call !== call) return;
+        if (who === "agent") this.briefing = null;
         this.said(who, text, undefined, who === "you" ? this.spokeAt : undefined);
         if (who === "you") this.spokeAt = undefined;
         this.watchQuiet();
       },
       onLevel: (value, who) => {
-        if (this.call === call) this.setLevel(value, who);
+        if (this.call !== call) return;
+        if (value >= TALKING) this.lastVoiceAt = Date.now();
+        this.setLevel(value, who);
       },
-      onDropped: (error) => {
-        if (this.call === call) this.dropCall(error);
+      onOutputVisemes: (shape) => {
+        if (this.call === call) this.shapeMouth(shape);
+      },
+      onAnnounced: () => {
+        if (this.call === call) this.news.said();
+      },
+      onPhotoSeen: (id) => {
+        if (this.held?.id === id) this.held = null;
+      },
+      onDropped: (error, reason) => {
+        if (this.call === call) this.dropCall(error, reason);
       },
     });
     this.call = call;
-    this.lastRadar = radar;
+    this.callSpec = spec;
+    if (photo) photo.call = call;
+    // What changed since the last look is still news when one connection takes over from another.
+    if (!resume || !this.lastRadar) this.lastRadar = radar;
     lendMicFrom(call);
+    if (initialMuted) call.setMuted(true);
+    // Known before the first word, so even a "Hi" is answered with it.
+    if (this.briefing) call.brief(this.briefing.text);
+    else if (this.called) call.brief(holdingLine(this.caller));
+    else if (this.rung && !resume) call.tell(CALLED_GONE);
     call.start();
-    if (this.queue.length) this.announceAsks();
+    this.news.again();
+    this.syncFeedback();
     this.showCard();
   }
 
-  /** The live call ended by itself. Apple's voice takes over, and the stage says why. */
-  private dropCall(error: string): void {
+  /**
+   * The live call ended by itself. When only the network did (an iPhone going from Wi-Fi to LTE while
+   * the glasses send a photo over their own hotspot), another connection takes over: the audio keeps
+   * running, what's said meanwhile is kept, and a photo nobody answered goes along.
+   */
+  private dropCall(error: string, reason?: VoiceDropReason): void {
+    const dying = this.call;
+    const photo = this.held;
+    if (photo && photo.call === dying) {
+      photo.call = null;
+      if (Date.now() - photo.at < PENDING_PHOTO_MAX_MS) this.markPhoto(photo.id, "sending");
+      else this.held = null;
+    }
+    const spec = this.callSpec;
+    // Its hour was up before a pause came. Not a fault, so it isn't counted as one.
+    if (this.live && spec && reason === "expired" && this.readyAt !== null && Date.now() - this.readyAt >= ROLL_FROM_MS) return this.swap(spec, "dropped");
+    if (!this.live || !spec || !isTransientVoiceDrop(reason) || this.reconnectAttempts >= MAX_RECONNECTS) return this.fallBack(error);
+
+    const attempt = ++this.reconnectAttempts;
+    const waitedForGlasses = this.capturingGlasses > 0 || !!this.held;
+    this.closeCall(true);
+    this.reconnecting = true;
+    this.setLevel(0);
+    // Dictation can still have the microphone, and gives it back to this.
+    lendMicFrom({ lend: async () => this.bridge?.lend(), back: () => void this.bridge?.back().catch(() => {}) });
+    const g = ++this.openGen;
+    this.patch({
+      mode: "realtime",
+      phase: "connecting",
+      notice: null,
+      onHold: false,
+      toolActivity: waitedForGlasses ? toolLabel("look_through_glasses") : null,
+      transcript: finishTools(this.view.transcript),
+    });
+    this.syncFeedback();
+    const again = (delayMs: number) => {
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        if (g !== this.openGen || !this.live || !this.reconnecting) return;
+        // Joining now would open the microphone under the phone's own recogniser.
+        if (this.confirmWaiter || recognizerHeld()) return again(MIC_TAKEN_MS);
+        this.reconnecting = false;
+        this.connect(spec, this.view.muted, "dropped");
+      }, delayMs);
+    };
+    if (this.capturingGlasses > 0) {
+      this.captureIdleWaiters.push(() => {
+        if (g !== this.openGen || !this.live || !this.reconnecting) return;
+        again(GLASSES_SETTLE_MS);
+      });
+    } else {
+      const base = RECONNECT_BACKOFF_MS[Math.min(attempt - 1, RECONNECT_BACKOFF_MS.length - 1)];
+      again(waitedForGlasses ? Math.max(base, GLASSES_SETTLE_MS) : base);
+    }
+  }
+
+  /** The live voice can't go on: Apple's takes over. */
+  private fallBack(error: string): void {
+    if (this.held) this.markPhoto(this.held.id, "failed");
     this.closeCall();
+    this.stopAudio();
+    this.news.clear();
     this.hush();
     this.patch({ mode: "apple", phase: "ready", notice: `${error} Using Apple's voice for now.`, muted: false, onHold: false, toolActivity: null, transcript: finishTools(this.view.transcript) });
+    this.syncFeedback();
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     this.settle();
   }
 
-  private closeCall(): void {
+  /** A new connection takes over at once: another voice was chosen, or the hour is nearly up. */
+  private swap(spec: CallSpec, how: Resume = this.view.phase === "listening" ? "quiet" : "dropped"): void {
+    const muted = this.view.muted;
+    const photo = this.held;
+    // One it never answered from in all this time isn't owed any more.
+    if (photo?.call && Date.now() - photo.at >= PENDING_PHOTO_MAX_MS) this.held = null;
+    else if (photo) photo.call = null;
+    this.closeCall(true);
+    this.patch({ toolActivity: null, onHold: false, transcript: finishTools(this.view.transcript) });
+    this.connect(spec, muted, how);
+  }
+
+  /** Before the hour is up: at a pause, or in time whatever happens. */
+  private checkRollover(): void {
+    if (!this.call || !this.callSpec || this.readyAt === null) return;
+    const now = Date.now();
+    const age = now - this.readyAt;
+    const { phase, onHold } = this.view;
+    if (age < ROLL_FROM_MS || onHold || phase === "confirming" || phase === "connecting") return;
+    const pause = phase === "listening" && !this.ledger.busy && !this.capturingGlasses && now - this.lastVoiceAt >= PAUSE_MS;
+    if (pause || age >= ROLL_BY_MS) this.swap(this.callSpec);
+  }
+
+  private closeCall(keepSpec = false): void {
     const call = this.call;
     this.call = null;
+    this.readyAt = null;
+    this.reconnecting = false;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    if (this.healthyTimer) clearTimeout(this.healthyTimer);
+    this.healthyTimer = null;
+    if (!keepSpec) {
+      this.callSpec = null;
+      this.reconnectAttempts = 0;
+      this.held = null;
+      this.photoLost = false;
+      this.captureIdleWaiters = [];
+    }
     this.openGen++;
     this.opening = false;
-    if (this.quietTimer) clearTimeout(this.quietTimer);
-    this.quietTimer = null;
+    this.clearQuiet();
     lendMicFrom(null);
     call?.end();
   }
 
-  private runTool(name: string, args: unknown): Promise<VoiceToolResult> {
+  private runTool(name: string, args: unknown, call: LiveCall | null = null): Promise<VoiceToolResult> {
     // The permission they're talking about goes on the stage, for Deny and Face ID.
     if (name === "handle_approval" && args && typeof args === "object") {
       const { requestId } = args as { requestId?: unknown };
@@ -551,7 +1107,36 @@ class GlassesSession {
         this.showCard();
       }
     }
-    return executeVoiceTool(name, args, { state: () => macLink().getState(), linkFor: (macId) => macLink().linkFor(macId), navigate: (view) => this.showOnPhone(view) });
+    const run = () =>
+      executeVoiceTool(name, args, {
+        state: () => macLink().getState(),
+        linkFor: (macId) => macLink().linkFor(macId),
+        navigate: (view) => this.showOnPhone(view),
+        performGesture: (gesture) => this.performGesture(gesture),
+        captureGlassesView: (profile) => this.captureGlasses(profile),
+        lastGlassesPhoto: glassesVision.last,
+        glassesPhotos: glassesVision.recent,
+        onPhotoSent: (id, to) => this.photoSentTo(id, to),
+        follow: (macId, terminalId, on) => {
+          const key = threadKey({ macId, terminalId });
+          if (on) this.follows.add(key);
+          else this.follows.delete(key);
+        },
+        // To the connection that's there now, or held for the next if the glasses' Wi-Fi took this one.
+        ...(call ? { sendVisionImage: (base64: string, note?: string, id?: string) => this.showPhoto(id ?? "", base64, note) } : {}),
+      });
+    if (!call) return run();
+    return this.ledger.run(name, args, run).then((result) => {
+      // The connection that asked is gone, and the next one was already told what was done: it hears about this too.
+      if (this.call && this.call !== call && result.looked !== true) this.call.note([`An action from before the connection was replaced has finished. ${name}: ${JSON.stringify(result).slice(0, 400)}`]);
+      return result;
+    });
+  }
+
+  private photoSentTo(id: string, name: string): void {
+    const was = this.view.transcript.find((e) => e.id === id);
+    if (was?.kind !== "photo" || was.sentTo.includes(name)) return;
+    this.patch({ transcript: updatePhoto(this.view.transcript, id, { sentTo: [...was.sentTo, name] }) });
   }
 
   /** Takes the app to a Mac, workdesk or chat, and leaves enough of the screen free to see it. */
@@ -569,8 +1154,10 @@ class GlassesSession {
   }
 
   /** The read-back and "confirm", then the mic is free again. */
-  private async confirmForCall(macId: string, terminalId: string, requestId: string): Promise<ApprovalOutcome> {
+  private async confirmForCall(macId: string, terminalId: string, requestId: string, call: LiveCall): Promise<ApprovalOutcome> {
     const outcome = await this.confirmLocally(macId, terminalId, requestId);
+    this.ledger.record("handle_approval", { terminalId, requestId }, outcome);
+    if (this.call && this.call !== call) this.call.note([`The permission [${requestId}] was settled on the phone: ${outcome.outcome}.`]);
     this.dropLease();
     await recognizerIdle();
     return outcome;
@@ -582,19 +1169,45 @@ class GlassesSession {
     this.patch({ askKey: open?.key ?? null, askFrom: open ? `${open.who} · ${open.workdesk}` : null });
   }
 
+  /** All of what's open, from the card. */
   private announceAsks(): void {
-    this.call?.announce(this.queue.map((o) => `${o.who} in ${o.workdesk} ${o.ask.kind === "question" ? "asked a question" : "needs a permission"}`));
+    if (this.queue.length) this.call?.brief(`Tell the user about this again.\n${askOpening(this.queue)}`);
   }
 
-  /** Ends a live call after continuous silence (30s for auto-rings, 60s for normal calls) so credits never drain idly. */
+  private clearQuiet(): void {
+    for (const t of [this.quietTimer, this.warnTimer]) if (t) clearTimeout(t);
+    this.quietTimer = this.warnTimer = null;
+  }
+
+  /** A live call costs money by the minute, so a quiet one steps down: to standby, or, when an agent made it and it's settled, it hangs up. */
   private watchQuiet(): void {
-    if (this.quietTimer) clearTimeout(this.quietTimer);
-    this.quietTimer = null;
-    if (!this.call || this.view.phase !== "listening") return;
-    const ms = this.rung ? RING_QUIET_MS : LIVE_IDLE_MS;
+    this.clearQuiet();
+    if (!this.call || this.reconnecting || this.called || this.capturingGlasses > 0 || this.ledger.busy || this.view.phase !== "listening") return;
+    const settled = this.rung && !this.queue.length;
+    const ms = settled ? RING_QUIET_MS : glassesConfig().idleMinutes * 60_000;
+    if (!settled) {
+      this.warnTimer = setTimeout(() => {
+        this.warnTimer = null;
+        this.feedback.once("warning");
+      }, ms - STANDBY_WARNING_MS);
+    }
     this.quietTimer = setTimeout(() => {
-      if (this.call && this.view.phase === "listening") this.end();
+      this.quietTimer = null;
+      if (!this.call || this.view.phase !== "listening") return;
+      // Talking right now.
+      if (Date.now() - this.lastVoiceAt < PAUSE_MS) return this.watchQuiet();
+      if (settled) this.end();
+      else this.goStandby();
     }, ms);
+  }
+
+  /** Closes the paid connection and the microphone. The stage and what was said stay, and Talk goes on from there. */
+  private goStandby(): void {
+    const { sheetOpen, detent, audioRoute } = this.view;
+    this.hangUp();
+    this.restedAt = Date.now();
+    // Minimized, there's no stage to keep.
+    if (sheetOpen && detent !== "orb") this.patch({ standby: true, phase: "ready", sheetOpen, detent, audioRoute });
   }
 
   /** Stop this iPhone's own voice and recogniser now; whatever is asked stays open on the phone. A live call goes on. */
@@ -603,7 +1216,10 @@ class GlassesSession {
     this.clearTimers();
     this.dropLease();
     stopSpeaking();
+    this.photoOffer = null;
     this.setLevel(0);
+    // Said again even if the level was 0 already: a mouth left open is worse than a call too many.
+    this.moveMouth(0);
     this.tellWaiter({ outcome: "left_on_phone" });
     if (this.live) this.rest();
   }
@@ -648,42 +1264,80 @@ class GlassesSession {
     const open = openAsks(s);
     const keys = new Set(open.map((o) => o.key));
     // Settled somewhere else (a tap, the Mac): drop it here too.
+    const waiting = this.queue.length;
     this.queue = this.queue.filter((o) => keys.has(o.key));
+    if (waiting && !this.queue.length) this.watchQuiet();
+    if (this.briefing && !keys.has(this.briefing.key)) this.briefing = null;
+    for (const k of this.news.keys()) if (!k.startsWith(ENDED) && !keys.has(k)) this.news.drop(k);
     if (this.focus && !keys.has(this.focus.open.key)) this.dropFocus();
     // On a live call you hear about it wherever the phone is.
-    const front = AppState.currentState === "active" || !!this.call;
-    let news = false;
+    const front = AppState.currentState === "active" || !!this.call || this.line.up;
+    const fresh: OpenAsk[] = [];
     for (const o of open) {
       if (this.seen.has(o.key)) continue;
       const since = this.arrived.get(o.macId);
       const isOld = since === undefined || now - since < SETTLE_IN_MS;
-      // It came in while Feynest was away: it rings when you're back.
+      // It came in while Feynest was away: it's on the line if you're talking when you're back.
       if (!isOld && !front) continue;
       this.seen.add(o.key);
-      if (isOld || !(this.live || glassesConfig().ringMe)) continue;
+      if (isOld || !this.live) continue;
       this.queue.push(o);
-      news = true;
+      fresh.push(o);
     }
-    if (this.call) {
-      // The model hears what's new first, then is asked to bring it up.
-      if (news) this.updateCall(s);
-      if (news) this.announceAsks();
-      else if (!this.queue.length) this.call.announce(null);
-      return this.showCard();
+    const about = this.calledAbout(open);
+    if (about.length) {
+      this.called = null;
+      const first = new Set(about.map((o) => o.key));
+      for (const k of first) this.seen.add(k);
+      this.queue = [...about, ...this.queue.filter((o) => !first.has(o.key))];
+      this.briefing = { key: about[0].key, text: askOpening(about) };
     }
-    if (this.queue.length && !this.live) this.ring();
-    else this.pump();
+    // The model hears what's new first, then is asked to bring it up.
+    if (this.call && (fresh.length || about.length)) this.updateCall(s);
+    if (about.length && this.briefing) {
+      this.call?.brief(this.briefing.text);
+      this.watchQuiet();
+    }
+    if (this.view.mode === "realtime") {
+      for (const o of fresh) {
+        if (about.includes(o)) continue;
+        this.news.add({ key: o.key, kind: o.ask.kind, who: o.who, workdesk: o.workdesk, about: snippet(isQuestion(o) ? (o.ask.questions[0]?.question ?? "") : isApproval(o) ? o.ask.readBack : "", 20) });
+      }
+    }
+    if (this.call) return this.showCard();
+    this.pump();
   };
 
-  /** An agent needs you, and no conversation is open: start one with its ask, floating so you don't lose your screen. */
-  private ring(): void {
-    // Dictation has the mic, or they're naming it: `onTick` tries again.
-    if (this.micBusyElsewhere() || this.view.setupOpen) return;
-    this.goLive();
-    this.rung = true;
-    this.present("orb");
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    void this.openEngine("ring", () => this.pump());
+  /** What the answered call is about, however long it has waited. */
+  private calledAbout(open: readonly OpenAsk[]): OpenAsk[] {
+    const c = this.called;
+    if (!c) return [];
+    const onMac = open.filter((o) => !c.macId || o.macId === c.macId);
+    const exact = onMac.filter((o) => !c.terminalId || o.ask.terminalId === c.terminalId);
+    if (exact.length || Date.now() - c.at < CALLED_NEAR_MS) return exact;
+    return onMac.length ? onMac : [...open];
+  }
+
+  /** The request behind the call was settled somewhere else, or its Mac can't be reached. */
+  private checkCalled(): void {
+    // The exact one never came: the nearest one may be here already.
+    if (this.called && Date.now() - this.called.at >= CALLED_NEAR_MS) this.onLink();
+    if (!this.called || this.opening || this.reconnecting || Date.now() < this.called.until) return;
+    this.called = null;
+    this.watchQuiet();
+    this.patch({ notice: CALLED_GONE });
+    if (this.call) this.call.tell(CALLED_GONE);
+    else if (!this.busy()) void this.say(CALLED_GONE, null);
+  }
+
+  /** Apple's voice has no call timer of its own, and a phone call left up keeps the microphone. */
+  private checkLine(): void {
+    if (!this.line.up || this.call || this.opening || this.reconnecting || this.called || this.busy()) {
+      this.lineQuietSince = null;
+      return;
+    }
+    this.lineQuietSince ??= Date.now();
+    if (Date.now() - this.lineQuietSince >= LINE_IDLE_MS) this.end();
   }
 
   private updateCall(s: MultiLinkState): WorldRadar {
@@ -699,22 +1353,30 @@ class GlassesSession {
 
   /** Takes the next ask when nothing else is going on. */
   private pump(): void {
-    if (!this.live || this.call || this.opening || this.busy() || this.micBusyElsewhere()) return;
+    if (!this.live || this.call || this.opening || this.reconnecting || this.busy() || this.micBusyElsewhere()) return;
     const next = this.queue.shift();
     if (next) return void this.takeAsk(next);
-    if (this.rung) this.later(RING_LINGER_MS, () => this.rung && !this.busy() && !this.queue.length && this.end());
+    if (this.rung && !this.called) this.later(RING_LINGER_MS, () => this.rung && !this.busy() && !this.queue.length && this.end());
   }
 
   private onTick = (): void => {
-    if (!this.watching || (AppState.currentState !== "active" && !this.call)) return;
+    if (!this.watching || (AppState.currentState !== "active" && !this.call && !this.reconnecting && !this.line.up)) return;
+    this.checkCalled();
+    this.checkLine();
+    this.checkRollover();
     const s = macLink().getState();
     if (s !== this.lastState) {
       this.lastState = s;
-      if (this.live || glassesConfig().ringMe) {
+      if (this.live) {
         const radar = this.updateCall(s);
         // A finish is only a quiet cue: nothing is said, and the mic stays as it is.
         if (this.lastRadar && finishedBetween(this.lastRadar, radar).length && !this.busy()) {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+        if (this.lastRadar && this.view.mode === "realtime") {
+          for (const { thread, how } of endedBetween(this.lastRadar, radar, this.follows)) {
+            this.news.add({ key: `${ENDED}${threadKey(thread)}`, kind: how, who: thread.name, workdesk: thread.workdesk, about: how === "finish" ? thread.lastReply : undefined });
+          }
         }
         this.lastRadar = radar;
       } else {
@@ -723,7 +1385,6 @@ class GlassesSession {
     }
     // Asks that came in while dictation had the mic, or while Feynest was away.
     if (this.call) this.onLink();
-    else if (this.queue.length && !this.live) this.ring();
     else if (this.queue.length) this.pump();
     else if (!this.busy()) this.onLink();
   };
@@ -830,6 +1491,8 @@ class GlassesSession {
       if (l.purpose === "readback" && this.draft) return this.commitDraft();
       return this.settle();
     }
+    // Muted from the Lock Screen: it's still on the phone, for the mic button.
+    if (!l.explicit && this.line.isMuted) return this.confirmWaiter ? this.settle() : this.rest();
     if (!(await this.canListen(true))) return;
     if (g !== this.gen) return;
     this.setLocal(l.purpose === "readback" ? "confirming" : "listening");
@@ -968,12 +1631,18 @@ class GlassesSession {
 
   private heard(text: string, l: Listen): void {
     const intent = matchIntent(text.slice(0, MOBILE_LIMITS.maxTranscriptChars), l.ctx);
+    const offer = l.ctx.kind === "offer" ? this.photoOffer : null;
+    // Asked again, the same yes still counts.
+    if (intent.kind !== "repeat") this.photoOffer = null;
     if (this.control(intent, l)) return;
+    if (offer && (intent.kind === "yes" || (intent.kind === "text" && /^send(?: it)?(?: anyway)?\W*$/i.test(intent.text)))) return void this.sendPhoto(offer);
+    if (offer && intent.kind === "no") return void this.say("Okay, I didn't send it.", null);
     if (this.draft) return this.onDraft(intent);
     const f = this.focus;
     if (f?.kind === "question") return this.onQuestion(f, intent);
     if (f?.kind === "approval") return this.onApproval(f, intent, text);
     if (l.ctx.kind === "offer" && intent.kind === "yes") return this.goThrough();
+    if (intent.kind === "look") return void this.look(intent);
     if (intent.kind === "text") return this.lookUp(intent.text);
     this.settle();
   }
@@ -1056,6 +1725,88 @@ class GlassesSession {
     this.reply = { ear: { first, more }, page: 0 };
     this.prompt = null;
     void this.say(first, this.idle);
+  }
+
+  // ── through the glasses, on the free voice ─────────────────────────────
+
+  private readonly offered: Listen = { ctx: { kind: "offer" }, purpose: "command" };
+
+  /** Takes a photo and sends it where they said. Nothing on this iPhone can say what's in one, so without a thread it offers the manager. */
+  private async look({ to, ask, again }: Pick<Extract<Intent, { kind: "look" }>, "to" | "ask" | "again">): Promise<void> {
+    const thread = threadMeant(macLink().getState(), to);
+    if (to && !thread) return void this.say("I'm not sure which thread you mean, so nothing was sent. Say its name.", this.idle);
+    if (!again) {
+      const g = ++this.gen;
+      this.clearTimers();
+      this.dropLease();
+      this.setLocal("sending");
+      const label = toolLabel("look_through_glasses");
+      if (label) this.patch({ toolActivity: label, transcript: putTool(this.view.transcript, `tool-${++this.lineIds}`, label, Date.now()) });
+      const why = await this.captureGlasses().then(() => null, visionErrorWords);
+      if (this.view.toolActivity === label) this.patch({ toolActivity: null, transcript: finishTools(this.view.transcript) });
+      // Ended, or a live call began.
+      if (!this.live || g !== this.gen) return;
+      if (why) return void this.say(why, null);
+    }
+    if (to && thread) return this.sendPhoto({ thread, ask, confirmBusy: false });
+    const line = "I took the photo, but only OpenAI's live voice can tell you what's in it.";
+    if (!thread) return void this.say(line, null);
+    this.photoOffer = { thread, ask, confirmBusy: false };
+    void this.say(`${line} Want me to send it to ${thread.name}?`, this.offered);
+  }
+
+  /** The last photo, to one thread. A busy one is only written to after a yes. */
+  private async sendPhoto(o: PhotoOffer): Promise<void> {
+    const { thread } = o;
+    const g = ++this.gen;
+    this.setLocal("sending");
+    const r = await this.runTool("send_glasses_photo", { terminalId: thread.terminalId, macId: thread.macId, confirmBusy: o.confirmBusy, ...(o.ask ? { message: `${o.ask} (This is what I'm looking at, from my glasses.)` } : {}) });
+    if (!this.live || g !== this.gen) return;
+    if (r.sent === true) return void this.say(r.queued ? `${thread.name}'s Mac is offline. The photo goes when it's back.` : `Sent the photo to ${thread.name}.`, null);
+    if (r.busy || r.waiting) {
+      this.photoOffer = { ...o, confirmBusy: true };
+      return void this.say(`${thread.name} is ${r.busy ? "busy" : "waiting for your answer"}. Send the photo anyway?`, this.offered);
+    }
+    void this.say(!thread.chat ? `${thread.name} is in terminal mode, so it can't get photos from the phone.` : typeof r.error === "string" ? r.error : "That didn't send.", null);
+  }
+
+  /** The Glasses button: looks right now. The live voice says what it sees; Apple's offers to send it. */
+  lookNow(): void {
+    if (!this.live || this.opening || this.reconnecting || this.view.onHold) return;
+    this.rung = false;
+    const call = this.call;
+    if (!call) {
+      // A question, a read-back or a photo on its way comes first.
+      if (this.focus || this.draft || this.local === "sending") return;
+      this.hush();
+      return void this.look({ to: null, ask: null, again: false });
+    }
+    if (this.view.phase === "connecting" || this.view.phase === "confirming") return;
+    this.patch({ notice: null });
+    const failed = (notice: string) => {
+      if (this.call !== call) return;
+      this.patch({ notice });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    };
+    let captured: GlassesVisionShot | null = null;
+    const take = async () => {
+      captured = await this.captureGlasses("fast");
+      return captured;
+    };
+    void call.look(take, LOOK_NOTE).then(
+      (ok) => {
+        if (ok) {
+          if (captured && this.call === call) {
+            this.held = { id: captured.id, base64: captured.base64, note: LOOK_NOTE, at: Date.now(), call };
+            this.markPhoto(captured.id, "shown");
+          }
+          return;
+        }
+        if (captured && this.showPhoto(captured.id, captured.base64, LOOK_NOTE)) return;
+        failed("The photo couldn't be shown just now. Try again.");
+      },
+      (e: unknown) => failed(visionErrorWords(e)),
+    );
   }
 
   // ── read-backs ─────────────────────────────────────────────────────────
@@ -1338,6 +2089,7 @@ class GlassesSession {
 
   private silence(l: Listen): void {
     if (l.purpose === "readback" && this.draft) return this.commitDraft();
+    this.photoOffer = null;
     // An ask stays focused: the mic button or "repeat" picks it up again.
     this.tellWaiter({ outcome: "left_on_phone" });
     this.settle();
@@ -1346,12 +2098,34 @@ class GlassesSession {
   // ── from the screen ────────────────────────────────────────────────────
 
   setDetent(detent: Detent): void {
+    if (this.view.standby) {
+      if (detent === "orb") this.end();
+      else this.present(detent);
+      return;
+    }
     if (this.live) this.present(detent);
   }
 
-  /** Down to the floating orb; the conversation goes on. */
+  /** Back from the bar or the floating orb, at the size it was last open. */
+  reopen(): void {
+    this.setDetent(this.openedAt);
+  }
+
+  /** Down to the bar, or the floating orb where there's no bar; the conversation goes on. */
   minimize(): void {
     this.setDetent("orb");
+  }
+
+  /** Its page opens, and the conversation gets out of the way: minimized, or closed if it hadn't started. */
+  leaveForPage(): void {
+    if (this.view.detent !== "orb") this.leftAt = this.view.detent;
+    this.minimize();
+  }
+
+  /** Back from its page to the conversation, at the size it was left. */
+  backFromPage(): void {
+    if (!this.live) this.openPreview();
+    this.setDetent(this.leftAt);
   }
 
   /** One size up: the orb opens the half sheet, and that fills the screen. */
@@ -1359,15 +2133,24 @@ class GlassesSession {
     this.setDetent(raised(this.view.detent));
   }
 
-  toggleCaptions(): void {
-    this.patch({ captionsEnabled: !this.view.captionsEnabled });
-  }
-
-  /** The mic button. A live call mutes and stays up; Apple's voice starts or stops listening. */
-  toggleMute(): void {
-    if (!this.call) return this.toggleMic();
+  /** The mic button. A live call mutes and stays up; Apple's voice starts or stops listening. False while there's no microphone to act on yet. */
+  toggleMute(): boolean {
+    if (this.live && this.reconnecting) {
+      this.muteWhileAway(!this.view.muted);
+      this.line.setMuted(this.view.muted);
+      return true;
+    }
+    if (!this.call) {
+      if (!this.live || this.opening) return false;
+      this.toggleMic();
+      return true;
+    }
     this.rung = false;
-    this.call.setMuted(!this.view.muted);
+    const muted = !this.view.muted;
+    if (muted) this.bridge?.stopCue();
+    this.call.setMuted(muted);
+    this.line.setMuted(muted);
+    return true;
   }
 
   /** The phone's speaker, or the headset (the earpiece without one). Only a live call can choose. */
@@ -1377,7 +2160,7 @@ class GlassesSession {
 
   /** The mic button: talk, finish talking, or cut the phone off. */
   toggleMic(): void {
-    if (!this.live || this.call || this.opening) return;
+    if (!this.live || this.call || this.opening || this.reconnecting) return;
     // You're talking now, so it doesn't hang up by itself.
     this.rung = false;
     const p = this.local;
@@ -1392,6 +2175,7 @@ class GlassesSession {
       return;
     }
     if (p === "sending") return;
+    this.line.setMuted(false);
     const f = this.focus;
     if (f) return void this.listen({ ctx: f.kind === "approval" ? { kind: "approval" } : this.questionContext(f), purpose: "answer", explicit: true });
     void this.listen({ ctx: { kind: "idle" }, purpose: "command", explicit: true });
@@ -1399,20 +2183,34 @@ class GlassesSession {
 
   /** End: hang up, stop talking and listening, and close the stage. Open asks stay on the phone. */
   end(): void {
+    this.hangUp();
+    this.restedAt = null;
+  }
+
+  /** What was said, and its photos, stay until the next conversation begins. */
+  private hangUp(): void {
     if (this.openTimer) clearTimeout(this.openTimer);
     this.openTimer = null;
     this.closeCall();
+    this.stopAudio();
+    this.news.clear();
+    this.briefing = null;
+    this.caller = undefined;
+    this.line.hangUp();
+    this.called = null;
+    this.lineQuietSince = null;
     this.focus = null;
     this.draft = null;
     this.reply = null;
     this.prompt = null;
     this.queue = [];
     this.rung = false;
-    this.keptFree = false;
     this.spokeAt = undefined;
     this.lastLine = "";
     this.hush();
-    this.patch({ ...OFF, captionsEnabled: this.view.captionsEnabled });
+    glassesVision.rest();
+    this.patch({ ...OFF, transcript: finishTools(this.view.transcript) });
+    this.syncFeedback();
   }
 
   /** Re-reads the ask in focus (from its card). */
@@ -1427,6 +2225,30 @@ class GlassesSession {
 }
 
 const session = new GlassesSession();
+glassesVision.fitWith(shrinkPhoto);
+
+discardPhotosWith((uri) => {
+  // It can still be asked for, or shown in the chat it was sent to.
+  if (glassesVision.recent().some((s) => s.picture.uri === uri)) return;
+  const files = requireOptionalNativeModule<{ FileSystemFile?: new (url: string) => { delete(): void } }>("FileSystem");
+  if (files?.FileSystemFile) new files.FileSystemFile(uri).delete();
+});
+
+/** The voices in Settings, tried out loud. Never during a conversation. */
+export const voicePreview = new VoicePreview({
+  isLive: () => session.getView().live,
+  readKey: () => readByokKey("openai"),
+  prepare: async () => {
+    // Asked here, not by the engine halfway through the line. It plays either way.
+    await microphonePermission().catch(() => false);
+    // Talk may have been tapped meanwhile: the microphone is the call's now.
+    if (session.getView().live) return;
+    stopSpeaking();
+    await takeMic();
+  },
+  audio: createNativeAudioBridge,
+  setNativeMuted,
+});
 
 export function glassesSession(): GlassesSession {
   return session;

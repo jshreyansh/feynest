@@ -3,9 +3,6 @@ import { Check, Folder, GitBranch, X } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,12 +10,12 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MobileSpawnableAgent, MobileThread } from "../../../../../shared/mobile-protocol";
 import { macLink, useLink } from "../../link/app";
 import { AgentLogo } from "../AgentLogo";
 import { squircle } from "../Glass";
-import { type, useTheme } from "../theme";
+import { LiquidBottomSheet } from "../LiquidBottomSheet";
+import { alpha, type, useTheme } from "../theme";
 
 const AGENTS: Array<{ id: MobileSpawnableAgent; label: string; tagline: string }> = [
   { id: "claude", label: "Claude", tagline: "Deep planning & edits" },
@@ -43,10 +40,10 @@ export function SpawnAgentSheet({
   onSpawned: (thread: MobileThread) => void;
 }) {
   const { c, dark } = useTheme();
-  const insets = useSafeAreaInsets();
   const workdesk = useLink((s) => s.workdesks.find((w) => w.workdeskId === workdeskId));
   const macSupportsV2 = useLink((s) => s.macSupportsV2);
   const macOnline = useLink((s) => s.macOnline);
+  const glassTile = alpha(c.accent, dark ? 0.07 : 0.05);
 
   const [agent, setAgent] = useState<MobileSpawnableAgent>("claude");
   const [folderId, setFolderId] = useState<string>("");
@@ -94,25 +91,15 @@ export function SpawnAgentSheet({
   };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.backdrop}
-      >
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
-          style={[
-            styles.sheet,
-            squircle(28),
-            {
-              backgroundColor: dark ? "#121214" : "#ffffff",
-              borderColor: c.border,
-              paddingBottom: Math.max(insets.bottom, 18),
-            },
-          ]}
-        >
-          <View style={[styles.grabber, { backgroundColor: c.textFaint }]} />
-          <View style={styles.header}>
+    <LiquidBottomSheet
+      visible={visible}
+      onClose={onClose}
+      keyboardAvoiding
+      maxHeightRatio={0.86}
+      accessibilityLabel="Close new thread"
+      contentStyle={styles.sheetBody}
+    >
+      <View style={styles.header}>
             <View>
               <Text style={[styles.title, { color: c.text }]}>New thread</Text>
               <Text style={[styles.sub, { color: c.textMuted }]}>in {workdesk.name}</Text>
@@ -130,7 +117,7 @@ export function SpawnAgentSheet({
 
           <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ gap: 14, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
             {!macSupportsV2 && (
-              <View style={[styles.banner, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+              <View style={[styles.banner, squircle(16), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>
                 <Text style={[styles.bannerText, { color: c.textSecondary }]}>
                   Update Feynest on your Mac to start new threads directly from iPhone.
                 </Text>
@@ -154,7 +141,7 @@ export function SpawnAgentSheet({
                         styles.agentTile,
                         squircle(18),
                         {
-                          backgroundColor: selected ? c.accentSoft : c.surface,
+                          backgroundColor: selected ? c.accentSoft : glassTile,
                           borderColor: selected ? c.text : c.borderSubtle,
                           opacity: pressed ? 0.8 : 1,
                         },
@@ -192,7 +179,7 @@ export function SpawnAgentSheet({
                           styles.folderRow,
                           squircle(15),
                           {
-                            backgroundColor: selected ? c.accentSoft : c.surface,
+                            backgroundColor: selected ? c.accentSoft : glassTile,
                             borderColor: selected ? c.text : c.borderSubtle,
                           },
                         ]}
@@ -223,7 +210,7 @@ export function SpawnAgentSheet({
                 placeholder="e.g. QA Reviewer, Relay Fixer"
                 placeholderTextColor={c.textMuted}
                 maxLength={60}
-                style={[styles.input, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle, color: c.text }]}
+                style={[styles.input, squircle(15), { backgroundColor: glassTile, borderColor: c.borderSubtle, color: c.text }]}
               />
             </View>
 
@@ -237,7 +224,7 @@ export function SpawnAgentSheet({
                 placeholderTextColor={c.textMuted}
                 multiline
                 numberOfLines={3}
-                style={[styles.textarea, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle, color: c.text }]}
+                style={[styles.textarea, squircle(16), { backgroundColor: glassTile, borderColor: c.borderSubtle, color: c.text }]}
               />
             </View>
 
@@ -264,16 +251,12 @@ export function SpawnAgentSheet({
               </Text>
             )}
           </Pressable>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </LiquidBottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.5)" },
-  sheet: { paddingHorizontal: 18, paddingTop: 10, gap: 12, borderTopWidth: StyleSheet.hairlineWidth },
-  grabber: { width: 38, height: 4.5, borderRadius: 2.5, alignSelf: "center", opacity: 0.45 },
+  sheetBody: { gap: 12 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   title: { fontSize: 20, fontWeight: "700", letterSpacing: -0.35 },
   sub: { fontSize: 12.5, fontWeight: "500" },

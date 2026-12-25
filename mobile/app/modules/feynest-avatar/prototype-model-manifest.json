@@ -1,0 +1,22 @@
+[
+  {
+    "companion": "her",
+    "originalName": "HairSample_Female",
+    "bytes": 17518216,
+    "sha256": "adfd242317aaabc773f31f7fff7b013979fbb5baa47e97427a78913d9cb4e979",
+    "license": "CC0-1.0",
+    "source": "https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/HairSample_Female.vrm",
+    "permissionSource": "https://vroid.pixiv.help/hc/en-us/articles/4402614652569-Do-VRoid-Studio-s-sample-models-come-with-conditions-of-use",
+    "modifications": "Source bytes unchanged. Hair and wardrobe desaturated in runtime materials only."
+  },
+  {
+    "companion": "him",
+    "originalName": "HairSample_Male",
+    "bytes": 18481892,
+    "sha256": "7aeca142dabbc26ba0f5b9c998c8f3cb6df341287d67788427ac837223785a3f",
+    "license": "CC0-1.0",
+    "source": "https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/HairSample_Male.vrm",
+    "permissionSource": "https://vroid.pixiv.help/hc/en-us/articles/4402614652569-Do-VRoid-Studio-s-sample-models-come-with-conditions-of-use",
+    "modifications": "Source bytes unchanged. Hair and wardrobe desaturated in runtime materials only."
+  }
+]

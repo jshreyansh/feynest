@@ -2,8 +2,8 @@ import type { RealtimeAudioBridge } from "../../src/voice/providers/openaiRealti
 
 /**
  * The Swift module (ios/FeynestVoiceModule.swift) as the live voice engine
- * uses it. Pure, so tests can stand in for the native side; `index.ts` finds
- * the real one.
+ * and CallKit / PushKit / Siri phone-call bridge use it. Pure, so tests can
+ * stand in for the native side; `index.ts` finds the real one.
  */
 
 export type AudioRouteKind = "bluetooth" | "speaker" | "earpiece" | "wired";
@@ -12,12 +12,67 @@ export interface AudioRoute {
   kind: AudioRouteKind;
 }
 
+export interface VoiceVisemes {
+  aa: number;
+  ih: number;
+  ou: number;
+  ee: number;
+  oh: number;
+}
+
+export interface VoipTokenInfo {
+  token: string | null;
+  sandbox: boolean;
+}
+
+export interface IncomingCallEvent {
+  uuid: string;
+  callerName: string;
+  roomId?: string;
+  terminalId?: string;
+  kind?: string;
+}
+
+export interface CallActionEvent {
+  uuid: string;
+}
+
+export interface CallMuteEvent {
+  uuid: string;
+  muted: boolean;
+}
+
+export interface SiriCallEvent {
+  targetName?: string;
+}
+
+export type CueName = "shutter" | "looking" | "working" | "thinking_pulse" | "reconnecting" | "heard" | "ready" | "warning" | "attention" | "barge_in";
+
+export interface CueOptions {
+  loop?: boolean;
+  volume?: number;
+}
+
+export type NetworkPathKind = "wifi" | "cellular" | "other";
+
+export interface NetworkPathEvent {
+  status: "satisfied" | "unsatisfied";
+  kind: NetworkPathKind;
+}
+
 export interface NativeVoiceEvents {
   onAudioChunk: { pcmBase64: string; level: number };
-  onOutputLevel: { level: number; playing: boolean };
+  onOutputLevel: { level: number; playing: boolean; visemes?: VoiceVisemes };
   onRouteChange: AudioRoute;
   onInterruption: { active: boolean };
   onAudioError: { message: string };
+  onVoipToken: VoipTokenInfo;
+  onIncomingCall: IncomingCallEvent;
+  onCallAnswered: CallActionEvent;
+  onCallEnded: CallActionEvent;
+  onCallMuted: CallMuteEvent;
+  onSiriCallRequested: SiriCallEvent;
+  onNetworkPath: NetworkPathEvent;
 }
 
 export interface Subscription {
@@ -37,6 +92,15 @@ export interface NativeVoice {
   setMuted(muted: boolean): void;
   setSpeakerOutput(useSpeaker: boolean): void;
   getAudioRoute(): AudioRoute;
+  isCallKitAvailable?(): boolean;
+  startOutgoingCall?(displayName: string): Promise<string | null>;
+  endNativeCall?(uuid?: string): Promise<void>;
+  setCallMuted?(muted: boolean): Promise<void>;
+  getVoipToken?(): VoipTokenInfo;
+  donateSiriCallShortcut?(companionName: string): void;
+  flushPendingCallEvents?(): void;
+  playCue?(name: CueName, loop: boolean, volume: number): void;
+  stopCue?(fadeMs: number): void;
   addListener<K extends keyof NativeVoiceEvents>(event: K, listener: (e: NativeVoiceEvents[K]) => void): Subscription;
 }
 
@@ -45,6 +109,8 @@ export interface NativeAudioCallbacks {
   onInputLevel?: (level: number) => void;
   /** The reply as it's heard, 0…1. */
   onOutputLevel?: (level: number) => void;
+  /** Real-time vowel weights estimated from the audible reply, when this build supports it. */
+  onOutputVisemes?: (visemes: VoiceVisemes) => void;
   /** Everything queued has been heard. */
   onPlaybackEnd?: () => void;
   /** A phone call, Siri or an alarm took the audio, or gave it back. */
@@ -81,6 +147,7 @@ export function makeAudioBridge(native: NativeVoice, callbacks: NativeAudioCallb
           const ended = playing && !e.playing;
           playing = e.playing;
           callbacks.onOutputLevel?.(e.level);
+          if (e.visemes) callbacks.onOutputVisemes?.(e.visemes);
           if (ended) callbacks.onPlaybackEnd?.();
         }),
         native.addListener("onInterruption", (e) => callbacks.onInterruption?.(e.active)),

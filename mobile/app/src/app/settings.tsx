@@ -1,14 +1,16 @@
 import * as Application from "expo-application";
 import * as Haptics from "expo-haptics";
 import { router, type Href } from "expo-router";
-import { Check, ChevronRight, Laptop, RefreshCw, RotateCw, ShieldCheck, X } from "lucide-react-native";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Check, ChevronRight, Compass, ExternalLink, Laptop, RefreshCw, RotateCw, ShieldCheck, X } from "lucide-react-native";
+import { useRef, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { macLink, useLink } from "../link/app";
 import { GlassSurface, squircle } from "../ui/Glass";
-import { palettes, type, useTheme } from "../ui/theme";
+import { type, useTheme } from "../ui/theme";
 import { useConciergeStatus } from "../ui/voice/GlassesSettings";
-import { VoiceOrb } from "../ui/voice/VoiceOrb";
+import { LiveCompanion } from "../ui/voice/LiveCompanion";
+import { useGlassesConfig } from "../voice/glassesConfig";
 import { WallpaperSettings } from "../ui/WallpaperSettings";
 import { checkForUpdateNow, restartToApplyUpdate, runningUpdate, useUpdatesState } from "../updates";
 
@@ -18,9 +20,28 @@ export default function SettingsScreen() {
   const devices = useLink((s) => s.devices);
   const activeDevice = useLink((s) => s.activeDevice);
   const macOnline = useLink((s) => s.macOnline);
+  const demoMode = useLink((s) => !!s.demoMode);
   const update = runningUpdate();
   const updatesState = useUpdatesState();
   const conciergeStatus = useConciergeStatus();
+  const { companionName } = useGlassesConfig();
+  const [showBuildDetails, setShowBuildDetails] = useState(false);
+  const versionTaps = useRef(0);
+
+  const onTapVersion = () => {
+    versionTaps.current += 1;
+    if (versionTaps.current >= 5) {
+      versionTaps.current = 0;
+      void Haptics.selectionAsync();
+      setShowBuildDetails((v) => !v);
+    }
+  };
+
+  const exitDemoAndPair = () => {
+    void Haptics.selectionAsync();
+    macLink().exitDemoMode();
+    router.replace("/pair");
+  };
 
   const openDevices = () => {
     void Haptics.selectionAsync();
@@ -46,21 +67,21 @@ export default function SettingsScreen() {
     updatesState.phase === "checking"
       ? "Checking for updates..."
       : updatesState.phase === "downloading"
-        ? "Downloading latest OTA..."
+        ? "Downloading update..."
         : updatesState.ready
-          ? "New OTA downloaded — tap Restart to apply"
+          ? "Update downloaded — tap Restart to apply"
           : updatesState.phase === "up-to-date"
-            ? "You're on the latest update"
+            ? "You're up to date"
             : updatesState.phase === "dev"
               ? "Running in local dev mode"
               : updatesState.phase === "error"
                 ? updatesState.error ?? "Couldn't check for updates"
                 : null;
 
-  const rows: Array<[string, string]> = [
-    ["Version", `${Application.nativeApplicationVersion ?? "?"} (${Application.nativeBuildVersion ?? "?"})`],
-    ["OTA update", otaLabel],
-    ["Channel", update.channel || (__DEV__ ? "development" : "None")],
+  const versionText = `${Application.nativeApplicationVersion ?? "1.0.0"} (${Application.nativeBuildVersion ?? "1"})`;
+  const diagnosticsRows: Array<[string, string]> = [
+    ["Build", otaLabel],
+    ["Channel", update.channel || (__DEV__ ? "development" : "release")],
     ["Updated", publishedLabel],
   ];
 
@@ -75,6 +96,38 @@ export default function SettingsScreen() {
         </Pressable>
       </View>
       <ScrollView contentContainerStyle={{ gap: 18, paddingBottom: insets.bottom + 28 }} showsVerticalScrollIndicator={false}>
+        {demoMode && (
+          <View style={{ gap: 6 }}>
+            <Text style={[styles.section, { color: c.textMuted }]}>Sample Workdesk</Text>
+            <GlassSurface radius={20} style={styles.group}>
+              <View style={styles.macRow}>
+                <View style={[styles.macIcon, squircle(11), { backgroundColor: c.surface }]}>
+                  <Compass size={18} color={c.textSecondary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.value, { color: c.text, fontWeight: "600" }]}>Exploring Sample Workdesk</Text>
+                  <Text style={[styles.meta, { color: c.textMuted, marginTop: 2 }]}>
+                    Pair Feynest on your Mac to connect your real agents.
+                  </Text>
+                </View>
+              </View>
+              <Pressable
+                onPress={exitDemoAndPair}
+                style={({ pressed }) => [
+                  styles.primaryActionBtn,
+                  squircle(14),
+                  { backgroundColor: c.accent, opacity: pressed ? 0.82 : 1 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Connect Your Mac"
+              >
+                <Laptop size={15} color={c.accentForeground} />
+                <Text style={[styles.primaryActionText, { color: c.accentForeground }]}>Connect Your Mac</Text>
+              </Pressable>
+            </GlassSurface>
+          </View>
+        )}
+
         <View style={{ gap: 6 }}>
           <Text style={[styles.section, { color: c.textMuted }]}>Devices</Text>
           <Pressable
@@ -113,23 +166,23 @@ export default function SettingsScreen() {
         </View>
 
         <View style={{ gap: 6 }}>
-          <Text style={[styles.section, { color: c.textMuted }]}>Concierge</Text>
+          <Text style={[styles.section, { color: c.textMuted }]}>Voice</Text>
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync();
               router.push("/concierge" as Href);
             }}
             accessibilityRole="button"
-            accessibilityLabel={`Concierge settings. ${conciergeStatus}`}
+            accessibilityLabel={`${companionName}. ${conciergeStatus}`}
             style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
           >
             <GlassSurface radius={20} style={styles.group}>
               <View style={styles.macRow}>
                 <View style={[styles.macIcon, squircle(11), { backgroundColor: c.surface }]}>
-                  <VoiceOrb state="idle" size={26} c={palettes.dark} />
+                  <LiveCompanion size={26} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.value, { color: c.text, fontWeight: "600" }]}>Concierge</Text>
+                  <Text style={[styles.value, { color: c.text, fontWeight: "600" }]} numberOfLines={1}>{companionName}</Text>
                   <Text style={[styles.meta, { color: c.textMuted, marginTop: 2 }]} numberOfLines={1}>
                     {conciergeStatus}
                   </Text>
@@ -140,105 +193,166 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.section, { color: c.textMuted }]}>Explore</Text>
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              router.push("/pair?tour=1" as Href);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Live Tour. Walk through Feynest’s features"
+            style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.98 : 1 }] })}
+          >
+            <GlassSurface radius={20} style={styles.group}>
+              <View style={styles.macRow}>
+                <View style={[styles.macIcon, squircle(11), { backgroundColor: c.surface }]}>
+                  <Compass size={18} color={c.textSecondary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.value, { color: c.text, fontWeight: "600" }]}>Live Tour</Text>
+                  <Text style={[styles.meta, { color: c.textMuted, marginTop: 2 }]}>Walk through Feynest’s features</Text>
+                </View>
+                <ChevronRight size={17} color={c.textMuted} />
+              </View>
+            </GlassSurface>
+          </Pressable>
+        </View>
+
         <WallpaperSettings />
 
         <View style={{ gap: 6 }}>
-          <Text style={[styles.section, { color: c.textMuted }]}>App & Updates</Text>
+          <Text style={[styles.section, { color: c.textMuted }]}>About</Text>
           <GlassSurface radius={20} style={styles.group}>
-            {updatesState.ready && (
-              <>
-                <Pressable
-                  onPress={() => {
-                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                    void restartToApplyUpdate();
-                  }}
-                  style={({ pressed }) => [
-                    styles.primaryActionBtn,
-                    squircle(14),
-                    { backgroundColor: c.accent, opacity: pressed ? 0.82 : 1 },
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Restart to apply update"
-                >
-                  <RotateCw size={15} color={c.accentForeground} strokeWidth={2.3} />
-                  <Text style={[styles.primaryActionText, { color: c.accentForeground }]}>Restart to update</Text>
-                </Pressable>
-                <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
-              </>
-            )}
-
-            {rows.map(([k, v], i) => (
-              <View key={k}>
-                {i > 0 && <View style={[styles.sep, { backgroundColor: c.borderSubtle, marginBottom: 10 }]} />}
-                <View style={styles.row}>
-                  <Text style={[styles.value, { color: c.text }]}>{k}</Text>
-                  <Text style={[styles.meta, { color: c.textSecondary }]} numberOfLines={1}>
-                    {v}
-                  </Text>
-                </View>
-              </View>
-            ))}
+            <Pressable
+              onPress={() => void Linking.openURL("https://feynest.si/privacy")}
+              style={({ pressed }) => [styles.row, { paddingVertical: 2, opacity: pressed ? 0.72 : 1 }]}
+              accessibilityRole="link"
+              accessibilityLabel="Privacy Policy"
+            >
+              <Text style={[styles.value, { color: c.text }]}>Privacy Policy</Text>
+              <ExternalLink size={15} color={c.textMuted} />
+            </Pressable>
 
             <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
 
             <Pressable
-              onPress={() => {
-                void Haptics.selectionAsync();
-                void checkForUpdateNow();
-              }}
-              disabled={busyChecking}
-              style={({ pressed }) => [
-                styles.checkBtn,
-                squircle(14),
-                {
-                  backgroundColor: c.surface,
-                  borderColor: c.borderSubtle,
-                  opacity: busyChecking ? 0.7 : pressed ? 0.78 : 1,
-                },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Check for updates"
+              onPress={() => void Linking.openURL("https://feynest.si")}
+              style={({ pressed }) => [styles.row, { paddingVertical: 2, opacity: pressed ? 0.72 : 1 }]}
+              accessibilityRole="link"
+              accessibilityLabel="Support and Website"
             >
-              {busyChecking ? (
-                <ActivityIndicator size="small" color={c.textSecondary} />
-              ) : updatesState.phase === "up-to-date" ? (
-                <Check size={15} color={c.green} strokeWidth={2.4} />
-              ) : (
-                <RefreshCw size={15} color={c.text} strokeWidth={2} />
-              )}
-              <Text style={[styles.checkBtnText, { color: c.text }]}>
-                {updatesState.phase === "checking"
-                  ? "Checking..."
-                  : updatesState.phase === "downloading"
-                    ? "Downloading update..."
-                    : "Check for updates"}
+              <Text style={[styles.value, { color: c.text }]}>Support & Website</Text>
+              <ExternalLink size={15} color={c.textMuted} />
+            </Pressable>
+
+            <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
+
+            <Pressable onPress={onTapVersion} style={styles.row} accessibilityLabel={`Version ${versionText}`}>
+              <Text style={[styles.value, { color: c.text }]}>Version</Text>
+              <Text style={[styles.meta, { color: c.textSecondary }]} numberOfLines={1}>
+                {versionText}
               </Text>
             </Pressable>
 
-            {statusHint && (
-              <Text
-                style={[
-                  styles.statusHint,
-                  {
-                    color:
-                      updatesState.phase === "error"
-                        ? c.red
-                        : updatesState.ready || updatesState.phase === "up-to-date"
-                          ? c.green
-                          : c.textMuted,
-                  },
-                ]}
-              >
-                {statusHint}
-              </Text>
-            )}
-
-            {update.updateId && (
+            {showBuildDetails && (
               <>
+                {updatesState.ready && (
+                  <>
+                    <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                        void restartToApplyUpdate();
+                      }}
+                      style={({ pressed }) => [
+                        styles.primaryActionBtn,
+                        squircle(14),
+                        { backgroundColor: c.accent, opacity: pressed ? 0.82 : 1 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Restart to apply update"
+                    >
+                      <RotateCw size={15} color={c.accentForeground} strokeWidth={2.3} />
+                      <Text style={[styles.primaryActionText, { color: c.accentForeground }]}>Restart to update</Text>
+                    </Pressable>
+                  </>
+                )}
+
+                {diagnosticsRows.map(([k, v]) => (
+                  <View key={k}>
+                    <View style={[styles.sep, { backgroundColor: c.borderSubtle, marginBottom: 10 }]} />
+                    <View style={styles.row}>
+                      <Text style={[styles.value, { color: c.text }]}>{k}</Text>
+                      <Text style={[styles.meta, { color: c.textSecondary }]} numberOfLines={1}>
+                        {v}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+
                 <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
-                <Text style={[styles.mono, { color: c.textMuted }]} selectable>
-                  ID: {update.updateId}
-                </Text>
+
+                <Pressable
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    void checkForUpdateNow();
+                  }}
+                  disabled={busyChecking}
+                  style={({ pressed }) => [
+                    styles.checkBtn,
+                    squircle(14),
+                    {
+                      backgroundColor: c.surface,
+                      borderColor: c.borderSubtle,
+                      opacity: busyChecking ? 0.7 : pressed ? 0.78 : 1,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Check for updates"
+                >
+                  {busyChecking ? (
+                    <ActivityIndicator size="small" color={c.textSecondary} />
+                  ) : updatesState.phase === "up-to-date" ? (
+                    <Check size={15} color={c.green} strokeWidth={2.4} />
+                  ) : (
+                    <RefreshCw size={15} color={c.text} strokeWidth={2} />
+                  )}
+                  <Text style={[styles.checkBtnText, { color: c.text }]}>
+                    {updatesState.phase === "checking"
+                      ? "Checking..."
+                      : updatesState.phase === "downloading"
+                        ? "Downloading..."
+                        : "Check for updates"}
+                  </Text>
+                </Pressable>
+
+                {statusHint && (
+                  <Text
+                    style={[
+                      styles.statusHint,
+                      {
+                        color:
+                          updatesState.phase === "error"
+                            ? c.red
+                            : updatesState.ready || updatesState.phase === "up-to-date"
+                              ? c.green
+                              : c.textMuted,
+                      },
+                    ]}
+                  >
+                    {statusHint}
+                  </Text>
+                )}
+
+                {update.updateId && (
+                  <>
+                    <View style={[styles.sep, { backgroundColor: c.borderSubtle }]} />
+                    <Text style={[styles.mono, { color: c.textMuted }]} selectable>
+                      ID: {update.updateId}
+                    </Text>
+                  </>
+                )}
               </>
             )}
           </GlassSurface>

@@ -1,12 +1,12 @@
 import * as Haptics from "expo-haptics";
 import { Activity, Check, ChevronRight, Circle, Crown, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { MobileActivity, MobileAgent } from "../../../../../shared/mobile-protocol";
 import type { WorkSummary } from "../../chat/phoneThread";
 import { AgentLogo, AgentOrbit, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
-import { agentLabel, type, useTheme } from "../theme";
+import { LiquidBottomSheet } from "../LiquidBottomSheet";
+import { agentLabel, alpha, type, useTheme } from "../theme";
 
 /**
  * Rich Apple-native squircle context sheet opened when tapping the floating top AgentOrb.
@@ -53,9 +53,9 @@ export function AgentContextSheet({
   onOpenSteps?: () => void;
 }) {
   const { c, dark } = useTheme();
-  const insets = useSafeAreaInsets();
   if (!visible) return null;
 
+  const glassTile = alpha(c.accent, dark ? 0.07 : 0.05);
   const liveStatus = !macOnline
     ? "Mac is away"
     : waiting
@@ -66,33 +66,18 @@ export function AgentContextSheet({
   const statusColor = !macOnline ? c.textMuted : waiting ? c.amber : c.green;
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
-          style={[
-            styles.sheet,
-            squircle(28),
-            {
-              backgroundColor: dark ? "#121214" : "#ffffff",
-              borderColor: c.border,
-              paddingBottom: Math.max(insets.bottom, 18),
-            },
-          ]}
-        >
-          <View style={[styles.grabber, { backgroundColor: c.textFaint }]} />
-
-          {/* Hero Identity */}
-          <View style={styles.heroRow}>
-            <View style={[styles.iconWell, squircle(16), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
-              {running || waiting ? (
-                <AgentOrbit agent={agent} size={38} still={waiting} tileColor={c.text} />
-              ) : isManager ? (
-                <ManagerMark agent={agent} size={30} ringColor={dark ? "#141416" : "#ffffff"} />
-              ) : (
-                <AgentLogo agent={agent} size={28} />
-              )}
-            </View>
+    <LiquidBottomSheet visible={visible} onClose={onClose} maxHeightRatio={0.82} accessibilityLabel="Close agent details">
+      {/* Hero Identity */}
+      <View style={styles.heroRow}>
+        <View style={[styles.iconWell, squircle(16), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>
+          {running || waiting ? (
+            <AgentOrbit agent={agent} size={38} still={waiting} tileColor={c.text} />
+          ) : isManager ? (
+            <ManagerMark agent={agent} size={30} ringColor={c.surfaceElevated} />
+          ) : (
+            <AgentLogo agent={agent} size={28} />
+          )}
+        </View>
             <View style={{ flex: 1, gap: 3 }}>
               <View style={styles.badgeRow}>
                 {isManager && (
@@ -139,7 +124,7 @@ export function AgentContextSheet({
                 void Haptics.selectionAsync();
                 onOpenDrawer();
               }}
-              style={[styles.actionBtn, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
+              style={[styles.actionBtn, squircle(15), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}
             >
               <Layers size={15} color={c.text} />
               <Text style={[styles.actionLabel, { color: c.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>Workdesk</Text>
@@ -150,7 +135,7 @@ export function AgentContextSheet({
                   void Haptics.selectionAsync();
                   onOpenTasks();
                 }}
-                style={[styles.actionBtn, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
+                style={[styles.actionBtn, squircle(15), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}
               >
                 <ListChecks size={15} color={c.text} />
                 <Text style={[styles.actionLabel, { color: c.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>Tasks</Text>
@@ -162,7 +147,7 @@ export function AgentContextSheet({
                   void Haptics.selectionAsync();
                   onManageManager();
                 }}
-                style={[styles.actionBtn, squircle(15), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}
+                style={[styles.actionBtn, squircle(15), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}
               >
                 <Crown size={15} color={c.text} />
                 <Text style={[styles.actionLabel, { color: c.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>{isManager ? "Manager" : "Seat"}</Text>
@@ -193,7 +178,7 @@ export function AgentContextSheet({
               style={({ pressed }) => [
                 styles.liveJump,
                 squircle(15),
-                { backgroundColor: c.surface, borderColor: c.border, opacity: pressed ? 0.75 : 1 },
+                { backgroundColor: glassTile, borderColor: c.border, opacity: pressed ? 0.75 : 1 },
               ]}
               accessibilityRole="button"
               accessibilityLabel="Watch the live steps"
@@ -209,7 +194,7 @@ export function AgentContextSheet({
           <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ gap: 12, paddingTop: 4 }} showsVerticalScrollIndicator={false}>
             {/* Plan steps */}
             {activity?.plan && activity.plan.length > 0 && (
-              <View style={[styles.sectionCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+              <View style={[styles.sectionCard, squircle(18), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>
                 <Text style={[styles.sectionTitle, { color: c.textMuted }]}>PLAN</Text>
                 {activity.plan.map((step, idx) => (
                   <View key={idx} style={styles.stepRow}>
@@ -228,7 +213,7 @@ export function AgentContextSheet({
 
             {/* Background Jobs */}
             {activity?.jobs && activity.jobs.length > 0 && (
-              <View style={[styles.sectionCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+              <View style={[styles.sectionCard, squircle(18), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>
                 <Text style={[styles.sectionTitle, { color: c.textMuted }]}>BACKGROUND JOBS</Text>
                 {activity.jobs.map((job) => (
                   <View key={job.id} style={styles.stepRow}>
@@ -249,7 +234,7 @@ export function AgentContextSheet({
 
             {/* Recent Tool Steps */}
             {work && work.steps.length > 0 && (
-              <View style={[styles.sectionCard, squircle(18), { backgroundColor: c.surface, borderColor: c.borderSubtle }]}>
+              <View style={[styles.sectionCard, squircle(18), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>
                 <View style={styles.sectionHead}>
                   <Text style={[styles.sectionTitle, { color: c.textMuted }]}>LATEST STEPS ({work.steps.length})</Text>
                   {onOpenSteps && (
@@ -304,16 +289,11 @@ export function AgentContextSheet({
               </View>
             )}
           </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    </LiquidBottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.48)" },
-  sheet: { paddingHorizontal: 18, paddingTop: 10, gap: 13, borderTopWidth: StyleSheet.hairlineWidth },
-  grabber: { width: 38, height: 4.5, borderRadius: 2.5, alignSelf: "center", opacity: 0.45 },
   heroRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   iconWell: { width: 52, height: 52, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth },
   badgeRow: { flexDirection: "row", alignItems: "center", gap: 5 },

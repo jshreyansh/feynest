@@ -261,6 +261,14 @@ export function radarText(radar: WorldRadar, maxChars = RADAR_TEXT_CHARS): strin
   return lines.join("\n");
 }
 
+const two = (n: number): string => String(n).padStart(2, "0");
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** The phone's own clock, so "this morning" means theirs. */
+export function clockLine(now = new Date()): string {
+  return `It's now ${DAYS[now.getDay()]} ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}, ${two(now.getHours())}:${two(now.getMinutes())} where the user is.`;
+}
+
 // ── what changed ──────────────────────────────────────────────────────────
 
 function changeLine(a: RadarThread, b: RadarThread, asked: boolean, settled: boolean): string | null {
@@ -325,6 +333,24 @@ export function finishedBetween(prev: WorldRadar, next: WorldRadar): RadarThread
   const before = new Map(allThreads(prev).map((t) => [threadKey(t), t]));
   const online = new Set(next.devices.filter((d) => d.online).map((d) => d.macId));
   return allThreads(next).filter((t) => online.has(t.macId) && t.status === "done" && before.get(threadKey(t))?.status === "working");
+}
+
+/**
+ * How the turns of these threads (`threadKey`) ended between two looks: with
+ * an answer, or by stopping or closing without one.
+ */
+export function endedBetween(prev: WorldRadar, next: WorldRadar, of: ReadonlySet<string>): Array<{ thread: RadarThread; how: "finish" | "failure" }> {
+  const now = new Map(allThreads(next).map((t) => [threadKey(t), t]));
+  const there = (radar: WorldRadar) => new Set(radar.devices.filter((d) => d.online && d.workdesks.length).map((d) => d.macId));
+  const [was, is] = [there(prev), there(next)];
+  return allThreads(prev).flatMap((a): Array<{ thread: RadarThread; how: "finish" | "failure" }> => {
+    // A Mac that's away or only now loading says nothing about how its threads ended.
+    if (!of.has(threadKey(a)) || !was.has(a.macId) || !is.has(a.macId)) return [];
+    const b = now.get(threadKey(a));
+    if (!b) return a.status === "working" ? [{ thread: a, how: "failure" }] : [];
+    if (b.status === "done" && (a.status !== "done" || a.lastReply !== b.lastReply)) return [{ thread: b, how: "finish" }];
+    return a.status === "working" && b.status === "idle" ? [{ thread: b, how: "failure" }] : [];
+  });
 }
 
 // ── said out loud ─────────────────────────────────────────────────────────

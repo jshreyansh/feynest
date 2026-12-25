@@ -1,0 +1,354 @@
+{
+  "version": 1,
+  "fps": 30,
+  "license": "CMU Graphics Lab free-use terms (not CC0)",
+  "clips": {
+    "idle": {
+      "source": "18_08",
+      "start": 4.2,
+      "end": 8.6,
+      "loop": true,
+      "lead": 0.8,
+      "steady": {
+        "hips": 0.3,
+        "neck": 0.65,
+        "head": 0.65
+      },
+      "edit": "Quiet standing; loop closed over its own lead-in",
+      "duration": 4.3999999999999995,
+      "bytes": 130272,
+      "sha256": "45d07096d2259227736352c188e481c47ff290075091695e5edf993af6cb0a1f",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/018/18_08.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.020351953279562487,
+        0,
+        0.006698179227818462
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "idle_b": {
+      "source": "111_28",
+      "start": 1,
+      "end": 2.9,
+      "loop": true,
+      "lead": 0.6,
+      "steady": {
+        "hips": 0.3,
+        "neck": 0.65,
+        "head": 0.65
+      },
+      "duration": 1.9,
+      "bytes": 66524,
+      "sha256": "bb93b87159926019cf82293524a581103ee66947831f22dd5c7cf9ca2732fd3d",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/111/111_28.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        -0.007667407605937372,
+        0,
+        0.00650849608484432
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "listening": {
+      "source": "18_08",
+      "start": 3,
+      "end": 8.8,
+      "loop": true,
+      "lead": 0.7,
+      "steady": {
+        "hips": 0.3,
+        "neck": 0.65,
+        "head": 0.65
+      },
+      "duration": 5.800000000000001,
+      "bytes": 166736,
+      "sha256": "7ebffda4cb69a82a11b76d28611311923fec3f22d69bcfe153918ac189cb7580",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/018/18_08.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.03755460037464081,
+        0,
+        0.025529940338646757
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "working": {
+      "source": "18_08",
+      "start": 3.2,
+      "end": 7.7,
+      "loop": true,
+      "lead": 0.8,
+      "steady": {
+        "hips": 0.3,
+        "neck": 0.65,
+        "head": 0.65
+      },
+      "duration": 4.5,
+      "bytes": 132792,
+      "sha256": "93291d718602a5a6c6f003fdc706ad2b55a8cc8987db1ae6da4ac44dd73e88c0",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/018/18_08.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.03172839806524268,
+        0,
+        0.02390133433791167
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "speaking": {
+      "source": "19_08",
+      "start": 10,
+      "end": 14.5,
+      "loop": true,
+      "lead": 0.8,
+      "steady": {
+        "hips": 0.55,
+        "spine": 0.4,
+        "chest": 0.3,
+        "neck": 0.45,
+        "head": 0.45
+      },
+      "calm": {
+        "left": 0.035,
+        "right": 0.085
+      },
+      "edit": "Captured conversational phrasing projected into waist/lower-chest IK envelope",
+      "duration": 4.5,
+      "bytes": 132836,
+      "sha256": "27142fa7166e342e7e141fd19dc848d46be4a0f53a40b3d1598c68c6815a7a4a",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/019/19_08.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        -0.0007533230196885557,
+        0,
+        -0.09211430005633296
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "speaking_b": {
+      "source": "19_08",
+      "start": 3.3,
+      "end": 7.8,
+      "loop": true,
+      "lead": 0.8,
+      "steady": {
+        "hips": 0.55,
+        "spine": 0.4,
+        "chest": 0.3,
+        "neck": 0.45,
+        "head": 0.45
+      },
+      "calm": {
+        "left": 0.085,
+        "right": 0.035
+      },
+      "edit": "Alternate captured conversation with authored calm-arm amplitude/IK correction",
+      "duration": 4.5,
+      "bytes": 132840,
+      "sha256": "4a77866718b385a3b86186fe3aaa556e61f43c767789122cb8953b55da533313",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/019/19_08.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        -0.06098211521539976,
+        0,
+        0.0030002218328254327
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "confirming": {
+      "source": "111_28",
+      "start": 0.6,
+      "end": 2.9,
+      "loop": true,
+      "lead": 0.3,
+      "edit": "Authored double-nod over captured standing",
+      "duration": 2.3,
+      "bytes": 76768,
+      "sha256": "af9ba29731a3b9bfde97c2f3c8a42e970d386d120ee84b1a6a34f2956e8b1226",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/111/111_28.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.0010683376946656088,
+        0,
+        0.004818945053443534
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "wave": {
+      "source": "141_16",
+      "start": 0.22,
+      "end": 2.47,
+      "fps": 60,
+      "duration": 2.25,
+      "bytes": 132792,
+      "sha256": "53b264456242760e218854e6d9ce241d161007b854aaae0d02c97208eae28d05",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/141/141_16.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        -0.1158877785271167,
+        0,
+        -0.07196897673401084
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "spin": {
+      "source": "69_16",
+      "start": 0.25,
+      "end": 7.2,
+      "speed": 1.6,
+      "edit": "Captured stepped turn, 1.6x playback; horizontal travel removed; terminal yaw corrected to one full turn",
+      "duration": 4.34375,
+      "bytes": 129472,
+      "sha256": "30f29cfe2303fe83db45b6c4a85798e9827c5074ec80ca81d566f9cfce53d88c",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/069/69_16.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.00024448731141106387,
+        0,
+        0.20809248200090497
+      ],
+      "spinCorrectionRadians": 0.5274478812053482
+    },
+    "dance": {
+      "source": "60_01",
+      "start": 0.8,
+      "end": 5.8,
+      "fps": 60,
+      "edit": "Salsa stepping phrase; stage-anchored root",
+      "duration": 5,
+      "bytes": 272748,
+      "sha256": "63a85c2debc4f8dd2ac7380bface35b577ae7c06f0ea28cfe57f37f25b80efe8",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/060/60_01.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.7286996208069294,
+        0,
+        0.9114791833010332
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "dance_2": {
+      "source": "93_03",
+      "start": 0.2,
+      "end": 3.6,
+      "fps": 60,
+      "speed": 0.68,
+      "legAmplitude": 0.65,
+      "edit": "Charleston phrase with reduced kick amplitude for skirt clearance; stage-anchored root",
+      "duration": 4.999999999999999,
+      "bytes": 272808,
+      "sha256": "39e5ab1e8fdf312eda8d3737a769ab3e2ef7d312b9115c78fda3c91040ed2906",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/093/93_03.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        -0.03394634893172162,
+        0,
+        0.13236535270439312
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "dance_3": {
+      "source": "55_02",
+      "start": 0.5,
+      "end": 5.5,
+      "fps": 60,
+      "edit": "Lambada sway/step phrase; stage-anchored root",
+      "duration": 5,
+      "bytes": 272752,
+      "sha256": "0bd254ea9c9b73d775c0f21e8b563062cd6caace98105f794ef7a07bf594ba1b",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/055/55_02.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        -0.45715383865987946,
+        0,
+        0.7363352955350072
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "nod": {
+      "source": "111_28",
+      "start": 0.6,
+      "end": 2.9,
+      "edit": "Authored double-nod over captured standing",
+      "duration": 2.3,
+      "bytes": 76764,
+      "sha256": "4e61af53c97c79b4ff2dac784c92523221f92360b13807a57c390e755c73f531",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/111/111_28.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.0011156139909955568,
+        0,
+        0.004794220951806892
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "bow": {
+      "source": "111_02",
+      "start": 0.22,
+      "end": 3.5,
+      "duration": 3.28,
+      "bytes": 102256,
+      "sha256": "38925c7c553f0942823c7c8f65c99878732d77abc6229c650098b10bd5ff9d7e",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/111/111_02.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.0037649548553483113,
+        0,
+        0.02386385219431982
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "celebrate": {
+      "source": "13_10",
+      "start": 0.45,
+      "end": 2.4,
+      "edit": "Captured double-arm upward reach, repurposed as a celebratory reach (not a recorded cheer)",
+      "duration": 1.95,
+      "bytes": 68284,
+      "sha256": "fe929fa685573cd2006d96540666aa6cfa72e1a33d0032d3d4911fc04f6ce041",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/013/13_10.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        -0.18957197817821358,
+        0,
+        0.2462213128394747
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "shrug": {
+      "source": "111_25",
+      "start": 0.22,
+      "end": 2.4,
+      "duration": 2.1799999999999997,
+      "bytes": 74228,
+      "sha256": "18a169470c465570c497046d00b3c424430b449954e40be95d13121f1d38a9ea",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/111/111_25.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.00987481065276799,
+        0,
+        -0.0038983015245976846
+      ],
+      "spinCorrectionRadians": 0
+    },
+    "think": {
+      "source": "19_08",
+      "start": 0.6,
+      "end": 2.2,
+      "speed": 0.7,
+      "edit": "Standing conversational hands-near-face emphasis at 0.7x playback, repurposed as thinking",
+      "duration": 2.285714285714286,
+      "bytes": 76824,
+      "sha256": "bd49b736fc50233b85657cac1cf549e2158ef2c14c2b635cf5b21617fba68a5b",
+      "sourceURL": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/019/19_08.bvh",
+      "authoredFingers": true,
+      "rootTravelRemoved": [
+        0.1165954535047636,
+        0,
+        -0.013467409748034898
+      ],
+      "spinCorrectionRadians": 0
+    }
+  }
+}

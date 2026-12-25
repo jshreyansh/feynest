@@ -779,6 +779,20 @@ export default function ChatScreen() {
   const navBottom = barBottom(insets.bottom);
   const navCollapsed = tab === "chat" && away && !navPinned && canWrite && trayMode === "closed" && !cameraOpen;
   const navHidden = keyboardOpen || cameraOpen || (tab === "chat" && trayMode !== "closed");
+  /** The bar can't be reached: a minimized call floats instead of living in it. */
+  const navCovered =
+    navHidden ||
+    drawerOpen ||
+    scopeSheetOpen ||
+    contextOpen ||
+    stepsOpen ||
+    !!reader ||
+    !!focusedMessage ||
+    !!hubTask ||
+    !!hubArtifact ||
+    !!hubSchedule ||
+    !!spawnWorkdeskId ||
+    !!manageManagerWorkdeskId;
   const trayHide = useSharedValue(trayMode === "closed" ? 0 : 1);
   useEffect(() => {
     canCollapseShared.value = tab === "chat" && canWrite && trayMode === "closed" && !cameraOpen;
@@ -900,7 +914,8 @@ export default function ChatScreen() {
   });
   const navStyle = useAnimatedStyle(() => {
     const gone = Math.max(trayHide.value, camP.value, interpolate(kbProgress.value, [0, 0.4], [0, 1], Extrapolation.CLAMP));
-    return { opacity: 1 - gone, transform: [{ translateY: gone * 18 }] };
+    // Off the bottom edge, never faded: Liquid Glass loses its backdrop under an animated opacity.
+    return { transform: [{ translateY: gone * (navBottom + BAR_HEIGHT + BAR_GAP) }] };
   });
 
   useEffect(() => {
@@ -1025,12 +1040,30 @@ export default function ChatScreen() {
         ? navBottom
         : restingBottom;
   const previewRoom = windowHeight - headerClearance - composerBottom - 8;
+  const [previewOpen, setPreviewOpen] = useState(false);
   const onPreviewChange = useCallback((open: boolean) => {
+    setPreviewOpen(open);
     if (open) {
       setTrayMode("closed");
       setCameraOpen(false);
     }
   }, []);
+
+  const edgeGesturesBlocked =
+    drawerOpen ||
+    cameraOpen ||
+    trayMode !== "closed" ||
+    previewOpen ||
+    scopeSheetOpen ||
+    contextOpen ||
+    stepsOpen ||
+    !!reader ||
+    !!focusedMessage ||
+    !!hubTask ||
+    !!hubArtifact ||
+    !!hubSchedule ||
+    !!spawnWorkdeskId ||
+    !!manageManagerWorkdeskId;
 
   const handleChatAreaTap = useCallback(() => {
     if (askInputFocused && keyboardOpen) {
@@ -1078,6 +1111,7 @@ export default function ChatScreen() {
   return (
     <WorkdeskPushDrawer
       open={drawerOpen}
+      edgeOpenEnabled={tab === "chat" && !edgeGesturesBlocked}
       currentTerminalId={terminalId}
       onOpenChange={setDrawerOpen}
       onSelectThread={(nextId) => {
@@ -1089,6 +1123,7 @@ export default function ChatScreen() {
       }}
       onOpenSpawn={(wdId) => setSpawnWorkdeskId(wdId)}
       onManageManager={(wdId) => setManageManagerWorkdeskId(wdId)}
+      onOpenArtifacts={() => openTab("artifacts")}
     >
       <KeyboardAvoidingView behavior="padding" style={[styles.screen, { backgroundColor: c.bg }]}>
       {/* Fills the screen under the keyboard's padding too, so it never moves with the keyboard */}
@@ -1470,7 +1505,9 @@ export default function ChatScreen() {
         importantForAccessibility={navHidden ? "no-hide-descendants" : "auto"}
       >
         <FloatingBottomNav
-          activeTab={tab}
+          activeTab={tab === "artifacts" ? null : tab}
+          covered={navCovered}
+          above={tab === "chat" ? listBottomClearance + BAR_GAP : 0}
           collapse={collapse}
           collapsed={navCollapsed}
           onExpand={expandNav}

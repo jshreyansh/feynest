@@ -1,12 +1,9 @@
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { AudioLines, Bell, Check, ChevronDown, Folder, Laptop, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react-native";
+import { Bell, Check, ChevronDown, Folder, Laptop, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react-native";
 import { useState } from "react";
 import {
   Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,16 +12,14 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MobileWorkdesk } from "../../../../../shared/mobile-protocol";
 import { isWorking } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
 import type { DeviceSummary } from "../../link/multiHostManager";
-import { setGlasses, useGlassesConfig } from "../../voice/glassesConfig";
-import { glassesSession, useGlasses, type GlassesPhase } from "../../voice/glassesSession";
 import { AgentLogo, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
-import { type, useTheme } from "../theme";
+import { LiquidBottomSheet } from "../LiquidBottomSheet";
+import { alpha, useTheme } from "../theme";
 import { formatWorkdeskFolders, pickWorkdeskEntryThread } from "./WorkdeskCard";
 
 function formatAsOf(iso?: string): string {
@@ -34,35 +29,19 @@ function formatAsOf(iso?: string): string {
   return `As of ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 }
 
-const VOICE_STATUS: Record<GlassesPhase, string> = {
-  off: "Off",
-  ready: "On · Ready",
-  connecting: "On · Connecting",
-  thinking: "On · Thinking",
-  speaking: "On · Speaking",
-  listening: "On · Listening",
-  confirming: "On · Listening",
-  sending: "On · Sending",
-};
-
 /**
  * Clean Apple-grouped Devices & Workdesks sheet:
  * - Single-layer grouped workdesk lists under each Mac (no nested boxes inside boxes)
  * - Compact "+ Pair" action right in the header
  * - Inline overflow actions (Rename, Push alerts, Disconnect) per Mac
- * - Quiet compact Voice & Auto-announce card at the bottom
  */
 export function DevicesSheet() {
   const { c, dark } = useTheme();
-  const insets = useSafeAreaInsets();
   const visible = useLink((s) => s.devicesSheetOpen);
   const devices = useLink((s) => s.devices);
   const activeDeviceId = useLink((s) => s.activeDeviceId);
   const activeWorkdeskId = useLink((s) => s.activeWorkdeskId);
   const lastChatId = useLink((s) => s.lastChatId);
-  const voiceLive = useGlasses((v) => v.live);
-  const voicePhase = useGlasses((v) => v.phase);
-  const { ringMe, announceFreeOnly } = useGlassesConfig();
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [openWorkdesksByMac, setOpenWorkdesksByMac] = useState<Record<string, boolean>>({});
@@ -72,7 +51,8 @@ export function DevicesSheet() {
   if (!visible) return null;
 
   const multiDevice = devices.length > 1;
-  const ringBg = dark ? "#18181c" : "#ffffff";
+  const ringBg = c.surfaceElevated;
+  const glassCardBg = alpha(c.accent, dark ? 0.07 : 0.05);
 
   const close = () => {
     setExpandedId(null);
@@ -159,24 +139,16 @@ export function DevicesSheet() {
   };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={close}>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={close} />
-        <View
-          style={[
-            styles.sheet,
-            squircle(28),
-            {
-              backgroundColor: dark ? "#111114" : "#f7f7f9",
-              borderColor: c.border,
-              paddingBottom: Math.max(insets.bottom, 18),
-            },
-          ]}
-        >
-          <View style={[styles.grabber, { backgroundColor: c.textFaint }]} />
-
-          {/* Crisp header with compact + Pair pill beside Close */}
-          <View style={styles.head}>
+    <LiquidBottomSheet
+      visible={visible}
+      onClose={close}
+      keyboardAvoiding
+      maxHeightRatio={0.86}
+      accessibilityLabel="Close devices"
+      contentStyle={styles.sheetBody}
+    >
+      {/* Crisp header with compact + Pair pill beside Close */}
+      <View style={styles.head}>
             <Text style={[styles.title, { color: c.text }]} numberOfLines={1}>
               {devices.length === 1 ? "Workdesks" : "Macs & Workdesks"}
             </Text>
@@ -330,7 +302,7 @@ export function DevicesSheet() {
                         style={[
                           styles.groupCard,
                           squircle(16),
-                          { backgroundColor: c.surface, borderColor: c.borderSubtle },
+                          { backgroundColor: glassCardBg, borderColor: c.borderSubtle },
                         ]}
                       >
                         {isRenaming ? (
@@ -407,7 +379,7 @@ export function DevicesSheet() {
                           styles.groupCard,
                           squircle(18),
                           {
-                            backgroundColor: dark ? "#18181c" : "#ffffff",
+                            backgroundColor: glassCardBg,
                             borderColor: selected ? c.border : c.borderSubtle,
                           },
                         ]}
@@ -465,7 +437,7 @@ export function DevicesSheet() {
                                 <View style={styles.wdRight}>
                                   {waiting > 0 ? (
                                     <View style={[styles.waitBadge, { backgroundColor: c.amber }]}>
-                                      <Text style={[styles.waitBadgeText, { color: "#111114" }]}>{waiting}</Text>
+                                      <Text style={[styles.waitBadgeText, { color: c.bg }]}>{waiting}</Text>
                                     </View>
                                   ) : !isCurrent && distinctAgents.length > 0 ? (
                                     <View style={styles.agentDots}>
@@ -511,88 +483,14 @@ export function DevicesSheet() {
                 );
               })
             )}
-
-            {/* Compact Voice & Auto-announce section */}
-            <View style={styles.phoneSection}>
-              <Text style={[styles.sectionLabel, { color: c.textMuted }]}>VOICE</Text>
-              <View
-                style={[
-                  styles.groupCard,
-                  squircle(18),
-                  { backgroundColor: dark ? "#18181c" : "#ffffff", borderColor: c.borderSubtle },
-                ]}
-              >
-                <View style={styles.phoneCard}>
-                  <AudioLines size={17} color={c.textSecondary} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={[styles.phoneTitle, { color: c.text }]}>Concierge</Text>
-                    <Text style={[styles.phoneSub, { color: c.textMuted }]} numberOfLines={1}>
-                      {voiceLive ? VOICE_STATUS[voicePhase] : "Floating orb across all devices & workdesks"}
-                    </Text>
-                  </View>
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      setExpandedId(null);
-                      setRenamingId(null);
-                      glassesSession().talk();
-                    }}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel={voiceLive ? "Open Concierge" : "Talk to Concierge"}
-                    style={({ pressed }) => [styles.talk, squircle(16), { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
-                  >
-                    <Text style={[styles.talkText, { color: c.accentForeground }]}>{voiceLive ? "Open" : "Talk"}</Text>
-                  </Pressable>
-                </View>
-
-                <View style={[styles.divider, { backgroundColor: c.borderSubtle }]} />
-
-                <View style={styles.phoneCard}>
-                  <Bell size={16} color={ringMe ? c.text : c.textMuted} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={[styles.phoneToggleTitle, { color: c.text }]}>Auto-announce asks</Text>
-                    <Text style={[styles.phoneSub, { color: c.textMuted }]} numberOfLines={1}>
-                      {!ringMe ? "Only speaks when you tap Talk" : announceFreeOnly ? "Free iPhone voice" : "Speaks incoming questions & permissions"}
-                    </Text>
-                  </View>
-                  <Switch
-                    value={ringMe}
-                    onValueChange={(next) => {
-                      void Haptics.selectionAsync();
-                      setGlasses({ ringMe: next });
-                    }}
-                    accessibilityLabel="Auto-announce asks"
-                  />
-                </View>
-              </View>
-            </View>
           </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </LiquidBottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(0,0,0,0.52)",
-  },
-  sheet: {
-    paddingHorizontal: 18,
-    paddingTop: 10,
+  sheetBody: {
     gap: 14,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    maxHeight: "86%",
-  },
-  grabber: {
-    width: 38,
-    height: 4.5,
-    borderRadius: 2.5,
-    alignSelf: "center",
-    opacity: 0.42,
   },
   head: {
     flexDirection: "row",
@@ -716,12 +614,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   renameSaveText: { fontSize: 13, fontWeight: "700" },
-  phoneSection: { gap: 7, marginTop: 2 },
-  sectionLabel: { fontSize: 11, fontWeight: "700", letterSpacing: 0.7, paddingHorizontal: 4 },
-  phoneCard: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 11 },
-  phoneTitle: { fontSize: type.body, fontWeight: "600" },
-  phoneToggleTitle: { fontSize: type.small, fontWeight: "600" },
-  talk: { height: 34, paddingHorizontal: 16, alignItems: "center", justifyContent: "center" },
-  talkText: { fontSize: type.small, fontWeight: "600" },
-  phoneSub: { fontSize: type.caption, marginTop: 1 },
 });

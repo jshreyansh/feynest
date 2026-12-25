@@ -50,6 +50,8 @@ export type Intent =
   | { kind: "waiting" }
   | { kind: "send" }
   | { kind: "done" }
+  /** Take a photo with the glasses, or use the last one (`again`). `to`: who it's for, as said. `ask`: what they should do with it. */
+  | { kind: "look"; to: string | null; ask: string | null; again: boolean }
   /** Free text: an answer to a question, or something said with nothing open. */
   | { kind: "text"; text: string }
   | { kind: "unmatched"; transcript: string };
@@ -114,6 +116,31 @@ const YES = new Set(["yes", "yeah", "yep", "yup", "sure", "correct", "allow", "g
 const NO = new Set(["no", "nope", "nah", "no thanks", "don't", "dont", "not that"]);
 const SKIP = new Set(["skip", "skip it", "skip this", "skip that", "pass", "next question", "no answer"]);
 const ALL = new Set(["all", "all of them", "everything", "every one", "all them", "both"]);
+
+// "This", or "this whiteboard", but not "this message": that's words, not something to photograph.
+const SEEN = String.raw`(?:this|these)(?: (?!(?:message|note|text|reply|answer|link|file|task|thread|chat|to|and)\b)[\w-]+){0,2}`;
+const VIEW = String.raw`(?:${SEEN}|what i(?:'m| am) (?:looking at|seeing)|what i see|my view)`;
+const PHOTO = String.raw`(?:photo|picture|pic|snapshot|shot|image)`;
+const GIVE = "(?:send|show|share)";
+const OPENING = /^(?:(?:please|ok|okay|hey|so|can you|could you|now)[, ]+)+/i;
+const looks = (pattern: string) => new RegExp(`^${pattern}$`, "i");
+const SEND_LAST = looks(`${GIVE} (?:that|this|the|the last|my last|that last) ${PHOTO} (?:to|with) (?<to>.+)`);
+const SEND_VIEW = looks(`${GIVE} ${VIEW} (?:to|with) (?<to>.+)`);
+const LOOK_AND_SEND = looks(`(?:take a look at|look at|read|see) ${VIEW},? (?:and |then )*${GIVE} it (?:to|with) (?<to>.+)`);
+const TAKE = looks(`(?:take|snap|grab) (?:a |another )?${PHOTO} (?:with|through|from|using) (?:my |the )?glasses(?:,? (?:and |then )*${GIVE} it (?:to|with) (?<to>.+))?`);
+const LOOK = looks(`(?:(?:take a look at|look at|read|see) ${VIEW}|what am i (?:looking at|seeing)|what(?:'s| is) this|look through my glasses)`);
+
+/** "Show this to Claude and fix it" → a photo for Claude, with "Fix it". Null when it isn't about looking. */
+function lookOf(said: string): Extract<Intent, { kind: "look" }> | null {
+  const text = said.replace(/[’`]/g, "'").replace(/\s+/g, " ").trim().replace(OPENING, "").replace(/[ .!?]+(?:please)?[ .!?]*$/i, "").replace(/,? please$/i, "");
+  const last = SEND_LAST.exec(text);
+  const hit = last ?? LOOK_AND_SEND.exec(text) ?? SEND_VIEW.exec(text) ?? TAKE.exec(text) ?? LOOK.exec(text);
+  if (!hit) return null;
+  const whole = hit.groups?.to;
+  if (!whole) return { kind: "look", to: null, ask: null, again: false };
+  const [, to, ask] = /^(.+?)(?:(?:,| and| then)+ (.+))?$/i.exec(whole)!;
+  return { kind: "look", to, ask: ask ? ask[0].toUpperCase() + ask.slice(1) : null, again: !!last };
+}
 
 /** The words after filler, as a phrase, plus a version that keeps "the"/"one" for ordinals. */
 function normalForms(transcript: string): { raw: string[]; core: string } {
@@ -266,12 +293,12 @@ export function matchIntent(transcript: string, ctx: MatchContext): Intent {
     case "offer": {
       if (said(YES, core, rawPhrase) || said(GO_THROUGH, core, rawPhrase)) return { kind: "yes" };
       if (said(NO, core, rawPhrase) || said(CANCEL, core, rawPhrase)) return { kind: "no" };
-      return { kind: "text", text };
+      return lookOf(text) ?? { kind: "text", text };
     }
     case "idle": {
       if (said(CANCEL, core, rawPhrase)) return { kind: "cancel" };
       if (said(SEND, core, rawPhrase)) return { kind: "send" };
-      return { kind: "text", text };
+      return lookOf(text) ?? { kind: "text", text };
     }
   }
 }
@@ -310,6 +337,7 @@ export function contextualStrings(ctx: MatchContext): string[] {
       list.push("yes", "no");
       break;
     case "idle":
+      list.push("look at this", "what am I looking at", "take a photo with my glasses", "show this to Claude", "show this to Codex", "show this to my manager", "send that photo to");
       break;
   }
   const out: string[] = [];

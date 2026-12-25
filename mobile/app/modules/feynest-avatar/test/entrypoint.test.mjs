@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import fs from 'node:fs';
+import {createRequire} from 'node:module';
+const appRequire=createRequire(new URL('../../../package.json',import.meta.url));
+const ts=appRequire('typescript');
+const source=fs.readFileSync(new URL('../index.ts',import.meta.url),'utf8');
+function load(expo){const exports={};const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(code,{exports,require(){if(expo instanceof Error)throw expo;return expo;}});return exports;}
+test('Node/older binaries safely expose unavailable native avatar',async()=>{for(const expo of [new Error('No Expo runtime'),{requireOptionalNativeModule:()=>null}]){const m=load(expo);assert.equal(m.isNativeAvatarAvailable(),false);assert.equal(m.FeynestAvatarView,null);assert.equal(m.isAvatarCached('her','0'.repeat(64)),false);m.setAvatarAudioLevel(.4);await m.clearAvatarCache();}});
+test('native host receives view and bounded finite audio',async()=>{const levels=[];let cleared=false;const view=()=>null;const m=load({requireOptionalNativeModule:n=>{assert.equal(n,'FeynestAvatar');return{setAudioLevel:n=>levels.push(n),isCached:(c,h)=>c==='her'&&h==='known',clearCache:async()=>{cleared=true;}};},requireNativeViewManager:n=>{assert.equal(n,'FeynestAvatar');return view;}});assert.equal(m.FeynestAvatarView,view);assert.ok(m.isNativeAvatarAvailable());for(const n of [-1,.5,5,NaN,Infinity])m.setAvatarAudioLevel(n);assert.deepEqual(levels,[0,.5,1]);assert.ok(m.isAvatarCached('her','known'));await m.clearAvatarCache();assert.ok(cleared);});
+test('bundle contains runtime and seventeen VRMA clips without model payloads',()=>{const root=new URL('../ios/Resources/',import.meta.url);const files=fs.readdirSync(root,{recursive:true}).filter(p=>fs.statSync(new URL(p,root)).isFile());assert.ok(files.includes('index.html'));assert.equal(files.filter(p=>p.endsWith('.vrma')).length,17);assert.equal(files.filter(p=>p.endsWith('.vrm')).length,0);assert.ok(files.filter(p=>p.endsWith('.js')).length>0);const html=fs.readFileSync(new URL('index.html',root),'utf8');assert.ok(!html.includes('sidebar'));assert.ok(!html.includes('button'));assert.ok(html.includes('connect-src feynest-asset: blob:;'));const js=fs.readFileSync(new URL(files.find(p=>p.endsWith('.js')),root),'utf8');assert.ok(js.includes('Permission is hereby granted'));assert.ok(js.includes('Model textures failed to load'));});

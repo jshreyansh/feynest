@@ -8,10 +8,10 @@ import { AppState } from "react-native";
  * Bump `number`, `tag`, `date`, and `summary` on every EAS OTA publish.
  */
 export const OTA_RELEASE = {
-  number: 28,
-  tag: "0.2.0-ota.28",
-  date: "22 Dec 2026",
-  summary: "Concierge upgrade: feathered Siri-style Liquid Glass orb, 3-state orb/half/full live scrollable transcript with inline tool chips, full multi-device command suite across Production & Dev Macs (devices, workdesks, threads, tasks, schedules, artifacts, start_task, switch_view), dedicated Settings → Concierge page, and free on-device Auto-announce asks by default",
+  number: 62,
+  tag: "1.0.0-ota3",
+  date: "25 Dec 2026",
+  summary: "Fix launch crash in WorkdeskScene worklet (hoist alpha color outside UI-thread worklet & mark theme.alpha as worklet)",
 } as const;
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error" | "dev";

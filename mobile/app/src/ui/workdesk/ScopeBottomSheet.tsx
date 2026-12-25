@@ -1,10 +1,10 @@
 import * as Haptics from "expo-haptics";
 import { Check, Laptop, Minus } from "lucide-react-native";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { macLink, useLink } from "../../link/app";
 import { scopeKey, type DeviceSummary } from "../../link/multiHostManager";
 import { squircle } from "../Glass";
+import { LiquidBottomSheet } from "../LiquidBottomSheet";
 import { useTheme } from "../theme";
 
 export function formatScopeSummary(
@@ -46,6 +46,13 @@ export function formatScopeSummary(
   return { label: `${wdCount} workdesks`, selectedWorkdeskCount: wdCount, selectedDeviceCount: 1 };
 }
 
+/** How many artifacts the Artifacts page has to show, for the workdesks it's set to. */
+export function artifactsInScope(devices: readonly DeviceSummary[], hubScope: Readonly<Record<string, boolean>>): number {
+  let count = 0;
+  for (const d of devices) for (const w of d.workdesks) if (hubScope[scopeKey(d.macId, w.workdeskId)]) count += w.artifactCount ?? 0;
+  return count;
+}
+
 /**
  * Native iOS bottom tray for hierarchical multi-select scope filtering:
  *   Device 1  [−]  1/2
@@ -67,7 +74,6 @@ export function ScopeBottomSheet({
   onClose: () => void;
 }) {
   const { c, dark } = useTheme();
-  const insets = useSafeAreaInsets();
   const devices = useLink((s) => s.devices);
   const hubScope = useLink((s) => s.hubScope);
 
@@ -79,24 +85,15 @@ export function ScopeBottomSheet({
   };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
-          style={[
-            styles.sheet,
-            squircle(28),
-            {
-              backgroundColor: dark ? "#121215" : "#ffffff",
-              borderColor: c.border,
-              paddingBottom: Math.max(insets.bottom, 18),
-            },
-          ]}
-        >
-          <View style={[styles.grabber, { backgroundColor: c.textFaint }]} />
-
-          {/* Header with Current / All presets + Done */}
-          <View style={[styles.head, { borderBottomColor: c.borderSubtle }]}>
+    <LiquidBottomSheet
+      visible={visible}
+      onClose={onClose}
+      maxHeightRatio={0.76}
+      accessibilityLabel="Close filter scope"
+      contentStyle={styles.sheetBody}
+    >
+      {/* Header with Current / All presets + Done */}
+      <View style={[styles.head, { borderBottomColor: c.borderSubtle }]}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.title, { color: c.text }]}>Filter Scope</Text>
               <Text style={[styles.subtitle, { color: c.textMuted }]}>
@@ -236,9 +233,7 @@ export function ScopeBottomSheet({
               );
             })}
           </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    </LiquidBottomSheet>
   );
 }
 
@@ -263,24 +258,8 @@ function CheckboxBox({ state }: { state: "on" | "part" | "off" }) {
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(0,0,0,0.52)",
-  },
-  sheet: {
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    maxHeight: "76%",
-  },
-  grabber: {
-    width: 38,
-    height: 4.5,
-    borderRadius: 2.5,
-    alignSelf: "center",
-    opacity: 0.45,
-    marginBottom: 10,
+  sheetBody: {
+    gap: 0,
   },
   head: {
     flexDirection: "row",

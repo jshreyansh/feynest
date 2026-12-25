@@ -1,0 +1,10 @@
+import {build} from 'vite';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=fileURLToPath(new URL('../',import.meta.url));
+await build({configFile:path.join(root,'vite.config.js')});
+const {execFileSync}=await import('node:child_process');
+execFileSync(process.execPath,[path.join(root,'scripts/convert-mocap.mjs')],{cwd:root,stdio:'inherit'});
+await fs.mkdir(path.join(root,'ios/Resources/animations'),{recursive:true});
+for(const state of ['idle','idle_b','speaking_b','listening','working','speaking','confirming','wave','spin','dance','dance_2','dance_3','nod','bow','celebrate','shrug','think'])await fs.copyFile(path.join(root,'web-src/animations',state+'.vrma'),path.join(root,'ios/Resources/animations',state+'.vrma'));
