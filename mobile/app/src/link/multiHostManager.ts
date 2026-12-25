@@ -6,6 +6,7 @@ import type {
   MobileLinkCanSend,
   MobileLinkWhenAsleep,
   MobileLinkWhoCanStart,
+  MobilePullIntent,
   MobileQuestionAsk,
   MobileScheduleSummary,
   MobileSpawnableAgent,
@@ -45,6 +46,7 @@ export interface DeviceSummary {
   schedulesByWorkdesk: LinkState["schedulesByWorkdesk"];
   scheduleDetails: LinkState["scheduleDetails"];
   scheduleLogs: LinkState["scheduleLogs"];
+  pullIntents: LinkState["pullIntents"];
 }
 
 export interface MultiLinkState extends LinkState {
@@ -95,6 +97,7 @@ const EMPTY_LINK_STATE: LinkState = {
   scheduleDetails: {},
   scheduleLogs: {},
   images: {},
+  pullIntents: [],
   notice: null,
 };
 
@@ -273,6 +276,7 @@ export class MultiHostManager {
         schedulesByWorkdesk: s.schedulesByWorkdesk,
         scheduleDetails: s.scheduleDetails,
         scheduleLogs: s.scheduleLogs,
+        pullIntents: s.pullIntents,
       };
       const state: MultiLinkState = {
         ...s,
@@ -315,6 +319,7 @@ export class MultiHostManager {
         schedulesByWorkdesk: s.schedulesByWorkdesk,
         scheduleDetails: s.scheduleDetails,
         scheduleLogs: s.scheduleLogs,
+        pullIntents: s.pullIntents,
       };
     });
 
@@ -994,6 +999,34 @@ export class MultiHostManager {
     const link = this.activeLink();
     if (!link) return Promise.reject(new Error("No paired Mac is active."));
     return link.spawnCloudAgent(opts);
+  }
+
+  loadPullIntents(): void {
+    this.activeLink()?.loadPullIntents();
+  }
+
+  requestPullOnWake(opts: {
+    terminalId: string;
+    remoteBranch?: string;
+    commitOid?: string;
+    expectedOwnershipEpoch?: number;
+    expiresInMs?: number;
+  }): Promise<MobilePullIntent> {
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.requestPullOnWake(opts);
+  }
+
+  cancelPullOnWake(intentId: string): Promise<void> {
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.cancelPullOnWake(intentId);
+  }
+
+  confirmPullOnWake(intent: MobilePullIntent): Promise<void> {
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.confirmPullOnWake(intent);
   }
 
   startChat(terminalId: string): Promise<void> {

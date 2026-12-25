@@ -1,9 +1,11 @@
 import * as Haptics from "expo-haptics";
-import { Activity, Check, ChevronRight, Circle, Cloud, Crown, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Activity, Check, ChevronRight, Circle, Cloud, Crown, Download, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
+import { useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { MobileActivity, MobileAgent, MobileThreadExecution } from "../../../../../shared/mobile-protocol";
 import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import type { WorkSummary } from "../../chat/phoneThread";
+import { macLink, useLink } from "../../link/app";
 import { AgentLogo, AgentOrbit, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { LiquidBottomSheet } from "../LiquidBottomSheet";
@@ -62,10 +64,58 @@ export function AgentContextSheet({
   onOpenSteps?: () => void;
 }) {
   const { c, dark } = useTheme();
+  const canPullOnWake = useLink((s) => s.macFeatures?.includes("pull_on_wake") ?? false);
+  const pullIntents = useLink((s) => s.pullIntents);
+  const [pullBusy, setPullBusy] = useState(false);
+  const [pullError, setPullError] = useState<string | null>(null);
   if (!visible) return null;
 
   const glassTile = alpha(c.accent, dark ? 0.07 : 0.05);
   const cloud = describeMobileCloudExecution(execution ?? activity?.execution, { macOnline });
+  const latestPull = [...pullIntents].reverse().find((i) => i.terminalId === terminalId && i.status !== "cancelled") ?? null;
+  const pullActive =
+    latestPull && ["pending", "waiting_host", "accepted", "running"].includes(latestPull.status);
+  const pullNeedsConfirm = latestPull?.status === "needs_review" && latestPull.needsConfirmation === "already_resumed";
+
+  const onRequestPull = async () => {
+    if (pullBusy) return;
+    setPullBusy(true);
+    setPullError(null);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await macLink().requestPullOnWake({ terminalId });
+    } catch (e) {
+      setPullError(e instanceof Error ? e.message : "Couldn't schedule pull on wake.");
+    } finally {
+      setPullBusy(false);
+    }
+  };
+
+  const onCancelPull = async (intentId: string) => {
+    if (pullBusy) return;
+    setPullBusy(true);
+    setPullError(null);
+    try {
+      await macLink().cancelPullOnWake(intentId);
+    } catch (e) {
+      setPullError(e instanceof Error ? e.message : "Couldn't cancel that pull request.");
+    } finally {
+      setPullBusy(false);
+    }
+  };
+
+  const onConfirmPull = async () => {
+    if (!latestPull || pullBusy) return;
+    setPullBusy(true);
+    setPullError(null);
+    try {
+      await macLink().confirmPullOnWake(latestPull);
+    } catch (e) {
+      setPullError(e instanceof Error ? e.message : "Couldn't confirm that pull.");
+    } finally {
+      setPullBusy(false);
+    }
+  };
   const liveStatus = cloud
     ? cloud.detailLine
     : !macOnline
@@ -240,6 +290,99 @@ export function AgentContextSheet({
                     {(execution ?? activity?.execution)?.reason}
                   </Text>
                 )}
+                {canPullOnWake && (
+                  <View style={styles.pullBlock}>
+                    {pullNeedsConfirm && latestPull ? (
+                      <View style={styles.pullBlock}>
+                        <Text style={[styles.meta, { color: c.amberInk }]}>
+                          {latestPull.reason ?? "This chat was already resumed on your Mac. Confirm whether to still pull into a separate worktree or cancel."}
+                        </Text>
+                        <View style={styles.pullActions}>
+                          <Pressable
+                            onPress={() => void onCancelPull(latestPull.intentId)}
+                            disabled={pullBusy}
+                            style={[styles.pullBtn, squircle(12), { backgroundColor: c.accentSoft, borderColor: c.borderSubtle }]}
+                          >
+                            <Text style={[styles.pullBtnText, { color: c.text }]}>Cancel</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => void onConfirmPull()}
+                            disabled={pullBusy || !macOnline}
+                            style={[styles.pullBtn, squircle(12), { backgroundColor: c.accent, borderColor: c.accent }]}
+                          >
+                            {pullBusy ? (
+                              <ActivityIndicator size="small" color={c.accentForeground} />
+                            ) : (
+                              <Text style={[styles.pullBtnText, { color: c.accentForeground }]}>Pull to worktree</Text>
+                            )}
+                          </Pressable>
+                        </View>
+                      </View>
+                    ) : pullActive && latestPull ? (
+                      <View style={styles.pullActions}>
+                        <Text style={[styles.meta, { color: c.textSecondary, flex: 1 }]}>
+                          {latestPull.status === "waiting_host"
+                            ? "Pull scheduled · Waiting for Mac to wake"
+                            : latestPull.status === "running"
+                              ? "Pulling into a separate worktree…"
+                              : "Pull queued into a separate worktree"}
+                        </Text>
+                        <Pressable
+                          onPress={() => void onCancelPull(latestPull.intentId)}
+                          disabled={pullBusy}
+                          style={[styles.pullBtn, squircle(12), { backgroundColor: c.accentSoft, borderColor: c.borderSubtle, flex: 0, paddingHorizontal: 12 }]}
+                        >
+                          <Text style={[styles.pullBtnText, { color: c.text }]}>Cancel</Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <>
+                        {latestPull && (
+                          <Text
+                            style={[
+                              styles.meta,
+                              {
+                                color:
+                                  latestPull.status === "completed"
+                                    ? c.greenInk
+                                    : latestPull.status === "failed" || latestPull.status === "expired"
+                                      ? c.red
+                                      : c.textSecondary,
+                              },
+                            ]}
+                          >
+                            {latestPull.status === "completed"
+                              ? `Pulled into ${latestPull.resultBranch ?? latestPull.worktreeLabel ?? "a separate worktree"} (not merged)`
+                              : latestPull.reason ?? `Last pull: ${latestPull.status}`}
+                          </Text>
+                        )}
+                        <Pressable
+                          onPress={() => void onRequestPull()}
+                          disabled={pullBusy}
+                          style={({ pressed }) => [
+                            styles.pullBtn,
+                            squircle(12),
+                            { backgroundColor: c.accentSoft, borderColor: c.borderSubtle, opacity: pressed ? 0.78 : 1 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Pull on wake into a separate worktree"
+                        >
+                          {pullBusy ? (
+                            <ActivityIndicator size="small" color={c.text} />
+                          ) : (
+                            <>
+                              <Download size={13} color={c.text} />
+                              <Text style={[styles.pullBtnText, { color: c.text }]}>
+                                {macOnline ? "Pull to separate worktree" : "Pull on Mac wake"}
+                              </Text>
+                            </>
+                          )}
+                        </Pressable>
+                      </>
+                    )}
+                    {!!pullError && <Text style={[styles.meta, { color: c.red }]}>{pullError}</Text>}
+                  </View>
+                )}
               </View>
             )}
             {chat && <AgentSettingsCard terminalId={terminalId} settings={activity?.settings} macOnline={macOnline} />}
@@ -391,4 +534,17 @@ const styles = StyleSheet.create({
   meta: { fontSize: 11.5, lineHeight: 16 },
   cloudHead: { flexDirection: "row", alignItems: "center", gap: 6 },
   cloudRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  pullBlock: { gap: 8, marginTop: 4 },
+  pullActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  pullBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  pullBtnText: { fontSize: 12.5, fontWeight: "600" },
 });

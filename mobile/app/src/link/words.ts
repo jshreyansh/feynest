@@ -47,6 +47,12 @@ export function refusalWords(code: MobileRefusal | string | undefined, detail?: 
       return "That schedule isn't on your Mac any more.";
     case "unknown_link":
       return "That workdesk link isn't there any more.";
+    case "unknown_pull_intent":
+      return "That pull request isn't on your Mac any more.";
+    case "pull_request_used":
+      return "That signed pull request was already used.";
+    case "pull_request_expired":
+      return "That pull request expired before your Mac could run it.";
     case "unsupported":
       return "Update Feynest on your Mac to use this feature.";
     case "too_old":

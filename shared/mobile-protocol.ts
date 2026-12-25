@@ -153,6 +153,41 @@ export interface MobileThread {
   execution?: MobileThreadExecution;
 }
 
+export type MobilePullIntentStatus =
+  | "pending"
+  | "waiting_host"
+  | "accepted"
+  | "running"
+  | "needs_review"
+  | "completed"
+  | "failed"
+  | "expired"
+  | "cancelled";
+
+/** A signed, single-use, expiring pull-on-wake request. Always pulls into a separate worktree, never merges. */
+export interface MobilePullIntent {
+  intentId: string;
+  requestId: string;
+  terminalId: string;
+  workdeskId?: string;
+  threadName?: string;
+  provider?: CloudVendor;
+  remoteBranch?: string;
+  commitOid?: string;
+  status: MobilePullIntentStatus;
+  createdAt: number;
+  expiresAt: number;
+  updatedAt: number;
+  /** Isolated branch created on the Mac (never merged into main). */
+  resultBranch?: string;
+  /** Folder basename only (never full filesystem paths). */
+  worktreeLabel?: string;
+  /** Plain explanation of status, error, or why review is needed. */
+  reason?: string;
+  /** Set when the Mac stopped because the chat was already resumed locally and needs explicit confirmation. */
+  needsConfirmation?: "already_resumed";
+}
+
 export interface MobileWorkdesk {
   workdeskId: string;
   name: string;
@@ -558,6 +593,29 @@ export type MobileCommand =
       projectRef?: string;
       useLocalBundle?: boolean;
     }
+  | {
+      /** Request a signed, single-use, expiring pull of Cloud work into a separate worktree when the Mac wakes. */
+      type: "request_pull_on_wake";
+      requestId: string;
+      terminalId: string;
+      remoteBranch?: string;
+      commitOid?: string;
+      expectedOwnershipEpoch: number;
+      expiresAt: number;
+      /** Signature over pullOnWakeChallenge(...) by the phone's Face ID key. */
+      faceIdSignature: string;
+    }
+  | { type: "cancel_pull_on_wake"; intentId: string }
+  | {
+      /** Explicit confirmation after the Mac stopped because the chat was already resumed locally. Still pulls into a separate worktree only. */
+      type: "confirm_pull_on_wake";
+      intentId: string;
+      requestId: string;
+      expiresAt: number;
+      /** Signature over pullOnWakeChallenge(...) with the fresh requestId and current expected epoch. */
+      faceIdSignature: string;
+    }
+  | { type: "list_pull_intents" }
   | { type: "start_chat"; terminalId: string }
   | {
       /** Change what a running chat works with. Only what `MobileActivity.settings` offers; null is the agent's default. */
@@ -681,6 +739,9 @@ export type MobileRefusal =
   | "unknown_artifact"
   | "unknown_schedule"
   | "unknown_link"
+  | "unknown_pull_intent"
+  | "pull_request_used"
+  | "pull_request_expired"
   | "unsupported"
   | "not_a_chat"
   | "not_running"
@@ -701,9 +762,10 @@ export type MobileRefusal =
  * task_checks: words sent about finished work accept it or send it back.
  * chat_settings: a chat's model, effort and mode can be seen and changed.
  * cloud_sessions: vendor Cloud sessions can be started from the phone while the Mac is awake.
+ * pull_on_wake: signed, single-use, expiring pull requests into a separate worktree on Mac wake.
  */
-export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions";
-export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions"];
+export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions" | "pull_on_wake";
+export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions", "pull_on_wake"];
 
 /** The one choice a finished task takes; anything typed instead sends it back. */
 export const LOOKS_GOOD = "Looks good";
@@ -754,6 +816,7 @@ export type MobileEvent =
   | { type: "activity"; terminalId: string; activity: MobileActivity }
   | { type: "image"; terminalId: string; ref: MobileImageRef; mime: string; data: string; width?: number; height?: number }
   | { type: "image_missing"; terminalId: string; ref: MobileImageRef }
+  | { type: "pull_intents"; intents: MobilePullIntent[] }
   | { type: "result"; seq: number; ok: true }
   | { type: "result"; seq: number; ok: false; refusal: MobileRefusal; detail?: string };
 
@@ -804,6 +867,30 @@ export function modeChallenge(parts: { macId: string; deviceId: string; terminal
   return ["feynest-chat-mode-v1", parts.macId, parts.deviceId, parts.terminalId, parts.mode, String(parts.seq)].join("\n");
 }
 
+/** What the Face ID key signs for one single-use, expiring pull-on-wake import into a separate worktree. */
+export function pullOnWakeChallenge(parts: {
+  macId: string;
+  deviceId: string;
+  requestId: string;
+  terminalId: string;
+  remoteBranch?: string;
+  commitOid?: string;
+  expectedOwnershipEpoch: number;
+  expiresAt: number;
+}): string {
+  return [
+    "feynest-pull-on-wake-v1",
+    parts.macId,
+    parts.deviceId,
+    parts.requestId,
+    parts.terminalId,
+    parts.remoteBranch ?? "",
+    parts.commitOid ?? "",
+    String(parts.expectedOwnershipEpoch),
+    String(parts.expiresAt),
+  ].join("\n");
+}
+
 export const MOBILE_LIMITS = {
   maxTextChars: 20_000,
   maxIdChars: 256,
@@ -832,6 +919,9 @@ export const MOBILE_LIMITS = {
   /** Pictures to the phone: their longest side, and their base64 at most. */
   imageMaxPx: 1600,
   imageChars: 600_000,
+  /** Default and max lifetime of a signed pull-on-wake request. */
+  pullOnWakeDefaultMs: 24 * 60 * 60_000,
+  pullOnWakeMaxMs: 7 * 24 * 60 * 60_000,
 } as const;
 
 // ── The Mac's own Settings screen ───────────────────────────────────

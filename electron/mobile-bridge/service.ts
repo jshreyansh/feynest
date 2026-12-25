@@ -239,6 +239,10 @@ export interface MobileServiceDeps {
   connect?: (url: string) => SocketLike;
   activityOf?: (id: string) => PublishedActivity | null;
   executionOf?: (id: string) => ExecutionTargetV1 | null;
+  listPullIntents?: MobileBridgeDeps["listPullIntents"];
+  requestPullOnWake?: MobileBridgeDeps["requestPullOnWake"];
+  cancelPullOnWake?: MobileBridgeDeps["cancelPullOnWake"];
+  confirmPullOnWake?: MobileBridgeDeps["confirmPullOnWake"];
   managers: () => Promise<unknown>;
   workdesks?: () => Promise<unknown>;
   spawnAgent?: MobileBridgeDeps["spawnAgent"];
@@ -359,6 +363,10 @@ export class MobileService {
       ...(deps.shrinkImage ? { shrinkImage: deps.shrinkImage } : {}),
       ...(deps.tasks ? { tasks: deps.tasks } : {}),
       ...(deps.executionOf ? { executionOf: deps.executionOf } : {}),
+      ...(deps.listPullIntents ? { listPullIntents: deps.listPullIntents } : {}),
+      ...(deps.requestPullOnWake ? { requestPullOnWake: deps.requestPullOnWake } : {}),
+      ...(deps.cancelPullOnWake ? { cancelPullOnWake: deps.cancelPullOnWake } : {}),
+      ...(deps.confirmPullOnWake ? { confirmPullOnWake: deps.confirmPullOnWake } : {}),
       send: (wire, opts) => this.relay.send(wire, opts),
       push: (to, alert, meta) => this.relay.push(to, alert, meta),
       forget: (deviceId) => this.relay.removeDevice(deviceId),
@@ -486,6 +494,11 @@ export class MobileService {
   /** Schedules or schedule runs changed on the Mac. */
   onSchedulesChanged(workdeskId?: string, scheduleId?: string): void {
     if (this.persistence.enabled()) this.bridge.onSchedulesChanged(workdeskId, scheduleId);
+  }
+
+  /** Pull-on-wake queue changed on the Mac: push updated intents to paired phones. */
+  onPullIntentsChanged(): void {
+    if (this.persistence.enabled()) this.bridge.onPullIntentsChanged();
   }
 
   /** Terminals, spawned workers, or manager seat changed on the Mac: push fresh workdesks to phones. */

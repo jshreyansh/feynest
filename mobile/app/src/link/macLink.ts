@@ -6,6 +6,7 @@ import {
   modeChallenge,
   modeNeedsFaceId,
   parseTaskAskId,
+  pullOnWakeChallenge,
   saysLooksGood,
   taskAskId,
   MOBILE_LIMITS,
@@ -26,6 +27,7 @@ import {
   type MobileLinkWhoCanStart,
   type MobileManager,
   type MobileNoteSummary,
+  type MobilePullIntent,
   type MobileQuestionAsk,
   type MobileScheduleDetail,
   type MobileScheduleSummary,
@@ -161,6 +163,8 @@ export interface LinkState {
   scheduleLogs: Readonly<Record<string, { loading: boolean; log: string | null; truncated?: boolean }>>;
   /** Pictures by `${terminalId}|${ref}`. */
   images: Readonly<Record<string, ImageState>>;
+  /** Signed pull-on-wake requests (both persisted on Mac and held on phone while Mac is asleep). */
+  pullIntents: readonly MobilePullIntent[];
   /** A short line for the person when something went wrong, cleared once seen. */
   notice: string | null;
 }
@@ -219,6 +223,13 @@ export class MacLink {
   private activeChatId: string | null = null;
   /** Sends held until the Mac is online, in order. */
   private held: Array<{ terminalId: string; localId: string; cmd: MobileCommand }> = [];
+  /** Signed pull-on-wake requests held on the phone while the Mac is asleep. */
+  private heldPulls: Array<{
+    intent: MobilePullIntent;
+    cmd: Extract<MobileCommand, { type: "request_pull_on_wake" }>;
+  }> = [];
+  /** Last pull intents received from the Mac (merged with heldPulls for display). */
+  private serverPullIntents: readonly MobilePullIntent[] = [];
   /** Which chats have had a `thread` event: their old `chat`/`delta` events are ignored. */
   private readonly threaded = new Set<string>();
   /**
@@ -287,6 +298,7 @@ export class MacLink {
       scheduleDetails: {},
       scheduleLogs: {},
       images: {},
+      pullIntents: [],
       notice: null,
     };
   }
@@ -1123,6 +1135,165 @@ export class MacLink {
       this.patchChat(h.terminalId, (c) => ({ ...c, pending: c.pending.map((p) => (p.localId === h.localId ? { ...p, state: "sending" } : p)) }));
       this.sendTracked(h.terminalId, h.localId, h.cmd);
     }
+    this.flushHeldPulls();
+  }
+
+  private mergePullIntents(): MobilePullIntent[] {
+    const now = this.now();
+    const serverIds = new Set(this.serverPullIntents.map((i) => i.requestId));
+    const localOnly = this.heldPulls
+      .filter((h) => !serverIds.has(h.cmd.requestId))
+      .map((h) => (h.cmd.expiresAt <= now ? { ...h.intent, status: "expired" as const, reason: "Pull request expired before your Mac woke." } : h.intent));
+    return [...this.serverPullIntents, ...localOnly];
+  }
+
+  private flushHeldPulls(): void {
+    if (this.heldPulls.length === 0) return;
+    const now = this.now();
+    const pending = this.heldPulls;
+    this.heldPulls = [];
+    for (const item of pending) {
+      if (item.cmd.expiresAt <= now) continue;
+      const seq = this.send(item.cmd);
+      if (seq === null) {
+        this.heldPulls.push(item);
+      } else {
+        this.sendsBySeq.set(seq, { terminalId: item.cmd.terminalId });
+      }
+    }
+    this.set({ pullIntents: this.mergePullIntents() });
+  }
+
+  loadPullIntents(): void {
+    const seq = this.send({ type: "list_pull_intents" });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  /**
+   * Requests a signed, single-use, expiring pull of Cloud work into a separate worktree
+   * when the Mac wakes. Always requires Face ID; if the Mac is asleep, holds locally on
+   * the phone (cancellable) and delivers on wake before expiry.
+   */
+  async requestPullOnWake(opts: {
+    terminalId: string;
+    remoteBranch?: string;
+    commitOid?: string;
+    expectedOwnershipEpoch?: number;
+    expiresInMs?: number;
+  }): Promise<MobilePullIntent> {
+    const paired = this.state.paired;
+    if (!paired) throw new Error("Your Mac isn't connected.");
+    if (this.state.macFeatures !== null && !this.can("pull_on_wake")) {
+      throw new Error(refusalWords("unsupported"));
+    }
+    const thread = this.state.workdesks.flatMap((w) => w.threads).find((t) => t.terminalId === opts.terminalId);
+    const execution = thread?.execution ?? this.chat(opts.terminalId).activity?.execution;
+    const remoteBranch = opts.remoteBranch ?? execution?.handoffBranch;
+    const expectedOwnershipEpoch = opts.expectedOwnershipEpoch ?? execution?.ownershipEpoch ?? 1;
+    const now = this.now();
+    const ttl = Math.min(Math.max(opts.expiresInMs ?? MOBILE_LIMITS.pullOnWakeDefaultMs, 60_000), MOBILE_LIMITS.pullOnWakeMaxMs);
+    const expiresAt = now + ttl;
+    const requestId = `pull_${this.newId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    const challenge = pullOnWakeChallenge({
+      macId: paired.macId,
+      deviceId: this.deps.keys.deviceId(),
+      requestId,
+      terminalId: opts.terminalId,
+      remoteBranch,
+      commitOid: opts.commitOid,
+      expectedOwnershipEpoch,
+      expiresAt,
+    });
+    let faceIdSignature: string;
+    try {
+      faceIdSignature = await this.deps.keys.signWithFaceId(
+        challenge,
+        "Pull Cloud work into a separate worktree on Mac wake",
+      );
+    } catch {
+      throw new Error("Face ID didn't go through, so no pull was scheduled.");
+    }
+    const cmd: Extract<MobileCommand, { type: "request_pull_on_wake" }> = {
+      type: "request_pull_on_wake",
+      requestId,
+      terminalId: opts.terminalId,
+      ...(remoteBranch ? { remoteBranch } : {}),
+      ...(opts.commitOid ? { commitOid: opts.commitOid } : {}),
+      expectedOwnershipEpoch,
+      expiresAt,
+      faceIdSignature,
+    };
+    const localIntent: MobilePullIntent = {
+      intentId: requestId,
+      requestId,
+      terminalId: opts.terminalId,
+      ...(thread?.workdeskId ? { workdeskId: thread.workdeskId } : {}),
+      ...(thread?.name ? { threadName: thread.name } : {}),
+      ...(execution?.provider ? { provider: execution.provider } : {}),
+      ...(remoteBranch ? { remoteBranch } : {}),
+      ...(opts.commitOid ? { commitOid: opts.commitOid } : {}),
+      status: "waiting_host",
+      createdAt: now,
+      expiresAt,
+      updatedAt: now,
+      reason: "Waiting for your Mac to wake. Will pull into a separate worktree.",
+    };
+    if (!this.state.macOnline || !this.relay || !this.sessionOpen) {
+      this.heldPulls = [...this.heldPulls, { intent: localIntent, cmd }];
+      this.set({ pullIntents: this.mergePullIntents() });
+      return localIntent;
+    }
+    await this.acted(cmd);
+    return this.state.pullIntents.find((i) => i.requestId === requestId) ?? localIntent;
+  }
+
+  /** Cancels a pull-on-wake request (either held locally while Mac sleeps, or persisted on Mac). */
+  async cancelPullOnWake(intentId: string): Promise<void> {
+    const heldIdx = this.heldPulls.findIndex((h) => h.intent.intentId === intentId || h.cmd.requestId === intentId);
+    if (heldIdx >= 0) {
+      this.heldPulls = this.heldPulls.filter((_, i) => i !== heldIdx);
+      this.set({ pullIntents: this.mergePullIntents() });
+      return;
+    }
+    await this.acted({ type: "cancel_pull_on_wake", intentId });
+  }
+
+  /** Explicitly confirms pulling into a separate worktree after the Mac stopped for a local resume. */
+  async confirmPullOnWake(intent: MobilePullIntent, expiresInMs = MOBILE_LIMITS.pullOnWakeDefaultMs): Promise<void> {
+    const paired = this.state.paired;
+    if (!paired) throw new Error("Your Mac isn't connected.");
+    if (!this.can("pull_on_wake")) throw new Error(refusalWords("unsupported"));
+    const thread = this.state.workdesks.flatMap((w) => w.threads).find((t) => t.terminalId === intent.terminalId);
+    const epoch = thread?.execution?.ownershipEpoch ?? this.chat(intent.terminalId).activity?.execution?.ownershipEpoch ?? 1;
+    const now = this.now();
+    const expiresAt = now + Math.min(Math.max(expiresInMs, 60_000), MOBILE_LIMITS.pullOnWakeMaxMs);
+    const requestId = `pull_${this.newId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    const challenge = pullOnWakeChallenge({
+      macId: paired.macId,
+      deviceId: this.deps.keys.deviceId(),
+      requestId,
+      terminalId: intent.terminalId,
+      remoteBranch: intent.remoteBranch,
+      commitOid: intent.commitOid,
+      expectedOwnershipEpoch: epoch,
+      expiresAt,
+    });
+    let faceIdSignature: string;
+    try {
+      faceIdSignature = await this.deps.keys.signWithFaceId(
+        challenge,
+        "Confirm pull into a separate worktree",
+      );
+    } catch {
+      throw new Error("Face ID didn't go through, so nothing was pulled.");
+    }
+    await this.acted({
+      type: "confirm_pull_on_wake",
+      intentId: intent.intentId,
+      requestId,
+      expiresAt,
+      faceIdSignature,
+    });
   }
 
   private markFailed(terminalId: string, localId: string, error: string): void {
@@ -1387,6 +1558,7 @@ export class MacLink {
         cmd.type !== "get_schedule" &&
         cmd.type !== "get_schedule_log" &&
         cmd.type !== "list_asks" &&
+        cmd.type !== "list_pull_intents" &&
         cmd.type !== "open_chat" &&
         cmd.type !== "get_image"
       ) {
@@ -1611,6 +1783,11 @@ export class MacLink {
         break;
       case "image_missing":
         this.setImage(`${event.terminalId}|${event.ref}`, { state: "missing" });
+        break;
+      case "pull_intents":
+        this.serverPullIntents = event.intents;
+        this.heldPulls = this.heldPulls.filter((h) => !event.intents.some((i) => i.requestId === h.cmd.requestId));
+        this.set({ pullIntents: this.mergePullIntents() });
         break;
       // An older Mac sends only these. A newer one sends them too, alongside the thread.
       case "chat":

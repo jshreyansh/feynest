@@ -20,6 +20,7 @@ import {
   parseTaskAskId,
   pairingReplyTranscript,
   pairingTranscript,
+  pullOnWakeChallenge,
   type MobileActivity,
   type MobileAgent,
   type MobileArtifactSummary,
@@ -34,6 +35,7 @@ import {
   type MobileLinkWhoCanStart,
   type MobileManager,
   type MobileNoteSummary,
+  type MobilePullIntent,
   type MobileQuestionAsk,
   type MobileRefusal,
   type MobileScheduleDetail,
@@ -284,6 +286,24 @@ export interface MobileBridgeDeps {
   tasks?: (terminalId: string) => MobileActivity["tasks"];
   /** Live Cloud / remote execution state for a terminal, owned by main's CloudRegistry. */
   executionOf?: (terminalId: string) => ExecutionTargetV1 | null;
+  /** Durable pull-on-wake queue operations (always into a separate worktree, never merged). */
+  listPullIntents?: () => MobilePullIntent[];
+  requestPullOnWake?: (req: {
+    requestId: string;
+    deviceId: string;
+    terminalId: string;
+    remoteBranch?: string;
+    commitOid?: string;
+    expectedOwnershipEpoch: number;
+    expiresAt: number;
+  }) => Promise<{ ok: true; intent: MobilePullIntent } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  cancelPullOnWake?: (intentId: string) => Promise<{ ok: true; intent: MobilePullIntent } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  confirmPullOnWake?: (req: {
+    intentId: string;
+    requestId: string;
+    deviceId: string;
+    expiresAt: number;
+  }) => Promise<{ ok: true; intent: MobilePullIntent } | { ok: false; refusal: MobileRefusal; detail?: string }>;
   /** A phone paired, or was removed: for the settings screen. */
   changed?: () => void;
   log?: (line: string) => void;
@@ -664,6 +684,9 @@ export class MobileBridge {
         if (this.deps.workdesks) {
           this.tell(device, { type: "workdesks", workdesks: await this.workdeskList() });
         }
+        if (this.deps.listPullIntents) {
+          this.tell(device, { type: "pull_intents", intents: this.deps.listPullIntents().slice(-60) });
+        }
         return this.ok(device, seq);
       }
       case "unpair": {
@@ -742,6 +765,113 @@ export class MobileBridge {
         const thread = this.toMobileThread(created.thread, this.deps.chat.openAsks());
         this.tellAll({ type: "agent_spawned", workdeskId: cmd.workdeskId, thread });
         this.tellAll({ type: "workdesks", workdesks: await this.workdeskList() });
+        return this.ok(device, seq);
+      }
+      case "list_pull_intents": {
+        if (!this.deps.listPullIntents) return this.refuse(device, seq, "unsupported");
+        this.tell(device, { type: "pull_intents", intents: this.deps.listPullIntents().slice(-60) });
+        return this.ok(device, seq);
+      }
+      case "request_pull_on_wake": {
+        if (!this.deps.requestPullOnWake) return this.refuse(device, seq, "unsupported");
+        if (
+          typeof cmd.requestId !== "string" ||
+          !cmd.requestId ||
+          cmd.requestId.length > 128 ||
+          typeof cmd.terminalId !== "string" ||
+          !cmd.terminalId ||
+          cmd.terminalId.length > MOBILE_LIMITS.maxIdChars ||
+          !Number.isSafeInteger(cmd.expectedOwnershipEpoch) ||
+          cmd.expectedOwnershipEpoch < 1 ||
+          !Number.isSafeInteger(cmd.expiresAt)
+        ) {
+          return this.refuse(device, seq, "malformed");
+        }
+        if (cmd.remoteBranch !== undefined && (typeof cmd.remoteBranch !== "string" || cmd.remoteBranch.length > 255)) {
+          return this.refuse(device, seq, "malformed");
+        }
+        if (cmd.commitOid !== undefined && (typeof cmd.commitOid !== "string" || cmd.commitOid.length > 64)) {
+          return this.refuse(device, seq, "malformed");
+        }
+        const challenge = pullOnWakeChallenge({
+          macId: this.deps.devices.macId,
+          deviceId: device.deviceId,
+          requestId: cmd.requestId,
+          terminalId: cmd.terminalId,
+          remoteBranch: cmd.remoteBranch,
+          commitOid: cmd.commitOid,
+          expectedOwnershipEpoch: cmd.expectedOwnershipEpoch,
+          expiresAt: cmd.expiresAt,
+        });
+        if (!cmd.faceIdSignature || !verifyFaceId(device.faceIdKey, challenge, cmd.faceIdSignature)) {
+          return this.refuse(device, seq, "face_id_signature_bad");
+        }
+        if (cmd.expiresAt <= this.now()) {
+          return this.refuse(device, seq, "pull_request_expired");
+        }
+        const result = await this.deps.requestPullOnWake({
+          requestId: cmd.requestId,
+          deviceId: device.deviceId,
+          terminalId: cmd.terminalId,
+          ...(cmd.remoteBranch ? { remoteBranch: cmd.remoteBranch } : {}),
+          ...(cmd.commitOid ? { commitOid: cmd.commitOid } : {}),
+          expectedOwnershipEpoch: cmd.expectedOwnershipEpoch,
+          expiresAt: cmd.expiresAt,
+        });
+        if (!result.ok) return this.refuse(device, seq, result.refusal, result.detail);
+        this.broadcastPullIntents();
+        return this.ok(device, seq);
+      }
+      case "cancel_pull_on_wake": {
+        if (!this.deps.cancelPullOnWake) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.intentId !== "string" || !cmd.intentId || cmd.intentId.length > 128) {
+          return this.refuse(device, seq, "malformed");
+        }
+        const cancelled = await this.deps.cancelPullOnWake(cmd.intentId);
+        if (!cancelled.ok) return this.refuse(device, seq, cancelled.refusal, cancelled.detail);
+        this.broadcastPullIntents();
+        return this.ok(device, seq);
+      }
+      case "confirm_pull_on_wake": {
+        if (!this.deps.confirmPullOnWake || !this.deps.listPullIntents) return this.refuse(device, seq, "unsupported");
+        if (
+          typeof cmd.intentId !== "string" ||
+          !cmd.intentId ||
+          cmd.intentId.length > 128 ||
+          typeof cmd.requestId !== "string" ||
+          !cmd.requestId ||
+          cmd.requestId.length > 128 ||
+          !Number.isSafeInteger(cmd.expiresAt)
+        ) {
+          return this.refuse(device, seq, "malformed");
+        }
+        const existing = this.deps.listPullIntents().find((i) => i.intentId === cmd.intentId);
+        if (!existing) return this.refuse(device, seq, "unknown_pull_intent");
+        const epoch = this.deps.executionOf?.(existing.terminalId)?.ownership.epoch ?? 1;
+        const challenge = pullOnWakeChallenge({
+          macId: this.deps.devices.macId,
+          deviceId: device.deviceId,
+          requestId: cmd.requestId,
+          terminalId: existing.terminalId,
+          remoteBranch: existing.remoteBranch,
+          commitOid: existing.commitOid,
+          expectedOwnershipEpoch: epoch,
+          expiresAt: cmd.expiresAt,
+        });
+        if (!cmd.faceIdSignature || !verifyFaceId(device.faceIdKey, challenge, cmd.faceIdSignature)) {
+          return this.refuse(device, seq, "face_id_signature_bad");
+        }
+        if (cmd.expiresAt <= this.now()) {
+          return this.refuse(device, seq, "pull_request_expired");
+        }
+        const confirmed = await this.deps.confirmPullOnWake({
+          intentId: cmd.intentId,
+          requestId: cmd.requestId,
+          deviceId: device.deviceId,
+          expiresAt: cmd.expiresAt,
+        });
+        if (!confirmed.ok) return this.refuse(device, seq, confirmed.refusal, confirmed.detail);
+        this.broadcastPullIntents();
         return this.ok(device, seq);
       }
       case "start_chat": {
@@ -1517,6 +1647,16 @@ export class MobileBridge {
     if (this.deps.devices.list().length === 0 || !this.deps.workdeskLinks) return;
     if (workdeskId) this.broadcastWorkdeskLinks(workdeskId);
     else this.broadcastAllWorkdeskLinks();
+  }
+
+  /** Push updated pull-on-wake intents to every paired phone. */
+  onPullIntentsChanged(): void {
+    this.broadcastPullIntents();
+  }
+
+  private broadcastPullIntents(): void {
+    if (this.deps.devices.list().length === 0 || !this.deps.listPullIntents) return;
+    this.tellAll({ type: "pull_intents", intents: this.deps.listPullIntents().slice(-60) }, true);
   }
 
   /** Push updated schedules whenever schedules or runs change on the Mac. */

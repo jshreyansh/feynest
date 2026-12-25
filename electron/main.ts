@@ -1,4 +1,5 @@
 import { HandoffService, validateMoveRequest, validateBringRequest, validateListRemoteBranchesRequest, validateHandoffId } from "./cloud-sessions/handoff-service";
+import { PullOnWakeService } from "./cloud-sessions/pull-on-wake-service";
 import { AlwaysOnHostClient } from "./cloud-sessions/host-client";
 import { CloudRegistry, validateCloudTerminalId, validateCloudLaunchRequest, validateCloudPatch, type CloudExecutionPatch } from "./cloud-sessions/cloud-registry";
 import { getAllVendorCloudProfiles } from "../shared/execution-target";
@@ -1723,6 +1724,32 @@ const handoffService = new HandoffService({
 });
 handoffService.onChange((record) => sendToWindow(mainWindow, "cloudHandoff:changed", record));
 cloudRegistry.onChange((terminalId, execution) => { if (execution) handoffService.observeDestination(terminalId, execution); });
+
+const pullOnWakeService = new PullOnWakeService({
+  queueDir: path.join(FEYNEST_DIR, "pull-on-wake"),
+  handoffs: handoffService,
+  getExecution: (id) => cloudRegistry.get(id),
+  getLaunchRequest: (id) => cloudRegistry.getLaunchRequest(id),
+  isChatResumedOnMac: (terminalId, sinceMs) => {
+    const transcript = chatEngine.transcript(terminalId);
+    if (transcript) {
+      for (let i = transcript.messages.length - 1; i >= 0; i--) {
+        const msg = transcript.messages[i];
+        if (msg.role === "user") {
+          const at = Date.parse(msg.at);
+          if (Number.isFinite(at) && at > sinceMs) return true;
+        }
+      }
+    }
+    return false;
+  },
+  onChanged: () => {
+    mobileService?.onPullIntentsChanged();
+  },
+  onWorktreeCreated: () => {
+    mobileService?.onWorkdesksChanged();
+  },
+});
 
 /**
  * The user's own always-on host (`feyn host`), on this Mac or another machine.
@@ -7406,6 +7433,7 @@ function setupIpc() {
   powerMonitor.on("resume", () => {
     activityPublisher.touchAll();
     sendToWindow(mainWindow, "activity:resumed");
+    void pullOnWakeService.drain().catch((err) => console.warn("[pull-on-wake] wake drain failed:", err));
     if (wakeSync) clearTimeout(wakeSync);
     wakeSync = setTimeout(() => { wakeSync = null; chromeSyncDue({ reason: "wake" }); }, 90_000);
   });
@@ -9696,6 +9724,22 @@ app.whenReady().then(async () => {
     mobileService = new MobileService({
       activityOf: (id) => activityPublisher.snapshot().items.find(item => item.terminalId === id) ?? null,
       executionOf: (id) => cloudRegistry.get(id),
+      listPullIntents: () => pullOnWakeService.list(),
+      requestPullOnWake: async (req) => {
+        const res = pullOnWakeService.submit(req);
+        if (res.ok) {
+          void pullOnWakeService.drain().catch((err) => console.warn("[pull-on-wake] drain failed:", err));
+        }
+        return res;
+      },
+      cancelPullOnWake: async (intentId) => pullOnWakeService.cancel(intentId),
+      confirmPullOnWake: async (req) => {
+        const res = pullOnWakeService.confirmAfterResumeConflict(req);
+        if (res.ok) {
+          void pullOnWakeService.drain().catch((err) => console.warn("[pull-on-wake] drain failed:", err));
+        }
+        return res;
+      },
       dir: FEYNEST_DIR,
       ...(!app.isPackaged ? { channel: "dev" as const } : {}),
       secrets: {
@@ -10021,6 +10065,7 @@ app.whenReady().then(async () => {
       log: (line) => console.log(line),
     });
     void mobileService.resume().catch((err) => console.error("[mobile] couldn't start:", err));
+    void pullOnWakeService.drain().catch((err) => console.warn("[pull-on-wake] startup drain failed:", err));
   } catch (err) {
     console.error("[mobile] couldn't initialize:", err);
     mobileService = null;
@@ -10155,6 +10200,7 @@ app.on("will-quit", (event) => {
   scheduleRunner.stop();
   memoryNightlyTidy.stop();
   void mobileService?.shutdown().catch(() => {});
+  pullOnWakeService.close();
   // Chat-mode managers are child processes; they end with the app.
   chatEngine.stopAll("restart");
   renderDiagnostics.recordMainEvent("app_will_quit", {
